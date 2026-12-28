@@ -324,34 +324,32 @@ run_selftest() (
     rm -f -- "$repo/tools/check-shell-scripts.sh"
 
     expect_failure() {
-        local label=$1 path=$2 report=$3
-        shift 3
+        local path=$1 report=$2
+        shift 2
+        if (( $# )); then
+            printf '%s\n' "$@" > "$repo/$path"
+        fi
         git -C "$repo" add -A
         if check_tree "$repo" > "$fixture/out" 2>&1; then
             cat "$fixture/out" >&2
-            echo "FAIL: selftest accepted $label" >&2
+            printf 'FAIL: accepted %s (%s)\n' "$path" "${1:-symlink}" >&2
             exit 1
         fi
         if ! grep -Fq -- "$report" "$fixture/out"; then
             cat "$fixture/out" >&2
-            echo "FAIL: selftest did not report $report for $label" >&2
+            printf 'FAIL: missing %s for %s (%s)\n' "$report" "$path" "${1:-symlink}" >&2
             exit 1
         fi
         git -C "$repo" rm -q --cached -- "$path"
         rm -f -- "${repo:?}/$path"
     }
-    add_script() {
-        local path=$1
-        shift
-        printf '%s\n' "$@" > "$repo/$path"
+    expect_warning() {
+        expect_failure "$1" SC2034 "$2" 'unused=1'
     }
 
-    add_script tools/new.sh '#!/bin/sh' 'unused=1'
-    expect_failure 'a warning in a new .sh script' tools/new.sh 'SC2034'
-    add_script web/init/new.init '#!/bin/sh /etc/rc.common' 'unused=1'
-    expect_failure 'a warning in an extensionless init script' web/init/new.init 'SC2034'
-    add_script tools/new-tool '#!/bin/sh' 'if true; then'
-    expect_failure 'a syntax error in an extensionless script' tools/new-tool 'sh -n rejected'
+    expect_warning tools/new.sh '#!/bin/sh'
+    expect_warning web/init/new.init '#!/bin/sh /etc/rc.common'
+    expect_failure tools/new-tool 'sh -n rejected' '#!/bin/sh' 'if true; then'
     # Each GNU env form must reach the shell so the warning is reported.
     for shebang in \
         '#!/usr/bin/env -S bash -e' \
@@ -364,44 +362,30 @@ run_selftest() (
         '#!/usr/bin/env -i bash' \
         '#!/usr/bin/env -S -- DENEB_MODE=1 bash -e'
     do
-        add_script tools/env-tool "$shebang" 'unused=1'
-        expect_failure "a warning in an extensionless $shebang script" tools/env-tool 'SC2034'
+        expect_warning tools/env-tool "$shebang"
     done
-    add_script tools/dash-tool '#!/bin/dash' 'unused=1'
-    expect_failure 'a warning in an extensionless dash script' tools/dash-tool 'SC2034'
-    # env -S escapes fail closed instead of being emulated.
-    add_script tools/escape-tool '#!/usr/bin/env -S\_bash -e' 'echo escape'
-    expect_failure 'an env -S \_ escape' tools/escape-tool 'backslash escape in an env shebang'
-    add_script tools/escape.sh '#!/usr/bin/env -S bash\_-e' 'echo escape'
-    expect_failure 'an escape inside the env interpreter word' tools/escape.sh 'backslash escape in an env shebang'
+    expect_warning tools/dash-tool '#!/bin/dash'
+    local escape_error='backslash escape in an env shebang'
+    expect_failure tools/escape-tool "$escape_error" '#!/usr/bin/env -S\_bash -e' 'echo escape'
+    expect_failure tools/escape.sh "$escape_error" '#!/usr/bin/env -S bash\_-e' 'echo escape'
     # The BusyBox applet word also decides the shell.
-    add_script tools/escape-tool '#!/usr/bin/env -S busybox sh\_-e' 'echo escape'
-    expect_failure 'an escape inside the BusyBox applet word' tools/escape-tool 'backslash escape in an env shebang'
-    add_script tools/escape-tool '#!/usr/bin/env -S busybox\_sh' 'echo escape'
-    expect_failure 'an escape between BusyBox and its applet' tools/escape-tool 'backslash escape in an env shebang'
-    add_script tools/busybox-env-tool '#!/usr/bin/env -S busybox sh -e' 'unused=1'
-    expect_failure 'a warning in an env BusyBox sh script' tools/busybox-env-tool 'SC2034'
+    expect_failure tools/escape-tool "$escape_error" '#!/usr/bin/env -S busybox sh\_-e' 'echo escape'
+    expect_failure tools/escape-tool "$escape_error" '#!/usr/bin/env -S busybox\_sh' 'echo escape'
+    expect_warning tools/busybox-env-tool '#!/usr/bin/env -S busybox sh -e'
     # The applet is the basename of the whole quoted argument.
-    add_script tools/busybox-path-tool '#!/usr/bin/env -S busybox "awk /sh" -e' 'unused=1'
-    expect_failure 'a warning in a BusyBox applet named by its basename' tools/busybox-path-tool 'SC2034'
-    add_script tools/busybox-space-tool '#!/usr/bin/env -S busybox "sh -e"' 'echo space'
-    expect_failure 'a BusyBox applet name with whitespace' tools/busybox-space-tool 'does not support'
+    expect_warning tools/busybox-path-tool '#!/usr/bin/env -S busybox "awk /sh" -e'
+    expect_failure tools/busybox-space-tool 'does not support' '#!/usr/bin/env -S busybox "sh -e"' 'echo space'
     # Escapes after the interpreter word are its own arguments.
-    add_script tools/escape-tool "#!/usr/bin/env -S 'bash' \\c junk" 'unused=1'
-    expect_failure 'a warning in a bash script with a later \c escape' tools/escape-tool 'SC2034'
-    add_script tools/ksh-tool '#!/bin/ksh' 'echo ksh'
-    expect_failure 'an unsupported shell' tools/ksh-tool 'does not support'
+    expect_warning tools/escape-tool "#!/usr/bin/env -S 'bash' \\c junk"
+    expect_failure tools/ksh-tool 'does not support' '#!/bin/ksh' 'echo ksh'
     # dash -n accepts [[ as a command name; shellcheck must reject it.
-    add_script tools/bashism.sh '#!/bin/sh' 'if [[ -n "${1:-}" ]]; then echo set; fi'
-    expect_failure 'a bash-only test in a /bin/sh script' tools/bashism.sh 'SC3010'
-    add_script tools/python.sh '#!/usr/bin/env python3' 'print(1)'
-    expect_failure 'a .sh file with a non-shell shebang' tools/python.sh 'does not support'
+    expect_failure tools/bashism.sh 'SC3010' '#!/bin/sh' 'if [[ -n "${1:-}" ]]; then echo set; fi'
+    expect_failure tools/python.sh 'does not support' '#!/usr/bin/env python3' 'print(1)'
     newline_path=$'tools/bad\nname.sh'
-    add_script "$newline_path" '#!/bin/sh' 'if true; then'
-    expect_failure 'a syntax error in a script whose name has a newline' "$newline_path" 'sh -n rejected'
-    add_script tools/helper 'echo helper'
+    expect_failure "$newline_path" 'sh -n rejected' '#!/bin/sh' 'if true; then'
+    echo 'echo helper' > "$repo/tools/helper"
     ln -s helper "$repo/tools/link.sh"
-    expect_failure 'a tracked .sh symlink' tools/link.sh 'tracked symlink'
+    expect_failure tools/link.sh 'tracked symlink'
     echo "PASS: shell script check selftest"
 )
 

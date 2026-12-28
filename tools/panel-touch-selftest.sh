@@ -223,28 +223,9 @@ for reason in "capture 002: not a complete gzip stream" "capture 003: a line is 
 done
 
 # Decode the PNG and compare every pixel with the expected image.
-cat > "$work_dir/png-to-ppm.c" <<'EOF'
-#include <stdio.h>
-#include <stdlib.h>
-
-#include "lodepng.h"
-
-int main(int argc, char **argv)
-{
-    unsigned char *rgb = NULL;
-    unsigned width = 0, height = 0;
-
-    if (argc != 2 || lodepng_decode24_file(&rgb, &width, &height, argv[1]))
-        return 1;
-    printf("P6\n%u %u\n255\n", width, height);
-    fwrite(rgb, 3, (size_t)width * height, stdout);
-    free(rgb);
-    return 0;
-}
-EOF
 cc -O2 -DLODEPNG_NO_COMPILE_ENCODER -DLODEPNG_NO_COMPILE_CPP -I"$repo_root/common/lodepng" \
-    -o "$work_dir/png-to-ppm" "$work_dir/png-to-ppm.c" "$repo_root/common/lodepng/lodepng.c"
-"$work_dir/png-to-ppm" "$work_dir/out/capture-001.png" > "$work_dir/decoded.ppm"
+    -o "$work_dir/png-to-ppm" "$repo_root/tools/fixtures/png-to-ppm.c" "$repo_root/common/lodepng/lodepng.c"
+"$work_dir/png-to-ppm" < "$work_dir/out/capture-001.png" > "$work_dir/decoded.ppm"
 cmp -s "$work_dir/decoded.ppm" "$work_dir/expected.ppm" || fail "the PNG differs from the framebuffer"
 
 # A log without a capture is an error, and the log is never executed.

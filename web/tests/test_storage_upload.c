@@ -262,6 +262,24 @@ static void check_ufp_space(unsigned blocks, bool enough)
     assert(!rmdir(DENEB_PRINT_JOB_SPOOL_DIR) && !rmdir("card"));
 }
 
+static void put(const char *path, const char *text)
+{
+    int fd = open(path, O_WRONLY | O_CREAT | O_EXCL, 0600);
+    assert(fd >= 0 && write(fd, text, strlen(text)) == (ssize_t)strlen(text) && !close(fd));
+}
+
+static void expect_file(const char *path, const char *text)
+{
+    char data[64] = {0};
+    int fd = open(path, O_RDONLY | O_NOFOLLOW);
+    if (!text) {
+        assert(fd < 0 && errno == ENOENT);
+        return;
+    }
+    assert(fd >= 0 && read(fd, data, sizeof(data) - 1) == (ssize_t)strlen(text) && !close(fd));
+    assert(!strcmp(data, text));
+}
+
 static void swap_volume(void)
 {
     /* Simulate the mount disappearing. A new tree at the same path must
@@ -269,8 +287,7 @@ static void swap_volume(void)
     assert(!rename("card", "detached"));
     assert(!mkdir("card", 0700));
     assert(!mkdir(DENEB_PRINT_JOB_SPOOL_DIR, 0700));
-    int fd = open(JOB, O_WRONLY | O_CREAT | O_EXCL, 0600);
-    assert(fd >= 0 && write(fd, "safe", 4) == 4 && !close(fd));
+    put(JOB, "safe");
 }
 
 /* Where a separate API process dies while it saves a job. Registration
@@ -331,7 +348,7 @@ int __wrap_renameat(int from, const char *src, int to, const char *dest)
     return __real_renameat(from, src, to, dest);
 }
 
-static void check_spool(int swap, bool existing)
+static api_print_upload_t stage_job(void)
 {
     assert(!mkdir("card", 0700));
     api_print_upload_t upload = {
@@ -340,6 +357,12 @@ static void check_spool(int swap, bool existing)
         .storage = { .filename = "job.gcode", .dest_path = JOB }
     };
     assert(upload.volume_fd >= 0 && !api_upload_spool_stage(&upload));
+    return upload;
+}
+
+static void check_spool(int swap, bool existing)
+{
+    api_print_upload_t upload = stage_job();
     api_print_upload_t other = { .volume_fd = upload.volume_fd, .spool_fd = -1 };
     assert(api_upload_spool_stage(&other) < 0);
     assert(!other.staged_directory[0]);
@@ -359,12 +382,9 @@ static void check_spool(int swap, bool existing)
     assert(api_upload_room(-1, &units, &unit) < 0);
     free_blocks = RESERVE_BLOCKS - 1;
     assert(api_upload_spool_space(&(api_print_upload_t){ .volume_fd = -1 }, 4) < 0);
-    int fd = open(upload.staged_gcode, O_WRONLY | O_CREAT | O_EXCL, 0600);
-    assert(fd >= 0 && write(fd, "data", 4) == 4 && !close(fd));
-    if (existing) {
-        fd = open(JOB, O_WRONLY | O_CREAT | O_EXCL, 0600);
-        assert(fd >= 0 && write(fd, "kept", 4) == 4 && !close(fd));
-    }
+    put(upload.staged_gcode, "data");
+    if (existing)
+        put(JOB, "kept");
     if (swap == 1)
         swap_volume();
     swap_during_rename = swap == 2;
@@ -384,54 +404,25 @@ static void check_spool(int swap, bool existing)
     }
     assert(!close(upload.volume_fd));
 
-    fd = open(JOB, O_RDONLY);
-    char data[4];
-    assert(fd >= 0 && read(fd, data, 4) == 4 && !close(fd));
-    assert(!memcmp(data, swap ? "safe" : existing ? "kept" : "data", 4));
+    expect_file(JOB, swap ? "safe" : existing ? "kept" : "data");
     assert(!unlink(JOB) && !rmdir(DENEB_PRINT_JOB_SPOOL_DIR) && !rmdir("card"));
     if (swap) {
         if (existing) {
             const char *old = "detached/" DENEB_PRINT_JOB_SPOOL_NAME "/job.gcode";
-            fd = open(old, O_RDONLY);
-            assert(fd >= 0 && read(fd, data, 4) == 4 && !close(fd));
-            assert(!memcmp(data, "kept", 4) && !unlink(old));
+            expect_file(old, "kept");
+            assert(!unlink(old));
         }
         assert(!rmdir("detached/" DENEB_PRINT_JOB_SPOOL_NAME));
         assert(!rmdir("detached"));
     }
 }
 
-static void put(const char *path, const char *text)
-{
-    int fd = open(path, O_WRONLY | O_CREAT | O_EXCL, 0600);
-    assert(fd >= 0 && write(fd, text, strlen(text)) == (ssize_t)strlen(text) && !close(fd));
-}
-
-static void expect_file(const char *path, const char *text)
-{
-    char data[64] = {0};
-    int fd = open(path, O_RDONLY | O_NOFOLLOW);
-    if (!text) {
-        assert(fd < 0 && errno == ENOENT);
-        return;
-    }
-    assert(fd >= 0 && read(fd, data, sizeof(data) - 1) == (ssize_t)strlen(text) && !close(fd));
-    assert(!strcmp(data, text));
-}
-
 /* Both rejection paths must preserve the old file for recovery. */
 static void check_failed_restore(bool during_publish)
 {
-    assert(!mkdir("card", 0700));
-    api_print_upload_t upload = {
-        .volume_fd = open("card", O_RDONLY | O_DIRECTORY | O_CLOEXEC),
-        .spool_fd = -1,
-        .storage = { .filename = "job.gcode", .dest_path = JOB }
-    };
     swap_during_rename = 0;
-    assert(upload.volume_fd >= 0 && !api_upload_spool_stage(&upload));
-    int fd = open(JOB, O_WRONLY | O_CREAT | O_EXCL, 0600);
-    assert(fd >= 0 && write(fd, "kept", 4) == 4 && !close(fd));
+    api_print_upload_t upload = stage_job();
+    put(JOB, "kept");
     put(upload.staged_gcode, "new");
     int stage = open(upload.staged_directory, O_RDONLY | O_DIRECTORY);
     int spool = dup(upload.spool_fd);
@@ -450,7 +441,7 @@ static void check_failed_restore(bool during_publish)
     char data[4];
     /* A card that refuses every rename leaves the staging name. */
     const char *name = during_publish ? "job" : "previous";
-    fd = openat(stage, name, O_RDONLY);
+    int fd = openat(stage, name, O_RDONLY);
     assert(fd >= 0 && read(fd, data, 4) == 4 && !close(fd) && !memcmp(data, "kept", 4));
     assert(!close(spool));
     storage = DENEB_SD_READY;
@@ -570,7 +561,6 @@ static void check_foreign_kept(void)
         put(path, "keep");
     }
     assert(!symlink("../.upload-abcdef", IN_SPOOL(".upload-linked")));
-    put(IN_SPOOL(".upload-isfile"), "keep");
     static const char *const folders[] = {
         IN_SPOOL(".upload-extra1"), IN_SPOOL(".upload-other1"), IN_SPOOL(".upload-joblnk"),
         IN_SPOOL(".upload-jobdir"), IN_SPOOL(".upload-hardln"), IN_SPOOL(".upload-shared")
@@ -578,14 +568,17 @@ static void check_foreign_kept(void)
     enum { FOLDERS = sizeof(folders) / sizeof(folders[0]) };
     for (size_t i = 0; i < FOLDERS; ++i)
         assert(!mkdir(folders[i], 0700));
-    put(IN_SPOOL(".upload-extra1/job"), "keep");
-    put(IN_SPOOL(".upload-extra1/notes"), "keep");
-    put(IN_SPOOL(".upload-other1/previous"), "keep");
+    static const char *const untouched[] = {
+        IN_SPOOL(".upload-isfile"), IN_SPOOL(".upload-extra1/job"), IN_SPOOL(".upload-extra1/notes"),
+        IN_SPOOL(".upload-other1/previous"), IN_SPOOL(".upload-shared/job")
+    };
+    enum { UNTOUCHED = sizeof(untouched) / sizeof(*untouched) };
+    for (size_t i = 0; i < UNTOUCHED; ++i)
+        put(untouched[i], "keep");
     put("outside/one", "keep");
     assert(!symlink("../../../outside/one", IN_SPOOL(".upload-joblnk/job")));
     assert(!mkdir(IN_SPOOL(".upload-jobdir/job"), 0700));
     assert(!link("outside/job", IN_SPOOL(".upload-hardln/job")));
-    put(IN_SPOOL(".upload-shared/job"), "keep");
     assert(!chmod(IN_SPOOL(".upload-shared"), 0755));
 
     unsigned kept = hidden_uploads(false);
@@ -626,17 +619,13 @@ static void check_foreign_kept(void)
     char target[32];
     assert(readlink(IN_SPOOL(".upload-linked"), target, sizeof(target)) == 17);
     assert(readlink(IN_SPOOL(".upload-joblnk/job"), target, sizeof(target)) == 20);
-    expect_file(IN_SPOOL(".upload-isfile"), "keep");
-    expect_file(IN_SPOOL(".upload-extra1/job"), "keep");
-    expect_file(IN_SPOOL(".upload-extra1/notes"), "keep");
-    expect_file(IN_SPOOL(".upload-other1/previous"), "keep");
     expect_file(IN_SPOOL(".upload-hardln/job"), "keep");
-    expect_file(IN_SPOOL(".upload-shared/job"), "keep");
-    assert(!unlink(IN_SPOOL(".upload-linked")) && !unlink(IN_SPOOL(".upload-isfile")));
-    assert(!unlink(IN_SPOOL(".upload-extra1/job")) && !unlink(IN_SPOOL(".upload-extra1/notes")));
-    assert(!unlink(IN_SPOOL(".upload-other1/previous")) && !unlink(IN_SPOOL(".upload-joblnk/job")));
+    for (size_t i = 0; i < UNTOUCHED; ++i) {
+        expect_file(untouched[i], "keep");
+        assert(!unlink(untouched[i]));
+    }
+    assert(!unlink(IN_SPOOL(".upload-linked")) && !unlink(IN_SPOOL(".upload-joblnk/job")));
     assert(!rmdir(IN_SPOOL(".upload-jobdir/job")) && !unlink(IN_SPOOL(".upload-hardln/job")));
-    assert(!unlink(IN_SPOOL(".upload-shared/job")));
     for (size_t i = 0; i < FOLDERS; ++i)
         assert(!rmdir(folders[i]));
     api_upload_spool_reclaim(spool);

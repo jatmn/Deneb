@@ -58,7 +58,7 @@ STOCK="$1"
 shift
 NATIVE_RESOURCE="$1"
 shift
-NATIVE_EVIDENCE="$NATIVE_RESOURCE"
+NATIVE="$NATIVE_RESOURCE"
 NATIVE_DISPLAY="$NATIVE_RESOURCE"
 TMP_NATIVE_EVIDENCE=""
 
@@ -77,14 +77,15 @@ if [ "$#" -gt 0 ]; then
             echo "FAIL: native evidence summary missing or empty: $file" >&2
             exit 1
         fi
-        printf '# summary_file=%s\n' "$file" >> "$TMP_NATIVE_EVIDENCE"
-        cat "$file" >> "$TMP_NATIVE_EVIDENCE"
-        printf '\n' >> "$TMP_NATIVE_EVIDENCE"
+        {
+            printf '# summary_file=%s\n' "$file"
+            cat "$file"
+            printf '\n'
+        } >> "$TMP_NATIVE_EVIDENCE"
     done
-    NATIVE_EVIDENCE="$TMP_NATIVE_EVIDENCE"
+    NATIVE="$TMP_NATIVE_EVIDENCE"
     NATIVE_DISPLAY="$NATIVE_RESOURCE +$# evidence"
 fi
-NATIVE="$NATIVE_EVIDENCE"
 
 failures=0
 
@@ -194,48 +195,33 @@ reject_pattern() {
     fi
 }
 
-require_status_phase() {
-    phase="$1"
-    status="$2"
+# Each phase and its diagnostic belong to the same record, even when
+# separate native runs supplied the resource and operational evidence.
+require_native() {
+    require_pattern "$NATIVE" " phase=$1 .*$2" "native summary missing $3 evidence"
+}
 
-    require_pattern "$NATIVE" \
-        " phase=status-${phase} .*rc=0 .*status=${status}" \
-        "native summary missing scalar status evidence for ${phase}"
+require_status_phase() {
+    require_pattern "$NATIVE" " phase=status-$1 .*rc=0 .*status=$2" \
+        "native summary missing scalar status evidence for $1"
 }
 
 require_printer_stop_phase() {
-    phase="$1"
-    active="$2"
-    stop_allowed="$3"
-
-    require_pattern "$NATIVE" \
-        " phase=printer-${phase} .*rc=0 .*body=.*native_active:${active}.*native_stop_allowed:${stop_allowed}" \
-        "native summary missing printer native active/stop evidence for ${phase}"
-}
-
-require_abort_requested_phase() {
-    phase="$1"
-
-    require_status_phase "$phase" aborting
-    require_printer_stop_phase "$phase" true false
+    require_pattern "$NATIVE" " phase=printer-$1 .*rc=0 .*body=.*native_active:$2.*native_stop_allowed:$3" \
+        "native summary missing printer native active/stop evidence for $1"
 }
 
 require_abort_draining_phase() {
-    phase="$1"
-
-    if grep -Eq " phase=status-${phase} .*rc=0 .*status=aborting" "$NATIVE"; then
-        require_printer_stop_phase "$phase" true false
-        return
+    if grep -Eq " phase=status-$1 .*rc=0 .*status=aborting" "$NATIVE"; then
+        require_printer_stop_phase "$1" true false
+    else
+        require_status_phase "$1" idle
+        require_printer_stop_phase "$1" false false
     fi
-
-    require_status_phase "$phase" idle
-    require_printer_stop_phase "$phase" false false
 }
 
 require_completion_runtime_evidence() {
-    require_pattern "$NATIVE" \
-        ' phase=printer-job-completed .*rc=0 .*body=.*flow_inflight:0.*flow_resend:0' \
-        "native summary missing completed drained flow evidence"
+    require_native printer-job-completed 'rc=0 .*body=.*flow_inflight:0.*flow_resend:0' 'completed drained flow'
 
     if grep -Eq ' phase=status-complete-job-running .*rc=0 .*status=printing' "$NATIVE" &&
        grep -Eq ' phase=printer-complete-job-running .*rc=0 .*body=.*native_active:true.*native_stop_allowed:true' "$NATIVE"; then
@@ -253,51 +239,32 @@ require_completion_runtime_evidence() {
 }
 
 require_local_job_evidence() {
-    require_pattern "$NATIVE" \
-        ' phase=local-job-native .*kind=printsvc-cli .*rc=0' \
-        "native summary missing native local/USB job IPC smoke evidence"
-    require_pattern "$NATIVE" \
-        ' phase=local-job-start .*source=USB .*rc=0' \
-        "native summary missing native local/USB job source evidence"
-    require_pattern "$NATIVE" \
-        ' phase=local-job-accepted .*deneb_state=pre_print .*native_active=true .*native_stop_allowed=true .*source=USB .*rc=0' \
-        "native summary missing native local/USB accepted stop-state evidence"
-    require_pattern "$NATIVE" \
-        ' phase=local-job-abort .*rc=0' \
-        "native summary missing native local/USB abort evidence"
-    require_pattern "$NATIVE" \
-        ' phase=local-job-aborted-state .*deneb_state=idle .*native_active=false .*native_stop_allowed=false .*rc=0' \
-        "native summary missing native local/USB aborted idle-state evidence"
+    require_native local-job-native 'kind=printsvc-cli .*rc=0' 'native local/USB job IPC smoke'
+    require_native local-job-start 'source=USB .*rc=0' 'native local/USB job source'
+    require_native local-job-accepted 'deneb_state=pre_print .*native_active=true .*native_stop_allowed=true .*source=USB .*rc=0' \
+        'native local/USB accepted stop-state'
+    require_native local-job-abort 'rc=0' 'native local/USB abort'
+    require_native local-job-aborted-state 'deneb_state=idle .*native_active=false .*native_stop_allowed=false .*rc=0' \
+        'native local/USB aborted idle-state'
+}
+
+require_safety_plan() {
+    require_native "$1-safety" "kind=physical .*$2 .*rc=0" "$3 physical safety"
 }
 
 require_physical_safety_evidence() {
-    require_pattern "$NATIVE" \
-        ' phase=heat-safety .*kind=physical .*axes=none .*required_home=none .*travel=bed_to_40C_nozzle_to_50C_then_cooldown .*rc=0' \
-        "native summary missing heat physical safety evidence"
-    require_pattern "$NATIVE" \
-        ' phase=motion-safety .*kind=physical .*axes=Z .*required_home=Z .*travel=z_home_to_max_only .*rc=0' \
-        "native summary missing motion physical safety evidence"
-    require_pattern "$NATIVE" \
-        ' phase=macro-safety .*kind=physical .*axes=(XYZ|Z) .*required_home=(XYZ|Z) .*rc=0' \
-        "native summary missing macro physical safety evidence"
-    require_pattern "$NATIVE" \
-        ' phase=local-job-safety .*kind=physical .*axes=job_defined .*required_home=(z_home|home) .*rc=0' \
-        "native summary missing local/USB job physical safety evidence"
-    require_pattern "$NATIVE" \
-        ' phase=job-safety .*kind=physical .*axes=XYZ .*required_home=home .*rc=0' \
-        "native summary missing all-axis pause/resume job physical safety evidence"
-    require_pattern "$NATIVE" \
-        ' phase=cura-job-safety .*kind=physical .*axes=(job_defined|XYZ) .*required_home=(z_home|home) .*rc=0' \
-        "native summary missing Cura job physical safety evidence"
-    require_pattern "$NATIVE" \
-        ' phase=preheat-abort-safety .*kind=physical .*axes=(job_defined|XYZ) .*required_home=(z_home|home) .*rc=0' \
-        "native summary missing preheat-abort physical safety evidence"
-    require_pattern "$NATIVE" \
-        ' phase=active-abort-safety .*kind=physical .*axes=(job_defined|XYZ) .*required_home=(z_home|home) .*rc=0' \
-        "native summary missing active-abort physical safety evidence"
-    require_pattern "$NATIVE" \
-        ' phase=complete-job-safety .*kind=physical .*((axes=Z .*required_home=(z_home|home) .*travel=bounded_relative_Z_negative_max_96mm)|(axes=XYZ .*required_home=home .*travel=bounded_cura_style_xyz_no_heat_no_extrusion_to_completion)) .*rc=0' \
-        "native summary missing completion physical safety evidence"
+    require_safety_plan heat 'axes=none .*required_home=none .*travel=bed_to_40C_nozzle_to_50C_then_cooldown' heat
+    require_safety_plan motion 'axes=Z .*required_home=Z .*travel=z_home_to_max_only' motion
+    require_safety_plan macro 'axes=(XYZ|Z) .*required_home=(XYZ|Z)' macro
+    require_safety_plan local-job 'axes=job_defined .*required_home=(z_home|home)' 'local/USB job'
+    require_safety_plan job 'axes=XYZ .*required_home=home' 'all-axis pause/resume job'
+    job_plan='axes=(job_defined|XYZ) .*required_home=(z_home|home)'
+    require_safety_plan cura-job "$job_plan" 'Cura job'
+    require_safety_plan preheat-abort "$job_plan" preheat-abort
+    require_safety_plan active-abort "$job_plan" active-abort
+    z_plan='axes=Z .*required_home=(z_home|home) .*travel=bounded_relative_Z_negative_max_96mm'
+    xyz_plan='axes=XYZ .*required_home=home .*travel=bounded_cura_style_xyz_no_heat_no_extrusion_to_completion'
+    require_safety_plan complete-job "(($z_plan)|($xyz_plan))" completion
 }
 
 require_firmware_proof() {
@@ -383,29 +350,18 @@ fi
 if [ ! -s "$NATIVE_RESOURCE" ]; then
     fail "native resource summary missing or empty: $NATIVE_RESOURCE"
 fi
-if [ ! -s "$NATIVE_EVIDENCE" ]; then
+if [ ! -s "$NATIVE" ]; then
     fail "native evidence summary missing or empty: $NATIVE_DISPLAY"
 fi
 [ "$failures" -eq 0 ] || exit 1
 
-require_pattern "$NATIVE_EVIDENCE" \
-    ' phase=native-driver-process .*deneb_printsvc=1 .*print_service_py=0 .*rc=0' \
-    "native summary missing deneb-printsvc process ownership evidence"
-reject_pattern "$NATIVE_EVIDENCE" \
-    'sample=[^ ]+ .*command="?.*print_service.py' \
+require_native native-driver-process 'deneb_printsvc=1 .*print_service_py=0 .*rc=0' 'deneb-printsvc process ownership'
+reject_pattern "$NATIVE" 'sample=[^ ]+ .*command="?.*print_service.py' \
     "native summary contains stock print_service.py process sample"
-require_pattern "$NATIVE_EVIDENCE" \
-    ' phase=route-native-enabled .*rc=0 .*body=.*print_backend:native.*native_only_route:true' \
-    "native summary missing native-only route evidence"
-require_pattern "$NATIVE_EVIDENCE" \
-    ' phase=boot-sync-ready .*rc=0' \
-    "native summary missing successful boot-sync evidence"
-require_pattern "$NATIVE_EVIDENCE" \
-    ' phase=boot-sync-ready .*route_body=[^ ]*native_only_route:true' \
-    "native summary missing native-only boot-sync route evidence"
-require_pattern "$NATIVE_EVIDENCE" \
-    ' phase=boot-sync-ready .*status=(idle|printing|paused|error|offline|finished) ' \
-    "native summary missing scalar boot-sync status evidence"
+require_native route-native-enabled 'rc=0 .*body=.*print_backend:native.*native_only_route:true' 'native-only route'
+require_native boot-sync-ready 'rc=0' 'successful boot-sync'
+require_native boot-sync-ready 'route_body=[^ ]*native_only_route:true' 'native-only boot-sync route'
+require_native boot-sync-ready 'status=(idle|printing|paused|error|offline|finished) ' 'scalar boot-sync status'
 require_physical_safety_evidence
 require_local_job_evidence
 for snapshot in job-abort-requested job-abort-draining \
@@ -414,55 +370,44 @@ for snapshot in job-abort-requested job-abort-draining \
         " snapshot=${snapshot}" \
         "native summary missing ${snapshot} evidence"
 done
-for phase in initial native-enabled cooldown motion macro service-restarted \
-    job-aborted cura-job-aborted preheat-aborted active-aborted \
-    job-completed; do
+idle_phases='initial native-enabled cooldown motion macro service-restarted
+    job-aborted cura-job-aborted preheat-aborted active-aborted job-completed'
+other_printing_phases='job-resumed cura-job-running preheat-abort-active active-abort-printing'
+for phase in $idle_phases; do
     require_status_phase "$phase" idle
 done
 require_status_phase heating heating
-for phase in job-running job-resumed cura-job-running \
-    preheat-abort-active active-abort-printing; do
+for phase in job-running $other_printing_phases; do
     require_status_phase "$phase" printing
 done
 for phase in job-abort-requested cura-job-abort-requested \
     preheat-abort-requested active-abort-requested; do
-    require_abort_requested_phase "$phase"
+    require_status_phase "$phase" aborting
+    require_printer_stop_phase "$phase" true false
 done
 for phase in job-abort-draining cura-job-abort-draining \
     preheat-abort-draining active-abort-draining; do
     require_abort_draining_phase "$phase"
 done
 require_status_phase job-paused paused
-require_pattern "$NATIVE" \
-    ' phase=complete-job-fixture-check .*rc=0 .*reason=progress_command' \
-    "native summary missing non-dwell completion fixture evidence"
+require_native complete-job-fixture-check 'rc=0 .*reason=progress_command' 'non-dwell completion fixture'
 require_completion_runtime_evidence
-require_pattern "$STOCK" \
-    ' phase=complete-job-position .*running_z=[0-9][0-9.]* .*final_z=[0-9][0-9.]* .*delta_z=[1-9][0-9.]* .*rc=0' \
-    "stock summary missing completion Z travel evidence"
-require_pattern "$NATIVE_RESOURCE" \
-    ' phase=complete-job-position .*running_z=[0-9][0-9.]* .*final_z=[0-9][0-9.]* .*delta_z=[1-9][0-9.]* .*rc=0' \
-    "native summary missing completion Z travel evidence"
-require_pattern "$STOCK" \
-    ' phase=stock-driver-process .*deneb_printsvc=0 .*print_service_py=1 .*rc=0' \
+position=' phase=complete-job-position .*running_z=[0-9][0-9.]* .*final_z=[0-9][0-9.]* .*delta_z=[1-9][0-9.]* .*rc=0'
+require_pattern "$STOCK" "$position" "stock summary missing completion Z travel evidence"
+require_pattern "$NATIVE_RESOURCE" "$position" "native summary missing completion Z travel evidence"
+require_pattern "$STOCK" ' phase=stock-driver-process .*deneb_printsvc=0 .*print_service_py=1 .*rc=0' \
     "stock summary missing stock print_service.py process ownership evidence"
-require_pattern "$STOCK" \
-    'sample=initial .*pid=[0-9]+ .*command="?.*print_service.py' \
-    "stock summary missing initial print_service.py process evidence"
-require_pattern "$STOCK" \
-    'sample=final .*pid=[0-9]+ .*command="?.*print_service.py' \
-    "stock summary missing final print_service.py process evidence"
-reject_pattern "$STOCK" \
-    'sample=[^ ]+ .*command="?.*/usr/bin/deneb-printsvc' \
+for sample in initial final; do
+    require_pattern "$STOCK" "sample=$sample .*pid=[0-9]+ .*command=\"?.*print_service.py" \
+        "stock summary missing $sample print_service.py process evidence"
+done
+reject_pattern "$STOCK" 'sample=[^ ]+ .*command="?.*/usr/bin/deneb-printsvc' \
     "stock summary contains native deneb-printsvc process sample"
 require_printer_stop_phase heating false true
-for phase in job-running job-paused job-resumed cura-job-running \
-    preheat-abort-active active-abort-printing; do
+for phase in job-running job-paused $other_printing_phases; do
     require_printer_stop_phase "$phase" true true
 done
-for phase in initial native-enabled cooldown motion macro service-restarted \
-    job-aborted cura-job-aborted preheat-aborted active-aborted \
-    job-completed; do
+for phase in $idle_phases; do
     require_printer_stop_phase "$phase" false false
 done
 

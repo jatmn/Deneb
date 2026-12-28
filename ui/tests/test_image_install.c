@@ -161,22 +161,9 @@ static void web_scan(bool versions, int code, const char *expected)
 }
 #endif
 
-static void stock_payload(const char *name)
+static void stock_payload(void)
 {
-    unsigned char *bytes = calloc(1, STOCK_PAYLOAD_SIZE);
-    assert(bytes);
-    memcpy(bytes, "\x27\x05\x19\x56", 4);
-    write_fixture(name, bytes, STOCK_PAYLOAD_SIZE);
-    free(bytes);
-}
-
-static void stock_archive(const char *name)
-{
-    unsigned char *bytes = calloc(1, STOCK_ARCHIVE_SIZE);
-    assert(bytes);
-    memcpy(bytes, "\x1f\x8b\x08", 3);
-    write_fixture(name, bytes, STOCK_ARCHIVE_SIZE);
-    free(bytes);
+    store_sparse("usb/omega2.bin", STOCK_PAYLOAD_SIZE, "\x27\x05\x19\x56", 4, NULL, 0, 0);
 }
 
 static bool same_bytes(const char *name, const void *bytes, size_t length)
@@ -419,12 +406,10 @@ static void check_verdicts(void)
 #endif
     /* A test build, named 0.0.0-test+COMMIT by image/version.sh, has no
      * release version to order. */
-    assert(judge("usb/update.deneb", 0, "0.0.0-test+319359d207d3", "2022.4.4") == IMAGE_INSTALL_NO_VERSION);
-    assert(judge("usb/update.deneb", 0, "0.0.0-test+319359d207d3.dirty", "2022.4.4") == IMAGE_INSTALL_NO_VERSION);
-    assert(judge("usb/update.deneb", 0, "abcdef012345", "2022.4.4") == IMAGE_INSTALL_NO_VERSION);
-    assert(judge("usb/update.deneb", 0, "0.0.0", "2022.4.4") == IMAGE_INSTALL_NO_VERSION);
-    assert(judge("usb/update.deneb", 0, "", "2022.4.4") == IMAGE_INSTALL_NO_VERSION);
-    assert(judge("usb/update.deneb", 0, NULL, "2022.4.4") == IMAGE_INSTALL_NO_VERSION);
+    const char *unversioned[] = {"0.0.0-test+319359d207d3", "0.0.0-test+319359d207d3.dirty",
+                                 "abcdef012345", "0.0.0", "", NULL};
+    for (size_t i = 0; i < sizeof(unversioned) / sizeof(*unversioned); ++i)
+        assert(judge("usb/update.deneb", 0, unversioned[i], "2022.4.4") == IMAGE_INSTALL_NO_VERSION);
     /* Newer controller firmware: the image cannot program it yet. */
     assert(judge("usb/update.deneb", 0, "1.2.0", "2022.4.3") == IMAGE_INSTALL_CONTROLLER);
     assert(judge("usb/update.deneb", 0, "1.2.0", "2022.4.5") == IMAGE_INSTALL_CONTROLLER);
@@ -439,9 +424,9 @@ static void check_verdicts(void)
     sysupgrade_image("ultimaker_um2-connect");
     write_fixture("usb/openwrt.bin", data, used);
     assert(judge("usb/openwrt.bin", 0, "1.2.0", "2022.4.4") == IMAGE_INSTALL_RAW_OPENWRT);
-    stock_payload("usb/omega2.bin");
+    stock_payload();
     assert(judge("usb/omega2.bin", 0, "1.2.0", "2022.4.4") == IMAGE_INSTALL_STOCK);
-    stock_archive("usb/UM2C.img");
+    store_sparse("usb/UM2C.img", STOCK_ARCHIVE_SIZE, "\x1f\x8b\x08", 3, NULL, 0, 0);
     assert(judge("usb/UM2C.img", 0, "1.2.0", "2022.4.4") == IMAGE_INSTALL_STOCK_ARCHIVE);
     legacy_package("usb/old.deneb");
     assert(judge("usb/old.deneb", 0, "1.2.0", "2022.4.4") == IMAGE_INSTALL_LEGACY);
@@ -618,7 +603,7 @@ static void leave_installer(void)
 static void stick_fixtures(void)
 {
     write_update("usb/update.deneb", "ultimaker_um2-connect", "1.3.0");
-    stock_payload("usb/omega2.bin");
+    stock_payload();
     sysupgrade_image("ultimaker_um2-connect");
     write_fixture("usb/openwrt.bin", data, used);
     legacy_package("usb/old.deneb");
@@ -641,7 +626,7 @@ static void check_offer(void)
     assert(offered_count == 0 && lv_obj_has_state(install_button, LV_STATE_DISABLED));
     screen_mgr_pop();
     usign_exits(0);
-    stock_payload("usb/omega2.bin");
+    stock_payload();
 }
 
 static int index_of(const char *name)
@@ -785,6 +770,24 @@ static void check_refusals(void)
     assert(sysupgrade_calls() == 0);
 }
 
+static void expect_install_handoff(const char *command, const unsigned char *image, size_t size)
+{
+    tap(ui.confirm);
+    /* The updating state is drawn before the first write. */
+    assert(!strcmp(screen_mgr_current_name(), "install.updating") && sysupgrade_calls() == 0);
+    assert(!strcmp(lv_label_get_text(installing_status), locale_get("install.installing")));
+    run_write();
+    assert(sysupgrade_calls() == 1);
+    assert(same_bytes("sysupgrade.log", command, strlen(command)));
+    if (image)
+        assert(same_bytes("sysupgrade.image", image, size));
+    else
+        assert(file_size("sysupgrade.image") == (off_t)size);
+    assert(!strcmp(lv_label_get_text(installing_status), locale_get("install.installing")));
+    simulate_restart();
+    assert(!unlink("sysupgrade.image"));
+}
+
 static void check_update_install(void)
 {
     /* The stick changes after the copy. The checked copy is written. */
@@ -800,19 +803,7 @@ static void check_update_install(void)
            "{ echo call; printf '%s\\n' \"$@\"; } >> sysupgrade.log\n"
            "cat \"$last\" > sysupgrade.image\n"
            "test ! -f sysupgrade.fail\n");
-    tap(ui.confirm);
-    /* Nothing is written until the updating state has been drawn. */
-    assert(!strcmp(screen_mgr_current_name(), "install.updating") && sysupgrade_calls() == 0);
-    assert(!strcmp(lv_label_get_text(installing_status), locale_get("install.installing")));
-    run_write();
-    assert(sysupgrade_calls() == 1);
-    char expected[96];
-    snprintf(expected, sizeof(expected), "call\n%s\n", DENEB_INSTALL_FILE);
-    assert(same_bytes("sysupgrade.log", expected, strlen(expected)));
-    assert(same_bytes("sysupgrade.image", original, payload));
-    assert(!strcmp(lv_label_get_text(installing_status), locale_get("install.installing")));
-    simulate_restart();
-    assert(!unlink("sysupgrade.image"));
+    expect_install_handoff("call\n" DENEB_INSTALL_FILE "\n", original, payload);
     /* Restore the stick. */
     write_update("usb/update.deneb", "ultimaker_um2-connect", "1.3.0");
     free(original);
@@ -866,14 +857,7 @@ static void check_recovery_install(void)
 
     write_text("version", "1.3.0\n");
     assert(prepare_choice(index) == IMAGE_INSTALL_REINSTALL);
-    tap(ui.confirm);
-    assert(sysupgrade_calls() == 0);
-    run_write();
-    const char reinstall[] = "call\n" DENEB_INSTALL_FILE "\n";
-    assert(same_bytes("sysupgrade.log", reinstall, sizeof(reinstall) - 1));
-    assert(same_bytes("sysupgrade.image", data, payload));
-    simulate_restart();
-    assert(!unlink("sysupgrade.image"));
+    expect_install_handoff("call\n" DENEB_INSTALL_FILE "\n", data, payload);
 
     /* Both versions at maximum width. Keep the warning and destructive
      * action visible together at 320 x 240. */
@@ -915,14 +899,8 @@ static void check_recovery_install(void)
     assert(sysupgrade_calls() == 0);
 
     assert(prepare_choice(index) == IMAGE_INSTALL_DOWNGRADE);
-    tap(ui.confirm);
-    assert(sysupgrade_calls() == 0);
-    run_write();
-    const char downgrade[] = "call\n-n\n" DENEB_INSTALL_FILE "\n";
-    assert(same_bytes("sysupgrade.log", downgrade, sizeof(downgrade) - 1));
-    assert(same_bytes("sysupgrade.image", data, payload));
-    simulate_restart();
-    assert(!unlink("sysupgrade.image") && !unlink("expected"));
+    expect_install_handoff("call\n-n\n" DENEB_INSTALL_FILE "\n", data, payload);
+    assert(!unlink("expected"));
     write_text("version", "1.2.0\n");
     usign_exits(0);
 }
@@ -941,14 +919,7 @@ static void check_stock_install(void)
     /* Confirm: settings are not kept and the format check is skipped,
      * because the full SHA-256 of the copy was checked instead. */
     assert(prepare_choice(index_of("omega2.bin")) == IMAGE_INSTALL_STOCK);
-    tap(ui.confirm);
-    run_write();
-    char expected[96];
-    snprintf(expected, sizeof(expected), "call\n-n\n-F\n%s\n", DENEB_INSTALL_FILE);
-    assert(same_bytes("sysupgrade.log", expected, strlen(expected)));
-    assert(file_size("sysupgrade.image") == STOCK_PAYLOAD_SIZE);
-    simulate_restart();
-    assert(!unlink("sysupgrade.image"));
+    expect_install_handoff("call\n-n\n-F\n" DENEB_INSTALL_FILE "\n", NULL, STOCK_PAYLOAD_SIZE);
 }
 
 /* The stick changes between the scan and the choice: the copy is raw

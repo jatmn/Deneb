@@ -42,11 +42,6 @@ static void fail(int line, const char *what)
 }
 #define CHECK(condition) do { if (!(condition)) fail(__LINE__, #condition); } while (0)
 
-static void stop_controller(void)
-{
-    fake_halt(&f);
-}
-
 /* Its position differs from what the motors have counted. */
 static bool differs(void)
 {
@@ -73,7 +68,7 @@ static void turn(void)
         if (f.target[i] > 0)
             f.current[i] = f.target[i];
     if (++turns == stop_turn)
-        stop_controller();
+        fake_halt(&f);
     if (taken(alone))
         svc.last_status_probe_ms = fake_now_ms;
     if (taken(changes))
@@ -133,10 +128,12 @@ static void material(const char *action, int target)
         turn();
 }
 
-static void pause_print(void)
+static void pause_print(bool stop_before_park)
 {
     start_print();
     UNTIL(taken("G1 X40 Y40 E2"));
+    if (stop_before_park)
+        fake_halt(&f);
     request("PAUSE<{}");
     UNTIL(svc.status.state == DENEB_PRINT_STATE_PAUSED);
 }
@@ -149,16 +146,21 @@ static void resume_print(void)
 
 static void print_with_pause(void)
 {
-    pause_print();
+    pause_print(false);
     resume_print();
+}
+
+static void change_material(int target)
+{
+    material("set", target);
+    material("unload", target);
+    material("load", target);
 }
 
 static void change_in_pause(void)
 {
-    pause_print();
-    material("set", 215);
-    material("unload", 215);
-    material("load", 215);
+    pause_print(false);
+    change_material(215);
     fake_settings("");
     resume_print();
 }
@@ -201,9 +203,7 @@ static void level(void)
 
 static void load(void)
 {
-    material("set", 210);
-    material("unload", 210);
-    material("load", 210);
+    change_material(210);
 }
 
 static const struct {
@@ -275,7 +275,7 @@ static void test_stopped_before(void)
         for (int late = 0; late <= 200; late += 40) {
             for (idle = 0; idle < 8; ++idle) {
                 start(work);
-                stop_controller();
+                fake_halt(&f);
                 f.late = late;
                 bool finished = run_to_end(work);
                 CHECK(!finished && !said_done);
@@ -291,17 +291,24 @@ static void test_stopped_before(void)
     }
 }
 
-/* It stops in any turn of the work. */
-static void test_stops_meanwhile(void)
+/* Run each work once without interference. Its duration, reports, final
+ * motor positions and command log are the references for all three faults. */
+static void test_stops_and_reports(void)
 {
+    static char want[1024][64];
     for (size_t work = 0; work < WORKS; ++work) {
         start(work);
-        CHECK(run_to_end(work));
+        CHECK(run_to_end(work) && !noticed());
         int all = turns - TURNS_AFTER;
-        unsigned found = 0;
+        size_t count = f.count;
+        unsigned reports = f.reports;
         double end[3];
         memcpy(end, f.steps, sizeof(end));
+        memcpy(want, f.log, sizeof(want));
         fake_stop(&f, &svc);
+
+        /* The controller stops in any turn of the work. */
+        unsigned found = 0;
         for (int when = 1; when <= all; when += 1 + all / 150) {
             idle = when % 17;
             start(work);
@@ -318,6 +325,39 @@ static void test_stops_meanwhile(void)
         }
         idle = 0;
         CHECK(found > 0);
+
+        /* "ok" without a position must cause another request. Without
+         * any reports at all, the operation must never complete. */
+        for (unsigned first = 1; first <= reports; first += 1 + reports / 60) {
+            /* A pause waits a minute for a lost one, and then ends the print. */
+            for (unsigned some = 1; some <= 4 && work != 1 && work != 2; some += 3) {
+                start(work);
+                f.lose_report = first;
+                f.lose_reports = some;
+                CHECK(run_to_end(work) && f.count == count && arrived(end));
+                fake_stop(&f, &svc);
+            }
+        }
+        for (int stopped = 0; stopped < 2; ++stopped) {
+            start(work);
+            if (stopped)
+                fake_halt(&f);
+            f.lose_report = 1;
+            f.lose_reports = -1U;
+            CHECK(!run_to_end(work) && !noticed() && !said_done);
+            CHECK(svc.status.fault && svc.status.error.code == DENEB_ERROR_SERIAL);
+            CHECK(turns < 4000);
+            fake_stop(&f, &svc);
+        }
+
+        /* One wrong report between correct ones must be harmless. */
+        for (unsigned bad = 1; bad <= reports; bad += 1 + reports / 100) {
+            start(work);
+            f.bad_report = bad;
+            CHECK(run_to_end(work));
+            CHECK(f.count == count && !memcmp(want, f.log, count * sizeof(want[0])));
+            fake_stop(&f, &svc);
+        }
     }
 }
 
@@ -331,15 +371,9 @@ static void test_stops_in_a_pause(void)
         turn_ms = 5 + kind / KINDS * 10;
         start(1);
         if (!setjmp(ended)) {
-            if (kind % KINDS == PAUSE) {
-                start_print();
-                UNTIL(taken("G1 X40 Y40 E2"));
-                stop_controller();
-                request("PAUSE<{}");
-                UNTIL(svc.status.state == DENEB_PRINT_STATE_PAUSED);
-            } else {
-                pause_print();
-                stop_controller();
+            pause_print(kind % KINDS == PAUSE);
+            if (kind % KINDS != PAUSE) {
+                fake_halt(&f);
                 if (kind % KINDS == RESUME) {
                     request("RESUME<{}");
                     UNTIL(svc.status.state == DENEB_PRINT_STATE_PRINTING);
@@ -372,7 +406,7 @@ static void test_stops_in_the_finish(void)
                 }
                 start_print();
                 UNTIL(taken("G28 X Y"));
-                stop_controller();
+                fake_halt(&f);
                 f.lose_report = f.reports + (unsigned)lost;
                 f.lose_reports = lost > 0;
                 UNTIL(taken("M84"));
@@ -387,46 +421,14 @@ static void test_stops_in_the_finish(void)
     turn_ms = 20;
 }
 
-/* The controller answers a request for the position with "ok" alone. It is asked again,
- * and without any report nothing is done. */
-static void test_lost_reports(void)
+static void test_damaged_reports(void)
 {
-    for (size_t work = 0; work < WORKS; ++work) {
-        start(work);
-        CHECK(run_to_end(work));
-        size_t count = f.count;
-        unsigned reports = f.reports;
-        double end[3];
-        memcpy(end, f.steps, sizeof(end));
-        fake_stop(&f, &svc);
-        for (unsigned first = 1; first <= reports; first += 1 + reports / 60) {
-            /* A pause waits a minute for a lost one, and then ends the print. */
-            for (unsigned some = 1; some <= 4 && work != 1 && work != 2; some += 3) {
-                start(work);
-                f.lose_report = first;
-                f.lose_reports = some;
-                CHECK(run_to_end(work) && f.count == count && arrived(end));
-                fake_stop(&f, &svc);
-            }
-        }
-        for (int stopped = 0; stopped < 2; ++stopped) {
-            start(work);
-            if (stopped)
-                stop_controller();
-            f.lose_report = 1;
-            f.lose_reports = -1U;
-            CHECK(!run_to_end(work) && !noticed() && !said_done);
-            CHECK(svc.status.fault && svc.status.error.code == DENEB_ERROR_SERIAL);
-            CHECK(turns < 4000);
-            fake_stop(&f, &svc);
-        }
-    }
     /* A damaged one shows neither a move nor a stop. */
     for (const char *axis = "XYZ"; *axis; ++axis) {
         start(HOME);
         if (!setjmp(ended)) {
             home();
-            stop_controller();
+            fake_halt(&f);
             said_done = false; /* that one was */
             f.damaged = *axis;
             *axis == 'X' ? move_x() : *axis == 'Y' ? move_y() : move_z();
@@ -450,7 +452,7 @@ static void test_short_moves(void)
     start(HOME);
     if (!setjmp(ended)) {
         home();
-        stop_controller();
+        fake_halt(&f);
         said_done = false; /* that one was */
         by_hand("GCODE<[\"G28 X\"]");
         by_hand("GCODE<[\"G91\",\"G1 X0.3\",\"G90\"]");
@@ -461,28 +463,6 @@ static void test_short_moves(void)
     CHECK(!said_done);
     check_noticed();
     fake_stop(&f, &svc);
-}
-
-/* One wrong report changes nothing, whichever it is, and neither does another one after
- * a report that is right. */
-static void test_wrong_reports(void)
-{
-    static char want[1024][64];
-    for (size_t work = 0; work < WORKS; ++work) {
-        start(work);
-        CHECK(run_to_end(work));
-        size_t count = f.count;
-        unsigned reports = f.reports;
-        memcpy(want, f.log, sizeof(want));
-        fake_stop(&f, &svc);
-        for (unsigned bad = 1; bad <= reports; bad += 1 + reports / 100) {
-            start(work);
-            f.bad_report = bad;
-            CHECK(run_to_end(work));
-            CHECK(f.count == count && !memcmp(want, f.log, count * sizeof(want[0])));
-            fake_stop(&f, &svc);
-        }
-    }
 }
 
 /* What a controller that works can report. Each work ends as usual. */
@@ -526,7 +506,8 @@ static void test_no_false_alarm(void)
     }
     idle = 0;
     for (size_t work = 0; work < WORKS; ++work) {
-        for (int n = 0; n < 4; ++n) {
+        /* Zero travel and on-time reports are the reference above. */
+        for (int n = 1; n < 4; ++n) {
             start(work);
             f.no_count = n == 3;
             f.travel = travel[n % 3];
@@ -547,7 +528,7 @@ static void test_no_false_alarm(void)
             fake_stop(&f, &svc);
         }
         start(HOME);
-        stop_controller();
+        fake_halt(&f);
         f.cut_report = cut;
         CHECK(!run_to_end(HOME) && !said_done);
         fake_stop(&f, &svc);
@@ -558,7 +539,7 @@ static void test_no_false_alarm(void)
 static void test_works_again(void)
 {
     start(0);
-    stop_controller();
+    fake_halt(&f);
     CHECK(!run_to_end(0));
     check_noticed();
     fake_restart(&f);
@@ -578,12 +559,11 @@ int main(void)
     snprintf(search, sizeof(search), "%s:%s", folder, getenv("PATH"));
     assert(!setenv("PATH", search, 1));
     test_stopped_before();
-    test_stops_meanwhile();
+    test_stops_and_reports();
     test_stops_in_a_pause();
     test_stops_in_the_finish();
-    test_lost_reports();
+    test_damaged_reports();
     test_short_moves();
-    test_wrong_reports();
     test_no_false_alarm();
     test_works_again();
     assert(!unlink("uci") && !unlink(path) && !chdir("/") && !rmdir(folder));

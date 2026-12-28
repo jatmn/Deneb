@@ -207,15 +207,6 @@ static void check_usb(void)
     assert(!rmdir("usb"));
 }
 
-static void write_sparse(const char *name, off_t size, const void *head, size_t head_length, off_t tail)
-{
-    int fd = open(name, O_CREAT | O_WRONLY | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0600);
-    assert(fd >= 0 && write(fd, head, head_length) == (ssize_t)head_length && !ftruncate(fd, size));
-    if (tail)
-        assert(pwrite(fd, "DENEB002", 8, tail) == 8);
-    assert(!close(fd));
-}
-
 /* The stick stops answering while a stock-sized file is hashed, after the
  * 8-byte trailer read and the header read have succeeded. */
 static atomic_bool fail_stock_reads;
@@ -238,11 +229,11 @@ static void check_usb_kinds(void)
     char deneb[100] = "test";
     memcpy(deneb + sizeof(deneb) - 72, "DENEB002", 8);
     write_fixture("usb/update.deneb", deneb, sizeof(deneb));
-    write_sparse("usb/huge.bin", 0x1f30000 + 1, "x", 1, 0x1f30000 + 1 - 72);
+    store_sparse("usb/huge.bin", 0x1f30000 + 1, "x", 1, "DENEB002", 8, 0x1f30000 + 1 - 72);
     static const unsigned char gzip[] = {0x1f, 0x8b, 0x08};
     /* This target swaps in a synthetic UltiMaker identity: the size and
      * SHA-256 of these 4096 bytes. */
-    write_sparse("usb/firmware.img", STOCK_ARCHIVE_SIZE, gzip, sizeof(gzip), 0);
+    store_sparse("usb/firmware.img", STOCK_ARCHIVE_SIZE, gzip, sizeof(gzip), NULL, 0, 0);
 
     unsigned char openwrt[96] = {0x27, 0x05, 0x19, 0x56};
     uint32_t crc = crc32_ieee(openwrt, 64);

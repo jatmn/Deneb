@@ -73,23 +73,29 @@ static void measured(const char *line)
     ack();
 }
 
+enum { PANEL_FRAME_SIZE = 1536 };
+
+static int panel_read(deneb_backend_status_state_t *panel, size_t capacity)
+{
+    char frame[PANEL_FRAME_SIZE];
+    assert(capacity <= sizeof(frame));
+    int n = deneb_status_serialize_frame(&svc.status, frame, capacity);
+    assert(n > 6 && (size_t)n < capacity);
+    assert(!strncmp(frame, "10001<", 6) && frame[n - 1] == '}');
+    assert(!deneb_status_state_apply_json_span(panel, NULL, frame + 6, n - 6, NULL, 0, NULL, 0));
+    return n;
+}
+
 static void check_panel_sample(bool ready)
 {
-    char frame[1536];
     deneb_backend_status_state_t panel = {0};
-    int n = deneb_status_serialize_frame(&svc.status, frame, sizeof(frame));
-    assert(n > 6 && !strncmp(frame, "10001<", 6));
-    assert(!deneb_status_state_apply_json_span(&panel, NULL, frame + 6, n - 6,
-                                               NULL, 0, NULL, 0));
+    int n = panel_read(&panel, PANEL_FRAME_SIZE);
     assert(panel.material_sample_ms == (ready ? (uint64_t)svc.status.material_sample_ms : 0));
     assert(!!panel.material_sample_ms == ready);
     if (ready) {
         /* A full frame must still deliver Stop and the actual heater targets.
          * An omitted probe must clear the previous sample on the panel. */
-        int shorter = deneb_status_serialize_frame(&svc.status, frame, (size_t)n);
-        assert(shorter > 6 && shorter < n && frame[shorter - 1] == '}');
-        assert(!deneb_status_state_apply_json_span(&panel, NULL, frame + 6, shorter - 6,
-                                                   NULL, 0, NULL, 0));
+        assert(panel_read(&panel, (size_t)n) < n);
         assert(!panel.material_sample_ms && panel.nozzle_temp_set == 210 && panel.native_stop_allowed);
     }
 }
@@ -97,11 +103,8 @@ static void check_panel_sample(bool ready)
 /* What the panel is told that the running operation does */
 static int panel_phase(void)
 {
-    char frame[1536];
     deneb_backend_status_state_t panel = {0};
-    int n = deneb_status_serialize_frame(&svc.status, frame, sizeof(frame));
-    assert(n > 6 && !deneb_status_state_apply_json_span(&panel, NULL, frame + 6, n - 6,
-                                                        NULL, 0, NULL, 0));
+    panel_read(&panel, PANEL_FRAME_SIZE);
     assert(!panel.material_phase || panel.manual_state == DENEB_MANUAL_RUNNING);
     return panel.material_phase;
 }
@@ -188,14 +191,17 @@ static void heat(void)
     measured("T0:210/210\n");
 }
 
-static void cancel(void)
+static void cancel(bool in_flight)
 {
     char reply[128];
     assert(!deneb_job_control_cancel_manual(&svc, svc.status.manual_id, reply, sizeof(reply)));
-    ack(); /* what the controller was busy with */
+    if (in_flight)
+        ack(); /* what the controller was busy with */
     for (int i = 0; i < 16 && svc.abort_cleanup_pending; i++) {
         assert(svc.status.manual_state == DENEB_MANUAL_CANCELLING);
         assert(deneb_job_control_poll_abort_cleanup(&svc) >= 0);
+        if (!in_flight && !i)
+            assert(strstr(sent_lines(), "M401"));
         ack();
     }
     assert(svc.status.manual_state == DENEB_MANUAL_CANCELLED && !svc.status.head_t_set);
@@ -220,7 +226,7 @@ static void check_park(const char *dir)
     const char *sent = sent_lines();
     assert(strstr(sent, "G28 Z") && !strstr(sent, "G28 X") && !strstr(sent, "M104"));
     assert(panel_phase() == DENEB_MATERIAL_PHASE_PARK);
-    cancel();
+    cancel(true);
     assert(!panel_phase());
     sent = sent_lines();
     assert(strstr(sent, "M401") && strstr(sent, "M104 S0") && !strstr(sent, "M104 S210"));
@@ -373,10 +379,7 @@ static void check_occupied_plate(void)
  * when the person sees clean filament. */
 static void check_load_end(void)
 {
-    static const char *const planned[] = {"M400", "G92 E0", "G1 E-2 F1500", "M400",
-                                          "M104 S0", "M400", NULL};
-    static const char *const early[] = {"M401", "G92 E0", "G1 E-2 F1500", "M400",
-                                        "M104 S0", "M400", NULL};
+    const char *end[] = {NULL, "G92 E0", "G1 E-2 F1500", "M400", "M104 S0", "M400", NULL};
     for (int run = 0; run < 4; run++) {
         bool done = run & 1, lost = run & 2;
         heat();
@@ -414,7 +417,8 @@ static void check_load_end(void)
         assert(svc.gcode_queue_active && svc.status.head_t_set == 210);
         drain();
         const char *sent = sent_lines();
-        in_order(sent, done ? early : planned);
+        end[0] = done ? "M401" : "M400";
+        in_order(sent, end);
         assert(done || !strstr(sent, "M401"));
         assert(!svc.status.head_t_set && svc.status.state == DENEB_PRINT_STATE_IDLE);
         assert(action("finish", 0, 0) < 0);
@@ -423,7 +427,7 @@ static void check_load_end(void)
     assert(!action("unload", 210, 210));
     hold();
     assert(action("finish", 210, 210) < 0); /* an unload has no early end */
-    cancel();
+    cancel(true);
 }
 
 int main(int argc, char **argv)
@@ -436,31 +440,25 @@ int main(int argc, char **argv)
     deneb_print_service_init(&svc);
     svc.serial.fd = wire[0];
     svc.serial_ready = 1;
-    assert(submit("GCODE<[\"G92 E0\",\"G1 E360 F90\"]") < 0);
-    assert(submit("GCODE<[\"n50g1e-1f60\"]") < 0);
-    assert(submit("GCODE<[\"G280\"]") < 0);
-    assert(submit("GCODE<[\"G1 X1\",\"G1E1\"]") < 0);
-    assert(submit("GCODE<[\"G0 10\"]") < 0);
-    assert(submit("GCODE<[\"G 0 280\"]") < 0);
-    assert(submit("GCODE<[\"G0 11\"]") < 0);
-    assert(submit("GCODE<[\"M0 302\"]") < 0);
-    assert(submit("GCODE<[\"M3 02 S0\"]") < 0);
-    assert(submit("GCODE<[\"G1 0\"]") < 0);
-    assert(submit("GCODE<[\"G1 1\"]") < 0);
-    assert(submit("GCODE<[\"M65838\"]") < 0);
-    assert(submit("GCODE<[\"G+010\"]") < 0);
-    assert(submit("GCODE<[\"M302 S0\"]") < 0);
-    assert(submit("GCODE<[\"M92 X40\"]") < 0);
-    assert(submit("GCODE<[\"G90\",\"m092Z800\"]") < 0);
-    assert(submit("GCODE<[\"G1 X1 M302 S0\"]") < 0);
-    assert(submit("GCODE<[\"G1X1G10\"]") < 0);
-    assert(submit("GCODE<[\"M105 G90\"]") < 0);
-    assert(submit("GCODE<[\"n3m0302s0\"]") < 0);
-    assert(submit("GCODE<[\"G1 X1 ;comment\nG1 E1\"]") < 0);
-    assert(submit("GCODE<[\"M117 hello\rG1 E1\"]") < 0);
-    assert(!svc.gcode_queue_active && !svc.flow.sent_count);
-    assert(submit("GCODE<[\"G92 E0\",\"G1 E360 F60\"]") < 0);
-    assert(submit("GCODE<[\"G92 E0\",\"G1 E-360 F300\"]") < 0);
+    static const char *const refused[] = {
+        /* Extrusion in a batch, with a line number or after a comment */
+        "GCODE<[\"G92 E0\",\"G1 E360 F90\"]", "GCODE<[\"n50g1e-1f60\"]",
+        "GCODE<[\"G1 X1\",\"G1E1\"]", "GCODE<[\"G1 X1 ;comment\nG1 E1\"]",
+        "GCODE<[\"M117 hello\rG1 E1\"]", "GCODE<[\"G92 E0\",\"G1 E360 F60\"]",
+        "GCODE<[\"G92 E0\",\"G1 E-360 F300\"]",
+        /* Spaces, signs, leading zeroes and overflow in a command number */
+        "GCODE<[\"G280\"]", "GCODE<[\"G0 10\"]", "GCODE<[\"G 0 280\"]", "GCODE<[\"G0 11\"]",
+        "GCODE<[\"M0 302\"]", "GCODE<[\"M3 02 S0\"]", "GCODE<[\"G1 0\"]",
+        "GCODE<[\"G1 1\"]", "GCODE<[\"M65838\"]", "GCODE<[\"G+010\"]",
+        "GCODE<[\"n3m0302s0\"]",
+        /* Cold extrusion, steps per unit and extra commands on one line */
+        "GCODE<[\"M302 S0\"]", "GCODE<[\"M92 X40\"]", "GCODE<[\"G90\",\"m092Z800\"]",
+        "GCODE<[\"G1 X1 M302 S0\"]", "GCODE<[\"G1X1G10\"]", "GCODE<[\"M105 G90\"]",
+    };
+    for (size_t i = 0; i < sizeof(refused) / sizeof(*refused); ++i) {
+        assert(submit(refused[i]) < 0);
+        assert(!svc.gcode_queue_active && !svc.flow.sent_count);
+    }
     assert(submit("MACRO<{\"macro\":\"deneb_material\",\"action\":\"set\",\"target\":210,\"previous\":0}x") < 0);
     assert(action("load", 0, 0) < 0);
     svc.job_active = 1;
@@ -562,14 +560,7 @@ int main(int argc, char **argv)
     long long now = deneb_service_context_monotonic_ms();
     assert(svc.material_drain_ms > now + 175000 && svc.material_drain_ms <= now + 182000);
     assert(deneb_job_control_cancel_manual(&svc, prior, reply, sizeof(reply)) < 0);
-    assert(!deneb_job_control_cancel_manual(&svc, svc.status.manual_id, reply, sizeof(reply)));
-    for (int i = 0; i < 16 && svc.abort_cleanup_pending; i++) {
-        assert(svc.status.manual_state == DENEB_MANUAL_CANCELLING);
-        assert(deneb_job_control_poll_abort_cleanup(&svc) >= 0);
-        if (!i) assert(strstr(sent_lines(), "M401"));
-        ack();
-    }
-    assert(svc.status.manual_state == DENEB_MANUAL_CANCELLED && svc.status.head_t_set == 0);
+    cancel(false);
     check_panel_sample(false);
     heat();
     assert(!action("feed", 210, 210)); /* does not wait for the stopped load */

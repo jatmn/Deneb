@@ -155,14 +155,8 @@ static void test_start(void)
             wait_off(5000);
             check_ready_and_stop();
         }
-    }
-}
 
-/* A print was cut short, and its last moves still run. The commands need no
- * place in the full planner, and each of them goes out once. */
-static void test_full_planner(void)
-{
-    for (size_t i = 0; i < sizeof(startup_numbers) / sizeof(startup_numbers[0]); ++i) {
+        /* A print was cut short and the planner is still full. */
         start(startup_numbers[i], 210, 60);
         f.moves = 15;
         wait_off(2000);
@@ -183,33 +177,26 @@ static void test_garbled_number(void)
     }
 }
 
-/* One of the commands or its answer gets lost. It takes none of them twice. */
-static void test_full_planner_and_loss(void)
-{
-    static const char *const bad[] = {"M104 S0", "M140 S0", "M401", "M105"};
-    for (unsigned i = 0; i < 4 * 2; ++i) {
-        start(37, 210, 60);
-        f.moves = 15;
-        f.bad = bad[i % 4];
-        *(i / 4 % 2 ? &f.unheard : &f.lost) = 1;
-        wait_off(3000);
-        assert(f.count == 3 && !strcmp(f.log[0], "M104 S0") &&
-               !strcmp(f.log[1], "M140 S0") && !strcmp(f.log[2], "M401"));
-        check_ready_and_stop();
-    }
-}
-
-/* Whatever gets lost, all three commands are sent until they arrive. */
+/* Lose the command or its answer. A full planner must still accept each
+ * shutdown command once, in order, without waiting for a free place. */
 static void test_trouble(void)
 {
-    static const char *const bad[] = {NULL, "M104 S0", "M140 S0", "M401", "M105", "M115"};
-    for (size_t i = 0; i < 4 * sizeof(bad) / sizeof(bad[0]); ++i) {
-        unsigned times = i % 4 < 2 ? 1 : 3;
-        start(37, 210, 60);
-        f.bad = bad[i / 4];
-        *(i % 2 ? &f.unheard : &f.lost) = times;
-        wait_off(30000);
-        check_ready_and_stop();
+    static const char *const bad[] = {"M104 S0", "M140 S0", "M401", "M105", NULL, "M115"};
+    static const struct { unsigned losses; bool full; } trials[] = {{1, false}, {3, false}, {1, true}};
+    for (size_t trial = 0; trial < sizeof(trials) / sizeof(*trials); ++trial) {
+        bool full = trials[trial].full;
+        size_t commands = full ? 4 : sizeof(bad) / sizeof(bad[0]);
+        for (size_t i = 0; i < 2 * commands; ++i) {
+            start(37, 210, 60);
+            f.bad = bad[i / 2];
+            f.moves = full ? 15 : 0;
+            *(i % 2 ? &f.unheard : &f.lost) = trials[trial].losses;
+            wait_off(full ? 3000 : 30000);
+            if (full)
+                assert(f.count == 3 && !strcmp(f.log[0], "M104 S0") &&
+                       !strcmp(f.log[1], "M140 S0") && !strcmp(f.log[2], "M401"));
+            check_ready_and_stop();
+        }
     }
 }
 
@@ -282,9 +269,7 @@ static void test_fault(void)
 int main(void)
 {
     test_start();
-    test_full_planner();
     test_garbled_number();
-    test_full_planner_and_loss();
     test_trouble();
     test_loss_at_the_limit();
     test_silent_controller();

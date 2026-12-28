@@ -64,61 +64,42 @@ static void drain(deneb_print_service_t *svc)
     assert(svc->status.manual_state == DENEB_MANUAL_COMPLETE);
 }
 
-/* Follow the queued macro of a step as the controller would. The head may
- * cross the plate only with the plate lowered, and a wheel is turned only
- * when the nozzle stands above it at the calibration height. */
-static void check_level_motion(const deneb_print_service_t *svc, unsigned index)
+/* The tracked macros have three paths. Check every queued command, including
+ * clearance before crossing a clip, approach speed and release after M400. */
+static void run_level_step(deneb_print_service_t *svc, unsigned index, uint64_t previous,
+                           bool expect_reset)
 {
-    static const struct { double x, y; } wheel[] = {
-        {122, 216}, {222, 40}, {23, 40}, {122, 216}
+    static const char *const wheel[] = {
+        "G1 X122 Y216 F6000", "G1 X222 Y40 F6000", "G1 X23 Y40 F6000", "G1 X122 Y216 F6000"
     };
-    static double x, y, z;
-    static bool homed;
-    bool absolute = false, stopped = false, released = false;
-
-    if (index == DENEB_BUILDPLATE_LEVEL_STEP_1)
-        homed = false;
-    for (int i = 0; i < svc->gcode_queue_count; ++i) {
-        const char *line = svc->gcode_queue[i];
-        if (!strcmp(line, "G90")) {
-            absolute = true;
-        } else if (!strcmp(line, "G28 Z")) {
-            z = 205;
-        } else if (!strcmp(line, "G28 X Y")) {
-            /* The nozzle may stand on the plate from an earlier attempt. */
-            assert(z >= 5);
-            x = y = 0;
-            homed = true;
-        } else if (!strcmp(line, "M400")) {
-            stopped = true;
-        } else if (!strcmp(line, "M18")) {
-            assert(stopped);
-            released = true;
-        } else {
-            double to_x = x, to_y = y, to_z = z, feed;
-            assert(absolute && homed);
-            if (sscanf(line, "G1 X%lf Y%lf F%lf", &to_x, &to_y, &feed) == 3)
-                assert(z >= 5);
-            else
-                assert(sscanf(line, "G1 Z%lf F%lf", &to_z, &feed) == 2);
-            /* Homing leaves the head above a plate clip. */
-            assert(to_z >= z || (index < DENEB_BUILDPLATE_LEVEL_STEP_FINISH &&
-                                x == wheel[index].x && y == wheel[index].y));
-            /* Approach the plate slowly. */
-            assert(feed > 0 && (to_z >= 5 || feed <= 300));
-            x = to_x;
-            y = to_y;
-            z = to_z;
-            stopped = false;
-        }
+    bool first = index == DENEB_BUILDPLATE_LEVEL_STEP_1;
+    bool finish = index == DENEB_BUILDPLATE_LEVEL_STEP_FINISH;
+    assert(!step(svc, index, previous));
+    size_t i = 0;
+    if (expect_reset) {
+        assert(!strcmp(svc->gcode_queue[i++], "G90"));
+        assert(!strcmp(svc->gcode_queue[i++], "M206 X0 Y0 Z0"));
     }
-    assert(absolute && homed && stopped);
-    if (index == DENEB_BUILDPLATE_LEVEL_STEP_FINISH) {
-        assert(released && z > 200 && x == 0 && y == 0);
-        return;
+    assert(!strcmp(svc->gcode_queue[i++], "G90"));
+    if (first || finish) {
+        assert(!strcmp(svc->gcode_queue[i++], "G28 Z"));
+        assert(!strcmp(svc->gcode_queue[i++], "G28 X Y"));
     }
-    assert(!released && x == wheel[index].x && y == wheel[index].y);
-    assert(z > 0 && z <= 0.15);
+    if (!finish) {
+        if (!first)
+            assert(!strcmp(svc->gcode_queue[i++], "G1 Z5 F6000"));
+        assert(!strcmp(svc->gcode_queue[i++], wheel[index]));
+        if (first)
+            assert(!strcmp(svc->gcode_queue[i++], "G1 Z5 F6000"));
+        assert(!strcmp(svc->gcode_queue[i++], "G1 Z0.1 F300"));
+    }
+    assert(!strcmp(svc->gcode_queue[i++], "M400"));
+    if (finish)
+        assert(!strcmp(svc->gcode_queue[i++], "M18"));
+    /* The service adds a final drain after the macro's own stop. */
+    assert(!strcmp(svc->gcode_queue[i++], "M400"));
+    assert(i == svc->gcode_queue_count);
+    drain(svc);
 }
 
 static void test_manual_travel(int fd)
@@ -229,9 +210,9 @@ int main(void)
     assert(svc.status.manual_state == DENEB_MANUAL_CANCELLED && !svc.next_level_step);
     assert(step(&svc, 1, first) < 0);
 
-    /* Between steps Cancel retires the successor without any serial I/O. */
-    assert(!step(&svc, 0, 0));
-    drain(&svc);
+    /* Only the interrupted move above invalidated the manual position.
+     * Between steps Cancel retires the successor without any serial I/O. */
+    run_level_step(&svc, 0, 0, true);
     first = svc.status.manual_id;
     unsigned sent = svc.flow.sent_count;
     assert(submit(&svc, last_frame) < 0);
@@ -246,8 +227,7 @@ int main(void)
     assert(svc.flow.sent_count == sent && !svc.abort_cleanup_pending);
     assert(step(&svc, 1, first) < 0);
 
-    assert(!step(&svc, 0, 0));
-    drain(&svc);
+    run_level_step(&svc, 0, 0, false);
     first = svc.status.manual_id;
     assert(!submit(&svc, "GCODE<[\"G90\"]"));
     assert(!(svc.status.manual_id & DENEB_MANUAL_REQUEST_BIT));
@@ -258,14 +238,12 @@ int main(void)
     assert(step(&svc, 1, first) < 0);
     assert(step(&svc, 1, svc.status.manual_id) < 0);
 
-    assert(!step(&svc, 0, 0));
-    drain(&svc);
+    run_level_step(&svc, 0, 0, false);
     svc.manual_deadline_ms = 1;
     assert(step(&svc, 1, svc.status.manual_id) < 0);
 
     /* The wizard disappeared after Step 1. No Next or Cancel arrives. */
-    assert(!step(&svc, 0, 0));
-    drain(&svc);
+    run_level_step(&svc, 0, 0, false);
     uint64_t abandoned = svc.status.manual_id;
     sent = svc.flow.sent_count;
     deneb_gcode_control_refresh_manual_status(&svc);
@@ -280,17 +258,12 @@ int main(void)
     assert(!svc.gcode_queue_active && svc.flow.sent_count == sent);
     assert(step(&svc, 1, abandoned) < 0);
 
-    assert(!step(&svc, 0, 0));
-    check_level_motion(&svc, 0);
-    drain(&svc);
+    run_level_step(&svc, 0, 0, false);
     assert(step(&svc, 1, first) < 0);
     assert(step(&svc, 2, svc.status.manual_id) < 0);
     assert(submit(&svc, "MACRO<{\"macro\":\"buildplate_level_step2.gcode\"}") < 0);
-    for (int i = 1; i <= DENEB_BUILDPLATE_LEVEL_STEP_FINISH; ++i) {
-        assert(!step(&svc, i, svc.status.manual_id));
-        check_level_motion(&svc, i);
-        drain(&svc);
-    }
+    for (int i = 1; i <= DENEB_BUILDPLATE_LEVEL_STEP_FINISH; ++i)
+        run_level_step(&svc, i, svc.status.manual_id, false);
     assert(!svc.next_level_step);
     svc.status.head_t_set = 100;
     assert(step(&svc, 0, 0) < 0);
