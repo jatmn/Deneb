@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-#undef NDEBUG
+#include "../../common/tests/fixture_host.h"
 #include "admin_settings.h"
 #include "background_action.h"
 #include "locale.h"
@@ -7,7 +7,6 @@
 #include "ui_theme.h"
 #include "lvgl_fixture.h"
 #include "settings_fixture.h"
-#include "../../common/tests/fixture_host.h"
 #include <stdatomic.h>
 
 extern const screen_ops_t screen_settings;
@@ -169,7 +168,7 @@ int main(int argc, char **argv)
     hold = true;
     tap_enabled(button("diagnostics.on"));
     assert(lv_obj_is_disabled(button("diagnostics.off")));
-    lv_obj_send_event(button("diagnostics.off"), LV_EVENT_CLICKED, NULL);
+    send_click(button("diagnostics.off"));
     screen_mgr_pop();
     /* The pending sound write must not block or populate the other page. */
     open_page("settings.job_warnings");

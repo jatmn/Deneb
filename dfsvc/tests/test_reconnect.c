@@ -2,7 +2,6 @@
 #include "../../common/tests/fixture_host.h"
 #include <pthread.h>
 #include <signal.h>
-#include <sys/file.h>
 #include <zmq.h>
 
 static char g_test_status_file[256];
@@ -108,8 +107,7 @@ static void reconnect_cycles(void *input, void *output)
     unsigned baseline = count_fd_entries(false);
     bool want = false, requested = false;
     for (int i = 0; i < 256; ++i) {
-        char bridge[48];
-        snprintf(bridge, sizeof(bridge), "deneb/df-bridge/%d", 1000 + i);
+        char *bridge = fixture_text(48, "deneb/df-bridge/%d", 1000 + i);
         publish_request(output, bridge, CONNECT_SERVICE "@execute|D1");
         wait_for_retry(input, input, 1, &want, &requested);
         assert(want && requested);

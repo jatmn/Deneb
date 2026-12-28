@@ -2,13 +2,11 @@
 /* Compares the position tracker with a small model of the published Connect
  * controller source: get_coordinates(), prepare_move(), mc_arc(),
  * plan_set_position(), G28, G92, M84 and M206. */
+#include "../../common/tests/fixture_host.h"
 #include "connect_arc.h"
 #include "gcode_rewrite.h"
 #include "position_tracker.h"
 #include "print_profile.h"
-
-#include <assert.h>
-#include <stdio.h>
 
 enum { X, Y, Z, E };
 #define TOP 205.0 /* of the build volume */
@@ -637,8 +635,8 @@ static void test_arcs(void)
         double turn = i % 8 ? (chance() - 0.5) * (0.01 + 2e-5 * radius) / radius : 7 * chance();
         double I = -radius * cos(angle), J = -radius * sin(angle);
         bool clockwise = i % 4 < 2;
-        snprintf(arc, sizeof(arc), "G%d X%.4f Y%.4f I%.4f J%.4f E1", clockwise ? 2 : 3,
-                 105 + I + end * cos(angle + turn), 100 + J + end * sin(angle + turn), I, J);
+        fixture_format(arc, "G%d X%.4f Y%.4f I%.4f J%.4f E1", clockwise ? 2 : 3,
+                            105 + I + end * cos(angle + turn), 100 + J + end * sin(angle + turn), I, J);
         t = (deneb_position_tracker_t){
             .position = {105, 100, 1, 0}, .known = {true, true, true, true},
             .start = {105, 100, 1, 0}, .start_known = {true, true, true, true},

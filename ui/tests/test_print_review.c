@@ -1,7 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 /* USB print preparation: the G-code preview reader, its fallback and the
  * mismatch page. Every fixture is generated here; none is a slicer file. */
-#undef NDEBUG
 #include "binary_fixture.h"
 #include "../src/screens/screen_print.c"
 #include "command_format.h"
@@ -10,9 +9,7 @@
 #include "fat_fixture.h"
 #include "lvgl_fixture.h"
 
-#include "../../common/tests/fixture_host.h"
 #include <stdint.h>
-#include <sys/file.h>
 #include <sys/statvfs.h>
 #include <sys/syscall.h>
 
@@ -221,8 +218,7 @@ static void put_block(buf_t *b, const buf_t *png, unsigned w, unsigned h,
 {
     char *encoded = fixture_base64(png->data, png->size);
     size_t length = strlen(encoded);
-    char line[96];
-    snprintf(line, sizeof(line), "; thumbnail begin %ux%u %ld%s", w, h, (long)length + skew, eol);
+    char *line = fixture_text(96, "; thumbnail begin %ux%u %ld%s", w, h, (long)length + skew, eol);
     put_text(b, line);
     for (size_t i = 0; i < length; i += width) {
         put_text(b, "; ");
@@ -495,7 +491,7 @@ static void wait_for_page(const char *text)
 static void click(const char *text)
 {
     wait_for_page(text);
-    lv_obj_send_event(visible_button(text), LV_EVENT_CLICKED, NULL);
+    send_click(visible_button(text));
 }
 
 /* The page title may equal a button's text, so look only at buttons. */
@@ -514,7 +510,7 @@ static void press(const char *key)
     wait_for_page(locale_get(key));
     lv_obj_t *target = button(key);
     assert(target && !lv_obj_has_state(target, LV_STATE_DISABLED));
-    lv_obj_send_event(target, LV_EVENT_CLICKED, NULL);
+    send_click(target);
 }
 
 /* The button is grey for the rest of a double tap that opened its page. */
@@ -544,8 +540,8 @@ static void write_job(const char *name, const char *guid, const char *nozzle, co
     char path[64], line[160];
     snprintf(path, sizeof(path), "usb/%s", name);
     buf_t b = {0};
-    snprintf(line, sizeof(line), ";FLAVOR:Griffin\n; material_guid: %s\n; nozzle_size: %s\n",
-             guid, nozzle);
+    fixture_format(line, ";FLAVOR:Griffin\n; material_guid: %s\n; nozzle_size: %s\n",
+                         guid, nozzle);
     put_text(&b, line);
     if (png)
         put_block(&b, png, 116, 116, 0, 78, "\n");
@@ -1367,9 +1363,8 @@ static void check_saved_jobs(void)
     assert(!strcmp(selected_path, path));
 
     /* A saved job asks about the same selection as one on a USB drive. */
-    char job[96];
-    snprintf(job, sizeof(job), "; material_guid: %s\n; nozzle_size: 0.4\nG1 X1\n",
-             deneb_print_profile_material_choice(0)->guid);
+    char *job = fixture_text(96, "; material_guid: %s\n; nozzle_size: 0.4\nG1 X1\n",
+                                 deneb_print_profile_material_choice(0)->guid);
     write_text(path, job);
     write_text("older", deneb_print_profile_material_choice(3)->guid);
     click_and_wait_for_files(LV_SYMBOL_REFRESH);
@@ -1433,7 +1428,7 @@ static void ask_to_delete(const char *name)
     bool readable = strcmp(name, "Broken.gcode");
     lv_obj_t *row = find_button(lv_screen_active(), name);
     assert(row);
-    lv_obj_send_event(row, LV_EVENT_CLICKED, NULL);
+    send_click(row);
     click(locale_get("print.review"));
     assert(!button("print.start") == !readable && button("print.delete"));
     assert(shown(locale_get("print.unreadable")) == !readable);
@@ -1470,7 +1465,7 @@ static void open_second_page(void)
     click_and_wait_for_files(LV_SYMBOL_REFRESH);
     lv_obj_t *number = find_label(lv_screen_active(), "Page 1");
     assert(number && more_files);
-    lv_obj_send_event(lv_obj_get_child(lv_obj_get_parent(number), 2), LV_EVENT_CLICKED, NULL);
+    send_click(lv_obj_get_child(lv_obj_get_parent(number), 2));
     wait_for_files();
     assert(file_offset == MAX_FILES && file_count == 1);
 }
@@ -1595,9 +1590,8 @@ static void check_delete(void)
     assert(deneb_pending_job_file_lock_empty_default() < 0);
     assert(lv_obj_has_state(button("print.cancel"), LV_STATE_DISABLED));
     assert(lv_obj_has_state(button("print.delete"), LV_STATE_DISABLED));
-    lv_obj_send_event(button("print.cancel"), LV_EVENT_CLICKED, NULL);
-    lv_obj_send_event(button("print.delete"), LV_EVENT_CLICKED, NULL);
-    assert(!strcmp(screen_mgr_current_name(), "print.delete"));
+    send_click(button("print.cancel"));
+    EXPECT_CLICK(button("print.delete"), !strcmp(screen_mgr_current_name(), "print.delete"));
     atomic_store(&hold_sync, false);
     expect_deleted("Bracket.gcode");
     assert(access(BRACKET, F_OK) && !access(KEEP, F_OK) && shown("Keep.gcode"));
@@ -1889,7 +1883,7 @@ static void check_delete_layout(void)
     assert(size.x <= 292);
     lv_obj_delete(unread);
     deletable = false;
-    lv_obj_send_event(find_button(page, locale_get("print.delete")), LV_EVENT_CLICKED, NULL);
+    send_click(find_button(page, locale_get("print.delete")));
     close_review();
     lv_obj_delete(page);
     saved_jobs = local_files = false;

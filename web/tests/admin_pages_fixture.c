@@ -4,7 +4,6 @@
 #ifdef TEST_PANEL_FINGERPRINT
 #include "tls_fingerprint.h"
 #include <signal.h>
-#include <sys/file.h>
 #endif
 
 #ifdef TEST_PANEL_FINGERPRINT

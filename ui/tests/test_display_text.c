@@ -2,10 +2,9 @@
 /* Text drawn on the touchscreen comes from the locale catalogs. This reads
  * the UI sources and fails on English written straight into the code, which
  * no language file can replace. */
-#undef NDEBUG
+#include "../../common/tests/fixture_host.h"
 #include "../src/locale.c"
 
-#include <assert.h>
 #include <ctype.h>
 #include <dirent.h>
 
@@ -64,8 +63,7 @@ static bool reads_as_text(const char *text)
 /* Example data for the host screen captures is never built for a printer. */
 static bool stub_only(const char *directive, size_t length)
 {
-    char line[160];
-    snprintf(line, sizeof(line), "%.*s", (int)length, directive);
+    char *line = fixture_text(160, "%.*s", (int)length, directive);
     return strstr(line, "BACKEND_COMM_STUB") && !strstr(line, "ifndef") &&
            !strstr(line, "!defined(BACKEND_COMM_STUB)") && !strstr(line, "||");
 }

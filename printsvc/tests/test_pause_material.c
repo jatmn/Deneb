@@ -2,6 +2,7 @@
 /* A material change while a print is paused, over the serial link. The measure
  * is the same job with the same pause and no change: the controller has to get
  * the same commands from Resume on, and to be in the same state before it. */
+#include "../../common/tests/fixture_host.h"
 #include "fake_connect.h"
 #include "command_format.h"
 #include "manual_request.h"
@@ -10,11 +11,9 @@
 #include "print_profile.h"
 #include "status_state.h"
 
-#include <fcntl.h>
 #include <inttypes.h>
 #include <limits.h>
 #include <signal.h>
-#include <sys/stat.h>
 
 static const char path[] = "change.gcode", settings[] = "change-settings";
 #define UUID "12345678-1234-4123-8123-123456789abc"
@@ -82,9 +81,8 @@ static int action(const char *name, int target)
 
 static int cancel(void)
 {
-    char frame[96];
-    snprintf(frame, sizeof(frame), "CANCEL_MANUAL<{\"operation\":\"%" PRIu64 "\"}",
-             svc.status.manual_id);
+    char *frame = fixture_text(96, "CANCEL_MANUAL<{\"operation\":\"%" PRIu64 "\"}",
+                                   svc.status.manual_id);
     return submit(frame);
 }
 
@@ -411,9 +409,8 @@ static void test_refused(void)
      * a low flow, and after it until the job ends. */
     static const char *const holds[] = {"M206 Z1", "M221 S0", "M221 S0\nM221 S100"};
     for (size_t i = 0; i < sizeof(holds) / sizeof(*holds); ++i) {
-        char job[256];
-        snprintf(job, sizeof(job), HEAT "M82\nG0 X90 Y90 Z0.2 F9000\nG1 X100 E5 F1500\n%s\n"
-                 "G1 X110 E10\nG0 X77\n", holds[i]);
+        char *job = fixture_text(256, HEAT "M82\nG0 X90 Y90 Z0.2 F9000\nG1 X100 E5 F1500\n%s\n"
+                                      "G1 X110 E10\nG0 X77\n", holds[i]);
         start(job);
         pause_after("G1 X110 E10");
         assert(svc.park.stage == DENEB_PARK_NONE && !reported("changeTarget"));

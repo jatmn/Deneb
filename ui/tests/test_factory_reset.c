@@ -3,16 +3,15 @@
  * and reboot programs, a fake card and a fake overlay; no device is touched.
  * Only the fixture build links the executor to the prompt. The other build
  * compiles the prompt as every image does, with no executor. */
-#undef NDEBUG
 #ifdef DENEB_RESET_CONTROLLER_FIXTURE
 #define DENEB_FACTORY_RESET
 #endif
+#include "../../common/tests/fixture_host.h"
 #include "../src/screens/screen_image_reset.c"
 #include "maintenance_fixture.h"
 #include "sd_card.h"
 #include "usb_stage_fixture.h"
 
-#include "../../common/tests/fixture_host.h"
 #include <signal.h>
 #include <sys/resource.h>
 
@@ -117,11 +116,10 @@ static void linux_fixture(void)
 
 static void mounts(const char *root)
 {
-    char text[256];
-    snprintf(text, sizeof(text),
-             "/dev/root /rom squashfs ro 0 0\n"
-             "%s / overlay rw,noatime,lowerdir=/,upperdir=/overlay/upper,workdir=/overlay/work 0 0\n",
-             root);
+    char *text = fixture_text(256,
+        "/dev/root /rom squashfs ro 0 0\n"
+        "%s / overlay rw,noatime,lowerdir=/,upperdir=/overlay/upper,workdir=/overlay/work 0 0\n",
+        root);
     put("proc/self/mounts", text);
 }
 
@@ -514,8 +512,7 @@ static void enter_root(void)
 
 static void leave_root(void)
 {
-    char command[64];
-    snprintf(command, sizeof(command), "rm -rf -- '%s'", root);
+    char *command = fixture_text(64, "rm -rf -- '%s'", root);
     assert(!chdir("..") && !system(command));
 }
 

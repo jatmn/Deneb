@@ -4,11 +4,7 @@
 
 #include "../../common/tests/fixture_fd.h"
 #include "binary_fixture.h"
-#include <assert.h>
-#include <errno.h>
 #include <stdint.h>
-#include <stdlib.h>
-#include <string.h>
 
 /* Fail reads on one descriptor that reach past fail_from, to model a stick
  * that stops answering partway through a file. */

@@ -31,8 +31,7 @@ static unsigned hidden_uploads(bool files)
     unsigned count = 0;
     DIR *dir = opendir(DENEB_PRINT_JOB_SPOOL_DIR);
     for (struct dirent *e; dir && (e = readdir(dir));) {
-        char path[512];
-        snprintf(path, sizeof(path), DENEB_PRINT_JOB_SPOOL_DIR "/%s/job", e->d_name);
+        char *path = fixture_text(512, DENEB_PRINT_JOB_SPOOL_DIR "/%s/job", e->d_name);
         if (e->d_name[0] == '.' && strcmp(e->d_name, ".") && strcmp(e->d_name, "..") &&
             (!files || !access(path, F_OK)))
             ++count;
@@ -452,9 +451,8 @@ static void check_failed_restore(bool during_publish)
     if (during_publish) {
         expect_file(JOB, "new");
     } else {
-        char kept[128];
-        snprintf(kept, sizeof(kept), DENEB_PRINT_JOB_SPOOL_DIR "%s",
-                 strrchr(upload.staged_directory, '/'));
+        char *kept = fixture_text(128, DENEB_PRINT_JOB_SPOOL_DIR "%s",
+                                       strrchr(upload.staged_directory, '/'));
         assert(!unlinkat(stage, name, 0) && !rmdir(kept));
     }
     assert(!close(stage) && !close(upload.volume_fd));
@@ -465,9 +463,8 @@ static void check_failed_restore(bool during_publish)
 /* The worker's own path from a received body to a staged, synced file. */
 static int receive(api_print_upload_t *upload, const char *name, const char *gcode)
 {
-    char body[256];
-    snprintf(body, sizeof(body), "--body\r\nContent-Disposition: form-data; name=\"file\"; "
-             "filename=\"%s\"\r\n\r\n%s\r\n--body--\r\n", name, gcode);
+    char *body = fixture_text(256, "--body\r\nContent-Disposition: form-data; name=\"file\"; "
+                                   "filename=\"%s\"\r\n\r\n%s\r\n--body--\r\n", name, gcode);
     /* stdio stays clear of the wrapped write. */
     FILE *file = fopen("multipart", "wb");
     assert(file && fputs(body, file) >= 0 && !fclose(file));

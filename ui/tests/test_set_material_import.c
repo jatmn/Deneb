@@ -1,10 +1,8 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 /* The installed Set Material import: the drive is read by a worker through
  * the USB child, and the records are saved on the touchscreen thread. */
-#undef NDEBUG
 #include "settings_fixture.h"
 #include "lvgl_fixture.h"
-#include "../../common/tests/fixture_host.h"
 #include <pthread.h>
 
 /* The screen detaches its worker. Keep it joinable instead, so the test can
@@ -139,8 +137,7 @@ static deneb_material_record_t record(const char *guid, const char *brand, int v
 
 static bool saved(const char *guid)
 {
-    char path[96];
-    snprintf(path, sizeof(path), "profiles/%s.json", guid);
+    char *path = fixture_text(96, "profiles/%s.json", guid);
     return !access(path, F_OK);
 }
 
@@ -162,8 +159,7 @@ static void review_action(bool confirm)
     if (in_nozzle)
         lv_obj_add_state(in_nozzle_switch, LV_STATE_CHECKED);
     assert(lv_obj_is_visible(save) && lv_obj_is_visible(cancel));
-    lv_obj_send_event(confirm ? save : cancel, LV_EVENT_CLICKED, NULL);
-    assert(!strcmp(screen_mgr_current_name(), "material.set") && !leases);
+    EXPECT_CLICK(confirm ? save : cancel, !strcmp(screen_mgr_current_name(), "material.set") && !leases);
 }
 
 static bool recorded_old_material(void)
@@ -180,7 +176,7 @@ static void open_from_bottom(lv_obj_t *row)
 {
     lv_obj_scroll_to_y(screen, LV_COORD_MAX, LV_ANIM_OFF);
     if (row)
-        lv_obj_send_event(row, LV_EVENT_CLICKED, NULL);
+        send_click(row);
     else
         go_up(NULL);
     lv_obj_update_layout(screen);
@@ -257,7 +253,7 @@ int main(void)
     reply.records[1] = record("10000000-0000-0000-0000-000000000003", "Sample", 2);
     import_once(&reply);
     char expected[160];
-    snprintf(expected, sizeof(expected), "%s: 2", locale_get("material.import"));
+    fixture_format(expected, "%s: 2", locale_get("material.import"));
     assert(!strcmp(shown(), expected));
     assert(saved("10000000-0000-0000-0000-000000000002") &&
            saved("10000000-0000-0000-0000-000000000003"));
@@ -281,15 +277,15 @@ int main(void)
                           DENEB_PROFILE_CONFIG, reply.records[1].guid) > 0);
     assert(!fclose(uci) && !chmod("uci", 0700));
     start_import(&(usb_material_import_t){.status = USB_IMPORT_FAILED});
-    lv_obj_send_event(lv_obj_get_child(material_list, 1), LV_EVENT_CLICKED, NULL); /* Sample, after Generic */
-    lv_obj_send_event(lv_obj_get_child(material_list, 0), LV_EVENT_CLICKED, NULL);  /* PETG */
+    send_click(lv_obj_get_child(material_list, 1)); /* Sample, after Generic */
+    send_click(lv_obj_get_child(material_list, 0));  /* PETG */
     assert(lv_obj_get_child_count(material_list) == 2);
     lv_obj_t *blue = lv_obj_get_child(material_list, 1);
     assert(!strcmp(lv_label_get_text(lv_obj_get_child(blue, 0)), "2. Blue"));
-    lv_obj_send_event(blue, LV_EVENT_CLICKED, NULL);
+    send_click(blue);
     review_action(false);
     assert(access("attempted", F_OK));
-    lv_obj_send_event(blue, LV_EVENT_CLICKED, NULL);
+    send_click(blue);
     lease_fails = true;
     review_action(true);
     assert(!strcmp(shown(), locale_get("storage.unavailable")) && access("attempted", F_OK));
@@ -298,14 +294,14 @@ int main(void)
     /* With the switch on, this names what the nozzle holds. The material
      * before it is gone. */
     in_nozzle = true;
-    lv_obj_send_event(blue, LV_EVENT_CLICKED, NULL);
+    send_click(blue);
     review_action(true);
     assert(!strcmp(shown(), locale_get("settings.save_failed")) && !unlink("fail"));
     assert(!recorded_old_material());
     assert(!unlink("attempted") && access("selected", F_OK));
     /* Without it this is the next material, and the old one is still in there. */
     in_nozzle = false;
-    lv_obj_send_event(blue, LV_EVENT_CLICKED, NULL);
+    send_click(blue);
     review_action(true);
     assert(recorded_old_material());
     assert(!unlink("attempted") && !access("selected", F_OK));
@@ -319,12 +315,12 @@ int main(void)
     /* A later selection supersedes the error. A subsequent successful
      * import still needs to show the count when the worker returns. */
     start_import(&reply);
-    lv_obj_send_event(blue, LV_EVENT_CLICKED, NULL);
+    send_click(blue);
     review_action(true);
     assert(!unlink("attempted"));
     assert(lv_obj_is_hidden(status_label));
     /* Completion reloads the catalog behind an open confirmation. */
-    lv_obj_send_event(lv_obj_get_child(material_list, 1), LV_EVENT_CLICKED, NULL);
+    send_click(lv_obj_get_child(material_list, 1));
     release_reply();
     save_usb_materials(import_timer);
     assert(!lv_obj_is_hidden(status_label) && !strcmp(shown(), expected));
@@ -333,9 +329,9 @@ int main(void)
     assert(!strcmp(current_guid, reply.records[1].guid));
 
     /* A profile can also disappear on disk without a picker refresh. */
-    lv_obj_send_event(lv_obj_get_child(material_list, 1), LV_EVENT_CLICKED, NULL);
-    lv_obj_send_event(lv_obj_get_child(material_list, 0), LV_EVENT_CLICKED, NULL);
-    lv_obj_send_event(lv_obj_get_child(material_list, 1), LV_EVENT_CLICKED, NULL);
+    send_click(lv_obj_get_child(material_list, 1));
+    send_click(lv_obj_get_child(material_list, 0));
+    send_click(lv_obj_get_child(material_list, 1));
     assert(!unlink("profiles/10000000-0000-0000-0000-000000000003.json"));
     review_action(true);
     assert(!strcmp(shown(), locale_get("material.changed")) && access("attempted", F_OK));

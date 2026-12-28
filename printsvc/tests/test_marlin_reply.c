@@ -1,8 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
+#include "../../common/tests/fixture_host.h"
 #include "marlin_reply.h"
-
-#include <assert.h>
-#include <string.h>
 
 /* Synthetic records based on queue.cpp and gcode.cpp in
  * https://github.com/MarlinFirmware/Marlin/tree/1cd56c4ccd483045eb5a92c99e3ad3b5ab1bea6d/Marlin/src/gcode

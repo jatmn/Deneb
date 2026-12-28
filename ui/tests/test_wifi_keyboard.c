@@ -1,11 +1,8 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-#undef NDEBUG
+#include "../../common/tests/fixture_host.h"
 #include "wifi_keyboard.h"
 #include "app_fonts.h"
 #include "drivers/fb_driver.h"
-
-#include <assert.h>
-#include <string.h>
 
 static void *editor;
 static lv_obj_t *field;

@@ -1,15 +1,12 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 /* Update notice records and the touchscreen notice screen. */
-#undef NDEBUG
-#include "app_fonts.h"
+#include "../../common/tests/fixture_host.h"
+#include "lvgl_fixture.h"
 #include "backend_comm.h"
 #include "command_format.h"
-#include "locale.h"
 #include "record_file.h"
 #include "screen_mgr.h"
 #include "screens/screen_notice.h"
-
-#include "../../common/tests/fixture_host.h"
 
 extern const screen_ops_t screen_notice, screen_plate;
 
@@ -46,8 +43,7 @@ static int exists(int dir, const char *name)
 
 static void booted(int dir, const char *version)
 {
-    char text[128];
-    snprintf(text, sizeof(text), "deneb-booted-version 1\nversion=%s\nend=1\n", version);
+    char *text = fixture_text(128, "deneb-booted-version 1\nversion=%s\nend=1\n", version);
     put(dir, DENEB_BOOTED_VERSION_NAME, text);
 }
 
@@ -62,8 +58,7 @@ static void expect_booted(int dir, const char *version)
 /* The image's version file, as image/build.sh writes it. */
 static void running(int dir, const char *version)
 {
-    char text[128];
-    snprintf(text, sizeof(text), "%s\n", version);
+    char *text = fixture_text(128, "%s\n", version);
     put(dir, DENEB_IMAGE_VERSION_NAME, text);
 }
 
@@ -195,8 +190,7 @@ static void test_update_records(int dir)
 static void send_reply(lv_obj_t *button, int rc, unsigned commands, unsigned closed)
 {
     send_rc = rc;
-    lv_obj_send_event(button, LV_EVENT_CLICKED, NULL);
-    assert(sends == commands && pops == closed);
+    EXPECT_CLICK(button, sends == commands && pops == closed);
 }
 
 static lv_obj_t *dismiss_button(lv_obj_t *page)
@@ -298,8 +292,7 @@ static void test_heat_off_screen(void)
     assert(!notice_screen_close_if_cleared());
 
     /* Dismissal stays on this panel. The service still reports the ID. */
-    lv_obj_send_event(dismiss_button(page), LV_EVENT_CLICKED, NULL);
-    assert(pops == 1 && sends == 0 && !notice_screen_pending());
+    EXPECT_CLICK(dismiss_button(page), pops == 1 && sends == 0 && !notice_screen_pending());
     close_notice(page);
 
     /* A material change in a pause: the plate stays warm. */
@@ -325,7 +318,7 @@ static void test_heat_off_screen(void)
     state.print_interrupted = state.print_interrupted_known = true;
     page = screen_notice.create();
     assert(!strcmp(body_text(page, 0), locale_get("notice.interrupted_body")));
-    lv_obj_send_event(dismiss_button(page), LV_EVENT_CLICKED, NULL);
+    send_click(dismiss_button(page));
     close_notice(page);
     state.print_interrupted = false;
     assert(sends == 1 && notice_screen_pending());
@@ -344,8 +337,7 @@ static void test_update_screen(int dir)
     char expected[256];
     locale_format_ss(expected, sizeof(expected), "notice.updated_fmt", "0.0.0-test+0123456789ab", "0.0.1-old");
     assert(!strcmp(body_text(page, 0), expected));
-    lv_obj_send_event(dismiss_button(page), LV_EVENT_CLICKED, NULL);
-    assert(pops == 1 && sends == 0); /* Nothing goes to the print service. */
+    EXPECT_CLICK(dismiss_button(page), pops == 1 && sends == 0); /* Nothing goes to the print service. */
     assert(!exists(dir, DENEB_UPDATE_NOTICE_NAME) && !notice_screen_pending());
     close_notice(page);
     /* The next touchscreen start shows nothing. */
@@ -401,8 +393,7 @@ static void test_plate(void)
     /* A service that has just started still ends the moves of the last job.
      * It would refuse, also on a tap before the next refresh. */
     strcpy(state.current_req, DENEB_PRINT_REQ_STARTING);
-    lv_obj_send_event(btn, LV_EVENT_CLICKED, NULL);
-    assert(!sends && lv_obj_has_state(btn, LV_STATE_DISABLED));
+    EXPECT_CLICK(btn, !sends && lv_obj_has_state(btn, LV_STATE_DISABLED));
     assert(!strcmp(lv_label_get_text(msg), locale_get("status.wait")));
     state.nozzle_temp_cur = 180;
     screen_plate.refresh();
@@ -414,11 +405,10 @@ static void test_plate(void)
     assert(!strcmp(lv_label_get_text(msg), locale_get("plate.inspect")));
     /* A new service, heater target or loss of status between refresh and tap. */
     state.connected = false;
-    lv_obj_send_event(btn, LV_EVENT_CLICKED, NULL);
+    send_click(btn);
     state.connected = true;
     state.plate_id--;
-    lv_obj_send_event(btn, LV_EVENT_CLICKED, NULL);
-    assert(!sends && plate_screen_poll("plate.title") && pops == 1);
+    EXPECT_CLICK(btn, !sends && plate_screen_poll("plate.title") && pops == 1);
     lv_obj_delete(page);
 
     assert(plate_screen_poll("app.name") && pushed == 2);
@@ -432,13 +422,11 @@ static void test_plate(void)
      * polls: nothing is sent until fresh readings arrive. */
     state.last_update_ms = lv_tick_get();
     lv_tick_inc(DENEB_STATUS_STALE_MS);
-    lv_obj_send_event(btn, LV_EVENT_CLICKED, NULL);
-    assert(!sends && pops == 1 && !state.connected);
+    EXPECT_CLICK(btn, !sends && pops == 1 && !state.connected);
     assert(lv_obj_has_state(btn, LV_STATE_DISABLED));
     msg = lv_obj_get_child(lv_obj_get_child(page, 0), 1);
     assert(!strcmp(lv_label_get_text(msg), locale_get("status.wait")));
-    lv_obj_send_event(btn, LV_EVENT_CLICKED, NULL);
-    assert(!sends && !plate_screen_poll("plate.title") && pops == 1);
+    EXPECT_CLICK(btn, !sends && !plate_screen_poll("plate.title") && pops == 1);
     state.connected = true;
     state.last_update_ms = lv_tick_get();
     screen_plate.refresh();

@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-#undef NDEBUG
+#include "../../common/tests/fixture_host.h"
 #include "usb_import.h"
 #include "usb_media.h"
 #include "sd_card.h"
@@ -7,10 +7,8 @@
 #include "usb_stage_fixture.h"
 #include "fat_fixture.h"
 #include "pending_job_file.h"
-#include "../../common/tests/fixture_host.h"
 #include <dirent.h>
 #include <signal.h>
-#include <sys/file.h>
 #include <sys/statvfs.h>
 
 /* Stand in for the detached mount and approved card. The child has no
@@ -285,8 +283,7 @@ static void check_save(void)
     arg[0] = 'A';
     request(SAVE, arg, 4);
     arg[0] = original;
-    char other[194];
-    snprintf(other, sizeof(other), "%.64s\ngear.GCODE", arg);
+    char *other = fixture_text(194, "%.64s\ngear.GCODE", arg);
     put("usb/gear.GCODE", "G1 X1\n");
     request(SAVE, other, 4);
     assert(!unlink("usb/gear.GCODE"));
@@ -316,8 +313,7 @@ static void check_save(void)
         assert(!strcmp(entry->d_name, ".") || !strcmp(entry->d_name, ".."));
     assert(!spool || !closedir(spool));
     no_space = true; request(SAVE, arg, 6); no_space = false;
-    int lock = open(DENEB_PRINT_JOB_SPOOL_DIR, O_RDONLY | O_DIRECTORY);
-    assert(lock >= 0 && !flock(lock, LOCK_EX | LOCK_NB));
+    int lock = hold_exclusive(open(DENEB_PRINT_JOB_SPOOL_DIR, O_RDONLY | O_DIRECTORY));
     request(SAVE, arg, 3);
     assert(!close(lock));
     short_write = true; request(SAVE, arg, 1); short_write = false;
@@ -346,8 +342,7 @@ static void check_save(void)
     struct stat st;
     assert(copy >= 0 && !fstat(copy, &st) && S_ISREG(st.st_mode) && st.st_size == 6);
     /* A copy that still holds the spool lock keeps its staging file. */
-    int held = open(SPOOL, O_RDONLY | O_DIRECTORY);
-    assert(held >= 0 && !flock(held, LOCK_EX | LOCK_NB));
+    int held = hold_exclusive(open(SPOOL, O_RDONLY | O_DIRECTORY));
     request(SAVE, arg, 3);
     assert(!close(held) && !fstat(copy, &st) && st.st_nlink == 1);
     /* The next copy reclaims the abandoned one, and only that one. */

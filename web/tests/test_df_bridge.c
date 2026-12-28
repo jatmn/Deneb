@@ -1,8 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-#undef NDEBUG
 #define DF_PAIR_REQUEST_FILE "pair-request"
+#include "../../common/tests/fixture_host.h"
 #include "../src/df_bridge.c"
-#include <assert.h>
 
 #ifdef DENEB_IMAGE_STORAGE
 #define EXPECTED_INIT "/etc/init.d/deneb-dfsvc"

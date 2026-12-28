@@ -2,7 +2,6 @@
  * Synthetic fixtures only. No UltiMaker content: the stock identity build
  * substitutes a made-up size and digest for the recorded release values.
  */
-#undef NDEBUG
 #include "sysupgrade_fixture.h"
 
 #define pread test_pread
@@ -10,15 +9,12 @@
 #include "../../common/print/install_file_verify.c"
 #include "../../common/print/install_file_usign.c"
 
-#include "../../common/tests/fixture_host.h"
-
 static void payload(const char *board)
 {
-    char json[256];
-    snprintf(json, sizeof(json),
-             "{ \"metadata_version\": \"1.1\", \"compat_version\": \"1.0\",\n"
-             "  \"supported_devices\": [ \"ultimaker,um2-connect\" ],\n"
-             "  \"version\": { \"target\": \"ramips/mt76x8\", \"board\": \"%s\" } }\n", board);
+    char *json = fixture_text(256,
+        "{ \"metadata_version\": \"1.1\", \"compat_version\": \"1.0\",\n"
+        "  \"supported_devices\": [ \"ultimaker,um2-connect\" ],\n"
+        "  \"version\": { \"target\": \"ramips/mt76x8\", \"board\": \"%s\" } }\n", board);
     payload_profile(json, 0);
 }
 
@@ -54,8 +50,7 @@ static const struct install_file_verifier other_key = {verify_fake, (void *)"oth
 static void envelope_with(const char *metadata, const char *digits)
 {
     put(metadata, strlen(metadata));
-    char length[21];
-    snprintf(length, sizeof(length), "%08zu", strlen(metadata));
+    char *length = fixture_text(21, "%08zu", strlen(metadata));
     put(digits ? digits : length, 8);
     put("DENEB002", 8);
     uint8_t signature[64];
@@ -66,11 +61,10 @@ static void envelope_with(const char *metadata, const char *digits)
 static const char *metadata_for(const char *board, const char *os, const char *controller)
 {
     static char text[512];
-    snprintf(text, sizeof(text),
-             "{\"board\":\"%s\",\"controller\":\"%s\",\"controller_sha256\":"
-             "\"84c3fbf5247e1637520052cd298830b3f9b8fbeb3e8cc229707e5870b8fef4e5\","
-             "\"firmware_offset\":327680,\"firmware_size\":32702464,\"os\":\"%s\"}\n",
-             board, controller, os);
+    fixture_format(text, "{\"board\":\"%s\",\"controller\":\"%s\",\"controller_sha256\":"
+                         "\"84c3fbf5247e1637520052cd298830b3f9b8fbeb3e8cc229707e5870b8fef4e5\","
+                         "\"firmware_offset\":327680,\"firmware_size\":32702464,\"os\":\"%s\"}\n",
+                         board, controller, os);
     return text;
 }
 

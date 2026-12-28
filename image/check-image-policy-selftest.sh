@@ -12,6 +12,11 @@
 
 set -euo pipefail
 
+fail_policy_check() {
+    printf 'FAIL: %s\n' "$1" >&2
+    exit 1
+}
+
 # The no-Python and RAM boot self-tests source these two expectations.
 # Keep the last checker report available for case-specific assertions.
 check_pass() {
@@ -19,8 +24,7 @@ check_pass() {
     shift
     if ! "$@" > "$out" 2>&1; then
         cat "$out" >&2
-        printf 'FAIL: expected PASS for %s\n' "$label" >&2
-        exit 1
+        fail_policy_check "expected PASS for $label"
     fi
     printf 'PASS: %s\n' "$label"
 }
@@ -30,13 +34,11 @@ check_rejection() {
     shift 2
     if "$@" > "$out" 2>&1; then
         cat "$out" >&2
-        printf 'FAIL: expected failure for %s, but check passed\n' "$label" >&2
-        exit 1
+        fail_policy_check "expected failure for $label, but check passed"
     fi
     if ! grep -Fq -- "$pattern" "$out"; then
         cat "$out" >&2
-        printf 'FAIL: %s failed without expected diagnostic: %s\n' "$label" "$pattern" >&2
-        exit 1
+        fail_policy_check "$label failed without expected diagnostic: $pattern"
     fi
     printf 'PASS: rejects %s\n' "$label"
 }
@@ -68,10 +70,7 @@ marker_elf() {
 require_host_tools() {
     local tool
     for tool; do
-        if ! command -v "$tool" >/dev/null 2>&1; then
-            printf 'FAIL: required host tool for selftest is missing: %s\n' "$tool" >&2
-            exit 1
-        fi
+        command -v "$tool" >/dev/null 2>&1 || fail_policy_check "required host tool for selftest is missing: $tool"
     done
 }
 
@@ -101,11 +100,9 @@ for event in pull_request push workflow_dispatch; do
     grep -Fxq 'installed_rootfs=false' "$tmp/outputs"
     grep -Fxq 'installed_layout=false' "$tmp/outputs"
     grep -Fxq 'install_image=false' "$tmp/outputs"
-    if [[ $event == pull_request ]]; then
-        grep -Fxq 'incremental=true' "$tmp/outputs"
-    else
-        grep -Fxq 'incremental=false' "$tmp/outputs"
-    fi
+    incremental=false
+    if [[ $event == pull_request ]]; then incremental=true; fi
+    grep -Fxq "incremental=$incremental" "$tmp/outputs"
 done
 workflow_mode INSTALLED_ROOTFS=true
 grep -Fxq 'installed_rootfs=true' "$tmp/outputs"
@@ -131,10 +128,8 @@ check_installed_mode() {
     done
     for conflict in "$@" INSTALLED_ROOTFS ASKED_INCREMENTAL INSTALL_CANDIDATE INTERACTIVE_RAM \
                     ETHERNET_RAM AVR_PROGRAM AVR_PROBE STOCK_RAM_VERIFIER; do
-        if workflow_mode "$input=true" "$conflict=true"; then
-            echo "FAIL: workflow accepted $conflict with $description" >&2
-            exit 1
-        fi
+        workflow_mode "$input=true" "$conflict=true" &&
+            fail_policy_check "workflow accepted $conflict with $description"
         grep -q '^::error::' "$tmp/log"
         [[ ! -s $tmp/outputs ]]
     done
@@ -175,10 +170,8 @@ check_output_guards() {
 check_output_guards "$workflow"
 # Prove that removing the summary guard exposes a development-only step.
 sed '/- name: Record development build summary/{n;d;}' "$workflow" > "$tmp/unguarded.yml"
-if check_output_guards "$tmp/unguarded.yml" > "$tmp/log" 2>&1; then
-    echo 'FAIL: accepted an unguarded installed build summary' >&2
-    exit 1
-fi
+check_output_guards "$tmp/unguarded.yml" > "$tmp/log" 2>&1 &&
+    fail_policy_check 'accepted an unguarded installed build summary'
 grep -q 'installed build could run .*GITHUB_STEP_SUMMARY' "$tmp/log"
 echo 'PASS: scheduled layout skips development summaries, inventory, uploads and cache saves'
 
@@ -186,10 +179,7 @@ echo 'PASS: scheduled layout skips development summaries, inventory, uploads and
 reject_build() {
     local failure=$1 expected=$2
     shift 2
-    if bash "$script_dir/build.sh" "$@" --jobs 0 >"$tmp/log" 2>&1; then
-        echo "FAIL: $failure" >&2
-        exit 1
-    fi
+    bash "$script_dir/build.sh" "$@" --jobs 0 >"$tmp/log" 2>&1 && fail_policy_check "$failure"
     grep -Fq -- "$expected" "$tmp/log"
 }
 for profile in '' --interactive-ram --ethernet-ram --install-candidate --avr-probe --avr-program --installed-rootfs --installed-layout --install-image; do
@@ -205,10 +195,8 @@ done
 DENEB_RELEASE_VERSION=1.2.3 reject_build 'accepted a release that can write the motion controller' \
     '--controller-repair is for test builds, never for a release' --install-image --controller-repair
 # No workflow builds with the option, so no published artifact has it.
-if grep -rFq -e --controller-repair -e DENEB_CONTROLLER_REPAIR "$script_dir/../.github"; then
-    echo 'FAIL: a workflow names the controller repair' >&2
-    exit 1
-fi
+grep -rFq -e --controller-repair -e DENEB_CONTROLLER_REPAIR "$script_dir/../.github" &&
+    fail_policy_check 'a workflow names the controller repair'
 for profile in --installed-rootfs --installed-layout --install-image --interactive-ram --ethernet-ram --install-candidate; do
     for mode in --incremental --build-cache --stock-ram-verifier; do
         args=("$mode")
@@ -383,15 +371,11 @@ printf '%s\n' "$key_body" "$key_body" > "$tmp/two.pem"
 sed 's/MCowBQYDK2VwAyEA/MCowBQYDK2VuAyEA/' "$test_key" > "$tmp/x25519.pem"
 sed 's/KH04=$/K===/' "$test_key" > "$tmp/cut.pem"
 for bad in private two x25519 cut; do
-    if bash "$key_tool" "$tmp/$bad.pem" 'Deneb update key' > /dev/null 2>&1; then
-        printf 'FAIL: update-key.sh accepted %s\n' "$bad" >&2
-        exit 1
-    fi
+    bash "$key_tool" "$tmp/$bad.pem" 'Deneb update key' >/dev/null 2>&1 &&
+        fail_policy_check "update-key.sh accepted $bad"
 done
-if bash "$key_tool" "$test_key" $'Deneb update key\nRWQ' > /dev/null 2>&1; then
-    echo 'FAIL: update-key.sh accepted a two-line comment' >&2
-    exit 1
-fi
+bash "$key_tool" "$test_key" $'Deneb update key\nRWQ' >/dev/null 2>&1 &&
+    fail_policy_check 'update-key.sh accepted a two-line comment'
 echo 'PASS: trusted update key file from a PEM public key, other inputs refused'
 
 manifest="$tmp/clean.manifest"
@@ -509,14 +493,18 @@ web_conf="$preview/etc/deneb/lighttpd.conf"
 sed -i '/"MinProtocol" => "TLSv1.2"/d' "$web_conf"
 expect_fail "TLS 1.3-only dashboard" 'missing "MinProtocol" => "TLSv1.2"' "$preview" "$tmp/interactive.manifest"
 cp "$script_dir/packages/deneb-web/files/preview.conf" "$web_conf"
+reject_appended_line() {
+    local file=$1
+    printf '%s\n' "$2" >> "$file"
+    expect_fail "${@:3}"
+    sed -i '$d' "$file"
+}
 for marker in --usb-export --usb-publish --usb-read --usb-materials; do
     case $marker in
         --usb-export|--usb-publish) expected='writable or named USB mount in the RAM preview' ;;
         --usb-read|--usb-materials) expected='USB import in the RAM preview' ;;
     esac
-    echo "$marker" >> "$preview/usr/bin/deneb-ui"
-    expect_fail "preview with $marker" "$expected" "$preview" "$tmp/interactive.manifest"
-    sed -i '$d' "$preview/usr/bin/deneb-ui"
+    reject_appended_line "$preview/usr/bin/deneb-ui" "$marker" "preview with $marker" "$expected" "$preview" "$tmp/interactive.manifest"
 done
 install -m0755 "$script_dir/../tools/sample-image-services.sh" "$preview/usr/bin/deneb-sample-services"
 expect_fail "sampler outside wired preview" "unexpected manual service sampler" "$preview" "$tmp/interactive.manifest"
@@ -597,6 +585,7 @@ reject_added_file() {
     local kind=$1 source=$2 path=$3
     shift 3
     case $kind in
+        empty) touch "$path" ;;
         link) ln -s "$source" "$path" ;;
         copy) cp "$source" "$path" ;;
         executable) install -m0755 "$source" "$path" ;;
@@ -610,6 +599,20 @@ reject_installed_link() {
     reject_added_file link "$@" "$installed" "$imf"
 }
 
+# Change one installed marker at a time. Match entire lines for the
+# independent USB children and signature scan, substrings for diagnostics.
+reject_installed_marker() {
+    local action=$1 file=$2 marker=$3 label=$4 diagnostic=$5
+    cp "$file" "$tmp/marker.saved"
+    case $action in
+        add) printf '%s\n' "$marker" >> "$file" ;;
+        remove) grep -vF -- "$marker" "$tmp/marker.saved" > "$file" ;;
+        remove-line) grep -vxF -- "$marker" "$tmp/marker.saved" > "$file" ;;
+        *) echo "FAIL: unknown marker action: $action" >&2; exit 1 ;;
+    esac
+    expect_fail "$label" "$diagnostic" "$installed" "$imf"
+    cp "$tmp/marker.saved" "$file"
+}
 # The first-boot controller check: the repository's file, one startup link
 # before the print service, and both files in the package inventory.
 receipt_target=../init.d/deneb-controller-receipt
@@ -686,9 +689,7 @@ install -m0600 "$script_dir/packages/deneb-dfsvc/files/ultimaker.config" "$ident
 # The installed LAN dashboard keeps lighttpd's TLS 1.3-only default.
 web_conf="$installed/etc/deneb/lighttpd.conf"
 for override in 'ssl.openssl.ssl-conf-cmd = ( "MinProtocol" => "TLSv1.2" )' 'ssl.cipher-list = "HIGH"'; do
-    printf '%s\n' "$override" >> "$web_conf"
-    expect_fail "installed TLS override: $override" 'override outside the RAM preview' "$installed" "$imf"
-    cp "$script_dir/packages/deneb-web/files/lighttpd.conf" "$web_conf"
+    reject_installed_marker add "$web_conf" "$override" "installed TLS override: $override" 'override outside the RAM preview'
 done
 # Only an image built with --controller-repair can write the controller.
 # These are the real verifier with and without the option, and the notice
@@ -702,12 +703,10 @@ expect_fail "controller writer without the option" "controller writer in /usr/sb
 cp "$tmp/verify" "$installed_verifier"
 reject_added_file copy "$tmp/repair" "$installed/usr/lib/helper" \
     "controller writer under another name" "controller writer in /usr/lib/helper" "$installed" "$imf"
-echo ' or --repair-installed' >> "$installed_verifier"
-expect_fail "repair operation without the option" "controller writer in /usr/sbin/deneb-motion-firmware-verify" "$installed" "$imf"
-cp "$tmp/verify" "$installed_verifier"
-cp "$tmp/notice/controller-update.rgb565" "$notice"
-expect_fail "repair notice without the option" "controller repair notice in an image without --controller-repair" "$installed" "$imf"
-rm "$notice"
+reject_installed_marker add "$installed_verifier" ' or --repair-installed' \
+    "repair operation without the option" "controller writer in /usr/sbin/deneb-motion-firmware-verify"
+reject_added_file copy "$tmp/notice/controller-update.rgb565" "$notice" \
+    "repair notice without the option" "controller repair notice in an image without --controller-repair" "$installed" "$imf"
 profile_args=(--interactive-ram --controller-repair)
 expect_fail "controller repair in RAM" "usage:" "$preview" "$tmp/interactive.manifest"
 profile_args=(--installed-rootfs --controller-repair)
@@ -727,9 +726,7 @@ cp "$tmp/avr.saved" "$avr_list"
 cp "$tmp/verify" "$installed_verifier"
 profile_args=(--installed-rootfs)
 expect_pass "installed image without the controller repair" "$installed" "$imf"
-printf '%s\n' '--program-stock' >> "$installed_verifier"
-expect_fail "programmer on installed system" "unexpected stock controller programmer" "$installed" "$imf"
-cp "$tmp/verify" "$installed_verifier"
+reject_installed_marker add "$installed_verifier" --program-stock "programmer on installed system" "unexpected stock controller programmer"
 mv "$rc_dir/S98deneb-web" "$rc_dir/S91deneb-web"
 expect_fail "Web startup link disagrees with script" "incorrect startup order for deneb-web" "$installed" "$imf"
 sed -i 's/^START=98$/START=91/' "$installed/etc/init.d/deneb-web"
@@ -739,25 +736,9 @@ mv "$rc_dir/S91deneb-web" "$rc_dir/S98deneb-web"
 for state in setup-v1.complete card.cid web-auth.conf touch-sound startup-sound .startup-sound.tmp \
              reject-job-warnings .reject-job-warnings.tmp \
              booted-version update-notice motion-controller-firmware.sha256 .motion-controller-firmware.sha256.new; do
-    touch "$installed/etc/deneb/$state"
-    expect_fail "inherited $state" "preinstalled owner state: $state" "$installed" "$imf"
-    rm "$installed/etc/deneb/$state"
+    reject_added_file empty '' "$installed/etc/deneb/$state" "inherited $state" "preinstalled owner state: $state" "$installed" "$imf"
 done
 reject_installed_link ../init.d/deneb-api "$rc_dir/S97deneb-api" "second API startup" "unexpected startup link for deneb-api"
-# Change one installed marker at a time. Match entire lines for the
-# independent USB children and signature scan, substrings for diagnostics.
-reject_installed_marker() {
-    local action=$1 file=$2 marker=$3 label=$4 diagnostic=$5
-    cp "$file" "$tmp/marker.saved"
-    case $action in
-        add) printf '%s\n' "$marker" >> "$file" ;;
-        remove) grep -vF -- "$marker" "$tmp/marker.saved" > "$file" ;;
-        remove-line) grep -vxF -- "$marker" "$tmp/marker.saved" > "$file" ;;
-        *) echo "FAIL: unknown marker action: $action" >&2; exit 1 ;;
-    esac
-    expect_fail "$label" "$diagnostic" "$installed" "$imf"
-    cp "$tmp/marker.saved" "$file"
-}
 reject_installed_marker add "$installed/usr/bin/deneb-printsvc" '--status-only' \
     "installed status monitor" "expected installed print service"
 reject_installed_marker add "$installed/usr/bin/deneb-api" 'Read-only RAM preview' \
@@ -870,10 +851,8 @@ for bad in "${bad_keys[@]}"; do
 done
 bash "$key_tool" "$test_key" 'Deneb update key' > "$key"
 expect_pass "installed image with a supplied update key" "$installed" "$imf"
-if grep -Fq 'test-only update key' "$tmp/out.log"; then
-    echo 'FAIL: supplied update key reported as test-only' >&2
-    exit 1
-fi
+grep -Fq 'test-only update key' "$tmp/out.log" &&
+    fail_policy_check 'supplied update key reported as test-only'
 cp "$tmp/test-key.pub" "$key"
 for marker in /usr/bin/usign /usr/share/deneb/update-key.pub; do
     reject_installed_marker remove-line "$ui_binary" "$marker" \
@@ -912,10 +891,8 @@ for profile in default DENEB_IMAGE_BOOT DENEB_RAM_PREVIEW; do
     if [[ $profile != default ]]; then
         flags+=("-D$profile" '-DDENEB_SYSUPGRADE="./sysupgrade"')
     fi
-    if cc -std=gnu11 -c "${flags[@]}" -o "$tmp/recovery.o" "$common/image_install.c" 2>"$tmp/recovery.log"; then
-        printf 'FAIL: install recovery compiled for %s\n' "$profile" >&2
-        exit 1
-    fi
+    cc -std=gnu11 -c "${flags[@]}" -o "$tmp/recovery.o" "$common/image_install.c" 2>"$tmp/recovery.log" &&
+        fail_policy_check "install recovery compiled for $profile"
     grep -Fq 'Deneb release recovery requires the host install recorder' "$tmp/recovery.log"
 done
 printf 'PASS: install recovery excluded from the default executor and image profiles\n'
@@ -923,12 +900,10 @@ macros=("$installed$macrodir"/*.gcode)
 echo changed >> "${macros[0]}"
 expect_fail "changed installed macro" "missing or changed print macro" "$installed" "$imf"
 profile_args=(--ethernet-ram)
-echo '# changed' >> "$wired/usr/bin/deneb-sample-services"
-expect_fail "changed sampler" "missing or changed manual service sampler" "$wired" "$tmp/interactive.manifest"
-sed -i '$d' "$wired/usr/bin/deneb-sample-services"
-echo '  pi_preinit_no_failsafe=""' >> "$preinit"
-expect_fail "overridden preinit policy" "preinit failsafe networking" "$wired" "$tmp/interactive.manifest"
-sed -i '$d' "$preinit"
+reject_appended_line "$wired/usr/bin/deneb-sample-services" '# changed' \
+    "changed sampler" "missing or changed manual service sampler" "$wired" "$imf"
+reject_appended_line "$preinit" '  pi_preinit_no_failsafe=""' \
+    "overridden preinit policy" "preinit failsafe networking" "$wired" "$imf"
 for config in network wireless; do
     sed -i -e "s/option enable_vlan '0'/option enable_vlan '1'/" \
         -e "s/option disabled '1'/option disabled '0'/" "$wired/etc/config/$config"
@@ -944,9 +919,7 @@ chmod +x "$wired/lib/netifd/dhcp.script"
 rm "$wired/sbin/udhcpc"
 expect_fail "missing DHCP client" "dependency sbin/udhcpc" "$wired" "$tmp/interactive.manifest"
 profile_args=(--interactive-ram)
-touch "$preview/home/3D/unrelated"
-expect_fail "nonempty storage target" "occupied storage mount point" "$preview" "$tmp/interactive.manifest"
-rm "$preview/home/3D/unrelated"
+reject_added_file empty '' "$preview/home/3D/unrelated" "nonempty storage target" "occupied storage mount point" "$preview" "$imf"
 echo 'deneb-storage-session --use-existing' >> "$inventory"
 expect_fail "command in service inventory" "invalid print service inventory" "$preview" "$tmp/interactive.manifest"
 rm "$inventory"
@@ -1136,20 +1109,18 @@ printf '\177ELF\0%sBEGIN EC PRIVATE KEY%s\r\n%s\n\0' "$dash" "$dash" "$body" > "
 expect_fail 'key inside a program' 'baked-in private key: /usr/share/stray' "$root" "$manifest"
 rm "$root/usr/share/stray" "$root/usr/share/label-only" "$root/usr/lib/libkeyparser.so"
 mkdir -p "$root/etc/dropbear"
-: > "$root/etc/dropbear/dropbear_ed25519_host_key"
-expect_fail 'baked-in SSH host key' 'baked-in private key: /etc/dropbear/dropbear_ed25519_host_key' "$root" "$manifest"
-rm "$root/etc/dropbear/dropbear_ed25519_host_key"
+reject_added_file empty '' "$root/etc/dropbear/dropbear_ed25519_host_key" \
+    'baked-in SSH host key' 'baked-in private key: /etc/dropbear/dropbear_ed25519_host_key' "$root" "$manifest"
 # The APK key directory holds OpenWrt's release keys and no key of the
 # build, under any other name or as a link.
 mkdir -p "$root/etc/apk/keys"
 : > "$root/etc/apk/keys/openwrt-25.12.pem"
 expect_pass 'OpenWrt release key' "$root" "$manifest"
-: > "$root/etc/apk/keys/public-key.pem"
-expect_fail 'package key of the build' 'package signing key of the build in the image: /etc/apk/keys/public-key.pem' "$root" "$manifest"
-rm "$root/etc/apk/keys/public-key.pem"
-ln -s /tmp/key "$root/etc/apk/keys/openwrt-local.pem"
-expect_fail 'linked package key' 'package signing key of the build in the image: /etc/apk/keys/openwrt-local.pem' "$root" "$manifest"
-rm "$root/etc/apk/keys/openwrt-local.pem" "$root/etc/apk/keys/openwrt-25.12.pem"
+reject_added_file empty '' "$root/etc/apk/keys/public-key.pem" \
+    'package key of the build' 'package signing key of the build in the image: /etc/apk/keys/public-key.pem' "$root" "$manifest"
+reject_added_file link /tmp/key "$root/etc/apk/keys/openwrt-local.pem" \
+    'linked package key' 'package signing key of the build in the image: /etc/apk/keys/openwrt-local.pem' "$root" "$manifest"
+rm "$root/etc/apk/keys/openwrt-25.12.pem"
 rmdir "$root/etc/apk/keys"
 # A linked directory would keep its files out of the scan.
 mkdir "$tmp/linked-keys"
@@ -1171,9 +1142,7 @@ seed_clean "$root"
 mkdir -p "$root/etc/rc.button"
 for action in reset reboot failsafe; do
     path="/etc/rc.button/$action"
-    touch "$root$path"
-    expect_fail "button action $action" "forbidden binary/path exists in rootfs: $path" "$root" "$manifest"
-    rm "$root$path"
+    reject_added_file empty '' "$root$path" "button action $action" "forbidden binary/path exists in rootfs: $path" "$root" "$manifest"
 done
 for pkg in kmod-gpio-button-hotplug kmod-button-hotplug kmod-pwm-mediatek-ramips; do
     { cat "$manifest"; printf '%s - 1\n' "$pkg"; } > "$tmp/bad.manifest"

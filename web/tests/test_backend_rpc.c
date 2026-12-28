@@ -261,8 +261,7 @@ static void test_frame_light(void *pub, uint64_t *previous)
         assert(led.status_code == (expected < 0 ? 503 : 200));
         assert(level.status_code == led.status_code);
         if (expected >= 0) {
-            char value[8];
-            snprintf(value, sizeof(value), "%d", expected);
+            char *value = fixture_text(8, "%d", expected);
             assert(!strcmp(level.body, value));
             assert(deneb_json_get_float(led.body, "brightness", -1) == expected);
         }
@@ -330,9 +329,8 @@ static void test_job_material(void *pub, uint64_t *previous)
 
 static void publish_manual_until(void *pub, deneb_manual_state_t manual_state)
 {
-    char frame[128];
-    snprintf(frame, sizeof(frame), "10001<{\"manualId\":\"9\",\"manualState\":%d}",
-             (int)manual_state);
+    char *frame = fixture_text(128, "10001<{\"manualId\":\"9\",\"manualState\":%d}",
+                                    (int)manual_state);
     publish_until(pub, frame, manual_state);
 }
 
@@ -403,9 +401,8 @@ static void test_jobs_after_error(void *pub)
         {"\"denebActive\":true,\"denebStopAllowed\":true", true}
     };
     for (size_t i = 0; i < sizeof(faults) / sizeof(faults[0]); ++i) {
-        char frame[256];
-        snprintf(frame, sizeof(frame), "10001<{\"manualId\":\"9\",\"denebState\":\"error\",%s}",
-                 faults[i].fields);
+        char *frame = fixture_text(256, "10001<{\"manualId\":\"9\",\"denebState\":\"error\",%s}",
+                                        faults[i].fields);
         publish_until(pub, frame, DENEB_MANUAL_NONE);
         body = get_jobs_body();
         assert(state.has_error);
@@ -434,10 +431,11 @@ static void test_stopped_job_name(void *pub)
     for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
         char frame[320];
         for (int step = 0; step < 3; ++step) {
-            snprintf(frame, sizeof(frame), "10001<{\"manualId\":\"9\",\"req\":\"%s\","
-                     "\"denebActive\":true,\"file\":\"%s\",\"source\":\"%s\","
-                     "\"uuid\":\"11111111-2222-4333-8aaa-bbbbbbbbbbbb\"}",
-                     step ? "ABORT" : "PREPARE", step ? cases[i].file : cases[i].job, cases[i].source);
+            fixture_format(frame,
+                "10001<{\"manualId\":\"9\",\"req\":\"%s\","
+                "\"denebActive\":true,\"file\":\"%s\",\"source\":\"%s\","
+                "\"uuid\":\"11111111-2222-4333-8aaa-bbbbbbbbbbbb\"}",
+                step ? "ABORT" : "PREPARE", step ? cases[i].file : cases[i].job, cases[i].source);
             publish_until(pub, frame, DENEB_MANUAL_NONE);
             assert(!strcmp(state.filename, step ? cases[i].name : cases[i].job));
         }
@@ -517,17 +515,18 @@ static void test_plate_removal(void *pub)
         char reason[128] = "", frame[512];
         const char *key = stops[i].key;
         if (key)
-            snprintf(reason, sizeof(reason), ",\"denebErrorKey\":\"%s\",\"denebErrorCategory\":\"%s\","
-                     "\"denebErrorDetail\":\"too slow\"", key, stops[i].category);
+            fixture_format(reason, ",\"denebErrorKey\":\"%s\",\"denebErrorCategory\":\"%s\","
+                                   "\"denebErrorDetail\":\"too slow\"", key, stops[i].category);
         publish_until(pub, active, DENEB_MANUAL_NONE);
-        snprintf(frame, sizeof(frame), "10001<{\"manualId\":\"9\",\"req\":\"ABORT\",\"denebActive\":true,"
-                 "\"uuid\":\"11111111-2222-4333-8aaa-bbbbbbbbbbbb\",\"Ttot\":%d,\"Tleft\":0%s}",
-                 stops[i].total, reason);
+        fixture_format(frame,
+            "10001<{\"manualId\":\"9\",\"req\":\"ABORT\",\"denebActive\":true,"
+            "\"uuid\":\"11111111-2222-4333-8aaa-bbbbbbbbbbbb\",\"Ttot\":%d,\"Tleft\":0%s}",
+            stops[i].total, reason);
         publish_until(pub, frame, DENEB_MANUAL_NONE);
         assert(state.time_total == stops[i].total && state.time_left == 0);
-        snprintf(frame, sizeof(frame), "10001<{\"manualId\":\"9\",\"manualState\":2,\"req\":\"Idle\","
-                 "\"denebActive\":false,\"plateId\":\"987654321\","
-                 "\"plateJobUuid\":\"11111111-2222-4333-8aaa-bbbbbbbbbbbb\"%s}", reason);
+        fixture_format(frame, "10001<{\"manualId\":\"9\",\"manualState\":2,\"req\":\"Idle\","
+                              "\"denebActive\":false,\"plateId\":\"987654321\","
+                              "\"plateJobUuid\":\"11111111-2222-4333-8aaa-bbbbbbbbbbbb\"%s}", reason);
         for (int delivery = 0; delivery < (key ? 2 : 1); ++delivery) {
             publish_until(pub, frame, DENEB_MANUAL_COMPLETE);
             if (key) {
@@ -781,10 +780,10 @@ static void test_cluster_job_states(void *pub)
         {DENEB_PRINT_REQ_IDLE, "", NULL},
     };
     for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
-        char frame[256];
-        snprintf(frame, sizeof(frame), "10001<{\"manualId\":\"9\",\"manualState\":%d,\"req\":\"%s\","
-                 "\"denebActive\":%s,\"file\":\"same.gcode\"%s}", (int)DENEB_MANUAL_COMPLETE,
-                 cases[i].req, cases[i].expected ? "true" : "false", cases[i].extra);
+        char *frame = fixture_text(256,
+            "10001<{\"manualId\":\"9\",\"manualState\":%d,\"req\":\"%s\","
+            "\"denebActive\":%s,\"file\":\"same.gcode\"%s}", (int)DENEB_MANUAL_COMPLETE,
+            cases[i].req, cases[i].expected ? "true" : "false", cases[i].extra);
         publish_until(pub, frame, DENEB_MANUAL_COMPLETE);
         check_cluster_job(cases[i].expected);
     }
@@ -910,12 +909,12 @@ static void test_file_refusal(void *pub, uint64_t *previous)
     const char *ids[] = {"18446744073709551615", "18446744073709551614"};
     for (size_t i = 0; i < 2; ++i) {
         char frame[384], rest[DENEB_PRINTER_ROOT_CAP], expected[48];
-        snprintf(frame, sizeof(frame),
-                 "10001<{\"manualId\":\"9\",\"manualState\":0,\"denebState\":\"idle\","
-                 "\"denebActive\":false,\"denebStopAllowed\":false,\"req\":\"Idle\","
-                 "\"denebErrorKey\":\"command_fault\",\"denebErrorCategory\":\"command\","
-                 "\"denebErrorDetail\":\"Line 5\",\"received_faults\":[],\"fileRefusalId\":\"%s\"}",
-                 ids[i]);
+        fixture_format(frame,
+            "10001<{\"manualId\":\"9\",\"manualState\":0,\"denebState\":\"idle\","
+            "\"denebActive\":false,\"denebStopAllowed\":false,\"req\":\"Idle\","
+            "\"denebErrorKey\":\"command_fault\",\"denebErrorCategory\":\"command\","
+            "\"denebErrorDetail\":\"Line 5\",\"received_faults\":[],\"fileRefusalId\":\"%s\"}",
+            ids[i]);
         publish_until(pub, frame, DENEB_MANUAL_NONE);
         const char *event = next_event(previous, __func__);
         read_rest(rest);
@@ -981,11 +980,12 @@ static void test_policy_retry(void *pub, uint64_t *previous)
     for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
         char frame[512], rest[DENEB_PRINTER_ROOT_CAP];
         const char *category = cases[i].category ? cases[i].category : "command";
-        snprintf(frame, sizeof(frame), "10001<{\"manualId\":\"9\",\"req\":\"Idle\","
-                 "\"denebState\":\"idle\",\"denebStopAllowed\":false,"
-                 "\"denebErrorKey\":\"%s_fault\",\"denebErrorCategory\":\"%s\","
-                 "\"denebErrorDetail\":\"job policy refused G28 on line 3\",%s,\"denebActive\":%s}",
-                 category, category, cases[i].fields, cases[i].active ? "true" : "false");
+        fixture_format(frame,
+            "10001<{\"manualId\":\"9\",\"req\":\"Idle\","
+            "\"denebState\":\"idle\",\"denebStopAllowed\":false,"
+            "\"denebErrorKey\":\"%s_fault\",\"denebErrorCategory\":\"%s\","
+            "\"denebErrorDetail\":\"job policy refused G28 on line 3\",%s,\"denebActive\":%s}",
+            category, category, cases[i].fields, cases[i].active ? "true" : "false");
         publish_until(pub, frame, DENEB_MANUAL_NONE);
         assert(backend_zmq_print_start_allowed() == cases[i].allowed);
         assert(!backend_zmq_manual_action_allowed());
@@ -1064,9 +1064,10 @@ static void test_fault_help(void *pub)
     };
     char frame[384];
     for (size_t i = 0; i < sizeof(reports) / sizeof(reports[0]); ++i) {
-        snprintf(frame, sizeof(frame), "10001<{\"manualId\":\"9\",\"manualState\":0,"
-                 "\"denebErrorKey\":\"%s\",\"denebErrorCategory\":\"%s\",\"denebErrorDetail\":\"%s\"}",
-                 reports[i].key, reports[i].category, reports[i].detail);
+        fixture_format(frame,
+            "10001<{\"manualId\":\"9\",\"manualState\":0,"
+            "\"denebErrorKey\":\"%s\",\"denebErrorCategory\":\"%s\",\"denebErrorDetail\":\"%s\"}",
+            reports[i].key, reports[i].category, reports[i].detail);
         publish_until(pub, frame, DENEB_MANUAL_NONE);
         check_fault_help(reports[i].er, reports[i].advice);
     }

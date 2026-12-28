@@ -49,10 +49,6 @@ check() {
     fi
 }
 
-require_file() {
-    check "$2" test -f "$1"
-}
-
 # Give every pattern its own result, including after an earlier failure.
 require_patterns() {
     source_file=$1
@@ -74,10 +70,10 @@ reject_pattern() {
     fi
 }
 
-require_commands() {
+commands_match() {
     # Probe through each brace, excluding any following commands. An inner
     # brace leaves the function incomplete, while a trailing && can hide its end.
-    if awk -v first="$2" -v second="$3" -v action="${5:-}" -v order="${6:-ordered}" '
+    awk -v first="$2" -v second="$3" -v action="${4:-}" -v order="${5:-ordered}" '
         function syntax(text,    shell) {
             shell = "sh -n 2>/dev/null"
             print text | shell
@@ -117,11 +113,7 @@ require_commands() {
             }
             exit action || !seen || !found
         }
-    ' "$1"; then
-        pass "$4"
-    else
-        fail "$4"
-    fi
+    ' "$1"
 }
 
 check_installer_shim() {
@@ -152,8 +144,8 @@ cleanup_call='^[[:space:]]*stop_stock_print_service$'
 check_stock_helper() {
     driver='/home/cygnus/marlindriver/print_service[.]py'
     filter='^[[:space:]]*(ps[^#|]*[|][[:space:]]*)?grep[[:space:]]+(-[^[:space:]#]+[[:space:]]+)*'
-    require_commands "$1" "$filter('$driver'|\"$driver\"|$driver)$arg_end" "$pid_removal" \
-        "$2 cleanup helper targets exact stock print_service.py path and clears stale printserver pid" \
+    check "$2 cleanup helper targets exact stock print_service.py path and clears stale printserver pid" \
+        commands_match "$1" "$filter('$driver'|\"$driver\"|$driver)$arg_end" "$pid_removal" \
         stop_stock_print_service either
 }
 
@@ -176,27 +168,27 @@ check_printserver_shim() {
     check_stock_helper "$file" "$prefix"
     count=$(grep -c 'stop_stock_print_service' "$file") || count=0
     check "$prefix has cleanup helper plus start/stop calls" test "$count" -ge 3
-    require_commands "$file" "$invoke"'(/(usr/)?s?bin/)?logger -t deneb-printserver "native deneb-printsvc owns the print backend"' "$cleanup_call" \
-        "$prefix cleans stock service during start" start
-    require_commands "$file" "$pid_removal" "$cleanup_call" \
-        "$prefix cleans stock service during stop after removing the stale printserver pid" stop
+    check "$prefix cleans stock service during start" \
+        commands_match "$file" "$invoke"'(/(usr/)?s?bin/)?logger -t deneb-printserver "native deneb-printsvc owns the print backend"' "$cleanup_call" start
+    check "$prefix cleans stock service during stop after removing the stale printserver pid" \
+        commands_match "$file" "$pid_removal" "$cleanup_call" stop
     reject_pattern "$file" '/usr/bin/python3|python3 ' \
         "$prefix does not launch Python"
 }
 
-require_file "$PRINTSVC_INIT" "native printsvc init exists"
+check "native printsvc init exists" test -f "$PRINTSVC_INIT"
 if [ -n "$INSTALLER" ]; then
-    require_file "$INSTALLER" "installer script exists"
+    check "installer script exists" test -f "$INSTALLER"
 else
     pass "installer script skipped for installed runtime selftest"
 fi
 
 if [ "$failures" -eq 0 ]; then
     check_stock_helper "$PRINTSVC_INIT" "native init"
-    require_commands "$PRINTSVC_INIT" "$invoke"'/etc/init[.]d/printserver stop' "$cleanup_call" \
-        "native init runs stock cleanup after stopping printserver"
-    require_commands "$PRINTSVC_INIT" "$cleanup_call" 'procd_open_instance' \
-        "native init runs stock cleanup before native procd start"
+    check "native init runs stock cleanup after stopping printserver" \
+        commands_match "$PRINTSVC_INIT" "$invoke"'/etc/init[.]d/printserver stop' "$cleanup_call"
+    check "native init runs stock cleanup before native procd start" \
+        commands_match "$PRINTSVC_INIT" "$cleanup_call" 'procd_open_instance'
     reject_pattern "$PRINTSVC_INIT" '/usr/bin/python3|python3 ' \
         "native init does not launch Python"
 
@@ -217,7 +209,7 @@ if [ "$failures" -eq 0 ]; then
     fi
 
     if [ -n "$PRINTSERVER_INIT" ]; then
-        require_file "$PRINTSERVER_INIT" "generated printserver shim exists"
+        check "generated printserver shim exists" test -f "$PRINTSERVER_INIT"
         if [ -f "$PRINTSERVER_INIT" ]; then
             check_printserver_shim "$PRINTSERVER_INIT" "generated printserver shim"
         fi

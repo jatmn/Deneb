@@ -4,6 +4,7 @@
  * count a print or a move by hand as done then, and must never fault a controller that
  * works. */
 #define FAKE_EMPTY_QUEUE
+#include "../../common/tests/fixture_host.h"
 #include "fake_connect.h"
 #include "command_format.h"
 #include "manual_request.h"
@@ -11,7 +12,6 @@
 #include "print_profile.h"
 
 #include <setjmp.h>
-#include <sys/stat.h>
 
 static const char path[] = "stopped.gcode";
 static const char last_line[] = "G1 X50 Y30 E4";
@@ -553,9 +553,7 @@ static void test_works_again(void)
 int main(void)
 {
     char *folder = fixture_workdir("/tmp/deneb-stopped");
-    char search[256];
-    snprintf(search, sizeof(search), "%s:%s", folder, getenv("PATH"));
-    assert(!setenv("PATH", search, 1));
+    prepend_tools(folder, getenv("PATH"));
     test_stopped_before();
     test_stops_and_reports();
     test_stops_in_a_pause();

@@ -44,9 +44,8 @@ static int step(deneb_print_service_t *svc, unsigned index, uint64_t previous)
 
 static void cancel(deneb_print_service_t *svc)
 {
-    char frame[128];
-    snprintf(frame, sizeof(frame), "CANCEL_MANUAL<{\"operation\":\"%" PRIu64 "\"}",
-             svc->status.manual_id);
+    char *frame = fixture_text(128, "CANCEL_MANUAL<{\"operation\":\"%" PRIu64 "\"}",
+                                    svc->status.manual_id);
     assert(!submit(svc, frame));
 }
 

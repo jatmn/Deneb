@@ -2,7 +2,6 @@
 #ifndef DENEB_TEST_FAT_FIXTURE_H
 #define DENEB_TEST_FAT_FIXTURE_H
 
-#include "../../common/tests/fixture_host.h"
 #include "../../common/tests/fixture_fd.h"
 
 /* Change only the FAT flags between requests, leaving the selection's

@@ -2,16 +2,13 @@
 #ifndef DENEB_TEST_MAINTENANCE_FIXTURE_H
 #define DENEB_TEST_MAINTENANCE_FIXTURE_H
 
+#include "../../common/tests/fixture_host.h"
 #include "app_fonts.h"
 #include "backend_comm.h"
 #include "locale.h"
 #include "lvgl_fixture.h"
 #include "screen_mgr.h"
 #include "ui_theme.h"
-
-#include <fcntl.h>
-#include <sys/stat.h>
-#include <unistd.h>
 
 /* Each maintenance executable gets its own backend. */
 static bool printing, stopping, disconnected;
@@ -47,8 +44,7 @@ static inline void write_fixture(const char *name, const void *bytes, size_t len
 
 static inline void script(const char *name, const char *body)
 {
-    char text[1024];
-    snprintf(text, sizeof(text), "#!/bin/sh\n%s", body);
+    char *text = fixture_text(1024, "#!/bin/sh\n%s", body);
     write_fixture(name, text, strlen(text));
     assert(!chmod(name, 0700));
 }
@@ -68,7 +64,7 @@ static inline void button(int value, unsigned elapsed)
 /* Send even queued taps on disabled controls. The screen must reject them. */
 static inline void tap(lv_obj_t *button)
 {
-    lv_obj_send_event(button, LV_EVENT_CLICKED, NULL);
+    send_click(button);
 }
 
 #endif

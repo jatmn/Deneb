@@ -1,7 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #include <mbedtls/ssl.h>
 #include <psa/crypto.h>
-#include "../../common/tests/fixture_host.h"
 
 static int fixture_ssl_write(mbedtls_ssl_context *ssl, const unsigned char *buf, size_t len);
 static psa_status_t fixture_generate_random(uint8_t *out, size_t len);
@@ -77,8 +76,7 @@ static pid_t serve_replies(const local_reply_t *replies, size_t count)
             used += (size_t)n;
             request[used] = '\0';
         }
-        char start[128];
-        snprintf(start, sizeof(start), "%s %s HTTP/1.1\r\n", reply->method, reply->path);
+        char *start = fixture_text(128, "%s %s HTTP/1.1\r\n", reply->method, reply->path);
         assert(strncmp(request, start, strlen(start)) == 0);
         if (!strcmp(reply->method, "POST")) {
 #ifdef DENEB_IMAGE_STORAGE
@@ -386,9 +384,10 @@ static void test_transfer(void)
     /* A name that does not fit could have lost its .ufp, so nothing is downloaded. */
     char message[JOB_NAME_SIZE + 512];
     assert(!unlink("downloaded"));
-    snprintf(message, sizeof(message), "{\"job_id\":\"fixture\",\"job_name\":\"%0*d.ufp\","
-             "\"job_instance_uuid\":\"" JOB_UUID "\",\"download_url\":\"https://fixture.invalid/private\"}",
-             JOB_NAME_SIZE - 4, 0);
+    fixture_format(message,
+        "{\"job_id\":\"fixture\",\"job_name\":\"%0*d.ufp\","
+        "\"job_instance_uuid\":\"" JOB_UUID "\",\"download_url\":\"https://fixture.invalid/private\"}",
+        JOB_NAME_SIZE - 4, 0);
     handle_print_request(&ws, message);
     assert(access("downloaded", F_OK) < 0 && errno == ENOENT);
     assert(!setenv("PATH", "/nonexistent", 1) && !unlink("wget"));
@@ -485,11 +484,11 @@ static void test_firmware_action(void)
     ws_client_t ws = {0};
     fail_after = sizeof(captured);
     for (int i = 0; i < 3; ++i) {
-        char request[512];
-        snprintf(request, sizeof(request), "{\"type\":\"printer_action_request\","
-                 "\"payload\":{\"cluster_printer_id\":\"fixture\",\"action_id\":\"" JOB_UUID "\","
-                 "\"action\":\"update_firmware\",\"action_details\":{\"type\":\"update_firmware\","
-                 "\"value\":{\"schedule_update\":%s}}}}", i ? "true" : "false");
+        char *request = fixture_text(512,
+            "{\"type\":\"printer_action_request\","
+            "\"payload\":{\"cluster_printer_id\":\"fixture\",\"action_id\":\"" JOB_UUID "\","
+            "\"action\":\"update_firmware\",\"action_details\":{\"type\":\"update_firmware\","
+            "\"value\":{\"schedule_update\":%s}}}}", i ? "true" : "false");
         capture_size = 0;
         handle_printer_action_request(pub, &ws, request);
         bool forwarded = stock && i < 2;

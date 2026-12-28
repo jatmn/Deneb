@@ -1,8 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-#undef NDEBUG
+#include "../../common/tests/fixture_host.h"
 #include "../src/screens/screen_network.c"
 #include "settings_fixture.h"
-#include "../../common/tests/fixture_host.h"
 
 static pthread_t ui_thread;
 static pthread_mutex_t worker_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -431,15 +430,13 @@ static void check_file_reads(void)
 
 static bool uci_called(const char *operation, const char *package)
 {
-    char expected[64];
-    snprintf(expected, sizeof(expected), "3|%s|%s\n", operation, package);
+    char *expected = fixture_text(64, "3|%s|%s\n", operation, package);
     return uci_log_contains(expected, true);
 }
 
 static void read_store(const char *directory, const char *package, char text[1024])
 {
-    char path[64];
-    snprintf(path, sizeof(path), "%s/%s", directory, package);
+    char *path = fixture_text(64, "%s/%s", directory, package);
     FILE *file = fixture_stream(path, "r");
     size_t length = fread(text, 1, 1023, file);
     assert(length < 1023 && !fclose(file));

@@ -1,5 +1,4 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-#undef NDEBUG
 #include "../../common/tests/fixture_fd.h"
 #include "binary_fixture.h"
 #include <dirent.h>
@@ -11,9 +10,6 @@ static struct dirent *scan_readdir(DIR *dir);
 #include "../src/screens/screen_image_reset.c"
 #include "../src/screens/release_button.h"
 #include "update_screen_fixture.h"
-
-#include <assert.h>
-#include <stdio.h>
 
 /* Change the first root while the worker reads the other directory. */
 enum root_change { UNCHANGED, REPLACE, REMOVE, APPEAR };
@@ -52,8 +48,7 @@ static void check_release_button(void)
     add_release_button(page);
     refresh_release();
     assert(access("release-called", F_OK) < 0 && errno == ENOENT);
-    lv_obj_send_event(release_check_button, LV_EVENT_CLICKED, NULL);
-    assert(lv_obj_has_state(release_check_button, LV_STATE_DISABLED));
+    EXPECT_CLICK(release_check_button, lv_obj_has_state(release_check_button, LV_STATE_DISABLED));
     for (int i = 0; i < 1000 && atomic_load(&release_state) == RELEASE_CHECKING; ++i)
         usleep(1000);
     refresh_release();
@@ -102,7 +97,7 @@ static void check_release_button(void)
 
 static void scan_and_wait(lv_obj_t *scan)
 {
-    lv_obj_send_event(scan, LV_EVENT_CLICKED, NULL);
+    send_click(scan);
     for (int i = 0; i < 1000 && atomic_load(&result) == SCANNING; i++)
         usleep(1000);
     assert(atomic_load(&result) != SCANNING);
@@ -264,9 +259,8 @@ static void check_usb_kinds(void)
     atomic_store(&result, every);
     screen_update.refresh();
     text = lv_label_get_text(found);
-    char line[96];
-    snprintf(line, sizeof(line), "USB install files  6\n%s\n%s", locale_get("update.signed"),
-             locale_get("update.refused"));
+    char *line = fixture_text(96, "USB install files  6\n%s\n%s", locale_get("update.signed"),
+                                  locale_get("update.refused"));
     assert(strstr(text, line));
     for (size_t i = 0; i < sizeof(keys) / sizeof(*keys); ++i)
         assert(strstr(text, locale_get(keys[i])));

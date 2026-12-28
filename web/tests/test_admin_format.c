@@ -3,11 +3,9 @@
  * or block device is touched; the maintenance lock is a real file in a
  * private temporary directory. Session authentication runs in the router
  * before these handlers and is covered by test_image_https.cjs. */
+#include "../../common/tests/fixture_host.h"
 #include "../src/api_admin.c"
 #include "background_action.h"
-#include <assert.h>
-#include <stdlib.h>
-#include <sys/file.h>
 
 #define LOCK "format.lock"
 
@@ -100,8 +98,7 @@ static int send(bool https, const char *method, const char *body)
 
 static bool outcome(const char *expected)
 {
-    char want[48];
-    snprintf(want, sizeof(want), "\"outcome\":\"%s\"", expected);
+    char *want = fixture_text(48, "\"outcome\":\"%s\"", expected);
     return strstr(data, want) != NULL;
 }
 

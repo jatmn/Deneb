@@ -277,42 +277,33 @@ done
 echo device > srcwork/target/linux/generic/added.dts
 echo '# changed' >> srcwork/feeds/packages/net/lighttpd/Makefile
 sources_for() { result=0 FIELDS=name,origin QUERY="$1" bash "$here/inventory.sh" --sources ./apk installed-root "$PWD/srcwork" "$2"; }
-cat > all-query.json <<'JSON'
-[
- {"name":"lighttpd","origin":"feeds/packages/feeds/packages/net/lighttpd"},
- {"name":"busybox","origin":"feeds/base/utils/busybox"},
- {"name":"base-files","origin":"feeds/base/base-files"},
- {"name":"deneb-controller-firmware","origin":"feeds/base/deneb/deneb-controller-firmware"},
- {"name":"deneb-dfsvc","origin":"feeds/base/deneb/deneb-dfsvc"},
- {"name":"deneb-ui","origin":"feeds/base/deneb/deneb-ui"},
- {"name":"fstools","origin":"feeds/base/system/fstools"},
- {"name":"kernel","origin":"feeds/base/kernel/linux"},
- {"name":"kmod-x","origin":"feeds/base/kernel/linux"},
- {"name":"libc","origin":"feeds/base/libs/toolchain"},
- {"name":"libstdcpp6","origin":"feeds/base/libs/toolchain"}
-]
-JSON
+# Keep each APK query beside its expected recipe, archive and change flag.
+# Query order is deliberately different from the sorted source inventory.
+while read -r name origin recipe archive changed; do
+    sum=''
+    if [[ $archive != - ]]; then sum=$(digest "$archive"); fi
+    jq -cn --arg name "$name" --arg origin "$origin" --arg recipe "$recipe" \
+        --arg archive "$archive" --arg sha256 "$sum" --argjson changed "$changed" \
+        '{name:$name, origin:$origin, recipe:$recipe, archive:$archive, sha256:$sha256, changed:$changed}
+         | if .archive == "-" then .archive = null | .sha256 = null else . end'
+done > records.jsonl <<'PACKAGES'
+lighttpd feeds/packages/feeds/packages/net/lighttpd packages:net/lighttpd lighttpd-1.4.tar.xz true
+busybox feeds/base/utils/busybox openwrt:package/utils/busybox busybox-1.1.tar.bz2 false
+base-files feeds/base/base-files openwrt:package/base-files - false
+deneb-controller-firmware feeds/base/deneb/deneb-controller-firmware deneb:image/packages/deneb-controller-firmware - false
+deneb-dfsvc feeds/base/deneb/deneb-dfsvc deneb:image/packages/deneb-dfsvc mbedtls-4.tar.bz2 false
+deneb-ui feeds/base/deneb/deneb-ui deneb:image/packages/deneb-ui - false
+fstools feeds/base/system/fstools openwrt:package/system/fstools fstools-2026.05.23~16718b6e.tar.zst false
+kernel feeds/base/kernel/linux openwrt:target/linux linux-6.1.tar.xz true
+kmod-x feeds/base/kernel/linux openwrt:target/linux linux-6.1.tar.xz true
+libc feeds/base/libs/toolchain openwrt:toolchain/musl musl-1.2.tar.gz false
+libstdcpp6 feeds/base/libs/toolchain openwrt:toolchain/gcc gcc-3.tar.xz false
+PACKAGES
+jq -s 'map({name, origin})' records.jsonl > all-query.json
 jq -S '[.[] | {name, version:"1-r1", arch:"mipsel_24kc", license:"MIT"}] | sort_by(.name)' \
     all-query.json > all-packages.json
 sources_for all-query.json all-packages.json > all-sources.json
-jq -e --arg busybox "$(digest busybox-1.1.tar.bz2)" --arg linux "$(digest linux-6.1.tar.xz)" \
-      --arg musl "$(digest musl-1.2.tar.gz)" --arg gcc "$(digest gcc-3.tar.xz)" \
-      --arg fstools "$(digest 'fstools-2026.05.23~16718b6e.tar.zst')" \
-      --arg lighttpd "$(digest lighttpd-1.4.tar.xz)" --arg mbedtls "$(digest mbedtls-4.tar.bz2)" '. == [
-    {name:"base-files",recipe:"openwrt:package/base-files",archive:null,sha256:null,changed:false},
-    {name:"busybox",recipe:"openwrt:package/utils/busybox",archive:"busybox-1.1.tar.bz2",sha256:$busybox,changed:false},
-    {name:"deneb-controller-firmware",recipe:"deneb:image/packages/deneb-controller-firmware",
-     archive:null,sha256:null,changed:false},
-    {name:"deneb-dfsvc",recipe:"deneb:image/packages/deneb-dfsvc",archive:"mbedtls-4.tar.bz2",sha256:$mbedtls,changed:false},
-    {name:"deneb-ui",recipe:"deneb:image/packages/deneb-ui",archive:null,sha256:null,changed:false},
-    {name:"fstools",recipe:"openwrt:package/system/fstools",archive:"fstools-2026.05.23~16718b6e.tar.zst",
-     sha256:$fstools,changed:false},
-    {name:"kernel",recipe:"openwrt:target/linux",archive:"linux-6.1.tar.xz",sha256:$linux,changed:true},
-    {name:"kmod-x",recipe:"openwrt:target/linux",archive:"linux-6.1.tar.xz",sha256:$linux,changed:true},
-    {name:"libc",recipe:"openwrt:toolchain/musl",archive:"musl-1.2.tar.gz",sha256:$musl,changed:false},
-    {name:"libstdcpp6",recipe:"openwrt:toolchain/gcc",archive:"gcc-3.tar.xz",sha256:$gcc,changed:false},
-    {name:"lighttpd",recipe:"packages:net/lighttpd",archive:"lighttpd-1.4.tar.xz",sha256:$lighttpd,changed:true}]' \
-    all-sources.json >/dev/null
+jq -e --slurpfile expected records.jsonl '. == ($expected | map(del(.origin)) | sort_by(.name))' all-sources.json >/dev/null
 reject_sources() {
     if sources_for "${3:-bad-query.json}" "${4:-all-packages.json}" >/dev/null 2>sources.log ||
        ! grep -Fq -- "$2" sources.log; then
@@ -428,8 +419,7 @@ reject_metadata 's/deneb_worktree_dirty=false/deneb_worktree_dirty=true/' dirty
 reject_metadata "\$a\\deneb_commit=" duplicate_revision
 # Source records must cover exactly the installed packages, each with a
 # recipe, and name an archive only together with its digest.
-cp build/sources.json saved-sources
-rm build/sources.json
+mv build/sources.json saved-sources
 reject_sealed no_sources 'missing sources.json'
 bad_sources=0
 for filter in '.[0].recipe=null' '.[0].recipe="openwrt:../x"' '.[0].recipe="other:package/x"' \
@@ -440,9 +430,8 @@ for filter in '.[0].recipe=null' '.[0].recipe="openwrt:../x"' '.[0].recipe="othe
     reject_sealed "sources-$((++bad_sources))"
     grep -Eq 'invalid source record|disagree with installed packages|not in projected form' rejection.log
 done
-jq '.[0].license=null' build/packages.json > saved-packages
 mv build/packages.json saved-installed
-mv saved-packages build/packages.json
+jq '.[0].license=null' saved-installed > build/packages.json
 reject_sealed null_license
 grep -Fq 'missing license for busybox' rejection.log
 mv saved-installed build/packages.json
@@ -450,9 +439,8 @@ mv saved-sources build/sources.json
 seal_build
 # The version identity must be exactly the record build.sh writes for this
 # build: its jq -cS form, the metadata version and the pinned revisions.
-cp build/build-info.json saved-info
+mv build/build-info.json saved-info
 jq -cS . saved-info | cmp - saved-info
-rm build/build-info.json
 reject_sealed no_build_info 'missing build-info.json'
 bad_info=0
 for filter in '.version="1.2.3"' ".commit=\"$unrelated\"" '.openwrt.tag="v1"' '.openwrt.commit=.commit' \
@@ -509,9 +497,12 @@ grep -Fxq 'Deneb version 1.2.3 (build-info.json)' release/SOURCES.txt
 sed -i 's/^deneb_release_tag=.*/deneb_release_tag=v1.2.4/' build/build-metadata.txt
 reject_sealed wrong_release_tag 'release tag disagrees with the build'
 cp backup build/build-metadata.txt
-bad_version="0.0.0-test+${bad_recovery:0:12}"
-sed -i -e "s/^deneb_commit=.*/deneb_commit=$bad_recovery/" -e "s/^deneb_version=.*/deneb_version=$bad_version/" build/build-metadata.txt
-info "$bad_recovery" "$bad_version" > build/build-info.json
+test_revision() {
+    local version="0.0.0-test+${1:0:12}"
+    sed -i -e "s/^deneb_commit=.*/deneb_commit=$1/" -e "s/^deneb_version=.*/deneb_version=$version/" build/build-metadata.txt
+    info "$1" "$version" > build/build-info.json
+}
+test_revision "$bad_recovery"
 reject_sealed wrong_recovery 'stock recovery digests disagree'
 mv backup build/build-metadata.txt
 cp a/build-info.json build/
@@ -552,21 +543,17 @@ check_source deneb-feed 2 openwrt/packages "$feed_rev" net/lighttpd \
 locators deneb-controller-firmware kernel controller-kernel
 check_source controller-kernel 1 jatmn/Deneb "$commit" '' \
     "Deneb sources LICENSES/GPL-3.0-or-later.txt, motion-controller/stock/README.md; recipe image/packages/deneb-controller-firmware; stock controller firmware motion-controller/stock/cygnus-marlin.hex built by UltiMaker, its source is not available from Deneb, see controller-notice.md"
-jq -e --arg openwrt "$openwrt_rev" --arg linux "$(digest linux-6.1.tar.xz)" '
-    .packages[2].downloadLocation == "git+https://github.com/openwrt/openwrt.git@\($openwrt)#target/linux" and
-    .packages[2].sourceInfo == "Archive linux-6.1.tar.xz SHA-256 \($linux); Deneb changes this tree, see image/patches and image/build.sh"' \
-    controller-kernel/packages.spdx.json >/dev/null
+check_source controller-kernel 2 openwrt/openwrt "$openwrt_rev" target/linux \
+    "Archive linux-6.1.tar.xz SHA-256 $(digest linux-6.1.tar.xz); Deneb changes this tree, see image/patches and image/build.sh"
 locators base-files deneb-dfsvc files-dfsvc
-jq -e --arg openwrt "$openwrt_rev" --arg mbedtls "$(digest mbedtls-4.tar.bz2)" '
-    .packages[1].downloadLocation == "git+https://github.com/openwrt/openwrt.git@\($openwrt)#package/base-files" and
-    .packages[1].sourceInfo == "Recipe files only" and
-    .packages[2].sourceInfo == "Deneb sources common, dfsvc; recipe image/packages/deneb-dfsvc; Archive mbedtls-4.tar.bz2 SHA-256 \($mbedtls)"' \
-    files-dfsvc/packages.spdx.json >/dev/null
+check_source files-dfsvc 1 openwrt/openwrt "$openwrt_rev" package/base-files "Recipe files only"
+check_source files-dfsvc 2 jatmn/Deneb "$commit" '' \
+    "Deneb sources common, dfsvc; recipe image/packages/deneb-dfsvc; Archive mbedtls-4.tar.bz2 SHA-256 $(digest mbedtls-4.tar.bz2)"
 # A nested path adds nothing to the directory that holds it.
 jq '.[0].recipe="deneb:image/packages/deneb-avr" | .[0].archive=null | .[0].sha256=null' a/sources.json > build/sources.json
 run_sealed avr
-jq -e '.packages[1].sourceInfo == "Deneb sources common/print, printsvc/src/config.h, printsvc/src/motion_firmware_verify.c; recipe image/packages/deneb-avr"' \
-    avr/packages.spdx.json >/dev/null
+check_source avr 1 jatmn/Deneb "$commit" '' \
+    "Deneb sources common/print, printsvc/src/config.h, printsvc/src/motion_firmware_verify.c; recipe image/packages/deneb-avr"
 # A Deneb package must have its recipe at the build revision.
 jq '.[0].recipe="deneb:image/packages/absent"' a/sources.json > build/sources.json
 reject_sealed absent_recipe 'no Deneb recipe image/packages/absent at the build revision'
@@ -705,9 +692,8 @@ sed '/ROOTFS_INITRAMFS/d' original.config > build/openwrt.config
 reject_sealed missing_initramfs 'missing TARGET_ROOTFS_INITRAMFS in the resolved build configuration'
 mv original.config build/openwrt.config
 reject_metadata "\$a\\interactive_ram=0" duplicate_flag 'missing, duplicate or invalid interactive_ram'
-sed -i -e '/^ethernet_ram=/d' -e "s/^deneb_commit=.*/deneb_commit=$before_ethernet/" \
-    -e "s/^deneb_version=.*/deneb_version=0.0.0-test+${before_ethernet:0:12}/" build/build-metadata.txt
-info "$before_ethernet" "0.0.0-test+${before_ethernet:0:12}" > build/build-info.json
+sed -i '/^ethernet_ram=/d' build/build-metadata.txt
+test_revision "$before_ethernet"
 run_sealed before-ethernet
 cp a/build-info.json build/
 for source in work-dir build-cache; do

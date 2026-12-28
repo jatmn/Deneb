@@ -33,23 +33,25 @@ git config -f .gitmodules "submodule.$module.url" "file://$upstream"
 git add .gitmodules
 git update-index --add --cacheinfo "160000,$first,$module"
 
+expect_refusal() {
+    if sh "$setup"; then
+        echo "$1" >&2
+        exit 1
+    fi
+}
+
 mkdir -p "$module"
 echo existing > "$module/local.txt"
-if sh "$setup"; then
-    echo "Expected a nonempty LVGL directory to block initialization" >&2
-    exit 1
-fi
+expect_refusal "Expected a nonempty LVGL directory to block initialization"
 test "$(cat "$module/local.txt")" = existing
 rm "$module/local.txt"
 
 git update-index --cacheinfo "160000,9999999999999999999999999999999999999999,$module"
-if sh "$setup"; then
-    echo "Expected the first fetch to fail for an unavailable pin" >&2
-    exit 1
-fi
+expect_refusal "Expected the first fetch to fail for an unavailable pin"
 git update-index --cacheinfo "160000,$first,$module"
 
 verify_sparse() {
+    sh "$setup"
     test "$(git -C "$module" rev-parse HEAD)" = "$1"
     test "$(git submodule status -- "$module" | cut -d ' ' -f2)" = "$1"
     test -z "$(git -C "$module" status --porcelain)"
@@ -58,16 +60,13 @@ verify_sparse() {
     test ! -e "$module/tests"
 }
 
-sh "$setup"
 verify_sparse "$first"
 test "$(cat "$module/src/source.c")" = first
-sh "$setup"
 verify_sparse "$first"
 
 echo second > "$upstream/src/source.c"
 second=$(commit_upstream second)
 git update-index --cacheinfo "160000,$second,$module"
-sh "$setup"
 verify_sparse "$second"
 test "$(cat "$module/src/source.c")" = second
 
@@ -76,14 +75,10 @@ git submodule deinit -- "$module"
 test ! -e "$module/.git"
 mkdir -p "$module/src"
 echo local > "$module/src/source.c"
-if sh "$setup"; then
-    echo "Expected local files to block LVGL reconnection" >&2
-    exit 1
-fi
+expect_refusal "Expected local files to block LVGL reconnection"
 test "$(cat "$module/src/source.c")" = local
 rm "$module/src/source.c"
 rmdir "$module/src"
-sh "$setup"
 verify_sparse "$second"
 
 git -C "$module" sparse-checkout disable

@@ -7,13 +7,44 @@
 #include <assert.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <stdarg.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/file.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
+
+/* A truncated path, command or expected reply would exercise the wrong case. */
+static inline char * __attribute__((format(printf, 3, 4)))
+checked_text(char *out, size_t size, const char *format, ...)
+{
+    va_list args;
+    va_start(args, format);
+    int length = vsnprintf(out, size, format, args);
+    va_end(args);
+    assert(length >= 0 && (size_t)length < size);
+    return out;
+}
+
+/* Scratch text lives until the end of the calling block. Use fixture_format
+ * for existing arrays, including fields that must be updated in place. */
+#define fixture_text(size, ...) checked_text((char[size]){0}, (size), __VA_ARGS__)
+#define fixture_format(array, ...) checked_text((array), sizeof(array), __VA_ARGS__)
+
+/* PATH can exceed the fixed-size buffers used for individual filenames. */
+static inline void prepend_tools(const char *dir, const char *path)
+{
+    assert(path);
+    size_t size = strlen(dir) + strlen(path) + 2;
+    char *search = malloc(size);
+    assert(search);
+    checked_text(search, size, "%s:%s", dir, path);
+    assert(!setenv("PATH", search, 1));
+    free(search);
+}
 
 /* The mutable template belongs to the calling block, including cleanup. */
 #define fixture_workdir(prefix) enter_workdir(mkdtemp((char[]){prefix "-XXXXXX"}))
@@ -42,6 +73,13 @@ static inline void expect_child_exit(pid_t pid, int code)
 static inline int checked_fd(int fd)
 {
     assert(fd >= 0);
+    return fd;
+}
+
+/* Acquire the competing writer before asking the service to use the resource. */
+static inline int hold_exclusive(int fd)
+{
+    assert(fd >= 0 && !flock(fd, LOCK_EX | LOCK_NB));
     return fd;
 }
 

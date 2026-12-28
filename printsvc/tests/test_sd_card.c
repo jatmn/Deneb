@@ -1,12 +1,9 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #define _GNU_SOURCE
-#undef NDEBUG
 #include "../../common/tests/fixture_fd.h"
 #include "../../common/tests/fixture_file.h"
 #include <ftw.h>
-#include <stdarg.h>
 #include <sys/ioctl.h>
-#include <sys/file.h>
 #include <sys/mman.h>
 #include <sys/prctl.h>
 #include <sys/sysmacros.h>
@@ -250,8 +247,7 @@ static int fixture_stat(int fd, struct stat *st)
         if (S_ISDIR(st->st_mode) && !access(devices[i], F_OK)) {
             const char *root = mounted == makedev(179, i) ? SD_DATA : volume_path[i];
             for (unsigned j = 0; j < 3; ++j) {
-                char path[128];
-                snprintf(path, sizeof(path), "%s%s", root, folders[j]);
+                char *path = fixture_text(128, "%s%s", root, folders[j]);
                 if (!lstat(path, &data) && st->st_ino == data.st_ino)
                     st->st_dev = makedev(179, i);
             }
@@ -880,8 +876,7 @@ static void check_replacement(void)
     assert(deneb_sd_accept_replacement(token) == DENEB_SD_UNKNOWN);
 
     token = deneb_sd_offer_replacement();
-    int maintenance = open(SD_LOCK, O_RDWR);
-    assert(maintenance >= 0 && !flock(maintenance, LOCK_EX | LOCK_NB));
+    int maintenance = hold_exclusive(open(SD_LOCK, O_RDWR));
     assert(token && deneb_sd_accept_replacement(token) == DENEB_SD_UNKNOWN);
     assert(!close(maintenance));
     assert(!deneb_background_action_running(SD_LOCK));
@@ -944,8 +939,7 @@ static void check_maintenance(void)
     assert(deneb_background_action_running(SD_LOCK));
     deneb_sd_release(&upload);
     assert(!deneb_background_action_running(SD_LOCK));
-    int maintenance = open(SD_LOCK, O_RDWR);
-    assert(maintenance >= 0 && !flock(maintenance, LOCK_EX | LOCK_NB));
+    int maintenance = hold_exclusive(open(SD_LOCK, O_RDWR));
     assert(deneb_sd_acquire(&(deneb_sd_lease_t)DENEB_SD_LEASE_INIT) < 0);
     assert(deneb_sd_acquire_ready(&upload) == DENEB_SD_LEASE_UNAVAILABLE);
     assert(upload.lock == -1 && upload.volume == -1);
@@ -1271,8 +1265,7 @@ static void check_mount(void)
     assert(access(SD_RECEIPT, F_OK) && access("./volume1/deneb-uploads", F_OK));
     swap_on_mount = 0;
     identity(CID, 'a');
-    char stale[128];
-    snprintf(stale, sizeof(stale), SD_SETTINGS "/.card-%ld.tmp", (long)getpid());
+    char *stale = fixture_text(128, SD_SETTINGS "/.card-%ld.tmp", (long)getpid());
     assert(prepare_with_field(stale, "stale") == DENEB_SD_UNKNOWN);
     assert(!mounted && access(SD_RECEIPT, F_OK) && !unlink(stale));
     assert(tried[0] == 2 && !tried[1]);
@@ -1871,8 +1864,7 @@ static void check_first_setup(void)
     assert(io_test->refreshes == 1 && !model.calls); /* short read */
     assert(!truncate(SD_DEVICE, 1024));
     for (race = SAVE_IDENTITY; race <= NEW_PARTITION; ++race) {
-        char seq[16];
-        snprintf(seq, sizeof(seq), "%u", 13 + (unsigned)race);
+        char *seq = fixture_text(16, "%u", 13 + (unsigned)race);
         put(SD_SYS "/diskseq", seq);
         io_test->refreshes = io_test->formatted = 0;
         model.calls = 0;

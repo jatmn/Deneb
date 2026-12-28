@@ -10,7 +10,6 @@
 #include <pthread.h>
 #include <semaphore.h>
 #include <stdatomic.h>
-#include <sys/file.h>
 #include <sys/socket.h>
 #include <time.h>
 
@@ -355,8 +354,7 @@ static void session_tests(void)
 
     /* The production writer syncs the directory at publish, even without
      * probe readback. A failed directory sync must leave the live file. */
-    int dir = open(LOGS, O_RDONLY | O_DIRECTORY);
-    assert(dir >= 0 && !flock(dir, LOCK_EX | LOCK_NB));
+    int dir = hold_exclusive(open(LOGS, O_RDONLY | O_DIRECTORY));
     deneb_diag_event_t event = { .text = "event=log_open component=deneb-printsvc\n" };
     event.length = strlen(event.text);
     syncs = 0;
@@ -842,8 +840,7 @@ static void recover_first_record(void)
             assert(fputs(" recovered=yes\n", file) >= 0);
         assert(!fclose(file));
     }
-    int dir = open(LOGS, O_RDONLY | O_DIRECTORY);
-    assert(dir >= 0 && !flock(dir, LOCK_EX | LOCK_NB));
+    int dir = hold_exclusive(open(LOGS, O_RDONLY | O_DIRECTORY));
     assert(!attempt() && access(CURRENT, F_OK) && contains(path, "recovered=yes"));
     assert(!close(dir));
 #ifdef DENEB_STORAGE_SESSION

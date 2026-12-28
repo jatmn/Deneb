@@ -1,5 +1,4 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-#undef NDEBUG
 #include "../../common/tests/fixture_file.h"
 #include "../src/locale.c"
 
@@ -199,8 +198,7 @@ static void placeholders(const char *text, char *out, size_t size)
 static void check_catalog(const char *code)
 {
     static char text[MAX_FILE_SIZE];
-    char name[32];
-    snprintf(name, sizeof(name), "%s.json", code);
+    char *name = fixture_text(32, "%s.json", code);
     FILE *file = fixture_stream(name, "r");
     size_t size = fread(text, 1, sizeof(text), file);
     assert(size > 0 && size < sizeof(text) && feof(file) && !fclose(file));

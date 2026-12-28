@@ -1,10 +1,9 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #define _POSIX_C_SOURCE 200809L
-#undef NDEBUG
+#include "../../common/tests/fixture_fd.h"
 #include "config.h"
 #include "diagnostics_log.h"
 
-#include "../../common/tests/fixture_fd.h"
 #include "../../common/tests/fixture_file.h"
 #include <limits.h>
 #include <signal.h>
@@ -149,8 +148,7 @@ static void test_continuous_rotation(const char *path, const char *archive)
         if (total > high_water)
             high_water = total;
         if (previous.st_ino != previous_inode) {
-            char marker[64];
-            snprintf(marker, sizeof(marker), "native.jobLine=%u ", i - 1);
+            char *marker = fixture_text(64, "native.jobLine=%u ", i - 1);
             assert(log_contains(archive, marker));
             previous_inode = previous.st_ino;
             rotations++;

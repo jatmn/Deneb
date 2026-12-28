@@ -7,7 +7,6 @@
 #include "../../common/tests/fixture_file.h"
 
 #include <glob.h>
-#include <sys/file.h>
 
 #define HISTORY "card/" DENEB_HISTORY_NAME
 #define CORRUPT HISTORY ".corrupt-"
@@ -158,8 +157,7 @@ static void leased_history_tests(const deneb_print_history_entry_t *entry)
     assert(!deneb_sd_acquire_ready(&lease));
     int acquired = acquisitions;
     int pin = lease.volume;
-    int rival = open("card", O_RDONLY | O_DIRECTORY);
-    assert(rival >= 0 && !flock(rival, LOCK_EX | LOCK_NB));
+    int rival = hold_exclusive(open("card", O_RDONLY | O_DIRECTORY));
     assert(deneb_print_history_append_leased(&lease, entry) < 0);
     assert(access(HISTORY, F_OK) && errno == ENOENT);
     assert(!flock(rival, LOCK_UN));
@@ -432,8 +430,7 @@ static void save_settings(const char *properties, const char *settings, const ch
                                "<version>2</version></metadata><properties>%s</properties>"
                                "<settings>%s</settings></fdmmaterial>", properties, settings);
     assert(!store_upload(2));
-    char record[256];
-    snprintf(record, sizeof(record), "{\"guid\":\"" GUID "\",\"version\":2%s}", expected);
+    char *record = fixture_text(256, "{\"guid\":\"" GUID "\",\"version\":2%s}", expected);
     check_file(RECORD, record);
 }
 
@@ -584,8 +581,7 @@ static void profile_publication_tests(void)
 static void profile_version_tests(void)
 {
     const char *alias = "card/" DENEB_MATERIAL_CATALOG_NAME "/" ALIAS_GUID ".json";
-    int dir = open("card/" DENEB_MATERIAL_CATALOG_NAME, O_RDONLY | O_DIRECTORY);
-    assert(dir >= 0 && !flock(dir, LOCK_EX | LOCK_NB));
+    int dir = hold_exclusive(open("card/" DENEB_MATERIAL_CATALOG_NAME, O_RDONLY | O_DIRECTORY));
     assert(save_profile(2) < 0 && !close(dir));
     assert(!save_profile(2));
     assert(!save_profile(2)); /* equal-version retry */

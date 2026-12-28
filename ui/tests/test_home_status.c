@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-#undef NDEBUG
+#include "../../common/tests/fixture_host.h"
 #include "../src/screens/screen_home.c"
 #include "lvgl_fixture.h"
 #include "drivers/fb_driver.h"
@@ -8,8 +8,6 @@
 #include "sd_card_prompt.h"
 #include "../src/screens/screen_image_reset.h"
 #include "../src/screens/screen_setup.h"
-#include "../../common/tests/fixture_host.h"
-#include <sys/file.h>
 
 const screen_ops_t screen_status, screen_print, screen_maintenance, screen_material;
 const screen_ops_t screen_temp, screen_settings, screen_jog, screen_language;
@@ -84,8 +82,7 @@ int main(void)
     screen_mgr_push(&screen_home);
     expect_link(false);
     assert(!strcmp(lv_label_get_text(printer), "deneb") && lookups == 1);
-    lv_obj_send_event(lv_obj_get_parent(printer), LV_EVENT_CLICKED, NULL);
-    assert(!strcmp(screen_mgr_current_name(), "settings.network"));
+    EXPECT_CLICK(lv_obj_get_parent(printer), !strcmp(screen_mgr_current_name(), "settings.network"));
     hostname = "new-host";
     frame();
     assert(lookups == 1); /* Covered menus do no work. */
@@ -106,8 +103,7 @@ int main(void)
     expect_link(false);
     assert(!fchmod(report, 0600));
     expect_link(true);
-    lv_obj_send_event(lv_obj_get_parent(cloud), LV_EVENT_CLICKED, NULL);
-    assert(!strcmp(screen_mgr_current_name(), "settings.digital_factory"));
+    EXPECT_CLICK(lv_obj_get_parent(cloud), !strcmp(screen_mgr_current_name(), "settings.digital_factory"));
     assert(!close(report));
     screen_mgr_pop();
     expect_link(false);

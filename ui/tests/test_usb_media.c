@@ -2,10 +2,8 @@
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif
-#undef NDEBUG
 #include "binary_fixture.h"
 #include "fat_fixture.h"
-#include "../../common/tests/fixture_host.h"
 #include <dirent.h>
 #include <limits.h>
 #include <signal.h>
@@ -18,7 +16,6 @@
 #include <sys/syscall.h>
 #include <sys/un.h>
 #include <sys/ioctl.h>
-#include <stdarg.h>
 #include <time.h>
 
 /* Move the clock forward to end a wait without sleeping through it. */
@@ -216,8 +213,7 @@ static long mock_syscall(long call, ...)
                 readonly = 1;
             } else if (!strcmp(key, "source")) {
                 assert(op == FSCONFIG_SET_STRING && !source_set);
-                char expected[48];
-                snprintf(expected, sizeof(expected), "/proc/self/fd/%d", source_fd);
+                char *expected = fixture_text(48, "/proc/self/fd/%d", source_fd);
                 assert(!strcmp(va_arg(args, const char *), expected));
                 source_set = 1;
             } else if (!strcmp(key, "utf8")) {
@@ -1127,8 +1123,7 @@ static void check_material_import(void)
     expect_unmounted(fds, true);
     import_tree = false;
     assert(!close(usb_file) && !chdir(".."));
-    char command[160];
-    snprintf(command, sizeof(command), "rm -rf -- '%s' catalog", dir + 2);
+    char *command = fixture_text(160, "rm -rf -- '%s' catalog", dir + 2);
     assert(!system(command));
 }
 
@@ -1204,8 +1199,8 @@ static void check_material_archives(void)
     put_profile(path, GUID_JOB, 3, "");
     put_text(".parts/3D/model.gcode", "G28\n");
     put_text(".parts/Materials/list.xml", "<list/>");
-    snprintf(members_of_job, sizeof(members_of_job), "3D/model.gcode Materials/list.xml %s",
-             path + sizeof(".parts/") - 1);
+    fixture_format(members_of_job, "3D/model.gcode Materials/list.xml %s",
+                                   path + sizeof(".parts/") - 1);
     zip("JOB.UFP", members_of_job);
     assert(usb_import_materials(&reply) == USB_IMPORT_OK && reply.count == 3 && !reply.refused);
     assert(find_record(&reply, GUID_JOB)->version == 3 && !material_pending && open_fds() == fds);
@@ -1251,8 +1246,7 @@ static void check_material_archives(void)
 
     import_tree = false;
     assert(!close(usb_file) && !chdir(".."));
-    char command[160];
-    snprintf(command, sizeof(command), "rm -rf -- '%s'", dir + 2);
+    char *command = fixture_text(160, "rm -rf -- '%s'", dir + 2);
     assert(!system(command));
 }
 

@@ -1,12 +1,9 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-#undef NDEBUG
+#include "../../common/tests/fixture_host.h"
 #include "idle_display.h"
 #include "backend_comm.h"
 #include "screen_mgr.h"
 #include "lvgl_fixture.h"
-
-#include <assert.h>
-#include <string.h>
 
 static printer_state_t status = {.connected = true, .current_req = "Idle"};
 static const char *page = "menu.status";
