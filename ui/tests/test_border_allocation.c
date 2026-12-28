@@ -8,9 +8,7 @@ enum { WIDTH = 47, HEIGHT = 32 };
 LV_DRAW_BUF_DEFINE_STATIC(frame, WIDTH, HEIGHT, LV_COLOR_FORMAT_RGB565);
 static bool fail_mask_allocation;
 
-void *__real_lv_malloc(size_t size);
-
-void *__wrap_lv_malloc(size_t size)
+WRAP_HOST_CALL(void *, lv_malloc, size_t size)
 {
     if (fail_mask_allocation) {
         assert(size == WIDTH);

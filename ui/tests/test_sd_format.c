@@ -121,8 +121,7 @@ static void check_replacement(const screen_ops_t *origin)
     sd_format_replacement(70, origin);
     settle("format.unavailable");
     EXPECT_CLICK(dialog.confirm, !confirm_enabled() && !formats && !replacement_ref);
-    send_click(dialog.cancel);
-    assert(screen_mgr_depth() == depth && !strcmp(screen_mgr_current_name(), origin->name));
+    EXPECT_CLICK(dialog.cancel, screen_mgr_depth() == depth && !strcmp(screen_mgr_current_name(), origin->name));
 
     replacement_ref = 72;
     sd_format_replacement(replacement_ref, origin);
@@ -275,8 +274,7 @@ static void check_confirm(deneb_sd_state_t result, const char *outcome)
     assert(in_format && formats == 1);
     EXPECT_FLAG(deneb_background_action_running(LOCK), true, deneb_background_action_share(LOCK) < 0); /* no job or upload starts */
     int depth = screen_mgr_depth();
-    send_click(dialog.cancel);
-    assert(screen_mgr_depth() == depth && lv_obj_has_state(dialog.cancel, LV_STATE_DISABLED));
+    EXPECT_CLICK(dialog.cancel, screen_mgr_depth() == depth && lv_obj_has_state(dialog.cancel, LV_STATE_DISABLED));
     EXPECT_SCREEN(refresh(), status_is("format.running"));
 
     /* Leaving and returning while formatting keeps the running state. */

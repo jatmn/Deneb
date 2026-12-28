@@ -18,8 +18,7 @@ const screen_ops_t screen_about, screen_admin, screen_digital_factory, screen_fa
 #define WARNINGS "etc/deneb/reject-job-warnings"
 static atomic_bool hold, external_change;
 static atomic_uint writes;
-bool __real_deneb_touch_sound_set(bool enabled);
-bool __wrap_deneb_touch_sound_set(bool enabled)
+WRAP_HOST_CALL(bool, deneb_touch_sound_set, bool enabled)
 {
     ++writes;
     while (atomic_load(&hold))

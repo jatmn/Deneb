@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const loadScripts = require('./load_scripts.cjs');
-const {expectNow, expectSettled} = loadScripts;
+const {expectNow, expectSettled, expectSequence, expectMatch} = loadScripts;
 
 const context = {};
 const ui = loadScripts(context, 'ui').ui;
@@ -51,6 +51,10 @@ function removeFields(...ids) {
 function expectList(event, read, expected) {
     event();
     assert.deepEqual(read(), expected, 'after ' + event + ', checking ' + read);
+}
+function expectTranslation(result, field, app, key) {
+    assert.equal(field.textContent, app.i18n.t(key), key);
+    return result;
 }
 function checkStatus(status, ...check) {
     expectNow(() => ui.updateStatus(status), ...check);
@@ -708,8 +712,7 @@ async function checkRecovery(app) {
     context.confirm = () => false;
     expectList(() => app.cmdAbort(), () => commands, []);
     context.confirm = () => true;
-    await app.cmdAbort();
-    assert.equal(cancelledResult.textContent, app.i18n.t('web.control.cancel_accepted'));
+    expectTranslation(await app.cmdAbort(), cancelledResult, app, 'web.control.cancel_accepted');
     await app.cmdCooldown();
     assert.deepEqual(commands.map(([, body]) => body.temperature ?? body), ['abort', 0, 0]);
 
@@ -723,8 +726,7 @@ async function checkRecovery(app) {
     // A print that still prepares, and a print service that has just started.
     for (const frame of [{...running, pause_unavailable: true}, {...starting, native_stop_allowed: true}]) {
         checkStatus(frame, () => fields['pause-print-btn'].disabled && !fields['abort-print-btn'].disabled);
-        await app.cmd('pause');
-        assert.equal(commands.length, sent, 'neither can be paused');
+        expectSettled(await app.cmd('pause'), () => commands.length, sent, 'neither can be paused');
     }
     checkStatus(running, () => !fields['pause-print-btn'].disabled);
     const pausing = expectNow(() => app.cmd('pause'), () => fields['pause-print-btn'].disabled);
@@ -735,8 +737,7 @@ async function checkRecovery(app) {
     assert.equal(feedbackFor({...held, resume_needs_stop: true}), app.i18n.t('web.control.resume_blocked'));
     assert.ok(fields['resume-print-btn'].disabled && !fields['abort-print-btn'].disabled);
     const before = commands.length;
-    await app.cmd('resume');
-    assert.equal(commands.length, before);
+    expectSettled(await app.cmd('resume'), () => commands.length, before);
     /* Once Cancel is accepted, Control keeps the reason but leaves the next
      * step to the Cancel result until live status shows another print run. */
     const blocked = {...held, resume_needs_stop: true, job_run: '6'};
@@ -750,8 +751,7 @@ async function checkRecovery(app) {
         [{}, app.i18n.t('web.control.resume_blocked')]]) {
         assert.equal(feedbackFor(blocked), app.i18n.t('web.control.resume_blocked'));
         const aborts = [];
-        await cancelWith(reply, aborts);
-        assert.deepEqual(aborts, ['abort']);
+        expectSequence(await cancelWith(reply, aborts), () => aborts, ['abort']);
         assert.equal(feedback.textContent, shown, JSON.stringify(reply));
         assert.ok(fields['resume-print-btn'].disabled && !fields['abort-print-btn'].disabled);
         assert.equal(feedbackFor(blocked), shown, 'the same run before it stops');
@@ -827,13 +827,11 @@ async function checkRecovery(app) {
     app.api.request = (method, path, action, signal) => pendingReply(signal, 'deadline');
     const stalled = app.cmd('pause');
     expire();
-    await stalled;
-    assert.equal(feedback.textContent, app.i18n.t('web.control.pause_unknown'));
+    expectTranslation(await stalled, feedback, app, 'web.control.pause_unknown');
     const superseded = app.cmd('pause');
     const expirePause = expire;
     const cancellations = [];
-    await cancelWith({message: 'OK'}, cancellations);
-    assert.deepEqual(cancellations, ['abort']);
+    expectSequence(await cancelWith({message: 'OK'}, cancellations), () => cancellations, ['abort']);
     assert.ok(fields['pause-print-btn'].disabled);
     assert.equal(feedback.textContent, '');
     expirePause();
@@ -862,8 +860,7 @@ async function checkRecovery(app) {
         [{accepted: true, queue_cleared: false}, 'cancel_queue']
     ]) {
         app.api.request = async () => response;
-        await app.cmdAbort();
-        assert.equal(cancelledResult.textContent, app.i18n.t('web.control.' + key));
+        expectTranslation(await app.cmdAbort(), cancelledResult, app, 'web.control.' + key);
     }
     // A print service that has just started accepts Cancel and goes on cooling.
     // Neither its status nor the deadline of the request may cast doubt on that.
@@ -978,8 +975,7 @@ async function checkRecovery(app) {
     assert.match(off, /0 °C/);
     assert.equal(fields['nozzle-result'].textContent, '0 °C · ' + app.i18n.t('web.heat.unknown'));
     finishHeat({message: 'OK'});
-    await pendingHeat;
-    assert.equal(fields['bed-result'].textContent, off);
+    expectSettled(await pendingHeat, () => fields['bed-result'].textContent, off);
 
     // Readings describe the controls without renaming them on every live event.
     const control = ui.pages.control();
@@ -1267,8 +1263,7 @@ async function settings() {
         assert.equal(result.textContent, app.i18n.t('web.ssh.saved'));
     }
     await checkReadBack(sound);
-    await app.saveTouchSound();
-    assert.equal(sound.result.textContent, app.i18n.t('web.ssh.unknown'));
+    expectTranslation(await app.saveTouchSound(), sound.result, app, 'web.ssh.unknown');
     assert.equal(sound.button['aria-pressed'], 'true');
     assert.deepEqual(sounds, [['/deneb/admin/touch-sound', 'on'], ['/deneb/admin/touch-sound', 'off']]);
     preferences.sound = null;
@@ -1298,12 +1293,10 @@ async function settings() {
         return {saved: true, reject_job_warnings: preferences.policy};
     };
     expectSettled(await checkReadBack(policy), () => confirmations, 0);
-    await app.saveJobPolicy();
-    assert.deepEqual(policies, ['on']);
+    expectSequence(await app.saveJobPolicy(), () => policies, ['on']);
     expectSettled(await app.saveJobPolicy(), () => policy.button['aria-pressed'], 'true');
     assert.equal(policy.result.textContent, app.i18n.t('web.ssh.unknown'));
-    await app.saveJobPolicy();
-    assert.deepEqual(policies, ['on', 'off', 'off']);
+    expectSequence(await app.saveJobPolicy(), () => policies, ['on', 'off', 'off']);
     assert.equal(policy.button['aria-pressed'], 'false');
     assert.equal(confirmations, 3);
     assert.equal(sounds.length, soundWrites, 'changing the warning policy never saves sound');
@@ -1324,8 +1317,7 @@ async function settings() {
     await policy.retryRead();
     // The touchscreen or another browser changes the choice between the write and the read-back.
     keepInstalled = true;
-    await app.saveJobPolicy();
-    assert.deepEqual(policies.slice(4), ['on']);
+    expectSequence(await app.saveJobPolicy(), () => policies.slice(4), ['on']);
     assert.equal(policy.button['aria-pressed'], 'false', 'the switch shows the installed choice');
     assert.equal(policy.button['aria-disabled'], 'false');
     assert.notEqual(policy.result.textContent, app.i18n.t('web.ssh.saved'));
@@ -1343,8 +1335,7 @@ async function settings() {
     expectSettled(await doubleClick(() => app.checkRelease()), () => checks, 1);
     assert.match(releaseResult.textContent, /1\.10\.0$/);
     app.api.post = async () => ({result: 'newer', stable: '<img>'});
-    await app.checkRelease();
-    assert.equal(releaseResult.textContent, app.i18n.t('web.release.failed'));
+    expectTranslation(await app.checkRelease(), releaseResult, app, 'web.release.failed');
     assert.equal(htmlWrites, 0);
     assert.deepEqual(releaseResult.childNodes, []);
     assert.equal(fields['release-check'].disabled, false);
@@ -1372,8 +1363,7 @@ async function settings() {
     app.i18n.strings = spoken;
     cardProblem = null;
     expectSettled(await app.loadSettings(), () => problem.hidden && !problem.textContent);
-    await doubleClick(() => app.saveSSH(false));
-    assert.deepEqual(updates, [['/deneb/admin/ssh', 'on']]);
+    expectSequence(await doubleClick(() => app.saveSSH(false)), () => updates, [['/deneb/admin/ssh', 'on']]);
     assert.equal(fields['ssh-toggle']['aria-pressed'], 'true');
     fields['ssh-pair'].value = ' 0000 1111 2222 3333';
     fields['ssh-password'].value = 'fixture value';
@@ -1387,8 +1377,7 @@ async function settings() {
     fields['ssh-pair'].value = 'fixture';
     fields['ssh-password'].value = fields['ssh-confirm'].value = 'fixture value';
     app.api.put = async () => { throw Object.assign(new Error(), {rejected: true, pairingConsumed: true}); };
-    await app.saveSSH(true);
-    assert.equal(fields['ssh-result'].textContent, app.i18n.t('web.ssh.new_pair'));
+    expectTranslation(await app.saveSSH(true), fields['ssh-result'], app, 'web.ssh.new_pair');
     assert.equal(fields['ssh-pair'].value, '');
     for (const rejected of [true, false]) {
         app.api.put = async () => { throw Object.assign(new Error(), {rejected}); };
@@ -1505,8 +1494,7 @@ async function fileRefusal(app, error) {
     const lost = doubleClick(() => button.onclick());
     assert.deepEqual(sent, [refusal.file_refusal_id]);
     expire();
-    await lost;
-    assert.equal(result.textContent, app.i18n.t('web.jobs.ack_unknown'));
+    expectTranslation(await lost, result, app, 'web.jobs.ack_unknown');
     app.loadJobs();
     expectSettled(await nextTurn(), () => reconnects, 1);
     assert.ok(button.disabled, 'history and locale refresh cannot authorize another attempt');
@@ -1519,8 +1507,7 @@ async function fileRefusal(app, error) {
         expectNow(() => app.liveStatus({...refusal}), () => !button.disabled);
         const request = button.onclick();
         answer(typeof reply === 'function' ? reply() : reply);
-        await request;
-        assert.equal(result.textContent, app.i18n.t('web.jobs.' + key));
+        expectTranslation(await request, result, app, 'web.jobs.' + key);
     }
     expectNow(() => app.liveStatus({...refusal}), () => button.disabled && !expire);
     app.liveStatus({...refusal, file_refusal_id: '8'});
@@ -1560,13 +1547,11 @@ async function sdFormat(app, enable) {
     app.api.put = respond(() => formatted);
     expectSettled(await app.loadSettings(), () => button.disabled, true);
     assert.equal(result.textContent, app.i18n.t('web.sd.disabled'));
-    await app.formatCard();
-    assert.deepEqual(requests, []);
+    expectSequence(await app.formatCard(), () => requests, []);
     enable();
     expectSettled(await app.loadSettings(), () => button.disabled, false);
     context.window.location.protocol = 'http:';
-    await app.formatCard();
-    assert.deepEqual(requests, []);
+    expectSequence(await app.formatCard(), () => requests, []);
     context.window.location.protocol = 'https:';
 
     expectSettled(await doubleClick(() => app.formatCard()), () => requests.length, 2);
@@ -1623,16 +1608,14 @@ async function sdFormat(app, enable) {
     expectSettled(await app.loadSettings(), () => problem.hidden, false);
     formatted = new Promise(resolve => { finishFormat = resolve; });
     const replacing = expectNow(() => app.formatCard(), () => problem.hidden, true);
-    await nextTurn();
-    assert.equal(result.textContent, app.i18n.t('web.sd.running'));
+    expectTranslation(await nextTurn(), result, app, 'web.sd.running');
     expectSettled(await app.loadSettings(), () => problem.hidden, true);
     cardProblem = null;
     finishFormat({formatted: true});
     expectSettled(await replacing, () => problem.hidden, true);
     cardProblem = 'changed';
     answer = false;
-    await app.formatCard();
-    assert.equal(result.textContent, app.i18n.t('web.sd.cancelled'));
+    expectTranslation(await app.formatCard(), result, app, 'web.sd.cancelled');
     assert.equal(problem.hidden, false);
     answer = true;
     app.api.get = get;
@@ -1647,8 +1630,7 @@ async function sdFormat(app, enable) {
         reply = prepared;
         formatted = done;
         requests.length = 0;
-        await app.formatCard();
-        assert.equal(result.textContent, app.i18n.t(message));
+        expectTranslation(await app.formatCard(), result, app, message);
         assert.ok(requests.filter(r => r[0] === '/deneb/admin/format' && r[1] !== 'prepare')
             .every(r => r[1] === '0123456789abcdef0123456789abcdef'));
     }
@@ -1730,8 +1712,7 @@ async function firmwareSettings(app) {
     answer = signal => new Promise((resolve, reject) => signal.addEventListener('abort', reject));
     const stalled = app.scanFirmware();
     deadline();
-    await stalled;
-    assert.equal(result.firstChild.firstChild.textContent, app.i18n.t('web.firmware.failed'));
+    expectTranslation(await stalled, result.firstChild.firstChild, app, 'web.firmware.failed');
     context.window.setTimeout = setTimeout;
     answer = () => new Promise(resolve => { finish = resolve; });
     const previous = app.scanFirmware();
@@ -1781,8 +1762,7 @@ async function language() {
     context.fetch = async url => response(url.split('/').pop());
     await i18n.load('fr');
     finish(response('de'));
-    await first;
-    assert.deepEqual(stored, ['deneb_lang', 'fr']);
+    expectSequence(await first, () => stored, ['deneb_lang', 'fr']);
     assert.equal(fields['fault-help'].textContent, require('../www/locales/fr.json')['web.fault.serial']);
     assert.equal(label.textContent, 'Réglages');
     assert.equal(context.document.title, 'Réglages · Deneb');
@@ -1949,8 +1929,7 @@ async function profileRead() {
     assert.equal(view.readProfile(), undefined);
     assert.equal(result.textContent, 'web.profile.reading');
     accept(profile);
-    await pending;
-    assert.match(result.textContent, /0\.6 mm[\s\S]*<Studio>[\s\S]*PETG[\s\S]*Sea blue/);
+    expectMatch(await pending, () => result.textContent, /0\.6 mm[\s\S]*<Studio>[\s\S]*PETG[\s\S]*Sea blue/);
     assert.ok(!button.disabled && !expire);
     for (const bad of [{}, {...profile, nozzle_mm: '9'}, {...profile, color: {}}]) {
         pending = view.readProfile();
@@ -2018,8 +1997,7 @@ async function jobsLogin() {
     expectSettled(await assert.rejects(staleSession), () => app.api.token, 'replacement');
     assert.equal(location.hash, '#/jobs');
     app.api.setToken(null);
-    await assert.rejects(app.api.post('/deneb/auth', {password: 'bad'}));
-    assert.equal(location.hash, '#/jobs');
+    expectSettled(await assert.rejects(app.api.post('/deneb/auth', {password: 'bad'})), () => location.hash, '#/jobs');
     const requests = [];
     client.fetch = async (url, options) => {
         requests.push({url, options});
@@ -2055,8 +2033,7 @@ async function jobsLogin() {
         return answer(429, {retry_after: 15});
     };
     password.value = 'test';
-    await app.signIn();
-    assert.match(app.ui.pages.login(), /role="status" id="login-status"><\/div>/);
+    expectMatch(await app.signIn(), () => app.ui.pages.login(), /role="status" id="login-status"><\/div>/);
     assert.match(app.ui.pages.login(), /role="timer" id="login-wait"/);
     assert.equal(password.value, '');
     assert.equal(submit.disabled, true);
@@ -2075,8 +2052,7 @@ async function jobsLogin() {
     assert.equal(retries, 1, 'never resubmit a password when the timer expires');
 
     // The next pause belongs to a form that leaves the page before expiry.
-    await app.signIn();
-    assert.deepEqual(notices.slice(-2), ['', 'web.login.paused']);
+    expectSequence(await app.signIn(), () => notices.slice(-2), ['', 'web.login.paused']);
     elements['login-submit'] = {};
     elapsed += 15000;
     expectNow(() => tick(), () => notices.at(-1), 'web.login.paused', 'no late notice from the old form');
@@ -2112,8 +2088,7 @@ async function jobsLogin() {
         [200, {token, expires: 0}], [200, {token, expires: 'bad'}]]) {
         elements['pair-code'] = {value: 'fixture'};
         client.fetch = async () => answer(status, reply);
-        await app.saveAccess({password: 'updated'}, () => { confirmed = true; });
-        assert.equal(confirmed, false);
+        expectSettled(await app.saveAccess({password: 'updated'}, () => { confirmed = true; }), () => confirmed, false);
         assert.equal(errors.at(-1), reply.message || 'web.ssh.unknown');
         assert.equal(elements['pair-code'].value, '');
         assert.equal(stored.get('deneb_token'), token);
@@ -2125,8 +2100,7 @@ async function jobsLogin() {
         assert.equal(options.headers.Authorization, 'Bearer ' + token);
         return answer(200, {token: replacement, expires});
     };
-    await app.saveAccess({password: 'updated'});
-    assert.equal(stored.get('deneb_token'), replacement);
+    expectSettled(await app.saveAccess({password: 'updated'}), () => stored.get('deneb_token'), replacement);
     assert.equal(previous.closed, true);
     assert.equal(streams.at(-1), '/api/v1/deneb/events?token=' + replacement);
 
@@ -2263,8 +2237,7 @@ async function passwordMessages() {
         // A change that worked is a status next to the button, never an alert.
         await app.i18n.load(lang);
         open('settings');
-        await changePassword(accepted);
-        assert.deepEqual(shown(), []);
+        expectSequence(await changePassword(accepted), () => shown(), []);
         const result = elements['auth-result'];
         assert.equal(result.getAttribute('role'), 'status');
         assert.equal(result.textContent, text(lang, 'web.settings.password_changed'));
@@ -2300,8 +2273,7 @@ async function passwordMessages() {
         } else {
             await changePassword(reply);
         }
-        await app.i18n.load('fr');
-        assert.deepEqual(shown(), alerts);
+        expectSequence(await app.i18n.load('fr'), () => shown(), alerts);
         clear();
         if (pages.at(-1) !== 'settings') continue;
         const line = elements['auth-result'];

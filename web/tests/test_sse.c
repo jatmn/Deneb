@@ -256,8 +256,7 @@ int main(void)
     snprintf(lock, sizeof(lock), "%s.lock", path);
     int owner = checked_fd(create_listen_socket_at(path));
     assert(create_listen_socket_at(path) < 0);
-    struct stat st;
-    assert(stat(path, &st) == 0 && S_ISSOCK(st.st_mode));
+    EXPECT_PATH_INFO(path, st, S_ISSOCK(st.st_mode));
     close(owner);
     close(owner_lock_fd);
     unlink(path);

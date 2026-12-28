@@ -5,6 +5,21 @@
 #include "ipc_zmq.h"
 #include "../../common/tests/fixture_host.h"
 
+/* Initialize each fresh object in place. A subsequent reset still calls
+ * the initializer directly so that reuse stays visible in each scenario. */
+#define FIXTURE_SERVICE(name) \
+    deneb_print_service_t name; \
+    deneb_print_service_init(&(name))
+#define FIXTURE_STATUS(name) \
+    deneb_status_t name; \
+    deneb_status_init(&(name))
+#define FIXTURE_BACKEND_STATE(name) \
+    deneb_backend_status_state_t name; \
+    deneb_status_state_init(&(name))
+#define FIXTURE_PENDING_JOB(name, path) \
+    deneb_pending_job_t name; \
+    deneb_pending_job_init(&(name), (path))
+
 /* One service transition. If the call succeeds but the observed state is
  * wrong, report the printer state and traffic at that point in the script. */
 #define EXPECT_SERVICE(service, call, effect) do { \
@@ -37,6 +52,9 @@
     EXPECT_POSITIVE(deneb_status_serialize_frame((status), (frame), sizeof(frame)), (effect))
 #define EXPECT_PAYLOAD(status, payload, effect) \
     EXPECT_POSITIVE(deneb_status_serialize_payload((status), (payload), sizeof(payload)), (effect))
+
+#define EXPECT_SNAPSHOT(state, payload, retained, when, effect) \
+    EXPECT_AFTER(APPLY_SNAPSHOT(state, payload, retained, when), effect)
 
 /* A standalone status update, including the retained job name. */
 #define APPLY_SNAPSHOT(state, payload, retained, when) \

@@ -5,9 +5,7 @@
 #include "../../common/tests/fixture_host.h"
 #include <time.h>
 
-int __real_rename(const char *old_path, const char *new_path);
-
-int __wrap_rename(const char *old_path, const char *new_path)
+WRAP_HOST_CALL(int, rename, const char *old_path, const char *new_path)
 {
     const char *mode = getenv("DENEB_HISTORY_TEST_RENAME");
     if (mode && strcmp(mode, "fail") == 0)

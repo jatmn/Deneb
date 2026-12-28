@@ -39,8 +39,7 @@ deneb_sd_state_t deneb_sd_inspect(deneb_sd_info_t *info, bool enroll)
 bool deneb_sd_format_plan(deneb_sd_layout_t *layout) { (void)layout; return false; }
 
 static atomic_int later;
-int __real_clock_gettime(clockid_t clock, struct timespec *now);
-int __wrap_clock_gettime(clockid_t clock, struct timespec *now)
+WRAP_HOST_CALL(int, clock_gettime, clockid_t clock, struct timespec *now)
 {
     if (clock != CLOCK_BOOTTIME)
         return __real_clock_gettime(clock, now);
@@ -49,8 +48,7 @@ int __wrap_clock_gettime(clockid_t clock, struct timespec *now)
 }
 
 static atomic_bool hold, creating;
-ssize_t __real_getrandom(void *buffer, size_t size, unsigned flags);
-ssize_t __wrap_getrandom(void *buffer, size_t size, unsigned flags)
+WRAP_HOST_CALL(ssize_t, getrandom, void *buffer, size_t size, unsigned flags)
 {
     creating = true;
     while (hold)
@@ -189,9 +187,8 @@ int main(int argc, char **argv)
 
     /* The Web API accepts the code on the screen once. */
     char code[17], other[17];
-    struct stat st;
     EXPECT_SCREEN(open_code(code), code[0] && valid_for("5:00"));
-    assert(!stat(DENEB_WEB_PAIR_PATH, &st) && (st.st_mode & 0777) == 0600);
+    EXPECT_PATH_INFO(DENEB_WEB_PAIR_PATH, st, (st.st_mode & 0777) == 0600);
     assert(!web_pair_consume("0123456789abcdeg"));
     EXPECT_SCREEN(tick(), find_code(lv_screen_active(), other) && !strcmp(other, code));
     assert(web_pair_consume(code));

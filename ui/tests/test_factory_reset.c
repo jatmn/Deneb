@@ -116,11 +116,10 @@ static void linux_fixture(void)
 
 static void mounts(const char *root)
 {
-    char *text = fixture_text(256,
+    put("proc/self/mounts", fixture_text(256,
         "/dev/root /rom squashfs ro 0 0\n"
         "%s / overlay rw,noatime,lowerdir=/,upperdir=/overlay/upper,workdir=/overlay/work 0 0\n",
-        root);
-    put("proc/self/mounts", text);
+        root));
 }
 
 static void assert_overlay_intact(void)

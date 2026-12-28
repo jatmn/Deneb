@@ -275,8 +275,7 @@ static void test_stopped_before(void)
                 start(work);
                 fake_halt(&f);
                 f.late = late;
-                bool finished = run_to_end(work);
-                CHECK(!finished && !said_done);
+                CHECK(!run_to_end(work) && !said_done);
                 check_noticed();
                 CHECK(!taken("G0 X20 Y20 Z0.3 F9000")); /* the first move of the job */
                 /* A print does not heat. Material heats until the second of two regular

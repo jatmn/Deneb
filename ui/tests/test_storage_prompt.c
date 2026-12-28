@@ -14,8 +14,7 @@ static long long now_ms(void)
     return now.tv_sec * 1000LL + now.tv_nsec / 1000000;
 }
 
-int __real_fstatat(int fd, const char *name, struct stat *st, int flags);
-int __wrap_fstatat(int fd, const char *name, struct stat *st, int flags)
+WRAP_HOST_CALL(int, fstatat, int fd, const char *name, struct stat *st, int flags)
 {
     if (atomic_load(&pause_read)) {
         long long deadline = now_ms() + 5000;
@@ -29,8 +28,7 @@ int __wrap_fstatat(int fd, const char *name, struct stat *st, int flags)
     return __real_fstatat(fd, name, st, flags);
 }
 
-struct dirent *__real_readdir(DIR *dir);
-struct dirent *__wrap_readdir(DIR *dir)
+WRAP_HOST_CALL(struct dirent *, readdir, DIR *dir)
 {
     if (fail_read) {
         fail_read = false;

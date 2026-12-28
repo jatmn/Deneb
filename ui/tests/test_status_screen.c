@@ -109,6 +109,12 @@ static void tick(lv_display_t *display)
     lv_refr_now(display);
 }
 
+/* Look up the requested label after the refresh has rebuilt the page. */
+#define EXPECT_TICK_LABEL(display, label, expected) do { \
+    tick(display); \
+    assert_label((label), (expected)); \
+} while (0)
+
 static const struct {
     const char *code, *total, *left, *notice, *run, *offline, *last;
 } languages[] = {
@@ -342,8 +348,7 @@ static void check_refusal(lv_display_t *display)
     ack = open_refusal();
     ack_result = DENEB_COMMAND_UNCONFIRMED;
     send_click(ack);
-    tick(display);
-    assert_label(refusal_line(ack, 1), "refusal.unconfirmed");
+    EXPECT_TICK_LABEL(display, refusal_line(ack, 1), "refusal.unconfirmed");
     send_click(ack);
     screen_mgr_pop();
     EXPECT_AFTER(ack = open_refusal(), lv_obj_has_state(ack, LV_STATE_DISABLED) && acknowledgements == 1);
@@ -359,8 +364,7 @@ static void check_refusal(lv_display_t *display)
     ack = open_refusal();
     ack_result = 0;
     send_click(ack);
-    tick(display);
-    assert_label(refusal_line(ack, 1), "refusal.wait");
+    EXPECT_TICK_LABEL(display, refusal_line(ack, 1), "refusal.wait");
     assert(observed.has_error && acknowledgements == 3);
     observed.file_refusal_id = 0;
     strcpy(observed.error_key, "thermal_fault");
@@ -545,8 +549,7 @@ static void check_job_details(lv_display_t *display)
     screen_mgr_rebuild_stack();
     observed.time_total = 0;
     observed.job_material[0] = 0;
-    tick(display);
-    assert_label(material_label, "--");
+    EXPECT_TICK_LABEL(display, material_label, "--");
     assert_label(time_total_label, "--:--");
     assert_label(time_left_label, "1:01:06");
 }
@@ -630,27 +633,23 @@ static void check_fault_updates(lv_display_t *display)
         strcpy(observed.error_key, reports[i].key);
         strcpy(observed.error_category, reports[i].category);
         strcpy(observed.error_detail, reports[i].detail);
-        tick(display);
-        assert_label(er_code_label, reports[i].heading);
+        EXPECT_TICK_LABEL(display, er_code_label, reports[i].heading);
         assert(!lv_obj_get_scroll_y(lv_obj_get_parent(er_desc_label)));
         assert_label(er_desc_label, reports[i].detail);
         assert_label(er_action_label, reports[i].advice);
     }
     observed.connected = false;
-    tick(display);
-    assert_label(er_code_label, "status.lost");
+    EXPECT_TICK_LABEL(display, er_code_label, "status.lost");
     assert_label(er_desc_label, "");
     assert_label(er_action_label, "error.lost");
     observed.connected = true;
     observed.has_error = false;
-    tick(display);
-    assert_label(er_code_label, "error.cleared");
+    EXPECT_TICK_LABEL(display, er_code_label, "error.cleared");
     assert_label(er_action_label, "error.recheck");
     observed.has_error = true;
     strcpy(observed.error_key, "endstop_fault");
     strcpy(observed.error_category, "motion");
-    tick(display);
-    assert_label(er_action_label, "error.motion");
+    EXPECT_TICK_LABEL(display, er_action_label, "error.motion");
     assert_steady(display);
 }
 #endif
@@ -712,8 +711,7 @@ int main(void)
             observed.has_error = false;
             observed.error_key[0] = 0;
         }
-        tick(display);
-        assert_label(nozzle_temp_label, gaps[i].nozzle ? missing : "21 / 0 \u00b0C");
+        EXPECT_TICK_LABEL(display, nozzle_temp_label, gaps[i].nozzle ? missing : "21 / 0 \u00b0C");
         assert_label(bed_temp_label, gaps[i].bed ? missing : "0 / 0 \u00b0C");
         if (!i)
             assert_steady(display);
@@ -770,8 +768,7 @@ int main(void)
     observed.progress = 43.0f;
     observed.nozzle_temp_cur = 197.6f;
     observed.time_left--;
-    tick(display);
-    assert_label(nozzle_temp_label, "198 / 205 \u00b0C");
+    EXPECT_TICK_LABEL(display, nozzle_temp_label, "198 / 205 \u00b0C");
     assert_label(progress_label, "43%");
     assert(lv_bar_get_value(progress_bar) == 43);
     assert_label(time_left_label, "1:01:05");
@@ -1003,8 +1000,7 @@ int main(void)
     screen_mgr_rebuild_stack();
     assert_label(state_label, locale_get(WAIT_KEY));
     assert_label(file_label, "Geen bestand geladen");
-    tick(display);
-    assert_label(state_label, locale_get(WAIT_KEY));
+    EXPECT_TICK_LABEL(display, state_label, locale_get(WAIT_KEY));
     observed.connected = true;
     expect_status(display, "Inactief", "Geen bestand geladen");
     assert_steady(display);

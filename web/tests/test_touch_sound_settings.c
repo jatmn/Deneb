@@ -8,8 +8,7 @@
 
 static int fail_sync;
 static bool hide_in_write, hid_in_write, hide_at_lock;
-int __real_fsync(int fd);
-int __wrap_fsync(int fd)
+WRAP_HOST_CALL(int, fsync, int fd)
 {
     // The panel tries to hide the pages while a save holds the lock.
     if (hide_in_write) {
@@ -23,8 +22,7 @@ int __wrap_fsync(int fd)
 
 // The panel hides the pages after any earlier visibility check, just
 // before a save takes the admin lock.
-int __real_deneb_background_action_exclusive(const char *path);
-int __wrap_deneb_background_action_exclusive(const char *path)
+WRAP_HOST_CALL(int, deneb_background_action_exclusive, const char *path)
 {
     if (hide_at_lock && strstr(path, "deneb-admin.lock")) {
         EXPECT_AFTER(hide_at_lock = false, deneb_web_pages_set(false));

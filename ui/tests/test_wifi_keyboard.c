@@ -11,8 +11,7 @@ static unsigned callbacks;
 static char expected[64];
 
 /* Check the actual release path, including deletion by an enclosing view. */
-void __real_free(void *ptr);
-void __wrap_free(void *ptr)
+WRAP_HOST_CALL(void, free, void *ptr)
 {
     if (ptr && ptr == editor) {
         const char zero[sizeof(expected)] = {0};
@@ -24,8 +23,7 @@ void __wrap_free(void *ptr)
 }
 
 /* Inspect every update, not just what is visible after the last refresh. */
-void __real_lv_label_set_text(lv_obj_t *label, const char *text);
-void __wrap_lv_label_set_text(lv_obj_t *label, const char *text)
+WRAP_HOST_CALL(void, lv_label_set_text, lv_obj_t *label, const char *text)
 {
     if (masked && label == field)
         assert(text && strspn(text, "*") == strlen(text));

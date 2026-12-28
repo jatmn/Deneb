@@ -11,11 +11,10 @@
 
 static void payload(const char *board)
 {
-    char *json = fixture_text(256,
+    payload_profile(fixture_text(256,
         "{ \"metadata_version\": \"1.1\", \"compat_version\": \"1.0\",\n"
         "  \"supported_devices\": [ \"ultimaker,um2-connect\" ],\n"
-        "  \"version\": { \"target\": \"ramips/mt76x8\", \"board\": \"%s\" } }\n", board);
-    payload_profile(json, 0);
+        "  \"version\": { \"target\": \"ramips/mt76x8\", \"board\": \"%s\" } }\n", board), 0);
 }
 
 static const char key[] = "test-key";

@@ -57,8 +57,7 @@ bool deneb_sd_lease_current(const deneb_sd_lease_t *lease) { return lease->volum
 
 static const char *path = DENEB_PRINT_JOB_SPOOL_NAME "/part.gcode";
 static enum { NORMAL, READ_ERROR, LOST_APPROVAL, SPOOL_REPLACED, FILE_CHANGED } during_read;
-int __real_deneb_print_job_file_metadata_fd(int fd, deneb_print_job_file_metadata_t *meta);
-int __wrap_deneb_print_job_file_metadata_fd(int fd, deneb_print_job_file_metadata_t *meta)
+WRAP_HOST_CALL(int, deneb_print_job_file_metadata_fd, int fd, deneb_print_job_file_metadata_t *meta)
 {
     assert((fcntl(fd, F_GETFL) & O_ACCMODE) == O_RDONLY);
     if (during_read == READ_ERROR) return -1;

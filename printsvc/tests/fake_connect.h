@@ -85,8 +85,7 @@ typedef struct {
 
 static long long fake_now_ms = 100000;
 
-int __real_clock_gettime(clockid_t clock, struct timespec *now);
-int __wrap_clock_gettime(clockid_t clock, struct timespec *now)
+WRAP_HOST_CALL(int, clock_gettime, clockid_t clock, struct timespec *now)
 {
     if (clock != CLOCK_MONOTONIC)
         return __real_clock_gettime(clock, now);
@@ -98,8 +97,7 @@ int __wrap_clock_gettime(clockid_t clock, struct timespec *now)
 /* Connect reads exponents too, but no hexadecimal numbers. */
 static double fake_number(const char *text)
 {
-    char *decimal = fixture_text(256, "%.*s", (int)strcspn(text, "xX"), text);
-    return strtod(decimal, NULL);
+    return strtod(fixture_text(256, "%.*s", (int)strcspn(text, "xX"), text), NULL);
 }
 
 static bool fake_word(const char *line, char letter, double *value)

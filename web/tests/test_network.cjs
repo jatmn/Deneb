@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const loadScripts = require('./load_scripts.cjs');
-const {expectNow, expectSettled} = loadScripts;
+const {expectNow, expectSettled, expectSequence, expectMatch} = loadScripts;
 const { Blob } = require('node:buffer');
 
 const fields = Object.create(null);
@@ -94,8 +94,7 @@ const client = loadScripts(context, 'ui', 'network').network;
 async function decline(button, prompt, attempts) {
     const before = attempts.length;
     confirmed = false;
-    await button.onclick();
-    assert.equal(questions.at(-1), prompt);
+    expectSettled(await button.onclick(), () => questions.at(-1), prompt);
     assert.equal(attempts.length, before);
     confirmed = true;
 }
@@ -145,22 +144,19 @@ async function usbFolderRefresh(dir, seen, copies) {
     const pick = async (target, expected) => {
         const count = copies.length;
         context.document.activeElement = target;
-        await target.onclick();
-        assert.equal(questions.at(-1), 'web.usb.confirm\n' + nested + '/part9.gcode');
+        expectSettled(await target.onclick(), () => questions.at(-1), 'web.usb.confirm\n' + nested + '/part9.gcode');
         const selection = drive.repeat(64) + '\n' + nested + '/part9.gcode';
         assert.deepEqual(copies.slice(count), [['/deneb/admin/usb', selection]]);
         expectReload(expected);
         assert.equal(field('usb-path').textContent, '/' + nested);
         assert.ok(field('usb-prev').hidden && field('usb-next').hidden);
         // The old row belongs to a closed page and cannot copy again.
-        await target.onclick();
-        assert.equal(copies.length, count + 1);
+        expectSettled(await target.onclick(), () => copies.length, count + 1);
     };
     // Refresh with the keyboard and land on the first fresh row.
     const refresh = async () => {
         context.document.activeElement = reload;
-        await reload.onclick();
-        assert.equal(seen.at(-1), '8\n' + nested);
+        expectSettled(await reload.onclick(), () => seen.at(-1), '8\n' + nested);
         if (scan) return expectReload('web.usb.' + scan);
         assert.equal(rows.length, 2);
         assert.ok(reload.hidden);
@@ -182,8 +178,7 @@ async function usbFolderRefresh(dir, seen, copies) {
     scan = '';
     drive = 'c';
     const count = copies.length;
-    await refresh();
-    assert.equal(copies.length, count);
+    expectSettled(await refresh(), () => copies.length, count);
     delete usbList.textContent;
     delete usbList.querySelector;
     delete card.contains;
@@ -201,14 +196,12 @@ async function checkAccount(account, kind, name, prompts, slot, key, replacement
     context.Deneb.ui.lastStatus.plate_waiting = false;
     assert.equal(questions.length, prompts);
     confirmed = false;
-    await account.onclick();
-    assert.equal(questions.at(-1), 'web.files.account_prompt\n' + name);
+    expectSettled(await account.onclick(), () => questions.at(-1), 'web.files.account_prompt\n' + name);
     assert.equal(receipts.get(slot), key);
     confirmed = true;
     const stale = account.onclick();
     receipts.set(slot, replacement);
-    await stale;
-    assert.equal(receipts.get(slot), replacement);
+    expectSettled(await stale, () => receipts.get(slot), replacement);
     receipts.set(slot, key);
     if (kind === 'upload') {
         await account.onclick();
@@ -242,8 +235,7 @@ async function closedUploads() {
         confirmed = true;
         field('upload-file').files = [file];
         const count = transfers.length;
-        await context.Deneb.network.upload();
-        assert.equal(transfers.length, count + 1);
+        expectSettled(await context.Deneb.network.upload(), () => transfers.length, count + 1);
         const xhr = transfers.at(-1);
         xhr.reply(status, response);
         return xhr.headers['Idempotency-Key'];
@@ -358,14 +350,12 @@ async function run() {
     const saving = expectNow(() => client.save(), () => field('wifi-password').value, '');
     assert.ok(field('wifi-save').disabled);
     client.save();
-    await saving;
-    assert.deepEqual(calls, [['/deneb/admin/wifi', 'sae\nTest test\nSynthetic value']]);
+    expectSequence(await saving, () => calls, [['/deneb/admin/wifi', 'sae\nTest test\nSynthetic value']]);
     assert.equal(field('wifi-result').textContent, 'web.wifi.saved');
     for (const [data, result] of [[{saved: true, reload: false}, 'web.wifi.reload'], [null, 'web.wifi.unconfirmed']]) {
         reply = data;
         field('wifi-password').value = 'Synthetic value';
-        await client.save();
-        assert.equal(field('wifi-result').textContent, result);
+        expectSettled(await client.save(), () => field('wifi-result').textContent, result);
     }
     expectSettled(await client.download(), () => clicked);
     assert.equal(revoked, 'blob:fixture');
@@ -398,8 +388,7 @@ async function run() {
             advance(10000);
             assert(signal.aborted);
             answer(sample);
-            await timeout;
-            assert.equal(result.textContent, 'web.' + id + '.failed');
+            expectSettled(await timeout, () => result.textContent, 'web.' + id + '.failed');
             const stale = read(), late = answer;
             client.show(false);
             assert(signal.aborted && field(id + '-card').hidden && !button.disabled);
@@ -408,8 +397,7 @@ async function run() {
             client.show(true);
             const current = await refresh(fresh);
             late(sample);
-            await stale;
-            assert.equal(result.textContent, current);
+            expectSettled(await stale, () => result.textContent, current);
         }
         return {refresh, checkLate};
     }
@@ -471,8 +459,7 @@ async function run() {
     const beforeCheck = questions.length;
     const checking = client.upload();
     context.Deneb.ui.lastStatus.status = 'printing';
-    await checking;
-    assert.equal(questions.length, beforeCheck);
+    expectSettled(await checking, () => questions.length, beforeCheck);
     expectNotSent();
     assert.equal(field('upload-file').value, file.name);
     context.Deneb.ui.lastStatus.status = 'idle';
@@ -524,8 +511,7 @@ async function run() {
     const asked = questions.length;
     for (const [reason, text] of [['changed', 'web.card.changed'], ['missing', 'web.card.missing']]) {
         storage = () => Promise.reject(Object.assign(new Error(), {rejected: true, reason}));
-        await client.upload();
-        assert.equal(field('upload-space').textContent, text);
+        expectSettled(await client.upload(), () => field('upload-space').textContent, text);
         expectNotSent();
     }
     assert.equal(questions.length, asked);
@@ -577,15 +563,13 @@ async function run() {
     assert.equal(field('upload-bytes').textContent, '');
     transfers[0].reply(201, {uuid: 'late'});
     file.name = 'fixture.gcode';
-    await client.upload();
-    assert.equal(transfers[1].headers['Idempotency-Key'], first);
+    expectSettled(await client.upload(), () => transfers[1].headers['Idempotency-Key'], first);
     transfers[1].upload.onload();
     expectNow(() => client.cancel(), () => field('upload-cancel').disabled && client.transfer);
     assert.equal(field('upload-result').textContent, 'web.upload.waiting');
     transfers[1].reply(507);
     checkStopped('web.upload.space', 2);
-    await client.upload();
-    assert.equal(transfers[2].headers['Idempotency-Key'], first);
+    expectSettled(await client.upload(), () => transfers[2].headers['Idempotency-Key'], first);
     assert.ok(!transfers[2].timeout);
     for (let i = 1; i <= 6; i++) {
         expectNow(() => advance(25000), () => client.transfer);
@@ -594,8 +578,7 @@ async function run() {
     transfers[2].upload.onload();
     expectNow(() => advance(119999), () => client.transfer);
     expectNow(() => advance(1), () => client.transfer, null);
-    await client.upload();
-    assert.equal(transfers[3].headers['Idempotency-Key'], first);
+    expectSettled(await client.upload(), () => transfers[3].headers['Idempotency-Key'], first);
     assert.equal(reserved, 1);
     expectNow(() => transfers[3].reply(201, {replayed: true, accepted: true}), () => receipts.size, 0);
     checkStopped('web.upload.accepted', 4);
@@ -626,15 +609,13 @@ async function run() {
     };
     confirmed = false;
     const count = calls.length;
-    await client.jog(true);
-    assert.equal(calls.length, count);
+    expectSettled(await client.jog(true), () => calls.length, count);
     assert.equal(questions.at(-1), 'web.jog.feed (210 °C)?\nweb.jog.motion', 'the head may move first');
     confirmed = true;
     reply = {accepted: true};
     const pending = client.jog(false);
     client.jog(true);
-    await pending;
-    assert.deepEqual(directions, ['feed', 'retract']);
+    expectSequence(await pending, () => directions, ['feed', 'retract']);
     assert.deepEqual(calls.at(-1), ['/deneb/admin/jog', request]);
     assert.equal(field('jog-result').textContent, 'web.jog.accepted');
     const live = context.Deneb.ui.lastStatus;
@@ -645,19 +626,16 @@ async function run() {
     }
     const offer = expectNow(() => client.jog(false), () => field('jog-feed').disabled && field('jog-retract').disabled);
     context.Deneb.ui.lastStatus = {...live, connected: false};
-    await offer;
-    assert.equal(calls.length, count + 1, 'no confirmation PUT after losing the printer');
+    expectSettled(await offer, () => calls.length, count + 1, 'no confirmation PUT after losing the printer');
     assert.ok(field('jog-feed').disabled && field('jog-retract').disabled);
-    await client.jog(true);
-    assert.deepEqual(directions, ['feed', 'retract', 'retract']);
+    expectSequence(await client.jog(true), () => directions, ['feed', 'retract', 'retract']);
     checkJog({...live, plate_waiting: true}, true);
     expectSettled(await client.jog(true), () => directions.length, 3, 'a part on the plate blocks the head');
     checkJog(live, false);
     const expired = client.jog(true);
     checkJog({...live, connected: false}, true);
     checkJog(live, true);
-    await expired;
-    assert.equal(calls.length, count + 1, 'recovery must not revive an earlier jog offer');
+    expectSettled(await expired, () => calls.length, count + 1, 'recovery must not revive an earlier jog offer');
     assert.equal(field('jog-feed').disabled, false);
     assert.ok(!field('upload-start').disabled);
 
@@ -716,8 +694,7 @@ async function run() {
     deliver(sampleFile);
     await latest;
     firstResult({...sampleFile, material: 'stale'});
-    await old;
-    assert.match(info.textContent, /0\.25 mm\n.*<PLA>\n.*25:01:02\nweb\.files\.bounds_inside$/);
+    expectMatch(await old, () => info.textContent, /0\.25 mm\n.*<PLA>\n.*25:01:02\nweb\.files\.bounds_inside$/);
     inspect.onclick();
     assert.match(await inspectFile({...sampleFile, bounds: 'outside'}), /bounds_outside$/);
     const dimensions = {...sampleFile, size_x_um: 15125, size_y_um: 0, size_z_um: 10001};
@@ -771,14 +748,12 @@ async function run() {
     idle.plate_waiting = true;
     checkPrintButtons(idle, false);
     const promptCount = questions.length;
-    await list.row.print.onclick();
-    assert.equal(questions.length, promptCount);
+    expectSettled(await list.row.print.onclick(), () => questions.length, promptCount);
     idle.plate_waiting = false;
     checkPrintButtons(idle, true);
     assert.ok(!field('stored-next').hidden);
     expectSettled(await field('stored-next').onclick(), () => field('stored-next').hidden);
-    await field('stored-prev').onclick();
-    assert.deepEqual(offsets, ['0', '8', '0']);
+    expectSequence(await field('stored-prev').onclick(), () => offsets, ['0', '8', '0']);
     const listing = context.Deneb.api.post;
     const prints = [];
     let updates = 0, outcome;
@@ -810,8 +785,7 @@ async function run() {
     const issued = receipts.get(slot);
     assert.ok(issued && account.hidden);
     for (outcome of ['rejected', 'unknown', 'reservation_closed']) {
-        await list.row.print.onclick();
-        assert.equal(account.hidden, outcome !== 'reservation_closed');
+        expectSettled(await list.row.print.onclick(), () => account.hidden, outcome !== 'reservation_closed');
         if (outcome === 'rejected') assert.equal(field('stored-result').textContent, 'web.files.rejected');
     }
     assert.equal(receipts.get(slot), issued);

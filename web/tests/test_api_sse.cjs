@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 const assert = require('node:assert/strict');
 const loadScripts = require('./load_scripts.cjs');
-const {expectNow, expectSettled} = loadScripts;
+const {expectNow, expectSettled, expectSequence} = loadScripts;
 const timers = new Map();
 const sources = [];
 let id = 0;
@@ -70,20 +70,17 @@ async function testStatusFallback() {
     api.connectSSE();
     const startup = api.pollStatus();
     requests.shift()({status: 'idle'});
-    await startup;
-    assert.deepEqual(updates, ['idle']);
+    expectSequence(await startup, () => updates, ['idle']);
 
     const delayed = api.pollStatus();
     sources.at(-1).onmessage({data: '{"status":"printing"}'});
     api.disconnectSSE();
     requests.shift()({status: 'idle'});
-    await delayed;
-    assert.deepEqual(updates, ['idle', 'printing'], 'a delayed poll cannot replace streamed status');
+    expectSequence(await delayed, () => updates, ['idle', 'printing'], 'a delayed poll cannot replace streamed status');
 
     const disconnected = api.pollStatus();
     requests.shift()({status: 'offline'});
-    await disconnected;
-    assert.deepEqual(updates, ['idle', 'printing', 'offline']);
+    expectSequence(await disconnected, () => updates, ['idle', 'printing', 'offline']);
 
     api.connectSSE();
     const printing = sources.at(-1);

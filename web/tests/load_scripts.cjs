@@ -13,24 +13,27 @@ module.exports = function loadScripts(browser, ...files) {
     return browser.Deneb;
 };
 
-function checkEffect(event, read, expected, message) {
+function checkEffect(compare, event, read, expected, message) {
     const actual = read();
     const where = message ?? 'after ' + event + ', checking ' + read;
-    if (arguments.length === 2) assert.ok(actual, where);
-    else assert.equal(actual, expected, where);
+    if (compare === assert.equal && arguments.length === 3) assert.ok(actual, where);
+    else compare(actual, expected, where);
 }
 
 // Observe the event before timers or promise callbacks can change the page.
 // Return any pending work unchanged. Omit the expectation for assert.ok().
 module.exports.expectNow = function expectNow(event, ...check) {
     const result = event();
-    checkEffect(event, ...check);
+    checkEffect(assert.equal, event, ...check);
     return result;
 };
 
-// Keep await at the call site. Another async wrapper would yield again
-// before the caller could inspect the page or use the resolved value.
-module.exports.expectSettled = function expectSettled(result, ...check) {
-    checkEffect('completion', ...check);
+// Keep await at the call site. A second yield could change the observed page.
+// Select the assertion explicitly so list comparisons never replace identity checks.
+function afterCompletion(compare, result, ...check) {
+    checkEffect(compare, 'completion', ...check);
     return result;
-};
+}
+module.exports.expectSettled = afterCompletion.bind(null, assert.equal);
+module.exports.expectSequence = afterCompletion.bind(null, assert.deepEqual);
+module.exports.expectMatch = afterCompletion.bind(null, assert.match);

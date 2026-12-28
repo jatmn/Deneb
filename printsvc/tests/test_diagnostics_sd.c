@@ -44,9 +44,8 @@ static void *watch_writer(void *arg)
     return result;
 }
 
-int __real_pthread_create(pthread_t *, const pthread_attr_t *, void *(*)(void *), void *);
-int __wrap_pthread_create(pthread_t *id, const pthread_attr_t *attr,
-                          void *(*entry)(void *), void *arg)
+WRAP_HOST_CALL(int, pthread_create, pthread_t *id, const pthread_attr_t *attr,
+               void *(*entry)(void *), void *arg)
 {
     writer_entry = entry;
     return __real_pthread_create(id, attr, watch_writer, arg);
@@ -148,8 +147,7 @@ static bool replace_after_read, replace_after_write;
 static bool interrupt_copy;
 static bool occupy_backup;
 static unsigned fail_move;
-int __real_renameat2(int from, const char *old, int to, const char *name, unsigned flags);
-int __wrap_renameat2(int from, const char *old, int to, const char *name, unsigned flags)
+WRAP_HOST_CALL(int, renameat2, int from, const char *old, int to, const char *name, unsigned flags)
 {
     assert(from == to && flags == RENAME_NOREPLACE);
     if (occupy_backup && !strcmp(name, DENEB_SD_LOG_NAME DENEB_DIAG_PREVIOUS_SUFFIX)) {
@@ -161,8 +159,7 @@ int __wrap_renameat2(int from, const char *old, int to, const char *name, unsign
     return __real_renameat2(from, old, to, name, flags);
 }
 
-ssize_t __real_pwrite(int fd, const void *data, size_t length, off_t offset);
-ssize_t __wrap_pwrite(int fd, const void *data, size_t length, off_t offset)
+WRAP_HOST_CALL(ssize_t, pwrite, int fd, const void *data, size_t length, off_t offset)
 {
     if (interrupt_copy && offset > (off_t)(sizeof(DENEB_SD_LOG_HEADER) - 1)) {
         interrupt_copy = false;
@@ -176,8 +173,7 @@ static void replace_current(void)
     EXPECT_RESULT(rename(CURRENT, "old.log"), 0, !close(open(CURRENT, O_WRONLY | O_CREAT | O_EXCL, 0600)));
 }
 
-ssize_t __real_pread(int fd, void *data, size_t length, off_t offset);
-ssize_t __wrap_pread(int fd, void *data, size_t length, off_t offset)
+WRAP_HOST_CALL(ssize_t, pread, int fd, void *data, size_t length, off_t offset)
 {
     if (fail_tail_read && offset > 0) {
         fail_tail_read = false;
@@ -191,8 +187,7 @@ ssize_t __wrap_pread(int fd, void *data, size_t length, off_t offset)
     return n;
 }
 
-ssize_t __real_write(int fd, const void *data, size_t length);
-ssize_t __wrap_write(int fd, const void *data, size_t length)
+WRAP_HOST_CALL(ssize_t, write, int fd, const void *data, size_t length)
 {
     if (fail_write)
         return fail_syscall(ENOSPC);
@@ -218,8 +213,7 @@ deneb_sd_state_t deneb_sd_inspect(deneb_sd_info_t *info, bool scan)
     return ready ? DENEB_SD_READY : DENEB_SD_NO_VOLUME;
 }
 
-int __real_fsync(int fd);
-int __wrap_fsync(int fd)
+WRAP_HOST_CALL(int, fsync, int fd)
 {
     if (++syncs == fail_sync)
         return fail_syscall(EIO);
@@ -373,8 +367,7 @@ static unsigned fail_receive;
 static _Thread_local bool measure_drain;
 static _Thread_local long drain_ns;
 
-int __real_nanosleep(const struct timespec *, struct timespec *);
-int __wrap_nanosleep(const struct timespec *delay, struct timespec *left)
+WRAP_HOST_CALL(int, nanosleep, const struct timespec *delay, struct timespec *left)
 {
     if (!measure_drain)
         return __real_nanosleep(delay, left);
@@ -383,8 +376,7 @@ int __wrap_nanosleep(const struct timespec *delay, struct timespec *left)
     return 0;
 }
 
-ssize_t __real_recvmsg(int, struct msghdr *, int);
-ssize_t __wrap_recvmsg(int fd, struct msghdr *msg, int flags)
+WRAP_HOST_CALL(ssize_t, recvmsg, int fd, struct msghdr *msg, int flags)
 {
     ssize_t n = __real_recvmsg(fd, msg, flags);
     if (n > 0 && fail_receive && !--fail_receive)
@@ -393,8 +385,7 @@ ssize_t __wrap_recvmsg(int fd, struct msghdr *msg, int flags)
 }
 
 static _Atomic time_t test_time;
-int __real_clock_gettime(clockid_t, struct timespec *);
-int __wrap_clock_gettime(clockid_t clock, struct timespec *ts)
+WRAP_HOST_CALL(int, clock_gettime, clockid_t clock, struct timespec *ts)
 {
     time_t now = test_time;
     if (clock != CLOCK_MONOTONIC || !now)
@@ -403,8 +394,7 @@ int __wrap_clock_gettime(clockid_t clock, struct timespec *ts)
     return 0;
 }
 
-ssize_t __real_sendmsg(int, const struct msghdr *, int);
-ssize_t __wrap_sendmsg(int fd, const struct msghdr *msg, int flags)
+WRAP_HOST_CALL(ssize_t, sendmsg, int fd, const struct msghdr *msg, int flags)
 {
     assert((flags & MSG_DONTWAIT) && (flags & MSG_NOSIGNAL));
     ++sends;
@@ -415,8 +405,7 @@ ssize_t __wrap_sendmsg(int fd, const struct msghdr *msg, int flags)
     return __real_sendmsg(fd, msg, flags);
 }
 
-int __real_socketpair(int, int, int, int *);
-int __wrap_socketpair(int domain, int type, int protocol, int *fds)
+WRAP_HOST_CALL(int, socketpair, int domain, int type, int protocol, int *fds)
 {
     ++starts;
     return fail_queue ? -1 : __real_socketpair(domain, type, protocol, fds);
@@ -426,16 +415,13 @@ static unsigned receipt_checks, motion_opens, status_runs;
 static const char *blocked_reason;
 static const char *startup_hex = "controller.hex";
 static bool dry_run;
-bool __real_deneb_plate_restore(deneb_print_service_t *, const char *);
-bool __wrap_deneb_plate_restore(deneb_print_service_t *svc, const char *directory)
+WRAP_HOST_CALL(bool, deneb_plate_restore, deneb_print_service_t *svc, const char *directory)
 {
     assert(!strcmp(directory, "/etc/deneb"));
     return __real_deneb_plate_restore(svc, "settings");
 }
 
-deneb_motion_fw_result_t __real_deneb_motion_firmware_check_cache(
-    const char *, const char *, char [65]);
-deneb_motion_fw_result_t __wrap_deneb_motion_firmware_check_cache(
+WRAP_HOST_CALL(deneb_motion_fw_result_t, deneb_motion_firmware_check_cache,
     const char *hex, const char *cache, char digest[65])
 {
     assert(!strcmp(hex, "/usr/share/deneb/motion-controller/stock/cygnus-marlin.hex"));

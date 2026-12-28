@@ -84,8 +84,7 @@ static int send(bool https, const char *method, const char *body)
         api_admin_format_put(&req, &resp);
     if (resp.admin_action == ADMIN_FORMAT) {
         /* The event loop already holds the lock before the worker runs. */
-        int upload = deneb_background_action_share(LOCK);
-        assert(upload < 0 && format.lock >= 0);
+        assert(deneb_background_action_share(LOCK) < 0 && format.lock >= 0);
     }
     if (resp.admin_action == ADMIN_FORMAT_OFFER)
         offer_format_card(&resp);
@@ -98,8 +97,7 @@ static int send(bool https, const char *method, const char *body)
 
 static bool outcome(const char *expected)
 {
-    char *want = fixture_text(48, "\"outcome\":\"%s\"", expected);
-    return strstr(data, want) != NULL;
+    return strstr(data, fixture_text(48, "\"outcome\":\"%s\"", expected)) != NULL;
 }
 
 static void prepare(char confirm[33])

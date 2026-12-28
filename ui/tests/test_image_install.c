@@ -35,10 +35,9 @@ static unsigned filesystem_padding;
 
 static size_t sysupgrade_image(const char *board)
 {
-    char *json = fixture_text(256, "{\"metadata_version\":\"1.1\",\"compat_version\":\"1.0\","
-                                   "\"supported_devices\":[\"ultimaker,um2-connect\"],"
-                                   "\"version\":{\"target\":\"ramips/mt76x8\",\"board\":\"%s\"}}", board);
-    return payload_profile(json, filesystem_padding);
+    return payload_profile(fixture_text(256, "{\"metadata_version\":\"1.1\",\"compat_version\":\"1.0\","
+        "\"supported_devices\":[\"ultimaker,um2-connect\"],"
+        "\"version\":{\"target\":\"ramips/mt76x8\",\"board\":\"%s\"}}", board), filesystem_padding);
 }
 
 /* A signed Deneb update. The stand-in usign decides the signature, so it
@@ -95,15 +94,13 @@ unsigned long long usb_media_root(const char *drive, char *path, size_t size)
 
 unsigned long long usb_media_id(int fd)
 {
-    struct stat st;
-    assert(!fstat(fd, &st) && S_ISDIR(st.st_mode));
+    EXPECT_FD_INFO(fd, st, S_ISDIR(st.st_mode));
     return access("changed-drive", F_OK) ? disk : disk + 1;
 }
 
 bool usb_media_on_mount(int fd)
 {
-    struct stat st;
-    assert(!fstat(fd, &st) && S_ISREG(st.st_mode));
+    EXPECT_FD_INFO(fd, st, S_ISREG(st.st_mode));
     return access("wrong-mount", F_OK) != 0;
 }
 
@@ -147,8 +144,7 @@ static bool same_bytes(const char *name, const void *bytes, size_t length)
     if (fd < 0)
         return false;
     unsigned char *copy = fixture_alloc(length + 1);
-    ssize_t n = read(fd, copy, length + 1);
-    bool same = n == (ssize_t)length && !memcmp(copy, bytes, length);
+    bool same = read(fd, copy, length + 1) == (ssize_t)length && !memcmp(copy, bytes, length);
     free(copy);
     close(fd);
     return same;
@@ -162,8 +158,7 @@ static off_t file_size(const char *name)
 
 static void memory(unsigned long long kib)
 {
-    char *text = fixture_text(96, "MemTotal: 123456 kB\nMemFree: 1 kB\nMemAvailable: %llu kB\n", kib);
-    write_text("meminfo", text);
+    write_text("meminfo", fixture_text(96, "MemTotal: 123456 kB\nMemFree: 1 kB\nMemAvailable: %llu kB\n", kib));
 }
 
 /* ---- The copy and the decision on it ---- */
@@ -416,8 +411,7 @@ static void check_verdicts(void)
     assert(check_with(fd, 0, "1.2.0", "2022.4.4", &plan) == IMAGE_INSTALL_UPDATE);
     assert(!strcmp(plan.os, "1.3.0") && !strcmp(plan.controller, "2022.4.4") && plan.size == payload);
     assert(same_bytes(DENEB_INSTALL_FILE, data, payload));
-    struct stat st;
-    assert(!stat(DENEB_INSTALL_FILE, &st) && (st.st_mode & 0777) == 0400);
+    EXPECT_PATH_INFO(DENEB_INSTALL_FILE, st, (st.st_mode & 0777) == 0400);
     assert(image_install_unchanged(fd, &plan));
     EXPECT_RESULT(fchmod(fd, 0600), 0, !image_install_unchanged(fd, &plan));
     EXPECT_RESULT(fchmod(fd, 0400), 0, image_install_unchanged(fd, &plan));
@@ -491,8 +485,7 @@ static void scan_stick(void)
 
 static int sysupgrade_calls(void)
 {
-    off_t size = file_size("sysupgrade.log");
-    if (size <= 0)
+    if (file_size("sysupgrade.log") <= 0)
         return 0;
     char text[512];
     int fd = open("sysupgrade.log", O_RDONLY | O_CLOEXEC);
@@ -644,8 +637,7 @@ static void run_write(void)
 static void simulate_restart(void)
 {
     assert(!strcmp(screen_mgr_current_name(), "install.updating"));
-    lv_obj_t *buttons = visible();
-    assert(lv_obj_get_child_count(buttons) == 1);
+    assert(lv_obj_get_child_count(visible()) == 1);
     /* Nothing leaves the updating state: no Back, a locked installer. */
     EXPECT_AFTER(image_install_offer(offered, offered_count), !strcmp(screen_mgr_current_name(), "install.updating"));
     assert(deneb_background_action_share(DENEB_SETUP_LOCK) < 0 && errno == EWOULDBLOCK);
@@ -665,8 +657,7 @@ static void check_refusals(void)
         /* Refused when the file is chosen... */
         *busy_states[i] = true;
         send_click(install_button);
-        send_click(ui.files[0]);
-        assert(!ui.preparing && !strcmp(lv_label_get_text(ui.text), locale_get("install.busy")));
+        EXPECT_CLICK(ui.files[0], !ui.preparing && !strcmp(lv_label_get_text(ui.text), locale_get("install.busy")));
         *busy_states[i] = false;
         leave_installer();
         /* ...and when Install is tapped. */
@@ -693,8 +684,7 @@ static void check_refusals(void)
     /* A copy changed after the check is not written. */
     check_prepared_update();
     assert(!chmod(DENEB_INSTALL_FILE, 0600));
-    send_click(ui.confirm);
-    assert(!strcmp(lv_label_get_text(ui.text), locale_get("install.check_error")) && ui.lock < 0);
+    EXPECT_CLICK(ui.confirm, !strcmp(lv_label_get_text(ui.text), locale_get("install.check_error")) && ui.lock < 0);
     leave_installer();
     /* The executor refuses without the lock. */
     check_prepared_update();

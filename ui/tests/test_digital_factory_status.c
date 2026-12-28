@@ -11,14 +11,12 @@ static int manual_commands;
 static int launch_result;
 static bool run_worker;
 
-int __real_system(const char *command);
-
 static uint32_t read_tick(void)
 {
     return tick;
 }
 
-int __wrap_system(const char *command)
+WRAP_HOST_CALL(int, system, const char *command)
 {
     EXPECT_FLAG(bridge_is_busy(), true, !strstr(command, " enable") && !strstr(command, " start"));
     assert(!strstr(command, "deneb-df-pair-request"));
@@ -92,12 +90,11 @@ static void write_live_report(void)
 static void expect_status(uint32_t at, bool can_connect, bool can_disconnect,
                           const char *label, off_t lookup_calls)
 {
-    struct stat calls;
     tick = at;
     EXPECT_AFTER(refresh_status(), lv_obj_has_state(connect_button, LV_STATE_DISABLED) == !can_connect);
     assert(lv_obj_has_state(disconnect_button, LV_STATE_DISABLED) == !can_disconnect);
     assert(strcmp(lv_label_get_text(status_label), label) == 0);
-    assert(stat("uci-calls", &calls) == 0 && calls.st_size == lookup_calls);
+    EXPECT_PATH_INFO("uci-calls", calls, calls.st_size == lookup_calls);
 }
 
 static void check_connect_timeout(void)

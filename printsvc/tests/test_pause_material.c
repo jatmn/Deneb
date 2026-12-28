@@ -81,9 +81,8 @@ static int action(const char *name, int target)
 
 static int cancel(void)
 {
-    char *frame = fixture_text(96, "CANCEL_MANUAL<{\"operation\":\"%" PRIu64 "\"}",
-                                   svc.status.manual_id);
-    return submit(frame);
+    return submit(fixture_text(96, "CANCEL_MANUAL<{\"operation\":\"%" PRIu64 "\"}",
+        svc.status.manual_id));
 }
 
 static void print(const char *job)
@@ -395,9 +394,8 @@ static void test_refused(void)
     /* Without a park the head can be over the part. Pause also holds in place at
      * a low flow, and after it until the job ends. */
     FOR_EACH_TEXT(hold, "M206 Z1", "M221 S0", "M221 S0\nM221 S100") {
-        char *job = fixture_text(256, HEAT "M82\nG0 X90 Y90 Z0.2 F9000\nG1 X100 E5 F1500\n%s\n"
-                                      "G1 X110 E10\nG0 X77\n", hold);
-        start(job);
+        start(fixture_text(256, HEAT "M82\nG0 X90 Y90 Z0.2 F9000\nG1 X100 E5 F1500\n%s\n"
+            "G1 X110 E10\nG0 X77\n", hold));
         EXPECT_AFTER(pause_after("G1 X110 E10"), svc.park.stage == DENEB_PARK_NONE && !reported("changeTarget"));
         refused(action("set", 215), "print head is not parked");
         end();

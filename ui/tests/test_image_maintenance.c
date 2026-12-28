@@ -52,8 +52,7 @@ static void check_release_button(void)
         usleep(1000);
     EXPECT_SCREEN(refresh_release(), !lv_obj_has_state(release_check_button, LV_STATE_DISABLED));
     assert(strstr(lv_label_get_text(check_result), "No stable release"));
-    struct stat st;
-    assert(!stat("release-called", &st) && st.st_size == 1);
+    EXPECT_PATH_INFO("release-called", st, st.st_size == 1);
     lv_obj_delete(page);
 
     char stable[DENEB_RELEASE_SIZE];
@@ -174,8 +173,7 @@ static void check_usb(void)
 /* The stick stops answering while a stock-sized file is hashed, after the
  * 8-byte trailer read and the header read have succeeded. */
 static atomic_bool fail_stock_reads;
-ssize_t __real_pread(int fd, void *buffer, size_t length, off_t offset);
-ssize_t __wrap_pread(int fd, void *buffer, size_t length, off_t offset)
+WRAP_HOST_CALL(ssize_t, pread, int fd, void *buffer, size_t length, off_t offset)
 {
     struct stat st;
     if (atomic_load(&fail_stock_reads) && length > 64 && !fstat(fd, &st) && st.st_size == STOCK_ARCHIVE_SIZE)

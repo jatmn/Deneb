@@ -1063,8 +1063,7 @@ static void check_material_import(void)
     expect_unmounted(fds, true);
     import_tree = false;
     assert(!close(usb_file) && !chdir(".."));
-    char *command = fixture_text(160, "rm -rf -- '%s' catalog", dir + 2);
-    assert(!system(command));
+    assert(!system(fixture_text(160, "rm -rf -- '%s' catalog", dir + 2)));
 }
 
 #define GUID_NEW "50361850-7d30-404d-943e-a3166dc11be2"
@@ -1183,8 +1182,7 @@ static void check_material_archives(void)
 
     import_tree = false;
     assert(!close(usb_file) && !chdir(".."));
-    char *command = fixture_text(160, "rm -rf -- '%s'", dir + 2);
-    assert(!system(command));
+    assert(!system(fixture_text(160, "rm -rf -- '%s'", dir + 2)));
 }
 
 int main(int argc, char **argv)

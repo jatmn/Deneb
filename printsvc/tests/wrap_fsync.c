@@ -14,9 +14,7 @@ static void cut_power(const char *step)
         (void)raise(SIGKILL);
 }
 
-ssize_t __real_write(int fd, const void *data, size_t size);
-
-ssize_t __wrap_write(int fd, const void *data, size_t size)
+WRAP_HOST_CALL(ssize_t, write, int fd, const void *data, size_t size)
 {
     struct stat st;
     /* The staging file is the only regular file the verifier writes to. */
@@ -33,9 +31,7 @@ ssize_t __wrap_write(int fd, const void *data, size_t size)
     return __real_write(fd, data, size);
 }
 
-int __real_renameat2(int from, const char *old, int to, const char *name, unsigned int flags);
-
-int __wrap_renameat2(int from, const char *old, int to, const char *name, unsigned int flags)
+WRAP_HOST_CALL(int, renameat2, int from, const char *old, int to, const char *name, unsigned int flags)
 {
     cut_power("cut-before-rename");
     int rc = __real_renameat2(from, old, to, name, flags);

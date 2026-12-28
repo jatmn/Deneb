@@ -92,8 +92,7 @@ static inline lv_obj_t *require_label(lv_obj_t *root, const char *text)
 
 static inline lv_obj_t *button_in(lv_obj_t *root, const char *text)
 {
-    lv_obj_t *label = require_label(root, text);
-    lv_obj_t *button = lv_obj_get_parent(label);
+    lv_obj_t *button = lv_obj_get_parent(require_label(root, text));
     assert(lv_obj_check_type(button, &lv_button_class));
     return button;
 }

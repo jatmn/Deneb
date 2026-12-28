@@ -15,9 +15,7 @@ static bool bad_axis;
 
 const printer_state_t *backend_get_state(void) { return &observed; }
 
-int __real_open(const char *path, int flags, ...);
-
-int __wrap_open(const char *path, int flags, ...)
+WRAP_HOST_CALL(int, open, const char *path, int flags, ...)
 {
     /* The catalog directory, when a test changes the language. */
     if (flags & O_DIRECTORY) return __real_open(path, flags);

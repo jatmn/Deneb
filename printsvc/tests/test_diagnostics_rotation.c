@@ -21,11 +21,9 @@ static int pwrite_fail_at;
 static off_t pwrite_fail_truncate_to = -1;
 static off_t pread_truncate_to = -1;
 
-ssize_t __real_pread(int fd, void *buf, size_t count, off_t offset);
-ssize_t __real_pwrite(int fd, const void *buf, size_t count, off_t offset);
 
 /* Simulate another process truncating the file before the first read. */
-ssize_t __wrap_pread(int fd, void *buf, size_t count, off_t offset)
+WRAP_HOST_CALL(ssize_t, pread, int fd, void *buf, size_t count, off_t offset)
 {
     if (pread_truncate_to >= 0) {
         assert(ftruncate(fd, pread_truncate_to) == 0);
@@ -34,7 +32,7 @@ ssize_t __wrap_pread(int fd, void *buf, size_t count, off_t offset)
     return __real_pread(fd, buf, count, offset);
 }
 
-ssize_t __wrap_pwrite(int fd, const void *buf, size_t count, off_t offset)
+WRAP_HOST_CALL(ssize_t, pwrite, int fd, const void *buf, size_t count, off_t offset)
 {
     if (pwrite_fail_at > 0 && ++pwrite_calls == pwrite_fail_at) {
         if (pwrite_fail_truncate_to >= 0)
@@ -145,8 +143,7 @@ static void test_continuous_rotation(const char *path, const char *archive)
         if (total > high_water)
             high_water = total;
         if (previous.st_ino != previous_inode) {
-            char *marker = fixture_text(64, "native.jobLine=%u ", i - 1);
-            assert(log_contains(archive, marker));
+            assert(log_contains(archive, fixture_text(64, "native.jobLine=%u ", i - 1)));
             previous_inode = previous.st_ino;
             rotations++;
         }
