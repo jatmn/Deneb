@@ -69,8 +69,7 @@ static void until_wait(int heater)
 static void hold(long long ms, int state)
 {
     for (; ms > 0; ms -= STEP) {
-        fake_turn(&f, &svc, STEP);
-        assert((int)svc.status.state == state);
+        EXPECT_AFTER(fake_turn(&f, &svc, STEP), (int)svc.status.state == state);
     }
 }
 
@@ -132,8 +131,7 @@ static void test_slow_heaters(void)
     f.current[FAKE_BED] = 60;
     f.current[FAKE_NOZZLE] = 210;
     until_wait(FAKE_BED);
-    hold(29 * MINUTE, DENEB_PRINT_STATE_PREPARING);
-    assert(!sent("G1 X10 Y10"));
+    EXPECT_AFTER(hold(29 * MINUTE, DENEB_PRINT_STATE_PREPARING), !sent("G1 X10 Y10"));
     f.current[FAKE_BED] = 110;
     until("G1 X10 Y10");
     stop();
@@ -202,8 +200,7 @@ static void test_resume_dip(void)
     fake_send_ok(&svc, "RESUME<{}");
     for (int i = 0; i < 80; ++i) {
         f.current[FAKE_BED] = i < 5 || (i >= 65 && i < 70) ? 108.5 : 110;
-        fake_turn(&f, &svc, STEP);
-        assert(svc.job_active && !svc.abort_requested && !svc.status.fault);
+        EXPECT_AFTER(fake_turn(&f, &svc, STEP), svc.job_active && !svc.abort_requested && !svc.status.fault);
     }
     f.current[FAKE_NOZZLE] = 210;
     until("G1 X10 Y10");
@@ -279,8 +276,7 @@ static void test_lost_file(void)
     until("G1 X5 Y20");
     assert(svc.status.state == DENEB_PRINT_STATE_PRINTING && f.target[FAKE_NOZZLE] == 210);
 
-    int gone = open(".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-    assert(gone >= 0 && dup2(gone, svc.job_stream.fd) == svc.job_stream.fd && !close(gone));
+    replace_fixture_fd(open(".", O_RDONLY | O_DIRECTORY | O_CLOEXEC), svc.job_stream.fd);
     for (int i = 0; i < 20000 && svc.status.state == DENEB_PRINT_STATE_PRINTING; ++i)
         fake_turn(&f, &svc, 50);
     assert(svc.status.state == DENEB_PRINT_STATE_ABORTING);

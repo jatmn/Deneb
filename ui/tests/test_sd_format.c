@@ -193,15 +193,13 @@ static void check_late_offer(void)
     finish_offer();
     int before = offers;
     ++next_token;
-    open_offer();
-    assert(offers == before + 1 && !formats);
+    EXPECT_AFTER(open_offer(), offers == before + 1 && !formats);
     close_prompt_screen();
 
     /* A click queued before the details were displayed cannot confirm. */
     hold_offer = true;
     screen_mgr_push(&screen_sd_format);
-    finish_offer();
-    assert(!confirm_enabled());
+    EXPECT_AFTER(finish_offer(), !confirm_enabled());
     EXPECT_CLICK(dialog.confirm, !dialog.formatting && !formats);
     EXPECT_SCREEN(refresh(), confirm_enabled() && status_is("format.after"));
     close_prompt_screen();
@@ -240,8 +238,7 @@ static void check_busy(void)
     close_prompt_screen();
 
     open_offer();
-    int upload = deneb_background_action_share(LOCK);
-    assert(upload >= 0);
+    int upload = checked_fd(deneb_background_action_share(LOCK));
     EXPECT_CLICK(dialog.confirm, status_is("format.unavailable") && !formats);
     assert(!close(upload));
     EXPECT_CLICK(dialog.confirm, !formats);

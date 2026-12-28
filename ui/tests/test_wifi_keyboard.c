@@ -93,8 +93,7 @@ int main(void)
     lv_obj_t *panel = open_editor(parent, false);
     bool typed[128] = {0};
     tap(panel, LV_SYMBOL_BACKSPACE);
-    tap(panel, "");
-    assert(lv_obj_is_disabled(find(panel, LV_SYMBOL_OK)));
+    EXPECT_AFTER(tap(panel, ""), lv_obj_is_disabled(find(panel, LV_SYMBOL_OK)));
     typed[' '] = !strcmp(lv_label_get_text(field), " ");
     tap(panel, LV_SYMBOL_BACKSPACE);
     for (int page = 0; page < 3; ++page) {
@@ -125,8 +124,7 @@ int main(void)
     for (int i = 0; i < 8; ++i) tap(panel, LV_SYMBOL_BACKSPACE);
     for (int i = 0; i < 7; ++i) tap(panel, "x");
     assert(lv_obj_is_disabled(find(panel, LV_SYMBOL_OK)));
-    tap(panel, "");
-    assert(!lv_obj_is_disabled(find(panel, LV_SYMBOL_OK)));
+    EXPECT_AFTER(tap(panel, ""), !lv_obj_is_disabled(find(panel, LV_SYMBOL_OK)));
     tap(panel, "#+=");
     memset(expected, 'x', 7);
     expected[7] = ' ';

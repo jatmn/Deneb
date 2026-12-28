@@ -159,8 +159,7 @@ static void pass(int shift)
     tick();
     EXPECT_AFTER(tick(), view.check.long_ms == 6520 && view.check.step == RAM_VERIFY);
     observed.flow_ack++;
-    tick();
-    assert(view.check.step == RAM_DONE && !view.timer && view.button_fd < 0 && view.touch_fd < 0);
+    EXPECT_AFTER(tick(), view.check.step == RAM_DONE && !view.timer && view.button_fd < 0 && view.touch_fd < 0);
     assert(!strcmp(lv_label_get_text(view.stage), shift > 15 ? "TOUCH MISSED" : "CHECKS PASSED"));
     assert(!strcmp(lv_label_get_text(view.prompt), shift > 15 ? "Touch   4 / 5   within 15 px" :
                                                                "Touch   5 / 5   within 15 px"));
@@ -246,8 +245,7 @@ static void translated(void)
     ram_checks_open(NULL);
     assert(dup2(saved, STDERR_FILENO) >= 0 && !close(saved));
     char line[256] = "";
-    rewind(log);
-    assert(fgets(line, sizeof(line), log));
+    EXPECT_AFTER(rewind(log), fgets(line, sizeof(line), log));
     assert(!fclose(log));
     assert(strstr(line, "ram-check result=Check backlight released=0 "));
     assert(!view.timer && !strcmp(lv_label_get_text(view.stage), "PRÜFUNG GESTOPPT"));
@@ -300,10 +298,8 @@ static void failures(void)
     s.manual_state = DENEB_MANUAL_CANCELLING;
     assert(ram_check_status(&c, &s, 5000));
     s.manual_state = DENEB_MANUAL_NONE;
-    strcpy(s.current_req, DENEB_PRINT_REQ_MANUAL_HEATING);
-    assert(ram_check_status(&c, &s, 5000));
-    strcpy(s.current_req, DENEB_PRINT_REQ_MANUAL_STOPPING);
-    assert(ram_check_status(&c, &s, 5000));
+    EXPECT_AFTER(strcpy(s.current_req, DENEB_PRINT_REQ_MANUAL_HEATING), ram_check_status(&c, &s, 5000));
+    EXPECT_AFTER(strcpy(s.current_req, DENEB_PRINT_REQ_MANUAL_STOPPING), ram_check_status(&c, &s, 5000));
     s.current_req[0] = 0;
     assert(!ram_check_status(&c, &s, 5000));
     s.has_error = true;

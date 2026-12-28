@@ -83,10 +83,16 @@ static inline lv_obj_t *find_label(lv_obj_t *object, const char *text)
     return find_widget(object, &lv_label_class, text, true);
 }
 
-static inline lv_obj_t *button_in(lv_obj_t *root, const char *text)
+static inline lv_obj_t *require_label(lv_obj_t *root, const char *text)
 {
     lv_obj_t *label = find_label(root, text);
     assert(label);
+    return label;
+}
+
+static inline lv_obj_t *button_in(lv_obj_t *root, const char *text)
+{
+    lv_obj_t *label = require_label(root, text);
     lv_obj_t *button = lv_obj_get_parent(label);
     assert(lv_obj_check_type(button, &lv_button_class));
     return button;

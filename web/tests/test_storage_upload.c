@@ -150,8 +150,7 @@ static void expect_status(int fd, const char *status)
     }
     assert(!strncmp(buf, "HTTP/1.1 ", 9) && !strncmp(buf + 9, status, strlen(status)));
     assert(strstr(buf, "\r\n") == buf + 9 + strlen(status));
-    assert(!close(fd));
-    assert(!deneb_background_action_running("lock"));
+    EXPECT_RESULT(close(fd), 0, !deneb_background_action_running("lock"));
 }
 
 static void start(int pair[2])
@@ -159,14 +158,11 @@ static void start(int pair[2])
     const char request[] = "POST /api/v1/print_job HTTP/1.1\r\n"
         "Content-Type: multipart/form-data; boundary=fixture\r\n"
         "Content-Length: 32\r\n\r\npartial";
-    assert(!socketpair(AF_UNIX, SOCK_STREAM, 0, pair));
-    assert(wait_for_http(pair[0]));
+    EXPECT_RESULT(socketpair(AF_UNIX, SOCK_STREAM, 0, pair), 0, wait_for_http(pair[0]));
     assert(write(pair[1], request, 7) == 7);
-    handle_client(pair[0]);
-    assert(find_http(pair[0]) && !find_upload(pair[0]));
+    EXPECT_AFTER(handle_client(pair[0]), find_http(pair[0]) && !find_upload(pair[0]));
     assert(write(pair[1], request + 7, sizeof(request) - 8) == sizeof(request) - 8);
-    handle_client(pair[0]);
-    assert(!find_http(pair[0]));
+    EXPECT_AFTER(handle_client(pair[0]), !find_http(pair[0]));
 }
 
 static void stage(int pair[2])
@@ -206,8 +202,7 @@ static void collect(void)
     if (preparation.upload) {
         /* A disconnect or card change after staging still needs the receipt worker. */
         assert(deneb_background_action_running("lock"));
-        assert(!pthread_join(preparation.thread, NULL));
-        assert(!collect_print_upload(false));
+        EXPECT_RESULT(pthread_join(preparation.thread, NULL), 0, !collect_print_upload(false));
     }
 #endif
     assert(!preparation.upload && !deneb_background_action_running("lock"));
@@ -260,8 +255,7 @@ static void check_ufp_space(unsigned blocks, bool enough)
 
 static void put(const char *path, const char *text)
 {
-    int fd = open(path, O_WRONLY | O_CREAT | O_EXCL, 0600);
-    assert(fd >= 0 && write(fd, text, strlen(text)) == (ssize_t)strlen(text) && !close(fd));
+    fixture_write_fd(open(path, O_WRONLY | O_CREAT | O_EXCL, 0600), text, strlen(text));
 }
 
 static void expect_file(const char *path, const char *text)
@@ -445,8 +439,7 @@ static void check_failed_restore(bool during_publish)
      * clears the leftover, and the job's name has the complete new file. */
     api_print_upload_t next = { .volume_fd = upload.volume_fd, .spool_fd = -1 };
     assert(!api_upload_spool_stage(&next));
-    api_upload_spool_release(&next);
-    assert(faccessat(stage, name, F_OK, 0) == (during_publish ? -1 : 0));
+    EXPECT_AFTER(api_upload_spool_release(&next), faccessat(stage, name, F_OK, 0) == (during_publish ? -1 : 0));
     assert(hidden_uploads(false) == !during_publish);
     if (during_publish) {
         expect_file(JOB, "new");
@@ -526,8 +519,7 @@ static void check_interrupted(enum crash step, bool existing)
     assert(hidden_uploads(true) == ((step >= PARTIAL_FILE && step <= STAGED) ||
                                     (step == PUBLISHED && existing)));
     expect_file(JOB, saved);
-    next_upload();
-    assert(!hidden_uploads(false));
+    EXPECT_AFTER(next_upload(), !hidden_uploads(false));
     expect_file(JOB, saved);
     if (saved) assert(!unlink(JOB));
     assert(!close(storage_fd) && !rmdir(DENEB_PRINT_JOB_SPOOL_DIR) && !rmdir("card"));
@@ -588,20 +580,17 @@ static void check_foreign_kept(void)
     api_print_upload_t upload = { .volume_fd = storage_fd, .spool_fd = -1 };
     assert(api_upload_spool_stage(&upload) < 0);
     api_upload_spool_release(&upload);
-    api_upload_spool_reclaim(spool);
-    assert(hidden_uploads(false) == kept + LEFTOVERS);
+    EXPECT_AFTER(api_upload_spool_reclaim(spool), hidden_uploads(false) == kept + LEFTOVERS);
     assert(!close(holder));
     /* A leftover on FAT can share its data with a saved print. */
     fat_card = true;
-    api_upload_spool_reclaim(spool);
-    assert(hidden_uploads(false) == kept + LEFTOVERS);
+    EXPECT_AFTER(api_upload_spool_reclaim(spool), hidden_uploads(false) == kept + LEFTOVERS);
     fat_card = false;
 
     upload = (api_print_upload_t){ .volume_fd = storage_fd, .spool_fd = -1 };
     assert(!api_upload_spool_stage(&upload));
     assert(hidden_uploads(false) == kept + 1); /* The new upload's own folder. */
-    api_upload_spool_release(&upload);
-    assert(hidden_uploads(false) == kept);
+    EXPECT_AFTER(api_upload_spool_release(&upload), hidden_uploads(false) == kept);
     for (size_t i = 0; i < NAMES; ++i) {
         snprintf(path, sizeof(path), "%s/job", names[i]);
         expect_file(path, "keep");
@@ -686,8 +675,7 @@ int main(void)
     setup_complete = 1;
 #endif
     storage = DENEB_SD_MISSING;
-    start(pair);
-    assert(!find_upload(pair[0]));
+    EXPECT_AFTER(start(pair), !find_upload(pair[0]));
     expect_status(pair[1], "503 Service Unavailable");
 
     /* A browser cancel closes the connection mid-body. The partial body is

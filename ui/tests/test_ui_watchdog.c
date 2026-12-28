@@ -1,8 +1,5 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-#undef NDEBUG
-#include <assert.h>
-#include <fcntl.h>
-#include <string.h>
+#include "../../common/tests/fixture_host.h"
 
 /* Intercept the log destination even when the host has a system logger. */
 #define sendto test_sendto
@@ -53,24 +50,19 @@ int main(void)
 
     assert(pipe(notified) == 0);
     struct pollfd event = {.fd = notified[0], .events = POLLIN};
-    ui_watchdog_start();
-    assert(wake >= 0);
+    EXPECT_AFTER(ui_watchdog_start(), wake >= 0);
     uint32_t now = monotonic_ms();
     ui_watchdog_expect(now + 60000);
     report_stall(now); /* Progress after sampling cancels a stale report. */
-    ui_watchdog_stop();
-    assert(wake == -1);
-    report_stall(now + 60000);
-    assert(poll(&event, 1, 0) == 0);
+    EXPECT_AFTER(ui_watchdog_stop(), wake == -1);
+    EXPECT_AFTER(report_stall(now + 60000), poll(&event, 1, 0) == 0);
 
     /* Block the main thread until the real observer reports the stall. */
     now = monotonic_ms();
-    ui_watchdog_start();
-    assert(poll(&event, 1, 10000) == 1);
+    EXPECT_AFTER(ui_watchdog_start(), poll(&event, 1, 10000) == 1);
     assert(monotonic_ms() - now >= 3000);
     ui_watchdog_expect(monotonic_ms());
-    ui_watchdog_stop();
-    assert(wake == -1);
+    EXPECT_AFTER(ui_watchdog_stop(), wake == -1);
     char buf[2];
     assert(read(notified[0], buf, sizeof(buf)) == 1);
     close(notified[0]);

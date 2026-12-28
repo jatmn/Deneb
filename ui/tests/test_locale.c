@@ -6,8 +6,7 @@
 
 static void check_rejected_locale_path(const char *lang, const char *filename)
 {
-    put(filename, "{\"menu.status\":\"Unexpected locale\"}");
-    assert(locale_set(lang) == 0);
+    EXPECT_AFTER(put(filename, "{\"menu.status\":\"Unexpected locale\"}"), locale_set(lang) == 0);
     assert(strcmp(locale_current(), lang) == 0);
     assert(strcmp(locale_get("menu.status"), "Home") == 0);
     assert(unlink(filename) == 0);
@@ -93,21 +92,16 @@ static void test_capacity(void)
     }
     for (int i = 0; i < EXTRA_SLOTS; i++) {
         snprintf(key, sizeof(key), "capacity.extra_%d", i);
-        snprintf(value, sizeof(value), "X%d", i);
-        assert(strcmp(locale_get(key), value) == 0);
+        EXPECT_AFTER(snprintf(value, sizeof(value), "X%d", i), strcmp(locale_get(key), value) == 0);
     }
-    snprintf(key, sizeof(key), "capacity.extra_%d", EXTRA_SLOTS);
-    assert(locale_get(key) == key);
+    EXPECT_AFTER(snprintf(key, sizeof(key), "capacity.extra_%d", EXTRA_SLOTS), locale_get(key) == key);
     assert(strcmp(locale_get(en_defaults[LATE].key), "Late") == 0);
     assert(strcmp(locale_get(en_defaults[0].key), "Again") == 0);
 
     /* A smaller catalog reuses the first JSON-only slot. */
-    assert(locale_set("fixture.custom") == 0);
-    assert(strcmp(locale_get("extra.title"), "Extra\n%s and %s") == 0);
-    snprintf(key, sizeof(key), "capacity.extra_%d", 0);
-    assert(locale_get(key) == key);
-    snprintf(key, sizeof(key), "capacity.extra_%d", EXTRA_SLOTS - 1);
-    assert(locale_get(key) == key);
+    EXPECT_RESULT(locale_set("fixture.custom"), 0, strcmp(locale_get("extra.title"), "Extra\n%s and %s") == 0);
+    EXPECT_AFTER(snprintf(key, sizeof(key), "capacity.extra_%d", 0), locale_get(key) == key);
+    EXPECT_AFTER(snprintf(key, sizeof(key), "capacity.extra_%d", EXTRA_SLOTS - 1), locale_get(key) == key);
     assert(strcmp(locale_get(en_defaults[0].key), "Again") != 0);
     assert(strcmp(locale_get(en_defaults[LATE].key), en_defaults[LATE].val) == 0);
     assert(unlink("capacity.json") == 0);
@@ -128,8 +122,7 @@ static void test_overlay(void)
         "\"extra.title\": \"Extra\\n%s and %s\",\n"
         "}");
 
-    assert(locale_init("fixture.custom") == 0);
-    assert(strcmp(locale_current(), "fixture.custom") == 0);
+    EXPECT_RESULT(locale_init("fixture.custom"), 0, strcmp(locale_current(), "fixture.custom") == 0);
     assert(strcmp(locale_get("menu.status"), "Home") == 0);
     const char *settings = locale_get("menu.settings");
     char formatted[64];

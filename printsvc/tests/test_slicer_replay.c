@@ -44,8 +44,7 @@ static void pad_to(FILE *f, long offset)
 
 static void replay(const struct sample *sample, bool refuse)
 {
-    FILE *f = tmpfile();
-    assert(f);
+    FILE *f = fixture_scratch();
     fprintf(f, ";EXTRUDER_TRAIN.0.NOZZLE.DIAMETER:%s\n;EXTRUDER_TRAIN.0.MATERIAL.GUID:%s\n"
             "M190 S60\nM109 S210\n;LAYER_CHANGE\nG1 E-6.5 F2700\nG92 E0\n", sample->nozzle, pla);
     for (unsigned n = 8; n < sample->wall_line; ++n)

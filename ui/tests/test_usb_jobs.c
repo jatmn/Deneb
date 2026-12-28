@@ -299,8 +299,7 @@ static void check_save(void)
      * took the queue first, or a missing or foreign descriptor, is busy. */
     queue = QUEUE_ABSENT; request(SAVE, arg, 3);
     queue = QUEUE_OTHER; request(SAVE, arg, 3);
-    int start = deneb_pending_job_file_lock_empty_default();
-    assert(start >= 0);
+    int start = checked_fd(deneb_pending_job_file_lock_empty_default());
     queue = QUEUE_TAKEN; request(SAVE, arg, 3);
     assert(!close(start));
     queue = QUEUE_HELD;

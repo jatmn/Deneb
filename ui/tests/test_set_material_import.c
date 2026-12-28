@@ -105,8 +105,7 @@ static const char *shown(void)
 static void start_import(const usb_material_import_t *reply)
 {
     next_reply = *reply;
-    import_material_cb(NULL);
-    assert(import_timer && !strcmp(shown(), locale_get("material.importing")));
+    EXPECT_AFTER(import_material_cb(NULL), import_timer && !strcmp(shown(), locale_get("material.importing")));
     wait_reading();
 }
 
@@ -114,8 +113,7 @@ static void start_import(const usb_material_import_t *reply)
 static void import_once(const usb_material_import_t *reply)
 {
     start_import(reply);
-    save_usb_materials(import_timer);
-    assert(import_timer && atomic_load(&import_state) == IMPORT_READING);
+    EXPECT_AFTER(save_usb_materials(import_timer), import_timer && atomic_load(&import_state) == IMPORT_READING);
     EXPECT_AFTER(release_reply(), atomic_load(&import_state) == IMPORT_READ);
     save_usb_materials(import_timer);
     assert(!import_timer && atomic_load(&import_state) == IMPORT_IDLE && !leases);
@@ -233,8 +231,7 @@ int main(void)
     reply.records[0] = record("10000000-0000-0000-0000-000000000001", "Fail", 1);
     for (size_t i = 0; i < sizeof(failures) / sizeof(*failures); ++i) {
         reply.status = failures[i].status;
-        import_once(&reply);
-        assert(!strcmp(shown(), locale_get(failures[i].key)));
+        EXPECT_AFTER(import_once(&reply), !strcmp(shown(), locale_get(failures[i].key)));
         assert(!saved("10000000-0000-0000-0000-000000000001"));
     }
 
@@ -252,8 +249,7 @@ int main(void)
     reply.records[1] = record("10000000-0000-0000-0000-000000000003", "Sample", 2);
     import_once(&reply);
     char expected[160];
-    fixture_format(expected, "%s: 2", locale_get("material.import"));
-    assert(!strcmp(shown(), expected));
+    EXPECT_AFTER(fixture_format(expected, "%s: 2", locale_get("material.import")), !strcmp(shown(), expected));
     assert(saved("10000000-0000-0000-0000-000000000002") &&
            saved("10000000-0000-0000-0000-000000000003"));
 
@@ -319,8 +315,7 @@ int main(void)
     /* Completion reloads the catalog behind an open confirmation. */
     send_click(lv_obj_get_child(material_list, 1));
     release_reply();
-    save_usb_materials(import_timer);
-    assert(!lv_obj_is_hidden(status_label) && !strcmp(shown(), expected));
+    EXPECT_AFTER(save_usb_materials(import_timer), !lv_obj_is_hidden(status_label) && !strcmp(shown(), expected));
     review_action(true);
     assert(!strcmp(shown(), locale_get("material.changed")) && access("attempted", F_OK));
     assert(!strcmp(current_guid, reply.records[1].guid));
@@ -368,8 +363,7 @@ int main(void)
     reply.refused = 0;
     reply.records[0] = record("10000000-0000-0000-0000-000000000006", "Sample", 1);
     start_import(&reply);
-    import_material_cb(NULL);
-    assert(!strcmp(shown(), locale_get("network.import_running")));
+    EXPECT_AFTER(import_material_cb(NULL), !strcmp(shown(), locale_get("network.import_running")));
 
     /* Closing the screen abandons the read. Nothing from it is saved, and the
      * next screen can import once the worker has finished. */

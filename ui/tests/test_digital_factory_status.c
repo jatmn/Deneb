@@ -128,8 +128,7 @@ static void check_connect_timeout(void)
             write_live_report();
         else
             write_file(DF_STATUS_FILE, "state=enter_pin pin=4321\n");
-        refresh_status();
-        assert(!strcmp(lv_label_get_text(status_label), i ? "Connected" : "PIN: 4321"));
+        EXPECT_AFTER(refresh_status(), !strcmp(lv_label_get_text(status_label), i ? "Connected" : "PIN: 4321"));
         assert(lv_obj_has_state(connect_button, LV_STATE_DISABLED) == (i != 0));
         write_file(DF_STATUS_FILE, "state=reconnecting\n");
         refresh_status();
@@ -219,8 +218,7 @@ int main(int argc, char **argv)
     assert(!strcmp(lv_label_get_text(lv_obj_get_child(connect_button, 0)), "Retry connection"));
     EXPECT_CLICK(connect_button, manual_commands == 1);
     expect_status(1400, false, false, locale_get("digital_factory.requesting_pin"), 1);
-    connect_cb(NULL);
-    assert(bridge_is_busy() && manual_commands == 1);
+    EXPECT_AFTER(connect_cb(NULL), bridge_is_busy() && manual_commands == 1);
     lv_obj_delete(df_screen);
     df_destroy();
     assert(df_create());
@@ -239,8 +237,7 @@ int main(int argc, char **argv)
     write_file("binding", "bound");
     /* The connector may already be paired when the user taps Retry. */
     write_live_report();
-    connect_cb(NULL);
-    assert(!bridge_is_busy() && manual_commands == 2);
+    EXPECT_AFTER(connect_cb(NULL), !bridge_is_busy() && manual_commands == 2);
     expect_status(8000, false, true, locale_get("digital_factory.status_connected"), 1);
     assert(!strcmp(lv_label_get_text(info_label), locale_get("digital_factory.last_report")));
     /* A status tick must not silently arm the ordinary Disconnect button. */

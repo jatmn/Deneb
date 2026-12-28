@@ -41,13 +41,11 @@ int main(int argc, char **argv)
     const char *english[] = {NULL, "Receiving print", "Transfer failed", "Unconfirmed. Check Jobs"};
     for (size_t i = 0; i < sizeof(langs) / sizeof(langs[0]); i++) {
         assert(!locale_set(langs[i]));
-        screen_mgr_rebuild_stack();
-        assert(!strcmp(lv_label_get_text(title), locale_get(status.name)));
+        EXPECT_AFTER(screen_mgr_rebuild_stack(), !strcmp(lv_label_get_text(title), locale_get(status.name)));
         for (int state = DENEB_DF_TRANSFER_RECEIVING; state <= DENEB_DF_TRANSFER_UNCONFIRMED; state++) {
             publish(fd, state);
             for (int poll = 0; poll < 2; poll++) {
-                lv_tick_inc(60000);
-                assert(lv_display_get_inactive_time(lv_display_get_default()) >= 60000);
+                EXPECT_AFTER(lv_tick_inc(60000), lv_display_get_inactive_time(lv_display_get_default()) >= 60000);
                 screen_mgr_update_transfer(true);
                 assert(lv_display_get_inactive_time(lv_display_get_default()) == 0);
             }
@@ -67,8 +65,7 @@ int main(int argc, char **argv)
     }
 
     /* A job, Stop request or plate prompt suppresses even a live record. */
-    screen_mgr_update_transfer(false);
-    assert(!strcmp(lv_label_get_text(title), locale_get(status.name)));
+    EXPECT_AFTER(screen_mgr_update_transfer(false), !strcmp(lv_label_get_text(title), locale_get(status.name)));
     assert(lv_obj_get_style_text_font(title, 0) == &deneb_font_14);
     screen_mgr_update_transfer(true);
     lv_obj_send_event(back, LV_EVENT_CLICKED, NULL);
@@ -78,14 +75,12 @@ int main(int argc, char **argv)
     assert(lv_obj_is_hidden(back));
 
     screen_mgr_push(&conflict);
-    screen_mgr_update_transfer(true);
-    assert(!strcmp(lv_label_get_text(title), locale_get(conflict.name)));
+    EXPECT_AFTER(screen_mgr_update_transfer(true), !strcmp(lv_label_get_text(title), locale_get(conflict.name)));
     screen_mgr_replace(&df);
     screen_mgr_update_transfer(true);
     assert(strstr(lv_label_get_text(title), locale_get(keys[DENEB_DF_TRANSFER_UNCONFIRMED])));
     assert(!close(fd));
-    screen_mgr_update_transfer(true);
-    assert(!strcmp(lv_label_get_text(title), locale_get(df.name)));
+    EXPECT_AFTER(screen_mgr_update_transfer(true), !strcmp(lv_label_get_text(title), locale_get(df.name)));
     assert(!unlink(DENEB_DF_TRANSFER_FILE));
     fb_driver_deinit();
     lv_deinit();

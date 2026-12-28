@@ -252,8 +252,7 @@ static void check_park(const char *dir)
     for (int late = 0; late < 3; ++late) {
         measured("T0:210/210\n");
         sent_lines();
-        deneb_gcode_control_position_lost(&svc);
-        assert(!action(late ? "load" : "feed", 210, 210));
+        EXPECT_AFTER(deneb_gcode_control_position_lost(&svc), !action(late ? "load" : "feed", 210, 210));
         for (int i = 0; i < 5; ++i) {
             /* The controller reports nothing while it homes. */
             svc.status.material_sample_ms -= DENEB_STATUS_STALE_MS;
@@ -389,8 +388,7 @@ static void check_load_end(void)
             assert(action("finish", 210, 210) < 0);
         }
         for (int i = 0; i < 6 && svc.status.head_t_set; i++) {
-            ack();
-            assert(!deneb_gcode_control_poll(&svc));
+            EXPECT_AFTER(ack(), !deneb_gcode_control_poll(&svc));
         }
         /* The controller wrote this before it read M104 S0. The page that
          * waits for the end must not take the old target for a hot nozzle. */
@@ -403,8 +401,7 @@ static void check_load_end(void)
         assert(!svc.status.head_t_set && svc.status.state == DENEB_PRINT_STATE_IDLE);
         assert(action("finish", 0, 0) < 0);
     }
-    heat();
-    assert(!action("unload", 210, 210));
+    EXPECT_AFTER(heat(), !action("unload", 210, 210));
     hold();
     assert(action("finish", 210, 210) < 0); /* an unload has no early end */
     cancel(true);
@@ -451,16 +448,13 @@ int main(int argc, char **argv)
     check_load_end();
     assert(!action("set", 210, 0));
     drain();
-    check_panel_sample(false);
-    assert(action("feed", 210, 210) < 0);
+    EXPECT_AFTER(check_panel_sample(false), action("feed", 210, 210) < 0);
     assert(action("retract", 210, 210) < 0);
     assert(action("load", 210, 210) < 0);
     sample("T0:210/210\n"); /* unsolicited */
-    check_panel_sample(false);
-    assert(action("load", 210, 210) < 0);
+    EXPECT_AFTER(check_panel_sample(false), action("load", 210, 210) < 0);
     measured("T0:210/210\nok\n"); /* unnumbered ACK */
-    check_panel_sample(false);
-    assert(action("load", 210, 210) < 0);
+    EXPECT_AFTER(check_panel_sample(false), action("load", 210, 210) < 0);
     measured("T0:210/210\nT0:210/210\n");
     assert(action("load", 210, 210) < 0);
     const char *bad[] = {"T0:207/210\n", "T0:235.1/210\n", "T0:210/0\n",
@@ -470,8 +464,7 @@ int main(int argc, char **argv)
         svc.status.head_t_set = 210;
         measured("T0:210/210\n");
         measured(bad[i]);
-        check_panel_sample(false);
-        assert(action("unload", 210, 210) < 0 && !svc.gcode_queue_active);
+        EXPECT_AFTER(check_panel_sample(false), action("unload", 210, 210) < 0 && !svc.gcode_queue_active);
     }
     assert(!deneb_material_temperature_ready(169, 170));
     /* A nozzle that is too hot does not hold up filament as a cold one does. */
@@ -485,8 +478,7 @@ int main(int argc, char **argv)
     measured("T0:208/210@0 B25/0@0\n");
     check_panel_sample(true);
     svc.status.material_sample_ms -= DENEB_STATUS_STALE_MS;
-    check_panel_sample(false);
-    assert(action("unload", 210, 210) < 0);
+    EXPECT_AFTER(check_panel_sample(false), action("unload", 210, 210) < 0);
     measured("T0:208/210@0 B25/0@0\n");
     svc.serial_ready = 0;
     assert(action("unload", 210, 210) < 0);
@@ -494,8 +486,7 @@ int main(int argc, char **argv)
     assert(action("unload", 209, 209) < 0);
     assert(action("feed", 209, 209) < 0);
     for (int direction = 0; direction < 2; direction++) {
-        assert(!action(direction ? "feed" : "retract", 210, 210));
-        assert(!strcmp(svc.gcode_queue[2], "G92 E0"));
+        EXPECT_RESULT(action(direction ? "feed" : "retract", 210, 210), 0, !strcmp(svc.gcode_queue[2], "G92 E0"));
         assert(!strcmp(svc.gcode_queue[3], direction ? "G1 E1 F60" : "G1 E-1 F60"));
         assert(!strcmp(svc.gcode_queue[4], "M400"));
         drain();
@@ -516,8 +507,7 @@ int main(int argc, char **argv)
             measured("T0:210/210\n");
         }
     }
-    set_nozzle(tools, "0.4");
-    assert(!action("unload", 210, 210));
+    EXPECT_AFTER(set_nozzle(tools, "0.4"), !action("unload", 210, 210));
     char retry[sizeof(last_frame)];
     strcpy(retry, last_frame);
     assert(!strcmp(svc.gcode_queue[3], "G1 E-360 F300"));
@@ -531,8 +521,7 @@ int main(int argc, char **argv)
     assert(submit(retry) < 0);
     assert(!svc.gcode_queue_active && svc.flow.sent_count == sent);
     assert(svc.status.manual_id == prior && svc.status.manual_state == DENEB_MANUAL_COMPLETE);
-    assert(!action("load", 210, 210));
-    assert(!strcmp(svc.gcode_queue[3], "G1 E180 F60")); /* three minutes */
+    EXPECT_RESULT(action("load", 210, 210), 0, !strcmp(svc.gcode_queue[3], "G1 E180 F60")); /* three minutes */
     assert(svc.status.manual_id != prior);
     char reply[128];
     hold();
@@ -541,8 +530,7 @@ int main(int argc, char **argv)
     assert(deneb_job_control_cancel_manual(&svc, prior, reply, sizeof(reply)) < 0);
     cancel(false);
     check_panel_sample(false);
-    heat();
-    assert(!action("feed", 210, 210)); /* does not wait for the stopped load */
+    EXPECT_AFTER(heat(), !action("feed", 210, 210)); /* does not wait for the stopped load */
     drain();
     measured("T0:210/210\n");
     static const char *const sizes[][3] = {
@@ -555,8 +543,7 @@ int main(int argc, char **argv)
         hold();
         svc.material_drain_ms = 1;
         drain();
-        heat();
-        assert(!action("feed", 210, 210) && !strcmp(svc.gcode_queue[3], sizes[i][2]));
+        EXPECT_AFTER(heat(), !action("feed", 210, 210) && !strcmp(svc.gcode_queue[3], sizes[i][2]));
         drain();
         measured("T0:210/210\n");
         /* Unloading does not press filament through the nozzle. */
@@ -573,8 +560,7 @@ int main(int argc, char **argv)
     /* Also when only the move itself is left to send */
     assert(!action("set", 0, 210));
     ack();
-    heat();
-    assert(!action("load", 210, 210));
+    EXPECT_AFTER(heat(), !action("load", 210, 210));
     while (*sent_lines()) {}
     svc.gcode_queue_index = 3;
     assert(!strcmp(svc.gcode_queue[svc.gcode_queue_index], "G1 E180 F60"));

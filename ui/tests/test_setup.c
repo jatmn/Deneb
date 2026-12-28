@@ -362,8 +362,7 @@ static void check_message(const char *text)
 static void test_boot(void)
 {
     assert(!setup_complete());
-    screen_mgr_init();
-    assert(deneb_setup_begin() && deneb_setup_active());
+    EXPECT_AFTER(screen_mgr_init(), deneb_setup_begin() && deneb_setup_active());
     assert(flush_count > 0 && screen_mgr_depth() == 1);
 }
 
@@ -443,8 +442,7 @@ static void check_restored_settings(const char *nozzle_size, const char *command
     assert(!deneb_setup_active() && screen_mgr_depth() == 2);
     assert(!strcmp(screen_mgr_current_name(), "status"));
     assert(!light_calls);
-    advance_light_startup();
-    assert(light_calls == 1 && !strcmp(light_command[0], command));
+    EXPECT_AFTER(advance_light_startup(), light_calls == 1 && !strcmp(light_command[0], command));
 
     screen_mgr_push(&screen_nozzle_size);
     lv_obj_t *nozzle = lv_obj_get_child(lv_screen_active(), -1);
@@ -720,8 +718,7 @@ static void test_setup(void)
     assert(!unlink("deneb.system.nozzle_size") && !unlink("deneb.system.language"));
     test_image_maintenance();
     assert(!setup_complete());
-    fresh_process("--defaults");
-    assert(deneb_setup_begin() && deneb_setup_active());
+    EXPECT_AFTER(fresh_process("--defaults"), deneb_setup_begin() && deneb_setup_active());
     check_message("microSD");
     click(-1, "Next");
     click(-1, "Next");
@@ -746,22 +743,18 @@ static void test_continue_once(void)
 static void test_invalid_marker(void)
 {
     const char *path = DENEB_SETUP_DIR "/" SETUP_MARKER;
-    assert(!symlink("../maintenance.lock", path));
-    assert(!setup_complete() && !save_setup());
+    EXPECT_RESULT(symlink("../maintenance.lock", path), 0, !setup_complete() && !save_setup());
     assert(!unlink(path));
-    int fd = open(path, O_CREAT | O_EXCL | O_WRONLY, 0600);
-    assert(fd >= 0 && write(fd, "?", 1) == 1 && !close(fd));
+    fixture_write_fd(open(path, O_CREAT | O_EXCL | O_WRONLY, 0600), "?", 1);
     struct stat st;
     assert(!stat(path, &st) && st.st_size == 1);
     struct stat foreign = st;
     foreign.st_uid ^= 1;
     assert(classify_marker(&foreign) == MARKER_UNSAFE);
-    assert(!link(path, "second-name"));
-    assert(!setup_complete() && !save_setup());
+    EXPECT_RESULT(link(path, "second-name"), 0, !setup_complete() && !save_setup());
     assert(!stat(path, &st) && st.st_size == 1 && st.st_nlink == 2);
     assert(!unlink("second-name"));
-    assert(!chmod(path, 0666));
-    assert(!setup_complete() && !save_setup());
+    EXPECT_RESULT(chmod(path, 0666), 0, !setup_complete() && !save_setup());
     assert(!stat(path, &st) && st.st_size == 1);
     assert(!chmod(path, 0600));
 
@@ -773,14 +766,12 @@ static void test_invalid_marker(void)
     click(-1, "Next");
     EXPECT_SCREEN(click(-1, "Finish"), setup_complete() && !deneb_setup_active() && !deneb_setup_begin());
     assert(!stat(path, &st) && !st.st_size && (st.st_mode & 07777) == 0600);
-    assert(!chmod(path, 0644));
-    assert(!setup_complete() && save_setup() && setup_complete());
+    EXPECT_RESULT(chmod(path, 0644), 0, !setup_complete() && save_setup() && setup_complete());
     assert(!unlink(path));
     assert(!mkfifo(path, 0600));
     assert(!setup_complete() && !save_setup());
     assert(!unlink(path));
-    assert(!chmod(DENEB_SETUP_DIR, 0777));
-    assert(!save_setup());
+    EXPECT_RESULT(chmod(DENEB_SETUP_DIR, 0777), 0, !save_setup());
     assert(!chmod(DENEB_SETUP_DIR, 0700));
 }
 

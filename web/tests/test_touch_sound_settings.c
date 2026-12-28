@@ -67,8 +67,7 @@ int main(void)
 
     // Observe external replacement or loss on the very next read.
     assert(deneb_touch_sound_set(true));
-    int fd = open(PREF, O_WRONLY | O_APPEND);
-    assert(fd >= 0 && write(fd, "x", 1) == 1 && !close(fd));
+    fixture_write_fd(open(PREF, O_WRONLY | O_APPEND), "x", 1);
     assert(deneb_touch_sound_enabled() == -1);
     assert(deneb_touch_sound_set(false) && deneb_touch_sound_enabled() == 0);
     assert(!unlink(PREF) && !symlink("/dev/null", PREF));

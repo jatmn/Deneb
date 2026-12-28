@@ -120,16 +120,14 @@ int main(void)
 
     /* Plain HTTP and an unpaired printer are refused before anything runs. */
     assert(send(false, "POST", "prepare") == 403 && !offers);
-    prepare(confirm);
-    assert(send(false, "PUT", confirm) == 403 && !formats);
+    EXPECT_AFTER(prepare(confirm), send(false, "PUT", confirm) == 403 && !formats);
     setup_complete = false;
     assert(send(true, "POST", "prepare") == 403);
     assert(send(true, "PUT", confirm) == 403 && !formats);
     setup_complete = true;
 
     /* No confirmation, a malformed or wrong one, or a reused one. */
-    prepare(confirm);
-    assert(send(true, "PUT", "") == 400 && send(true, "PUT", "yes") == 400);
+    EXPECT_AFTER(prepare(confirm), send(true, "PUT", "") == 400 && send(true, "PUT", "yes") == 400);
     assert(send(true, "PUT", "0123456789ABCDEF0123456789abcdef") == 400);
     assert(send(true, "POST", "format") == 400 && !formats);
     prepare(confirm);
@@ -172,8 +170,7 @@ int main(void)
     prepare(confirm);
     int upload = deneb_background_action_share(LOCK);
     assert(upload >= 0 && send(true, "PUT", confirm) == 409 && outcome("rejected") && !formats);
-    assert(!close(upload));
-    assert(send(true, "PUT", confirm) == 409 && !formats);
+    EXPECT_RESULT(close(upload), 0, send(true, "PUT", confirm) == 409 && !formats);
 
     /* A print admitted just before the lock is seen under it; the lock is
      * released and nothing runs. */
@@ -211,15 +208,13 @@ int main(void)
 
     /* Success: the owner runs exactly once, under the lock, then the lock
      * is released and the confirmation cannot be replayed. */
-    prepare(confirm);
-    assert(send(true, "PUT", confirm) == 200 && !strcmp(data, "{\"formatted\":true}"));
+    EXPECT_AFTER(prepare(confirm), send(true, "PUT", confirm) == 200 && !strcmp(data, "{\"formatted\":true}"));
     assert(formats == 1 && held == 1 && !deneb_background_action_running(LOCK));
     assert(send(true, "PUT", confirm) == 409 && outcome("expired") && formats == 1);
 
     /* A failed format reports failure, not success. */
     result = DENEB_SD_NO_VOLUME;
-    prepare(confirm);
-    assert(send(true, "PUT", confirm) == 503 && formats == 2 && held == 2);
+    EXPECT_AFTER(prepare(confirm), send(true, "PUT", confirm) == 503 && formats == 2 && held == 2);
     assert(!unlink(LOCK) && !chdir("..") && !rmdir(root));
     return 0;
 }

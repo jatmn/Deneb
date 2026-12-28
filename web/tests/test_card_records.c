@@ -52,8 +52,7 @@ static void find_one(const char *pattern)
 {
     glob_t found;
     assert(!glob(pattern, GLOB_NOSORT, NULL, &found) && found.gl_pathc == 1);
-    int n = snprintf(changed_path, sizeof(changed_path), "%s", found.gl_pathv[0]);
-    assert(n > 0 && (size_t)n < sizeof(changed_path));
+    fixture_length(changed_path, "%s", found.gl_pathv[0]);
     globfree(&found);
 }
 
@@ -272,8 +271,7 @@ static void history_tests(const deneb_print_history_entry_t *entry)
     assert(deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, entry) < 0);
     check_file(changed_path, "occupied");
     check_file(HISTORY, "unrelated");
-    assert(!unlink(changed_path));
-    assert(!deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, entry));
+    EXPECT_RESULT(unlink(changed_path), 0, !deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, entry));
     find_one(CORRUPT "*");
     check_file(changed_path, "unrelated");
     assert(!unlink(changed_path));
@@ -582,8 +580,7 @@ static void profile_version_tests(void)
     assert(!save_profile(2));
     assert(!save_profile(2)); /* equal-version retry */
     assert(save_profile(1) < 0);
-    put_text(alias, "wx", "{\"guid\":\"" ALIAS_GUID "\",\"version\":7}");
-    assert(save_profile(3) < 0);
+    EXPECT_AFTER(put_text(alias, "wx", "{\"guid\":\"" ALIAS_GUID "\",\"version\":7}"), save_profile(3) < 0);
     assert(!save_profile(8));
     check_file(alias, "{\"guid\":\"" ALIAS_GUID "\",\"version\":8}");
     assert(!unlink(alias));
@@ -644,12 +641,10 @@ int main(void)
     assert(save_profile(7) < 0 && !swap_directory);
     assert(!rmdir("card/" DENEB_MATERIAL_CATALOG_NAME));
     assert(!rename("old", "card/" DENEB_MATERIAL_CATALOG_NAME));
-    put(RECORD, "foreign");
-    assert(save_profile(3));
+    EXPECT_AFTER(put(RECORD, "foreign"), save_profile(3));
     check_file(RECORD, "foreign");
     assert(!unlink(RECORD) && !rmdir("card/" DENEB_MATERIAL_CATALOG_NAME));
-    assert(!symlink("../flash", "card/" DENEB_MATERIAL_CATALOG_NAME));
-    assert(save_profile(3));
+    EXPECT_RESULT(symlink("../flash", "card/" DENEB_MATERIAL_CATALOG_NAME), 0, save_profile(3));
     assert(!unlink("card/" DENEB_MATERIAL_CATALOG_NAME));
     history_tests(&entry);
     assert(!unlink(HISTORY) && !mkfifo(HISTORY, 0600));

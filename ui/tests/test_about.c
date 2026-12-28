@@ -28,8 +28,7 @@ ssize_t __wrap_read(int fd, void *data, size_t length)
 FILE *__wrap_popen(const char *command, const char *mode)
 {
     assert(!strcmp(mode, "r"));
-    FILE *f = tmpfile();
-    assert(f);
+    FILE *f = fixture_scratch();
     const char *value;
     command_status = 0;
     if (strstr(command, "ultimaker.option.host_guid"))
@@ -70,8 +69,7 @@ static void check_id(const char *id, bool expect_code)
         lv_obj_scroll_to_view_recursive(frame, LV_ANIM_OFF);
         lv_refr_now(NULL);
         lv_area_t box;
-        lv_obj_get_coords(frame, &box);
-        assert(box.x1 >= 0 && box.x2 < 320 && box.y1 >= 32 && box.y2 < 240);
+        EXPECT_AFTER(lv_obj_get_coords(frame, &box), box.x1 >= 0 && box.x2 < 320 && box.y1 >= 32 && box.y2 < 240);
         /* A white quiet zone and the first black finder square must survive
          * the indexed bitmap to RGB565 conversion on the actual display. */
         for (int x = 0; x < 16; ++x)
@@ -103,8 +101,7 @@ static void check(const char *content, const char *prefix)
                      lv_obj_get_style_text_letter_space(revision, 0), 0,
                      LV_COORD_MAX, LV_TEXT_FLAG_NONE);
     lv_area_t visible;
-    lv_obj_get_content_coords(revision, &visible);
-    assert(lv_obj_area_is_visible(revision, &visible));
+    EXPECT_AFTER(lv_obj_get_content_coords(revision, &visible), lv_obj_area_is_visible(revision, &visible));
     assert(lv_area_get_width(&visible) >= size.x && lv_area_get_height(&visible) >= size.y);
     assert(lv_obj_get_x2(name) < lv_obj_get_x(revision) ||
            lv_obj_get_y2(name) < lv_obj_get_y(revision));
@@ -112,8 +109,7 @@ static void check(const char *content, const char *prefix)
     struct utsname os;
     char kernel[25], expected[80];
     assert(!uname(&os) && sscanf(os.release, "%24[0-9.]", kernel) == 1);
-    snprintf(expected, sizeof(expected), "%s%s", prefix, kernel);
-    assert(!strcmp(platform, expected));
+    EXPECT_AFTER(snprintf(expected, sizeof(expected), "%s%s", prefix, kernel), !strcmp(platform, expected));
     assert(!strstr(platform, "Stock") && !strstr(platform, "extra"));
     assert(!strcmp(lv_label_get_text(lv_obj_get_child(card, 3)),
                    locale_get("about.description")));
@@ -165,8 +161,7 @@ int main(int argc, char **argv)
     check(NULL, "OpenWrt  /  Linux ");
     assert(!mkdir("locales", 0700));
     put_text("locales/fr.json", "wx", "{\"about.description\":\"Description en français\"}");
-    assert(!locale_set("fr"));
-    assert(!strcmp(locale_get("about.description"), "Description en français"));
+    EXPECT_RESULT(locale_set("fr"), 0, !strcmp(locale_get("about.description"), "Description en français"));
     check("DISTRIB_RELEASE='25.12.6'\n", "OpenWrt 25.12.6  /  Linux ");
     assert(!unlink("locales/fr.json") && !rmdir("locales"));
     check_notices(argv[1]);

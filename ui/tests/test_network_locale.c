@@ -246,14 +246,12 @@ static void start(void (*event)(lv_event_t *))
     worker_released = false;
     pthread_mutex_unlock(&worker_lock);
 
-    event(NULL);
-    assert(active_callback && network_busy());
+    EXPECT_AFTER(event(NULL), active_callback && network_busy());
     pthread_mutex_lock(&worker_lock);
     while (!worker_waiting)
         pthread_cond_wait(&worker_cond, &worker_lock);
     pthread_mutex_unlock(&worker_lock);
-    active_callback((lv_timer_t *)&timer_token);
-    assert(active_callback && network_busy());
+    EXPECT_AFTER(active_callback((lv_timer_t *)&timer_token), active_callback && network_busy());
 }
 
 static void finish(const char *expected)
@@ -266,8 +264,7 @@ static void finish(const char *expected)
     for (int i = 0; i < 2000 && atomic_load(&job_running); i++)
         usleep(1000);
     assert(!atomic_load(&job_running) && network_busy());
-    active_callback((lv_timer_t *)&timer_token);
-    assert(!active_callback && !network_busy());
+    EXPECT_AFTER(active_callback((lv_timer_t *)&timer_token), !active_callback && !network_busy());
     assert(strcmp(shown, expected) == 0);
 }
 
@@ -315,8 +312,7 @@ static void check_parsers(void)
            !strcmp(wifi.encryption, "sae"));
     memcpy(text, "ssid=x\npsk=", 11);
     memset(text + 11, 'A', 64);
-    strcpy(text + 75, "\n");
-    assert(parse_wifi(text, &wifi) == WIFI_OK && strlen(wifi.password) == 64);
+    EXPECT_AFTER(strcpy(text + 75, "\n"), parse_wifi(text, &wifi) == WIFI_OK && strlen(wifi.password) == 64);
     assert(parse_wifi("ssid=Old\npassword=abcde\nencryption=wep\n", &wifi) == WIFI_OK);
     assert(parse_wifi("ssid=12345678901234567890123456789012\n", &wifi) == WIFI_OK);
     assert(parse_wifi("ssid=x\nip=192.0.2.9\nmask=255.255.255.0\ngw=192.0.2.1\n"
@@ -359,15 +355,12 @@ static void check_parsers(void)
     /* A line of 255 bytes fits. One more byte is refused, never split
      * into a second setting. */
     memset(text, '#', 255);
-    strcpy(text + 255, "\nssid=x\n");
-    assert(parse_wifi(text, &wifi) == WIFI_OK);
+    EXPECT_AFTER(strcpy(text + 255, "\nssid=x\n"), parse_wifi(text, &wifi) == WIFI_OK);
     memset(text, '#', 250);
-    strcpy(text + 250, "ssid=y\nssid=x\n");
-    assert(parse_wifi(text, &wifi) == WIFI_ERR_PARSE);
+    EXPECT_AFTER(strcpy(text + 250, "ssid=y\nssid=x\n"), parse_wifi(text, &wifi) == WIFI_ERR_PARSE);
     memset(text, 'x', 73);
     memcpy(text, "hostname=", 9);
-    strcpy(text + 73, "\nssid=x\n");
-    assert(parse_wifi(text, &wifi) == WIFI_ERR_PARSE);
+    EXPECT_AFTER(strcpy(text + 73, "\nssid=x\n"), parse_wifi(text, &wifi) == WIFI_ERR_PARSE);
 
     /* Ethernet: an empty file means DHCP. */
     assert(parse_eth("", &eth) == ETH_OK && eth.valid && !eth.ip_address[0]);
@@ -547,8 +540,7 @@ int main(void)
     hostname_label = (lv_obj_t *)&hostname_token;
 
     assert(locale_init("en") == 0);
-    start(import_wifi_cb);
-    assert(locale_set("fixture") == 0);
+    EXPECT_AFTER(start(import_wifi_cb), locale_set("fixture") == 0);
     finish("New Wi-Fi Fixture Network");
     expect_no_uci_call("hostname");
     expect_no_uci_call("ultimaker");
@@ -698,8 +690,7 @@ int main(void)
     wifi_switch = (lv_obj_t *)&switch_token;
     start(wifi_switch_cb);
     network_destroy();
-    locale_deinit();
-    assert(locale_init("fixture") == 0);
+    EXPECT_AFTER(locale_deinit(), locale_init("fixture") == 0);
     status_label = (lv_obj_t *)&label_token;
     finish("New Wi-Fi off");
     locale_deinit();

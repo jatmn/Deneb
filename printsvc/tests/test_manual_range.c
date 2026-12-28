@@ -116,8 +116,7 @@ static void expect_homing(size_t from, const char *const *lines)
 static void test_unknown_position(void)
 {
     /* The report: switch on, 50 mm, Z up twice. */
-    power_on();
-    assert(jog('Z', -50) == HOMES);
+    EXPECT_AFTER(power_on(), jog('Z', -50) == HOMES);
     HOMED(0, "G28 Z");
     expect_at(100, 120, 157);
     size_t from = f.count;
@@ -141,8 +140,7 @@ static void test_unknown_position(void)
     fake_stop(&f, &svc);
 
     /* The buttons for the build plate, and both head axes in one move. */
-    power_on();
-    assert(command(UP) == HOMES);
+    EXPECT_AFTER(power_on(), command(UP) == HOMES);
     HOMED(0, "G28 Z");
     expect_at(100, 120, 206);
     from = f.count;
@@ -155,8 +153,7 @@ static void test_unknown_position(void)
     fake_stop(&f, &svc);
 
     /* A first move toward the switch ends there. */
-    power_on();
-    assert(jog('Z', 10) == (HOMES | SHORT));
+    EXPECT_AFTER(power_on(), jog('Z', 10) == (HOMES | SHORT));
     assert(jog('X', -10) == (HOMES | SHORT));
     assert(jog('Y', 10) == (HOMES | SHORT));
     expect_at(0, 220, 207);
@@ -165,8 +162,7 @@ static void test_unknown_position(void)
 
 static void test_axis_ends(void)
 {
-    power_on();
-    assert(command(CENTER) == 0);
+    EXPECT_AFTER(power_on(), command(CENTER) == 0);
     HOMED(0, "G28 X Y Z");
     expect_at(105, 0, 207);
     /* The report: Home, then +50 mm in X three times. */
@@ -218,8 +214,7 @@ static void test_head_homing(void)
     static const char *const lines[] = {"G28", "G28 X", "G28 Y", "G28 X Y", "G28 Y0"};
     for (size_t i = 0; i < sizeof(lines) / sizeof(lines[0]); ++i) {
         char *frame = fixture_text(64, "GCODE<[\"%s\"]", lines[i]);
-        power_on();
-        assert(command(frame) == HOMES);
+        EXPECT_AFTER(power_on(), command(frame) == HOMES);
         HOMED(0, "G28 Z", lines[i]);
         size_t from = f.count;
         assert(command(frame) == 0);
@@ -238,8 +233,7 @@ static void test_head_homing(void)
     static const char *const all[] = {"G28 Z", "G28 X Z", "G28 X Y Z", "G28 X0 Y0 Z0"};
     for (size_t i = 0; i < sizeof(all) / sizeof(all[0]); ++i) {
         char *frame = fixture_text(64, "GCODE<[\"%s\"]", all[i]);
-        power_on();
-        assert(command(frame) == 0);
+        EXPECT_AFTER(power_on(), command(frame) == 0);
         HOMED(0, all[i]);
         fake_stop(&f, &svc);
     }
@@ -273,8 +267,7 @@ static void test_plate_first(void)
 /* The position request of the Web API, from its JSON text to the controller. */
 static void test_api_position(void)
 {
-    power_on();
-    assert(api("{\"z\":10}") == HOMES);
+    EXPECT_AFTER(power_on(), api("{\"z\":10}") == HOMES);
     HOMED(0, "G28 Z");
     expect_at(100, 120, 10);
     assert(f.feed == 9000);
@@ -294,8 +287,7 @@ static void test_api_position(void)
 static void test_offset_before_job(void)
 {
     power_on();
-    job("M206 X10 Y-5 Z-3\nG1 X10 Y10 Z5 F6000\n");
-    assert(f.offset[0] == 10);
+    EXPECT_AFTER(job("M206 X10 Y-5 Z-3\nG1 X10 Y10 Z5 F6000\n"), f.offset[0] == 10);
     job("G1 X10 Y10 Z5 F6000\n");
     for (int i = 0; i < 3; ++i)
         assert(f.offset[i] == 0);
@@ -308,8 +300,7 @@ static void test_position_lost(void)
     char reply[256];
     size_t from;
 
-    power_on();
-    assert(command(RELEASE) == 0);
+    EXPECT_AFTER(power_on(), command(RELEASE) == 0);
     from = f.count;
     assert(jog('Z', -50) == HOMES);
     HOMED(from, "G28 Z");
@@ -335,8 +326,7 @@ static void test_position_lost(void)
     /* A file can leave its own zero in the controller. */
     assert(f.offset[0] == 0);
     f.offset[0] = 10, f.offset[2] = -5;
-    deneb_gcode_control_position_lost(&svc);
-    assert(command(CENTER) == 0);
+    EXPECT_AFTER(deneb_gcode_control_position_lost(&svc), command(CENTER) == 0);
     expect_at(105, 0, 207);
     assert(command("GCODE<[\"G90\",\"G1 X0 Z0\"]") == 0);
     expect_at(0, 0, 0);
@@ -351,8 +341,7 @@ static void test_position_lost(void)
 
     /* Stop interrupts a move somewhere on its way. */
     assert(!fake_send(&svc, "GCODE<[\"G91\",\"G1 Z-50 F300\",\"G90\"]", reply, sizeof(reply)));
-    fake_turn(&f, &svc, 20);
-    assert(!fake_send(&svc, "ABORT<{}", reply, sizeof(reply)));
+    EXPECT_AFTER(fake_turn(&f, &svc, 20), !fake_send(&svc, "ABORT<{}", reply, sizeof(reply)));
     EXPECT_AFTER(run(60), svc.status.manual_state == DENEB_MANUAL_CANCELLED);
     from = f.count;
     assert(jog('Z', -1) == HOMES);
@@ -367,8 +356,7 @@ static void test_position_lost(void)
     assert(jog('Z', -1) == HOMES);
     assert(jog('Z', -1) == 0);
     fake_restart(&f);
-    run(5);
-    assert(jog('Z', -1) == HOMES);
+    EXPECT_AFTER(run(5), jog('Z', -1) == HOMES);
 
     /* A job ends with the motors released. */
     job("G28\nG1 X10 Y10 Z5 F6000\n");
@@ -395,8 +383,7 @@ static void test_position_lost(void)
     svc.status.fault = 0;
     svc.status.state = DENEB_PRINT_STATE_IDLE;
     svc.status.manual_state = DENEB_MANUAL_COMPLETE;
-    run(5);
-    assert(jog('Z', -1) == HOMES);
+    EXPECT_AFTER(run(5), jog('Z', -1) == HOMES);
     fake_stop(&f, &svc);
 }
 
@@ -415,8 +402,7 @@ static void test_mode_alone(void)
         for (size_t i = 0; i < sizeof(moves) / sizeof(moves[0]); ++i) {
             char frame[64];
             long axis = strchr(axes, moves[i].move[3]) - axes;
-            power_on();
-            assert(command("GCODE<[\"G91\"]") == 0);
+            EXPECT_AFTER(power_on(), command("GCODE<[\"G91\"]") == 0);
             if (between == G90) {
                 assert(command("GCODE<[\"G90\"]") == 0);
             } else if (between == RESTART) {
@@ -456,8 +442,7 @@ static void test_macros_after_mode(void)
         lines[fread(lines, 1, sizeof(lines) - 1, file)] = '\0';
         assert(feof(file) && !fclose(file));
         for (int relative = 0; relative < 2; ++relative) {
-            power_on();
-            assert(command("GCODE<[\"G90\",\"G1 X50 Y60 Z70 F6000\"]") == HOMES);
+            EXPECT_AFTER(power_on(), command("GCODE<[\"G90\",\"G1 X50 Y60 Z70 F6000\"]") == HOMES);
             assert(command(relative ? "GCODE<[\"G91\"]" : "GCODE<[\"G90\"]") == 0);
             size_t from = f.count;
             /* This one homes the head with the plate still up. */
@@ -638,8 +623,7 @@ static void test_lines(void)
     };
     size_t from;
 
-    power_on();
-    assert(command(CENTER) == 0);
+    EXPECT_AFTER(power_on(), command(CENTER) == 0);
     from = f.count;
     for (size_t i = 0; i < sizeof(refused) / sizeof(refused[0]); ++i) {
         char frame[96];
@@ -647,8 +631,7 @@ static void test_lines(void)
         int expect = strcmp(refused[i], "G92") ? REFUSED : 0;
         snprintf(frame, sizeof(frame), "GCODE<[\"G90\",\"%s\"]", refused[i]);
         assert(command(frame) == expect);
-        snprintf(frame, sizeof(frame), "G90\n%s\n", refused[i]);
-        assert(macro(frame) == expect);
+        EXPECT_AFTER(snprintf(frame, sizeof(frame), "G90\n%s\n", refused[i]), macro(frame) == expect);
     }
     assert(macro("M2060e-1 X5\n") == REFUSED && macro("M206E0 X5\n") == REFUSED);
     assert(macro("G92 E0\n") == 0 && command("GCODE<[\"G28 X0\"]") == 0);

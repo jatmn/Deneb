@@ -232,8 +232,7 @@ static void put_block(buf_t *b, const buf_t *png, unsigned w, unsigned h,
 
 static int file_fd(const buf_t *b)
 {
-    FILE *f = tmpfile();
-    assert(f);
+    FILE *f = fixture_scratch();
     int fd = dup(fileno(f));
     assert(fd >= 0 && (b->size == 0 || write(fd, b->data, b->size) == (ssize_t)b->size));
     fclose(f);
@@ -606,8 +605,7 @@ static bool names_start(void) { return !strcmp(lv_label_get_text(status_msg), st
 
 static void return_to_print(bool named)
 {
-    screen_mgr_pop();
-    assert(!strcmp(screen_mgr_current_name(), "menu.print") && shown(starting) == named);
+    EXPECT_AFTER(screen_mgr_pop(), !strcmp(screen_mgr_current_name(), "menu.print") && shown(starting) == named);
 }
 
 /* "Starting" ends with the first report of a job or of a new error, also while
@@ -731,8 +729,7 @@ static void check_ended_start(void)
         EXPECT_SCREEN(refresh_page(), names_start());
         observed.has_error = cleared;
         observed.is_printing = !cleared;
-        refresh_page();
-        assert(!strcmp(screen_mgr_current_name(), cleared ? "menu.print" : "menu.status"));
+        EXPECT_AFTER(refresh_page(), !strcmp(screen_mgr_current_name(), cleared ? "menu.print" : "menu.status"));
         assert(!cleared || !shown(starting));
         observed = idle;
         if (!cleared)
@@ -754,8 +751,7 @@ static void wait_for_estimate(void)
 /* Check one comparison row: its title, the installed and the file value. */
 static void check_row(const char *type, const char *loaded, const char *target)
 {
-    lv_obj_t *label = find_label(lv_screen_active(), type);
-    assert(label);
+    lv_obj_t *label = require_label(lv_screen_active(), type);
     lv_obj_t *line = lv_obj_get_parent(label);
     assert(!strcmp(lv_label_get_text(lv_obj_get_child(line, 1)), loaded));
     assert(!strcmp(lv_label_get_text(lv_obj_get_child(line, 2)), target));
@@ -875,8 +871,7 @@ static void check_unconfirmed_material(void)
     click(locale_get("print_conflict.cancel"));
     assert(sent_jobs == before && !strcmp(older_material(), deneb_print_profile_material_choice(3)->guid));
     click(locale_get("print.start"));
-    click(locale_get("print_conflict.continue"));
-    assert(sent_jobs == before + 1 && !*older_material());
+    EXPECT_AFTER(click(locale_get("print_conflict.continue")), sent_jobs == before + 1 && !*older_material());
     click(locale_get("print.review"));
     assert(!shown(locale_get("print_conflict.title")) && !shown("Unknown   /   0.4"));
     click(locale_get("print.start"));
@@ -906,8 +901,7 @@ static void check_folders(const char *pla)
     click(locale_get("print.review"));
     assert(shown("Parts/Blue/match.gcode") && shown(locale_get("print.start")));
     assert(!rename("usb/Parts", "usb/moved") && !symlink("moved", "usb/Parts"));
-    click(locale_get("print.start"));
-    assert(shown(locale_get("print.changed")) && sent_jobs == before);
+    EXPECT_AFTER(click(locale_get("print.start")), shown(locale_get("print.changed")) && sent_jobs == before);
     assert(!unlink("usb/Parts") && !rename("usb/moved", "usb/Parts"));
     click(locale_get("print.review"));
     click(locale_get("print.start"));
@@ -942,8 +936,7 @@ static void check_hidden(void)
 
     for (int i = 0; i < 2; ++i) {
         unreadable = inode(i ? "usb/System Volume Information" : "usb/hidden.gcode");
-        open_print_files();
-        assert(file_count == visible + 1 && shown(locale_get("update.incomplete")));
+        EXPECT_AFTER(open_print_files(), file_count == visible + 1 && shown(locale_get("update.incomplete")));
         assert(shown("Visible") && shown("match.gcode"));
         assert(shown("System Volume Information") == !i && shown("hidden.gcode") == i);
         screen_mgr_pop();
@@ -1184,8 +1177,7 @@ static void check_import(void)
     click(locale_get("material.change"));
     assert(!strcmp(screen_mgr_current_name(), "menu.material") && preview_fd < 0);
     assert(fcntl(kept, F_GETFD) < 0 && errno == EBADF && review_card.lock < 0);
-    click(LV_SYMBOL_LEFT);
-    assert(imported && shown("deneb-uploads/gear.gcode") && button("print.delete"));
+    EXPECT_AFTER(click(LV_SYMBOL_LEFT), imported && shown("deneb-uploads/gear.gcode") && button("print.delete"));
     assert(!shown(locale_get("print.import")) && review_card.lock >= 0);
     second_tap("print.start");
     saved = fopen(path, "r");
@@ -1301,8 +1293,7 @@ static void check_saved_jobs(void)
         else if (step == 3) {
             write_text(DENEB_PENDING_JOB_PATH, "incomplete");
             observed.connected = false;
-            refresh_files();
-            assert(!strcmp(lv_label_get_text(status_msg), locale_get("material.busy")));
+            EXPECT_AFTER(refresh_files(), !strcmp(lv_label_get_text(status_msg), locale_get("material.busy")));
             observed.connected = true;
         }
         EXPECT_SCREEN(click(locale_get("print.start")), sent_jobs == before + (step == 4));
@@ -1448,8 +1439,7 @@ static void check_delete(void)
 
     /* Cancel returns to a review that can still start the job. */
     ask_to_delete("Bracket.gcode");
-    press("print.cancel");
-    assert(!strcmp(screen_mgr_current_name(), "print.review") && preview_fd >= 0);
+    EXPECT_AFTER(press("print.cancel"), !strcmp(screen_mgr_current_name(), "print.review") && preview_fd >= 0);
     assert(!access(BRACKET, F_OK) && button("print.start") && idle_checks == checks);
     click(LV_SYMBOL_LEFT);
 
@@ -1474,8 +1464,7 @@ static void check_delete(void)
     assert(queue >= 0 && !close(queue) && preview_fd >= 0 && !access(BRACKET, F_OK));
 
     /* An upload or a print holds the card. */
-    int other = card_lock(LOCK_SH);
-    assert(other >= 0);
+    int other = checked_fd(card_lock(LOCK_SH));
     expect_refusal("print.delete_busy");
     assert(!close(other) && !access(BRACKET, F_OK) && shown("Bracket.gcode"));
 
@@ -1507,8 +1496,7 @@ static void check_delete(void)
     replace_before_delete("Broken.gcode", BROKEN, "previous", "PK archive");
     /* The print service still writes its log line about the idle check. */
     ask_to_delete("Broken.gcode");
-    atomic_store(&short_lease, card_lock(LOCK_SH));
-    assert(atomic_load(&short_lease) >= 0);
+    EXPECT_AFTER(atomic_store(&short_lease, card_lock(LOCK_SH)), atomic_load(&short_lease) >= 0);
     press("print.delete");
     expect_deleted("Broken.gcode");
     assert(atomic_load(&short_lease) < 0);

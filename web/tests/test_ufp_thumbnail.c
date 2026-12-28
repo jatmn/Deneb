@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #undef NDEBUG
 #include "../../common/print/print_job_file.c"
-#include <assert.h>
+#include "../../common/tests/fixture_host.h"
 
 /* Exercise the pre-write check directly. In particular a short declared
  * size must stop output before it consumes the reserved metadata blocks. */
@@ -32,8 +32,7 @@ static void check_preview_paths(void)
     char path[DENEB_UFP_MEMBER_MAX + 1];
     snprintf(path, sizeof(path), "%0*d/thumbnail.png", DENEB_UFP_MEMBER_MAX - 14, 0);
     assert(strlen(path) == DENEB_UFP_MEMBER_MAX);
-    FILE *file = tmpfile();
-    assert(file);
+    FILE *file = fixture_scratch();
     for (int i = 0; i < DENEB_UFP_THUMB_MAX_CANDIDATES; ++i)
         put_entry(file, path);
     put_entry(file, path + 1);

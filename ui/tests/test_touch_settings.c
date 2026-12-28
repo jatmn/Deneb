@@ -54,8 +54,7 @@ static void wait_readback(int expected, bool warning)
     assert(!lv_obj_is_disabled(on) && !lv_obj_is_disabled(off));
     lv_obj_update_layout(on);
     visible(off);
-    visible(on);
-    assert(lv_obj_is_checked(off) == (expected == 0));
+    EXPECT_AFTER(visible(on), lv_obj_is_checked(off) == (expected == 0));
     assert(lv_obj_is_checked(on) == (expected == 1));
     assert((find_label(off, LV_SYMBOL_OK) != NULL) == (expected == 0));
     assert((find_label(on, LV_SYMBOL_OK) != NULL) == (expected == 1));
@@ -130,8 +129,7 @@ static void check_preference(const char *key, const char *hint, const char *lock
     open_page(key);
     wait_readback(0, false);
     visible(find_label(lv_screen_active(), locale_get(hint)));
-    int held = deneb_background_action_exclusive(lock);
-    assert(held >= 0);
+    int held = checked_fd(deneb_background_action_exclusive(lock));
     choose_and_check(on, 0, true);
     assert(!close(held));
     choose_and_check(on, 1, false);
@@ -176,8 +174,7 @@ int main(int argc, char **argv)
     hold = false;
     EXPECT_SCREEN(wait_readback(1, false), writes == 1);
 
-    int lock = deneb_background_action_exclusive("tmp/deneb-maintenance.lock");
-    assert(lock >= 0);
+    int lock = checked_fd(deneb_background_action_exclusive("tmp/deneb-maintenance.lock"));
     choose_and_check("diagnostics.off", 1, true);
     assert(!close(lock));
     external_change = true;
@@ -200,11 +197,9 @@ int main(int argc, char **argv)
 
     open_page("settings.job_warnings");
     wait_readback(1, false);
-    lock = deneb_background_action_exclusive("tmp/deneb-maintenance.lock");
-    assert(lock >= 0);
+    lock = checked_fd(deneb_background_action_exclusive("tmp/deneb-maintenance.lock"));
     choose_and_check("job_warnings.warn", 1, true);
-    assert(!close(lock));
-    assert(deneb_set_reject_job_warnings(false));
+    EXPECT_RESULT(close(lock), 0, deneb_set_reject_job_warnings(false));
     reopen_page(0);
     check_record(0);
     const char *invalid[] = {"", "1", "0\nx", "2\n", "invalid"};

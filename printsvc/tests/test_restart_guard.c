@@ -161,10 +161,8 @@ int main(void)
     const char fault[] = "\nError:Thermal";
     assert(write(wire[1], fault, sizeof(fault) - 1) == sizeof(fault) - 1);
     assert(!ready());
-    assert(deneb_print_service_poll_motion(&svc) == 0);
-    assert(!ready());
-    assert(deneb_print_service_poll_motion(&svc) == 0);
-    assert(!ready());
+    EXPECT_RESULT(deneb_print_service_poll_motion(&svc), 0, !ready());
+    EXPECT_RESULT(deneb_print_service_poll_motion(&svc), 0, !ready());
     const char rest[] = " runaway\n";
     assert(write(wire[1], rest, sizeof(rest) - 1) == sizeof(rest) - 1);
     assert(deneb_print_service_poll_motion(&svc) < 0);

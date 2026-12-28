@@ -45,14 +45,11 @@ int main(void)
     uint16_t pixel;
 
     fail_mask_allocation = true;
-    lv_draw_sw_border(&task, &border, &area);
-    assert(!fail_mask_allocation);
-    memcpy(&pixel, top_edge, sizeof(pixel));
-    assert(pixel == 0);
+    EXPECT_AFTER(lv_draw_sw_border(&task, &border, &area), !fail_mask_allocation);
+    EXPECT_AFTER(memcpy(&pixel, top_edge, sizeof(pixel)), pixel == 0);
 
     lv_draw_sw_border(&task, &border, &area);
-    memcpy(&pixel, top_edge, sizeof(pixel));
-    assert(pixel == UINT16_MAX);
+    EXPECT_AFTER(memcpy(&pixel, top_edge, sizeof(pixel)), pixel == UINT16_MAX);
 
     lv_deinit();
     return 0;

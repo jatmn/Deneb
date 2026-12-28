@@ -493,8 +493,7 @@ static void locked(int row, const char *key)
 static void check_temperatures(void)
 {
     temperatures = (printer_state_t){.connected = true, .nozzle_temp_cur = 27, .bed_temp_cur = 22};
-    select_row(7, 3, "menu.temp");
-    assert(has_text(root(), "27\u00b0C") && has_text(root(), "22\u00b0C"));
+    EXPECT_AFTER(select_row(7, 3, "menu.temp"), has_text(root(), "27\u00b0C") && has_text(root(), "22\u00b0C"));
     assert(has_text(root(), locale_get("preview.read_only")));
     assert(!has_text(root(), locale_get("temp.set")) && !has_text(root(), locale_get("temp.cooldown")));
     temperatures.nozzle_temp_missing = true;
@@ -578,8 +577,7 @@ static void refresh_print_with(usb_lookup_t lookup)
 
 static void expect_test_listing(lv_obj_t *list)
 {
-    finish_scan();
-    assert(!strcmp(screen_mgr_current_name(), "menu.print") && has_text(list, "test.gcode"));
+    EXPECT_AFTER(finish_scan(), !strcmp(screen_mgr_current_name(), "menu.print") && has_text(list, "test.gcode"));
 }
 
 static void request_late_review(lv_obj_t *list, lv_obj_t *review)
@@ -769,8 +767,7 @@ static void check_usb_review(void)
     assert(has_text(overflow, locale_get("update.incomplete")));
     assert(!has_text(overflow, locale_get("update.scanning")));
     screen_print.refresh();
-    refresh_print_with(LATE);
-    assert(retry_listing && !scanning && !file_count && file_offset == MAX_FILES);
+    EXPECT_AFTER(refresh_print_with(LATE), retry_listing && !scanning && !file_count && file_offset == MAX_FILES);
     assert(has_text(overflow, locale_get("update.incomplete")));
     assert(!has_text(overflow, locale_get("preview.no_usb")));
     /* Review has no rows to act on and reports its own failed lookup on
@@ -873,8 +870,7 @@ static void check_usb_review(void)
     assert(!close(open("hold-file", O_CREAT | O_EXCL | O_WRONLY, 0600)));
     atomic_store(&freeze_deadline, true);
     send_click(review);
-    wait_for_marker("reading-file");
-    assert(has_text(root(), locale_get("update.scanning")));
+    EXPECT_AFTER(wait_for_marker("reading-file"), has_text(root(), locale_get("update.scanning")));
     atomic_store(&freeze_deadline, false);
     tap_and_finish_scan(refresh);
     assert(!strcmp(screen_mgr_current_name(), "menu.print") && has_text(root(), "test.gcode"));
@@ -1118,8 +1114,7 @@ static void check_usb_review(void)
     /* An entry whose attributes cannot be read is never taken as visible.
      * The preview shows no list that it could not check. */
     assert(!close(open("usb/unreadable.gcode", O_CREAT | O_EXCL | O_WRONLY, 0600)));
-    tap_and_finish_scan(refresh);
-    assert(!file_count && has_text(root(), locale_get("update.incomplete")));
+    EXPECT_AFTER(tap_and_finish_scan(refresh), !file_count && has_text(root(), locale_get("update.incomplete")));
     assert(!has_text(list, "shown.gcode") && !has_text(list, "unreadable.gcode"));
     assert(!unlink("usb/unreadable.gcode") && !unlink("usb/hidden.gcode") && !unlink("usb/shown.gcode"));
     assert(!rmdir("usb/System Volume Information"));
@@ -1257,14 +1252,11 @@ static void check_update_info(void)
     static const char usign[] = "#!/bin/sh\nexit 1\n";
     static const char key[] = "untrusted comment: test key\n"
                               "RWQxMjM0NTY3OGtra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tr\n";
-    int fd = open("usign", O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0700);
-    assert(fd >= 0 && write(fd, usign, sizeof(usign) - 1) == sizeof(usign) - 1 && !close(fd));
-    fd = open("update-key.pub", O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
-    assert(fd >= 0 && write(fd, key, sizeof(key) - 1) == sizeof(key) - 1 && !close(fd));
+    fixture_write_fd(open("usign", O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0700), usign, sizeof(usign) - 1);
+    fixture_write_fd(open("update-key.pub", O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600), key, sizeof(key) - 1);
     char image[100] = "preview";
     memcpy(image + sizeof(image) - 72, "DENEB002", 8);
-    fd = open("usb/test.bin", O_WRONLY | O_CREAT | O_EXCL, 0600);
-    assert(fd >= 0 && write(fd, image, sizeof(image)) == sizeof(image) && !close(fd));
+    fixture_write_fd(open("usb/test.bin", O_WRONLY | O_CREAT | O_EXCL, 0600), image, sizeof(image));
     select_row(5, 1, "maintenance.update_firmware");
     assert(has_text(root(), locale_get("update.disabled")));
     assert(lv_obj_get_child_count(root()) == 2); /* The text and one button. */
@@ -1405,8 +1397,7 @@ static void check_admin_text(void)
             lv_label_set_text(ssh_line, locale_get(on ? "preview.ssh_check" : "preview.ssh_off"));
             lv_label_set_text_fmt(web_line, "%s    %s", locale_get("admin.web_ui"),
                                   locale_get(on ? "admin.on" : "admin.off"));
-            lv_obj_update_layout(page);
-            assert(lv_obj_get_width(ssh_line) <= lv_obj_get_content_width(ssh));
+            EXPECT_AFTER(lv_obj_update_layout(page), lv_obj_get_width(ssh_line) <= lv_obj_get_content_width(ssh));
             assert(lv_obj_get_width(web_line) <= lv_obj_get_content_width(web));
         }
     }
@@ -1451,8 +1442,7 @@ int main(int argc, char **argv)
     assert(!locale_init("en"));
     assert(!strcmp(locale_get("usb.waiting"), "USB timed out. Tap the refresh icon."));
     setup_test_display(lv_display_create(320, 240), finish_frame);
-    screen_mgr_init();
-    assert(deneb_setup_begin());
+    EXPECT_AFTER(screen_mgr_init(), deneb_setup_begin());
     check_setup_text("preview.setup_intro");
     step("until reboot", -1);
     step("No microSD", -2);

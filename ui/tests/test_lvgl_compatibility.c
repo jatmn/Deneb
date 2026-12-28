@@ -32,8 +32,7 @@ static void test_array_copy_and_growth(void)
     assert(lv_array_init(&array, 2, sizeof(values[0])) == LV_RESULT_OK);
     assert(lv_array_push_back(&array, &values[0]) == LV_RESULT_OK);
     assert(lv_array_push_back(&array, &values[1]) == LV_RESULT_OK);
-    lv_array_copy(&copy, &array);
-    assert(lv_array_concat(&array, &copy) == LV_RESULT_OK);
+    EXPECT_AFTER(lv_array_copy(&copy, &array), lv_array_concat(&array, &copy) == LV_RESULT_OK);
     assert(lv_array_size(&array) == 4);
     for (uint32_t i = 0; i < lv_array_size(&array); ++i) {
         const uint32_t *value = lv_array_at(&array, i);
@@ -55,8 +54,7 @@ static void test_measured_string_copy(void)
 {
     char dest[8];
 
-    memset(dest, 0x5a, sizeof(dest));
-    assert(lv_strcpy(dest, "Deneb") == dest);
+    EXPECT_AFTER(memset(dest, 0x5a, sizeof(dest)), lv_strcpy(dest, "Deneb") == dest);
     assert(strcmp(dest, "Deneb") == 0);
     assert(dest[5] == '\0');
     assert(dest[6] == 0x5a);
@@ -67,8 +65,7 @@ static void test_measured_string_copy(void)
     assert(dest[6] == '\0');
     assert(dest[7] == 0x5a);
 
-    memset(dest, 0x5a, sizeof(dest));
-    assert(lv_strcpy(dest, "") == dest);
+    EXPECT_AFTER(memset(dest, 0x5a, sizeof(dest)), lv_strcpy(dest, "") == dest);
     assert(dest[0] == '\0');
     assert(dest[1] == 0x5a);
     assert(lv_strcat(dest, "") == dest);

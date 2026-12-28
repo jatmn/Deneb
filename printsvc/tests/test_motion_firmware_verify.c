@@ -1037,8 +1037,7 @@ static void configure_pty_raw(int fd)
 
 static int open_test_pty(const char **slave_name, int *shared_slave)
 {
-    int master = posix_openpt(O_RDWR | O_NOCTTY);
-    assert(master >= 0);
+    int master = checked_fd(posix_openpt(O_RDWR | O_NOCTTY));
     assert(grantpt(master) == 0);
     assert(unlockpt(master) == 0);
     *slave_name = ptsname(master);
@@ -1213,8 +1212,7 @@ static void check_verifier_lock(const char *binary, const char *image_path, cons
     char reset_file[4096];
     int rfd = -1;
     if (reset_dir) {
-        int len = snprintf(reset_file, sizeof(reset_file), "%s/deneb-reset-XXXXXX", reset_dir);
-        assert(len > 0 && (size_t)len < sizeof(reset_file));
+        fixture_length(reset_file, "%s/deneb-reset-XXXXXX", reset_dir);
         rfd = checked_fd(mkstemp(reset_file));
     }
 
@@ -1290,8 +1288,7 @@ static void check_verifier_lock(const char *binary, const char *image_path, cons
 static void installed_receipt_tests(const char *binary, const char *hex, const char *wrong_hex)
 {
     const char *args[] = { "--verify-installed", NULL };
-    char dir[] = "/tmp/deneb-installed-XXXXXX";
-    assert(mkdtemp(dir));
+    char *dir = fixture_dir("/tmp/deneb-installed");
     char hash[65];
     int root = checked_fd(open(dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC));
     const char *refused = "Cannot create first controller receipt\n";
@@ -1311,8 +1308,7 @@ static void installed_receipt_tests(const char *binary, const char *hex, const c
     assert(fchmodat(root, "receipt-dir", 0700, 0) == 0);
     run_pty_case(&installed, NULL, SIM_INSTALLED_FOREIGN_DIR, refused, 14);
     char path[4096];
-    int n = snprintf(path, sizeof(path), "%s/receipt-dir/motion-controller-firmware.sha256", dir);
-    assert(n > 0 && (size_t)n < sizeof(path));
+    fixture_length(path, "%s/receipt-dir/motion-controller-firmware.sha256", dir);
     static const struct {
         sim_mode_t mode;
         int status;
@@ -1451,8 +1447,7 @@ static void installed_repair_tests(const char *writer, const char *plain,
     memcpy(carried, flash, 71816);  /* The rest is the zero tail. */
     for (size_t i = 0; i < sizeof(other); ++i)
         other[i] = (uint8_t)(i * 7 + i / 256);
-    char dir[] = "/tmp/deneb-repair-XXXXXX";
-    assert(mkdtemp(dir));
+    char *dir = fixture_dir("/tmp/deneb-repair");
     int root = open(dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     assert(root >= 0 && mkdirat(root, "receipt-dir", 0700) == 0);
     char receipt[4096], first_mark[4096], hash[65];
@@ -1629,8 +1624,7 @@ int main(int argc, char **argv)
     if (!tmp || !*tmp)
         tmp = "/tmp";
     char image_path[4096];
-    int len = snprintf(image_path, sizeof(image_path), "%s/deneb-readback-XXXXXX", tmp);
-    assert(len > 0 && (size_t)len < sizeof(image_path));
+    fixture_length(image_path, "%s/deneb-readback-XXXXXX", tmp);
     int fd = mkstemp(image_path);
     assert(fd >= 0 && close(fd) == 0);
 
@@ -1902,8 +1896,7 @@ int main(int argc, char **argv)
      */
     if (fsync_probe) {
         char probe_dir[4096];
-        int dlen = snprintf(probe_dir, sizeof(probe_dir), "%s/deneb-fsync-probe-XXXXXX", tmp);
-        assert(dlen > 0 && (size_t)dlen < sizeof(probe_dir));
+        fixture_length(probe_dir, "%s/deneb-fsync-probe-XXXXXX", tmp);
         assert(mkdtemp(probe_dir) != NULL);
 
         char receipt_dir[sizeof(probe_dir) + sizeof("/receipt-dir")];

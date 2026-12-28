@@ -267,8 +267,7 @@ int main(void)
     char path[108], lock[116];
     snprintf(path, sizeof(path), "%s/api-%ld.sock", getenv("TMPDIR") ? getenv("TMPDIR") : "/tmp", (long)getpid());
     snprintf(lock, sizeof(lock), "%s.lock", path);
-    int owner = create_listen_socket_at(path);
-    assert(owner >= 0);
+    int owner = checked_fd(create_listen_socket_at(path));
     assert(create_listen_socket_at(path) < 0);
     struct stat st;
     assert(stat(path, &st) == 0 && S_ISSOCK(st.st_mode));

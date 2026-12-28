@@ -405,8 +405,7 @@ static void test_refused(void)
         char *job = fixture_text(256, HEAT "M82\nG0 X90 Y90 Z0.2 F9000\nG1 X100 E5 F1500\n%s\n"
                                       "G1 X110 E10\nG0 X77\n", holds[i]);
         start(job);
-        pause_after("G1 X110 E10");
-        assert(svc.park.stage == DENEB_PARK_NONE && !reported("changeTarget"));
+        EXPECT_AFTER(pause_after("G1 X110 E10"), svc.park.stage == DENEB_PARK_NONE && !reported("changeTarget"));
         refused(action("set", 215), "print head is not parked");
         end();
     }
@@ -565,8 +564,7 @@ static void test_link_lost(void)
         check_fault(NULL);
 
         reach(moment);
-        int gone = open("/dev/null", O_WRONLY);
-        assert(gone >= 0 && dup2(gone, svc.serial.fd) == svc.serial.fd && !close(gone));
+        replace_fixture_fd(open("/dev/null", O_WRONLY), svc.serial.fd);
         for (int i = 0; i < 2; ++i) {
             fake_now_ms += 50;
             (void)deneb_print_service_poll_motion(&svc);
@@ -709,8 +707,7 @@ static void test_cold(void)
 {
     for (int late = 0; late < 2; ++late) {
         start_parked();
-        heat(230);
-        assert(!action("load", 230));
+        EXPECT_AFTER(heat(230), !action("load", 230));
         if (late) {
             RUN_UNTIL(svc.status.material_phase == DENEB_MATERIAL_PHASE_FEED, 20);
             broken = true;
@@ -770,8 +767,7 @@ static void test_not_confirmed(void)
             same(held(), before);
         }
         if (i / 2) {
-            fake_settings("");
-            assert(!submit("RESUME<{}"));
+            EXPECT_AFTER(fake_settings(""), !submit("RESUME<{}"));
             record_change();
         }
         assert(!submit("ABORT<{}"));
