@@ -16,7 +16,7 @@ load_prune() {
             # Only allow the known roots, fixture suffixes and /dev/null.
             paths = $0
             gsub(/\/(rom\/)?etc\/init\.d\/compile_all|\/home\/cygnus(\/menu|\/__pycache__)?|\/dev\/null/, "", paths)
-            gsub(/\${menu_dir}\/|\${DENEB_BACKUP_DIR}\//, "", paths)
+            gsub(/\$[{](menu_dir|DENEB_BACKUP_DIR)[}]\//, "", paths)
             if (paths ~ /\// || $0 ~ /\.\./) {
                 print "unmapped installer path: " $0 > "/dev/stderr"
                 exit 1
