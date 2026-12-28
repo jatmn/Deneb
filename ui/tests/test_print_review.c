@@ -48,8 +48,7 @@ int usb_media_hidden(int fd)
     snprintf(link, sizeof(link), "/proc/self/fd/%d", fd);
     ssize_t length = readlink(link, path, sizeof(path) - 1);
     assert(length > 0 && getcwd(usb, sizeof(usb) - 5) && strcat(usb, "/usb/"));
-    path[length] = '\0';
-    assert(!strncmp(path, usb, strlen(usb)));
+    EXPECT_AFTER(path[length] = '\0', !strncmp(path, usb, strlen(usb)));
     return fat_hidden(fd);
 }
 
@@ -148,8 +147,7 @@ static void put(buf_t *b, const void *p, size_t n)
         return;
     if (b->size + n > b->cap) {
         b->cap = (b->size + n) * 2;
-        b->data = realloc(b->data, b->cap);
-        assert(b->data);
+        EXPECT_AFTER(b->data = realloc(b->data, b->cap), b->data);
     }
     memcpy(b->data + b->size, p, n);
     b->size += n;
@@ -1299,8 +1297,7 @@ static void check_saved_jobs(void)
         EXPECT_SCREEN(click(locale_get("print.start")), sent_jobs == before + (step == 4));
         if (step == 3) {
             /* The queue is busy, not the printer. The warning stays. */
-            refresh_files();
-            assert(shown(locale_get("material.busy")) && !shown(locale_get("print.ready")));
+            EXPECT_AFTER(refresh_files(), shown(locale_get("material.busy")) && !shown(locale_get("print.ready")));
             assert(!unlink(DENEB_PENDING_JOB_PATH));
         }
         ready = true;
@@ -1373,8 +1370,7 @@ static void ask_to_delete(const char *name)
     lv_obj_t *row = find_button(lv_screen_active(), name);
     assert(row);
     send_click(row);
-    click(locale_get("print.review"));
-    assert(!button("print.start") == !readable && button("print.delete"));
+    EXPECT_AFTER(click(locale_get("print.review")), !button("print.start") == !readable && button("print.delete"));
     assert(shown(locale_get("print.unreadable")) == !readable);
     EXPECT_SCREEN(press("print.delete"), !strcmp(screen_mgr_current_name(), "print.delete") && shown(name));
     assert(shown(locale_get("print.delete_confirm")) && !button("print.start"));
@@ -1489,8 +1485,7 @@ static void check_delete(void)
     write_text(BROKEN, "PK archive");
     click_and_wait_for_files(LV_SYMBOL_REFRESH);
     ask_to_delete("Broken.gcode");
-    press("print.cancel");
-    assert(!button("print.start") && button("print.delete") && !access(BROKEN, F_OK));
+    EXPECT_AFTER(press("print.cancel"), !button("print.start") && button("print.delete") && !access(BROKEN, F_OK));
     click(LV_SYMBOL_LEFT);
     assert(!unlink("previous"));
     replace_before_delete("Broken.gcode", BROKEN, "previous", "PK archive");

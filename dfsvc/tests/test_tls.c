@@ -203,8 +203,7 @@ static void serve_websocket(test_tls_server_t *server)
         mbedtls_ssl_conf_session_tickets_cb(&conf, mbedtls_ssl_ticket_write,
                                             mbedtls_ssl_ticket_parse, &tickets);
     }
-    assert(mbedtls_ssl_conf_own_cert(&conf, &cert, &key) == 0);
-    assert(mbedtls_ssl_setup(&ssl, &conf) == 0);
+    EXPECT_RESULT(mbedtls_ssl_conf_own_cert(&conf, &cert, &key), 0, mbedtls_ssl_setup(&ssl, &conf) == 0);
     assert(mbedtls_net_accept(&server->listener, &peer, NULL, 0, NULL) == 0);
     mbedtls_ssl_set_bio(&ssl, &peer, mbedtls_net_send, mbedtls_net_recv, NULL);
 
@@ -538,8 +537,7 @@ static void assert_connection(test_tls_server_t *server, const char *host,
         assert(received == 0);
         assert(strcmp(message, "ok") == 0);
     }
-    ws_free(&client);
-    assert(!client.connected && !client.upgrade_tail_len && !client.read_deadline_ms);
+    EXPECT_AFTER(ws_free(&client), !client.connected && !client.upgrade_tail_len && !client.read_deadline_ms);
 finished: ;
     expect_child_exit(pid, 0);
 }

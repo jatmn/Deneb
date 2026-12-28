@@ -50,8 +50,7 @@ static void expect_booted(int dir, const char *version)
 {
     char text[DENEB_RECORD_FILE_MAX + 1], value[64];
     assert(deneb_record_file_read(dir, DENEB_BOOTED_VERSION_NAME, text, sizeof(text)) > 0);
-    assert(!deneb_record_file_field(text, "version", value, sizeof(value)));
-    assert(!strcmp(value, version));
+    EXPECT_RESULT(deneb_record_file_field(text, "version", value, sizeof(value)), 0, !strcmp(value, version));
 }
 
 /* The image's version file, as image/build.sh writes it. */
@@ -172,8 +171,7 @@ static void test_update_records(int dir)
     assert(deneb_update_notice_check(dir, &n) == 0);
     assert(!unlinkat(dir, "other-version", 0));
     assert(!unlinkat(dir, DENEB_IMAGE_VERSION_NAME, 0));
-    assert(!mkdirat(dir, DENEB_IMAGE_VERSION_NAME, 0700));
-    assert(deneb_update_notice_check(dir, &n) == 0);
+    EXPECT_RESULT(mkdirat(dir, DENEB_IMAGE_VERSION_NAME, 0700), 0, deneb_update_notice_check(dir, &n) == 0);
     assert(!unlinkat(dir, DENEB_IMAGE_VERSION_NAME, AT_REMOVEDIR));
     EXPECT_AFTER(running(dir, "9.9.9"), deneb_update_notice_check(-1, &n) == -1);
     expect_booted(dir, "1.4.0");
@@ -216,10 +214,8 @@ static void test_interrupted_screen(void)
     assert(!close(cwd));
     assert(!notice_screen_pending());
     state.print_interrupted = true;
-    state.print_interrupted_known = true;
-    assert(!notice_screen_pending()); /* Only with a live service. */
-    state.connected = true;
-    assert(notice_screen_pending());
+    EXPECT_AFTER(state.print_interrupted_known = true, !notice_screen_pending()); /* Only with a live service. */
+    EXPECT_AFTER(state.connected = true, notice_screen_pending());
 
     lv_obj_t *page = screen_notice.create();
     assert(screen_notice.name && !strcmp(screen_notice.name, "notice.title"));
@@ -234,27 +230,22 @@ static void test_interrupted_screen(void)
     close_notice(page);
     /* The next status frame can trail the reply: do not reopen meanwhile. */
     assert(!notice_screen_pending());
-    state.print_interrupted = false;
-    assert(!notice_screen_pending());
+    EXPECT_AFTER(state.print_interrupted = false, !notice_screen_pending());
     /* A later notice opens again. */
-    state.print_interrupted = true;
-    assert(notice_screen_pending());
+    EXPECT_AFTER(state.print_interrupted = true, notice_screen_pending());
 
     /* A failed tap cannot dismiss the notice while the link is down or
      * the service is still reading the card after reconnecting. */
     page = screen_notice.create();
     assert(!notice_screen_close_if_cleared());
     state.connected = false;
-    state.print_interrupted = false;
-    assert(!notice_screen_close_if_cleared());
+    EXPECT_AFTER(state.print_interrupted = false, !notice_screen_close_if_cleared());
     send_reply(dismiss_button(page), -1, 3, 1);
     state.print_interrupted_known = false;
-    state.connected = true;
-    assert(!notice_screen_close_if_cleared());
+    EXPECT_AFTER(state.connected = true, !notice_screen_close_if_cleared());
     send_reply(dismiss_button(page), -1, 4, 1);
     /* A confirmed clear closes the notice without another command. */
-    state.print_interrupted_known = true;
-    assert(notice_screen_close_if_cleared());
+    EXPECT_AFTER(state.print_interrupted_known = true, notice_screen_close_if_cleared());
     assert(sends == 4 && pops == 2);
     close_notice(page);
 
@@ -273,16 +264,12 @@ static void test_heat_off_screen(void)
     sends = pops = 0;
     assert(!notice_screen_pending());
     state.heat_off_id = 1000;
-    state.connected = false;
-    assert(!notice_screen_pending());
-    state.connected = true;
-    assert(notice_screen_pending());
+    EXPECT_AFTER(state.connected = false, !notice_screen_pending());
+    EXPECT_AFTER(state.connected = true, notice_screen_pending());
     lv_obj_t *page = screen_notice.create();
     assert(!strcmp(body_text(page, 0), locale_get("notice.heat_off_body")));
-    state.connected = false;
-    assert(!notice_screen_close_if_cleared());
-    state.connected = true;
-    assert(!notice_screen_close_if_cleared());
+    EXPECT_AFTER(state.connected = false, !notice_screen_close_if_cleared());
+    EXPECT_AFTER(state.connected = true, !notice_screen_close_if_cleared());
 
     /* Dismissal stays on this panel. The service still reports the ID. */
     EXPECT_CLICK(dismiss_button(page), pops == 1 && sends == 0 && !notice_screen_pending());
@@ -297,10 +284,8 @@ static void test_heat_off_screen(void)
     state.is_paused = false;
 
     /* The next time opens again. Heating again closes it without a tap. */
-    state.heat_off_id = 0;
-    assert(!notice_screen_pending());
-    state.heat_off_id = 2000;
-    assert(notice_screen_pending());
+    EXPECT_AFTER(state.heat_off_id = 0, !notice_screen_pending());
+    EXPECT_AFTER(state.heat_off_id = 2000, notice_screen_pending());
     page = screen_notice.create();
     state.heat_off_id = 0;
     assert(notice_screen_close_if_cleared() && pops == 2 && !notice_screen_pending());
@@ -313,8 +298,7 @@ static void test_heat_off_screen(void)
     assert(!strcmp(body_text(page, 0), locale_get("notice.interrupted_body")));
     send_click(dismiss_button(page));
     close_notice(page);
-    state.print_interrupted = false;
-    assert(sends == 1 && notice_screen_pending());
+    EXPECT_AFTER(state.print_interrupted = false, sends == 1 && notice_screen_pending());
     state.heat_off_id = 0;
 }
 
@@ -401,8 +385,7 @@ static void test_plate(void)
     assert(!plate_screen_poll("app.name"));
     assert(plate_screen_poll("menu.status") && pushed == 3);
     page = screen_plate.create();
-    btn = dismiss_button(page);
-    assert(!lv_obj_has_state(btn, LV_STATE_DISABLED));
+    EXPECT_AFTER(btn = dismiss_button(page), !lv_obj_has_state(btn, LV_STATE_DISABLED));
     /* The tap is handled at the expiry boundary, before the main loop
      * polls: nothing is sent until fresh readings arrive. */
     state.last_update_ms = lv_tick_get();
@@ -420,10 +403,8 @@ static void test_plate(void)
     send_reply(btn, -1, 1, 1);
     send_reply(btn, 0, 2, 2);
     EXPECT_AFTER(lv_obj_delete(page), !plate_screen_poll("menu.print")); /* Trailing status frame. */
-    state.plate_id = 0;
-    assert(!plate_screen_poll("menu.status"));
-    state.plate_id = 9;
-    assert(plate_screen_poll("print_conflict.title"));
+    EXPECT_AFTER(state.plate_id = 0, !plate_screen_poll("menu.status"));
+    EXPECT_AFTER(state.plate_id = 9, plate_screen_poll("print_conflict.title"));
 }
 
 int main(void)

@@ -380,13 +380,10 @@ static void check_steps(void)
     int lock = checked_fd(deneb_background_action_exclusive(DENEB_SETUP_LOCK));
     assert(!deneb_factory_reset_step(DENEB_RESET_PRINT_FILES, 8));
     assert(!deneb_factory_reset_step(DENEB_RESET_PRINT_FILES, 0));
-    card_state = DENEB_SD_UNKNOWN;
-    assert(!deneb_factory_reset_step(DENEB_RESET_LOGS, 7));
+    EXPECT_AFTER(card_state = DENEB_SD_UNKNOWN, !deneb_factory_reset_step(DENEB_RESET_LOGS, 7));
     card_state = DENEB_SD_READY;
-    controller_works = false;
-    assert(!deneb_factory_reset_step(DENEB_RESET_PRINTER_DEFAULTS, 7));
-    controller_works = true;
-    assert(deneb_factory_reset_step(DENEB_RESET_PRINTER_DEFAULTS, 7));
+    EXPECT_AFTER(controller_works = false, !deneb_factory_reset_step(DENEB_RESET_PRINTER_DEFAULTS, 7));
+    EXPECT_AFTER(controller_works = true, deneb_factory_reset_step(DENEB_RESET_PRINTER_DEFAULTS, 7));
     controller_applied = 0;
     assert_card(true);
 
@@ -406,8 +403,7 @@ static void check_steps(void)
     put(HOME ".deneb-usb-import/job", "deneb");
     /* A failed lookup is never taken for a missing file: the step fails
      * and the staging file stays for the next attempt. */
-    stage_lookup_fails = true;
-    assert(!deneb_factory_reset_step(DENEB_RESET_PRINT_FILES, 7));
+    EXPECT_AFTER(stage_lookup_fails = true, !deneb_factory_reset_step(DENEB_RESET_PRINT_FILES, 7));
     assert(!stage_lookup_fails && same(HOME ".deneb-usb-import/job", "deneb"));
     assert(deneb_factory_reset_step(DENEB_RESET_PRINT_FILES, 7));
     assert(!exists(HOME ".deneb-usb-import"));
@@ -422,10 +418,9 @@ static void check_steps(void)
     EXPECT_AFTER(ram_root(), !deneb_factory_reset_step(DENEB_RESET_LINUX_DEFAULTS, 7));
     assert(!deneb_factory_reset_step(DENEB_RESET_REQUIRE_SETUP, 7));
     /* The last mount on / is the visible root. */
-    put("proc/self/mounts",
-        "overlayfs:/overlay / overlay rw,upperdir=/overlay/upper,workdir=/overlay/work 0 0\n"
-        "/dev/ram0 / ext4 rw 0 0\n");
-    assert(!deneb_factory_reset_step(DENEB_RESET_LINUX_DEFAULTS, 7));
+    EXPECT_AFTER(put("proc/self/mounts",
+                     "overlayfs:/overlay / overlay rw,upperdir=/overlay/upper,workdir=/overlay/work 0 0\n"
+                     "/dev/ram0 / ext4 rw 0 0\n"), !deneb_factory_reset_step(DENEB_RESET_LINUX_DEFAULTS, 7));
     assert(exists("overlay/upper/etc/shadow"));
     /* A root of another type with a look-alike upper option and directory
      * is not the overlay. Nothing below it may be erased. */

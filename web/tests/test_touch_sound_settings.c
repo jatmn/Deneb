@@ -29,8 +29,7 @@ int __real_deneb_background_action_exclusive(const char *path);
 int __wrap_deneb_background_action_exclusive(const char *path)
 {
     if (hide_at_lock && strstr(path, "deneb-admin.lock")) {
-        hide_at_lock = false;
-        assert(deneb_web_pages_set(false));
+        EXPECT_AFTER(hide_at_lock = false, deneb_web_pages_set(false));
     }
     return __real_deneb_background_action_exclusive(path);
 }
@@ -54,21 +53,18 @@ int main(void)
 
     // A failed file sync preserves the old value. A failed directory sync
     // reports uncertainty even though the atomic rename is already visible.
-    fail_sync = 1;
-    assert(!deneb_touch_sound_set(false) && !fail_sync);
+    EXPECT_AFTER(fail_sync = 1, !deneb_touch_sound_set(false) && !fail_sync);
     assert(deneb_touch_sound_enabled() == 1);
     assert(access("etc/deneb/.touch-sound.tmp", F_OK) && errno == ENOENT);
     int old = checked_fd(open(PREF, O_RDONLY));
-    fail_sync = 2;
-    assert(!deneb_touch_sound_set(false) && !fail_sync);
+    EXPECT_AFTER(fail_sync = 2, !deneb_touch_sound_set(false) && !fail_sync);
     char value[2];
     assert(read(old, value, 2) == 2 && value[0] == '1' && value[1] == '\n' && !close(old));
     assert(deneb_touch_sound_enabled() == 0);
 
     // Observe external replacement or loss on the very next read.
     assert(deneb_touch_sound_set(true));
-    fixture_write_fd(open(PREF, O_WRONLY | O_APPEND), "x", 1);
-    assert(deneb_touch_sound_enabled() == -1);
+    EXPECT_AFTER(fixture_write_fd(open(PREF, O_WRONLY | O_APPEND), "x", 1), deneb_touch_sound_enabled() == -1);
     assert(deneb_touch_sound_set(false) && deneb_touch_sound_enabled() == 0);
     assert(!unlink(PREF) && !symlink("/dev/null", PREF));
     assert(deneb_touch_sound_enabled() == -1 && !deneb_touch_sound_set(true));
@@ -97,13 +93,11 @@ int main(void)
 
     // The Web save takes the lock first: it completes, and the panel cannot
     // hide the pages until it ends.
-    hide_in_write = true;
-    assert(deneb_web_touch_sound_set(false) == 0 && !hide_in_write && !hid_in_write);
+    EXPECT_AFTER(hide_in_write = true, deneb_web_touch_sound_set(false) == 0 && !hide_in_write && !hid_in_write);
     assert(deneb_touch_sound_enabled() == 0 && deneb_web_pages_enabled() == 1);
 
     // The panel hides the pages first: the Web save is refused unchanged.
-    hide_at_lock = true;
-    assert(deneb_web_touch_sound_set(true) == 1 && !hide_at_lock);
+    EXPECT_AFTER(hide_at_lock = true, deneb_web_touch_sound_set(true) == 1 && !hide_at_lock);
     assert(deneb_web_pages_enabled() == 0 && deneb_touch_sound_enabled() == 0);
     assert(deneb_web_set_reject_job_warnings(true) == 1 && deneb_reject_job_warnings() == 0);
     // Touchscreen saves never depend on the Web pages.

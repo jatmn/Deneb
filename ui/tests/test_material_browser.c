@@ -48,8 +48,7 @@ int deneb_sd_acquire_ready(deneb_sd_lease_t *lease)
         return DENEB_SD_LEASE_READ_ONLY;
     if (!card_ready)
         return DENEB_SD_LEASE_ABSENT;
-    lease->volume = open(".", O_RDONLY | O_DIRECTORY);
-    assert(lease->volume >= 0);
+    lease->volume = checked_fd(open(".", O_RDONLY | O_DIRECTORY));
     ++leases;
     return 0;
 }
@@ -208,13 +207,11 @@ static void test_print_temperature(void)
     browser_clear(&b);
     int writer = hold_exclusive(open("profiles", O_DIRECTORY | O_RDONLY));
     assert(deneb_print_profile_material_print_temp(imported) == -1 && !close(writer));
-    change_on_close = true;
-    assert(deneb_print_profile_material_print_temp(imported) == -1);
+    EXPECT_AFTER(change_on_close = true, deneb_print_profile_material_print_temp(imported) == -1);
     change_on_close = false;
     card_current = true;
     EXPECT_AFTER(catalog_row(imported, 0, NULL), !deneb_print_profile_material_print_temp(imported) && !leases);
-    card_ready = false;
-    assert(deneb_print_profile_material_print_temp(imported) <= 0 && !leases);
+    EXPECT_AFTER(card_ready = false, deneb_print_profile_material_print_temp(imported) <= 0 && !leases);
     card_ready = true;
     assert(!rmdir("profiles"));
 }
@@ -447,8 +444,7 @@ static void test_material_save(const material_browser_t *b, const deneb_material
     assert(!strcmp(browser_save_error_key(MATERIAL_STALE), "material.changed"));
     assert(!strcmp(browser_save_error_key(-1), "settings.save_failed"));
     assert(!strcmp(browser_save_error_key(DENEB_SAVE_UNCONFIRMED), "settings.save_unconfirmed"));
-    card_ready = false;
-    assert(browser_save(b, entry, selected, false) == MATERIAL_UNAVAILABLE && !leases);
+    EXPECT_AFTER(card_ready = false, browser_save(b, entry, selected, false) == MATERIAL_UNAVAILABLE && !leases);
     card_ready = maintenance = true;
     assert(browser_save(b, entry, selected, false) == MATERIAL_UNAVAILABLE && !leases);
     maintenance = false;
@@ -547,8 +543,7 @@ static unsigned list_rows(material_browser_t *b, const char **text, unsigned *in
     material_page_t page;
     b->page[b->depth] = 0;
     do {
-        page = browser_page(b);
-        assert(page.count <= MATERIAL_PAGE_SIZE);
+        EXPECT_AFTER(page = browser_page(b), page.count <= MATERIAL_PAGE_SIZE);
         assert(page.count == MATERIAL_PAGE_SIZE || b->page[b->depth] + 1 >= page.pages);
         for (unsigned i = 0; i < page.count; ++i) {
             const char *row = browser_row(b, page.rows[i]);
@@ -785,8 +780,7 @@ static void test_many_profiles(void)
     material_page_t page = browser_page(&b);
     assert(page.pages == 3 && page.count == MATERIAL_PAGE_SIZE);
     b.page[0] = 2;
-    page = browser_page(&b);
-    assert(page.count == 42 - 2 * MATERIAL_PAGE_SIZE);
+    EXPECT_AFTER(page = browser_page(&b), page.count == 42 - 2 * MATERIAL_PAGE_SIZE);
     assert(!strcmp(browser_row(&b, page.rows[page.count - 1]), "Ultimaker"));
     const char *text[MAX_ROWS];
     unsigned index[MAX_ROWS];
@@ -857,8 +851,7 @@ int main(void)
     change_on_close = true;
     browser_load(&b);
     assert(b.unavailable && !leases && b.count == deneb_print_profile_material_choice_count());
-    card_current = true;
-    assert(deneb_material_catalog_lookup(id, &rejected) && !leases);
+    EXPECT_AFTER(card_current = true, deneb_material_catalog_lookup(id, &rejected) && !leases);
     card_current = true;
     assert(deneb_material_catalog_build_response(NULL, 0, "profiles", &stock, &length) < 0);
     assert(!stock && !leases);

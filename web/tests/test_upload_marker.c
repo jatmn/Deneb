@@ -195,8 +195,7 @@ static int upload(bool answers, const char *status, const char *next_card)
     atomic_store(&shared->first_ms, answers ? LATE_MS : 0);
     atomic_store(&shared->delay_ms, STUCK_MS);
     int reads = atomic_load(&shared->reads);
-    assert(!start_upload(pair[0], &request, body, sizeof(body) - 1));
-    assert(atomic_load(&shared->reads) == reads);
+    EXPECT_RESULT(start_upload(pair[0], &request, body, sizeof(body) - 1), 0, atomic_load(&shared->reads) == reads);
     start_print_preparation();
     EXPECT_RESULT(pthread_join(preparation.thread, NULL), 0, atomic_load(&shared->reads) == reads + 1);
     bool prepared = preparation.prepared;
@@ -309,19 +308,16 @@ int main(void)
     service = commands[0];
     assert(!close(commands[1]) &&
            !setsockopt(service, SOL_SOCKET, SO_RCVTIMEO, &second, sizeof(second)));
-    epoll_fd = epoll_create1(EPOLL_CLOEXEC);
-    assert(epoll_fd >= 0);
+    epoll_fd = checked_fd(epoll_create1(EPOLL_CLOEXEC));
     alarm(20);
 
     /* The card is still busy with the upload when the service first reads it. */
-    job_delay_ms = LATE_MS;
-    assert(upload(true, "201", NULL) == JOB_STARTED && !access(JOB, F_OK));
+    EXPECT_AFTER(job_delay_ms = LATE_MS, upload(true, "201", NULL) == JOB_STARTED && !access(JOB, F_OK));
     forget_job();
 
     /* It does not answer in time at all. The service refuses the job, but
      * the finished upload stays on the card for another start. */
-    job_delay_ms = STUCK_MS;
-    assert(upload(true, "201", NULL) == JOB_REFUSED && !access(JOB, F_OK));
+    EXPECT_AFTER(job_delay_ms = STUCK_MS, upload(true, "201", NULL) == JOB_REFUSED && !access(JOB, F_OK));
     assert(!strcmp(shared->error, "storage unavailable or maintenance active"));
     assert(atomic_load(&shared->startable));
     assert(deneb_pending_job_file_state_default() == DENEB_PENDING_JOB_ABSENT);
@@ -329,8 +325,7 @@ int main(void)
 
     /* Another card in the slot after publication starts nothing. */
     job_delay_ms = 0;
-    job_card = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
-    assert(upload(true, NULL, NULL) == JOB_REFUSED);
+    EXPECT_AFTER(job_card = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", upload(true, NULL, NULL) == JOB_REFUSED);
     put(SYS "/device/cid", cid);
     forget_job();
 

@@ -143,10 +143,8 @@ static void test_local_http(void)
     };
     pid_t pid = serve_replies(replies, sizeof(replies) / sizeof(replies[0]));
     char out[64];
-    assert(local_api_request("GET", STATUS, NULL, out, sizeof(out)) == 200);
-    assert(strcmp(out, "\"idle\"") == 0);
-    assert(local_api_request("PUT", ACTION, "resume", out, sizeof(out)) == 409);
-    assert(strcmp(out, "conflict") == 0);
+    EXPECT_RESULT(local_api_request("GET", STATUS, NULL, out, sizeof(out)), 200, strcmp(out, "\"idle\"") == 0);
+    EXPECT_RESULT(local_api_request("PUT", ACTION, "resume", out, sizeof(out)), 409, strcmp(out, "conflict") == 0);
     assert(local_api_request("GET", STATUS, NULL, out, 1) == 204 && !out[0]);
     EXPECT_RESULT(local_api_request("GET", STATUS, NULL, out, 8), 200, strcmp(out, "1234567") == 0);
     assert(local_api_request("GET", STATUS, NULL, out, 8) == -1 && !out[0]);
@@ -204,8 +202,7 @@ static void test_status_json(void)
                           "\"recently_completed\":[]},\"type\":\"status_response\"}";
     char out[8192], expected[8192], printers[4097], jobs[8192];
     status_reply(out, " \t[1]", "null", NULL);
-    assert(snprintf(expected, sizeof(expected), format, "[]", "[1]") > 0);
-    assert(strcmp(out, expected) == 0);
+    EXPECT_POSITIVE(snprintf(expected, sizeof(expected), format, "[]", "[1]"), strcmp(out, expected) == 0);
 
     size_t exact_jobs = sizeof(out) - 1 - 4095 -
                         (size_t)snprintf(expected, sizeof(expected), format, "", "");
@@ -335,8 +332,7 @@ static void test_transfer_lifetime(void)
     assert(write(fd, &stale, sizeof(stale)) == sizeof(stale));
     assert(deneb_df_transfer_read() == DENEB_DF_TRANSFER_NONE);
     assert(!close(fd) && !unlink(DENEB_DF_TRANSFER_FILE));
-    assert(!mkfifo(DENEB_DF_TRANSFER_FILE, 0600));
-    assert(deneb_df_transfer_read() == DENEB_DF_TRANSFER_NONE);
+    EXPECT_RESULT(mkfifo(DENEB_DF_TRANSFER_FILE, 0600), 0, deneb_df_transfer_read() == DENEB_DF_TRANSFER_NONE);
     assert(!unlink(DENEB_DF_TRANSFER_FILE));
 }
 #endif
@@ -415,11 +411,9 @@ static void test_masked_frames(void)
     }
 
     text[65535] = 'x';
-    capture_size = 0;
-    assert(ws_send_text(&ws, text) == -1 && !capture_size && masks == 5);
+    EXPECT_AFTER(capture_size = 0, ws_send_text(&ws, text) == -1 && !capture_size && masks == 5);
     text[8191] = '\0';
-    fail_after = 1555;
-    assert(ws_send_text(&ws, text) == -1 && capture_size == fail_after && masks == 6);
+    EXPECT_AFTER(fail_after = 1555, ws_send_text(&ws, text) == -1 && capture_size == fail_after && masks == 6);
 }
 
 static const char *check_action_status(bool success)
@@ -443,8 +437,7 @@ static const char *check_action_status(bool success)
 static void check_update_rpc(void *peer)
 {
     zmq_msg_t message;
-    assert(!zmq_msg_init(&message));
-    assert(zmq_msg_recv(&message, peer, 0) > 0 && zmq_msg_more(&message));
+    EXPECT_RESULT(zmq_msg_init(&message), 0, zmq_msg_recv(&message, peer, 0) > 0 && zmq_msg_more(&message));
     char action[32] = "", source[32] = "", target[96] = "";
     assert(!read_key_parts(&message, action, sizeof(action), source, sizeof(source),
                            target, sizeof(target)));

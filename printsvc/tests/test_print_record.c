@@ -275,8 +275,7 @@ static void test_partial_and_corrupt_records(void)
     for (size_t i = 0; i < sizeof(corrupt) / sizeof(corrupt[0]); ++i) {
         reset_dir();
         put(DENEB_PRINT_RECORD_ACTIVE, corrupt[i]);
-        start_idle(&t, &idle, 1700000000);
-        assert(t.moved && !t.notice && !exists(DENEB_PRINT_RECORD_ACTIVE));
+        EXPECT_AFTER(start_idle(&t, &idle, 1700000000), t.moved && !t.notice && !exists(DENEB_PRINT_RECORD_ACTIVE));
         assert(!count(DENEB_HISTORY_NAME, DENEB_PRINT_RECORD_STATE));
         /* An unreadable notice is discarded the same way. */
         put(DENEB_PRINT_RECORD_INTERRUPTED, corrupt[i]);
@@ -342,8 +341,7 @@ static void test_notice_replacement(enum successor next)
     EXPECT_AFTER(settle(&t, &status, 16000, 1700001016), t.history_next_ms == 46000 && t.history_pending);
     /* Without the card no attempt is made, so the delay does not grow. */
     remove_card(&t, true);
-    settle(&t, &status, 46000, 1700001046);
-    assert(t.history_retry_ms == 30000 && t.history_next_ms == 48000);
+    EXPECT_AFTER(settle(&t, &status, 46000, 1700001046), t.history_retry_ms == 30000 && t.history_next_ms == 48000);
     remove_card(&t, false);
 
     assert(deneb_print_record_load(AT_FDCWD, DENEB_PRINT_RECORD_INTERRUPTED, &r) == 1 &&
@@ -533,8 +531,7 @@ static void test_slow_card(void)
             printing(&status, "next.gcode", uuid, 1000, 1000);
         EXPECT_AFTER(deneb_print_record_tracker_poll(&t, &status, 17500, 1700001017), t.pass && !t.notice);
         end_slow_card();
-        settle(&t, &status, 18000, 1700001018);
-        assert(!t.notice && !t.history_pending && !t.dismiss_pending);
+        EXPECT_AFTER(settle(&t, &status, 18000, 1700001018), !t.notice && !t.history_pending && !t.dismiss_pending);
         assert(!exists(DENEB_PRINT_RECORD_INTERRUPTED));
         assert(exists(DENEB_PRINT_RECORD_ACTIVE) == !event);
         assert(count(DENEB_HISTORY_NAME, "\"state\":\"interrupted\"") == 1);
@@ -666,8 +663,7 @@ static void test_close(void)
         if (card != RUNNING)
             deneb_status_init(&status);
         if (card != RUNNING && card != UNSEEN) {
-            deneb_print_record_tracker_poll(&t, &status, 3000, 1700000002);
-            assert(t.clear_pending && t.pass);
+            EXPECT_AFTER(deneb_print_record_tracker_poll(&t, &status, 3000, 1700000002), t.clear_pending && t.pass);
         }
         if (card == ANSWERED)
             end_slow_card();

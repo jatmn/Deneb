@@ -180,9 +180,8 @@ static void check_deneb(void)
     memcpy(original, data, used);
     for (size_t i = 0; i < sizeof(offsets) / sizeof(*offsets); ++i) {
         data[offsets[i]] ^= 1;
-        store("damaged.deneb");
-        assert(classify_named("damaged.deneb", &trusted) ==
-               (offsets[i] == used - 72 ? INSTALL_FILE_UNKNOWN : INSTALL_FILE_DENEB_BAD_SIGNATURE));
+        EXPECT_AFTER(store("damaged.deneb"), classify_named("damaged.deneb", &trusted) ==
+                     (offsets[i] == used - 72 ? INSTALL_FILE_UNKNOWN : INSTALL_FILE_DENEB_BAD_SIGNATURE));
         memcpy(data, original, used);
     }
     free(original);
@@ -551,8 +550,7 @@ static void check_usign(void)
     assert(!strcmp(text, "untrusted comment: deneb\n"
                          "RWQxMjM0NTY3OHJycnJycnJycnJycnJycnJycnJycnJycnJycnJycnJyAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=\n"));
     free(text);
-    text = slurp("usign-message", &length);
-    assert(length == 100000 && !memcmp(text, data, length));
+    EXPECT_AFTER(text = slurp("usign-message", &length), length == 100000 && !memcmp(text, data, length));
     free(text);
     /* usign's refusal, before or after reading the message, is a verdict. */
     assert(!usign_run("1", signature, &error) && !error);
@@ -565,8 +563,7 @@ static void check_usign(void)
     memcpy(high, signature, 64);
     memcpy(high + 32, group_order, 32);
     assert(!usign_run("0", high, &error) && !error && access("usign-message", F_OK));
-    high[32] = 0xec;
-    assert(usign_run("0", high, &error) && !error);
+    EXPECT_AFTER(high[32] = 0xec, usign_run("0", high, &error) && !error);
     memset(high + 32, 0xff, 32);
     assert(!usign_run("0", high, &error) && !error && access("usign-message", F_OK));
     /* A read error while the message is sent. */
@@ -574,8 +571,7 @@ static void check_usign(void)
     struct install_file_usign usign = {"./usign", "usign.pub", false};
     write_text("usign-status", "0");
     fail_fd = fd;
-    fail_from = 50000;
-    assert(!install_file_usign_verify(&usign, fd, 100000, signature) && usign.error);
+    EXPECT_AFTER(fail_from = 50000, !install_file_usign_verify(&usign, fd, 100000, signature) && usign.error);
     fail_fd = -1;
     assert(!close(fd));
     /* A missing program or a missing or malformed key. */
@@ -609,8 +605,7 @@ static void check_usign(void)
     const struct install_file_verifier verifier = {install_file_usign_verify, &through};
     write_text("usign-status", "0");
     assert(classify_named("usign.deneb", &verifier) == INSTALL_FILE_DENEB_SIGNED_VALID && !through.error);
-    text = slurp("usign-message", &length);
-    assert(length == used - 64 && !memcmp(text, data, length));
+    EXPECT_AFTER(text = slurp("usign-message", &length), length == used - 64 && !memcmp(text, data, length));
     free(text);
     write_text("usign-status", "1");
     assert(classify_named("usign.deneb", &verifier) == INSTALL_FILE_DENEB_BAD_SIGNATURE && !through.error);

@@ -131,8 +131,7 @@ static void check_file_sources(void)
     const int types[] = {DT_UNKNOWN, DT_REG};
     for (int i = 0; i < 2; ++i) {
         job_type = types[i];
-        metadata_reads = 0;
-        assert(!scan_device_files(false) && metadata_reads == MAX_FILES + 1);
+        EXPECT_AFTER(metadata_reads = 0, !scan_device_files(false) && metadata_reads == MAX_FILES + 1);
     }
     assert(file_count == 1 && !more_files);
     job_type = -1;
@@ -143,8 +142,7 @@ static void check_file_sources(void)
     numbered_files(jobs, 0, MAX_FILES + 1, 0, NULL, 0);
     assert(!strcmp(scan_device_files(false), "print.no_files") && !file_count && !local_files);
     EXPECT_RESULT(rmdir("usb"), 0, !strcmp(scan_device_files(false), "update.incomplete") && !file_count);
-    file_offset = 0;
-    assert(!scan_device_files(true) && file_count == 1 && local_files);
+    EXPECT_AFTER(file_offset = 0, !scan_device_files(true) && file_count == 1 && local_files);
     /* Browse three local pages without switching to a newly inserted USB. */
     jobs = "local/job%d.gcode";
     numbered_files(jobs, 0, MAX_FILES * 2, 0600, "", 0);

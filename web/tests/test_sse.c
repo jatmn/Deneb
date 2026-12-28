@@ -62,8 +62,7 @@ static void test_upload_status_pending(void)
         assert(uploads[0].request);
         preparation.upload = &uploads[0];
         preparation.prepared = 1;
-        poll_result = ready != 0;
-        assert(collect_print_upload(!poll_result) == poll_result);
+        EXPECT_AFTER(poll_result = ready != 0, collect_print_upload(!poll_result) == poll_result);
         assert(!preparation.upload);
         assert(close(peer[1]) == 0);
     }
@@ -73,8 +72,7 @@ static void test_upload_status_pending(void)
                              .request = calloc(1, sizeof(upload_request_t)) };
     assert(uploads[0].request);
     preparation.upload = &uploads[0];
-    preparation.prepared = 0;
-    assert(collect_print_upload(true));
+    EXPECT_AFTER(preparation.prepared = 0, collect_print_upload(true));
     assert(!preparation.upload && status_polls == 2);
 }
 
@@ -89,16 +87,12 @@ static void test_event_wait(void)
     upload_request_t request = { .multipart_boundary = "status-fixture",
                                  .upload_path = UPLOAD_FD_PREFIX "17" };
     uploads[0].request = &request;
-    uploads[0].last_progress_ms = now - UPLOAD_IDLE_TIMEOUT_MS + 350;
-    assert(next_wait_ms(now, 1) == 350);
+    EXPECT_AFTER(uploads[0].last_progress_ms = now - UPLOAD_IDLE_TIMEOUT_MS + 350, next_wait_ms(now, 1) == 350);
     sse_client_count = 1;
-    sse_last_push_ms = now - 50;
-    assert(next_wait_ms(now, 1) == SSE_PUSH_INTERVAL_MS - 50);
-    sse_client_count = 0;
-    assert(next_wait_ms(now + 350, 1) == 0);
+    EXPECT_AFTER(sse_last_push_ms = now - 50, next_wait_ms(now, 1) == SSE_PUSH_INTERVAL_MS - 50);
+    EXPECT_AFTER(sse_client_count = 0, next_wait_ms(now + 350, 1) == 0);
 
-    uploads[0].preparation_order = 1;
-    assert(next_wait_ms(now, -1) == -1);
+    EXPECT_AFTER(uploads[0].preparation_order = 1, next_wait_ms(now, -1) == -1);
     int fd = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
     assert(fd >= 0 && watch_fd(fd) == 0);
     atomic_store(&wake_fd, fd);
@@ -152,8 +146,7 @@ static void test_http_wait(void)
     assert(read(extra, response, sizeof(response)) == 0);
     close(extra);
     close(listen_fd);
-    listen_fd = -1;
-    assert(next_wait_ms(now, -1) == 50);
+    EXPECT_AFTER(listen_fd = -1, next_wait_ms(now, -1) == 50);
     EXPECT_AFTER(expire_http(now + 49), waiting_count == MAX_PENDING_HTTP);
     EXPECT_AFTER(expire_http(now + 50), waiting_count == MAX_PENDING_HTTP / 2);
     assert(next_wait_ms(now + 50, -1) == 50);
@@ -190,8 +183,7 @@ static void assert_quiet(int fd)
 int main(void)
 {
     int peers[MAX_SSE_CLIENTS + 1][2];
-    epoll_fd = epoll_create1(0);
-    assert(epoll_fd >= 0);
+    epoll_fd = checked_fd(epoll_create1(0));
     signal(SIGPIPE, SIG_IGN);
     test_event_wait();
     test_http_wait();

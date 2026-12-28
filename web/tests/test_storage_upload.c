@@ -354,21 +354,17 @@ static void check_spool(int swap, bool existing)
 {
     api_print_upload_t upload = stage_job();
     api_print_upload_t other = { .volume_fd = upload.volume_fd, .spool_fd = -1 };
-    assert(api_upload_spool_stage(&other) < 0);
-    assert(!other.staged_directory[0]);
+    EXPECT_NEGATIVE(api_upload_spool_stage(&other), !other.staged_directory[0]);
     api_upload_spool_release(&other);
     storage_fd = upload.volume_fd;
     /* The Web UI reads the stager's own room. 256 blocks are the 1 MiB reserve. */
     long long units;
     unsigned long unit;
-    free_blocks = RESERVE_BLOCKS + 1;
-    assert(api_upload_spool_space(&upload, 4096) == 1);
+    EXPECT_AFTER(free_blocks = RESERVE_BLOCKS + 1, api_upload_spool_space(&upload, 4096) == 1);
     assert(api_upload_spool_space(&upload, 4097) == 0);
-    free_blocks = RESERVE_BLOCKS - 1;
-    assert(api_upload_spool_space(&upload, 0) == 0);
+    EXPECT_AFTER(free_blocks = RESERVE_BLOCKS - 1, api_upload_spool_space(&upload, 0) == 0);
     assert(!api_upload_room(storage_fd, &units, &unit) && units == -1 && unit == 4096);
-    free_blocks = RESERVE_BLOCKS + 1;
-    assert(!api_upload_room(storage_fd, &units, &unit) && units == 1);
+    EXPECT_AFTER(free_blocks = RESERVE_BLOCKS + 1, !api_upload_room(storage_fd, &units, &unit) && units == 1);
     assert(api_upload_room(-1, &units, &unit) < 0);
     free_blocks = RESERVE_BLOCKS - 1;
     assert(api_upload_spool_space(&(api_print_upload_t){ .volume_fd = -1 }, 4) < 0);
@@ -419,8 +415,7 @@ static void check_failed_restore(bool during_publish)
     assert(stage >= 0 && spool >= 0);
     if (during_publish) {
         read_only_after_exchange = true;
-        assert(api_upload_spool_publish(&upload) == UPLOAD_ROLLBACK_FAILED);
-        assert(storage == DENEB_SD_READ_ONLY);
+        EXPECT_RESULT(api_upload_spool_publish(&upload), UPLOAD_ROLLBACK_FAILED, storage == DENEB_SD_READ_ONLY);
         read_only_after_exchange = false;
     } else {
         assert(!api_upload_spool_publish(&upload));
@@ -486,10 +481,8 @@ static void next_upload(void)
 {
     api_print_upload_t upload;
     /* The card has room only once no leftover file is on it. */
-    leftovers_fill_card = true;
-    assert(!receive(&upload, "next.gcode", "; next\n"));
-    leftovers_fill_card = false;
-    assert(api_upload_spool_publish(&upload) == UPLOAD_PUBLISHED);
+    EXPECT_AFTER(leftovers_fill_card = true, !receive(&upload, "next.gcode", "; next\n"));
+    EXPECT_AFTER(leftovers_fill_card = false, api_upload_spool_publish(&upload) == UPLOAD_PUBLISHED);
     api_upload_spool_release(&upload);
     expect_file(NEXT, "; next\n");
     assert(!unlink(NEXT));
@@ -651,12 +644,10 @@ int main(void)
         assert(upload && upload->request->storage.lock >= 0 && deneb_background_action_running("lock"));
         assert(!enroll_attempts && ready_attempts == before + 1);
         EXPECT_AFTER(release_upload(upload), !deneb_background_action_running("lock"));
-        strcpy(req.authorization, "Bearer invalid");
-        assert(start_upload(pair[0], &req, "partial", 7) == -3);
+        EXPECT_AFTER(strcpy(req.authorization, "Bearer invalid"), start_upload(pair[0], &req, "partial", 7) == -3);
         assert(ready_attempts == before + 1 && !find_upload(pair[0]));
         storage = DENEB_SD_MISSING;
-        strcpy(req.authorization, "Bearer fixture");
-        assert(start_upload(pair[0], &req, "partial", 7) == -2);
+        EXPECT_AFTER(strcpy(req.authorization, "Bearer fixture"), start_upload(pair[0], &req, "partial", 7) == -2);
         assert(!close(pair[0]) && !close(pair[1]));
         assert(!enroll_attempts && ready_attempts == before + 2);
     }

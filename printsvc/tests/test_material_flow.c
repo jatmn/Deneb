@@ -56,8 +56,7 @@ static void ack(void)
 
 static void measured(const char *line)
 {
-    svc.last_status_probe_ms = 0;
-    assert(deneb_print_service_poll_motion(&svc) >= 0);
+    EXPECT_AFTER(svc.last_status_probe_ms = 0, deneb_print_service_poll_motion(&svc) >= 0);
     assert(svc.status.material_probe_ms > 0);
     char response[96], packet[10];
     snprintf(packet, sizeof(packet), "o%02X20", svc.status.material_probe_sequence);
@@ -166,8 +165,7 @@ static void set_nozzle(const char *dir, const char *size)
 static void in_order(const char *sent, const char *const *lines)
 {
     for (; *lines; ++lines) {
-        sent = strstr(sent, *lines);
-        assert(sent);
+        EXPECT_AFTER(sent = strstr(sent, *lines), sent);
         sent += strlen(*lines);
     }
 }
@@ -285,8 +283,7 @@ static void check_park(const char *dir)
     char path[128], reply[128];
     snprintf(path, sizeof(path), "%s/feed.gcode", dir);
     for (size_t i = 0; i < sizeof(extrusions) / sizeof(extrusions[0]); i++) {
-        put(path, extrusions[i]);
-        assert(deneb_gcode_control_run_file(&svc, path, reply, sizeof(reply)) < 0);
+        EXPECT_AFTER(put(path, extrusions[i]), deneb_gcode_control_run_file(&svc, path, reply, sizeof(reply)) < 0);
         assert(!svc.gcode_queue_active && !*sent_lines() && !unlink(path));
     }
     assert(!action("set", 0, 210));
@@ -433,15 +430,12 @@ int main(int argc, char **argv)
         "GCODE<[\"G1 X1 M302 S0\"]", "GCODE<[\"G1X1G10\"]", "GCODE<[\"M105 G90\"]",
     };
     for (size_t i = 0; i < sizeof(refused) / sizeof(*refused); ++i) {
-        assert(submit(refused[i]) < 0);
-        assert(!svc.gcode_queue_active && !svc.flow.sent_count);
+        EXPECT_NEGATIVE(submit(refused[i]), !svc.gcode_queue_active && !svc.flow.sent_count);
     }
     assert(submit("MACRO<{\"macro\":\"deneb_material\",\"action\":\"set\",\"target\":210,\"previous\":0}x") < 0);
     assert(action("load", 0, 0) < 0);
-    svc.job_active = 1;
-    assert(action("set", 210, 0) < 0);
-    svc.job_active = 0;
-    assert(submit(last_frame) < 0 && !svc.status.head_t_set);
+    EXPECT_AFTER(svc.job_active = 1, action("set", 210, 0) < 0);
+    EXPECT_AFTER(svc.job_active = 0, submit(last_frame) < 0 && !svc.status.head_t_set);
     check_installed_macros(argv[1]);
     check_park(tools);
     check_occupied_plate();
@@ -480,10 +474,8 @@ int main(int argc, char **argv)
     svc.status.material_sample_ms -= DENEB_STATUS_STALE_MS;
     EXPECT_AFTER(check_panel_sample(false), action("unload", 210, 210) < 0);
     measured("T0:208/210@0 B25/0@0\n");
-    svc.serial_ready = 0;
-    assert(action("unload", 210, 210) < 0);
-    svc.serial_ready = 1;
-    assert(action("unload", 209, 209) < 0);
+    EXPECT_AFTER(svc.serial_ready = 0, action("unload", 210, 210) < 0);
+    EXPECT_AFTER(svc.serial_ready = 1, action("unload", 209, 209) < 0);
     assert(action("feed", 209, 209) < 0);
     for (int direction = 0; direction < 2; direction++) {
         EXPECT_RESULT(action(direction ? "feed" : "retract", 210, 210), 0, !strcmp(svc.gcode_queue[2], "G92 E0"));
@@ -518,8 +510,7 @@ int main(int argc, char **argv)
     EXPECT_AFTER(drain(), strstr(sent_lines(), "M400"));
     uint64_t prior = svc.status.manual_id;
     unsigned sent = svc.flow.sent_count;
-    assert(submit(retry) < 0);
-    assert(!svc.gcode_queue_active && svc.flow.sent_count == sent);
+    EXPECT_NEGATIVE(submit(retry), !svc.gcode_queue_active && svc.flow.sent_count == sent);
     assert(svc.status.manual_id == prior && svc.status.manual_state == DENEB_MANUAL_COMPLETE);
     EXPECT_RESULT(action("load", 210, 210), 0, !strcmp(svc.gcode_queue[3], "G1 E180 F60")); /* three minutes */
     assert(svc.status.manual_id != prior);
@@ -562,8 +553,7 @@ int main(int argc, char **argv)
     ack();
     EXPECT_AFTER(heat(), !action("load", 210, 210));
     while (*sent_lines()) {}
-    svc.gcode_queue_index = 3;
-    assert(!strcmp(svc.gcode_queue[svc.gcode_queue_index], "G1 E180 F60"));
+    EXPECT_AFTER(svc.gcode_queue_index = 3, !strcmp(svc.gcode_queue[svc.gcode_queue_index], "G1 E180 F60"));
     svc.status.material_sample_ms -= DENEB_STATUS_STALE_MS;
     assert(deneb_gcode_control_poll(&svc) < 0 && !*sent_lines());
     assert(!svc.gcode_queue_active && svc.status.manual_state == DENEB_MANUAL_ERROR);

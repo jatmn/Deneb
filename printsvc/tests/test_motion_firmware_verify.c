@@ -1038,8 +1038,7 @@ static void configure_pty_raw(int fd)
 static int open_test_pty(const char **slave_name, int *shared_slave)
 {
     int master = checked_fd(posix_openpt(O_RDWR | O_NOCTTY));
-    assert(grantpt(master) == 0);
-    assert(unlockpt(master) == 0);
+    EXPECT_RESULT(grantpt(master), 0, unlockpt(master) == 0);
     *slave_name = ptsname(master);
     assert(*slave_name != NULL);
     int slave = checked_fd(open(*slave_name, O_RDWR | O_NOCTTY));
@@ -1537,8 +1536,7 @@ static void installed_repair_tests(const char *writer, const char *plain,
             run_repair(binary, write, hex, dir, NULL, none, program_ok, 0);
             assert(repair.resets == 6 && repair.programs == REPAIR_PAGES + 1);
         } else {
-            run_repair(binary, verify, hex, dir, NULL, none, readback_ok, 0);
-            assert(repair.programs == 0);
+            EXPECT_AFTER(run_repair(binary, verify, hex, dir, NULL, none, readback_ok, 0), repair.programs == 0);
         }
         assert(repair.leaves == 1 && count_marks(root) == 0);
         assert(memcmp(flash, carried, sizeof(carried)) == 0);
@@ -1896,8 +1894,7 @@ int main(int argc, char **argv)
      */
     if (fsync_probe) {
         char probe_dir[4096];
-        fixture_length(probe_dir, "%s/deneb-fsync-probe-XXXXXX", tmp);
-        assert(mkdtemp(probe_dir) != NULL);
+        EXPECT_AFTER(fixture_length(probe_dir, "%s/deneb-fsync-probe-XXXXXX", tmp), mkdtemp(probe_dir) != NULL);
 
         char receipt_dir[sizeof(probe_dir) + sizeof("/receipt-dir")];
         assert(snprintf(receipt_dir, sizeof(receipt_dir), "%s/receipt-dir", probe_dir) > 0);

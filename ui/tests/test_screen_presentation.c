@@ -663,8 +663,7 @@ static void check_temperature_actions(void)
     lv_obj_t *slider = lv_obj_get_child(lv_obj_get_child(cards, 1), -2);
     lv_slider_set_value(slider, 55, LV_ANIM_OFF);
     lv_obj_send_event(slider, LV_EVENT_VALUE_CHANGED, NULL);
-    observed.connected = true;
-    assert(heater_tap(nozzle, "M104 S160") && heater_tap(bed, "M140 S55"));
+    EXPECT_AFTER(observed.connected = true, heater_tap(nozzle, "M104 S160") && heater_tap(bed, "M140 S55"));
     screen_mgr_pop();
 
     cards = open_heater_cards("160\u00b0C", "40\u00b0C");
@@ -697,8 +696,7 @@ static void check_temperature_actions(void)
         assert(strstr(lv_label_get_text(caption), message));
         assert(lv_obj_get_width(caption) <= lv_obj_get_content_width(cooldown));
     }
-    heater_result = 0;
-    assert(heater_tap(bed, "M140 S40"));
+    EXPECT_AFTER(heater_result = 0, heater_tap(bed, "M140 S40"));
     assert(find_label(cards, locale_get("temp.bed")));
     assert(strstr(lv_label_get_text(titles[0]), locale_get("print.unconfirmed")));
     assert(strstr(lv_label_get_text(caption), locale_get("print.unconfirmed")));
@@ -874,8 +872,7 @@ static void check_unconfirmed_conflict(void)
         lv_area_t text, above, below;
         lv_obj_get_coords(hint, &text);
         lv_obj_get_coords(last, &above);
-        lv_obj_get_coords(button, &below);
-        assert(text.y1 > above.y2 && text.y2 < below.y1 && below.y2 < 240);
+        EXPECT_AFTER(lv_obj_get_coords(button, &below), text.y1 > above.y2 && text.y2 < below.y1 && below.y2 < 240);
         assert(text.x1 >= 0 && text.x2 < 320);
         /* Each of the three buttons shows its whole text. */
         lv_obj_t *actions = lv_obj_get_parent(button);
@@ -967,8 +964,7 @@ static void check_invalid_conflict(void)
     lv_obj_t *button = visible_button("Continue Anyway");
     assert(lv_obj_has_state(button, LV_STATE_DISABLED));
     EXPECT_CLICK(button, find_label(lv_screen_active(), "Invalid job details. Cancel only."));
-    assert(!print_conflict_close_if_answered());
-    assert(starts == previous_starts && aborts == previous_aborts);
+    EXPECT_RESULT(print_conflict_close_if_answered(), 0, starts == previous_starts && aborts == previous_aborts);
     EXPECT_AFTER(click("Cancel"), aborts == previous_aborts + 1 && !deneb_pending_job_file_has_pending_default());
     assert(screen_mgr_depth() == 1);
 }
@@ -1023,16 +1019,13 @@ static void check_answered_elsewhere(void)
     assert(!print_conflict_close_if_answered() && print_conflict_has_pending());
     snprintf(observed.uuid, sizeof(observed.uuid), "%s", uuid);
     assert(print_conflict_close_if_answered() && screen_mgr_depth() == 1 && !print_conflict_has_pending());
-    observed = idle;
-    assert(print_conflict_has_pending());
+    EXPECT_AFTER(observed = idle, print_conflict_has_pending());
     /* What became of the person's own answer stays. */
     screen_mgr_push(&screen_print_conflict);
     fail_cleanup = true;
     click("Cancel");
-    fail_cleanup = false;
-    assert(!deneb_pending_job_file_clear_default());
-    assert(!print_conflict_close_if_answered());
-    assert(find_label(lv_screen_active(), "Sent. Check job status."));
+    EXPECT_AFTER(fail_cleanup = false, !deneb_pending_job_file_clear_default());
+    EXPECT_RESULT(print_conflict_close_if_answered(), 0, find_label(lv_screen_active(), "Sent. Check job status."));
     click("Close");
     aborts = previous_aborts;
 }
@@ -1054,8 +1047,7 @@ static void test_print_conflict(void)
 
     settings_hold(pla_guid, "");
     queue_fixture(1, material, NULL);
-    open_conflict("Material", "Generic PLA", "PETG");
-    assert(!find_label(lv_screen_active(), "Nozzle"));
+    EXPECT_AFTER(open_conflict("Material", "Generic PLA", "PETG"), !find_label(lv_screen_active(), "Nozzle"));
     assert(!find_label(lv_screen_active(), locale_get("print_conflict.check_loaded")));
     queue_fixture(2, material, NULL);
     click("Cancel");
@@ -1127,8 +1119,7 @@ static void test_print_conflict(void)
     deneb_pending_job_file_t job;
     assert(!deneb_pending_job_file_load_conflict_default(&job));
     assert(!strcmp(job.material.loaded, "print_core_change") && !job.nozzle.required);
-    open_conflict("Material", "Generic PLA", "Unknown");
-    assert(!find_label(lv_screen_active(), "Nozzle"));
+    EXPECT_AFTER(open_conflict("Material", "Generic PLA", "Unknown"), !find_label(lv_screen_active(), "Nozzle"));
     assert(unlink(DENEB_PENDING_JOB_PATH) == 0);
     EXPECT_SCREEN(click("Continue Anyway"), starts == 1 && aborts == cancelled);
     click("Close");
@@ -1181,8 +1172,7 @@ static void heat_nozzle(int target)
 static void start_feeder(bool load, int target)
 {
     unsigned before = material_requests;
-    show_steps(load);
-    assert(find_label(lv_screen_active(), locale_get("material.ready_to_move")));
+    EXPECT_AFTER(show_steps(load), find_label(lv_screen_active(), locale_get("material.ready_to_move")));
     expect_move(load ? "load" : "unload", target, target);
     click(locale_get(load ? "material.load_short" : "material.unload_short"));
     assert(material_requests == before + 1 && *nozzle_guid);
@@ -1214,8 +1204,7 @@ static void finish_load(deneb_manual_state_t state)
     observed.material_phase = DENEB_MATERIAL_PHASE_NONE;
     observed.nozzle_temp_set = 0;
     observed.current_req[0] = 0;
-    tick_count(1);
-    assert(lv_obj_has_state(visible_button(locale_get("material.stop")), LV_STATE_DISABLED));
+    EXPECT_AFTER(tick_count(1), lv_obj_has_state(visible_button(locale_get("material.stop")), LV_STATE_DISABLED));
 }
 
 static void complete_load(int target)
@@ -1306,8 +1295,7 @@ static void check_material_change(void)
     click(LV_SYMBOL_LEFT);
     settings_hold(pla_guid, abs_guid);
     expect_change_proposal(250, "material.old_hotter");
-    adjust_material_target(230);
-    assert(find_label(lv_screen_active(), locale_get("material.set_target")));
+    EXPECT_AFTER(adjust_material_target(230), find_label(lv_screen_active(), locale_get("material.set_target")));
     adjust_material_target(250);
 
     /* A print that somebody continued meanwhile has settled the material. */
@@ -1420,8 +1408,7 @@ static void check_material_change(void)
         if (another) {
             /* The heat that the person chose stays for another try. */
             complete_load(250);
-            look_up_again();
-            assert(find_label(lv_screen_active(), locale_get("material.loaded_check")));
+            EXPECT_AFTER(look_up_again(), find_label(lv_screen_active(), locale_get("material.loaded_check")));
         }
         nozzle_save_result = -1;
         click(locale_get("material.done"));
@@ -1641,8 +1628,7 @@ static void check_change_taken_over(void)
     open_change(DENEB_MANUAL_COMPLETE, DENEB_MATERIAL_PHASE_NONE, 230);
     expect_move("set", 0, 230);
     click(locale_get("material.stop"));
-    tick_count(2);
-    assert(lv_obj_has_state(visible_button(locale_get("material.stop")), LV_STATE_DISABLED));
+    EXPECT_AFTER(tick_count(2), lv_obj_has_state(visible_button(locale_get("material.stop")), LV_STATE_DISABLED));
     observed.nozzle_temp_set = 0;
     tick_count(1);
     observed.nozzle_temp_set = 230; /* a change that is new to this page */

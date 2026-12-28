@@ -89,8 +89,7 @@ int __wrap_deneb_sd_acquire_action(deneb_sd_lease_t *lease, bool enroll)
     assert(acquired == released);
     if (!ready)
         return -1;
-    lease->volume = open("card", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-    assert(lease->volume >= 0);
+    lease->volume = checked_fd(open("card", O_RDONLY | O_DIRECTORY | O_CLOEXEC));
     ++acquired;
     return 0;
 }
@@ -282,8 +281,7 @@ static void failed_open_tests(void)
     put(PREVIOUS, DENEB_SD_LOG_HEADER "previous\n");
     /* Both pins succeed before the log opener fails reading the tail. */
     for (int i = 0; i < 8; ++i) {
-        fail_tail_read = true;
-        assert(deneb_sd_log_probe() < 0 && !fail_tail_read);
+        EXPECT_AFTER(fail_tail_read = true, deneb_sd_log_probe() < 0 && !fail_tail_read);
     }
     assert(descriptor_count() == before && acquired == released);
     assert(!unlink(CURRENT) && !unlink(PREVIOUS));
@@ -294,14 +292,12 @@ static void session_tests(void)
     assert(session_main(1, args) == 2 && session_main(3, args) == 2);
     assert(session_main(2, (char *[]){"test", "--other", NULL}) == 2);
     assert(!prepares && !acquired);
-    permit = false;
-    assert(!attempt() && !acquired);
+    EXPECT_AFTER(permit = false, !attempt() && !acquired);
     permit = true;
     failed_open_tests();
     /* No empty live file after an interrupted first append. A name taken
      * during the sync belongs to someone else, even when it is empty. */
-    fail_write = true;
-    assert(!attempt() && access(CURRENT, F_OK));
+    EXPECT_AFTER(fail_write = true, !attempt() && access(CURRENT, F_OK));
     fail_write = false;
     occupy_name = true;
     assert(!attempt() && !bytes(CURRENT) && !unlink(CURRENT));
@@ -347,8 +343,7 @@ static void session_tests(void)
     expect_probe_failure(0, "log_probe=unconfirmed\n");
     assert(!ready);
     ready = true;
-    syncs = 0;
-    assert(attempt() && syncs == 3 && contains(CURRENT, "event=storage_probe"));
+    EXPECT_AFTER(syncs = 0, attempt() && syncs == 3 && contains(CURRENT, "event=storage_probe"));
     assert(!unlink(CURRENT));
 
     /* The production writer syncs the directory at publish, even without
@@ -358,16 +353,14 @@ static void session_tests(void)
     event.length = strlen(event.text);
     syncs = 0;
     fail_sync = 2;
-    assert(deneb_diagnostics_write_sd_record(dir, &event, false) == DENEB_SD_LOG_UNCONFIRMED);
-    assert(syncs == 2);
+    EXPECT_RESULT(deneb_diagnostics_write_sd_record(dir, &event, false), DENEB_SD_LOG_UNCONFIRMED, syncs == 2);
     assert(contains(CURRENT, "event=log_open"));
     fail_sync = syncs = 0;
     assert(!deneb_diagnostics_write_sd_record(dir, &event, false) && !syncs);
     /* Replace the live name after normalization reads the last line, and
      * again during the append. The replacement must never receive data. */
     length = bytes(CURRENT);
-    replace_after_read = true;
-    assert(deneb_diagnostics_write_sd_record(dir, &event, false) < 0);
+    EXPECT_AFTER(replace_after_read = true, deneb_diagnostics_write_sd_record(dir, &event, false) < 0);
     assert(!replace_after_read && !bytes(CURRENT) && bytes("old.log") == length);
     assert(!unlink(CURRENT) && !rename("old.log", CURRENT));
     replace_after_write = true;
@@ -507,8 +500,7 @@ static void service_shutdown(void)
     int saved = dup(STDERR_FILENO);
     int err = open("startup", O_WRONLY | O_CREAT | O_EXCL, 0600);
     assert(saved >= 0 && err >= 0 && dup2(err, STDERR_FILENO) >= 0 && !close(err));
-    fail_queue = true;
-    assert(service_main(3, program) == 2 && !receipt_checks && !starts);
+    EXPECT_AFTER(fail_queue = true, service_main(3, program) == 2 && !receipt_checks && !starts);
     /* The settings directory is missing. Stop before checking firmware,
      * opening motion or serving a status that would report a clear plate. */
     assert(service_main(1, argv) == 1 && !deneb_sd_log_running());
@@ -565,14 +557,12 @@ static void service_shutdown(void)
     assert(!unlink("settings/plate-occupied") && !rmdir("settings"));
     blocked_reason = NULL;
     fail_queue = false;
-    ready = false;
-    assert(!deneb_diagnostics_log_open(NULL));
+    EXPECT_AFTER(ready = false, !deneb_diagnostics_log_open(NULL));
     finish_writer();
     assert(!fflush(stderr) && contains("startup", "cannot save diagnostics") && access(CURRENT, F_OK));
     assert(!contains("startup", "microSD diagnostics writable"));
     ready = true;
-    dry_run = true;
-    assert(!service_main(2, argv) && !deneb_sd_log_running());
+    EXPECT_AFTER(dry_run = true, !service_main(2, argv) && !deneb_sd_log_running());
     assert(motion_opens == 1 && !unlink("receipt"));
     wait_for(&writer_done);
     assert(!fflush(stderr) && dup2(saved, STDERR_FILENO) >= 0 && !close(saved));
@@ -590,8 +580,7 @@ static void queue_recovery(void)
     assert(saved >= 0 && report && dup2(fileno(report), STDERR_FILENO) >= 0);
     test_time = 100;
     unsigned before = starts;
-    fail_queue = true;
-    assert(deneb_diagnostics_log_open(NULL) < 0);
+    EXPECT_AFTER(fail_queue = true, deneb_diagnostics_log_open(NULL) < 0);
     test_time = 159;
     EXPECT_AFTER(deneb_diagnostics_log_status(&status, 0), starts == before + 1 && !deneb_sd_log_running());
     test_time = 160;
@@ -625,8 +614,7 @@ static void queue_recovery(void)
     assert(rejected == 2 && !ferror(report) && !fclose(report));
     assert(contains(CURRENT, "event=command") && contains(CURRENT, "event=status"));
     assert(!unlink(CURRENT));
-    fail_queue = true;
-    assert(deneb_diagnostics_log_open(NULL) < 0);
+    EXPECT_AFTER(fail_queue = true, deneb_diagnostics_log_open(NULL) < 0);
     deneb_diagnostics_log_close();
     fail_queue = false;
     unsigned before_retry = starts;
@@ -655,8 +643,7 @@ static void receiver_recovery(void)
     assert(descriptor_count() == descriptors);
 
     /* Shutdown after a receiver failure must cancel any future retry. */
-    fail_receive = 1;
-    assert(!deneb_diagnostics_log_open(NULL));
+    EXPECT_AFTER(fail_receive = 1, !deneb_diagnostics_log_open(NULL));
     wait_for(&writer_done);
     deneb_diagnostics_log_close();
     test_time += 120;
@@ -762,8 +749,7 @@ static void exported_summary(void)
         assert(at);
     }
     /* An unchanged stop is told once. */
-    at = strstr(json, "Error:HEATER_ERROR:0");
-    assert(at && !strstr(at + 1, "Error:HEATER_ERROR:0"));
+    EXPECT_AFTER(at = strstr(json, "Error:HEATER_ERROR:0"), at && !strstr(at + 1, "Error:HEATER_ERROR:0"));
     free(json);
 
     /* Without the card the rest of the summary is still saved. */
@@ -865,11 +851,9 @@ int main(void)
     session_tests();
     recover_first_record();
 
-    ready = false;
-    assert(!attempt() && access(CURRENT, F_OK));
+    EXPECT_AFTER(ready = false, !attempt() && access(CURRENT, F_OK));
     ready = true;
-    stale_at = checks + 1;
-    assert(!attempt() && !ready && access(CURRENT, F_OK));
+    EXPECT_AFTER(stale_at = checks + 1, !attempt() && !ready && access(CURRENT, F_OK));
     ready = true;
     assert(!rmdir(LOGS));
     assert(!attempt() && !symlink("..", LOGS));
@@ -976,8 +960,7 @@ int main(void)
         off_t size = bytes("replacement");
         swap_slot = targets[i];
         syncs = 0;
-        assert(!attempt());
-        assert(bytes(swap_slot) == size && contains(swap_slot, "private"));
+        EXPECT_RESULT(attempt(), 0, bytes(swap_slot) == size && contains(swap_slot, "private"));
         if (i < 2) {
             assert(bytes(CURRENT) == GENERATION && !unlink(PREVIOUS));
             if (i == 1)
@@ -1014,8 +997,7 @@ int main(void)
         fail_write = step == 0;
         fail_move = step <= 3 ? step : 0;
         syncs = 0;
-        fail_sync = step > 3 ? step - 3 : 0;
-        assert(!attempt() && !fail_move && syncs >= fail_sync);
+        EXPECT_AFTER(fail_sync = step > 3 ? step - 3 : 0, !attempt() && !fail_move && syncs >= fail_sync);
         fail_sync = 0;
         fail_write = false;
         for (size_t i = 0; i < 2; ++i) {

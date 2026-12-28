@@ -134,15 +134,13 @@ static void refused(int result, const char *reason)
 static void no_resume(const char *reason, int result)
 {
     deneb_print_state_t state = svc.status.state;
-    refused(submit("RESUME<{}"), reason);
-    assert(deneb_command_reply_result(reply, strlen(reply)) == result);
+    EXPECT_AFTER(refused(submit("RESUME<{}"), reason), deneb_command_reply_result(reply, strlen(reply)) == result);
     assert(svc.status.state == state);
 }
 
 static void held_back(const char *reason, int result)
 {
-    no_resume(reason, result);
-    assert(svc.status.state == DENEB_PRINT_STATE_PAUSED && !svc.status.head_t_set);
+    EXPECT_AFTER(no_resume(reason, result), svc.status.state == DENEB_PRINT_STATE_PAUSED && !svc.status.head_t_set);
 }
 
 /* Print until the controller has this line, then pause. */
@@ -151,8 +149,7 @@ static void pause_after(const char *line)
     RUN_UNTIL(fake_find(&f, first, line) < f.count, 20);
     assert(!submit("PAUSE<{}"));
     no_resume("pause/resume already pending", -1);
-    RUN_UNTIL(svc.status.state == DENEB_PRINT_STATE_PAUSED, 50);
-    assert(!f.target[0] && f.target[1] == 60);
+    EXPECT_AFTER(RUN_UNTIL(svc.status.state == DENEB_PRINT_STATE_PAUSED, 50), !f.target[0] && f.target[1] == 60);
 }
 
 static void wait_minutes(int minutes)
@@ -377,8 +374,7 @@ static void test_refused(void)
     for (int hot = 0; hot < 2; ++hot) {
         for (size_t i = 0; i < sizeof(raw) / sizeof(*raw); ++i) {
             snprintf(frame, sizeof(frame), "GCODE<[\"%s\"]", raw[i]);
-            refused(submit(frame), "");
-            assert(!strstr(reply, "bad command"));
+            EXPECT_AFTER(refused(submit(frame), ""), !strstr(reply, "bad command"));
         }
         if (!hot)
             heat(210);
@@ -484,8 +480,7 @@ static void test_cancelled(void)
             assert(!action("set", 0));
         }
         assert(svc.park.stage == DENEB_PARK_CLOSING);
-        no_resume("material change in progress", DENEB_COMMAND_CHANGING);
-        assert(!reported("materialPhase"));
+        EXPECT_AFTER(no_resume("material change in progress", DENEB_COMMAND_CHANGING), !reported("materialPhase"));
         RUN_UNTIL(idle_change(), 50);
         assert(svc.status.manual_state == (i == WAITING || i == CLOSING ?
                                            DENEB_MANUAL_COMPLETE : DENEB_MANUAL_CANCELLED));
