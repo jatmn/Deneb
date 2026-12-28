@@ -1232,7 +1232,7 @@ async function settings() {
     const updates = [];
     let ssh = false;
     const preferences = {};
-    function preference(name, save) {
+    function preference(name, key, save) {
         const [card, button, result] = addFields([name + '-card', name + '-toggle', name + '-result'], element);
         result.scrollIntoView = options => assert.equal(options.block, 'nearest');
         async function readOff() {
@@ -1247,10 +1247,19 @@ async function settings() {
             assert.ok(card.hidden && !retry.hidden);
             await readOff();
         }
-        return {card, button, result, save, readOff, readUnavailable};
+        // Acknowledgment alone cannot confirm a switch if its read-back fails.
+        async function lostReadBack() {
+            app.api.put = async () => {
+                preferences[name] = null;
+                return {saved: true, [key]: true};
+            };
+            await save();
+            assert.ok(card.hidden && !retry.hidden);
+        }
+        return {card, button, result, save, readOff, readUnavailable, lostReadBack};
     }
-    const sound = preference('sound', () => app.saveTouchSound());
-    const policy = preference('policy', () => app.saveJobPolicy());
+    const sound = preference('sound', 'touch_sound', () => app.saveTouchSound());
+    const policy = preference('policy', 'reject_job_warnings', () => app.saveJobPolicy());
     let formatSupported = false;
     let cardProblem = null;
     let releaseBuilt = false;
@@ -1356,14 +1365,8 @@ async function settings() {
     await app.loadSettings();
     assert.equal(sound.button['aria-disabled'], 'false');
     assert.equal(sound.button['aria-pressed'], 'false');
-    // The write is acknowledged but its read-back fails, so nothing is confirmed.
     const soundPut = app.api.put;
-    app.api.put = async () => {
-        preferences.sound = null;
-        return {saved: true, touch_sound: true};
-    };
-    await app.saveTouchSound();
-    assert.ok(sound.card.hidden && !retry.hidden);
+    await sound.lostReadBack();
     await sound.readOff();
     assert.equal(sound.result.textContent, '', 'Retry never shows Saved beside an unconfirmed value');
     app.api.put = soundPut;
@@ -1427,12 +1430,7 @@ async function settings() {
     assert.notEqual(policy.result.textContent, app.i18n.t('web.ssh.saved'));
     assert.equal(policy.result.textContent, app.i18n.t('web.settings.changed'));
     assert.equal(policy.card.hidden, false);
-    app.api.put = async () => {
-        preferences.policy = null;
-        return {saved: true, reject_job_warnings: true};
-    };
-    await app.saveJobPolicy();
-    assert.ok(policy.card.hidden && !retry.hidden);
+    await policy.lostReadBack();
     assert.equal(app.saveJobPolicy(), undefined);
     preferences.policy = false;
     app.api.put = put;
@@ -1678,16 +1676,14 @@ async function sdFormat(app, enable) {
         requests.push(['confirm', question]);
         return answer;
     };
-    app.api.post = async (url, body) => {
+    const respond = getReply => async (url, body) => {
         requests.push([url, body]);
-        if (reply instanceof Error) throw reply;
-        return reply;
+        const response = getReply();
+        if (response instanceof Error) throw response;
+        return response;
     };
-    app.api.put = async (url, body) => {
-        requests.push([url, body]);
-        if (formatted instanceof Error) throw formatted;
-        return formatted;
-    };
+    app.api.post = respond(() => reply);
+    app.api.put = respond(() => formatted);
     await app.loadSettings();
     assert.equal(button.disabled, true);
     assert.equal(result.textContent, app.i18n.t('web.sd.disabled'));

@@ -67,8 +67,7 @@ static int command(const char *frame)
 static int macro(const char *lines)
 {
     char reply[256];
-    FILE *file = fopen("range.gcode", "w");
-    assert(file && fputs(lines, file) >= 0 && !fclose(file));
+    put("range.gcode", lines);
     (void)deneb_gcode_control_run_file(&svc, "range.gcode", reply, sizeof(reply));
     assert(!remove("range.gcode"));
     run(30);
@@ -199,8 +198,7 @@ static void job(const char *lines)
 {
     char reply[256];
     bool parked = false;
-    FILE *file = fopen("range.gcode", "w");
-    assert(file && fputs(lines, file) >= 0 && !fclose(file));
+    put("range.gcode", lines);
     assert(!fake_send(&svc, "JOB<{\"file\":\"range.gcode\"}", reply, sizeof(reply)));
     for (int i = 0; i < 2000 && svc.status.state != DENEB_PRINT_STATE_COMPLETE; ++i) {
         fake_turn(&f, &svc, 20);

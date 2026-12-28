@@ -5,7 +5,7 @@
 #include "diagnostics_sd.h"
 #include "sd_card.h"
 
-#include "fixture_file.h"
+#include "../../common/tests/fixture_file.h"
 #include <assert.h>
 #include <dirent.h>
 #include <errno.h>

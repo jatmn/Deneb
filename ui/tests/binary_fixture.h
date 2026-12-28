@@ -11,6 +11,24 @@
 #include <stdint.h>
 #include <stdlib.h>
 
+/* Fill [first, limit) with identical jobs or update candidates. Use the
+ * same pattern with mode 0 to remove the files this test owns. */
+static inline void numbered_files(const char *pattern, int first, int limit,
+                                  mode_t mode, const void *bytes, size_t size)
+{
+    char path[160];
+    for (int i = first; i < limit; ++i) {
+        int n = snprintf(path, sizeof(path), pattern, i);
+        assert(n > 0 && (size_t)n < sizeof(path));
+        if (mode) {
+            int fd = open(path, O_CREAT | O_EXCL | O_WRONLY, mode);
+            assert(fd >= 0 && write(fd, bytes, size) == (ssize_t)size && !close(fd));
+        } else {
+            assert(!unlink(path));
+        }
+    }
+}
+
 /* A small header and an optional second write model even oversized USB files. */
 static inline void store_sparse(const char *name, uint64_t size, const void *head, size_t head_length,
                                 const void *tail, size_t tail_length, uint64_t tail_offset)

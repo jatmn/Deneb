@@ -14,7 +14,7 @@
 #include "record_file.h"
 #include "status_state.h"
 
-#include "fixture_file.h"
+#include "../../common/tests/fixture_file.h"
 #include <assert.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -186,10 +186,7 @@ int __wrap_fstat(int fd, struct stat *s)
 
 static void fixture(int value)
 {
-    FILE *f = fopen("sample.gcode", "w");
-    assert(f);
-    assert(fprintf(f, ";TIME:42\nM105 ;%d\n", value) > 0);
-    assert(!fclose(f));
+    put_format("sample.gcode", "w", ";TIME:42\nM105 ;%d\n", value);
 }
 
 static deneb_print_service_t svc;
@@ -956,8 +953,7 @@ static void check_admission(void)
     };
     for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); ++i) {
         const char *expected = bad[i][1];
-        FILE *f = fopen("sample.gcode", "w");
-        assert(f && fprintf(f, "; test\r\nG1 X1\r\n%s", bad[i][0]) > 0 && !fclose(f));
+        put_format("sample.gcode", "w", "; test\r\nG1 X1\r\n%s", bad[i][0]);
         review_sample(frame);
         expect_refusal(frame, expected);
         expect_refusal(job, expected);
@@ -1030,8 +1026,7 @@ static void check_admission(void)
     assert(deneb_set_reject_job_warnings(true) && deneb_reject_job_warnings() == 1);
 
     /* Split the first CRLF across 64 KiB reads, then stream two commands. */
-    FILE *crlf = fopen("sample.gcode", "w");
-    assert(crlf && fprintf(crlf, ";%65534s\r\nG1 X1\r\nG1 X2\r\n", "") > 0 && !fclose(crlf));
+    put_format("sample.gcode", "w", ";%65534s\r\nG1 X1\r\nG1 X2\r\n", "");
     assert(accepted(job) && svc.job_active);
     assert(deneb_gcode_stream_next(&svc.job_stream, line, sizeof(line)) == 1);
     assert(!strcmp(line, "G1 X1") && svc.job_stream.line_number == 2);
@@ -1369,9 +1364,7 @@ int main(void)
 
     mask_times = 0;
     /* The token ends at the metadata lookahead even for longer jobs. */
-    FILE *large = fopen("sample.gcode", "w");
-    assert(large && fprintf(large, "G1 X1\n;%*s\n", (int)DENEB_REVIEW_BYTES, "") > 0);
-    assert(!fclose(large));
+    put_format("sample.gcode", "w", "G1 X1\n;%*s\n", (int)DENEB_REVIEW_BYTES, "");
     review_sample(frame);
     change_review = 1;
     refuse(frame);

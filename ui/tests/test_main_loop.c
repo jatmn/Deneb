@@ -403,33 +403,28 @@ int main(void)
 {
     check_log_header();
 
-    /* Six 8 ms waits before the backend deadline shortens the next wait. */
-    reset_fixture(UINT32_MAX - 4, 50, 8, 0);
-    run_main_loop();
-    assert(sleeps == 7 && status_polls == 1 && conflict_checks == 1);
+    /* The backend shortens the seventh wait across wrap. Polling can
+     * also consume part of an LVGL period or pass both deadlines. */
+    const struct { uint64_t start; uint32_t duration, cost, waits, polls; } periods[] = {
+        {UINT32_MAX - 4, 50, 0, 7, 1},
+        {2000, 8, 5, 1, 1},
+        {2000, 81, 73, 1, 2},
+    };
+    for (size_t i = 0; i < sizeof(periods) / sizeof(*periods); ++i) {
+        reset_fixture(periods[i].start, periods[i].duration, 8, periods[i].cost);
+        run_main_loop();
+        assert(sleeps == periods[i].waits && status_polls == periods[i].polls && conflict_checks == 1);
+    }
 
-    /* A 5 ms poll leaves 3 ms until the 8 ms LVGL deadline. */
-    reset_fixture(2000, 8, 8, 5);
-    run_main_loop();
-    assert(sleeps == 1 && status_polls == 1 && conflict_checks == 1);
-
-    /* A slow poll passes both the LVGL and backend deadlines. */
-    reset_fixture(2000, 81, 8, 73);
-    run_main_loop();
-    assert(sleeps == 1 && status_polls == 2 && conflict_checks == 1);
-
-    /* Without a ready LVGL timer, the conflict deadline can beat the backend. */
-    reset_fixture(4000, 1008, LV_NO_TIMER_READY, 5);
-    run_main_loop();
-    assert(status_polls == 21 && conflict_checks == 2 && conflict_prompts == 1);
-    assert(prompt_evaluated);
-    assert(notice_checks == 1 && notice_prompts == 0);
-
-    /* A pending notice opens once. A later conflict still takes precedence. */
-    reset_fixture(4000, 1008, LV_NO_TIMER_READY, 5);
-    notice_waiting = true;
-    run_main_loop();
-    assert(notice_checks == 1 && notice_prompts == 1 && conflict_prompts == 1 && !cleared);
+    /* Without a ready LVGL timer the conflict deadline can beat the
+     * backend, even after a pending notice opened. */
+    for (int pending = 0; pending <= 1; ++pending) {
+        reset_fixture(4000, 1008, LV_NO_TIMER_READY, 5);
+        notice_waiting = pending;
+        run_main_loop();
+        assert(status_polls == 21 && conflict_checks == 2 && conflict_prompts == 1);
+        assert(prompt_evaluated && !cleared && notice_checks == 1 && notice_prompts == pending);
+    }
 
     /* A visible notice gets a dismissal check when no conflict takes priority. */
     reset_fixture(4000, 50, LV_NO_TIMER_READY, 0);

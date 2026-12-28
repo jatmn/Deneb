@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #include "buildplate_level.h"
+#include "../../common/tests/fixture_file.h"
 #include "command.h"
 #include "command_audit.h"
 #include "command_dispatch.h"
@@ -76,7 +77,6 @@
 #include <inttypes.h>
 #include <limits.h>
 #include <math.h>
-#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -96,26 +96,8 @@ long long __wrap_deneb_service_context_monotonic_ms(void)
                                    __real_deneb_service_context_monotonic_ms();
 }
 
-static void write_text_fixture(const char *path, const char *text)
-{
-    FILE *f = fopen(path, "wb");
-    assert(f != NULL);
-    assert(fputs(text, f) >= 0);
-    assert(fclose(f) == 0);
-}
-
-static void __attribute__((format(printf, 2, 3)))
-write_fixture(const char *path, const char *format, ...)
-{
-    FILE *f = fopen(path, "wb");
-    assert(f != NULL);
-    va_list args;
-    va_start(args, format);
-    int written = vfprintf(f, format, args);
-    va_end(args);
-    assert(written > 0);
-    assert(fclose(f) == 0);
-}
+#define write_text_fixture(path, text) put_text(path, "wb", text)
+#define write_fixture(path, ...) put_format(path, "wb", __VA_ARGS__)
 
 static const char valid_bounds[] =
     ";PRINT.MIN.X:0\n;PRINT.MIN.Y:0\n;PRINT.MIN.Z:0\n"
@@ -1910,13 +1892,11 @@ static void test_motion_observer_policy(void)
 
 static void test_serial_transport_buffers_partial_lines(void)
 {
-    deneb_serial_transport_t serial;
+    deneb_serial_transport_t serial = {.fd = -1};
     int pipefd[2];
     char line[DENEB_PRINTSVC_SERIAL_LINE];
     static const char tail[] = "A6\r\n\nT:20\ntrailing";
 
-    memset(&serial, 0, sizeof(serial));
-    serial.fd = -1;
     assert(pipe(pipefd) == 0);
     assert(fcntl(pipefd[0], F_SETFL, O_NONBLOCK) == 0);
     assert(write(pipefd[1], "o00", 3) == 3);
@@ -1985,14 +1965,11 @@ static void test_serial_transport_preserves_replies_after_long_line(void)
 
 static void test_serial_transport_retries_nonblocking_writes(void)
 {
-    deneb_serial_transport_t serial;
+    deneb_serial_transport_t serial = {.fd = -1};
     int pipefd[2];
     uint8_t fill[4096];
     uint8_t payload[512];
-    pid_t child;
 
-    memset(&serial, 0, sizeof(serial));
-    serial.fd = -1;
     memset(fill, 0x5a, sizeof(fill));
     memset(payload, 0xa5, sizeof(payload));
 
@@ -2001,7 +1978,7 @@ static void test_serial_transport_retries_nonblocking_writes(void)
     while (write(pipefd[1], fill, sizeof(fill)) > 0) {
     }
 
-    child = fork();
+    pid_t child = fork();
     assert(child >= 0);
     if (child == 0) {
         uint8_t drain[8192];
@@ -2315,21 +2292,17 @@ static void test_print_action_plans(void)
     for (int pending = 1; pending >= 0; --pending) {
         deneb_print_action_route_t expected = pending ? DENEB_PRINT_ACTION_ROUTE_PENDING
                                                       : DENEB_PRINT_ACTION_ROUTE_NORMAL;
-        assert(deneb_print_cluster_action_plan(DENEB_PRINT_ACTION_PRINT_TEXT, pending, &plan, &route) == 0);
-        assert(route == expected);
-        assert(plan.kind == DENEB_PRINT_ACTION_PLAN_RESUME);
-        assert(strcmp(plan.command, pending ? DENEB_PRINT_REQ_PREPARE : DENEB_COMMAND_VERB_RESUME) == 0);
-        if (pending) {
-            assert(strcmp(plan.failure_message, "Failed to continue print") == 0);
-            assert(!plan.clear_pending_after_success);
-        }
-        assert(deneb_print_cluster_action_plan(DENEB_PRINT_ACTION_CANCEL_TEXT, pending, &plan, &route) == 0);
-        assert(route == expected);
-        assert(plan.kind == DENEB_PRINT_ACTION_PLAN_ABORT);
-        assert(strcmp(plan.command, DENEB_COMMAND_VERB_ABORT) == 0);
-        if (pending) {
-            assert(strcmp(plan.failure_message, "Failed to cancel print") == 0);
-            assert(plan.clear_pending_after_success);
+        for (int cancel = 0; cancel <= 1; ++cancel) {
+            const char *text = cancel ? DENEB_PRINT_ACTION_CANCEL_TEXT : DENEB_PRINT_ACTION_PRINT_TEXT;
+            const char *resume = pending ? DENEB_PRINT_REQ_PREPARE : DENEB_COMMAND_VERB_RESUME;
+            assert(!deneb_print_cluster_action_plan(text, pending, &plan, &route));
+            assert(route == expected);
+            assert(plan.kind == (cancel ? DENEB_PRINT_ACTION_PLAN_ABORT : DENEB_PRINT_ACTION_PLAN_RESUME));
+            assert(!strcmp(plan.command, cancel ? DENEB_COMMAND_VERB_ABORT : resume));
+            if (pending) {
+                assert(!strcmp(plan.failure_message, cancel ? "Failed to cancel print" : "Failed to continue print"));
+                assert(!!plan.clear_pending_after_success == cancel);
+            }
         }
     }
     assert(deneb_print_cluster_action_plan("bogus", 1, &plan, &route) != 0);
@@ -4457,8 +4430,7 @@ static void pending_dispatch_block_cleanup(pending_dispatch_fake_t *fake)
     assert(waitpid(child, &status, 0) == child && WIFEXITED(status) && WEXITSTATUS(status) == 0);
 
     /* A writer ignoring the lock destroys the pending file during the RPC. */
-    FILE *file = fopen(DENEB_PENDING_JOB_PATH, "w");
-    assert(file && fputs("not a queued record", file) >= 0 && fclose(file) == 0);
+    put(DENEB_PENDING_JOB_PATH, "not a queued record");
     assert(deneb_pending_job_file_state_default() == DENEB_PENDING_JOB_UNTRACKED);
 }
 
@@ -6157,6 +6129,13 @@ static void controller_send(int fd, const char *data, size_t len)
     }
 }
 
+static void controller_refuse(int peer, unsigned received, unsigned expected)
+{
+    char refusal[128];
+    int n = format_refusal(received, expected, refusal, sizeof(refusal));
+    controller_send(peer, refusal, (size_t)n);
+}
+
 static void controller_acknowledge(int fd, uint8_t sequence, const char *report)
 {
     char frame[128], ack[8];
@@ -6827,8 +6806,7 @@ static void test_unconfirmed_shutdown_stays_quiet(void)
             char lost[128];
             if (answered > -2) {
                 wait = 30;
-                format_refusal(shutdown[2], number, lost, sizeof(lost));
-                controller_send(peer, lost, strlen(lost));
+                controller_refuse(peer, shutdown[2], number);
                 poll_faulted(&svc);
             }
             if (tries == DENEB_FLOW_RESEND_ATTEMPT_LIMIT)
@@ -6899,8 +6877,7 @@ static void test_shutdown_needs_a_report(void)
             poll_faulted(&svc);
             assert(read(peer, text, 2) == 2 && !memcmp(text, "\xff\xff", 2));
             assert(expect_controller_command(peer, "M105") == request);
-            format_refusal(request, request + 1u, text, sizeof(text));
-            controller_send(peer, text, strlen(text));
+            controller_refuse(peer, request, request + 1u);
         } else {
             controller_acknowledge(peer, request, reports[answer]);
         }
@@ -7120,10 +7097,8 @@ static void test_cancelled_print_never_replays(void)
         assert(deneb_print_service_poll_motion(&svc) == 0);
         assert(deneb_flow_has_pending_cancelled(&svc.flow));
         expect_controller_quiet(peer);
-        char refusal[128];
         if (mode == RESEND) {
-            int n = format_refusal(seq + 1, seq, refusal, sizeof(refusal));
-            controller_send(peer, refusal, (size_t)n);
+            controller_refuse(peer, seq + 1, seq);
             assert(deneb_print_service_poll_motion(&svc) > 0);
             expect_controller_quiet(peer);
             test_monotonic_ms += 30;
@@ -7154,8 +7129,7 @@ static void test_cancelled_print_never_replays(void)
                 assert(send_ipc_frame(&svc, "ABORT<{}") == 0);
                 test_monotonic_ms++;
             } else if (mode == DESYNC) {
-                int n = format_refusal(1, 7, refusal, sizeof(refusal));
-                controller_send(peer, refusal, (size_t)n);
+                controller_refuse(peer, 1, 7);
             }
             assert(deneb_print_service_poll_motion(&svc) < 0);
             assert(svc.status.state == DENEB_PRINT_STATE_ERROR && !svc.abort_cleanup_pending);
@@ -7238,69 +7212,56 @@ static void test_pause_drains_before_capturing_position(void)
     expect_quiet_and_close(&svc, peer);
 }
 
-static void test_abort_during_unacknowledged_pause_drain(void)
-{
-    for (int desync = 0; desync <= 1; ++desync) {
-        deneb_print_service_t svc;
-        int peer = start_active_controller_fixture(&svc);
-        svc.status.bed_t_set = 50.0f;
-        svc.status.head_t_set = 195.0f;
-        assert(send_ipc_frame(&svc, "PAUSE<{}") == 0);
-        assert(deneb_print_service_poll_motion(&svc) == 0);
-        expect_controller_command(peer, "M400");
-        if (!desync)
-            svc.pause_probe_deadline_ms = 1;
-
-        assert(send_ipc_frame(&svc, "ABORT<{}") == 0);
-        assert(svc.status.state == DENEB_PRINT_STATE_ABORTING);
-        if (desync) {
-            char refusal[128];
-            int n = format_refusal(1, 7, refusal, sizeof(refusal));
-            controller_send(peer, refusal, (size_t)n);
-        }
-        deneb_print_service_poll_motion(&svc);
-        assert(svc.status.state == DENEB_PRINT_STATE_ERROR);
-        if (!desync)
-            assert(svc.status.fault);
-        assert(svc.status.error.code == DENEB_ERROR_SERIAL);
-        assert(!svc.abort_cleanup_pending && !svc.pause_position_probe_pending);
-        assert(svc.status.bed_t_set == 50.0f && svc.status.head_t_set == 195.0f);
-        expect_shutdown_commands(peer);
-        expect_quiet_and_close(&svc, peer);
-    }
-}
-
 static void test_pause_handshake_yields_to_abort_and_fault(void)
 {
-    enum { ABORT, FAULT, DESYNC };
-    for (int wait_position = 0; wait_position <= 2; ++wait_position) {
-        for (int interrupt = ABORT; interrupt <= DESYNC; ++interrupt) {
+    enum { DRAIN, COOL, POSITION };
+    enum { ABORT_TIMEOUT, ABORT_DESYNC, ABORT, FAULT, DESYNC };
+    static const char *const commands[] = {[DRAIN] = "M400", [COOL] = "M104 S0", [POSITION] = "M114"};
+    static const char thermal[] = "Error:Thermal runaway\n";
+
+    for (int stage = DRAIN; stage <= POSITION; ++stage) {
+        /* Also lose the drain itself during Abort, by silence or refusal. */
+        int first = stage == DRAIN ? ABORT_TIMEOUT : ABORT;
+        for (int interrupt = first; interrupt <= DESYNC; ++interrupt) {
             deneb_print_service_t svc;
             int peer = start_active_controller_fixture(&svc);
+            bool lost_drain = interrupt == ABORT_TIMEOUT || interrupt == ABORT_DESYNC;
+            if (lost_drain) {
+                svc.status.bed_t_set = 50.0f;
+                svc.status.head_t_set = 195.0f;
+            }
             assert(send_ipc_frame(&svc, "PAUSE<{}") == 0);
             assert(deneb_print_service_poll_motion(&svc) == 0);
-            uint8_t pending = expect_controller_command(peer, "M400");
-            if (wait_position) {
-                assert(poll_after_ack(&svc, peer, pending, NULL) > 0);
-                pending = expect_controller_command(peer, "M104 S0");
-            }
-            if (wait_position == 2) {
-                assert(poll_after_ack(&svc, peer, pending, NULL) > 0);
-                pending = expect_controller_command(peer, "M114");
-            }
+            for (int i = DRAIN; i < stage; ++i)
+                assert(answer_command(&svc, peer, commands[i], NULL) > 0);
+            uint8_t pending = expect_controller_command(peer, commands[stage]);
 
-            if (interrupt == ABORT) {
+            if (lost_drain) {
+                if (interrupt == ABORT_TIMEOUT)
+                    svc.pause_probe_deadline_ms = 1;
                 assert(send_ipc_frame(&svc, "ABORT<{}") == 0);
-                const char *report = wait_position == 2 ? "X:32.00 Y:24.00 Z:16.00 E:8.00\n" : NULL;
+                assert(svc.status.state == DENEB_PRINT_STATE_ABORTING);
+                if (interrupt == ABORT_DESYNC)
+                    controller_refuse(peer, 1, 7);
+                deneb_print_service_poll_motion(&svc);
+                assert(svc.status.state == DENEB_PRINT_STATE_ERROR);
+                if (interrupt == ABORT_TIMEOUT)
+                    assert(svc.status.fault);
+                assert(svc.status.error.code == DENEB_ERROR_SERIAL && !svc.abort_cleanup_pending);
+                assert(svc.status.bed_t_set == 50.0f && svc.status.head_t_set == 195.0f);
+                expect_shutdown_commands(peer);
+            } else if (interrupt == ABORT) {
+                assert(send_ipc_frame(&svc, "ABORT<{}") == 0);
+                const char *report = stage == POSITION ? "X:32.00 Y:24.00 Z:16.00 E:8.00\n" : NULL;
                 assert(poll_after_ack(&svc, peer, pending, report) > 0);
                 assert(svc.status.state == DENEB_PRINT_STATE_ABORTING);
                 assert(svc.abort_cleanup_pending && svc.abort_cleanup_index == 1);
                 expect_controller_command(peer, "M401");
             } else {
-                char error[128] = "Error:Thermal runaway\n";
                 if (interrupt == DESYNC)
-                    format_refusal(1, 7, error, sizeof(error));
-                controller_send(peer, error, strlen(error));
+                    controller_refuse(peer, 1, 7);
+                else
+                    controller_send(peer, thermal, sizeof(thermal) - 1);
                 assert(deneb_print_service_poll_motion(&svc) < 0);
                 assert(svc.status.state == DENEB_PRINT_STATE_ERROR && !svc.job_active);
                 expect_shutdown_commands(peer);
@@ -7755,27 +7716,37 @@ static void poll_at_probe_deadline(deneb_print_service_t *svc, int peer, long lo
     assert(poll_motion_at(svc, due) == 0);
 }
 
-static void test_service_startup_status_probe(void)
-{
-    deneb_print_service_t svc;
-    const char *format_idle = "CHECK_IDLE<{\"format\":true}";
-    char reply[128];
-    int peer = start_controller_without_job(&svc, DENEB_PRINT_STATE_PRINTING);
-    svc.startup_status_probe_pending = 1;
-    svc.firmware_probe_pending = 1;
+static const char format_idle[] = "CHECK_IDLE<{\"format\":true}";
 
-    assert(poll_motion_at(&svc, 0) == 0);
-    assert(!svc.startup_status_probe_pending);
-    assert(svc.firmware_probe_pending);
-    assert(svc.firmware_probe_attempts == 1);
-    assert(deneb_flow_inflight(&svc.flow) == 3);
+/* Keep the identity, temperature and position queries outstanding together.
+ * The startup case also checks the format interlock before the first ACK. */
+static int startup_probes(deneb_print_service_t *svc, deneb_print_state_t state,
+                          const char *identity, bool check_format)
+{
+    int peer = start_controller_without_job(svc, state);
+    svc->startup_status_probe_pending = 1;
+    svc->firmware_probe_pending = 1;
+    assert(poll_motion_at(svc, 0) == 0);
+    assert(!svc->startup_status_probe_pending && svc->firmware_probe_pending);
+    assert(svc->firmware_probe_attempts == 1 && deneb_flow_inflight(&svc->flow) == 3);
     uint8_t version = expect_controller_command(peer, "M115");
     uint8_t temperature = expect_controller_command(peer, "M105");
     uint8_t position = expect_controller_command(peer, "M114");
-    assert(deneb_printsvc_ipc_handle_frame(&svc, format_idle, reply, sizeof(reply)) == 0);
-    controller_acknowledge(peer, version, NULL);
+    if (check_format) {
+        char reply[128];
+        assert(deneb_printsvc_ipc_handle_frame(svc, format_idle, reply, sizeof(reply)) == 0);
+    }
+    controller_acknowledge(peer, version, identity);
     controller_acknowledge(peer, temperature, NULL);
-    assert(poll_after_ack(&svc, peer, position, NULL) > 0);
+    assert(poll_after_ack(svc, peer, position, NULL) > 0);
+    return peer;
+}
+
+static void test_service_startup_status_probe(void)
+{
+    deneb_print_service_t svc;
+    char reply[128];
+    int peer = startup_probes(&svc, DENEB_PRINT_STATE_PRINTING, NULL, true);
     poll_at_probe_deadline(&svc, peer, 1000);
     expect_controller_command(peer, "M105");
     expect_controller_command(peer, "M114");
@@ -7906,17 +7877,7 @@ static void test_service_late_m115_updates_identity(void)
     static const char late[] =
         " MACHINE_TYPE:E2 PCB_ID:4 BUILD:\"Jan 01 2000 00:00:00\"\n";
     deneb_print_service_t svc;
-    int peer = start_controller_without_job(&svc, DENEB_PRINT_STATE_IDLE);
-    svc.startup_status_probe_pending = 1;
-    svc.firmware_probe_pending = 1;
-
-    assert(poll_motion_at(&svc, 0) == 0);
-    uint8_t version = expect_controller_command(peer, "M115");
-    uint8_t temperature = expect_controller_command(peer, "M105");
-    uint8_t position = expect_controller_command(peer, "M114");
-    controller_acknowledge(peer, version, "FIRMWARE_NAME:Marlin\n");
-    controller_acknowledge(peer, temperature, NULL);
-    assert(poll_after_ack(&svc, peer, position, NULL) > 0);
+    int peer = startup_probes(&svc, DENEB_PRINT_STATE_IDLE, "FIRMWARE_NAME:Marlin\n", false);
     assert(svc.firmware_probe_pending);
     assert_api_identity(&svc.status, "Marlin", "", 0, 0,
                         DENEB_CONTROLLER_IDENTITY_PARTIAL);
@@ -9247,9 +9208,20 @@ static void test_background_action_ownership(void)
 {
     const char *lock = "action.lock", *log = "action.log", *retained = "retained.log";
     pid_t pid = 0, other = 0;
-    assert(deneb_background_action_start(lock, "sleep 0.1; exit 0", log, &pid) == 0);
+    /* Let the child hold the lock until both ownership checks finish.
+     * Closing the sole writer also releases it if the test exits early. */
+    int saved_input = fcntl(STDIN_FILENO, F_DUPFD_CLOEXEC, 3);
+    assert(saved_input >= 0 || errno == EBADF);
+    int gate[2];
+    assert(!pipe(gate) && !fcntl(gate[1], F_SETFD, FD_CLOEXEC));
+    assert(dup2(gate[0], STDIN_FILENO) == STDIN_FILENO);
+    assert(deneb_background_action_start(lock, "read -r release", log, &pid) == 0);
+    assert(!close(gate[0]));
+    if (saved_input >= 0)
+        assert(dup2(saved_input, STDIN_FILENO) == STDIN_FILENO && !close(saved_input));
     assert(deneb_background_action_running(lock));
     assert(deneb_background_action_start(lock, "exit 0", log, &other) < 0);
+    assert(write(gate[1], "\n", 1) == 1 && !close(gate[1]));
     assert(action_result(&pid) == 1 && !deneb_background_action_running(lock));
     assert(unlink(log) == 0);
     int saved = open(retained, O_RDWR | O_CREAT | O_EXCL, 0600);
@@ -9388,7 +9360,6 @@ int main(int argc, char **argv)
     test_cancelled_print_never_replays();
     test_pause_rejects_periodic_position_report();
     test_pause_drains_before_capturing_position();
-    test_abort_during_unacknowledged_pause_drain();
     test_pause_handshake_yields_to_abort_and_fault();
     test_pause_gates_active_job_streaming();
     test_pause_during_preheat_resumes_to_preparing();

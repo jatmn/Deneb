@@ -84,18 +84,9 @@ int __wrap_getifaddrs(struct ifaddrs **all)
 }
 void __wrap_freeifaddrs(struct ifaddrs *all) { assert(all); }
 
-static void press(lv_obj_t *root, const char *caption)
-{
-    lv_obj_t *text = find_label(root, caption);
-    assert(text);
-    lv_obj_t *btn = lv_obj_get_parent(text);
-    assert(lv_obj_check_type(btn, &lv_button_class) && !lv_obj_is_disabled(btn));
-    lv_obj_send_event(btn, LV_EVENT_CLICKED, NULL);
-}
-
 static void click(const char *key)
 {
-    press(lv_screen_active(), locale_get(key));
+    tap_enabled(visible_button(locale_get(key)));
 }
 
 static void await_result(const char *key)
@@ -157,7 +148,7 @@ static void check_followed(void)
  * actual keys, including spaces, a quote and a shift on each keyboard. */
 static void tap(const char *text)
 {
-    press(lv_layer_top(), text);
+    tap_enabled(button_in(lv_layer_top(), text));
 }
 
 static void enter_name(void)
@@ -318,16 +309,6 @@ static void test_setup_wifi(const char *locales)
     assert(uci_reads == reads);
 }
 
-static lv_obj_t *find_switch(lv_obj_t *obj)
-{
-    if (lv_obj_check_type(obj, &lv_switch_class)) return obj;
-    for (uint32_t i = 0; i < lv_obj_get_child_count(obj); i++) {
-        lv_obj_t *found = find_switch(lv_obj_get_child(obj, i));
-        if (found) return found;
-    }
-    return NULL;
-}
-
 /* The guide's time-sync examples. A Wi-Fi import reaches the time-sync
  * restart only after it saved and powered on the station, so its example
  * shows Wi-Fi on and saved. An Ethernet import leaves Wi-Fi as it was. */
@@ -339,7 +320,7 @@ static void check_time_sync_examples(void)
         screen_mgr_replace(ethernet ? &screen_eth_time_sync_example : &screen_wifi_time_sync_example);
         lv_refr_now(NULL);
         lv_obj_t *root = lv_screen_active();
-        lv_obj_t *power = find_switch(root);
+        lv_obj_t *power = find_widget(root, &lv_switch_class, NULL, false);
         assert(power && lv_obj_has_state(power, LV_STATE_CHECKED) == !ethernet);
         assert(lv_obj_is_disabled(power) == ethernet);
         /* The capture is taken without waiting: the knob must not be moving. */

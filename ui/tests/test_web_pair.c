@@ -107,9 +107,7 @@ static lv_obj_t *button(const char *key)
 
 static void tap(const char *key)
 {
-    lv_obj_t *btn = button(key);
-    assert(!lv_obj_is_disabled(btn));
-    lv_obj_send_event(btn, LV_EVENT_CLICKED, NULL);
+    tap_enabled(button(key));
 }
 
 /* Nothing on the page may be cut off or cover the line below it. */

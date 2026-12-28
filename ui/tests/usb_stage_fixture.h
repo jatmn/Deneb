@@ -2,11 +2,10 @@
 #ifndef DENEB_TEST_USB_STAGE_FIXTURE_H
 #define DENEB_TEST_USB_STAGE_FIXTURE_H
 
+#include "../../common/tests/fixture_file.h"
 #include "print_usb_stage.h"
-#include <assert.h>
 #include <errno.h>
 #include <stdbool.h>
-#include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
 
@@ -21,12 +20,6 @@ int __wrap_fstatat(int fd, const char *name, struct stat *st, int flags)
         return -1;
     }
     return __real_fstatat(fd, name, st, flags);
-}
-
-static void put(const char *path, const char *text)
-{
-    FILE *f = fopen(path, "w");
-    assert(f && fputs(text, f) >= 0 && !fclose(f));
 }
 
 #endif

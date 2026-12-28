@@ -17,14 +17,14 @@ plugin=files/plugins/DenebUM2CNetworkPrinting
 definition=resources/definitions/deneb_ultimaker2_plus_connect.def.json
 meta='{"package_id":"DenebUM2CNetworkPrinting","package_type":"plugin"}'
 
-# write_zip NAME ENTRY BODY [ENTRY BODY]...
-# Entry names are stored exactly as given, so a name with backslashes becomes
-# one archive member whose name contains backslashes.
-write_zip() {
-    local name=$1 stage entry
-    shift
+# Each test supplies a package identity and the exact payload members.
+# Backslashes in an entry name must survive as literal bytes.
+check_layout() {
+    local expected=$1 name=$2 metadata=$3 stage entry
+    shift 3
     stage=$work/stage-$name
     mkdir -p "$stage"
+    printf '%s' "$metadata" > "$stage/package.json"
     while [ "$#" -gt 0 ]; do
         entry=$1
         case "$entry" in
@@ -34,64 +34,28 @@ write_zip() {
         shift 2
     done
     (cd "$stage" && zip -q -r -D -X "$work/$name.curapackage" .)
-}
-
-expect_pass() {
-    if ! bash "$inspect" "$work/$1.curapackage" > "$work/inspect.log" 2>&1; then
-        cat "$work/inspect.log" >&2
-        printf 'expected Cura package layout to pass: %s\n' "$1" >&2
+    local result=pass
+    bash "$inspect" "$work/$name.curapackage" > "$work/inspect.log" 2>&1 || result=fail
+    if [[ $result != "$expected" ]]; then
+        if [[ $result == fail ]]; then cat "$work/inspect.log" >&2; fi
+        printf 'expected Cura package layout to %s: %s\n' "$expected" "$name" >&2
         exit 1
     fi
 }
 
-expect_fail() {
-    if bash "$inspect" "$work/$1.curapackage" > "$work/inspect.log" 2>&1; then
-        printf 'expected Cura package layout to fail: %s\n' "$1" >&2
-        exit 1
-    fi
-}
-
-write_zip good \
-    package.json "$meta" \
-    "$plugin/__init__.py" init \
-    "$plugin/plugin.json" '{}' \
+payload=(
+    "$plugin/__init__.py" init
+    "$plugin/plugin.json" '{}'
     "$plugin/$definition" '{}'
-expect_pass good
-
-write_zip missing \
-    package.json "$meta" \
-    "$plugin/__init__.py" init \
-    "$plugin/$definition" '{}'
-expect_fail missing
-
-write_zip cache \
-    package.json "$meta" \
-    "$plugin/__init__.py" init \
-    "$plugin/plugin.json" '{}' \
-    "$plugin/$definition" '{}' \
-    "$plugin/__pycache__/x.pyc" cache
-expect_fail cache
-
-write_zip nested \
-    package.json "$meta" \
-    "$plugin/__init__.py" init \
-    "$plugin/plugin.json" '{}' \
-    "$plugin/$definition" '{}' \
-    "$plugin/package.json" "$meta"
-expect_fail nested
-
-write_zip identity \
-    package.json '{"package_id":"Other","package_type":"plugin"}' \
-    "$plugin/__init__.py" init \
-    "$plugin/plugin.json" '{}' \
-    "$plugin/$definition" '{}'
-expect_fail identity
-
-write_zip slashes \
-    package.json "$meta" \
+)
+check_layout pass good "$meta" "${payload[@]}"
+check_layout fail missing "$meta" "$plugin/__init__.py" init "$plugin/$definition" '{}'
+check_layout fail cache "$meta" "${payload[@]}" "$plugin/__pycache__/x.pyc" cache
+check_layout fail nested "$meta" "${payload[@]}" "$plugin/package.json" "$meta"
+check_layout fail identity '{"package_id":"Other","package_type":"plugin"}' "${payload[@]}"
+check_layout fail slashes "$meta" \
     'files\plugins\DenebUM2CNetworkPrinting\__init__.py' init \
     'files\plugins\DenebUM2CNetworkPrinting\plugin.json' '{}' \
     'files\plugins\DenebUM2CNetworkPrinting\resources\definitions\deneb_ultimaker2_plus_connect.def.json' '{}'
-expect_fail slashes
 
 printf 'Cura package layout self-test: PASS\n'

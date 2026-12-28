@@ -133,11 +133,8 @@ static bool taken(const char *command)
 
 static void start_print(void)
 {
-    FILE *file = fopen(path, "w");
-    assert(file);
-    fputs("M190 S60\nM109 S210\nM82\nG92 E0\nG0 X20 Y20 Z0.3 F9000\nG1 X40 Y20 E1 F1500\n"
-          "G1 X40 Y40 E2\nG1 X20 Y40 E3\nG1 X20 Y20 E4\nG0 X30 Y30 Z0.6 F9000\nG1 X50 Y30 E5\n", file);
-    assert(!fclose(file));
+    put(path, "M190 S60\nM109 S210\nM82\nG92 E0\nG0 X20 Y20 Z0.3 F9000\nG1 X40 Y20 E1 F1500\n"
+          "G1 X40 Y40 E2\nG1 X20 Y40 E3\nG1 X20 Y20 E4\nG0 X30 Y30 Z0.6 F9000\nG1 X50 Y30 E5\n");
     request("JOB<{\"file\":\"lost.gcode\"}");
 }
 

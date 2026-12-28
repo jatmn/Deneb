@@ -507,16 +507,7 @@ static void click(const char *text)
 /* The page title may equal a button's text, so look only at buttons. */
 static lv_obj_t *find_button(lv_obj_t *object, const char *text)
 {
-    if (lv_obj_is_hidden(object))
-        return NULL;
-    if (lv_obj_check_type(object, &lv_button_class) && find_label(object, text))
-        return object;
-    for (uint32_t i = 0; i < lv_obj_get_child_count(object); i++) {
-        lv_obj_t *button = find_button(lv_obj_get_child(object, i), text);
-        if (button)
-            return button;
-    }
-    return NULL;
+    return find_widget(object, &lv_button_class, text, true);
 }
 
 static lv_obj_t *button(const char *key)
@@ -572,12 +563,18 @@ static void write_job(const char *name, const char *guid, const char *nozzle, co
     free(b.data);
 }
 
-static void select_during_pause(void)
+static void wait_for_files(void)
 {
     for (int i = 0; i < 5000 && (device_running || device_queued); ++i) {
         usleep(1000);
         screen_print.refresh();
     }
+    assert(!device_running && !device_queued);
+}
+
+static void select_during_pause(void)
+{
+    wait_for_files();
     /* The page only picks a file. Status has the controls of the print. */
     observed.is_paused = true;
     click("match.gcode");
@@ -822,15 +819,6 @@ static const char *older_material(void)
     return materials.older;
 }
 
-static void wait_for_files(void)
-{
-    for (int i = 0; i < 5000 && (device_running || device_queued); ++i) {
-        usleep(1000);
-        screen_print.refresh();
-    }
-    assert(!device_running && !device_queued);
-}
-
 static void open_print_files(void)
 {
     screen_mgr_push(&screen_print);
@@ -1032,10 +1020,8 @@ static void check_usb_names(void)
         write_text(path, "G1 X1\n");
     }
     /* One folder, two ordinary names and 30 parts: one more than a page. */
-    for (int i = 0; i < 30; ++i) {
-        snprintf(path, sizeof(path), "usb/Lenses/part%02d.gcode", i);
-        write_text(path, "G1 X1\n");
-    }
+    const char *parts_pattern = "usb/Lenses/part%02d.gcode";
+    numbered_files(parts_pattern, 0, 30, 0666, "G1 X1\n", 6);
     open_print_files();
     click_and_wait_for_files("Lenses");
     unsigned listed = 0, parts = 0;
@@ -1062,10 +1048,7 @@ static void check_usb_names(void)
     assert(listed == 33 && parts == 30 && lens_ufp && lens_gcode && folder_shown);
     screen_mgr_pop();
 
-    for (int i = 0; i < 30; ++i) {
-        snprintf(path, sizeof(path), "usb/Lenses/part%02d.gcode", i);
-        assert(!unlink(path));
-    }
+    numbered_files(parts_pattern, 0, 30, 0, NULL, 0);
     for (size_t i = 0; i < sizeof(macros) / sizeof(*macros); ++i) {
         snprintf(path, sizeof(path), "usb/Lenses/%s", macros[i]);
         assert(!unlink(path));
@@ -1634,10 +1617,7 @@ static void check_delete(void)
     /* The only job of the second page. Stay there while it exists, and show
      * the first page once it is gone, whatever the page said about it. */
     char path[80];
-    for (int i = 0; i < MAX_FILES; ++i) {
-        snprintf(path, sizeof(path), DENEB_PRINT_JOB_SPOOL_DIR "/part%02d.gcode", i);
-        write_text(path, "G1 X1\n");
-    }
+    numbered_files(DENEB_PRINT_JOB_SPOOL_DIR "/part%02d.gcode", 0, MAX_FILES, 0666, "G1 X1\n", 6);
     open_second_page();
     char last[64];
     strcpy(last, file_entries[0].name);

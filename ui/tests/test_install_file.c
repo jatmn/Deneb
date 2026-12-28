@@ -3,28 +3,12 @@
  * substitutes a made-up size and digest for the recorded release values.
  */
 #undef NDEBUG
-#include <errno.h>
-#include <sys/types.h>
-#include <unistd.h>
+#include "sysupgrade_fixture.h"
 
-/* Fail reads on one descriptor that reach past fail_from, to model a stick
- * that stops answering partway through a file. */
-static int fail_fd = -1;
-static off_t fail_from;
-static ssize_t test_pread(int fd, void *buffer, size_t length, off_t offset)
-{
-    if (fd == fail_fd && offset + (off_t)length > fail_from) {
-        errno = EIO;
-        return -1;
-    }
-    return pread(fd, buffer, length, offset);
-}
 #define pread test_pread
 #include "../../common/print/install_file.c"
 #include "../../common/print/install_file_verify.c"
 #include "../../common/print/install_file_usign.c"
-
-#include "sysupgrade_fixture.h"
 
 #include <assert.h>
 #include <fcntl.h>

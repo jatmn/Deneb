@@ -6,9 +6,7 @@
  * UltiMaker identity for a made-up one. No device is touched.
  */
 #undef NDEBUG
-#include <errno.h>
-#include <sys/types.h>
-#include <unistd.h>
+#include "sysupgrade_fixture.h"
 
 static void after_copy(void);
 #define INSTALL_AFTER_COPY() after_copy()
@@ -16,19 +14,8 @@ static void after_copy(void);
 #include "../src/screens/screen_image_update.c"
 #include "../src/screens/screen_image_install.c"
 
-/* Fail reads of one source past an offset, and writes to the private copy,
- * to model a stick that stops answering and a full RAM disk. */
-static int fail_read_fd = -1;
-static off_t fail_read_from;
+/* A full RAM disk fails writes to the private copy. */
 static bool fail_write;
-static ssize_t test_pread(int fd, void *buffer, size_t length, off_t offset)
-{
-    if (fd == fail_read_fd && offset + (off_t)length > fail_read_from) {
-        errno = EIO;
-        return -1;
-    }
-    return pread(fd, buffer, length, offset);
-}
 static ssize_t test_pwrite(int fd, const void *buffer, size_t length, off_t offset)
 {
     if (fail_write) {
@@ -43,8 +30,6 @@ static ssize_t test_pwrite(int fd, const void *buffer, size_t length, off_t offs
 #undef pread
 #undef pwrite
 
-#include "maintenance_fixture.h"
-#include "sysupgrade_fixture.h"
 #include "update_screen_fixture.h"
 
 #include <assert.h>
@@ -195,16 +180,15 @@ static void memory(unsigned long long kib)
 
 /* ---- The copy and the decision on it ---- */
 
-static enum image_install_verdict copy_named(const char *name, int *fd_out)
+static int copy_named(const char *name)
 {
     int fd = image_install_private();
     assert(fd >= 0);
     int source = open(name, O_RDONLY | O_CLOEXEC);
     assert(source >= 0);
-    enum image_install_verdict verdict = image_install_copy(source, fd, NULL);
+    assert(image_install_copy(source, fd, NULL) == IMAGE_INSTALL_COPIED);
     assert(!close(source));
-    *fd_out = fd;
-    return verdict;
+    return fd;
 }
 
 static enum image_install_verdict check_with(int fd, int usign_status, const char *os, const char *controller,
@@ -220,8 +204,7 @@ static enum image_install_verdict check_with(int fd, int usign_status, const cha
 static enum image_install_verdict judge(const char *name, int usign_status, const char *os,
                                         const char *controller)
 {
-    int fd;
-    assert(copy_named(name, &fd) == IMAGE_INSTALL_COPIED);
+    int fd = copy_named(name);
     struct image_install_plan plan;
     enum image_install_verdict verdict = check_with(fd, usign_status, os, controller, &plan);
     image_install_discard(fd);
@@ -327,10 +310,10 @@ static void check_copy_failures(void)
     int source = open("usb/update.deneb", O_RDONLY | O_CLOEXEC);
     assert(fd >= 0 && source >= 0);
     /* The stick stops answering partway through. */
-    fail_read_fd = source;
-    fail_read_from = (off_t)payload / 2;
+    fail_fd = source;
+    fail_from = (off_t)payload / 2;
     assert(image_install_copy(source, fd, NULL) == IMAGE_INSTALL_COPY_FAILED);
-    fail_read_fd = -1;
+    fail_fd = -1;
     assert(file_size(DENEB_INSTALL_FILE) == 0);
     /* A cancelled copy. */
     atomic_bool cancel = true;
@@ -462,9 +445,8 @@ static void check_verdicts(void)
     /* An update is cut to its signed sysupgrade payload and made
      * read-only. Any later change to the copy is detected. */
     size_t payload = write_update("usb/update.deneb", "ultimaker_um2-connect", "1.3.0");
-    int fd;
+    int fd = copy_named("usb/update.deneb");
     struct image_install_plan plan;
-    assert(copy_named("usb/update.deneb", &fd) == IMAGE_INSTALL_COPIED);
     assert(check_with(fd, 0, "1.2.0", "2022.4.4", &plan) == IMAGE_INSTALL_UPDATE);
     assert(!strcmp(plan.os, "1.3.0") && !strcmp(plan.controller, "2022.4.4") && plan.size == payload);
     assert(same_bytes(DENEB_INSTALL_FILE, data, payload));
@@ -480,8 +462,9 @@ static void check_verdicts(void)
     assert(pwrite(fd, "x", 1, 0) == 1);
     assert(!image_install_unchanged(fd, &plan));
     image_install_discard(fd);
+    assert(access(DENEB_INSTALL_FILE, F_OK) && errno == ENOENT);
     /* The name must still be the checked copy. */
-    assert(copy_named("usb/update.deneb", &fd) == IMAGE_INSTALL_COPIED);
+    fd = copy_named("usb/update.deneb");
     assert(check_with(fd, 0, "1.2.0", "2022.4.4", &plan) == IMAGE_INSTALL_UPDATE);
     assert(!rename(DENEB_INSTALL_FILE, "install/moved"));
     write_fixture(DENEB_INSTALL_FILE, data, payload);
@@ -503,9 +486,8 @@ static void check_swap_after_copy(void)
     assert(original);
     memcpy(original, data, payload);
     write_fixture("usb/update.deneb", data, used);
-    int fd;
+    int fd = copy_named("usb/update.deneb");
     struct image_install_plan plan;
-    assert(copy_named("usb/update.deneb", &fd) == IMAGE_INSTALL_COPIED);
     sysupgrade_image("ultimaker_um2-connect");
     write_fixture("usb/update.deneb", data, used);
     assert(check_with(fd, 0, "1.2.0", "2022.4.4", &plan) == IMAGE_INSTALL_UPDATE);
@@ -513,7 +495,7 @@ static void check_swap_after_copy(void)
     image_install_discard(fd);
     /* The other way: a raw OpenWrt copy stays refused after the stick
      * gets a valid update. */
-    assert(copy_named("usb/update.deneb", &fd) == IMAGE_INSTALL_COPIED);
+    fd = copy_named("usb/update.deneb");
     write_update("usb/update.deneb", "ultimaker_um2-connect", "1.3.0");
     assert(check_with(fd, 0, "1.2.0", "2022.4.4", &plan) == IMAGE_INSTALL_RAW_OPENWRT);
     image_install_discard(fd);
@@ -638,6 +620,19 @@ static int index_of(const char *name)
     return -1;
 }
 
+static void expect_refused_update(enum image_install_verdict verdict, const char *key)
+{
+    assert(prepare_choice(index_of("update.deneb")) == verdict);
+    assert(ui.fd < 0 && lv_obj_has_state(ui.confirm, LV_STATE_DISABLED));
+    if (key) {
+        if (!strncmp(key, "update.", 7))
+            assert(refused_with(key));
+        else
+            assert_label(ui.text, locale_get(key));
+    }
+    leave_installer();
+}
+
 static void check_prepared_update(void)
 {
     assert(prepare_choice(index_of("update.deneb")) == IMAGE_INSTALL_UPDATE);
@@ -664,15 +659,12 @@ static void check_installed_version(void)
     assert(prepare_choice(index_of("update.deneb")) == IMAGE_INSTALL_REINSTALL);
     assert(!lv_obj_has_state(ui.confirm, LV_STATE_DISABLED));
     assert(!strcmp(lv_label_get_text(ui.confirm_label), "Reinstall"));
+    leave_installer();
 #else
-    assert(prepare_choice(index_of("update.deneb")) == IMAGE_INSTALL_NOT_NEWER);
-    assert(lv_obj_has_state(ui.confirm, LV_STATE_DISABLED));
-    leave_installer();
+    expect_refused_update(IMAGE_INSTALL_NOT_NEWER, NULL);
     write_text("version", "1.10.0\n");
-    assert(prepare_choice(index_of("update.deneb")) == IMAGE_INSTALL_NOT_NEWER);
-    assert(lv_obj_has_state(ui.confirm, LV_STATE_DISABLED));
+    expect_refused_update(IMAGE_INSTALL_NOT_NEWER, NULL);
 #endif
-    leave_installer();
     const char *refused[] = {"0.0.0-test+319359d207d3\n", "0.0.0-test+319359d207d3.dirty\n", "0.0.0\n",
                              "1.2.0", "1.2.0\n\n", "v1.2.0\n", ""};
     for (size_t i = 0; i <= sizeof(refused) / sizeof(*refused); ++i) {
@@ -680,10 +672,7 @@ static void check_installed_version(void)
             write_text("version", refused[i]);
         else
             assert(!unlink("version"));
-        assert(prepare_choice(index_of("update.deneb")) == IMAGE_INSTALL_NO_VERSION);
-        assert(!strcmp(lv_label_get_text(ui.text), locale_get("install.no_version")));
-        assert(lv_obj_has_state(ui.confirm, LV_STATE_DISABLED));
-        leave_installer();
+        expect_refused_update(IMAGE_INSTALL_NO_VERSION, "install.no_version");
     }
     write_text("version", "1.2.0\n");
     screen_mgr_pop();
@@ -720,20 +709,19 @@ static void check_refusals(void)
 {
     script("sysupgrade", "echo call >> sysupgrade.log\nexit 0\n");
     scan_stick();
-    bool *flags[] = {&printing, &stopping, &disconnected};
-    for (size_t i = 0; i < sizeof(flags) / sizeof(*flags); ++i) {
+    for (size_t i = 0; i < sizeof(busy_states) / sizeof(*busy_states); ++i) {
         /* Refused when the file is chosen... */
-        *flags[i] = true;
+        *busy_states[i] = true;
         tap(install_button);
         tap(ui.files[0]);
         assert(!ui.preparing && !strcmp(lv_label_get_text(ui.text), locale_get("install.busy")));
-        *flags[i] = false;
+        *busy_states[i] = false;
         leave_installer();
         /* ...and when Install is tapped. */
         check_prepared_update();
-        *flags[i] = true;
+        *busy_states[i] = true;
         tap(ui.confirm);
-        *flags[i] = false;
+        *busy_states[i] = false;
         assert(!strcmp(lv_label_get_text(ui.text), locale_get("install.busy")));
         assert(lv_obj_has_state(ui.confirm, LV_STATE_DISABLED) && ui.lock < 0);
         leave_installer();
@@ -928,33 +916,24 @@ static void check_swap_before_copy(void)
 {
     sysupgrade_image("ultimaker_um2-connect");
     write_fixture("usb/update.deneb", data, used);
-    assert(prepare_choice(index_of("update.deneb")) == IMAGE_INSTALL_RAW_OPENWRT);
-    assert(refused_with("update.openwrt"));
-    assert(lv_obj_has_state(ui.confirm, LV_STATE_DISABLED));
-    leave_installer();
+    expect_refused_update(IMAGE_INSTALL_RAW_OPENWRT, "update.openwrt");
     /* A bad signature, a wrong board and a test image, through the screen. */
     usign_exits(1);
     write_update("usb/update.deneb", "ultimaker_um2-connect", "1.3.0");
-    assert(prepare_choice(index_of("update.deneb")) == IMAGE_INSTALL_BAD_SIGNATURE);
-    assert(refused_with("update.bad_signature"));
-    leave_installer();
+    expect_refused_update(IMAGE_INSTALL_BAD_SIGNATURE, "update.bad_signature");
     usign_exits(0);
     write_update("usb/update.deneb", "ultimaker_other", "1.3.0");
-    assert(prepare_choice(index_of("update.deneb")) == IMAGE_INSTALL_WRONG_BOARD);
-    leave_installer();
+    expect_refused_update(IMAGE_INSTALL_WRONG_BOARD, NULL);
     write_update("usb/update.deneb", "ultimaker_um2-connect", "1.2.0");
 #ifdef DENEB_IMAGE_INSTALL_RECOVERY
     assert(prepare_choice(index_of("update.deneb")) == IMAGE_INSTALL_REINSTALL);
     assert(!strcmp(lv_label_get_text(ui.confirm_label), "Reinstall"));
+    leave_installer();
 #else
-    assert(prepare_choice(index_of("update.deneb")) == IMAGE_INSTALL_NOT_NEWER);
-    assert(!strcmp(lv_label_get_text(ui.text), locale_get("install.not_newer")));
+    expect_refused_update(IMAGE_INSTALL_NOT_NEWER, "install.not_newer");
 #endif
-    leave_installer();
     write_update("usb/update.deneb", "ultimaker_um2-connect", "0.0.0");
-    assert(prepare_choice(index_of("update.deneb")) == IMAGE_INSTALL_NOT_NEWER);
-    assert(!strcmp(lv_label_get_text(ui.text), locale_get("install.not_newer")));
-    leave_installer();
+    expect_refused_update(IMAGE_INSTALL_NOT_NEWER, "install.not_newer");
     write_update("usb/update.deneb", "ultimaker_um2-connect", "1.3.0");
 }
 #endif
@@ -964,22 +943,17 @@ static void check_copy_refusals(void)
 {
     /* Not enough RAM for the copy. */
     memory(1024);
-    assert(prepare_choice(index_of("update.deneb")) == IMAGE_INSTALL_NO_SPACE);
-    assert(!strcmp(lv_label_get_text(ui.text), locale_get("install.no_space")));
-    leave_installer();
+    expect_refused_update(IMAGE_INSTALL_NO_SPACE, "install.no_space");
     memory(65536);
     /* A file larger than the firmware partition, named as the scan saw. */
     assert(!rename("usb/update.deneb", "update.saved"));
     int huge = open("usb/update.deneb", O_CREAT | O_WRONLY | O_TRUNC | O_CLOEXEC, 0600);
     assert(huge >= 0 && !ftruncate(huge, 0x1f30000 + 1) && !close(huge));
-    assert(prepare_choice(index_of("update.deneb")) == IMAGE_INSTALL_WRONG_BOARD);
-    assert(refused_with("update.wrong_board"));
-    leave_installer();
+    expect_refused_update(IMAGE_INSTALL_WRONG_BOARD, "update.wrong_board");
     assert(!rename("update.saved", "usb/update.deneb"));
     /* The file is gone when it is copied. */
     assert(!rename("usb/update.deneb", "update.saved"));
-    assert(prepare_choice(index_of("update.deneb")) == IMAGE_INSTALL_COPY_FAILED);
-    leave_installer();
+    expect_refused_update(IMAGE_INSTALL_COPY_FAILED, NULL);
     assert(!rename("update.saved", "usb/update.deneb"));
     assert(sysupgrade_calls() == 0);
 }

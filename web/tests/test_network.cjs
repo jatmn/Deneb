@@ -515,23 +515,17 @@ async function run() {
     assert.equal(reserved, 0);
     assert.equal(transfers.length, 0);
     field('upload-file').files = [file];
-    file.name = 'fixture.ufp';
     confirmed = false;
+    file.name = 'fixture.ufp';
     await client.upload();
     assert.equal(questions.at(-1), 'web.upload.confirm\nfixture.ufp\nweb.upload.may_not_fit');
-    // An exact fit is allowed: the printer's room already excludes its reserve.
-    storage = () => Promise.resolve({free_bytes: 10});
+    // Exact fit already excludes the reserve. Unknown sizes leave the decision to the printer.
     file.name = 'fixture.gcode';
-    await client.upload();
-    assert.equal(questions.at(-1), 'web.upload.confirm\nfixture.gcode');
-    // Unknown free space leaves the decision to the printer.
-    for (const unknown of [() => Promise.reject(new Error('busy')), () => Promise.resolve({free_bytes: -1}),
-        () => Promise.resolve({free_bytes: '10'})]) {
-        storage = unknown;
-        file.name = 'fixture.gcode';
+    for (const bytes of [10, new Error('busy'), -1, '10']) {
+        storage = () => bytes instanceof Error ? Promise.reject(bytes) : Promise.resolve({free_bytes: bytes});
         await client.upload();
         assert.equal(questions.at(-1), 'web.upload.confirm\nfixture.gcode');
-        assert.equal(field('upload-space').textContent, 'web.upload.free_unknown');
+        if (bytes !== 10) assert.equal(field('upload-space').textContent, 'web.upload.free_unknown');
     }
     // A card the printer cannot use is named under the file before anything
     // is asked or reserved. The chosen file stays for when it is fixed.

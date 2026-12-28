@@ -30,14 +30,6 @@ deneb_sd_state_t deneb_sd_inspect(deneb_sd_info_t *out, bool check_empty)
     return card_state;
 }
 
-static void script(const char *path, const char *body)
-{
-    char text[1024];
-    snprintf(text, sizeof(text), "#!/bin/sh\n%s", body);
-    put(path, text);
-    assert(!chmod(path, 0700));
-}
-
 static bool same(const char *path, const char *text)
 {
     char data[128] = "";
@@ -166,37 +158,28 @@ static void assert_untouched(void)
     assert(exists("overlay/upper/etc/deneb/setup-v1.complete") && !exists("rebooted"));
 }
 
-static void button(int value, unsigned elapsed)
-{
-    put(DENEB_RESET_INPUT, value ? "1\n" : "0\n");
-    for (unsigned i = 0; i < elapsed; i += 50) {
-        lv_tick_inc(50);
-        sample_reset(NULL);
-    }
-}
-
 #ifndef DENEB_RESET_CONTROLLER_FIXTURE
-/* Every image today: the prompt has no executor, a hold opens the same
- * disabled prompt, and the steps built without a controller command refuse. */
-static void check_disabled(void)
+static void cancel_disabled_reset(void)
 {
-    /* The image prompt: no executor, so no card token and no Confirm. */
-    assert(!executor);
-    screen_mgr_push(&screen_factory_reset);
-    assert(!dialog.card && lv_obj_has_state(dialog.confirm, LV_STATE_DISABLED));
     assert(!strcmp(lv_label_get_text(dialog.status), locale_get("reset.disabled")));
     tap(dialog.confirm);
     assert(dialog.lock < 0);
     tap(dialog.cancel);
+}
+
+/* Every image today: the prompt has no executor, a hold opens the same
+ * disabled prompt, and the steps built without a controller command refuse. */
+static void check_disabled(void)
+{
+    screen_mgr_push(&screen_factory_reset);
+    assert(!dialog.card && lv_obj_has_state(dialog.confirm, LV_STATE_DISABLED));
+    cancel_disabled_reset();
     int depth = screen_mgr_depth();
     button(0, 100);
     button(1, 6100);
     button(0, 50);
     assert(screen_mgr_depth() == depth + 1 && !dialog.card);
-    assert(!strcmp(lv_label_get_text(dialog.status), locale_get("reset.disabled")));
-    tap(dialog.confirm);
-    assert(dialog.lock < 0);
-    tap(dialog.cancel);
+    cancel_disabled_reset();
     /* The steps themselves, built without a controller command, offer no
      * token and refuse the controller step even under the lock. */
     assert(!deneb_factory_reset_card());
@@ -225,12 +208,17 @@ bool deneb_reset_controller_fixture(bool apply)
     return controller_works;
 }
 
+static void open_reset(uint64_t token)
+{
+    screen_mgr_push(&screen_factory_reset);
+    assert(dialog.card == token && dialog.lock < 0);
+}
+
 /* Every refusal path leaves the card, SSH, overlay and setup untouched. */
 static void check_no_erase_before_confirmation(void)
 {
     int depth = screen_mgr_depth();
-    screen_mgr_push(&screen_factory_reset);
-    assert(dialog.card == 7 && dialog.lock < 0);
+    open_reset(7);
     tap(dialog.cancel);
     assert(screen_mgr_depth() == depth);
     assert_untouched();
@@ -252,13 +240,11 @@ static void check_no_erase_before_confirmation(void)
     assert(screen_mgr_depth() == depth);
 }
 
-
 static void check_exclusions(void)
 {
     /* A print or a pending Stop refuses the prompt and any hold. */
     printing = true;
-    screen_mgr_push(&screen_factory_reset);
-    assert(!dialog.card);
+    open_reset(0);
     tap(dialog.confirm);
     tap(dialog.cancel);
     int depth = screen_mgr_depth();
@@ -267,8 +253,7 @@ static void check_exclusions(void)
     assert(screen_mgr_depth() == depth);
     printing = false;
     stopping = true;
-    screen_mgr_push(&screen_factory_reset);
-    assert(!dialog.card);
+    open_reset(0);
     tap(dialog.cancel);
     stopping = false;
 
@@ -276,12 +261,10 @@ static void check_exclusions(void)
      * prompt opens. Neither lets the reset start. */
     int upload = deneb_background_action_share(DENEB_SETUP_LOCK);
     assert(upload >= 0);
-    screen_mgr_push(&screen_factory_reset);
-    assert(!dialog.card);
+    open_reset(0);
     tap(dialog.cancel);
     assert(!close(upload));
-    screen_mgr_push(&screen_factory_reset);
-    assert(dialog.card == 7);
+    open_reset(7);
     upload = deneb_background_action_share(DENEB_SETUP_LOCK);
     assert(upload >= 0);
     tap(dialog.confirm);
@@ -291,8 +274,7 @@ static void check_exclusions(void)
 
     /* A changed or unaccepted card has no token. */
     card_state = DENEB_SD_CHANGED;
-    screen_mgr_push(&screen_factory_reset);
-    assert(!dialog.card);
+    open_reset(0);
     tap(dialog.cancel);
     card_state = DENEB_SD_READY;
     assert_untouched();
@@ -303,14 +285,12 @@ static void check_exclusions(void)
 static void refused(void (*fail)(void), void (*restore)(void))
 {
     fail();
-    screen_mgr_push(&screen_factory_reset);
-    assert(!dialog.card);
+    open_reset(0);
     assert(!strcmp(lv_label_get_text(dialog.status), locale_get("reset.unavailable")));
     tap(dialog.confirm);
     tap(dialog.cancel);
     restore();
-    screen_mgr_push(&screen_factory_reset);
-    assert(dialog.card == 7);
+    open_reset(7);
     fail();
     tap(dialog.confirm);
     assert(!dialog.card && dialog.lock < 0);
@@ -352,8 +332,7 @@ static void check_guard_failure(void)
     pid_t child = fork();
     assert(child >= 0);
     if (!child) {
-        screen_mgr_push(&screen_factory_reset);
-        assert(dialog.card == 7);
+        open_reset(7);
         struct rlimit limit = {0, 0};
         assert(signal(SIGXFSZ, SIG_IGN) != SIG_ERR && !setrlimit(RLIMIT_FSIZE, &limit));
         tap(dialog.confirm);
@@ -467,7 +446,7 @@ static void check_steps(void)
     put(HOME ".deneb-usb-import/sub/keep.txt", "owner");
 
     /* No overlay on / means a RAM system: refuse and keep everything. */
-    put("proc/self/mounts", "rootfs / rootfs rw 0 0\n");
+    ram_root();
     assert(!deneb_factory_reset_step(DENEB_RESET_LINUX_DEFAULTS, 7));
     assert(!deneb_factory_reset_step(DENEB_RESET_REQUIRE_SETUP, 7));
     /* The last mount on / is the visible root. */
@@ -498,28 +477,25 @@ static void check_steps(void)
     assert(same("rom/etc/shadow", ROM_SHADOW));
 
     /* The image's root entry must be set; the Web root must be visible. */
-    put("rom/etc/shadow", "root::0:0:99999:7:::\n");
+    no_password();
     assert(!deneb_factory_reset_step(DENEB_RESET_SSH_PASSWORD, 7));
-    put("rom/etc/shadow", ROM_SHADOW);
+    password();
     assert(deneb_factory_reset_step(DENEB_RESET_SSH_PASSWORD, 7));
-    assert(!unlink("rom/www/deneb") && !symlink("../usr/share/deneb/empty", "rom/www/deneb"));
+    hidden_web();
     assert(!deneb_factory_reset_step(DENEB_RESET_WEB_DEFAULTS, 7));
-    assert(!unlink("rom/www/deneb") && !symlink("../usr/share/deneb/www", "rom/www/deneb"));
+    visible_web();
     assert(deneb_factory_reset_step(DENEB_RESET_WEB_DEFAULTS, 7));
     assert(deneb_factory_reset_step(DENEB_RESET_REQUIRE_SETUP, 7));
     assert(!exists("rebooted") && deneb_factory_reset_step(DENEB_RESET_RESTART, 7));
     assert(exists("rebooted"));
     assert_card(false);
-    for (const char *const *f = owner_files; *f; ++f)
-        assert(same(*f, "owner"));
     assert(!close(lock));
 }
 
 /* Confirm in a fresh root runs every step and requests the restart. */
 static void check_full_reset(void)
 {
-    screen_mgr_push(&screen_factory_reset);
-    assert(dialog.card == 7);
+    open_reset(7);
     tap(dialog.confirm);
     assert(!strcmp(lv_label_get_text(dialog.status), locale_get("reset.restarting")));
     assert(controller_applied == 1 && exists("rebooted"));

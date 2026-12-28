@@ -91,8 +91,7 @@ static int cancel(void)
 static void print(const char *job)
 {
     char frame[192];
-    FILE *file = fopen(path, "w");
-    assert(file && fputs(job, file) >= 0 && !fclose(file));
+    put(path, job);
     snprintf(frame, sizeof(frame), "JOB<{\"file\":\"%s\",\"uuid\":\"" UUID "\"}", path);
     first = f.count;
     assert(!submit(frame));

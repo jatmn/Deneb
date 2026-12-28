@@ -72,12 +72,16 @@ end_marker() {
     head -c "$((-size & 0xffff))" /dev/zero | tr '\0' '\377' >> image
     printf '\336\255\300\336' >> image
 }
-pack_candidate() {
-    mksquashfs root fs -noappend -nopad -no-progress -processors 1 >/dev/null
-    cat header kernel fs > image
+finish_candidate() {
     end_marker
     cat info >> image
     seal
+}
+pack_candidate() {
+    if (( $# )); then use_board "$1"; fi
+    mksquashfs root fs -noappend -nopad -no-progress -processors 1 >/dev/null
+    cat header kernel fs > image
+    finish_candidate
 }
 reject() {
     local reason=$1
@@ -134,9 +138,7 @@ seal
 reject_payload 'no JFFS2 end marker at'
 cat header kernel fs > image
 truncate -s +64K image
-end_marker
-cat info >> image
-seal
+finish_candidate
 reject_payload 'no JFFS2 end marker at'
 # A SquashFS that ends exactly on a block has the marker right there. The
 # next block is one too late. Without compression a filler grows the
@@ -153,16 +155,12 @@ done
 rm root/filler
 (( (size & 0xffff) == 0 )) || fail 'cannot end the fixture filesystem on a flash block'
 cp image boundary
-end_marker
-cat info >> image
-seal
+finish_candidate
 candidate image raw tree >log
 grep -Fq "$(printf 'JFFS2 end marker at %#x,' "$size")" log
 mv boundary image
 truncate -s +64K image
-end_marker
-cat info >> image
-seal
+finish_candidate
 reject_payload 'no JFFS2 end marker at'
 # The bootloader needs the unpacked size, and room below its own copy.
 for stated in -1 "$(($(stat -c %s unpacked) - 1))" "$(($(stat -c %s unpacked) + 1))"; do
@@ -177,17 +175,14 @@ for stated in -1 "$(($(stat -c %s unpacked) - 1))" "$(($(stat -c %s unpacked) + 
 done
 cp raw saved
 truncate -s "$((0xc00000 - $(stat -c %s tree)))" raw
-use_board install
-pack_candidate
+pack_candidate install
 reject_payload "kernel and DTB unpack to $((0xc00000)) bytes"
 truncate -s -1 raw
-use_board install
-pack_candidate
+pack_candidate install
 candidate image raw tree >log
 grep -Fq "unpack to $((0xc00000 - 1)) of less than $((0xc00000)) bytes" log
 mv saved raw
-use_board install
-pack_candidate
+pack_candidate install
 # The claim is checked only where the install archive is built.
 reject 'usage:' candidate --installable image raw tree
 candidate --installable image raw tree root >log
@@ -202,8 +197,7 @@ grep -Eq '^PASS: install archive \([0-9]+ bytes\) matches the audited image[.] H
 # whose own device tree leaves the firmware partition writable.
 reject_payload 'built an install archive for an image that was not declared installable'
 [[ -z $(find scratch -mindepth 1 -print -quit) ]] || fail 'left packaging files after an undeclared image'
-use_board installed
-pack_candidate
+pack_candidate installed
 candidate image raw tree root >log
 grep -Fq 'verification-only archive matches rebuild' log
 grep -Fxq 'PASS: no install archive: the firmware partition of this image is read-only' log
@@ -213,8 +207,7 @@ reject '(firmware) is read-only in an installable image' candidate --installable
 # A compiler that is missing is another reason, and passes for neither case.
 DENEB_DTC=$PWD/missing-dtc reject_payload 'refused this image for another reason'
 cp image read-only-image
-use_board install
-pack_candidate
+pack_candidate install
 
 # A correctly framed raw image can fit with too little space for the
 # signed update metadata. Exercise a late failure after key generation.
@@ -621,10 +614,9 @@ head -n "$lines" verify/extracted/update.sh > common
 head -n "$lines" "$script" | cmp - common
 tail -n 1 verify/extracted/update.sh | grep -Fxq "echo 'Deneb: stock image check passed'"
 if grep -Fq 'stock image check passed' "$script"; then fail 'install package reports only a check'; fi
-cat > expected-call <<'CALL'
-/sbin/sysupgrade -T -n "$candidate" || fail 'stock image check'
-/sbin/sysupgrade -n "$candidate"
-CALL
+# Keep the independently checked verify call and require a single write after it.
+# shellcheck disable=SC2016
+printf '%s\n' '/sbin/sysupgrade -n "$candidate"' >> expected-call
 grep 'sysupgrade' "$script" | grep -v '^check \|^#' | diff -u expected-call -
 # The warning comes before the script gives up its right to stop.
 tail -n +"$((lines + 1))" "$script" | grep -v '^#' | head -n 4 > order
@@ -653,8 +645,7 @@ begin() {
 left() { find mock/tmp -maxdepth 1 -name 'deneb-install.*' | wc -l; }
 refuse() {
     begin
-    if "${shell[@]}" "$exercise" >log 2>&1; then fail "accepted $1"; fi
-    grep -Fq "$1" log || { cat log >&2; fail "expected $1"; }
+    reject "$1" "${shell[@]}" "$exercise"
     [[ $(cat mock/calls) == "${2:-}" ]] || fail "unexpected calls after refusing: $1"
     [[ $(left) == 0 ]] || fail "left a staged image after refusing: $1"
     stage

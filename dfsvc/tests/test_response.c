@@ -15,6 +15,7 @@ static psa_status_t fixture_generate_random(uint8_t *out, size_t len);
 #undef psa_generate_random
 #undef mbedtls_ssl_write
 #include <assert.h>
+#include "../../common/tests/fixture_file.h"
 #include "digital_factory_transfer.h"
 
 #ifdef DENEB_IMAGE_STORAGE
@@ -189,52 +190,47 @@ static void make_array(char *out, size_t length, char fill)
     memcpy(out + length - 2, "\"]", 3);
 }
 
+/* A rejected printer array falls back immediately. An oversized jobs
+ * response needs one further read after both arrays have arrived. */
+static void status_reply(char out[static 8192], const char *printers, const char *jobs,
+                         const char *fallback)
+{
+    local_reply_t replies[3] = {{"GET", PRINTERS, 200, printers, 0, false}};
+    size_t count = 1;
+    if (jobs)
+        replies[count++] = (local_reply_t){"GET", JOBS, 200, jobs, 0, false};
+    if (fallback)
+        replies[count++] = (local_reply_t){"GET", STATUS, jobs ? 200 : 503, fallback, 0, false};
+    pid_t pid = serve_replies(replies, count);
+    assert(build_status_response(out, 8192));
+    finish_replies(pid);
+}
+
 static void test_status_json(void)
 {
     const char format[] = "{\"payload\":{\"print_jobs\":%s,\"printers\":%s,"
                           "\"recently_completed\":[]},\"type\":\"status_response\"}";
-    const local_reply_t shape[] = {
-        {"GET", PRINTERS, 200, " \t[1]", 0, false},
-        {"GET", JOBS, 200, "null", 0, false},
-    };
     char out[8192], expected[8192], printers[4097], jobs[8192];
-    pid_t pid = serve_replies(shape, sizeof(shape) / sizeof(shape[0]));
-    assert(build_status_response(out, sizeof(out)));
+    status_reply(out, " \t[1]", "null", NULL);
     assert(snprintf(expected, sizeof(expected), format, "[]", "[1]") > 0);
     assert(strcmp(out, expected) == 0);
-    finish_replies(pid);
 
     size_t exact_jobs = sizeof(out) - 1 - 4095 -
                         (size_t)snprintf(expected, sizeof(expected), format, "", "");
     make_array(printers, 4095, 'p');
     make_array(jobs, exact_jobs, 'j');
-    const local_reply_t large[] = {
-        {"GET", PRINTERS, 200, printers, 0, false},
-        {"GET", JOBS, 200, jobs, 0, false},
-        {"GET", STATUS, 200, "paused", 0, false},
-    };
-    pid = serve_replies(large, 2);
-    assert(build_status_response(out, sizeof(out)));
+    status_reply(out, printers, jobs, NULL);
     assert(snprintf(expected, sizeof(expected), format, jobs, printers) == sizeof(out) - 1);
     assert(strcmp(out, expected) == 0);
-    finish_replies(pid);
 
     make_array(jobs, exact_jobs + 1, 'j');
-    pid = serve_replies(large, 3);
-    assert(build_status_response(out, sizeof(out)));
+    status_reply(out, printers, jobs, "paused");
     assert(strstr(out, "\"status\":\"printing\""));
     assert(strstr(out, "\"print_jobs\":[]"));
-    finish_replies(pid);
 
     make_array(printers, 4096, 'p');
-    const local_reply_t oversized_printers[] = {
-        {"GET", PRINTERS, 200, printers, 0, false},
-        {"GET", STATUS, 503, "unavailable", 0, false},
-    };
-    pid = serve_replies(oversized_printers, 2);
-    assert(build_status_response(out, sizeof(out)));
+    status_reply(out, printers, NULL, "unavailable");
     assert(strstr(out, "\"status\":\"unreachable\""));
-    finish_replies(pid);
 }
 
 static void test_plate_removal(void)
@@ -262,26 +258,25 @@ static void test_plate_removal(void)
     finish_replies(pid);
 }
 
+static void install_command(const char *name, const char *script)
+{
+    put(name, script);
+    assert(!chmod(name, 0700) && !setenv("PATH", ".", 1));
+}
+
 static void test_profile_fallback(void)
 {
     /* No API socket. Conflicting namespaces make any wrong reader visible. */
     const char path[] = "profiles/11111111-2222-4333-8aaa-bbbbbbbbbbbb.json";
     assert(!mkdir("profiles", 0700));
-    FILE *profile = fopen(path, "w");
-    assert(profile);
-    fputs("{\"guid\":\"11111111-2222-4333-8aaa-bbbbbbbbbbbb\",\"version\":7,"
-          "\"brand\":\"Fixture\",\"type\":\"PETG\",\"color\":\"Amber\"}", profile);
-    assert(!fclose(profile));
-    FILE *uci = fopen("uci", "w");
-    assert(uci);
-    fputs("#!/bin/sh\ncase \"$3\" in\n"
-          "deneb.system.material_guid) echo 11111111-2222-4333-8aaa-bbbbbbbbbbbb;;\n"
-          "deneb.system.nozzle_size) echo 0.6;;\n"
-          "ultimaker.option.material_guid) echo 60636bb4-518f-42e7-8237-fe77b194ebe0;;\n"
-          "ultimaker.option.nozzle_size) echo 0.25;;\n"
-          "*) exit 1;;\nesac\n", uci);
-    assert(!fclose(uci) && !chmod("uci", 0700));
-    assert(!setenv("PATH", ".", 1));
+    put(path, "{\"guid\":\"11111111-2222-4333-8aaa-bbbbbbbbbbbb\",\"version\":7,"
+              "\"brand\":\"Fixture\",\"type\":\"PETG\",\"color\":\"Amber\"}");
+    install_command("uci", "#!/bin/sh\ncase \"$3\" in\n"
+        "deneb.system.material_guid) echo 11111111-2222-4333-8aaa-bbbbbbbbbbbb;;\n"
+        "deneb.system.nozzle_size) echo 0.6;;\n"
+        "ultimaker.option.material_guid) echo 60636bb4-518f-42e7-8237-fe77b194ebe0;;\n"
+        "ultimaker.option.nozzle_size) echo 0.25;;\n"
+        "*) exit 1;;\nesac\n");
     char out[4096];
     assert(build_status_response(out, sizeof(out)));
 #ifdef DENEB_IMAGE_STORAGE
@@ -375,10 +370,7 @@ static void test_transfer(void)
     };
     ws_client_t ws = {0};
     pid_t pid = serve_replies(replies, sizeof(replies) / sizeof(*replies));
-    FILE *wget = fopen("wget", "w");
-    assert(wget);
-    fputs("#!/bin/sh\n>downloaded\ntest -z \"$FAIL_DOWNLOAD\" || exit 1\necho ';TIME:1'\n", wget);
-    assert(!fclose(wget) && !chmod("wget", 0700) && !setenv("PATH", ".", 1));
+    install_command("wget", "#!/bin/sh\n>downloaded\ntest -z \"$FAIL_DOWNLOAD\" || exit 1\necho ';TIME:1'\n");
     fail_after = sizeof(captured);
     for (size_t i = 0; i < sizeof(expected) / sizeof(*expected); ++i) {
         assert(!setenv("FAIL_DOWNLOAD", i == 1 ? "1" : "", 1));
@@ -584,23 +576,18 @@ static void test_printer_rename(void)
         "-q revert ultimaker\n" REVERT_SYSTEM
     };
     static const char *const packages[] = {"config/ultimaker", "config/system", "config/network"};
-    FILE *uci = fopen("uci", "w");
-    assert(uci && !mkdir("config", 0700));
-    fputs("#!/bin/sh\n"
-          "echo \"$*\" >> calls\n"
-          "case $2 in\n"
-          "commit) test \"$3\" != \"$FAIL_COMMIT\" && echo new > new && /bin/mv new config/$3;;\n"
-          "import) /bin/cat > new && /bin/mv new config/$3;;\nesac\n", uci);
-    assert(!fclose(uci) && !chmod("uci", 0700));
-    assert(!setenv("PATH", ".", 1));
+    assert(!mkdir("config", 0700));
+    install_command("uci", "#!/bin/sh\n"
+        "echo \"$*\" >> calls\n"
+        "case $2 in\n"
+        "commit) test \"$3\" != \"$FAIL_COMMIT\" && echo new > new && /bin/mv new config/$3;;\n"
+        "import) /bin/cat > new && /bin/mv new config/$3;;\nesac\n");
     fail_after = sizeof(captured);
     /* Success, a failure after the first package was saved, then a failed
      * live hostname change. */
     for (int i = 0; i < 3; ++i) {
-        for (int j = 0; j < 3; ++j) {
-            FILE *config = fopen(packages[j], "w");
-            assert(config && fputs("old\n", config) >= 0 && !fclose(config));
-        }
+        for (int j = 0; j < 3; ++j)
+            put(packages[j], "old\n");
         assert(!setenv("FAIL_COMMIT", i == 1 ? "system" : "", 1));
         fail_hostname = i == 2;
         strcpy(running_name, "Before");
