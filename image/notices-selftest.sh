@@ -113,13 +113,18 @@ records <<< "$packages"
 
 run() { bash "$notices" "$tmp/packages.json" "$tmp/sources.json" "$work" "$deneb" "$1" "${revs[@]}"; }
 expect_fail() {
-    local label=$1 pattern=$2
-    rm -rf -- "$tmp/out"
-    if run "$tmp/out" > "$tmp/log" 2>&1; then fail "accepted $label"; fi
+    local label=$1 pattern=$2 check=run dest="$tmp/out" prefix=
+    if [[ ${3-} == cs ]]; then
+        check=cs
+        dest="$tmp/cs2"
+        prefix='corresponding source '
+    fi
+    rm -rf -- "$dest"
+    if "$check" "$dest" > "$tmp/log" 2>&1; then fail "${prefix}accepted $label"; fi
     grep -Fq -- "$pattern" "$tmp/log" || { cat "$tmp/log" >&2; fail "$label failed without: $pattern"; }
-    [[ ! -e $tmp/out ]] || fail "$label left output"
-    [[ -z $(find "$tmp" -maxdepth 1 -name '.notices.*') ]] || fail "$label left a partial directory"
-    echo "PASS: rejects $label"
+    [[ ! -e $dest ]] || fail "$label left output"
+    [[ $check == cs || -z $(find "$tmp" -maxdepth 1 -name '.notices.*') ]] || fail "$label left a partial directory"
+    echo "PASS: ${prefix}rejects $label"
 }
 
 run "$tmp/a" > "$tmp/log" 2>&1 || { cat "$tmp/log" >&2; fail 'clean notices'; }
@@ -175,27 +180,25 @@ if run "$tmp/out" > "$tmp/log" 2>&1 || ! grep -Fq 'destination exists' "$tmp/log
 rmdir "$tmp/out"
 echo 'PASS: refuses an existing destination'
 
-records <<< "$packages"$'\nodd 1-r1 Foo-1.0 openwrt:package/odd -'
-expect_fail 'an unknown licence id' "unknown licence id 'Foo-1.0' for odd"
-records <<< "$packages"$'\nodd 1-r1 [filtered] openwrt:package/odd -'
-expect_fail 'a filtered licence label' "unknown licence id '[filtered]' for odd"
-records <<< "$packages"
+reject_licence() {
+    records <<< "$packages"$'\n'"odd 1-r1 $1 openwrt:package/odd -"
+    expect_fail "$2" "$3"
+}
+reject_licence 'Foo-1.0' 'an unknown licence id' "unknown licence id 'Foo-1.0' for odd"
+reject_licence '[filtered]' 'a filtered licence label' "unknown licence id '[filtered]' for odd"
 
 echo 'licence Apache-2.0 yes deneb:LICENSES/Apache-2.0.txt' >> "$deneb/image/licenses.map"
-records <<< "$packages"$'\nodd 1-r1 Apache-2.0 openwrt:package/odd -'
-expect_fail 'a missing licence text' 'no licence text deneb:LICENSES/Apache-2.0.txt for Apache-2.0'
+reject_licence 'Apache-2.0' 'a missing licence text' 'no licence text deneb:LICENSES/Apache-2.0.txt for Apache-2.0'
 : > "$deneb/LICENSES/Apache-2.0.txt"
 expect_fail 'an empty licence text' 'no licence text deneb:LICENSES/Apache-2.0.txt for Apache-2.0'
 cp "$tmp/good.map" "$deneb/image/licenses.map"
 echo 'licence X11 yes linux:deprecated/X11' >> "$deneb/image/licenses.map"
-records <<< "$packages"$'\nodd 1-r1 X11 openwrt:package/odd -'
-expect_fail 'a missing Linux licence text' 'no licence text linux:deprecated/X11 for X11'
+reject_licence 'X11' 'a missing Linux licence text' 'no licence text linux:deprecated/X11 for X11'
 cp "$tmp/good.map" "$deneb/image/licenses.map"
 
 records <<< "$packages"$'\nbare 1-r1 ISC openwrt:package/bare bare-1.tar.gz'
 expect_fail 'a notice licence without a copyright line' 'no copyright notice in the source of upstream archive bare-1.tar.gz'
-records <<< "$packages"$'\nodd 1-r1 MIT openwrt:package/odd -'
-expect_fail 'a recipe without a notice' 'missing recipe openwrt:package/odd for odd'
+reject_licence 'MIT' 'a recipe without a notice' 'missing recipe openwrt:package/odd for odd'
 mkdir -p "$work/package/odd"
 echo 'PKG_NAME:=odd' > "$work/package/odd/Makefile"
 expect_fail 'a recipe without a copyright line' 'no copyright notice in the source of recipe openwrt:package/odd'
@@ -209,7 +212,6 @@ echo 'license MIT yes deneb:LICENSES/MIT.txt' >> "$deneb/image/licenses.map"
 expect_fail 'an unknown map entry' 'unknown entry in licenses.map: license'
 cp "$tmp/good.map" "$deneb/image/licenses.map"
 
-records <<< "$packages"
 cp "$work/dl/tool-1.tar.gz" "$tmp/tool.saved"
 printf 'x' >> "$work/dl/tool-1.tar.gz"
 expect_fail 'a changed archive' 'upstream archive tool-1.tar.gz does not match its recorded SHA-256'
@@ -221,7 +223,6 @@ rm "$work/dl/tool-1.tar.gz"
 cp "$tmp/tool.saved" "$work/dl/tool-1.tar.gz"
 jq '(.[] | select(.name == "tool") | .name) = "other"' "$tmp/sources.json" > "$tmp/s" && mv "$tmp/s" "$tmp/sources.json"
 expect_fail 'records that disagree' 'cannot read the package records'
-records <<< "$packages"
 
 # Every Deneb text in the real map exists, and the map parses: run it over
 # a package that carries every word, with the Linux texts it names.
@@ -319,32 +320,24 @@ cmp -s "$tmp/cs/build-info.json" "$tmp/inv/build-info.json" || fail 'missing ver
 grep -Fxq "Complete corresponding source of Deneb 1.2.3, the image built from Deneb" "$tmp/cs/README.txt" ||
     fail 'README does not name the version'
 echo 'PASS: corresponding source holds the archives, trees, configurations and offer'
-cs_fail() {
-    local label=$1 pattern=$2
-    rm -rf -- "$tmp/cs2"
-    if cs "$tmp/cs2" > "$tmp/log" 2>&1; then fail "corresponding source accepted $label"; fi
-    grep -Fq -- "$pattern" "$tmp/log" || { cat "$tmp/log" >&2; fail "$label failed without: $pattern"; }
-    [[ ! -e $tmp/cs2 ]] || fail "$label left output"
-    echo "PASS: corresponding source rejects $label"
-}
 printf 'x' >> "$work/dl/musl-1.tar.gz"
-cs_fail 'a changed archive' 'upstream archive musl-1.tar.gz does not match its record'
+expect_fail 'a changed archive' 'upstream archive musl-1.tar.gz does not match its record' cs
 rm "$work/dl/musl-1.tar.gz"
-cs_fail 'a missing archive' 'missing upstream archive musl-1.tar.gz'
+expect_fail 'a missing archive' 'missing upstream archive musl-1.tar.gz' cs
 cp "$tmp/build/kernel.config" "$tmp/kernel.saved"
 echo 'CONFIG_X=y' >> "$tmp/build/kernel.config"
-cs_fail 'a changed build output' "checksums of $tmp/build do not match"
+expect_fail 'a changed build output' "checksums of $tmp/build do not match" cs
 cp "$tmp/kernel.saved" "$tmp/build/kernel.config"
 git -C "$work/feeds/packages" -c user.name=t -c user.email=t@example.invalid commit -q --allow-empty -m newer
-cs_fail 'another feed revision' "packages feed is not at $feed"
+expect_fail 'another feed revision' "packages feed is not at $feed" cs
 git -C "$work/feeds/packages" reset -q --hard HEAD~1
 cp "$tmp/inv/build-info.json" "$tmp/info.saved"
 sed -i "s/$deneb_rev/${openwrt}/" "$tmp/inv/build-info.json"
 jq --arg i "$(sha256sum < "$tmp/inv/build-info.json" | cut -c1-64)" '.sha256.build_info = $i' "$tmp/inv/build.json" > "$tmp/b.json"
 mv "$tmp/b.json" "$tmp/inv/build.json"
 (cd "$tmp/inv" && rm SHA256SUMS && sha256sum -- * > SHA256SUMS)
-cs_fail 'the identity of another build' 'build-info.json names another build'
+expect_fail 'the identity of another build' 'build-info.json names another build' cs
 cp "$tmp/info.saved" "$tmp/inv/build-info.json"
 (cd "$tmp/inv" && rm SHA256SUMS && sha256sum -- * > SHA256SUMS)
-cs_fail 'an unchecked identity' 'missing or unchecked build-info.json'
+expect_fail 'an unchecked identity' 'missing or unchecked build-info.json' cs
 echo 'PASS: notices self-test passed'

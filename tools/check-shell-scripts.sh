@@ -299,16 +299,14 @@ run_selftest() (
     # Excluded fixture with a warning: an unused variable.
     printf '%s\n' '#!/bin/sh' 'unused=1' > "$repo/tools/fixtures/legacy"
     git -C "$repo" add -A
-    if ! check_tree "$repo" > "$fixture/out" 2>&1; then
+    fail_selftest() {
         cat "$fixture/out" >&2
-        echo "FAIL: selftest rejected clean scripts" >&2
-        exit 1
-    fi
-    grep -Fq 'PASS: 8 tracked shell scripts' "$fixture/out" || {
-        cat "$fixture/out" >&2
-        echo "FAIL: selftest did not check exactly the 8 non-fixture shell scripts" >&2
+        printf 'FAIL: %s\n' "$1" >&2
         exit 1
     }
+    check_tree "$repo" > "$fixture/out" 2>&1 || fail_selftest "selftest rejected clean scripts"
+    grep -Fq 'PASS: 8 tracked shell scripts' "$fixture/out" ||
+        fail_selftest "selftest did not check exactly the 8 non-fixture shell scripts"
 
     # The root lookup must not print a CDPATH match into the root path.
     mkdir -p "$repo/tools"
@@ -316,9 +314,7 @@ run_selftest() (
     git -C "$repo" add -A
     if ! (cd "$repo" && CDPATH=. bash tools/check-shell-scripts.sh) > "$fixture/out" 2>&1 ||
         ! grep -Fq 'PASS: 9 tracked shell scripts' "$fixture/out"; then
-        cat "$fixture/out" >&2
-        echo "FAIL: selftest failed with CDPATH=." >&2
-        exit 1
+        fail_selftest "selftest failed with CDPATH=."
     fi
     git -C "$repo" rm -q --cached -- tools/check-shell-scripts.sh
     rm -f -- "$repo/tools/check-shell-scripts.sh"
@@ -331,15 +327,10 @@ run_selftest() (
         fi
         git -C "$repo" add -A
         if check_tree "$repo" > "$fixture/out" 2>&1; then
-            cat "$fixture/out" >&2
-            printf 'FAIL: accepted %s (%s)\n' "$path" "${1:-symlink}" >&2
-            exit 1
+            fail_selftest "accepted $path (${1:-symlink})"
         fi
-        if ! grep -Fq -- "$report" "$fixture/out"; then
-            cat "$fixture/out" >&2
-            printf 'FAIL: missing %s for %s (%s)\n' "$report" "$path" "${1:-symlink}" >&2
-            exit 1
-        fi
+        grep -Fq -- "$report" "$fixture/out" ||
+            fail_selftest "missing $report for $path (${1:-symlink})"
         git -C "$repo" rm -q --cached -- "$path"
         rm -f -- "${repo:?}/$path"
     }

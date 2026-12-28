@@ -112,12 +112,24 @@ static void tick(lv_display_t *display)
     lv_refr_now(display);
 }
 
-static const struct { const char *code, *total, *left; } job_languages[] = {
-    {"en", "Total", "Left"}, {"de", "Gesamt", "Rest"},
-    {"en-1337", "T0t4l", "L3ft"}, {"en-pirate", "Voyage", "To go"},
-    {"fr", "Total", "Reste"}, {"nl", "Totaal", "Nog"},
-    {"zh-Hans", "从开始到完成", "待完成"},
+static const struct {
+    const char *code, *total, *left, *notice, *run, *offline, *last;
+} languages[] = {
+    {"en", "Total", "Left", "Deneb RAM test - status only", "Run checks", "Offline", "Last reported temperatures"},
+    {"de", "Gesamt", "Rest", "Deneb RAM-Test - nur Status", "Prüfen", "Offline", "Letzte Temperaturwerte"},
+    {"en-1337", "T0t4l", "L3ft", "Deneb RAM t3st - st4tus 0nly", "Run ch3cks", "0ffl1n3", "L4st r3p0rt3d t3mp5"},
+    {"en-pirate", "Voyage", "To go", "Deneb RAM test - lookout only", "Inspect ship", "Lost at sea", "Last temperatures"},
+    {"fr", "Total", "Reste", "Test RAM Deneb - état seul", "Tester", "Hors ligne", "Dernières températures"},
+    {"nl", "Totaal", "Nog", "Deneb RAM-test - alleen status", "Controleren", "Offline", "Laatst gemelde temperaturen"},
+    {"zh-Hans", "从开始到完成", "待完成", "Deneb RAM 测试 - 仅显示状态", "开始检查", "离线", "上次温度"},
 };
+
+static void show_language(lv_display_t *display, size_t i)
+{
+    assert(!locale_set(languages[i].code));
+    screen_mgr_rebuild_stack();
+    tick(display);
+}
 
 /* Keep the refresh and the public labels from the same frame together. */
 static void expect_status(lv_display_t *display, const char *state, const char *file)
@@ -165,10 +177,8 @@ static void check_pause_buttons(lv_display_t *display)
     assert(lv_obj_is_hidden(material_btn) && lv_obj_get_width(stop_btn) == 150);
     observed.is_printing = false;
     observed.is_paused = true;
-    for (size_t i = 0; i < sizeof(job_languages) / sizeof(*job_languages); ++i) {
-        assert(!locale_set(job_languages[i].code));
-        screen_mgr_rebuild_stack();
-        tick(display);
+    for (size_t i = 0; i < sizeof(languages) / sizeof(*languages); ++i) {
+        show_language(display, i);
         lv_obj_update_layout(lv_screen_active());
         lv_obj_t *const buttons[] = {pause_resume_btn, material_btn, stop_btn};
         int32_t end = -1;
@@ -298,10 +308,26 @@ static lv_obj_t *refusal_line(lv_obj_t *ack, int line)
     return lv_obj_get_child(lv_obj_get_child(card, 0), line);
 }
 
-static lv_obj_t *open_refusal(void)
+static void report(const char *key, const char *category, const char *detail, uint64_t refusal)
+{
+    observed.has_error = true;
+    observed.file_refusal_id = refusal;
+    strcpy(observed.error_key, key);
+    strcpy(observed.error_category, category);
+    strcpy(observed.error_detail, detail);
+}
+
+static bool showing(const char *name) { return !strcmp(screen_mgr_current_name(), name); }
+
+static void open_details(const char *title)
 {
     lv_obj_send_event(state_badge, LV_EVENT_CLICKED, NULL);
-    assert(!strcmp(screen_mgr_current_name(), "refusal.title"));
+    assert(showing(title));
+}
+
+static lv_obj_t *open_refusal(void)
+{
+    open_details("refusal.title");
     lv_obj_t *page = lv_obj_get_child(lv_screen_active(), -1);
     lv_obj_t *ack = lv_obj_get_child(page, -1);
     assert_label(refusal_line(ack, 0), observed.error_detail);
@@ -313,13 +339,9 @@ static lv_obj_t *open_refusal(void)
 static void check_refusal(lv_display_t *display)
 {
     printer_state_t idle = observed;
-    observed.has_error = true;
-    strcpy(observed.error_key, "command_fault");
-    strcpy(observed.error_category, "command");
-    strcpy(observed.error_detail, "Line 21: unreviewed G-code");
+    report("command_fault", "command", "Line 21: unreviewed G-code", 0);
     tick(display);
-    lv_obj_send_event(state_badge, LV_EVENT_CLICKED, NULL);
-    assert(!strcmp(screen_mgr_current_name(), "error.title")); /* No ID. */
+    open_details("error.title"); /* No ID. */
     screen_mgr_pop();
 
     observed.file_refusal_id = 123;
@@ -369,27 +391,15 @@ static void check_refusal(lv_display_t *display)
     strcpy(observed.error_category, "thermal");
     tick(display);
     assert(screen_mgr_depth() == 1 && observed.has_error);
-    lv_obj_send_event(state_badge, LV_EVENT_CLICKED, NULL);
-    assert(!strcmp(screen_mgr_current_name(), "error.title"));
+    open_details("error.title");
     screen_mgr_pop();
     assert(observed.has_error && acknowledgements == 3);
     observed = idle;
     tick(display);
     assert(screen_mgr_depth() == 1 && !pauses && !resumes && !stops);
 }
-#endif
 
-#ifndef DENEB_STATUS_ONLY
 static lv_obj_t *plain_page(void) { return lv_obj_create(lv_screen_active()); }
-
-static void report(const char *key, const char *category, const char *detail, uint64_t refusal)
-{
-    observed.has_error = true;
-    observed.file_refusal_id = refusal;
-    strcpy(observed.error_key, key);
-    strcpy(observed.error_category, category);
-    strcpy(observed.error_detail, detail);
-}
 
 /* One pass of the panel loop, then the pages' own refresh. */
 static bool poll_fault(lv_display_t *display)
@@ -399,19 +409,11 @@ static bool poll_fault(lv_display_t *display)
     return moved;
 }
 
-static bool showing(const char *name) { return !strcmp(screen_mgr_current_name(), name); }
-
 static lv_indev_state_t finger = LV_INDEV_STATE_RELEASED;
 static void read_finger(lv_indev_t *input, lv_indev_data_t *data)
 {
     (void)input;
     data->state = finger;
-}
-
-static void open_details(const char *title)
-{
-    lv_obj_send_event(state_badge, LV_EVENT_CLICKED, NULL);
-    assert(showing(title));
 }
 
 /* A report counts as seen once its page shows it, whatever opened that page.
@@ -570,12 +572,10 @@ static void check_job_details(lv_display_t *display)
 {
     observed.time_total = 2147483647;
     strcpy(observed.job_material, "PETG");
-    for (size_t i = 0; i < sizeof(job_languages) / sizeof(job_languages[0]); ++i) {
-        assert(!locale_set(job_languages[i].code));
-        screen_mgr_rebuild_stack();
-        tick(display);
+    for (size_t i = 0; i < sizeof(languages) / sizeof(*languages); ++i) {
+        show_language(display, i);
         lv_obj_t *values[] = {material_label, time_total_label, time_left_label};
-        const char *captions[] = {locale_get("menu.material"), job_languages[i].total, job_languages[i].left};
+        const char *captions[] = {locale_get("menu.material"), languages[i].total, languages[i].left};
         lv_area_t card, previous;
         lv_obj_get_content_coords(lv_obj_get_parent(lv_obj_get_parent(material_label)), &card);
         lv_obj_get_coords(bed_temp_label, &previous);
@@ -609,20 +609,9 @@ static void check_job_details(lv_display_t *display)
 /* The notice and its button share one row. Both follow the language. */
 static void check_notice(lv_display_t *display)
 {
-    static const struct { const char *code, *notice, *run, *offline, *last; } languages[] = {
-        {"en", "Deneb RAM test - status only", "Run checks", "Offline", "Last reported temperatures"},
-        {"de", "Deneb RAM-Test - nur Status", "Prüfen", "Offline", "Letzte Temperaturwerte"},
-        {"en-1337", "Deneb RAM t3st - st4tus 0nly", "Run ch3cks", "0ffl1n3", "L4st r3p0rt3d t3mp5"},
-        {"en-pirate", "Deneb RAM test - lookout only", "Inspect ship", "Lost at sea", "Last temperatures"},
-        {"fr", "Test RAM Deneb - état seul", "Tester", "Hors ligne", "Dernières températures"},
-        {"nl", "Deneb RAM-test - alleen status", "Controleren", "Offline", "Laatst gemelde temperaturen"},
-        {"zh-Hans", "Deneb RAM 测试 - 仅显示状态", "开始检查", "离线", "上次温度"},
-    };
     printer_state_t saved = observed;
-    for (size_t i = 0; i < sizeof(languages) / sizeof(languages[0]); ++i) {
-        assert(!locale_set(languages[i].code));
-        screen_mgr_rebuild_stack();
-        tick(display);
+    for (size_t i = 0; i < sizeof(languages) / sizeof(*languages); ++i) {
+        show_language(display, i);
         lv_obj_t *checks = lv_obj_get_child(status_screen, -1);
         lv_obj_t *notice = lv_obj_get_child(checks, 0), *run = lv_obj_get_child(checks, 1);
         assert_label(notice, languages[i].notice);
@@ -633,11 +622,9 @@ static void check_notice(lv_display_t *display)
 
         observed = (printer_state_t){.connected = true, .has_error = true};
         strcpy(observed.error_key, "controller_unavailable");
-        tick(display);
-        assert_label(state_label, languages[i].offline);
+        expect_status(display, languages[i].offline, NULL);
         strcpy(observed.error_key, "thermal_fault");
-        tick(display);
-        assert_label(file_label, languages[i].last);
+        expect_status(display, NULL, languages[i].last);
         observed = saved;
     }
     locale_deinit();

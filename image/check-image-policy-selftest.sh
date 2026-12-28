@@ -41,6 +41,12 @@ check_rejection() {
     printf 'PASS: rejects %s\n' "$label"
 }
 
+# Both permission audits intentionally leave inaccessible paths in their trees.
+cleanup_restricted_tree() {
+    chmod -R u+rwx "$tmp" 2>/dev/null || true
+    rm -rf "$tmp"
+}
+
 # Copy the baseline at each reset so changes to files or modes stay local.
 seed_clean() {
     rm -rf "$1"
@@ -59,6 +65,16 @@ marker_elf() {
     } | cc -O2 -s -x c -o "$output" -
 }
 
+require_host_tools() {
+    local tool
+    for tool; do
+        if ! command -v "$tool" >/dev/null 2>&1; then
+            printf 'FAIL: required host tool for selftest is missing: %s\n' "$tool" >&2
+            exit 1
+        fi
+    done
+}
+
 if [[ ${BASH_SOURCE[0]:-$0} != "$0" ]]; then
     return
 fi
@@ -66,12 +82,7 @@ fi
 script_dir=$(cd -- "$(dirname -- "$0")" && pwd)
 checker="$script_dir/check-image-policy.sh"
 
-for tool in cc strings make; do
-    if ! command -v "$tool" >/dev/null 2>&1; then
-        printf 'FAIL: required host tool for selftest is missing: %s\n' "$tool" >&2
-        exit 1
-    fi
-done
+require_host_tools cc strings make
 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
@@ -258,13 +269,12 @@ for profile in OFF ON; do
             continue
         fi
         [[ $metadata == *"-DDENEB_IMAGE_ADMIN=$profile"* ]]
+        [[ $metadata != *+libuci* ]]
+        [[ $app != ui || $metadata == *-DDENEB_STATUS_ONLY=ON* ]]
         if [[ $profile == OFF ]]; then
-            [[ $metadata != *+deneb-dfsvc* && $metadata != *+libuci* ]]
-            [[ $app != ui || $metadata == *-DDENEB_STATUS_ONLY=ON* ]]
+            [[ $metadata != *+deneb-dfsvc* ]]
         else
-            [[ $metadata == *+deneb-dfsvc* ]]
-            [[ $metadata == *-DDENEB_RAM_PREVIEW=ON* && $metadata != *+libuci* ]]
-            [[ $app != ui || $metadata == *-DDENEB_STATUS_ONLY=ON* ]]
+            [[ $metadata == *+deneb-dfsvc* && $metadata == *-DDENEB_RAM_PREVIEW=ON* ]]
         fi
     done
     sed -i 's/^DENEB_RAM_PREVIEW:=OFF$/DENEB_RAM_PREVIEW:=ON/' "$pkg/interactive.mk"
@@ -301,9 +311,7 @@ for app in ui web dfsvc; do
     [[ $app != dfsvc ]] || continue
     [[ $metadata == *-DDENEB_IMAGE_ADMIN=ON* && $metadata == *-DDENEB_RAM_PREVIEW=OFF* ]]
     [[ $metadata == *+libuci* ]]
-    if [[ $app == ui ]]; then
-        [[ $metadata == *-DDENEB_STATUS_ONLY=OFF* ]]
-    fi
+    [[ $app != ui || $metadata == *-DDENEB_STATUS_ONLY=OFF* ]]
 done
 echo 'PASS: interactive clients select the existing connector with its trust store'
 # Even a staged opt-in must have installed administration. Command-line
@@ -584,15 +592,22 @@ for option in --probe --program-stock --recover-stock --reset --write-flash --ca
     expect_usage "$installed_verifier" "$option"
 done
 
-reject_link() {
-    local target=$1 link=$2
-    shift 2
-    ln -s "$target" "$link"
+# Each case adds one file, runs the checker and restores the original absence.
+reject_added_file() {
+    local kind=$1 source=$2 path=$3
+    shift 3
+    case $kind in
+        link) ln -s "$source" "$path" ;;
+        copy) cp "$source" "$path" ;;
+        executable) install -m0755 "$source" "$path" ;;
+        line) printf '%s\n' "$source" > "$path" ;;
+        *) echo "FAIL: unknown fixture type: $kind" >&2; exit 1 ;;
+    esac
     expect_fail "$@"
-    rm "$link"
+    rm "$path"
 }
 reject_installed_link() {
-    reject_link "$@" "$installed" "$imf"
+    reject_added_file link "$@" "$installed" "$imf"
 }
 
 # The first-boot controller check: the repository's file, one startup link
@@ -633,9 +648,8 @@ reject_installed_link ../init.d/deneb-printsvc "$rc_dir/K10deneb-controller-rece
     "entry with the check's name that is something else" "$single_link"
 reject_installed_link deneb-controller-receipt "$installed/etc/init.d/first" "link to the controller check beside it" "$single_link"
 reject_installed_link /etc/init.d/deneb-controller-receipt "$installed/usr/bin/first" "link to the controller check elsewhere" "$single_link"
-echo '/etc/init.d/deneb-controller-receipt boot' > "$installed/etc/rc.local"
-expect_fail "controller check called from another file" "controller check named in another file" "$installed" "$imf"
-rm "$installed/etc/rc.local"
+reject_added_file line '/etc/init.d/deneb-controller-receipt boot' "$installed/etc/rc.local" \
+    "controller check called from another file" "controller check named in another file" "$installed" "$imf"
 # A start-up link must say what it runs. An alias would start the print
 # service before the controller check and leave it unverified.
 reject_installed_link ../init.d/deneb-printsvc "$rc_dir/S92print-alias" "print service under another link name" \
@@ -651,20 +665,17 @@ reject_installed_link ../init.d/deneb-printsvc "$rc_dir/94deneb-printsvc" "start
     "startup entry does not carry the name of its script: 94deneb-printsvc"
 reject_installed_link deneb-ui "$rc_dir/S50deneb-ui" "start-up link that does not point into init.d" \
     "startup entry does not carry the name of its script: S50deneb-ui"
-cp "$installed/etc/init.d/deneb-ui" "$rc_dir/S50deneb-ui"
-expect_fail "start-up entry that is a file" "startup entry is not a link: S50deneb-ui" "$installed" "$imf"
-rm "$rc_dir/S50deneb-ui"
+reject_added_file copy "$installed/etc/init.d/deneb-ui" "$rc_dir/S50deneb-ui" \
+    "start-up entry that is a file" "startup entry is not a link: S50deneb-ui" "$installed" "$imf"
 expect_pass "installed start-up links restored" "$installed" "$imf"
 sed -i 's/^START=94$/START=93/' "$installed/etc/init.d/deneb-printsvc"
 expect_fail "print service no later than the controller check" "the controller check must start before the print service" "$installed" "$imf"
 install -m0755 "$script_dir/packages/deneb-printsvc/files/deneb-printsvc-installed.init" "$installed/etc/init.d/deneb-printsvc"
 # The exception is that one file. Any other startup file is still refused.
-echo /usr/sbin/deneb-motion-firmware-verify > "$installed/etc/rc.local"
-expect_fail "verifier in another installed startup file" "controller verifier in startup file" "$installed" "$imf"
-rm "$installed/etc/rc.local"
-cp "$receipt_source" "$installed/etc/init.d/deneb-controller-receipt2"
-expect_fail "copy of the controller check under another name" "controller verifier in startup file" "$installed" "$imf"
-rm "$installed/etc/init.d/deneb-controller-receipt2"
+reject_added_file line /usr/sbin/deneb-motion-firmware-verify "$installed/etc/rc.local" \
+    "verifier in another installed startup file" "controller verifier in startup file" "$installed" "$imf"
+reject_added_file copy "$receipt_source" "$installed/etc/init.d/deneb-controller-receipt2" \
+    "copy of the controller check under another name" "controller verifier in startup file" "$installed" "$imf"
 expect_pass "installed controller check restored" "$installed" "$imf"
 chmod 0644 "$identity"
 expect_fail "readable pairing file" "private Digital Factory defaults" "$installed" "$imf"
@@ -689,9 +700,8 @@ bash "$script_dir/panel-notice.sh" "$tmp/notice"
 cp "$tmp/repair" "$installed_verifier"
 expect_fail "controller writer without the option" "controller writer in /usr/sbin/deneb-motion-firmware-verify" "$installed" "$imf"
 cp "$tmp/verify" "$installed_verifier"
-cp "$tmp/repair" "$installed/usr/lib/helper"
-expect_fail "controller writer under another name" "controller writer in /usr/lib/helper" "$installed" "$imf"
-rm "$installed/usr/lib/helper"
+reject_added_file copy "$tmp/repair" "$installed/usr/lib/helper" \
+    "controller writer under another name" "controller writer in /usr/lib/helper" "$installed" "$imf"
 echo ' or --repair-installed' >> "$installed_verifier"
 expect_fail "repair operation without the option" "controller writer in /usr/sbin/deneb-motion-firmware-verify" "$installed" "$imf"
 cp "$tmp/verify" "$installed_verifier"
@@ -820,8 +830,7 @@ expect_fail "occupied USB mount point" "missing installed USB print mount" "$ins
 rm -r "$installed/mnt/sda1"
 expect_fail "no USB mount point" "missing installed USB print mount" "$installed" "$imf"
 mkdir "$tmp/usb-target"
-reject_link "$tmp/usb-target" "$installed/mnt/sda1" \
-    "linked USB mount point" "missing installed USB print mount" "$installed" "$imf"
+reject_installed_link "$tmp/usb-target" "$installed/mnt/sda1" "linked USB mount point" "missing installed USB print mount"
 mkdir "$installed/mnt/sda1"
 expect_pass "installed USB print mount restored" "$installed" "$imf"
 # Each import child is required, and nothing names a shared USB path.
@@ -882,9 +891,8 @@ for case in deneb-ui:deneb-image-install-executor deneb-api:deneb-image-install-
 done
 # Anywhere in the image, such as a library under another name.
 mkdir -p "$installed/usr/lib"
-printf 'deneb-image-install-executor\n' > "$installed/usr/lib/libextra.so"
-expect_fail "library with the install executor" "image install executor linked in /usr/lib/libextra.so" "$installed" "$imf"
-rm "$installed/usr/lib/libextra.so"
+reject_added_file line deneb-image-install-executor "$installed/usr/lib/libextra.so" \
+    "library with the install executor" "image install executor linked in /usr/lib/libextra.so" "$installed" "$imf"
 cp "$installed/usr/bin/deneb-ui" "$tmp/program.saved"
 for define in -DDENEB_IMAGE_INSTALL -UDENEB_IMAGE_INSTALL; do
     cc -std=gnu11 -c -I"$script_dir/../common/print" "$define" \
@@ -942,11 +950,10 @@ rm "$preview/home/3D/unrelated"
 echo 'deneb-storage-session --use-existing' >> "$inventory"
 expect_fail "command in service inventory" "invalid print service inventory" "$preview" "$tmp/interactive.manifest"
 rm "$inventory"
-reject_link /usr/bin/deneb-storage-session "$preview/etc/rc.d/S50storage" \
+reject_added_file link /usr/bin/deneb-storage-session "$preview/etc/rc.d/S50storage" \
     "storage helper startup link" "storage session in startup link" "$preview" "$tmp/interactive.manifest"
-echo 'deneb-storage-session --use-existing' > "$preview/etc/rc.local"
-expect_fail "automatic storage mount" "storage session in startup file" "$preview" "$tmp/interactive.manifest"
-rm "$preview/etc/rc.local"
+reject_added_file line 'deneb-storage-session --use-existing' "$preview/etc/rc.local" \
+    "automatic storage mount" "storage session in startup file" "$preview" "$tmp/interactive.manifest"
 cp "$tmp/wpa_clean" "$preview/usr/bin/deneb-printsvc"
 expect_fail "control service on preview" "missing status-only RAM monitor" "$preview" "$manifest"
 profile_args=()
@@ -1002,9 +1009,8 @@ for helper in ubus jsonfilter; do
     grep -v "^$helper " "$manifest" > "$tmp/missing-helper.manifest"
     expect_fail "missing $helper" "required package missing from manifest: $helper" "$root" "$tmp/missing-helper.manifest"
 done
-cp "$preview/usr/bin/deneb-storage-session" "$root/usr/bin/"
-expect_fail "storage helper outside preview" "unexpected manual storage helper" "$root" "$manifest"
-rm "$root/usr/bin/deneb-storage-session"
+reject_added_file copy "$preview/usr/bin/deneb-storage-session" "$root/usr/bin/deneb-storage-session" \
+    "storage helper outside preview" "unexpected manual storage helper" "$root" "$manifest"
 verifier="$root/usr/sbin/deneb-motion-firmware-verify"
 cp "$tmp/verify" "$verifier"
 expect_fail "receipt writer in RAM" "unexpected installed controller verifier" "$root" "$manifest"
@@ -1065,36 +1071,29 @@ chmod -x "$inventory"
 echo 'exit 0' >> "$inventory"
 expect_fail "extra AVR inventory content" 'invalid AVR package inventory' "$root" "$manifest"
 seed_clean "$root"
-cp "$inventory" "$root/lib/apk/packages/other.list"
-expect_fail "verifier in another package list" 'controller verifier in startup file' "$root" "$manifest"
-rm "$root/lib/apk/packages/other.list"
-mkdir -p "$root"/etc/{crontabs,uci-defaults,hotplug.d/button,hotplug-preinit.d} "$root/lib/preinit"
-for file in init.d/test rc.local rc.d/S50test crontabs/root uci-defaults/first hotplug.d/button/first hotplug-preinit.d/boot; do
-    echo /usr/sbin/deneb-motion-firmware-verify > "$root/etc/$file"
-    expect_fail "verifier in $file" 'controller verifier in startup file' "$root" "$manifest"
-    rm "$root/etc/$file"
-done
-mkdir -p "$root"/lib/{functions,netifd/proto} "$root/usr/libexec"
-for file in lib/preinit/10_bad lib/functions/test lib/helper.sh lib/netifd/proto/test usr/libexec/helper usr/share/hook.lua; do
+reject_added_file copy "$inventory" "$root/lib/apk/packages/other.list" \
+    "verifier in another package list" 'controller verifier in startup file' "$root" "$manifest"
+mkdir -p "$root"/etc/{crontabs,uci-defaults,hotplug.d/button,hotplug-preinit.d} \
+    "$root"/lib/{preinit,functions,netifd/proto} "$root/usr/libexec"
+for file in etc/{init.d/test,rc.local,rc.d/S50test,crontabs/root,uci-defaults/first,hotplug.d/button/first,hotplug-preinit.d/boot} \
+            lib/preinit/10_bad lib/functions/test lib/helper.sh lib/netifd/proto/test usr/libexec/helper usr/share/hook.lua; do
     echo /usr/sbin/deneb-motion-firmware-verify > "$root/$file"
     if [[ $file == usr/libexec/* ]]; then chmod +x "$root/$file"; fi
-    expect_fail "verifier in $file" 'controller verifier in startup file' "$root" "$manifest"
+    expect_fail "verifier in ${file#etc/}" 'controller verifier in startup file' "$root" "$manifest"
     rm "$root/$file"
 done
-reject_link /usr/sbin/deneb-motion-firmware-verify "$root/etc/rc.d/S50test" \
+reject_added_file link /usr/sbin/deneb-motion-firmware-verify "$root/etc/rc.d/S50test" \
     'direct verifier link' 'controller verifier in startup link' "$root" "$manifest"
 # Only the installed image checks the controller at boot.
-install -m0755 "$script_dir/packages/deneb-avr/files/deneb-controller-receipt.init" "$root/etc/init.d/deneb-controller-receipt"
-expect_fail 'controller check in a RAM image' 'unexpected first-boot controller check' "$root" "$manifest"
-rm "$root/etc/init.d/deneb-controller-receipt"
-reject_link ../init.d/deneb-controller-receipt "$root/etc/rc.d/S93deneb-controller-receipt" \
+reject_added_file executable "$receipt_source" "$root/etc/init.d/deneb-controller-receipt" \
+    'controller check in a RAM image' 'unexpected first-boot controller check' "$root" "$manifest"
+reject_added_file link ../init.d/deneb-controller-receipt "$root/etc/rc.d/S93deneb-controller-receipt" \
     'controller check link in a RAM image' 'unexpected first-boot controller check' "$root" "$manifest"
-echo '/etc/init.d/deneb-controller-receipt boot' > "$root/etc/rc.local"
-expect_fail 'controller check named in a RAM image' 'controller check named in another file' "$root" "$manifest"
-rm "$root/etc/rc.local"
-ln -s ../init.d/lighttpd "$root/etc/rc.d/S99lighttpd"
-expect_fail 'unintended web server' 'unexpected startup link for lighttpd' "$root" "$manifest"
-rm "$root/etc/rc.d/S99lighttpd" "$root/etc/rc.d/S94deneb-printsvc"
+reject_added_file line '/etc/init.d/deneb-controller-receipt boot' "$root/etc/rc.local" \
+    'controller check named in a RAM image' 'controller check named in another file' "$root" "$manifest"
+reject_added_file link ../init.d/lighttpd "$root/etc/rc.d/S99lighttpd" \
+    'unintended web server' 'unexpected startup link for lighttpd' "$root" "$manifest"
+rm "$root/etc/rc.d/S94deneb-printsvc"
 expect_fail 'missing status reader' 'expected a single startup link for deneb-printsvc' "$root" "$manifest"
 
 # Run one mutation in isolation against the default RAM profile.
@@ -1155,12 +1154,12 @@ rmdir "$root/etc/apk/keys"
 # A linked directory would keep its files out of the scan.
 mkdir "$tmp/linked-keys"
 : > "$tmp/linked-keys/public-key.pem"
-reject_link "$tmp/linked-keys" "$root/etc/apk/keys" \
+reject_added_file link "$tmp/linked-keys" "$root/etc/apk/keys" \
     'linked package key directory' 'linked package key directory: /etc/apk/keys' "$root" "$manifest"
 rmdir "$root/etc/apk"
 mkdir "$tmp/linked-apk"
 mv "$tmp/linked-keys" "$tmp/linked-apk/keys"
-reject_link "$tmp/linked-apk" "$root/etc/apk" \
+reject_added_file link "$tmp/linked-apk" "$root/etc/apk" \
     'linked package manager directory' 'linked package key directory: /etc/apk/keys' "$root" "$manifest"
 echo test > "$root/etc/deneb/lighttpd.conf"
 expect_fail 'replaced HTTPS config' 'changed HTTPS service' "$root" "$manifest"

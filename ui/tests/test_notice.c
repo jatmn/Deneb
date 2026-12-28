@@ -20,7 +20,7 @@
 extern const screen_ops_t screen_notice, screen_plate;
 
 static printer_state_t state;
-static char sent_cmd[64], sent_args[64];
+static const char *expected_cmd = DENEB_COMMAND_VERB_DISMISS_NOTICE, *expected_args = "{}";
 static unsigned sends, pops;
 static int send_rc;
 
@@ -31,8 +31,7 @@ void backend_poll(void) { deneb_status_state_expire(&state, lv_tick_get()); }
 
 int backend_send_command(const char *cmd, const char *args_json)
 {
-    snprintf(sent_cmd, sizeof(sent_cmd), "%s", cmd);
-    snprintf(sent_args, sizeof(sent_args), "%s", args_json);
+    assert(!strcmp(cmd, expected_cmd) && !strcmp(args_json, expected_args));
     sends++;
     return send_rc;
 }
@@ -74,10 +73,12 @@ static void running(int dir, const char *version)
     put(dir, DENEB_IMAGE_VERSION_NAME, text);
 }
 
-static int check(int dir, const char *version, deneb_update_notice_t *n)
+static void expect_update(int dir, const char *version, deneb_update_notice_t *n, const char *previous)
 {
     running(dir, version);
-    return deneb_update_notice_check(dir, n);
+    assert(deneb_update_notice_check(dir, n) == (previous != NULL));
+    if (previous)
+        assert(!strcmp(n->version, version) && !strcmp(n->previous, previous));
 }
 
 static int notice_for(int dir, const char *version, deneb_update_notice_t *n)
@@ -92,19 +93,17 @@ static void test_update_records(int dir)
 
     /* First start after installation or factory reset: silent. */
     memset(&n, 0x5a, sizeof(n));
-    assert(check(dir, "1.0.0", &n) == 0);
+    expect_update(dir, "1.0.0", &n, NULL);
     expect_booted(dir, "1.0.0");
     assert(!exists(dir, DENEB_UPDATE_NOTICE_NAME));
-    assert(check(dir, "1.0.0", &n) == 0);
+    expect_update(dir, "1.0.0", &n, NULL);
 
     /* A newer image shows one notice naming both versions. */
-    assert(check(dir, "1.1.0", &n) == 1);
-    assert(!strcmp(n.version, "1.1.0") && !strcmp(n.previous, "1.0.0"));
+    expect_update(dir, "1.1.0", &n, "1.0.0");
     expect_booted(dir, "1.1.0");
     /* A touchscreen respawn before dismissal shows it again. */
     memset(&n, 0, sizeof(n));
-    assert(check(dir, "1.1.0", &n) == 1);
-    assert(!strcmp(n.version, "1.1.0") && !strcmp(n.previous, "1.0.0"));
+    expect_update(dir, "1.1.0", &n, "1.0.0");
     assert(notice_for(dir, "1.1.0", NULL) == 1);
     assert(notice_for(dir, "1.0.0", NULL) == 0);
     /* Without the image's version file nothing is shown or recorded. */
@@ -117,24 +116,24 @@ static void test_update_records(int dir)
     /* Dismissal removes it for good. */
     assert(!deneb_update_notice_dismiss(dir) && !exists(dir, DENEB_UPDATE_NOTICE_NAME));
     assert(!deneb_update_notice_dismiss(dir));
-    assert(check(dir, "1.1.0", &n) == 0);
+    expect_update(dir, "1.1.0", &n, NULL);
     assert(notice_for(dir, "1.1.0", &n) == 0);
 
     /* Factory reset wipes both files: the next start is a first start. */
     assert(!unlinkat(dir, DENEB_BOOTED_VERSION_NAME, 0));
-    assert(check(dir, "1.2.0", &n) == 0);
+    expect_update(dir, "1.2.0", &n, NULL);
     expect_booted(dir, "1.2.0");
 
     /* A torn or corrupt version record is replaced without a notice. */
     put(dir, DENEB_BOOTED_VERSION_NAME, "deneb-booted-version 1\nversion=0.9.0\n");
-    assert(check(dir, "1.2.0", &n) == 0);
+    expect_update(dir, "1.2.0", &n, NULL);
     expect_booted(dir, "1.2.0");
     put(dir, DENEB_BOOTED_VERSION_NAME, "garbage\nversion=0.9.0\nend=1\n");
-    assert(check(dir, "1.2.0", &n) == 0);
+    expect_update(dir, "1.2.0", &n, NULL);
     put(dir, DENEB_BOOTED_VERSION_NAME, "deneb-booted-version 1\nversion=\nend=1\n");
-    assert(check(dir, "1.2.0", &n) == 0);
+    expect_update(dir, "1.2.0", &n, NULL);
     put(dir, DENEB_BOOTED_VERSION_NAME, "deneb-booted-version 1\nversion=0.9");
-    assert(check(dir, "1.2.0", &n) == 0);
+    expect_update(dir, "1.2.0", &n, NULL);
     expect_booted(dir, "1.2.0");
     assert(!exists(dir, DENEB_UPDATE_NOTICE_NAME));
 
@@ -143,7 +142,7 @@ static void test_update_records(int dir)
         "deneb-booted-version 1\nversion=0.1.0\nend=1\n");
     put(dir, "." DENEB_UPDATE_NOTICE_NAME ".tmp",
         "deneb-update-notice 1\nversion=1.2.0\nprevious=0.1.0\nend=1\n");
-    assert(check(dir, "1.2.0", &n) == 0);
+    expect_update(dir, "1.2.0", &n, NULL);
     assert(!exists(dir, "." DENEB_BOOTED_VERSION_NAME ".tmp"));
     assert(!exists(dir, "." DENEB_UPDATE_NOTICE_NAME ".tmp"));
 
@@ -151,20 +150,18 @@ static void test_update_records(int dir)
     put(dir, DENEB_UPDATE_NOTICE_NAME,
         "deneb-update-notice 1\nversion=1.1.0\nprevious=1.0.0\nend=1\n");
     assert(notice_for(dir, "1.2.0", &n) == 0);
-    assert(check(dir, "1.2.0", &n) == 0);
+    expect_update(dir, "1.2.0", &n, NULL);
     assert(!exists(dir, DENEB_UPDATE_NOTICE_NAME));
 
     /* A crash after the notice but before the version record repeats the
      * step with the same result. */
     put(dir, DENEB_UPDATE_NOTICE_NAME,
         "deneb-update-notice 1\nversion=1.3.0\nprevious=1.2.0\nend=1\n");
-    assert(check(dir, "1.3.0", &n) == 1);
-    assert(!strcmp(n.version, "1.3.0") && !strcmp(n.previous, "1.2.0"));
+    expect_update(dir, "1.3.0", &n, "1.2.0");
     expect_booted(dir, "1.3.0");
 
     /* An undismissed notice gives way to the next update's notice. */
-    assert(check(dir, "1.4.0", &n) == 1);
-    assert(!strcmp(n.version, "1.4.0") && !strcmp(n.previous, "1.3.0"));
+    expect_update(dir, "1.4.0", &n, "1.3.0");
     assert(!deneb_update_notice_dismiss(dir));
 
     /* An invalid version file or an unreadable directory changes nothing. */
@@ -199,6 +196,13 @@ static void test_update_records(int dir)
     assert(deneb_update_notice_check(-1, &n) == -1);
     expect_booted(dir, "1.4.0");
     assert(!exists(dir, DENEB_UPDATE_NOTICE_NAME));
+}
+
+static void send_reply(lv_obj_t *button, int rc, unsigned commands, unsigned closed)
+{
+    send_rc = rc;
+    lv_obj_send_event(button, LV_EVENT_CLICKED, NULL);
+    assert(sends == commands && pops == closed);
 }
 
 static lv_obj_t *dismiss_button(lv_obj_t *page)
@@ -243,17 +247,9 @@ static void test_interrupted_screen(void)
     assert(strstr(body_text(page, 1), "42%"));
     assert(!strcmp(body_text(page, 2), locale_get("notice.interrupted_body")));
 
-    /* A refused dismissal keeps the screen while the flag stays set. */
-    send_rc = -1;
-    lv_obj_send_event(dismiss_button(page), LV_EVENT_CLICKED, NULL);
-    assert(sends == 1 && pops == 0);
-    /* Only the dismissal verb is sent: never resume, motion or heat. */
-    assert(!strcmp(sent_cmd, DENEB_COMMAND_VERB_DISMISS_NOTICE) && !strcmp(sent_args, "{}"));
-
-    send_rc = 0;
-    lv_obj_send_event(dismiss_button(page), LV_EVENT_CLICKED, NULL);
-    assert(sends == 2 && pops == 1);
-    assert(!strcmp(sent_cmd, DENEB_COMMAND_VERB_DISMISS_NOTICE) && !strcmp(sent_args, "{}"));
+    /* Only the dismissal verb is sent. A refusal keeps the screen open. */
+    send_reply(dismiss_button(page), -1, 1, 0);
+    send_reply(dismiss_button(page), 0, 2, 1);
     close_notice(page);
     /* The next status frame can trail the reply: do not reopen meanwhile. */
     assert(!notice_screen_pending());
@@ -267,17 +263,14 @@ static void test_interrupted_screen(void)
      * the service is still reading the card after reconnecting. */
     page = screen_notice.create();
     assert(!notice_screen_close_if_cleared());
-    send_rc = -1;
     state.connected = false;
     state.print_interrupted = false;
     assert(!notice_screen_close_if_cleared());
-    lv_obj_send_event(dismiss_button(page), LV_EVENT_CLICKED, NULL);
-    assert(sends == 3 && pops == 1);
+    send_reply(dismiss_button(page), -1, 3, 1);
     state.print_interrupted_known = false;
     state.connected = true;
     assert(!notice_screen_close_if_cleared());
-    lv_obj_send_event(dismiss_button(page), LV_EVENT_CLICKED, NULL);
-    assert(sends == 4 && pops == 1);
+    send_reply(dismiss_button(page), -1, 4, 1);
     /* A confirmed clear closes the notice without another command. */
     state.print_interrupted_known = true;
     assert(notice_screen_close_if_cleared());
@@ -456,13 +449,10 @@ static void test_plate(void)
     state.last_update_ms = lv_tick_get();
     screen_plate.refresh();
     assert(!lv_obj_has_state(btn, LV_STATE_DISABLED));
-    send_rc = -1;
-    lv_obj_send_event(btn, LV_EVENT_CLICKED, NULL);
-    assert(sends == 1 && pops == 1);
-    assert(!strcmp(sent_cmd, "PLATE_CLEAR") && !strcmp(sent_args, "{\"id\":\"18446744073709551614\"}"));
-    send_rc = 0;
-    lv_obj_send_event(btn, LV_EVENT_CLICKED, NULL);
-    assert(sends == 2 && pops == 2);
+    expected_cmd = "PLATE_CLEAR";
+    expected_args = "{\"id\":\"18446744073709551614\"}";
+    send_reply(btn, -1, 1, 1);
+    send_reply(btn, 0, 2, 2);
     lv_obj_delete(page);
     assert(!plate_screen_poll("menu.print")); /* Trailing status frame. */
     state.plate_id = 0;

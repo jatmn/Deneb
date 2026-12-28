@@ -8,6 +8,7 @@ static void thumbnail_published(void);
 #include "backend_comm.h"
 #include "net_utils.h"
 #include "binary_fixture.h"
+#include "settings_fixture.h"
 #include "tls_fixture.h"
 #include "usb_media.h"
 #include "lvgl_fixture.h"
@@ -369,8 +370,7 @@ int deneb_settings_save_planned(deneb_settings_plan_t plan, void *context, char 
     /* The material selected before is still in the nozzle. */
     assert(!strcmp(assignments[1], DENEB_PROFILE_NOZZLE_MATERIAL_KEY
                                    "=0000001f-0000-0000-0000-000000000001") && !assignments[2]);
-    FILE *file = fopen("selected-guid", "w");
-    assert(file && fprintf(file, "%s\n", strchr(assignment, '=') + 1) > 0 && !fclose(file));
+    put_format("selected-guid", "w", "%s\n", strchr(assignment, '=') + 1);
     ++material_saves;
     return 0;
 }
@@ -379,14 +379,13 @@ static void check_material_pages(void)
 {
     const char *path_env = getenv("PATH");
     char *old_path = strdup(path_env ? path_env : "/nonexistent");
-    FILE *uci = fopen("uci", "wx");
-    assert(old_path && uci);
-    fputs("#!/bin/sh\n[ ! -f selected-guid ] || IFS= read -r guid < selected-guid\n"
-          "case \"$*\" in\n"
-          "'-q get " DENEB_PROFILE_MATERIAL_KEY "') [ \"$guid\" ] && printf '%s\\n' \"$guid\" ;;\n"
-          "'-q show " DENEB_PROFILE_SHOW "') echo \"" DENEB_PROFILE_MATERIAL_KEY "='$guid'\" ;;\n"
-          "*) exit 2 ;;\nesac\n", uci);
-    assert(!fclose(uci) && !chmod("uci", 0700) && !setenv("PATH", ".", 1));
+    assert(old_path);
+    install_uci("#!/bin/sh\n[ ! -f selected-guid ] || IFS= read -r guid < selected-guid\n"
+                "case \"$*\" in\n"
+                "'-q get " DENEB_PROFILE_MATERIAL_KEY "') [ \"$guid\" ] && printf '%s\\n' \"$guid\" ;;\n"
+                "'-q show " DENEB_PROFILE_SHOW "') echo \"" DENEB_PROFILE_MATERIAL_KEY "='$guid'\" ;;\n"
+                "*) exit 2 ;;\nesac\n");
+    assert(!setenv("PATH", ".", 1));
     select_row(3, 2, "material.set");
     lv_obj_t *summary = lv_obj_get_child(root(), 0);
     lv_obj_t *nav = lv_obj_get_child(root(), 1);
@@ -409,12 +408,9 @@ static void check_material_pages(void)
     /* Seventeen brands plus Generic and Ultimaker. Identical colors straddle a page break. */
     for (unsigned i = 0; i <= 32; ++i) {
         snprintf(path, sizeof(path), "profiles/%08x-0000-0000-0000-000000000001.json", i);
-        FILE *file = fopen(path, "wx");
-        assert(file);
-        fprintf(file, "{\"guid\":\"%08x-0000-0000-0000-000000000001\",\"version\":1,"
-                      "\"brand\":\"Sample%02u\",\"type\":\"PETG\",\"color\":\"Blue%02u\"}",
-                i, i < 16 ? i : 16, i == 32 ? 31 : i);
-        assert(!fclose(file));
+        put_format(path, "wx", "{\"guid\":\"%08x-0000-0000-0000-000000000001\",\"version\":1,"
+                   "\"brand\":\"Sample%02u\",\"type\":\"PETG\",\"color\":\"Blue%02u\"}",
+                   i, i < 16 ? i : 16, i == 32 ? 31 : i);
     }
     catalog_present = true;
     fail_growth = true;
@@ -422,8 +418,7 @@ static void check_material_pages(void)
     assert(!fail_growth && has_text(list, "Generic") && has_text(list, locale_get("material.memory")));
     assert(!has_text(root(), locale_get("material.limit")) && !has_text(list, locale_get("storage.unavailable")));
     /* Start with the first of the identically named colors selected. */
-    FILE *current = fopen("selected-guid", "wx");
-    assert(current && fputs("0000001f-0000-0000-0000-000000000001\n", current) >= 0 && !fclose(current));
+    put_text("selected-guid", "wx", "0000001f-0000-0000-0000-000000000001\n");
     lv_obj_send_event(reload, LV_EVENT_CLICKED, NULL);
     assert(!lv_obj_is_hidden(controls));
     assert(has_text(controls, "1 / 2") && lv_obj_get_child_count(list) == 16);
@@ -495,21 +490,15 @@ static void check_material_pages(void)
     screen_mgr_pop();
 }
 
-static void write_certificate(const char *data)
-{
-    FILE *file = fopen("tls/server.pem", "w");
-    assert(file && fputs(data, file) >= 0 && !fclose(file));
-}
-
 /* Network reads the certificate again each time it opens. */
 static void check_certificate_card(const char *title)
 {
     assert(!mkdir("tls", 0700));
-    write_certificate(tls_fixture);
+    put("tls/server.pem", tls_fixture);
     screen_mgr_pop();
     select_row(9, 2, "settings.network");
     assert(has_pair(root(), title, tls_fixture_display));
-    write_certificate("-----BEGIN CERTIFICATE-----\nnot base64\n-----END CERTIFICATE-----\n");
+    put("tls/server.pem", "-----BEGIN CERTIFICATE-----\nnot base64\n-----END CERTIFICATE-----\n");
     screen_mgr_pop();
     select_row(9, 2, "settings.network");
     assert(has_pair(root(), title, locale_get("network.web_cert_invalid")));
@@ -653,13 +642,11 @@ static void check_usb_review(void)
     /* The preview reads the USB fixture without preparing a microSD card.
      * Only the spawned reviewer can find the fixture UCI. */
     assert(!setenv("PATH", "/nonexistent", 1));
-    FILE *uci = fopen("uci", "wx");
-    assert(uci);
-    assert(fprintf(uci, "#!/bin/sh\ncase \"$*\" in\n"
-                   "'-q show " DENEB_PROFILE_SHOW "') echo \"" DENEB_PROFILE_MATERIAL_KEY "='%s'\" ;;\n"
-                   "'-q get " DENEB_PROFILE_SECTION "nozzle_size') echo 0.6 ;;\n"
-                   "*) exit 1 ;;\nesac\n", deneb_print_profile_material_choice(2)->guid) > 0);
-    assert(!fclose(uci) && !chmod("uci", 0700));
+    put_format("uci", "wx", "#!/bin/sh\ncase \"$*\" in\n"
+               "'-q show " DENEB_PROFILE_SHOW "') echo \"" DENEB_PROFILE_MATERIAL_KEY "='%s'\" ;;\n"
+               "'-q get " DENEB_PROFILE_SECTION "nozzle_size') echo 0.6 ;;\n"
+               "*) exit 1 ;;\nesac\n", deneb_print_profile_material_choice(2)->guid);
+    assert(!chmod("uci", 0700));
     /* While boot waits for the first identity, only Scanning is valid. */
     identity = LATE;
     select_row(7, 1, "menu.print");
@@ -683,9 +670,8 @@ static void check_usb_review(void)
     assert(has_text(root(), locale_get("print.review")));
     assert(!has_text(root(), locale_get("print.pause")) && !has_text(root(), locale_get("print.stop")));
     assert(!mkdir("usb", 0700));
-    FILE *file = fopen("usb/test.gcode", "wx");
-    assert(file && fputs("; material_guid: 11111111-1111-1111-1111-111111111111\n"
-                         "; nozzle_size: 0.4\n", file) >= 0 && !fclose(file));
+    put_text("usb/test.gcode", "wx", "; material_guid: 11111111-1111-1111-1111-111111111111\n"
+             "; nozzle_size: 0.4\n");
     assert(!symlink("test.gcode", "usb/link.gcode"));
     lv_obj_t *refresh = lv_obj_get_child(lv_obj_get_child(root(), 0), -1);
     lv_obj_send_event(refresh, LV_EVENT_CLICKED, NULL);

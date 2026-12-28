@@ -102,8 +102,7 @@ int __wrap_system(const char *command)
         return 1;
     if (!strcmp(command, "uci set " EXPECTED_ETH ".proto='static'"))
         ethernet_static = true;
-    FILE *file = fopen("uci-calls", "a");
-    assert(file && fprintf(file, "%s\n", command) > 0 && !fclose(file));
+    put_format("uci-calls", "a", "%s\n", command);
     return fail_ntp_restart && strstr(command, "/etc/init.d/sysntpd restart");
 }
 
@@ -119,8 +118,7 @@ int __wrap_sethostname(const char *name, size_t length)
     if (fail_hostname)
         return -1;
     memcpy(running_name, name, length + 1);
-    FILE *file = fopen("uci-calls", "a");
-    assert(file && fprintf(file, "sethostname %s\n", name) > 0 && !fclose(file));
+    put_format("uci-calls", "a", "sethostname %s\n", name);
     return 0;
 }
 
@@ -535,12 +533,12 @@ int main(void)
     static const char *const packages[] = {"ultimaker", "system", "wireless", "network"};
     static const char *const eth_packages[] = {"ultimaker", "system", "network"};
     assert(!mkdir("config", 0700) && !mkdir("staged", 0700));
+    char saved[4][32], staged[4][32];
     for (size_t i = 0; i < 4; i++) {
-        char path[32];
-        snprintf(path, sizeof(path), "config/%s", packages[i]);
-        write_setting(path, "installed\n");
-        snprintf(path, sizeof(path), "staged/%s", packages[i]);
-        write_setting(path, "");
+        snprintf(saved[i], sizeof(saved[i]), "config/%s", packages[i]);
+        snprintf(staged[i], sizeof(staged[i]), "staged/%s", packages[i]);
+        write_setting(saved[i], "installed\n");
+        write_setting(staged[i], "");
     }
     assert(setenv("PATH", ".", 1) == 0);
     write_setting("wifi.txt", "ssid=Fixture Network\npassword=Bob's $guest key\ncountry=ca\n");
@@ -721,13 +719,8 @@ int main(void)
     locale_deinit();
 
     assert(unlink("fixture.json") == 0 && unlink("eth.txt") == 0 && unlink("wifi.txt") == 0);
-    for (size_t i = 0; i < 4; i++) {
-        char path[32];
-        snprintf(path, sizeof(path), "config/%s", packages[i]);
-        assert(!unlink(path));
-        snprintf(path, sizeof(path), "staged/%s", packages[i]);
-        assert(!unlink(path));
-    }
+    for (size_t i = 0; i < 4; i++)
+        assert(!unlink(saved[i]) && !unlink(staged[i]));
     assert(!rmdir("config") && !rmdir("staged"));
     assert(unlink("uci") == 0 && unlink("uci-calls") == 0);
     assert(fchdir(original_directory) == 0 && close(original_directory) == 0);

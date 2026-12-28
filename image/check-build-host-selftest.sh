@@ -16,12 +16,10 @@ checker="$script_dir/check-build-host.sh"
 # decide the result.
 umask 077
 
+# shellcheck source=image/check-image-policy-selftest.sh
+source "$script_dir/check-image-policy-selftest.sh"
 tmp=$(mktemp -d)
-cleanup() {
-    chmod -R u+rwx "$tmp" 2>/dev/null || true
-    rm -rf "$tmp"
-}
-trap cleanup EXIT
+trap cleanup_restricted_tree EXIT
 
 build_a=/build/host-a/openwrt
 build_b=/srv/checkout/deneb
@@ -76,10 +74,6 @@ paths=(--build-path "$build_a" --build-path "$build_b")
 root="$tmp/root"
 
 # Preserve the baseline permissions even with the restrictive test umask.
-seed_clean() {
-    rm -rf "$1"
-    cp -a "$tmp/clean-rootfs" "$1"
-}
 build_rootfs "$tmp/clean-rootfs"
 seed_clean "$root"
 expect_pass 'clean root filesystem' "$root" "${paths[@]}"
@@ -123,18 +117,18 @@ printf 'ELF\000%s/build_dir/gcc/libstdc++-v3/src/debug.cc\000tail' "$build_a" > 
 chmod 644 "$root/usr/lib/libstdc++.so.6"
 expect_fail 'build path in a binary file' "$root" 'FAIL [build-path]: /usr/lib/libstdc++.so.6 holds the path of a build directory' "${paths[@]}"
 
+write_banner() {
+    printf '%b' "$1" > "$root/etc/banner"
+    chmod "${2:-644}" "$root/etc/banner"
+}
+
 # The second path counts as much as the first.
 seed_clean "$root"
-printf 'built in %s\n' "$build_b" > "$root/etc/banner"
-chmod 644 "$root/etc/banner"
+write_banner "built in $build_b\n"
 expect_fail 'second build path in a text file' "$root" 'FAIL [build-path]: /etc/banner holds the path of a build directory' "${paths[@]}"
 expect_pass 'that file with only the first path given' "$root" --build-path "$build_a"
 
 # A path counts as whole components. The text after it decides.
-write_banner() {
-    printf '%b' "$1" > "$root/etc/banner"
-    chmod 644 "$root/etc/banner"
-}
 short=(--build-path /bld)
 seed_clean "$root"
 write_banner 'openwrt/bld_dir/toolchain/gcc/libstdc++-v3/src/debug.cc\n'
@@ -175,8 +169,7 @@ expect_fail 'missing extra file' "$root" 'file to search does not exist' "${path
 
 # Both kinds are reported in one run.
 seed_clean "$root"
-printf 'built in %s\n' "$build_a" > "$root/etc/banner"
-chmod 664 "$root/etc/banner"
+write_banner "built in $build_a\n" 664
 expect_fail 'mode and build path together' "$root" 'FAIL [build-path]: /etc/banner holds the path of a build directory' "${paths[@]}"
 grep -Fq 'FAIL [mode]: /etc/banner' "$tmp/err" || { echo 'FAIL: mode finding missing next to a build path' >&2; exit 1; }
 grep -Fq 'FAIL: 2 trace(s) of the build machine' "$tmp/err" || { echo 'FAIL: wrong count for two findings' >&2; exit 1; }

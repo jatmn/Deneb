@@ -39,6 +39,15 @@ fail() {
     exit 1
 }
 
+# Discard the expected command diagnostics but still explain any unexpected success.
+expect_failure() {
+    local reason=$1
+    shift
+    if "$@" 2>/dev/null; then
+        fail "$reason"
+    fi
+}
+
 # 1. Identity.
 # write_patch FILE PATH...
 # Write a patch that changes one line in each PATH.
@@ -237,9 +246,7 @@ check_invalidation patches-changed config /work
 check_invalidation patches-none config /work
 check_invalidation patches config-compiler /work
 check_invalidation patches config /elsewhere
-if archive_identity commit-one "$tmp/patches" "$tmp/config-no-toolchain" /work > /dev/null 2>&1; then
-    fail "a configuration without toolchain options got an identity"
-fi
+expect_failure "a configuration without toolchain options got an identity" archive_identity commit-one "$tmp/patches" "$tmp/config-no-toolchain" /work >/dev/null
 
 BUILD_ARCHIVE_FORMAT=$((BUILD_ARCHIVE_FORMAT + 1))
 raised_identity=$(archive_identity commit-one "$tmp/patches" "$tmp/config" /work)
@@ -281,15 +288,19 @@ check_archive() {
     done
 }
 
+exclude_members() {
+    if grep -Eq "$1" <<< "$members"; then
+        fail "$2"
+    fi
+}
+
 host_tools_archive_write "$work" "$cache" "$identity" || fail "writing the archive failed"
 check_archive "$cache" host-tools \
     build_dir/toolchain-test/gcc-link \
     staging_dir/host/bin/tool \
     staging_dir/host/stamp/.m4_installed \
     staging_dir/toolchain-test/stamp/.gcc_installed
-if grep -Eq 'large\.o|gcc-14\.3\.0/\.config' <<< "$members"; then
-    fail "archive holds toolchain build files that are not stamps"
-fi
+exclude_members 'large\.o|gcc-14\.3\.0/\.config' "archive holds toolchain build files that are not stamps"
 
 # An archive without its identity file is incomplete.
 mkdir -p "$tmp/cache-incomplete"
@@ -310,9 +321,7 @@ chmod +x "$fresh/scripts/ext-tools.sh"
 if archive_extract_unfinished "$fresh"; then
     fail "a work directory without a restore is reported as a stopped restore"
 fi
-if archive_extract "$fresh" "$tmp/cache-empty" host-tools 2> /dev/null; then
-    fail "extracting a missing archive succeeded"
-fi
+expect_failure "extracting a missing archive succeeded" archive_extract "$fresh" "$tmp/cache-empty" host-tools
 archive_extract_unfinished "$fresh" || fail "a failed restore left no mark in the work directory"
 archive_extract "$fresh" "$cache" host-tools || fail "extracting the archive failed"
 if archive_extract_unfinished "$fresh"; then
@@ -329,16 +338,12 @@ expected_calls=$(printf '%s\n' \
 
 mkdir -p "$tmp/no-toolchain/scripts"
 cp "$fresh/scripts/ext-tools.sh" "$tmp/no-toolchain/scripts/"
-if host_tools_refresh_stamps "$tmp/no-toolchain" 2> /dev/null; then
-    fail "a work directory without a toolchain passed the stamp refresh"
-fi
+expect_failure "a work directory without a toolchain passed the stamp refresh" host_tools_refresh_stamps "$tmp/no-toolchain"
 
 # 4. A write that fails keeps the previous archive; a later write replaces it.
 before=$(cat "$cache/host-tools.tar" "$cache/host-tools.id" | sha256sum)
 mkdir -p "$tmp/not-built"
-if host_tools_archive_write "$tmp/not-built" "$cache" "$other_identity" 2> /dev/null; then
-    fail "a work directory without built tools produced an archive"
-fi
+expect_failure "a work directory without built tools produced an archive" host_tools_archive_write "$tmp/not-built" "$cache" "$other_identity"
 [ "$before" = "$(cat "$cache/host-tools.tar" "$cache/host-tools.id" | sha256sum)" ] ||
     fail "a failed write changed the previous archive"
 [ -z "$(find "$cache" -mindepth 1 ! -name host-tools.tar ! -name host-tools.id)" ] ||
@@ -368,9 +373,7 @@ printf 'library\n' > "$work/staging_dir/target-test/usr/lib/libexample.so"
 
 tree_cache="$tmp/tree-cache"
 mkdir -p "$tree_cache"
-if build_tree_archive_write "$work" "$tree_cache" "$identity" 2> /dev/null; then
-    fail "a build without built packages produced a build tree archive"
-fi
+expect_failure "a build without built packages produced a build tree archive" build_tree_archive_write "$work" "$tree_cache" "$identity"
 [ "$(archive_state "$tree_cache" build-tree "$identity")" = missing ] ||
     fail "a failed build tree write left an archive"
 [ -z "$(find "$tree_cache" -mindepth 1)" ] || fail "a failed build tree write left files behind"
@@ -386,12 +389,8 @@ check_archive "$tree_cache" build-tree \
     staging_dir/target-test/stamp/.dropbear_installed \
     staging_dir/target-test/usr/lib/libexample.so \
     bin/targets/test/image.bin
-if grep -Eq 'large\.o|\.dep_files' <<< "$members"; then
-    fail "build tree archive holds toolchain objects or the kernel file list"
-fi
-if grep -Eq '(^|/)private-key\.pem$|^public-key\.pem$' <<< "$members"; then
-    fail "build tree archive holds the key pair of the build"
-fi
+exclude_members 'large\.o|\.dep_files' "build tree archive holds toolchain objects or the kernel file list"
+exclude_members '(^|/)private-key\.pem$|^public-key\.pem$' "build tree archive holds the key pair of the build"
 
 # 6. Restore the build tree into a fresh checkout with a feed and a download
 # directory. Every stamp in the archive is given one time, later than the
@@ -503,19 +502,14 @@ printf '/build_dir\n/.config\n' > "$co/.gitignore"
 git -C "$co" add .
 git -C "$co" -c user.name=selftest -c user.email=selftest@example.invalid commit -qm base
 co_commit=$(git -C "$co" rev-parse HEAD)
-cat > "$tmp/co-patches/001-change.patch" <<'PATCH'
---- a/target/Makefile
-+++ b/target/Makefile
-@@ -1 +1,2 @@
- one
-+two
-PATCH
-cat > "$tmp/co-patches/002-create.patch" <<'PATCH'
---- /dev/null
-+++ b/target/patches/950-created.patch
-@@ -0,0 +1 @@
-+created
-PATCH
+# Keep the patch headers and hunks explicit. The first two are applied twice.
+checkout_patch() {
+    local patch=$1 old=$2 new=$3 hunk=$4
+    shift 4
+    printf '%s\n' "--- $old" "+++ $new" "@@ $hunk @@" "$@" > "$tmp/co-patches/$patch.patch"
+}
+checkout_patch 001-change a/target/Makefile b/target/Makefile '-1 +1,2' ' one' '+two'
+checkout_patch 002-create /dev/null b/target/patches/950-created.patch '-0,0 +1' '+created'
 co_prepare() {
     work_dir_checkout "$co" "$co_commit" > "$tmp/co.log" 2>&1 &&
         work_dir_apply_patches "$co" "$tmp/co-patches" "$tmp" >> "$tmp/co.log" 2>&1
@@ -549,13 +543,7 @@ fi
     fail "the preparation removed the record of the host tools"
 [ -e "$co/.deneb-installed-rootfs" ] || fail "the preparation removed a profile marker"
 # A patch that does not apply stops the preparation.
-cat > "$tmp/co-patches/003-wrong.patch" <<'PATCH'
---- a/target/Makefile
-+++ b/target/Makefile
-@@ -1 +1 @@
--absent
-+three
-PATCH
+checkout_patch 003-wrong a/target/Makefile b/target/Makefile '-1 +1' '-absent' '+three'
 if co_prepare; then fail "a patch that does not apply did not stop the preparation"; fi
 
 mkdir -p "$tmp/b-stopped"

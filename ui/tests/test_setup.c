@@ -565,6 +565,13 @@ static void test_light_recovery(void)
     screen_mgr_pop();
 }
 
+static void fail_retry(mode_t type)
+{
+    fail_sync = type;
+    click(-1, "Try again");
+    assert(!fail_sync && !setup_complete() && deneb_setup_active());
+}
+
 static void interrupt_retry(mode_t type)
 {
     pid_t child = fork();
@@ -598,8 +605,9 @@ static void review_nozzle(lv_obj_t *button, bool confirm, const char *expected)
         assert(access("deneb.system.nozzle_size", F_OK) < 0 && errno == ENOENT);
 }
 
-static void check_storage_message(const char *message)
+static void check_storage_message(deneb_sd_state_t card, const char *message)
 {
+    media = card;
     click(-1, "Next");
     check_message(message);
     click(-2, "Back");
@@ -641,16 +649,12 @@ static void test_setup(void)
     lv_obj_send_event(lv_obj_get_child(languages, 1), LV_EVENT_CLICKED, NULL);
     assert(!strcmp(locale_current(), "nl"));
     screen_mgr_pop();
-    check_storage_message("4 GB minimum");
-    media = DENEB_SD_READ_ONLY;
-    check_storage_message("another microSD card");
-    media = DENEB_SD_CHANGED;
-    check_storage_message("Card changed");
-    media = DENEB_SD_EMPTY;
-    check_storage_message("cannot prepare");
-    media = DENEB_SD_CHANGED;
+    check_storage_message(media, "4 GB minimum");
+    check_storage_message(DENEB_SD_READ_ONLY, "another microSD card");
+    check_storage_message(DENEB_SD_CHANGED, "Card changed");
+    check_storage_message(DENEB_SD_EMPTY, "cannot prepare");
     inserted = 100;
-    check_storage_message("keep its files");
+    check_storage_message(DENEB_SD_CHANGED, "keep its files");
     assert(!confirmations);
     supported = true;
     click(-1, "Next");
@@ -680,20 +684,14 @@ static void test_setup(void)
     assert(!setup_complete() && deneb_setup_active());
     check_message("Try again");
     assert(!close(lock));
-    fail_sync = S_IFREG;
-    click(-1, "Try again");
-    assert(!fail_sync && !setup_complete() && deneb_setup_active());
+    fail_retry(S_IFREG);
     interrupt_retry(S_IFREG);
     interrupt_retry(S_IFDIR); /* Interrupted again while repairing the first attempt. */
-    fail_sync = S_IFDIR;
-    click(-1, "Try again");
-    assert(!fail_sync && !setup_complete() && deneb_setup_active());
+    fail_retry(S_IFDIR);
     check_message("Try again");
     fresh_process("--unfinished"); /* Keep the language, repeat setup. */
-    fail_sync = S_IFREG;
     skip_first_sync = true; /* Fail the sync of the final permissions. */
-    click(-1, "Try again");
-    assert(!fail_sync && !setup_complete() && deneb_setup_active());
+    fail_retry(S_IFREG);
     fresh_process("--unfinished");
     click(-1, "Try again");
     assert(setup_complete() && !deneb_setup_active());

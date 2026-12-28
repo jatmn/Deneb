@@ -16,6 +16,7 @@
 #include "settings_store.h"
 #include "usb_import.h"
 #include "usb_media.h"
+#include "../../common/tests/fixture_file.h"
 #include "lvgl_fixture.h"
 
 #include <assert.h>
@@ -243,6 +244,9 @@ static void expect_move(const char *action, int target, int previous)
     expected_moves[expected_count++].previous = previous;
 }
 
+static const char pla_guid[] = DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID;
+static const char abs_guid[] = "60636bb4-518f-42e7-8237-fe77b194ebe0";
+
 /* An imported material: its name and temperature are on the card, which holds
  * no other. */
 static const char imported_guid[] = "22222222-0000-0000-0000-000000000001";
@@ -358,9 +362,7 @@ static const screen_ops_t reading_screen = {
 
 static void click(const char *text)
 {
-    lv_obj_t *button = visible_button(text);
-    assert(!lv_obj_has_state(button, LV_STATE_DISABLED));
-    lv_obj_send_event(button, LV_EVENT_CLICKED, NULL);
+    tap_enabled(visible_button(text));
 }
 
 static lv_obj_t *material_slider(void)
@@ -396,6 +398,7 @@ static void expect_proposal(int degrees)
 /* The service has brought the head to the front and set the target. */
 static void head_in_front(int target)
 {
+    click(locale_get("temp.set"));
     assert(find_label(lv_screen_active(), locale_get("material.parking")));
     assert(!lv_obj_has_state(visible_button(locale_get("material.stop")), LV_STATE_DISABLED));
     observed.nozzle_temp_set = (float)target;
@@ -803,12 +806,9 @@ static bool allow_start, replace_during_abort;
 
 static void queue_fixture(int tracker, const char *first, const char *second)
 {
-    FILE *f = fopen(DENEB_PENDING_JOB_PATH, "w");
-    assert(f);
-    fprintf(f, "[{\"name\":\"Test.gcode\",\"path\":\"/fixture/Test.gcode\","
-            "\"deneb_tracker\":%d,\"configuration_changes_required\": [%s%s%s]}]",
-            tracker, first, second ? ", " : "", second ? second : "");
-    assert(fclose(f) == 0);
+    put_format(DENEB_PENDING_JOB_PATH, "w", "[{\"name\":\"Test.gcode\",\"path\":\"/fixture/Test.gcode\","
+               "\"deneb_tracker\":%d,\"configuration_changes_required\": [%s%s%s]}]",
+               tracker, first, second ? ", " : "", second ? second : "");
 }
 
 static int permit_start(void *ctx) { (void)ctx; return allow_start; }
@@ -885,15 +885,16 @@ static void settings_hold(const char *selected, const char *nozzle)
     snprintf(nozzle_guid, sizeof(nozzle_guid), "%s", nozzle);
 }
 
+static const char *const panel_languages[] = {"de", "fr", "nl", "zh-Hans", "en-pirate", "en-1337", "en"};
+
 /* A network job for the selected material, which nobody has confirmed */
 static void check_unconfirmed_conflict(void)
 {
-    static const char *const languages[] = {"de", "fr", "nl", "zh-Hans", "en-pirate", "en-1337", "en"};
     /* The question about it fits between the longest list and the buttons. */
     snprintf(nozzle_guid, sizeof(nozzle_guid), "%s", selected_guid);
     queue_fixture(5, nozzle, unconfirmed_pla);
-    for (unsigned i = 0; i < sizeof(languages) / sizeof(*languages); ++i) {
-        assert(!locale_set(languages[i]));
+    for (unsigned i = 0; i < sizeof(panel_languages) / sizeof(*panel_languages); ++i) {
+        assert(!locale_set(panel_languages[i]));
         screen_mgr_push(&screen_print_conflict);
         lv_obj_t *hint = find_label(lv_screen_active(), locale_get("print_conflict.check_loaded"));
         lv_obj_t *button = visible_button(locale_get("print_conflict.continue"));
@@ -963,7 +964,7 @@ static void check_unconfirmed_conflict(void)
         assert(lv_obj_get_height(moving) == lv_font_get_line_height(&deneb_font_12));
     }
     screen_mgr_pop();
-    settings_hold(DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID, DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID);
+    settings_hold(pla_guid, pla_guid);
     queue_fixture(5, unconfirmed_pla, NULL);
     unsigned previous = starts;
     open_conflict("Material", "Unknown", "Generic PLA");
@@ -979,10 +980,7 @@ static void check_unconfirmed_conflict(void)
 
 static void queue_field(const char *field)
 {
-    FILE *f = fopen(DENEB_PENDING_JOB_PATH, "w");
-    assert(f);
-    fprintf(f, "[{\"path\":\"/fixture/Test.gcode\",\"deneb_tracker\":1,%s}]", field);
-    assert(fclose(f) == 0);
+    put_format(DENEB_PENDING_JOB_PATH, "w", "[{\"path\":\"/fixture/Test.gcode\",\"deneb_tracker\":1,%s}]", field);
 }
 
 static void check_invalid_conflict(void)
@@ -1079,7 +1077,7 @@ static void test_print_conflict(void)
 {
     assert(deneb_pending_job_file_clear_default() == 0);
     assert(screen_print_conflict.destroy);
-    settings_hold(DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID, "");
+    settings_hold(pla_guid, "");
     queue_fixture(1, nozzle, NULL);
     open_conflict("Nozzle", "0.4 mm", "0.6 mm");
     assert(!find_label(lv_screen_active(), "Material"));
@@ -1092,7 +1090,7 @@ static void test_print_conflict(void)
     check_unconfirmed_conflict();
     check_answered_elsewhere();
 
-    settings_hold(DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID, "");
+    settings_hold(pla_guid, "");
     queue_fixture(1, material, NULL);
     open_conflict("Material", "Generic PLA", "PETG");
     assert(!find_label(lv_screen_active(), "Nozzle"));
@@ -1203,7 +1201,6 @@ static void set_and_park(int target)
 {
     observed.nozzle_temp_cur = (float)target;
     assert(lv_obj_has_state(visible_button(locale_get("material.load_short")), LV_STATE_DISABLED));
-    click(locale_get("temp.set"));
     head_in_front(target);
     tick_count(1);
 }
@@ -1218,7 +1215,6 @@ static void heat_nozzle(int target)
     observed.current_req[0] = 0;
     expect_proposal(target);
     expect_move("set", target, 0);
-    click(locale_get("temp.set"));
     head_in_front(target);
     observed.nozzle_temp_cur = (float)target;
     tick_count(1);
@@ -1322,8 +1318,6 @@ static void adjust_material_target(int degrees)
 
 static void check_material_change(void)
 {
-    static const char abs_guid[] = "60636bb4-518f-42e7-8237-fe77b194ebe0";
-    static const char pla_guid[] = DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID;
     observed.nozzle_temp_set = observed.bed_temp_set = 0;
     observed.manual_state = DENEB_MANUAL_NONE;
     observed.current_req[0] = 0;
@@ -1575,8 +1569,6 @@ static void change_material(char action, int target)
  * question that was left without an answer, as often as it takes. */
 static void check_resume_question(void)
 {
-    static const char abs_guid[] = "60636bb4-518f-42e7-8237-fe77b194ebe0";
-    static const char pla_guid[] = DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID;
     printer_state_t before = observed;
     unsigned sent = material_requests;
     observed.connected = observed.is_paused = true;
@@ -1653,7 +1645,6 @@ static void leave_hot(void)
 /* Nothing else could end a change that a restart of the touchscreen has left. */
 static void check_change_taken_over(void)
 {
-    static const char pla_guid[] = DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID;
     printer_state_t before = observed;
     unsigned sent = material_requests, cancelled = cancel_requests;
     settings_hold(pla_guid, pla_guid);
@@ -1767,7 +1758,7 @@ static void check_material_orders(void)
     for (unsigned i = 0; i < 2 * sizeof(orders) / sizeof(*orders); ++i) {
         const char *steps = orders[i / 2].steps;
         bool leave = i % 2;
-        settings_hold(DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID, "");
+        settings_hold(pla_guid, "");
         screen_mgr_push(&screen_material);
         for (int n = 0; steps[n]; ++n) {
             char step = steps[n], type = step | 0x20;
@@ -1802,11 +1793,10 @@ static void check_material_orders(void)
  * material. The person changes the filament first and starts it after that. */
 static void check_change_before_start(void)
 {
-    static const char abs_guid[] = "60636bb4-518f-42e7-8237-fe77b194ebe0";
     unsigned started = starts, stopped = aborts;
     allow_start = true;
 
-    settings_hold(DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID, abs_guid);
+    settings_hold(pla_guid, abs_guid);
     queue_fixture(6, unconfirmed_pla, NULL);
     assert(print_conflict_has_pending());
     open_conflict("Material", "Unknown", "Generic PLA");
@@ -1823,7 +1813,7 @@ static void check_change_before_start(void)
     assert(starts == started + 1 && aborts == stopped && !print_conflict_has_pending());
 
     /* The same job arrives while the nozzle is hot for a change. */
-    settings_hold(DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID, abs_guid);
+    settings_hold(pla_guid, abs_guid);
     screen_mgr_push(&screen_material);
     click(locale_get("material.load_change"));
     heat_nozzle(250);
@@ -1853,7 +1843,7 @@ static void check_change_before_start(void)
 
     /* Settings that answer late hold up nothing, and an answer from before
      * the change is not shown after it. */
-    settings_hold(DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID, "");
+    settings_hold(pla_guid, "");
     queue_fixture(8, unconfirmed_pla, NULL);
     unsigned reads = atomic_load(&selections);
     atomic_store(&hold_selection, true);
@@ -1895,7 +1885,7 @@ static void check_change_before_start(void)
  * loaded. So the steps do not open, and the person can try again. */
 static void check_unload_without_save(void)
 {
-    settings_hold(DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID, "");
+    settings_hold(pla_guid, "");
     screen_mgr_push(&screen_material);
     click(locale_get("material.load_change"));
     heat_nozzle(210);
@@ -2013,7 +2003,7 @@ int main(int argc, char **argv)
 
     /* A read may outlive its page. Pending Set cannot heat, even if a
      * click is delivered directly. An operator edit beats a late result. */
-    settings_hold("60636bb4-518f-42e7-8237-fe77b194ebe0", "");
+    settings_hold(abs_guid, "");
     atomic_store(&hold_selection, true);
     click(locale_get("material.move"));
     while (!atomic_load(&selections))
@@ -2078,7 +2068,6 @@ int main(int argc, char **argv)
     lv_obj_t *feed = visible_button(locale_get("material.feed"));
     lv_obj_t *retract = visible_button(locale_get("material.retract"));
     assert(lv_obj_has_state(feed, LV_STATE_DISABLED));
-    click(locale_get("temp.set"));
     head_in_front(230);
     tick_count(1);
     assert(lv_obj_has_state(retract, LV_STATE_DISABLED));
@@ -2113,8 +2102,6 @@ int main(int argc, char **argv)
 
     /* An imported material has its own temperature, within what this page can
      * heat to. While Cura saves a profile, the card is only briefly in use. */
-    static const char pla[] = DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID;
-    static const char abs_guid[] = "60636bb4-518f-42e7-8237-fe77b194ebe0";
     static const struct {
         const char *selected, *in_nozzle;
         int temp, busy, reads, shown;
@@ -2123,8 +2110,8 @@ int main(int argc, char **argv)
         {imported_guid, "", 150, 0, 1, DENEB_PRINT_MATERIAL_MIN_MOVE_TEMP_C},
         {imported_guid, "", 240, 2, 3, 240}, {imported_guid, "", 240, 9, 5, 210},
         /* It can also be the one that is still in the nozzle. */
-        {pla, imported_guid, 240, 0, 1, 240}, {pla, imported_guid, 200, 0, 1, 210},
-        {pla, imported_guid, 240, 2, 3, 240}, {pla, imported_guid, 240, 9, 5, 210},
+        {pla_guid, imported_guid, 240, 0, 1, 240}, {pla_guid, imported_guid, 200, 0, 1, 210},
+        {pla_guid, imported_guid, 240, 2, 3, 240}, {pla_guid, imported_guid, 240, 9, 5, 210},
         {imported_guid, abs_guid, 240, 0, 1, 250},
     };
     for (size_t i = 0; i < sizeof(imported) / sizeof(imported[0]); ++i) {
@@ -2181,9 +2168,8 @@ int main(int argc, char **argv)
     check_unload_without_save();
     test_print_conflict();
     check_temperature_readings();
-    const char *const languages[] = {"de", "fr", "nl", "zh-Hans", "en-pirate", "en-1337", "en"};
-    for (size_t i = 0; i < sizeof(languages) / sizeof(*languages); ++i) {
-        assert(!locale_set(languages[i]));
+    for (size_t i = 0; i < sizeof(panel_languages) / sizeof(*panel_languages); ++i) {
+        assert(!locale_set(panel_languages[i]));
         check_temperature_actions();
     }
     check_diagnostics_usb_export();

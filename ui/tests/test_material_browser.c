@@ -93,11 +93,8 @@ static unsigned find_brand(const material_browser_t *b, const char *brand)
 
 static void add_material(const char *color)
 {
-    FILE *file = fopen("fixture.xml", "w");
-    assert(file);
-    fprintf(file, "<GUID>%s</GUID><version>1</version><name><brand>Sample</brand>"
-                  "<material>PLA</material><color>%s</color></name>", id, color);
-    assert(!fclose(file));
+    put_format("fixture.xml", "w", "<GUID>%s</GUID><version>1</version><name><brand>Sample</brand>"
+               "<material>PLA</material><color>%s</color></name>", id, color);
     char guid[64];
     int version;
     if (!card_ready) {
@@ -121,11 +118,8 @@ static void catalog_row(const char *guid, int version, const char *brand)
         assert(!unlink(path));
         return;
     }
-    FILE *file = fopen(path, "w");
-    assert(file);
-    fprintf(file, "{\"guid\":\"%s\",\"version\":%d,\"brand\":\"%s\","
-                  "\"type\":\"PETG\",\"color\":\"Blue\"}", guid, version, brand);
-    assert(!fclose(file));
+    put_format(path, "w", "{\"guid\":\"%s\",\"version\":%d,\"brand\":\"%s\","
+               "\"type\":\"PETG\",\"color\":\"Blue\"}", guid, version, brand);
 }
 
 static void clear_profiles(void)
@@ -239,6 +233,19 @@ static void test_print_temperature(void)
 /* Cura can send a newer version of a built-in material, and USB can bring any.
  * Change Material and Set Material have to use the same temperature then. */
 static const char black[] = "3ee70a86-77d8-4b87-8005-e4a1bc57d2ce";
+static void expect_builtin_order(const material_browser_t *b)
+{
+    assert(b->count == deneb_print_profile_material_choice_count());
+    for (unsigned i = 0; i < b->count; ++i) {
+        const deneb_material_record_t *entry = &b->entries[i];
+        const deneb_print_profile_material_choice_t *choice = deneb_print_profile_builtin_from_guid(entry->guid);
+        assert(!i || compare_material(entry - 1, entry) < 0);
+        assert(choice && !strcmp(entry->brand, choice->brand) && !strcmp(entry->type, choice->type) &&
+               !strcmp(entry->color, choice->color));
+        assert(!strcmp(choice->guid, black) || entry->print_temp_c == choice->print_temp_c);
+    }
+}
+
 static void expect_builtin_temp(int expected)
 {
     material_browser_t b = {0};
@@ -247,14 +254,7 @@ static void expect_builtin_temp(int expected)
     if (change != expected || set != expected)
         fprintf(stderr, "%d and %d, expected %d\n", change, set, expected);
     assert(change == expected && set == expected && !leases);
-    /* Its names stay, and it stays one material. */
-    assert(b.count == deneb_print_profile_material_choice_count());
-    for (unsigned i = 0; i < b.count; ++i) {
-        const deneb_print_profile_material_choice_t *choice =
-            deneb_print_profile_builtin_from_guid(b.entries[i].guid);
-        assert(!strcmp(b.entries[i].brand, choice->brand) && !strcmp(b.entries[i].color, choice->color));
-        assert(!strcmp(choice->guid, black) || b.entries[i].print_temp_c == choice->print_temp_c);
-    }
+    expect_builtin_order(&b);
     browser_clear(&b);
 }
 
@@ -314,9 +314,8 @@ static void test_newer_builtin(void)
 
     /* Two spellings of one GUID: the newest record counts, whatever it knows. */
     catalog_row(upper, choice->version + 2, "Other");
-    FILE *file = fopen(path, "w");
-    assert(file && fprintf(file, "{\"guid\":\"%s\",\"version\":%d,\"brand\":\"Other\",\"type\":\"PLA\","
-                           "\"color\":\"Black\",\"print_temp\":225}", black, choice->version + 1) > 0 && !fclose(file));
+    put_format(path, "w", "{\"guid\":\"%s\",\"version\":%d,\"brand\":\"Other\",\"type\":\"PLA\","
+               "\"color\":\"Black\",\"print_temp\":225}", black, choice->version + 1);
     expect_builtin_temp(210);
     catalog_row(upper, choice->version + 1, "Other"); /* a tie goes to the same one on both pages */
     expect_builtin_temp(210);
@@ -351,18 +350,6 @@ static void test_newer_builtin(void)
 static const char *const builtin_types[] = {
     "ABS", "CPE", "CPE+", "Nylon", "PC", "PETG", "PLA", "PP", "Tough PLA", "TPU 95A",
 };
-
-static void expect_builtin_order(const material_browser_t *b)
-{
-    assert(b->count == deneb_print_profile_material_choice_count());
-    for (unsigned i = 0; i < b->count; ++i) {
-        const deneb_material_record_t *entry = &b->entries[i];
-        const deneb_print_profile_material_choice_t *choice = deneb_print_profile_builtin_from_guid(entry->guid);
-        assert(!i || compare_material(entry - 1, entry) < 0);
-        assert(choice && !strcmp(entry->brand, choice->brand) && !strcmp(entry->type, choice->type) &&
-               !strcmp(entry->color, choice->color));
-    }
-}
 
 static void test_full_catalog(void)
 {
@@ -564,14 +551,11 @@ static void label_row(unsigned n, const char *brand, const char *type, const cha
 {
     char path[100];
     snprintf(path, sizeof(path), "profiles/%08x-0000-0000-0000-00000000000b.json", n);
-    FILE *file = fopen(path, "w");
-    assert(file);
     if (brand)
-        fprintf(file, "{\"guid\":\"%08x-0000-0000-0000-00000000000b\",\"version\":1,\"brand\":\"%s\","
-                      "\"type\":\"%s\",\"color\":\"%s\"}", n, brand, type, color);
+        put_format(path, "w", "{\"guid\":\"%08x-0000-0000-0000-00000000000b\",\"version\":1,\"brand\":\"%s\","
+                   "\"type\":\"%s\",\"color\":\"%s\"}", n, brand, type, color);
     else
-        fprintf(file, "{\"guid\":\"%08x-0000-0000-0000-00000000000b\",\"version\":1}", n);
-    assert(!fclose(file));
+        put_format(path, "w", "{\"guid\":\"%08x-0000-0000-0000-00000000000b\",\"version\":1}", n);
 }
 
 /* Every row at the current level, across all pages. A row is never blank,
@@ -597,21 +581,6 @@ static unsigned list_rows(material_browser_t *b, const char **text, unsigned *in
     return n;
 }
 
-static void expect_rows(material_browser_t *b, const char *const *expected, unsigned count)
-{
-    const char *text[MAX_ROWS];
-    unsigned index[MAX_ROWS];
-    unsigned n = list_rows(b, text, index);
-    if (n != count)
-        fprintf(stderr, "level %u: %u rows, expected %u\n", b->depth, n, count);
-    assert(n == count);
-    for (unsigned i = 0; i < n; ++i) {
-        if (strcmp(text[i], expected[i]))
-            fprintf(stderr, "level %u row %u: %s, expected %s\n", b->depth, i, text[i], expected[i]);
-        assert(!strcmp(text[i], expected[i]));
-    }
-}
-
 /* Open a brand or type row; return the index of a color row. */
 static unsigned open_row(material_browser_t *b, const char *name, unsigned occurrence)
 {
@@ -629,6 +598,24 @@ static unsigned open_row(material_browser_t *b, const char *name, unsigned occur
     }
     assert(!"row not found");
     return 0;
+}
+
+static void expect_rows(material_browser_t *b, const char *parent, unsigned count,
+                        const char *const *expected)
+{
+    if (parent)
+        open_row(b, parent, 0);
+    const char *text[MAX_ROWS];
+    unsigned index[MAX_ROWS];
+    unsigned n = list_rows(b, text, index);
+    if (n != count)
+        fprintf(stderr, "level %u: %u rows, expected %u\n", b->depth, n, count);
+    assert(n == count);
+    for (unsigned i = 0; i < n; ++i) {
+        if (strcmp(text[i], expected[i]))
+            fprintf(stderr, "level %u row %u: %s, expected %s\n", b->depth, i, text[i], expected[i]);
+        assert(!strcmp(text[i], expected[i]));
+    }
 }
 
 static void up_to_brands(material_browser_t *b)
@@ -676,43 +663,29 @@ static void test_grouping_and_order(void)
     assert(b.count == deneb_print_profile_material_choice_count() + 9);
     for (unsigned i = 1; i < b.count; ++i)
         assert(compare_material(&b.entries[i - 1], &b.entries[i]) < 0);
-    static const char *const brands[] = {"Acme", "acme", "Beta", "Generic", "Ultimaker", "zeta"};
-    expect_rows(&b, brands, 6);
+    expect_rows(&b, NULL, 6, (const char *const[]){"Acme", "acme", "Beta", "Generic", "Ultimaker", "zeta"});
     /* UltiMaker's own materials, each color a row of its own */
-    open_row(&b, "Ultimaker", 0);
-    expect_rows(&b, builtin_types, 10);
-    open_row(&b, "PLA", 0);
+    expect_rows(&b, "Ultimaker", 10, builtin_types);
     static const char *const maker_colors[] = {
         "Black", "Blue", "Generic", "Green", "Magenta", "Orange", "Pearl-White", "Red",
         "Silver Metallic", "Transparent", "White", "Yellow"};
-    expect_rows(&b, maker_colors, 12);
-    unsigned black = open_row(&b, "Black", 0);
-    assert(!strcmp(b.entries[black].guid, "3ee70a86-77d8-4b87-8005-e4a1bc57d2ce"));
+    expect_rows(&b, "PLA", 12, maker_colors);
+    unsigned black_row = open_row(&b, "Black", 0);
+    assert(!strcmp(b.entries[black_row].guid, black));
     up_to_brands(&b);
-    open_row(&b, "Generic", 0);
-    expect_rows(&b, builtin_types, sizeof(builtin_types) / sizeof(*builtin_types));
-    open_row(&b, "Tough PLA", 0);
-    static const char *const generic_color[] = {"Generic"};
-    expect_rows(&b, generic_color, 1);
+    expect_rows(&b, "Generic", sizeof(builtin_types) / sizeof(*builtin_types), builtin_types);
+    expect_rows(&b, "Tough PLA", 1, (const char *const[]){"Generic"});
     up_to_brands(&b);
-    open_row(&b, "Acme", 0);
-    static const char *const acme_types[] = {"ABS", "PETG", "petg"};
-    expect_rows(&b, acme_types, 3);
-    open_row(&b, "ABS", 0);
-    static const char *const abs_colors[] = {"Black", "black", "white"};
-    expect_rows(&b, abs_colors, 3);
+    expect_rows(&b, "Acme", 3, (const char *const[]){"ABS", "PETG", "petg"});
+    expect_rows(&b, "ABS", 3, (const char *const[]){"Black", "black", "white"});
     up_to_brands(&b);
     open_row(&b, "Acme", 0);
-    open_row(&b, "PETG", 0);
-    static const char *const petg_colors[] = {"Blue", "Blue"};
-    expect_rows(&b, petg_colors, 2);
+    expect_rows(&b, "PETG", 2, (const char *const[]){"Blue", "Blue"});
     unsigned first = open_row(&b, "Blue", 0), second = open_row(&b, "Blue", 1);
     assert(!strcmp(b.entries[first].guid, "00000002-0000-0000-0000-00000000000b"));
     assert(!strcmp(b.entries[second].guid, "00000007-0000-0000-0000-00000000000b"));
     up_to_brands(&b);
-    open_row(&b, "acme", 0);
-    static const char *const lower_types[] = {"PLA"};
-    expect_rows(&b, lower_types, 1);
+    expect_rows(&b, "acme", 1, (const char *const[]){"PLA"});
 
     /* Save the second identical Blue through the existing selection path. */
     install_uci(
@@ -770,6 +743,12 @@ static void check_identity_record(const char *guid)
     assert(!strcmp(data, expected) && !leases);
 }
 
+static void write_incomplete(unsigned number, char suffix, const char *name)
+{
+    put_format("fixture.xml", "w", "<GUID>%08x-0000-0000-0000-00000000000%c</GUID><version>1</version>"
+               "<name>%s</name>", number, suffix, name);
+}
+
 /* A profile without a brand, type or color name is stored by identity
  * only. It never makes a blank row or splits a group, and a newer
  * identity-only version hides the older named one. */
@@ -784,21 +763,13 @@ static void test_incomplete_names(void)
         "<brand>Acme</brand><material></material><color>Blue</color>",
     };
     for (unsigned i = 0; i < sizeof(fixtures) / sizeof(*fixtures); ++i) {
-        FILE *file = fopen("fixture.xml", "w");
-        assert(file);
-        fprintf(file, "<GUID>%08x-0000-0000-0000-00000000000c</GUID><version>1</version>"
-                      "<name>%s</name>", i, fixtures[i]);
-        assert(!fclose(file));
+        write_incomplete(i, 'c', fixtures[i]);
         char guid[64];
         int version;
         assert(!deneb_material_catalog_store_file("fixture.xml", "profiles", guid, sizeof(guid), &version));
         check_identity_record(guid);
         /* The installed USB import parses in a child and stores the record. */
-        file = fopen("fixture.xml", "w");
-        assert(file);
-        fprintf(file, "<GUID>%08x-0000-0000-0000-00000000000d</GUID><version>1</version>"
-                      "<name>%s</name>", i, fixtures[i]);
-        assert(!fclose(file));
+        write_incomplete(i, 'd', fixtures[i]);
         int fd = open("fixture.xml", O_RDONLY);
         deneb_material_record_t record;
         assert(fd >= 0 && !deneb_material_catalog_parse_record_fd(fd, &record) && !close(fd));
@@ -815,14 +786,9 @@ static void test_incomplete_names(void)
     browser_load(&b);
     assert(!b.unavailable && !b.limited && !leases);
     assert(b.count == deneb_print_profile_material_choice_count() + 1);
-    static const char *const brands[] = {"Acme", "Generic", "Ultimaker"};
-    expect_rows(&b, brands, 3);
-    open_row(&b, "Acme", 0);
-    static const char *const types[] = {"PLA"};
-    expect_rows(&b, types, 1);
-    open_row(&b, "PLA", 0);
-    static const char *const colors[] = {"Red"};
-    expect_rows(&b, colors, 1);
+    expect_rows(&b, NULL, 3, (const char *const[]){"Acme", "Generic", "Ultimaker"});
+    expect_rows(&b, "Acme", 1, (const char *const[]){"PLA"});
+    expect_rows(&b, "PLA", 1, (const char *const[]){"Red"});
     browser_clear(&b);
     clear_profiles();
 }
@@ -853,12 +819,8 @@ static void test_many_profiles(void)
         snprintf(brand, sizeof(brand), "Brand%02u", i);
         assert(!strcmp(text[i], brand));
     }
-    open_row(&b, "Brand07", 0);
-    static const char *const types[] = {"ABS", "PLA"};
-    expect_rows(&b, types, 2);
-    open_row(&b, "ABS", 0);
-    static const char *const colors[] = {"Color0", "Color1"};
-    expect_rows(&b, colors, 2);
+    expect_rows(&b, "Brand07", 2, (const char *const[]){"ABS", "PLA"});
+    expect_rows(&b, "ABS", 2, (const char *const[]){"Color0", "Color1"});
     browser_clear(&b);
 
     /* More than the card limit: the browser marks the list incomplete. */
@@ -879,10 +841,8 @@ int main(void)
     char directory[] = "/tmp/deneb-material-browser-XXXXXX";
     assert(mkdtemp(directory) && !chdir(directory));
     assert(!setenv("PATH", "/dev/null", 1));
-    FILE *job = fopen("sample.gcode", "w");
-    assert(job);
-    fprintf(job, ";material_guid=%s\n;nozzle_size=0.6\n", id);
-    assert(!fclose(job));
+    const char job[] = ";material_guid=%s\n;nozzle_size=0.6\n";
+    put_format("sample.gcode", "w", job, id);
     print_preview_t preview;
     char proc[48];
     int fd = preview_open("sample.gcode", &preview, proc);
@@ -891,10 +851,7 @@ int main(void)
     assert(!rename("sample.gcode", "archive.ufp"));
     assert(!preview_current("archive.ufp", &preview));
     /* A different regular file can keep the path, size and requirements. */
-    job = fopen("sample.gcode", "wx");
-    assert(job);
-    fprintf(job, ";material_guid=%s\n;nozzle_size=0.6\n", id);
-    assert(!fclose(job));
+    put_format("sample.gcode", "wx", job, id);
     assert(!preview_current("sample.gcode", &preview));
     assert(!unlink("sample.gcode"));
     assert(!symlink("archive.ufp", "sample.gcode"));

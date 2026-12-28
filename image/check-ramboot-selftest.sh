@@ -66,6 +66,7 @@ write_word() {
 write_be32() { write_word "$1" 24 16 8 0; }
 write_le32() { write_word "$1" 0 8 16 24; }
 
+# Supply an image path to exercise this DTB appended to the raw kernel too.
 make_dtb() {
     local out=$1 dts_src=$2 body_size total_size
     body_size=$(stat -c '%s' -- "$dts_src")
@@ -76,6 +77,9 @@ make_dtb() {
         dd if=/dev/zero bs=32 count=1 2>/dev/null
         cat -- "$dts_src"
     } > "$out"
+    if (( $# == 3 )); then
+        make_raw_image "$3" "$out" "$clean_kernel"
+    fi
 }
 
 # Build a minimal valid raw MIPS32 little-endian CONFIG_BOOT_RAW kernel binary:
@@ -116,7 +120,8 @@ EOF
 }
 
 clean_dts="$tmp/clean.dts"
-cat > "$clean_dts" <<'EOF'
+{
+    cat <<'EOF'
 /dts-v1/;
 
 / {
@@ -150,18 +155,16 @@ cat > "$clean_dts" <<'EOF'
 		pinctrl-0 = <0x0e>;
 		pinctrl0 {
 			phandle = <0x0e>;
-			pwm0 {
-				groups = "pwm0";
+EOF
+    for group in pwm0 pwm1 wdt; do
+        cat <<EOF
+			$group {
+				groups = "$group";
 				function = "gpio";
 			};
-			pwm1 {
-				groups = "pwm1";
-				function = "gpio";
-			};
-			wdt {
-				groups = "wdt";
-				function = "gpio";
-			};
+EOF
+    done
+    cat <<'EOF'
 		};
 	};
 
@@ -217,14 +220,12 @@ cat > "$clean_dts" <<'EOF'
 				partitions {
 					compatible = "fixed-partitions";
 EOF
-{
     partition u-boot     0x00      0x30000
     partition u-boot-env 0x30000   0x10000
     partition factory    0x40000   0x10000
     partition firmware   0x50000   0x1f30000
     partition user       0x1f80000 0x80000
-} >> "$clean_dts"
-cat >> "$clean_dts" <<'EOF'
+    cat <<'EOF'
 				};
 			};
 		};
@@ -241,6 +242,7 @@ cat >> "$clean_dts" <<'EOF'
 	};
 };
 EOF
+} > "$clean_dts"
 
 # shellcheck source=image/check-image-policy-selftest.sh
 source "$script_dir/check-image-policy-selftest.sh"
@@ -260,9 +262,8 @@ expect_fail() {
 clean_dtb="$tmp/clean.dtb"
 clean_kernel="$tmp/clean.kernel"
 clean_img="$tmp/clean.bin"
-make_dtb "$clean_dtb" "$clean_dts"
 make_raw_kernel "$clean_kernel"
-make_raw_image "$clean_img" "$clean_dtb" "$clean_kernel"
+make_dtb "$clean_dtb" "$clean_dts" "$clean_img"
 
 # Confirm stand-in dtc enforces exact -I dtb -O dts -- FILE mode.
 if "$fake_dtc" -I dts -O dtb -- "$clean_dtb" >/dev/null 2>&1; then
@@ -301,8 +302,7 @@ expect_fail "extra byte after DTB" "aligned trailing DTB" --image "$download" --
 for size in 65536 65537; do
     cp "$clean_dts" "$tmp/padded.dts"
     printf '%*s' "$((size - 40 - $(stat -c %s "$clean_dts")))" '' >> "$tmp/padded.dts"
-    make_dtb "$tmp/padded.dtb" "$tmp/padded.dts"
-    make_raw_image "$download" "$tmp/padded.dtb" "$clean_kernel"
+    make_dtb "$tmp/padded.dtb" "$tmp/padded.dts" "$download"
     if (( size == 65536 )); then
         expect_pass "64 KiB embedded DTB" --image "$download" --embedded-dtb
     else
@@ -314,17 +314,13 @@ expect_fail "missing AVR reset" "must export deneb-avr-reset" --avr-probe --imag
 sed -n '/avr-reset {/,/};/p' "$script_dir/avr-probe.dtsi" |
     sed 's/&gpio 17 GPIO_ACTIVE_HIGH/0x07 17 0/' > "$tmp/avr-node"
 sed "/gpio-export {/r $tmp/avr-node" "$clean_dts" > "$tmp/avr.dts"
-avr_image() {
-    make_dtb "$tmp/avr.dtb" "$1"
-    make_raw_image "$tmp/avr.bin" "$tmp/avr.dtb" "$clean_kernel"
-}
 avr_args=(--image "$tmp/avr.bin" --dtb "$tmp/avr.dtb")
-avr_image "$tmp/avr.dts"
+make_dtb "$tmp/avr.dtb" "$tmp/avr.dts" "$tmp/avr.bin"
 expect_pass "released AVR reset" --avr-probe "${avr_args[@]}"
 expect_fail "AVR reset in normal image" "unexpected GPIO consumer" "${avr_args[@]}"
 for fault in '17 0/18 0' '17 0/17 1' 'output = <0>/output = <1>'; do
     sed "/avr-reset {/,/};/s/$fault/" "$tmp/avr.dts" > "$tmp/bad-avr.dts"
-    avr_image "$tmp/bad-avr.dts"
+    make_dtb "$tmp/avr.dtb" "$tmp/bad-avr.dts" "$tmp/avr.bin"
     expect_fail "AVR reset mutation $fault" "must be <" --avr-probe "${avr_args[@]}"
 done
 expect_pass "clean RAM-boot image with --kernel provenance check" --image "$clean_img" --kernel "$clean_kernel" --dtb "$clean_dtb"
@@ -407,8 +403,7 @@ test_dts_mutation() {
     shift 2
     local dtb_mut="$tmp/mut.dtb" img_mut="$tmp/mut.bin"
     "$@" "$clean_dts" > "$mut"
-    make_dtb "$dtb_mut" "$mut"
-    make_raw_image "$img_mut" "$dtb_mut" "$clean_kernel"
+    make_dtb "$dtb_mut" "$mut" "$img_mut"
     expect_fail "$label" "$pattern" --image "$img_mut" --dtb "$dtb_mut"
     expect_fail "download with $label" "$pattern" --image "$img_mut" --embedded-dtb
 }
@@ -437,8 +432,7 @@ done
 # Require both nodes and both kernel drivers, only in the wired profile.
 wired_args=(--ethernet-ram --image "$tmp/wired.bin" --dtb "$tmp/wired.dtb")
 sed '/ethernet@10100000 {/,/};/s/disabled/okay/; /esw@10110000 {/,/};/s/disabled/okay/' "$clean_dts" > "$tmp/wired.dts"
-make_dtb "$tmp/wired.dtb" "$tmp/wired.dts"
-make_raw_image "$tmp/wired.bin" "$tmp/wired.dtb" "$clean_kernel"
+make_dtb "$tmp/wired.dtb" "$tmp/wired.dts" "$tmp/wired.bin"
 expect_pass "wired RAM preview" "${wired_args[@]}"
 expect_pass "downloaded wired preview" --ethernet-ram --image "$tmp/wired.bin" --embedded-dtb
 expect_fail "downloaded wired preview as default" "is not disabled" --image "$tmp/wired.bin" --embedded-dtb
@@ -446,7 +440,7 @@ expect_fail "wired preview as default" "is not disabled" --image "$tmp/wired.bin
 expect_fail "wired preview with AVR probe" "usage:" --avr-probe "${wired_args[@]}"
 # Only the non-exported installed components combine Ethernet with reset.
 sed "/gpio-export {/r $tmp/avr-node" "$tmp/wired.dts" > "$tmp/installed.dts"
-make_dtb "$tmp/installed.dtb" "$tmp/installed.dts"
+make_dtb "$tmp/installed.dtb" "$tmp/installed.dts" "$tmp/installed.bin"
 installed_args=(--installed-components --dtb "$tmp/installed.dtb")
 mkdir -p "$tmp/kernel/linux-6.12"
 cp "$tmp/elf.bin" "$tmp/kernel/linux-6.12/vmlinux"
@@ -461,14 +455,12 @@ expect_fail "installed components with RAM image" "usage:" "${installed_args[@]}
 expect_fail "installed board with a writable-firmware claim" "(firmware) is read-only in an installable image" \
     "${installed_args[@]}" --writable-firmware --kernel "$clean_kernel"
 awk '/label = "firmware";/ { in_fw=1 } in_fw && /read-only;/ { in_fw=0; next } { print }' "$tmp/installed.dts" > "$tmp/install.dts"
-make_dtb "$tmp/install.dtb" "$tmp/install.dts"
+make_dtb "$tmp/install.dtb" "$tmp/install.dts" "$tmp/install.bin"
 install_args=(--installed-components --writable-firmware --kernel "$clean_kernel")
 expect_pass "installable board" "${install_args[@]}" --dtb "$tmp/install.dtb"
 expect_fail "installable board checked as read-only" "partition@50000 (firmware) is not marked read-only" \
     "${installed_args[@]}" --kernel "$clean_kernel" --dtb "$tmp/install.dtb"
 # The same rule on an unpacked image, where the board data follows the kernel.
-make_raw_image "$tmp/install.bin" "$tmp/install.dtb" "$clean_kernel"
-make_raw_image "$tmp/installed.bin" "$tmp/installed.dtb" "$clean_kernel"
 unpacked=(--installed-components --embedded-dtb --image)
 expect_pass "installable board inside an unpacked image" --writable-firmware "${unpacked[@]}" "$tmp/install.bin"
 grep -Fxq 'PASS: installed kernel drivers and printer DTB checked inside the unpacked image, firmware partition writable' "$tmp/out.log"
@@ -511,8 +503,7 @@ for node in ethernet@10100000 esw@10110000; do
     expect_fail "installed board with disabled $node" "/$node is not okay" \
         --installed-components --kernel "$clean_kernel" --dtb "$tmp/offline.dtb"
     sed "/$node {/,/};/s/okay/disabled/" "$tmp/wired.dts" > "$mut"
-    make_dtb "$tmp/wired.dtb" "$mut"
-    make_raw_image "$tmp/wired.bin" "$tmp/wired.dtb" "$clean_kernel"
+    make_dtb "$tmp/wired.dtb" "$mut" "$tmp/wired.bin"
     expect_fail "wired preview with disabled $node" "/$node is not okay" "${wired_args[@]}"
 done
 

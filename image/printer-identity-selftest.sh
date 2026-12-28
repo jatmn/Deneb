@@ -157,6 +157,17 @@ set_option() {
     "$root/bin/uci" set "$1" && "$root/bin/uci" commit "${1%%.*}"
 }
 
+# First boot with an owner's saved settings. An empty address means no port.
+configured_boot() {
+    local address=$1 expected_id=$2 expected_name=$3 option
+    shift 3
+    make_root "$address"
+    for option; do
+        set_option "$option"
+    done
+    boot_expect "$expected_id" "$expected_name" gone
+}
+
 retry_save() {
     touch "$root/$1"
     boot
@@ -169,9 +180,10 @@ retry_save() {
 
 run_cases() {
     local id=00000000-0000-0000-0000-40a36bc0ffee name=Deneb-2C-FFEE bad key
+    local mac=40:a3:6b:c0:ff:ee owner=11111111-2222-3333-4444-555555555555
     label="$shell, $uci uci"
 
-    make_root 40:a3:6b:c0:ff:ee
+    make_root "$mac"
     [[ $(value 'system.@system[0].hostname') == deneb ]] || fail "$label: the image's default name is not deneb"
     boot_expect "$id" "$name" gone
     [[ $name =~ ^[A-Za-z][A-Za-z0-9-]{0,62}$ ]] || fail "$name is not a valid hostname"
@@ -189,43 +201,27 @@ run_cases() {
     boot_expect 00000000-0000-0000-0000-021122334455 Deneb-2C-4455 gone
 
     # An ID under either key stays, and the default name is still replaced.
-    make_root 40:a3:6b:c0:ff:ee
-    set_option ultimaker.option.host_guid=11111111-2222-3333-4444-555555555555
-    boot_expect unset "$name" gone
-    [[ $(value ultimaker.option.host_guid) == 11111111-2222-3333-4444-555555555555 ]] ||
-        fail "$label: host_guid changed"
-    make_root 40:a3:6b:c0:ff:ee
-    set_option deneb.system.guid=11111111-2222-3333-4444-555555555555
-    boot_expect 11111111-2222-3333-4444-555555555555 "$name" gone
+    configured_boot "$mac" unset "$name" "ultimaker.option.host_guid=$owner"
+    [[ $(value ultimaker.option.host_guid) == "$owner" ]] || fail "$label: host_guid changed"
+    configured_boot "$mac" "$owner" "$name" "deneb.system.guid=$owner"
 
     # A name the owner set stays, also when it is the default's word.
-    make_root 40:a3:6b:c0:ff:ee
-    set_option 'system.@system[0].hostname=Workshop'
-    boot_expect "$id" Workshop gone
+    configured_boot "$mac" "$id" Workshop 'system.@system[0].hostname=Workshop'
     for key in network.wwan.hostname network.lan.hostname; do
-        make_root 40:a3:6b:c0:ff:ee
-        set_option "$key=deneb"
-        boot_expect "$id" deneb gone
+        configured_boot "$mac" "$id" deneb "$key=deneb"
         [[ $(value "$key") == deneb ]] || fail "$label: $key changed"
         # Another name there does not make "deneb" a choice.
-        make_root 40:a3:6b:c0:ff:ee
-        set_option "$key=Ultimaker-2C"
-        boot_expect "$id" "$name" gone
+        configured_boot "$mac" "$id" "$name" "$key=Ultimaker-2C"
         expect_wifi_name unset
     done
 
     # The name wifi.txt used to give every printer goes, also when the ID and
     # name are set. It stays when it is the hostname too: the owner chose it.
-    make_root
-    set_option "deneb.system.guid=$id"
-    set_option 'system.@system[0].hostname=Workshop'
-    set_option network.wwan.hostname=Ultimaker-2C
-    boot_expect "$id" Workshop gone
+    configured_boot '' "$id" Workshop "deneb.system.guid=$id" \
+        'system.@system[0].hostname=Workshop' network.wwan.hostname=Ultimaker-2C
     expect_wifi_name unset
-    make_root 40:a3:6b:c0:ff:ee
-    set_option 'system.@system[0].hostname=Ultimaker-2C'
-    set_option network.wwan.hostname=Ultimaker-2C
-    boot_expect "$id" Ultimaker-2C gone
+    configured_boot "$mac" "$id" Ultimaker-2C \
+        'system.@system[0].hostname=Ultimaker-2C' network.wwan.hostname=Ultimaker-2C
     expect_wifi_name Ultimaker-2C
 
     # Without a usable address nothing is invented. A later boot tries again.
@@ -237,21 +233,18 @@ run_cases() {
         label="$shell, $uci uci, address '$bad'"
         boot_expect unset deneb again 'no usable Ethernet address'
         mkdir -p "$net"
-        echo 40:a3:6b:c0:ff:ee > "$net/address"
+        echo "$mac" > "$net/address"
         echo 0 > "$net/addr_assign_type"
         boot_expect "$id" "$name" gone
     done
     # With both set there is nothing to do, so a missing port is no fault.
-    make_root
     label="$shell, $uci uci, both set, no port"
-    set_option "deneb.system.guid=$id"
-    set_option 'system.@system[0].hostname=Workshop'
-    boot_expect "$id" Workshop gone
+    configured_boot '' "$id" Workshop "deneb.system.guid=$id" 'system.@system[0].hostname=Workshop'
 
     # Settings that cannot be saved: the boot goes on and tries again.
     [[ $uci == stand-in ]] || return 0
     for bad in set-fails commit-fails; do
-        make_root 40:a3:6b:c0:ff:ee
+        make_root "$mac"
         label="$shell, $uci uci, $bad"
         retry_save "$bad" 'save deneb.system.guid' "$id" "$name"
         # Now only the old Wi-Fi name is left to fix.

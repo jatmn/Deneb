@@ -12,17 +12,16 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 CONFIG="$REPO_ROOT/tools/eslint/eslint.config.js"
 
-if [ "$(bun --version)" != 1.5.0 ]; then
-    echo "FAIL: Bun 1.5.0 is required for the ESLint web self-test" >&2
+fail() {
+    if [ "$#" = 2 ]; then cat "$2" >&2; fi
+    echo "FAIL: $1" >&2
     exit 1
-fi
-if [ ! -d "$REPO_ROOT/tools/eslint/node_modules/eslint" ]; then
-    echo "FAIL: run bash tools/install-host-js.sh tools/eslint" >&2
-    exit 1
-fi
+}
+
+[ "$(bun --version)" = 1.5.0 ] || fail "Bun 1.5.0 is required for the ESLint web self-test"
+[ -d "$REPO_ROOT/tools/eslint/node_modules/eslint" ] || fail "run bash tools/install-host-js.sh tools/eslint"
 if [ -e "$REPO_ROOT/web/www/package.json" ] || [ -d "$REPO_ROOT/web/www/node_modules" ]; then
-    echo "FAIL: host npm files must not live in web/www (that tree is copied onto the printer)" >&2
-    exit 1
+    fail "host npm files must not live in web/www (that tree is copied onto the printer)"
 fi
 
 cd "$REPO_ROOT"
@@ -33,8 +32,7 @@ if ! cmp -s "$eslint_notice" tools/eslint/node_modules/eslint/LICENSE ||
     ! grep -Fq "$eslint_notice" THIRD_PARTY_NOTICES.md ||
     ! grep -Fq "$eslint_notice" REUSE.toml
 then
-    echo "FAIL: update ESLint provenance and notices for $eslint_version" >&2
-    exit 1
+    fail "update ESLint provenance and notices for $eslint_version"
 fi
 
 # ESLint lints a .js, .mjs, or .cjs file with an empty rule set when no
@@ -44,10 +42,7 @@ lint_files=$(mktemp)
 probe_log=$(mktemp)
 trap 'rm -f "$js_files" "$lint_files" "$probe_log"' EXIT
 git ls-files -z -- '*.js' '*.mjs' '*.cjs' > "$js_files"
-if [ ! -s "$js_files" ]; then
-    echo "FAIL: git ls-files found no tracked JavaScript files" >&2
-    exit 1
-fi
+[ -s "$js_files" ] || fail "git ls-files found no tracked JavaScript files"
 if ! bun --no-install --input-type=module - "$CONFIG" "$js_files" "$lint_files" <<'JS_COVERAGE'
 import { readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -79,8 +74,7 @@ writeFileSync(output, linted.map((file) => `${file}\0`).join(""));
 process.exit(uncovered === 0 && linted.length > 0 ? 0 : 1);
 JS_COVERAGE
 then
-    echo "FAIL: add an ESLint config block for every tracked JavaScript file" >&2
-    exit 1
+    fail "add an ESLint config block for every tracked JavaScript file"
 fi
 echo "PASS: every tracked JavaScript file has enabled ESLint rules"
 
@@ -97,15 +91,9 @@ expect_rule() {
     if printf '%s\n' "$@" \
         | bun lint -c "$CONFIG" --stdin --stdin-filename "$filename" > "$probe_log" 2>&1
     then
-        cat "$probe_log" >&2
-        echo "FAIL: ESLint accepted $filename without $rule" >&2
-        exit 1
+        fail "ESLint accepted $filename without $rule" "$probe_log"
     fi
-    if ! grep -Fq " $rule" "$probe_log"; then
-        cat "$probe_log" >&2
-        echo "FAIL: ESLint did not report $rule for $filename" >&2
-        exit 1
-    fi
+    grep -Fq " $rule" "$probe_log" || fail "ESLint did not report $rule for $filename" "$probe_log"
 }
 
 expect_rule no-undef web/www/js/eslint-selftest-probe.js \
@@ -132,8 +120,7 @@ echo "PASS: ESLint rejects CommonJS-only names in host ES modules"
 if ! printf '%s\n' 'var Deneb = Deneb || {};' 'Deneb.ready = true;' \
     | bun lint -c "$CONFIG" --stdin --stdin-filename web/www/js/eslint-selftest-ok.js
 then
-    echo "FAIL: ESLint rejected the existing Deneb browser script header" >&2
-    exit 1
+    fail "ESLint rejected the existing Deneb browser script header"
 fi
 echo "PASS: ESLint accepts the existing browser script header"
 echo "ESLint web self-test: PASS"

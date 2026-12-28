@@ -13,19 +13,12 @@ set -euo pipefail
 script_dir=$(cd -- "$(dirname -- "$0")" && pwd)
 checker="$script_dir/check-no-python.sh"
 
-for tool in cc readelf strings; do
-    if ! command -v "$tool" >/dev/null 2>&1; then
-        printf 'FAIL: required host tool for selftest is missing: %s\n' "$tool" >&2
-        exit 1
-    fi
-done
+# shellcheck source=image/check-image-policy-selftest.sh
+source "$script_dir/check-image-policy-selftest.sh"
+require_host_tools cc readelf strings
 
 tmp=$(mktemp -d)
-cleanup() {
-    chmod -R u+rwx "$tmp" 2>/dev/null || true
-    rm -rf "$tmp"
-}
-trap cleanup EXIT
+trap cleanup_restricted_tree EXIT
 
 # Seed a clean OpenWrt-like rootfs with apk metadata, shell scripts, and a
 # normal ELF binary so false positives are also tested.
@@ -52,9 +45,6 @@ EOF
     chmod 755 "$dir/etc/init.d/dropbear"
     cp "$tmp/clean-bin" "$dir/usr/bin/normal-tool"
 }
-
-# shellcheck source=image/check-image-policy-selftest.sh
-source "$script_dir/check-image-policy-selftest.sh"
 
 marker_elf "$tmp/clean-bin" 'deneb clean helper'
 marker_elf "$tmp/stripped-interp" 'Fatal Python error: init_fs_encoding'
