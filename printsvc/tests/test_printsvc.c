@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #include "buildplate_level.h"
+#include "../../common/tests/fixture_fd.h"
 #include "../../common/tests/fixture_file.h"
 #include "command.h"
 #include "command_audit.h"
@@ -25,7 +26,6 @@
 #include "job_lifecycle.h"
 #include "job_streamer.h"
 #include "background_action.h"
-#include <dirent.h>
 #include <sys/ioctl.h>
 #include <sys/inotify.h>
 #include <sys/resource.h>
@@ -374,6 +374,8 @@ static void assert_standalone_heat(const deneb_status_t *status)
     assert(!deneb_status_has_active_print(status));
     assert(deneb_status_serialize_payload(status, payload, sizeof(payload)) > 0);
     assert(strstr(payload, "\"denebState\":\"heating\""));
+    assert(strstr(payload, "\"denebActive\":false"));
+    assert(strstr(payload, "\"denebStopAllowed\":true"));
     deneb_status_state_init(&state);
     APPLY_SNAPSHOT(state, payload, retained, 42);
     assert(state.connected && !state.is_printing && !state.is_paused);
@@ -537,7 +539,6 @@ static void test_gcode_control_policy(void)
     deneb_print_service_t svc;
     deneb_command_t cmd;
     char reply[256];
-    char payload[1536];
 
     deneb_print_service_init(&svc);
     svc.manual_position.ready = true;
@@ -551,10 +552,6 @@ static void test_gcode_control_policy(void)
     assert(svc.status.bed_t_set == 40.0f);
     assert(svc.status.head_t_set == 50.0f);
     assert_standalone_heat(&svc.status);
-    assert(deneb_status_serialize_payload(&svc.status, payload,
-                                          sizeof(payload)) > 0);
-    assert(strstr(payload, "\"denebActive\":false") != NULL);
-    assert(strstr(payload, "\"denebStopAllowed\":true") != NULL);
 
     drain_manual_queue(&svc);
     assert_standalone_heat(&svc.status);
@@ -563,10 +560,10 @@ static void test_gcode_control_policy(void)
     assert(svc.status.head_t_set == 0.0f);
     drain_manual_queue(&svc);
     assert(svc.status.state == DENEB_PRINT_STATE_IDLE);
-    assert(deneb_status_serialize_payload(&svc.status, payload,
-                                          sizeof(payload)) > 0);
-    assert(strstr(payload, "\"denebActive\":false") != NULL);
-    assert(strstr(payload, "\"denebStopAllowed\":false") != NULL);
+    char payload[1536];
+    assert(deneb_status_serialize_payload(&svc.status, payload, sizeof(payload)) > 0);
+    assert(strstr(payload, "\"denebActive\":false"));
+    assert(strstr(payload, "\"denebStopAllowed\":false"));
 
     svc.status.state = DENEB_PRINT_STATE_PREPARING;
     snprintf(svc.status.req, sizeof(svc.status.req), "%s",
@@ -2520,7 +2517,6 @@ static void test_print_state_rules(void)
     assert(strcmp(deneb_print_job_name_or_default(DENEB_PRINT_NONE_VALUE),
                   DENEB_PRINT_DEFAULT_JOB_NAME) == 0);
     assert(strcmp(deneb_print_job_uuid_or_default("job-1"), "job-1") == 0);
-    assert(strcmp(DENEB_PRINT_USB_JOB_SOURCE, "USB") == 0);
     {
         deneb_print_job_start_plan_t plan;
 
@@ -2535,7 +2531,7 @@ static void test_print_state_rules(void)
                    "/home/3D/cube.gcode", DENEB_PRINT_USB_JOB_SOURCE,
                    &plan) == 0);
         assert(strcmp(plan.path, "/home/3D/cube.gcode") == 0);
-        assert(strcmp(plan.source, DENEB_PRINT_USB_JOB_SOURCE) == 0);
+        assert(strcmp(plan.source, "USB") == 0);
         assert(strcmp(plan.uuid, DENEB_PRINT_DEFAULT_JOB_UUID) == 0);
         assert(plan.bed_target == 0.0f);
         assert(plan.nozzle_target == 0.0f);
@@ -2593,16 +2589,12 @@ static void test_print_state_rules(void)
     }
     assert(deneb_print_job_is_active(1, 0, 0));
     assert(deneb_print_job_is_active(0, 1, 0));
-    assert(deneb_print_manual_action_allowed(1, 0, 0, 0));
-    assert(!deneb_print_manual_action_allowed(0, 0, 0, 0));
-    assert(!deneb_print_manual_action_allowed(1, 1, 0, 0));
-    assert(!deneb_print_manual_action_allowed(1, 0, 1, 0));
-    assert(!deneb_print_manual_action_allowed(1, 0, 0, 1));
-    assert(deneb_print_start_allowed(1, 0, 0, 0));
-    assert(!deneb_print_start_allowed(0, 0, 0, 0));
-    assert(!deneb_print_start_allowed(1, 1, 0, 0));
-    assert(!deneb_print_start_allowed(1, 0, 1, 0));
-    assert(!deneb_print_start_allowed(1, 0, 0, 1));
+    /* The only permitted combination is connected with no blockers. */
+    for (int mask = 0; mask < 16; ++mask) {
+        bool connected = mask & 1, fault = mask & 2, paused = mask & 4, active = mask & 8;
+        ASSERT_ROW(mask, deneb_print_manual_action_allowed(connected, fault, paused, active) == (mask == 1));
+        ASSERT_ROW(mask, deneb_print_start_allowed(connected, fault, paused, active) == (mask == 1));
+    }
     assert(deneb_print_display_state(0, 0, 0, 0, 0, 0, 0) ==
            DENEB_PRINT_DISPLAY_STATE_PREPARING);
     assert(deneb_print_display_state(1, 1, 0, 0, 0, 0, 0) ==
@@ -3150,12 +3142,6 @@ static void test_gcode_command_helpers(void)
 {
     char value[96];
 
-    assert(strcmp(DENEB_GCODE_RELATIVE_MODE, "G91") == 0);
-    assert(strcmp(DENEB_GCODE_ABSOLUTE_MODE, "G90") == 0);
-    assert(strcmp(DENEB_GCODE_HOME_Z, "G28 Z") == 0);
-    assert(strcmp(DENEB_GCODE_FAN_OFF, "M106 S0") == 0);
-    assert(strcmp(DENEB_GCODE_RESET_EXTRUDER, "G92 E0") == 0);
-    assert(strcmp(DENEB_GCODE_STOP_MATERIAL, "M401") == 0);
     assert(DENEB_GCODE_MAX_JOG_DISTANCE_MM == 50.0f);
     assert(deneb_gcode_axis_is_motion_axis('z'));
     assert(!deneb_gcode_axis_is_motion_axis('e'));
@@ -3172,8 +3158,6 @@ static void test_gcode_command_helpers(void)
     assert(!deneb_gcode_valid_move_speed(0.000001f)); /* F0 */
     assert(deneb_gcode_valid_move_speed(0.0001f));
     assert(!deneb_gcode_valid_move_speed(DENEB_GCODE_MAX_MOVE_SPEED_MM_S + 1.0f));
-    assert(DENEB_GCODE_MAX_NOZZLE_TEMP_C == 260.0f);
-    assert(DENEB_GCODE_MAX_BED_TEMP_C == 110.0f);
 
     EXPECT_TEXT(value, "G1 X10 F3000", deneb_gcode_format_jog, 'X', 10.0f);
     EXPECT_TEXT(value, "G1 Y-1 F3000", deneb_gcode_format_jog, 'Y', -1.0f);
@@ -3181,9 +3165,9 @@ static void test_gcode_command_helpers(void)
     {
         deneb_gcode_jog_sequence_t seq;
         assert(deneb_gcode_build_jog_sequence('x', 5.0f, &seq) == 0);
-        assert(strcmp(seq.lines[0], DENEB_GCODE_RELATIVE_MODE) == 0);
+        assert(strcmp(seq.lines[0], "G91") == 0);
         assert(strcmp(seq.lines[1], "G1 X5 F3000") == 0);
-        assert(strcmp(seq.lines[2], DENEB_GCODE_ABSOLUTE_MODE) == 0);
+        assert(strcmp(seq.lines[2], "G90") == 0);
         assert(deneb_gcode_build_jog_sequence('E', 5.0f, &seq) != 0);
         assert(deneb_gcode_build_jog_sequence('X', 5.0f, NULL) != 0);
     }
@@ -3196,11 +3180,11 @@ static void test_gcode_command_helpers(void)
         assert(DENEB_GCODE_MATERIAL_UNLOAD_FEEDRATE_MM_MIN == 300.0f);
         assert(DENEB_GCODE_MATERIAL_MOVE_MARGIN_MS == 2000U);
         assert(deneb_gcode_build_material_move_sequence(0, 1, &seq) == 0);
-        assert(strcmp(seq.lines[0], DENEB_GCODE_RESET_EXTRUDER) == 0);
+        assert(strcmp(seq.lines[0], "G92 E0") == 0);
         assert(strcmp(seq.lines[1], "G1 E180 F60") == 0);
         assert(seq.duration_ms == 182000U);
         assert(deneb_gcode_build_material_move_sequence(1, 2, &seq) == 0);
-        assert(strcmp(seq.lines[0], DENEB_GCODE_RESET_EXTRUDER) == 0);
+        assert(strcmp(seq.lines[0], "G92 E0") == 0);
         assert(strcmp(seq.lines[1], "G1 E-360 F300") == 0);
         assert(seq.duration_ms == 74000U);
         assert(deneb_gcode_build_material_move_sequence(0, 1, NULL) != 0);
@@ -3294,8 +3278,8 @@ static void test_gcode_command_helpers(void)
             {DENEB_GCODE_HEATER_NOZZLE, "{\"temperature\":215}", 215, "M104 S215"},
             {DENEB_GCODE_HEATER_BED, "{\"target\":40}", 40, "M140 S40"},
             {DENEB_GCODE_HEATER_NOZZLE, "{\"temperature\":999}",
-             DENEB_GCODE_MAX_NOZZLE_TEMP_C, "M104 S260"},
-            {DENEB_GCODE_HEATER_BED, "{\"target\":999}", DENEB_GCODE_MAX_BED_TEMP_C, "M140 S110"},
+             260.0f, "M104 S260"},
+            {DENEB_GCODE_HEATER_BED, "{\"target\":999}", 110.0f, "M140 S110"},
             {DENEB_GCODE_HEATER_BED, "{\"temperature\":-10}", 0, "M140 S0"},
             {DENEB_GCODE_HEATER_BED, "{}", 0, "M140 S0"},
             {DENEB_GCODE_HEATER_BED, "{\"temperature\":\"hot\"}", 0, NULL},
@@ -3327,7 +3311,7 @@ static void test_gcode_command_helpers(void)
         assert(deneb_gcode_build_cooldown_sequence(&seq) == 0);
         assert(strcmp(seq.lines[0], "M104 S0") == 0);
         assert(strcmp(seq.lines[1], "M140 S0") == 0);
-        assert(strcmp(seq.lines[2], DENEB_GCODE_FAN_OFF) == 0);
+        assert(strcmp(seq.lines[2], "M106 S0") == 0);
         assert(deneb_gcode_build_cooldown_sequence(NULL) != 0);
     }
     assert(deneb_gcode_frame_light_brightness_to_pwm(-5) == 0);
@@ -3678,7 +3662,7 @@ static void test_manual_motion_helpers(void)
                "{\"action\":\"z_home\"}", &plan) ==
            DENEB_MANUAL_MOTION_PLAN_OK);
     assert(plan.kind == DENEB_MANUAL_MOTION_GCODE);
-    assert(strcmp(plan.command, DENEB_GCODE_HOME_Z) == 0);
+    assert(strcmp(plan.command, "G28 Z") == 0);
 
     assert(deneb_manual_motion_plan_request(
                "{\"home\":true}", &plan) == DENEB_MANUAL_MOTION_PLAN_OK);
@@ -3717,7 +3701,7 @@ static void test_material_workflow_helpers(void)
     assert(strcmp(plan.nozzle_off, "M104 S0") == 0);
 
     assert(deneb_material_workflow_stop_plan(1, &plan) == 0);
-    assert(strcmp(plan.stop_gcode, DENEB_GCODE_STOP_MATERIAL) == 0);
+    assert(strcmp(plan.stop_gcode, "M401") == 0);
     assert(strcmp(plan.cooldown_gcode, "M104 S0") == 0);
     assert(deneb_material_workflow_stop_plan(1, NULL) != 0);
 
@@ -5978,15 +5962,7 @@ static void test_job_completion_waits_for_finish_cleanup(void)
 /* Optional Linux host measurement. Read only aggregate counters. */
 static int cleanup_fd_count(void)
 {
-    DIR *dir = opendir("/proc/self/fd");
-    assert(dir);
-    int count = 0;
-    struct dirent *entry;
-    while ((entry = readdir(dir)))
-        if (entry->d_name[0] != '.')
-            ++count;
-    assert(closedir(dir) == 0);
-    return count - 1; /* exclude the directory used to take the sample */
+    return (int)count_fd_entries(false) - 1;
 }
 
 static void sample_cleanup_memory(int jobs)

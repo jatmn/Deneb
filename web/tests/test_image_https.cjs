@@ -4,6 +4,7 @@
 const assert = require('node:assert/strict');
 const { spawnSync } = require('node:child_process');
 const { X509Certificate, createPrivateKey, createHash, randomBytes } = require('node:crypto');
+const {signalExit} = require('./service_fixture.cjs');
 const { once } = require('node:events');
 const fs = require('node:fs');
 const http = require('node:http');
@@ -727,9 +728,8 @@ touch changed
     const submit = (value, model, name) => request(true, '/api/v1/print_job', 'POST',
         uploadBody(model, name), { ...web, ...multipart, 'Idempotency-Key': value });
     const model = ';TIME:12\nG28\n';
-    assert.equal((await submit('bad', model)).status, 400);
-    assert.equal((await submit('A'.repeat(32), model)).status, 400);
-    assert.equal((await submit('g'.repeat(32), model)).status, 400);
+    for (const invalid of ['bad', 'A'.repeat(32), 'g'.repeat(32)])
+        assert.equal((await submit(invalid, model)).status, 400);
     assert.equal((await submit('0'.repeat(32), model)).status, 409);
     const pendingPath = path.join(root, 'tmp/deneb-cluster-print-job.json');
     const commands = () => fs.readFileSync(path.join(root, 'accepted-commands'), 'utf8');
@@ -839,10 +839,9 @@ touch changed
     await checkSample(curaLimits,
         {bounds: 'inside', size_x_um: 223000, size_y_um: 220000, size_z_um: 205000});
     await checkSample(curaLimits.replace('223', '310'), {bounds: 'outside'});
-    await checkSample(limits.replace(';PRINT.MAX.Z:205\n', ''), {bounds: 'outside'});
-    await checkSample(limits.replace('220', 'nan'), {bounds: 'outside'});
-    await checkSample(limits.replace('MIN.X:0', 'MIN.X:224'), {bounds: 'outside'});
-    await checkSample(limits.replace('223', '223.1'), {bounds: 'outside'});
+    for (const [from, to] of [[';PRINT.MAX.Z:205\n', ''], ['220', 'nan'],
+        ['MIN.X:0', 'MIN.X:224'], ['223', '223.1']])
+        await checkSample(limits.replace(from, to), {bounds: 'outside'});
     await checkSample(';PRINT.MIN.X:bad\n;TIME:-1\n;material_guid:private\n;nozzle_size:99\n',
         {bounds: 'outside'});
     await checkSample(';material_guid:' + chosen + '\n', {material: chosen});
@@ -1169,6 +1168,14 @@ touch changed
         }
         assert.fail(reason);
     }
+    const drained = () => descriptors(owner) === base && sockets(proxy) === proxyBase;
+    async function checkClients() {
+        const [printer, cura] = await Promise.all([request(true, '/api/v1/printer'), request(false, cluster)]);
+        assert.equal(printer.status, 200);
+        assert.equal(cura.status, 200);
+        assert.equal(cura.data, '[]');
+        assert.match(printer.headers['cache-control'], /no-store/);
+    }
     async function connectFour() {
         const streams = await Promise.all(Array.from({length: 4}, async () => {
             const event = await request(true, '/api/v1/deneb/events', 'GET', '', {}, true, true);
@@ -1185,8 +1192,7 @@ touch changed
         await until(() => descriptors(owner) === base + 4, 'the refused fifth stream stayed open');
         return streams;
     }
-    await until(() => descriptors(owner) === base && sockets(proxy) === proxyBase,
-        'prior requests did not drain before opening streams');
+    await until(drained, 'prior requests did not drain before opening streams');
     const streams = await connectFour();
     assert.equal(descriptors(owner), base + 4);
     assert.ok(sockets(proxy) >= proxyBase + 4);
@@ -1200,16 +1206,12 @@ touch changed
     assert.equal(JSON.parse(busy.data).outcome, 'rejected');
     assert.equal((await sound.save('off')).status, 503);
     const keepalive = Promise.all(streams.map(stream => once(stream, 'data')));
-    const [rest, cura] = await Promise.all([request(true, '/api/v1/printer'), request(false, cluster)]);
-    assert.equal(rest.status, 200);
-    assert.equal(cura.data, '[]');
-    assert.match(rest.headers['cache-control'], /no-store/);
+    await checkClients();
     await keepalive;
     fs.unlinkSync(path.join(root, 'hold'));
     assert.equal((await slow).status, 200);
     for (const stream of streams) stream.destroy();
-    await until(() => descriptors(owner) === base && sockets(proxy) === proxyBase,
-        'first disconnect did not release API and proxy descriptors');
+    await until(drained, 'first disconnect did not release API and proxy descriptors');
 
     async function checkTravel(occupied) {
         const position = '/api/v1/printer/heads/0/position';
@@ -1228,9 +1230,7 @@ touch changed
     const plateMarker = path.join(root, 'fixture-occupied-plate');
     for (const signal of ['SIGTERM', 'SIGKILL']) {
         const interrupted = await connectFour();
-        const stopped = once(owner, 'exit');
-        owner.kill(signal);
-        assert.deepEqual(await stopped, signal === 'SIGTERM' ? [0, null] : [null, signal]);
+        assert.deepEqual(await signalExit(owner, signal), signal === 'SIGTERM' ? [0, null] : [null, signal]);
         assert.equal(fs.existsSync(socket), signal === 'SIGKILL', 'socket cleanup after ' + signal);
         const help = expectStatus(await request(true, '/maintenance.html'), 200);
         assert.match(help.data, /Check the printer screen/);
@@ -1251,34 +1251,27 @@ touch changed
         assert.match(duplicate.stderr, /failed to create listen socket/);
         assert.equal(fs.statSync(socket).ino, inode, 'second API owner replaced the live socket');
         assert.equal(descriptors(owner), base + 4);
-        const [printer, curaPoll] = await Promise.all([request(true, '/api/v1/printer'), request(false, cluster)]);
-        assert.equal(printer.status, 200);
-        assert.equal(curaPoll.status, 200);
-        assert.equal(curaPoll.data, '[]');
+        await checkClients();
         for (const stream of reconnected) stream.destroy();
-        await until(() => descriptors(owner) === base && sockets(proxy) === proxyBase,
-            'reconnect after ' + signal + ' did not release API and proxy descriptors');
+        await until(drained, 'reconnect after ' + signal + ' did not release API and proxy descriptors');
     }
 
     assert.equal(await pair(JSON.parse(body), issue()), 200);
     assert.equal(await pair(open, issue()), 401);
     assert.equal((await request(false, auth, 'POST', body)).status, 403);
     assert.equal((await request(null, auth, 'POST', body, web)).status, 403);
-    await require('./check_restart.cjs')(root, request, web, body, async freshBoot => {
-        const stopped = once(owner, 'exit');
-        owner.kill('SIGTERM');
-        assert.deepEqual(await stopped, [0, null]);
+    async function restartApi(freshBoot) {
+        assert.deepEqual(await signalExit(owner), [0, null]);
         // Only a simulated new boot replaces the fixture's tmpfs marker.
         if (freshBoot) fs.unlinkSync(path.join(root, 'tmp/deneb-maintenance.lock'));
         owner = await startApi();
-    });
+    }
+    await require('./check_restart.cjs')(root, request, web, body, restartApi, withLock);
     const login = expectStatus(await request(true, auth, 'POST', body, web), 200);
     const { token } = JSON.parse(login.data);
     assert.ok(token);
     const session = {Authorization: 'Bearer ' + token};
-    await checkUsbRefusal('jobs', 401);
-    await checkUsbRefusal('updates', 401);
-    await checkUsbRefusal('versions', 401);
+    for (const feature of ['jobs', 'updates', 'versions']) await checkUsbRefusal(feature, 401);
     await checkUsbFlags(true, {...web, ...session});
     await require('./check_usb.cjs')(root, request, {...web, ...session}, until);
     fs.unlinkSync(usbPanel);
@@ -1524,12 +1517,6 @@ touch changed
     assert.equal((await request(true, events + JSON.parse(unlocked.data).token)).status, 401);
     assert.equal((await request(true, cluster)).data, '[]');
 
-    async function restartApi() {
-        const exited = once(owner, 'exit');
-        owner.kill('SIGTERM');
-        assert.deepEqual(await exited, [0, null]);
-        owner = await startApi();
-    }
     async function accessSession(password) {
         const reply = expectStatus(await request(true, auth, 'POST', password, web), 200);
         return { ...web, Authorization: 'Bearer ' + JSON.parse(reply.data).token };

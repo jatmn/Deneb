@@ -1403,10 +1403,8 @@ int __wrap_fsync(int fd)
         while (atomic_load(&hold_sync))
             usleep(1000);
     }
-    if (atomic_load(&fail_sync)) {
-        errno = EIO;
-        return -1;
-    }
+    if (atomic_load(&fail_sync))
+        return fail_syscall(EIO);
     return __real_fsync(fd);
 }
 

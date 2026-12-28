@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #define _GNU_SOURCE
 #undef NDEBUG
+#include "../../common/tests/fixture_fd.h"
 #include "../../common/tests/fixture_file.h"
 #include <assert.h>
 #include <fcntl.h>
@@ -211,10 +212,8 @@ static ssize_t fixture_read(int fd, void *buf, size_t size)
         memcpy(buf, "ordinary", 8);
         return 8;
     }
-    if (fd == disk_fd && size == 8 && broken_read) {
-        errno = EIO;
-        return -1;
-    }
+    if (fd == disk_fd && size == 8 && broken_read)
+        return fail_syscall(EIO);
     if (fd == disk_fd && stalled_read >= 0)
         return read(stalled_read, buf, size);
     if (fd == disk_fd && stall == SCAN && size == 16384) {
@@ -1477,8 +1476,7 @@ static int fixture_unmount(const char *path, int flags)
         put(SD_SYS "/diskseq", "13");
     if (detach_case == OCCUPIED)
         put(SD_DATA "/deneb-logs/keep", "never cover");
-    errno = EBUSY;
-    return -1;
+    return fail_syscall(EBUSY);
 }
 
 static void check_busy_detach(void)

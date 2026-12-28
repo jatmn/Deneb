@@ -47,16 +47,10 @@ function addFields(ids, create = () => ({})) {
 function removeFields(...ids) {
     for (const id of ids) delete fields[id];
 }
-function checkText(expected) {
-    for (const [id, text] of Object.entries(expected)) assert.equal(fields[id].textContent, text);
-}
-function checkStatusText(status, expected) {
+function checkStatusText(status, expected, hidden = {}) {
     ui.updateStatus(status);
-    checkText(expected);
-}
-function checkHidden(status, expected) {
-    ui.updateStatus(status);
-    for (const [id, hidden] of Object.entries(expected)) assert.equal(fields[id].hidden, hidden);
+    for (const [id, value] of Object.entries(hidden)) assert.equal(fields[id].hidden, value, id);
+    for (const [id, text] of Object.entries(expected)) assert.equal(fields[id].textContent, text, id);
 }
 context.document = {
     getElementById: id => fields[id] || null,
@@ -124,8 +118,8 @@ for (const [state, disabled] of [[{...starting, native_stop_allowed: true}, fals
 assert.match(ui.pages.jobs(), /id="plate-waiting"/);
 assert.match(ui.pages.status(), /id="plate-waiting"/);
 fields['plate-waiting'] = {hidden: true};
-checkHidden({...idle, plate_waiting: true}, {'plate-waiting': false});
-checkHidden(idle, {'plate-waiting': true});
+checkStatusText({...idle, plate_waiting: true}, {}, {'plate-waiting': false});
+checkStatusText(idle, {}, {'plate-waiting': true});
 delete fields['plate-waiting'];
 addFields(['connection-help', 'nozzle-temp', 'nozzle-target', 'pos-x', 'progress-text', 'time-left', 'filename']);
 checkStatusText(running, {'progress-text': '40%'});
@@ -134,18 +128,19 @@ for (const value of [0, 0.4, 1, 1.1, 99.9, 100]) {
     checkStatusText({...running, progress: value}, {'progress-text': value + '%'});
     assert.equal(fields['progress-fill'].style.width, value + '%');
 }
-checkHidden(stale, {content: false, 'connection-help': false});
-checkText({'status-text': 'offline', 'pos-x': '--', 'nozzle-temp': '--', 'nozzle-target': '', 'progress-text': '--'});
+checkStatusText(stale,
+    {'status-text': 'offline', 'pos-x': '--', 'nozzle-temp': '--', 'nozzle-target': '', 'progress-text': '--',
+        filename: '--'}, {content: false, 'connection-help': false});
 assert.equal(fields['progress-fill'].style.width, '0%');
-assert.equal(fields['filename'].textContent, '--');
 assert.match(fields['time-left'].textContent, /^--:--/);
 assert.equal(fields['abort-print-btn'].disabled, false, 'keep the existing Stop path');
-checkHidden({status: 'offline', connected: false, serviceUnavailable: true}, {content: true, 'connection-help': false});
+checkStatusText({status: 'offline', connected: false, serviceUnavailable: true}, {},
+    {content: true, 'connection-help': false});
 let helpFocused = false;
 fields['connection-link'] = {focus() { helpFocused = true; }};
 ui.focusPage();
 assert.equal(helpFocused, true);
-checkHidden(idle, {content: false, 'connection-help': true});
+checkStatusText(idle, {}, {content: false, 'connection-help': true});
 assert.match(ui.pages.status(), /id="printer-fault" role="alert" hidden/);
 addFields(['printer-fault', 'fault-key', 'fault-detail', 'fault-help']);
 const fault = {...idle, status: 'error', has_error: true, diagnostics: {
@@ -156,9 +151,9 @@ context.localStorage = {getItem: () => null};
 loadScripts(context, 'i18n');
 const english = require('../www/locales/en.json');
 context.Deneb.i18n.strings = english;
-checkHidden(fault, {'printer-fault': false});
-checkText({'fault-key': 'ER207 · serial_fault', 'fault-detail': fault.diagnostics.error_detail,
-    'fault-help': english['web.fault.serial']});
+checkStatusText(fault,
+    {'fault-key': 'ER207 · serial_fault', 'fault-detail': fault.diagnostics.error_detail,
+        'fault-help': english['web.fault.serial']}, {'printer-fault': false});
 // Every advice the printer can name has its own text in every language.
 const advices = new Set(Array.from(fs.readFileSync(
     path.join(__dirname, '../../common/print/controller_fault.h'), 'utf8').matchAll(/"error\.(\w+)"/g), match => match[1]));
@@ -167,9 +162,9 @@ for (const name of fs.readdirSync(path.join(__dirname, '../www/locales'))) {
     const strings = context.Deneb.i18n.strings = require('../www/locales/' + name);
     const seen = new Set();
     for (const advice of advices) {
-        ui.updateStatus({...fault, diagnostics: {error_category: 'thermal', error_advice: advice}});
         assert.ok(strings['web.fault.' + advice], name + ' ' + advice);
-        checkText({'fault-help': strings['web.fault.' + advice], 'fault-key': '', 'fault-detail': ''});
+        checkStatusText({...fault, diagnostics: {error_category: 'thermal', error_advice: advice}},
+            {'fault-help': strings['web.fault.' + advice], 'fault-key': '', 'fault-detail': ''});
         seen.add(fields['fault-help'].textContent);
     }
     assert.equal(seen.size, advices.size, name);
@@ -180,22 +175,21 @@ for (const advice of ['constructor', 'new', {}, null, undefined]) {
     checkStatusText({...fault, diagnostics: {error_key: 'none', error_advice: advice}},
         {'fault-help': english['web.fault.other'], 'fault-key': ''});
 }
-ui.updateStatus({...fault, diagnostics: {error_key: 'new_fault', error_code: null, error_advice: 'other'}});
-assert.equal(fields['fault-key'].textContent, 'new_fault');
+checkStatusText({...fault, diagnostics: {error_key: 'new_fault', error_code: null, error_advice: 'other'}},
+    {'fault-key': 'new_fault'});
 context.Deneb.i18n.strings = {};
 checkStatusText({...fault, diagnostics: null}, {'fault-help': english['web.fault.other']});
 for (const clear of [{...fault, connected: false}, {...idle, diagnostics: fault.diagnostics}, idle]) {
     ui.updateStatus(fault);
-    checkHidden(clear, {'printer-fault': true});
-    assert.equal(fields['fault-detail'].textContent, '');
+    checkStatusText(clear, {'fault-detail': ''}, {'printer-fault': true});
 }
 checkStatusText({...running, heads: [{position: {x: 0}}]}, {'pos-x': '0.0', 'progress-text': '40%'});
 assert.match(ui.pages.status(), /<dl id="print-details" hidden>/);
 addFields(['print-details', 'time-total', 'job-material'], () => ({hidden: true}));
 const printingFile = {...running, native_active: true, job_material: '<b>PLA</b>', time_total: 3661, time_left: 9};
 for (const status of ['pre_print', 'printing', 'pausing', 'paused']) {
-    checkHidden({...printingFile, status}, {'print-details': false});
-    checkText({'time-total': '1:01:01', 'time-left': '0:00:09', 'job-material': '<b>PLA</b>'});
+    checkStatusText({...printingFile, status},
+        {'time-total': '1:01:01', 'time-left': '0:00:09', 'job-material': '<b>PLA</b>'}, {'print-details': false});
 }
 for (const [data, total] of [
     [{...running, time_left: undefined, time_total: 360000}, '100:00:00'],
@@ -204,8 +198,8 @@ for (const [data, total] of [
 for (const change of [{connected: false}, {native_active: false}, {status: 'idle'}, {status: 'aborting'},
     {status: 'heating'}, {status: 'error'}, {has_error: true}, {serviceUnavailable: true}]) {
     ui.updateStatus(printingFile);
-    checkHidden({...printingFile, ...change}, {'print-details': true});
-    checkText({'job-material': '--', 'time-total': '--:--', 'time-left': '--:--'});
+    checkStatusText({...printingFile, ...change},
+        {'job-material': '--', 'time-total': '--:--', 'time-left': '--:--'}, {'print-details': true});
 }
 // Live updates also work in the read-only dashboard, which omits Stop.
 context.Deneb.ramPreview = true;
@@ -234,14 +228,12 @@ assert.match(ui.pages.status(), /id="job-warning"[^>]*hidden/);
 addFields(['job-warning', 'job-warning-text']);
 const warned = {...idle, status: 'pre_print', native_active: true, job_warning: 'T1 on line 2'};
 for (const status of [warned, {...warned, status: 'printing'}, {...warned, status: 'paused'}]) {
-    checkHidden(status, {'job-warning': false});
-    assert.equal(fields['job-warning-text'].textContent, warned.job_warning);
+    checkStatusText(status, {'job-warning-text': warned.job_warning}, {'job-warning': false});
 }
 for (const change of [{job_warning: undefined}, {connected: false}, {status: 'error'}, {status: 'offline'},
     {has_error: true}, {native_active: false}, {job_warning: {}}]) {
     ui.updateStatus(warned);
-    checkHidden({...warned, ...change}, {'job-warning': true});
-    assert.equal(fields['job-warning-text'].textContent, '');
+    checkStatusText({...warned, ...change}, {'job-warning-text': ''}, {'job-warning': true});
 }
 // Render with the exact Web resources served by the locale endpoint.
 const locales = path.join(__dirname, '../www/locales');
@@ -725,10 +717,8 @@ async function checkRecovery(app) {
         },
         pollStatus() {}, jog: async (axis, step) => { await record(axis, step); return {message: 'OK'}; }
     };
-    fields['nozzle-slider'] = {value: '200'};
-    fields['bed-slider'] = {value: '50'};
-    fields['bed-val'] = {value: '50'};
-    fields['nozzle-val'] = {value: '200'};
+    for (const [sensor, value] of [['nozzle', '200'], ['bed', '50']])
+        addFields([sensor + '-slider', sensor + '-val'], () => ({value}));
     addFields(['nozzle-result', 'bed-result']);
     const cancelledResult = fields['cancel-result'] = element();
     fields['cancel-notice'] = {hidden: true};
@@ -1701,7 +1691,6 @@ async function sdFormat(app, enable) {
     assert.equal(requests.length, 2);
     assert.deepEqual(requests[0], ['/deneb/admin/format', 'prepare']);
     assert.ok(requests[1][1].startsWith(app.i18n.t('web.sd.confirm') + '\n'));
-    const english = require('../www/locales/en.json');
     for (const lost of ['print files', 'print history', 'material catalog', 'logs', 'other files'])
         for (const key of ['web.sd.confirm', 'web.sd.warning'])
             assert.ok(english[key].toLowerCase().includes(lost), key + ': ' + lost);
@@ -1852,28 +1841,23 @@ async function firmwareSettings(app) {
             if (key === 'older') assert.equal(row.className, 'error');
         }
     }
-    for (const invalid of [report, {...split, signed: 5}, {...split, newer: -1, same: 4},
-        {...split, older: '2'}, {...split, newer: 125, signed: 129}]) {
-        answer = async () => invalid;
-        await app.scanFirmware();
-        assert.equal(result.childNodes.length, 1);
-        assert.equal(result.firstChild.firstChild.textContent, app.i18n.t('web.firmware.failed'));
-    }
-    versions = false;
-    await app.loadSettings();
-    for (const [reply, message] of [
-        [report, 'web.firmware.empty'], [{signed: 1}, 'web.firmware.failed'],
-        [{...report, signed: 128, raw: 1}, 'web.firmware.failed'],
-        [{...report, stock: '<img>'}, 'web.firmware.failed'],
-        [{rejected: true, reason: 'absent'}, 'web.usb.absent'],
-        [{rejected: true, reason: 'busy'}, 'web.firmware.busy']
-    ]) {
+    async function checkScan(reply, message) {
         answer = async () => { if (reply.rejected) throw reply; return reply; };
         await app.scanFirmware();
         assert.equal(result.childNodes.length, 1);
         assert.equal(result.firstChild.firstChild.textContent, app.i18n.t(message));
         assert.equal(scan.getAttribute('aria-disabled'), 'false');
     }
+    for (const invalid of [report, {...split, signed: 5}, {...split, newer: -1, same: 4},
+        {...split, older: '2'}, {...split, newer: 125, signed: 129}])
+        await checkScan(invalid, 'web.firmware.failed');
+    versions = false;
+    await app.loadSettings();
+    await checkScan(report, 'web.firmware.empty');
+    for (const invalid of [{signed: 1}, {...report, signed: 128, raw: 1}, {...report, stock: '<img>'}])
+        await checkScan(invalid, 'web.firmware.failed');
+    await checkScan({rejected: true, reason: 'absent'}, 'web.usb.absent');
+    await checkScan({rejected: true, reason: 'busy'}, 'web.firmware.busy');
     let deadline, finish;
     context.window.setTimeout = (fn, ms) => { assert.equal(ms, 28000); deadline = fn; };
     answer = signal => new Promise((resolve, reject) => signal.addEventListener('abort', reject));

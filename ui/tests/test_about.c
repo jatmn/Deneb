@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #undef NDEBUG
+#include "../../common/tests/fixture_fd.h"
 #include "lvgl_fixture.h"
 #include "image_platform.h"
 #include "printer_identity.h"
@@ -17,10 +18,8 @@ ssize_t __real_read(int fd, void *data, size_t length);
 ssize_t __wrap_read(int fd, void *data, size_t length)
 {
     if (fragment) {
-        if (++read_calls == 1) {
-            errno = EINTR;
-            return -1;
-        }
+        if (++read_calls == 1)
+            return fail_syscall(EINTR);
         if (length > 3)
             length = 3;
     }

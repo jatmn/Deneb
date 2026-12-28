@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #undef NDEBUG
+#include "../../common/tests/fixture_fd.h"
 #include "../src/screens/screen_setup.c"
 #include "../src/screens/screen_image_update.c"
 static void thumbnail_published(void);
@@ -171,10 +172,8 @@ int usb_media_hidden(int fd)
     static const char *const hidden[] = {"usb/System Volume Information", "usb/hidden.gcode"};
     struct stat opened, named;
     assert(!fstat(fd, &opened) && (fcntl(fd, F_GETFL) & O_ACCMODE) == O_RDONLY);
-    if (!stat("usb/unreadable.gcode", &named) && named.st_ino == opened.st_ino) {
-        errno = EIO;
-        return -1;
-    }
+    if (!stat("usb/unreadable.gcode", &named) && named.st_ino == opened.st_ino)
+        return fail_syscall(EIO);
     for (size_t i = 0; i < sizeof(hidden) / sizeof(*hidden) && access("not-hidden", F_OK); ++i)
         if (!stat(hidden[i], &named) && named.st_ino == opened.st_ino)
             return 1;

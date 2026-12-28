@@ -14,6 +14,7 @@
 #include "record_file.h"
 #include "status_state.h"
 
+#include "../../common/tests/fixture_fd.h"
 #include "../../common/tests/fixture_file.h"
 #include <assert.h>
 #include <errno.h>
@@ -67,8 +68,7 @@ int __wrap_deneb_gcode_stream_lease(int fd)
 {
     if (!lease_error)
         return __real_deneb_gcode_stream_lease(fd);
-    errno = lease_error;
-    return -1;
+    return fail_syscall(lease_error);
 }
 
 /* Keep the active name private to this fixture. Exercise the real rename. */
@@ -120,8 +120,7 @@ ssize_t __wrap_pwrite(int fd, const void *buf, size_t n, off_t pos)
 {
     if (fail_digest_write && n == 32) {
         fail_digest_write = 0;
-        errno = EIO;
-        return -1;
+        return fail_syscall(EIO);
     }
     return __real_pwrite(fd, buf, n, pos);
 }
@@ -132,8 +131,7 @@ ssize_t __wrap_pread(int fd, void *buf, size_t n, off_t pos)
     pthread_mutex_lock(&lock);
     if (fail_digest_read && n == 32 && --fail_digest_read == 0) {
         pthread_mutex_unlock(&lock);
-        errno = EIO;
-        return -1;
+        return fail_syscall(EIO);
     }
     if (block_read && n != 4096) {
         block_read = 0;

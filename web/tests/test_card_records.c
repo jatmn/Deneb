@@ -215,6 +215,20 @@ static void scratch_failure_tests(const deneb_print_history_entry_t *entry)
     scratch_replacement = NULL;
 }
 
+/* Competing files belong to someone else, including all quarantine slots. */
+static void history_slots(const char *prefix, const char *suffix, bool create)
+{
+    for (unsigned i = 0; i < 64; ++i) {
+        snprintf(changed_path, sizeof(changed_path), "%s%016x%s", prefix, i, suffix);
+        if (create)
+            put_text(changed_path, "wx", "occupied");
+        else {
+            check_file(changed_path, "occupied");
+            assert(!unlink(changed_path));
+        }
+    }
+}
+
 static void history_tests(const deneb_print_history_entry_t *entry)
 {
     char out[1024];
@@ -310,27 +324,17 @@ static void history_tests(const deneb_print_history_entry_t *entry)
     stat_error = false;
     /* Simulate repeated interrupted writes without assuming ownership of
      * any file the operator already has on the card. */
-    for (unsigned i = 0; i < 64; ++i) {
-        snprintf(changed_path, sizeof(changed_path), STAGE "%016x.tmp", i);
-        put_text(changed_path, "wx", "occupied");
-    }
+    history_slots(STAGE, ".tmp", true);
     assert(deneb_print_history_read_default_array_or_empty(out, sizeof(out)));
     assert(strstr(out, entry->name));
     assert(deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, entry) < 0);
     removed = true;
     assert(deneb_print_history_read_default_array_or_empty(out, sizeof(out)) == DENEB_HISTORY_UNAVAILABLE);
     removed = false;
-    for (unsigned i = 0; i < 64; ++i) {
-        snprintf(changed_path, sizeof(changed_path), STAGE "%016x.tmp", i);
-        check_file(changed_path, "occupied");
-        assert(!unlink(changed_path));
-    }
+    history_slots(STAGE, ".tmp", false);
     assert(!deneb_print_history_read_default_array_or_empty(out, sizeof(out)));
     assert(!deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, entry));
-    for (unsigned i = 0; i < 64; ++i) {
-        snprintf(changed_path, sizeof(changed_path), CORRUPT "%016x", i);
-        put_text(changed_path, "wx", "occupied");
-    }
+    history_slots(CORRUPT, "", true);
     assert(!deneb_print_history_read_default_array_or_empty(out, sizeof(out)));
     assert(!unlink(HISTORY));
     put_text(HISTORY, "wx", "malformed");
@@ -338,10 +342,7 @@ static void history_tests(const deneb_print_history_entry_t *entry)
     assert(deneb_print_history_read_default_array_or_empty(out, sizeof(out)) == both);
     assert(!truncate(HISTORY, DENEB_PRINT_HISTORY_MAX_BYTES + 1));
     assert(deneb_print_history_read_default_array_or_empty(out, sizeof(out)) == both);
-    for (unsigned i = 0; i < 64; ++i) {
-        snprintf(changed_path, sizeof(changed_path), CORRUPT "%016x", i);
-        assert(!unlink(changed_path));
-    }
+    history_slots(CORRUPT, "", false);
     assert(deneb_print_history_read_default_array_or_empty(out, sizeof(out)) == DENEB_HISTORY_UNAVAILABLE);
 }
 
@@ -574,19 +575,18 @@ static void profile_publication_tests(void)
     put_text("usb/sub/a.xml", "wx", xml);
     put_text("usb/sub/b.xml", "wx", xml);
     put_text("usb/sub/c.xml", "wx", xml);
-    int count = 0;
-    ready = false;
-    assert(deneb_material_catalog_import_tree("usb", DENEB_MATERIAL_CATALOG_DIR, 1, &count) < 0);
-    assert(!count && !readers);
-    ready = true;
-    fail_sync = 4; /* second temporary file fails before rename */
-    assert(deneb_material_catalog_import_tree("usb", DENEB_MATERIAL_CATALOG_DIR, 1, &count) < 0);
-    assert(count == 2 && !readers && !fail_sync);
-    count = 0;
-    fail_sync = 5;
-    assert(deneb_material_catalog_import_tree("usb", DENEB_MATERIAL_CATALOG_DIR, 1,
-                                              &count) == DENEB_MATERIAL_UNCONFIRMED);
-    assert(count == 1 && !readers && !fail_sync);
+    /* No card, failure before the second rename, then an uncertain second save. */
+    const struct { int fail_at, imported; bool uncertain; } attempts[] = {
+        {0, 0, false}, {4, 2, false}, {5, 1, true}
+    };
+    for (size_t i = 0; i < sizeof(attempts) / sizeof(*attempts); ++i) {
+        int count = 0;
+        fail_sync = attempts[i].fail_at;
+        ready = fail_sync != 0;
+        int rc = deneb_material_catalog_import_tree("usb", DENEB_MATERIAL_CATALOG_DIR, 1, &count);
+        assert(attempts[i].uncertain ? rc == DENEB_MATERIAL_UNCONFIRMED : rc < 0);
+        assert(count == attempts[i].imported && !readers && !fail_sync);
+    }
     check_file(RECORD, "{\"guid\":\"" GUID "\",\"version\":6}");
     assert(!unlink("usb/sub/a.xml") && !unlink("usb/sub/b.xml") && !unlink("usb/sub/c.xml"));
     assert(!rmdir("usb/sub") && !rmdir("usb"));
@@ -651,9 +651,7 @@ int main(void)
     assert(strstr(out, "first.gcode") && !strstr(out, "next.gcode"));
     assert(strstr(out, "\"started_at\":\"1970-01-01T00:00:01Z\""));
     assert(strstr(out, "\"finished_at\":\"1970-01-01T00:01:01Z\""));
-    FILE *file = fopen(RECORD, "r");
-    assert(file && fgets(out, sizeof(out), file) && strstr(out, "\"version\":1"));
-    assert(!fclose(file));
+    check_file(RECORD, "{\"guid\":\"" GUID "\",\"version\":1}");
     assert(!deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, &entry));
     profile_version_tests();
     profile_quota_tests();
@@ -665,11 +663,9 @@ int main(void)
     assert(save_profile(7) < 0 && !swap_directory);
     assert(!rmdir("card/" DENEB_MATERIAL_CATALOG_NAME));
     assert(!rename("old", "card/" DENEB_MATERIAL_CATALOG_NAME));
-    file = fopen(RECORD, "w");
-    assert(file && fputs("foreign", file) >= 0 && !fclose(file));
+    put(RECORD, "foreign");
     assert(save_profile(3));
-    file = fopen(RECORD, "r");
-    assert(file && fgets(out, sizeof(out), file) && !strcmp(out, "foreign") && !fclose(file));
+    check_file(RECORD, "foreign");
     assert(!unlink(RECORD) && !rmdir("card/" DENEB_MATERIAL_CATALOG_NAME));
     assert(!symlink("../flash", "card/" DENEB_MATERIAL_CATALOG_NAME));
     assert(save_profile(3));

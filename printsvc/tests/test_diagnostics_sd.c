@@ -7,7 +7,7 @@
 
 #include "../../common/tests/fixture_file.h"
 #include <assert.h>
-#include <dirent.h>
+#include "../../common/tests/fixture_fd.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <pthread.h>
@@ -140,14 +140,7 @@ static bool contains(const char *path, const char *marker)
 
 static unsigned descriptor_count(void)
 {
-    DIR *dir = opendir("/proc/self/fd");
-    assert(dir);
-    unsigned count = 0;
-    errno = 0;
-    while (readdir(dir))
-        ++count;
-    assert(!errno && !closedir(dir));
-    return count;
+    return count_fd_entries(true);
 }
 
 #ifdef DENEB_STORAGE_SESSION
@@ -173,10 +166,8 @@ int __wrap_renameat2(int from, const char *old, int to, const char *name, unsign
         occupy_backup = false;
         put_text(PREVIOUS, "wx", "private\n");
     }
-    if (fail_move && !--fail_move) {
-        errno = EIO;
-        return -1;
-    }
+    if (fail_move && !--fail_move)
+        return fail_syscall(EIO);
     return __real_renameat2(from, old, to, name, flags);
 }
 
@@ -185,8 +176,7 @@ ssize_t __wrap_pwrite(int fd, const void *data, size_t length, off_t offset)
 {
     if (interrupt_copy && offset > (off_t)(sizeof(DENEB_SD_LOG_HEADER) - 1)) {
         interrupt_copy = false;
-        errno = ENOSPC;
-        return -1;
+        return fail_syscall(ENOSPC);
     }
     return __real_pwrite(fd, data, length, offset);
 }
@@ -202,8 +192,7 @@ ssize_t __wrap_pread(int fd, void *data, size_t length, off_t offset)
 {
     if (fail_tail_read && offset > 0) {
         fail_tail_read = false;
-        errno = EIO;
-        return -1;
+        return fail_syscall(EIO);
     }
     ssize_t n = __real_pread(fd, data, length, offset);
     if (replace_after_read && n > (ssize_t)sizeof(DENEB_SD_LOG_HEADER)) {
@@ -216,10 +205,8 @@ ssize_t __wrap_pread(int fd, void *data, size_t length, off_t offset)
 ssize_t __real_write(int fd, const void *data, size_t length);
 ssize_t __wrap_write(int fd, const void *data, size_t length)
 {
-    if (fail_write) {
-        errno = ENOSPC;
-        return -1;
-    }
+    if (fail_write)
+        return fail_syscall(ENOSPC);
     ssize_t n = __real_write(fd, data, length);
     if (replace_after_write && n > 0) {
         replace_after_write = false;
@@ -245,10 +232,8 @@ deneb_sd_state_t deneb_sd_inspect(deneb_sd_info_t *info, bool scan)
 int __real_fsync(int fd);
 int __wrap_fsync(int fd)
 {
-    if (++syncs == fail_sync) {
-        errno = EIO;
-        return -1;
-    }
+    if (++syncs == fail_sync)
+        return fail_syscall(EIO);
     if (occupy_name && syncs == 1)
         assert(!close(open(CURRENT, O_WRONLY | O_CREAT | O_EXCL, 0600)));
     if (expose_dir && syncs == 1)
@@ -426,10 +411,8 @@ ssize_t __real_recvmsg(int, struct msghdr *, int);
 ssize_t __wrap_recvmsg(int fd, struct msghdr *msg, int flags)
 {
     ssize_t n = __real_recvmsg(fd, msg, flags);
-    if (n > 0 && fail_receive && !--fail_receive) {
-        errno = EIO;
-        return -1;
-    }
+    if (n > 0 && fail_receive && !--fail_receive)
+        return fail_syscall(EIO);
     return n;
 }
 
@@ -451,8 +434,7 @@ ssize_t __wrap_sendmsg(int fd, const struct msghdr *msg, int flags)
     ++sends;
     if (drop_next) {
         drop_next = false;
-        errno = EAGAIN;
-        return -1;
+        return fail_syscall(EAGAIN);
     }
     return __real_sendmsg(fd, msg, flags);
 }
