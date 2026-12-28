@@ -256,8 +256,8 @@ cat > "$clean_dts" <<'EOF'
 };
 EOF
 
-# shellcheck source=image/check-fixture.sh
-source "$script_dir/check-fixture.sh"
+# shellcheck source=image/check-image-policy-selftest.sh
+source "$script_dir/check-image-policy-selftest.sh"
 
 expect_pass() {
     local label=$1

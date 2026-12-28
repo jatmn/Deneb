@@ -12,6 +12,39 @@
 
 set -euo pipefail
 
+# The no-Python and RAM boot self-tests source these two expectations.
+# Keep the last checker report available for case-specific assertions.
+check_pass() {
+    local label=$1 out="${tmp:?}/out.log"
+    shift
+    if ! "$@" > "$out" 2>&1; then
+        cat "$out" >&2
+        printf 'FAIL: expected PASS for %s\n' "$label" >&2
+        exit 1
+    fi
+    printf 'PASS: %s\n' "$label"
+}
+
+check_rejection() {
+    local label=$1 pattern=$2 out="${tmp:?}/out.log"
+    shift 2
+    if "$@" > "$out" 2>&1; then
+        cat "$out" >&2
+        printf 'FAIL: expected failure for %s, but check passed\n' "$label" >&2
+        exit 1
+    fi
+    if ! grep -Fq -- "$pattern" "$out"; then
+        cat "$out" >&2
+        printf 'FAIL: %s failed without expected diagnostic: %s\n' "$label" "$pattern" >&2
+        exit 1
+    fi
+    printf 'PASS: rejects %s\n' "$label"
+}
+
+if [[ ${BASH_SOURCE[0]:-$0} != "$0" ]]; then
+    return
+fi
+
 script_dir=$(cd -- "$(dirname -- "$0")" && pwd)
 checker="$script_dir/check-image-policy.sh"
 
@@ -439,9 +472,6 @@ write_notices() {
     } > "$dir/README.txt"
     printf '<li><a href="%s">%s</a>\n' {README,SOURCE-OFFER,licenses/GPL-2.0,notices/example-1.0}.txt{,} | sort > "$dir/index.html"
 }
-
-# shellcheck source=image/check-fixture.sh
-source "$script_dir/check-fixture.sh"
 
 expect_pass() {
     write_notices "$2" "$3"

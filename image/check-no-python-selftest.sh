@@ -112,8 +112,8 @@ run_check() {
     bash "$checker" --rootfs "$dir" ${mf:+--manifest "$mf"}
 }
 
-# shellcheck source=image/check-fixture.sh
-source "$script_dir/check-fixture.sh"
+# shellcheck source=image/check-image-policy-selftest.sh
+source "$script_dir/check-image-policy-selftest.sh"
 
 expect_pass() {
     check_pass "$1" run_check "$2" "${3:-}"
