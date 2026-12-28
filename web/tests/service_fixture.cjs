@@ -8,6 +8,7 @@ const http = require('node:http');
 const path = require('node:path');
 const net = require('node:net');
 const {setTimeout: delay} = require('node:timers/promises');
+const {format} = require('node:util');
 
 // Use the same open file for checks and I/O, even if its name is replaced.
 function withFileSync(file, flags, inspect) {
@@ -139,8 +140,10 @@ function previewCertificate(root, openssl, stdio) {
 }
 
 function reportFailure(error) {
-    console.error(error);
     process.exitCode = 1;
+    // Preserve the stack as one log entry, including line separators JSON leaves literal.
+    const message = JSON.stringify(format(error));
+    console.error(message.replace(/[\u0085\u2028\u2029]/gu, c => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0')));
 }
 
 module.exports = {
