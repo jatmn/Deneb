@@ -384,8 +384,10 @@ static void start_heated_change(void)
 {
     material_start();
     deneb_material_workflow_init(&workflow_state);
-    assert(deneb_material_workflow_prepare(
-        &workflow_state, DENEB_MATERIAL_WORKFLOW_OP_CHANGE) == 0);
+    int result = deneb_material_workflow_prepare(
+        &workflow_state, DENEB_MATERIAL_WORKFLOW_OP_CHANGE);
+    assert(result == 0);
+    (void)result;
     deneb_material_workflow_set_target(&workflow_state, 190, 1);
 }
 
@@ -847,7 +849,6 @@ static void start_running_unload(uint64_t operation)
 {
     start_heated_change();
     admitted_operation = operation;
-    observed.manual_state = DENEB_MANUAL_NONE;
     expected_material = "unload"; /* a load ends with the nozzle off */
     start_move(workflow_unload_cb, DENEB_MATERIAL_WORKFLOW_OP_UNLOAD);
     observed.manual_id = admitted_operation;
