@@ -3,7 +3,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const http = require('node:http');
-const net = require('node:net');
+const {previewCertificate, unusedPort} = require('./service_fixture.cjs');
 const os = require('node:os');
 const path = require('node:path');
 const { socketAddress } = require('./socket_address.cjs');
@@ -56,15 +56,8 @@ async function previewTls(port, ca, pem, openssl) {
 async function dashboard(owner, lighttpd, openssl) {
     assert.ok(lighttpd && openssl, 'Dashboard test requires lighttpd and OpenSSL');
     const clients = require('./preview_clients.cjs');
-    const listener = net.createServer();
-    listener.listen(0, '127.0.0.1');
-    await once(listener, 'listening');
-    const port = listener.address().port;
-    await new Promise(resolve => listener.close(resolve));
-    execFileSync(openssl, ['req', '-x509', '-nodes', '-days', '1',
-        '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:P-256', '-subj', '/CN=deneb.local',
-        '-addext', 'subjectAltName=DNS:deneb.local', '-keyout', 'key', '-out', 'cert'], {cwd});
-    const cert = fs.readFileSync(path.join(cwd, 'cert'), 'utf8');
+    const port = await unusedPort();
+    const cert = previewCertificate(cwd, openssl);
     fs.writeFileSync(path.join(cwd, 'server.pem'), cert + fs.readFileSync(path.join(cwd, 'key')), {mode: 0o600});
     const config = fs.readFileSync(path.resolve(__dirname, '../../image/packages/deneb-web/files/preview.conf'), 'utf8')
         .replace('server.port = 443', 'server.port = ' + port)

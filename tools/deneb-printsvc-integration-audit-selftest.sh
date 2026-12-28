@@ -31,74 +31,18 @@ expect_failure() {
     echo "PASS: expected integration audit failure: $label"
 }
 
+# Exercise the actual integration rows, includes and call sites. Only copy
+# the audited inputs so every negative case can edit its own private tree.
 write_valid_source() {
     root="$1"
-    mkdir -p "$root/docs" "$root/ui/src" "$root/web/src" "$root/printsvc/src" "$root/common/print" "$root/tools" "$root/ui/installer"
-    cat > "$root/docs/PRINTSVC_INTEGRATION_AUDIT.md" <<'EOF'
-| Integration | Placement decision | Native owner | Compatibility boundary | Removal condition | Evidence | Remaining proof |
-| --- | --- | --- | --- | --- | --- | --- |
-| LCD `backend_comm` | Client via shared helpers | owner | boundary | removal | deneb_status_state_has_abort_context | proof |
-| web `backend_zmq` | Client via shared helpers | owner | boundary | removal | evidence | proof |
-| REST `api_print_job` | Client via shared helpers | owner | boundary | removal | evidence | proof |
-| Cura `api_cluster` | Client via shared helpers | owner | boundary | removal | evidence | proof |
-| REST `api_printer` | Client via shared helpers | owner | boundary | removal | evidence | proof |
-| conflict and preheat bridges | Client via shared helpers | owner | boundary | removal | evidence | proof |
-| pending-job metadata files | Shared library/API boundary | owner | boundary | removal | evidence | proof |
-| direct macro calls | Native service-owned | owner | boundary | removal | evidence | proof |
-| direct raw G-code calls | Native service-owned | owner | boundary | removal | evidence | proof |
-| duplicated status classification | Shared library/API boundary | owner | boundary | removal | evidence | proof |
-| diagnostics and error mapping | Native service-owned | owner | boundary | removal | evidence | proof |
-| native `deneb-printsvc` callers | Native service-owned | owner | boundary | removal | evidence | proof |
-EOF
-    cat > "$root/ui/src/backend_comm.c" <<'EOF'
-#include "print_backend_route.h"
-#include "status_state.h"
-#include "pending_job_dispatch.h"
-#include "pending_job_file.h"
-#include "command_format.h"
-#include "print_state_rules.h"
-int uses_flags(void) { return deneb_status_state_context_flags(0, 0).has_active_context; }
-int uses_abort_context(void) { return deneb_status_state_has_abort_context(0, 0); }
-int uses_transition(void) { deneb_status_transition_t t; return deneb_status_state_transition_from_pair(&t, 0, 0); }
-int uses_preheat(void) { return deneb_status_state_preheat_events(0, 0); }
-EOF
-    cat > "$root/web/src/backend_zmq.c" <<'EOF'
-#include "print_backend_route.h"
-#include "status_state.h"
-#include "pending_job_dispatch.h"
-#include "print_history.h"
-#include "print_state_rules.h"
-const char *uses_label(void) { return deneb_print_status_label_with_req(1, 0, 0, 0, "", 0); }
-int uses_transition(void) { deneb_status_transition_t t; return deneb_status_state_transition_from_pair(&t, 0, 0); }
-int uses_preheat(void) { return deneb_status_state_preheat_events(0, 0); }
-EOF
-    cat > "$root/common/print/printer_status_response.c" <<'EOF'
-#include "print_state_rules.h"
-int uses_heat_targets(void) { return deneb_print_has_temp_targets(60.0f, 0.0f); }
-EOF
-    cat > "$root/web/src/api_print_job.c" <<'EOF'
-#include "pending_job_registration.h"
-#include "print_action_dispatch.h"
-#include "print_job_summary.h"
-#include "print_state_rules.h"
-EOF
-    cat > "$root/web/src/api_cluster.c" <<'EOF'
-#include "pending_job_file.h"
-#include "print_job_summary.h"
-#include "print_profile.h"
-#include "print_state_rules.h"
-int uses_cluster_action(void) { return deneb_print_cluster_action_plan("print", 1, 0, 0); }
-EOF
-    cat > "$root/web/src/api_printer.c" <<'EOF'
-#include "gcode_command.h"
-#include "manual_motion.h"
-#include "printer_status_response.h"
-int uses_bed_preheat(void) { return deneb_printer_status_response_format_um_bed_preheat(0, 0, 0); }
-EOF
-    for file in ui/build-package.sh ui/installer/update.sh printsvc/CMakeLists.txt; do
-        echo deneb-printsvc-integration-audit > "$root/$file"
+    mkdir -p "$root/printsvc/src" "$root/tools"
+    for file in docs/PRINTSVC_INTEGRATION_AUDIT.md common/print/printer_status_response.c \
+            ui/src/backend_comm.c web/src/backend_zmq.c web/src/api_print_job.c \
+            web/src/api_cluster.c web/src/api_printer.c ui/build-package.sh \
+            ui/installer/update.sh printsvc/CMakeLists.txt; do
+        mkdir -p "$root/${file%/*}"
+        cp "$SCRIPT_DIR/../$file" "$root/$file"
     done
-    touch "$root/common/print/placeholder.c" "$root/printsvc/src/placeholder.c" "$root/tools/placeholder.sh"
 }
 
 write_valid_package() {
@@ -118,6 +62,10 @@ reject_edit() {
     tree="$TMP_DIR/$1"
     cp -R "$VALID_SOURCE" "$tree"
     sed "$3" "$VALID_SOURCE/$2" > "$tree/$2"
+    if cmp -s "$tree/$2" "$VALID_SOURCE/$2"; then
+        echo "FAIL: fixture edit did not match: $1" >&2
+        exit 1
+    fi
     expect_failure "rejects_$1" "$AUDIT" --source "$tree"
 }
 

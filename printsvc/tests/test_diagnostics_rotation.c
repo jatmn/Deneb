@@ -243,6 +243,18 @@ static void test_external_truncate_near_limit(void)
 
 static void test_clip_boundaries(void)
 {
+    /* An oversized single record on a custom path still produces a usable log. */
+    const char *custom = "primary/oversized.log";
+    FILE *sparse = fopen(custom, "wb");
+    assert(sparse && fseek(sparse, LIMIT + 16, SEEK_SET) == 0);
+    assert(fputc('\n', sparse) != EOF && fclose(sparse) == 0);
+    assert(deneb_diagnostics_log_open(custom) == 0);
+    deneb_diagnostics_log_close();
+    off_t size = log_stat(custom).st_size;
+    assert(size > 0 && size < LIMIT);
+    assert(!log_stat("primary/oversized.log" PREVIOUS).st_ino);
+    remove_log(custom);
+
     /* The cut lands exactly after a newline, behind an incomplete record. */
     write_records(PRIMARY, 600, 1024);
     FILE *tail = fopen(PRIMARY, "a");

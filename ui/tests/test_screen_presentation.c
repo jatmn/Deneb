@@ -1294,6 +1294,19 @@ static bool asks_for(const char *name)
 
 /* A new material after another one: hot enough for both until the person has
  * seen it come out, and the end of the load switches the nozzle off. */
+static void expect_change_proposal(int degrees, const char *message)
+{
+    click(locale_get("material.load_change"));
+    expect_proposal(degrees);
+    assert(find_label(lv_screen_active(), locale_get(message)));
+}
+
+static void adjust_material_target(int degrees)
+{
+    lv_slider_set_value(material_slider(), degrees, LV_ANIM_OFF);
+    lv_obj_send_event(material_slider(), LV_EVENT_VALUE_CHANGED, NULL);
+}
+
 static void check_material_change(void)
 {
     static const char abs_guid[] = "60636bb4-518f-42e7-8237-fe77b194ebe0";
@@ -1311,9 +1324,7 @@ static void check_material_change(void)
 
     /* So does the page while nothing else has been selected. */
     settings_hold(pla_guid, "");
-    click(locale_get("material.load_change"));
-    expect_proposal(210);
-    assert(find_label(lv_screen_active(), locale_get("material.choose_first")));
+    expect_change_proposal(210, "material.choose_first");
     click(LV_SYMBOL_LEFT);
     /* The temperature of an imported profile is not known. The page starts
      * from what it knows, and says that this can be too low. */
@@ -1324,29 +1335,20 @@ static void check_material_change(void)
     };
     for (unsigned i = 0; i < sizeof(unknown) / sizeof(*unknown); ++i) {
         settings_hold(unknown[i].selected, unknown[i].older);
-        click(locale_get("material.load_change"));
-        expect_proposal(unknown[i].target);
-        assert(find_label(lv_screen_active(), locale_get("material.temp_unknown")));
-        lv_slider_set_value(material_slider(), 260, LV_ANIM_OFF);
-        lv_obj_send_event(material_slider(), LV_EVENT_VALUE_CHANGED, NULL);
+        expect_change_proposal(unknown[i].target, "material.temp_unknown");
+        adjust_material_target(260);
         assert(find_label(lv_screen_active(), locale_get("material.temp_unknown")));
         click(LV_SYMBOL_LEFT);
     }
     /* From a cooler to a hotter material, and the other way round */
     settings_hold(abs_guid, pla_guid);
-    click(locale_get("material.load_change"));
-    expect_proposal(250);
-    assert(find_label(lv_screen_active(), locale_get("material.set_target")));
+    expect_change_proposal(250, "material.set_target");
     click(LV_SYMBOL_LEFT);
     settings_hold(pla_guid, abs_guid);
-    click(locale_get("material.load_change"));
-    expect_proposal(250);
-    assert(find_label(lv_screen_active(), locale_get("material.old_hotter")));
-    lv_slider_set_value(material_slider(), 230, LV_ANIM_OFF);
-    lv_obj_send_event(material_slider(), LV_EVENT_VALUE_CHANGED, NULL);
+    expect_change_proposal(250, "material.old_hotter");
+    adjust_material_target(230);
     assert(find_label(lv_screen_active(), locale_get("material.set_target")));
-    lv_slider_set_value(material_slider(), 250, LV_ANIM_OFF);
-    lv_obj_send_event(material_slider(), LV_EVENT_VALUE_CHANGED, NULL);
+    adjust_material_target(250);
 
     /* A print that somebody continued meanwhile has settled the material. */
     *nozzle_guid = '\0';
@@ -1462,11 +1464,8 @@ static void check_material_change(void)
     for (int another = 0; another < 2; ++another) {
         settings_hold(pla_guid, another ? abs_guid : "");
         atomic_store(&settings_unreadable, true);
-        click(locale_get("material.load_change"));
-        expect_proposal(210);
-        assert(find_label(lv_screen_active(), locale_get("material.temp_unknown")));
-        lv_slider_set_value(material_slider(), 250, LV_ANIM_OFF);
-        lv_obj_send_event(material_slider(), LV_EVENT_VALUE_CHANGED, NULL);
+        expect_change_proposal(210, "material.temp_unknown");
+        adjust_material_target(250);
         start_load(250);
         end_load();
         look_up_again();

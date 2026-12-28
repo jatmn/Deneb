@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 'use strict';
 const assert = require('node:assert/strict');
-const {execFileSync} = require('node:child_process');
+const {previewCertificate} = require('./service_fixture.cjs');
 const {once} = require('node:events');
 const fs = require('node:fs');
 const https = require('node:https');
@@ -11,12 +11,7 @@ const {setTimeout: delay} = require('node:timers/promises');
 const run = require('./preview_clients.cjs');
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'deneb-clients-'));
-function certificate() {
-    execFileSync(process.argv[2] || 'openssl', ['req', '-x509', '-nodes', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:P-256',
-        '-subj', '/CN=deneb.local', '-addext', 'subjectAltName=DNS:deneb.local', '-days', '1',
-        '-keyout', 'key', '-out', 'cert'], {cwd: root, stdio: 'ignore'});
-    return fs.readFileSync(path.join(root, 'cert'), 'utf8');
-}
+const certificate = () => previewCertificate(root, process.argv[2] || 'openssl', 'ignore');
 
 async function test() {
     const other = certificate();

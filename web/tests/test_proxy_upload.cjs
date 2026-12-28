@@ -10,7 +10,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { digestAnswer } = require('./digest_client.cjs');
 const { socketAddress } = require('./socket_address.cjs');
-const { setTimeout: delay } = require('node:timers/promises');
+const {localReply, pollEvery, unusedPort} = require('./service_fixture.cjs');
 const { deflateSync } = require('node:zlib');
 
 const [apiBinary, lighttpd, packagedConfig, cmake, unzip] = process.argv.slice(2);
@@ -24,27 +24,7 @@ const boundary = 'deneb-host-upload';
 const sockets = new Set();
 const children = [];
 
-async function withinDeadline(description, predicate, timeout = DEADLINE_MS) {
-    const end = performance.now() + timeout;
-    do {
-        if (predicate()) return;
-        await delay(25);
-    } while (performance.now() < end);
-    assert.fail(description);
-}
-
-async function unusedPort() {
-    const server = net.createServer();
-    await new Promise((resolve, reject) => {
-        server.once('error', reject);
-        server.listen(0, '127.0.0.1', resolve);
-    });
-    const port = server.address().port;
-    await new Promise((resolve, reject) => {
-        server.close((error) => error ? reject(error) : resolve());
-    });
-    return port;
-}
+const withinDeadline = pollEvery(25, DEADLINE_MS);
 
 function startService(binary, args, cwd, env) {
     const process = spawn(binary, args, { cwd, env, stdio: ['ignore', 'ignore', 'pipe'] });
@@ -854,17 +834,13 @@ async function testThumbnailUploads() {
         return uuid;
     }
     async function preview(id, suffix = '/preview_image', code = 404, headers = {}) {
-        const request = http.get({socketPath: apiSocket, path: UPLOAD_PATH + '/' + id + suffix,
-            headers, agent: false});
-        request.setTimeout(DEADLINE_MS, () => request.destroy(new Error('preview timeout')));
-        const [response] = await once(request, 'response');
-        const chunks = [];
-        for await (const chunk of response) chunks.push(chunk);
-        const body = Buffer.concat(chunks);
-        assert.equal(response.statusCode, code, suffix);
-        assert.equal(response.headers['cache-control'], 'no-store');
+        const {status, headers: reply, data: body} = await localReply({
+            socketPath: apiSocket, path: UPLOAD_PATH + '/' + id + suffix, headers
+        }, undefined, DEADLINE_MS, 'preview timeout');
+        assert.equal(status, code, suffix);
+        assert.equal(reply['cache-control'], 'no-store');
         if (code === 404) assert.equal(body.length, 0);
-        if (code === 200) assert.equal(response.headers['content-type'], 'image/bmp');
+        if (code === 200) assert.equal(reply['content-type'], 'image/bmp');
         return body;
     }
     let api;

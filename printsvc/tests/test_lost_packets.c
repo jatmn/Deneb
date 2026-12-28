@@ -223,15 +223,20 @@ static void learn(size_t work, unsigned *packets)
     fake_stop(&f, &svc);
 }
 
+static void check_command_log(void)
+{
+    char text[sizeof(expected)];
+    write_log(text);
+    CHECK(!strcmp(text, expected));
+}
+
 /* The same work with the same result: one resend for each copy that did not
  * arrive, and no long wait. Returns the size of the packet that was hit. */
 static size_t check_work(size_t work)
 {
-    char text[sizeof(expected)];
     long long usual = duration;
     run_work(work);
-    write_log(text);
-    CHECK(!strcmp(text, expected));
+    check_command_log();
     /* The very first request has a wrong number, so it goes out only once. */
     CHECK(!f.copies || trouble.packet == 1);
     CHECK(svc.flow.resend_count <= trouble.copies);
@@ -322,6 +327,18 @@ static void check_ended(void)
     CHECK(shut_down());
 }
 
+static const char interrupted_move[] = "G1 X40 Y40 E2";
+
+static void interrupt_move(unsigned copies, size_t byte, unsigned char bits)
+{
+    start();
+    start_print();
+    f.bad = interrupted_move;
+    f.copies = copies;
+    f.hit_byte = byte;
+    f.hit_bits = bits;
+}
+
 /* A packet that never gets through ends the print after eight resends. */
 static void test_limit(void)
 {
@@ -329,12 +346,7 @@ static void test_limit(void)
     trouble.happens = NULL;
     for (unsigned i = 0; i < 4; ++i) {
         const unsigned limit = DENEB_FLOW_RESEND_ATTEMPT_LIMIT;
-        start();
-        start_print();
-        f.bad = "G1 X40 Y40 E2";
-        f.copies = i < 2 ? limit : limit + 1;
-        f.hit_byte = 6;
-        f.hit_bits = i % 2 ? 0x04 : 0;
+        interrupt_move(i < 2 ? limit : limit + 1, 6, i % 2 ? 0x04 : 0);
         for (int n = 0; n < 1000 && svc.status.state != DENEB_PRINT_STATE_ERROR; ++n)
             turn();
         CHECK(!f.copies && taken(f.bad) == (i < 2));
@@ -351,16 +363,10 @@ static void test_limit(void)
  * nothing tells whether the controller took it, unless only the answer is lost. */
 static void test_stop_after_loss(void)
 {
-    static const char line[] = "G1 X40 Y40 E2";
     enum { LOST, REFUSED, UNHEARD };
     learn(2, NULL);
     for (int what = LOST; what <= UNHEARD; ++what) {
-        start();
-        start_print();
-        f.bad = line;
-        f.copies = what != UNHEARD;
-        f.hit_byte = 6;
-        f.hit_bits = what == REFUSED ? 0x04 : 0;
+        interrupt_move(what != UNHEARD, 6, what == REFUSED ? 0x04 : 0);
         f.unheard = what == UNHEARD;
         UNTIL(!f.copies && !f.unheard);
         if (what == REFUSED)
@@ -369,7 +375,7 @@ static void test_stop_after_loss(void)
         request("ABORT<{}");
         while (svc.status.state == DENEB_PRINT_STATE_ABORTING)
             turn();
-        CHECK(taken(line) == (what == UNHEARD));
+        CHECK(taken(interrupted_move) == (what == UNHEARD));
         if (what == UNHEARD) {
             CHECK(svc.status.state == DENEB_PRINT_STATE_IDLE);
             CHECK(!f.target[FAKE_NOZZLE] && !f.target[FAKE_BED]);
@@ -386,7 +392,6 @@ static void test_stop_after_loss(void)
  * shutdown takes the place of the lost line, which may not run any more. */
 static void test_shutdown_after_loss(void)
 {
-    static const char line[] = "G1 X40 Y40 E2";
     /* The line is lost, and the refusal is damaged as well. Or its size or a character
      * is damaged, and the refusal of it. If that character is not allowed, the reason
      * does not name the number either. The shutdown then has the next one, which is
@@ -394,12 +399,8 @@ static void test_shutdown_after_loss(void)
     enum { STOP, FAULT, UNREADABLE, SIZE, CHARACTER, NOT_ALLOWED, ENDS };
     learn(0, NULL);
     for (int how = STOP; how < ENDS; ++how) {
-        start();
-        start_print();
-        f.bad = line;
-        f.copies = 1;
-        f.hit_byte = how == SIZE ? 3 : 6;
-        f.hit_bits = how == SIZE || how == NOT_ALLOWED ? 0x80 : how == CHARACTER ? 0x04 : 0;
+        interrupt_move(1, how == SIZE ? 3 : 6,
+                       how == SIZE || how == NOT_ALLOWED ? 0x80 : how == CHARACTER ? 0x04 : 0);
         f.bent = how >= SIZE;
         UNTIL(!f.copies);
         if (how >= SIZE) {
@@ -407,7 +408,7 @@ static void test_shutdown_after_loss(void)
             turn();
             CHECK(!strcmp(svc.status.error.detail, "flow control rejected response"));
             check_ended();
-            CHECK(!taken(line) && svc.fault_shutdown_again == (how == NOT_ALLOWED));
+            CHECK(!taken(interrupted_move) && svc.fault_shutdown_again == (how == NOT_ALLOWED));
             fake_stop(&f, &svc);
             continue;
         }
@@ -425,7 +426,7 @@ static void test_shutdown_after_loss(void)
                                                how == FAULT ? "Error:HEATER_ERROR:0" :
                                                               "flow control rejected response"));
         check_ended();
-        CHECK(!taken(line) && !taken("M106 S128"));
+        CHECK(!taken(interrupted_move) && !taken("M106 S128"));
         fake_stop(&f, &svc);
     }
 }
@@ -484,17 +485,11 @@ static void check_fault(void (*reach)(void))
 
 /* What the print has sent before the fault: all of it has arrived, or the last
  * line is lost or damaged. */
-static const char last[] = "G1 X40 Y40 E2";
 static int missing;
 static void reach_line(void)
 {
-    start();
-    start_print();
-    f.bad = last;
-    f.copies = missing != 0;
-    f.hit_byte = 6;
-    f.hit_bits = missing == 2 ? 0x04 : 0;
-    UNTIL(missing ? !f.copies : taken(last));
+    interrupt_move(missing != 0, 6, missing == 2 ? 0x04 : 0);
+    UNTIL(missing ? !f.copies : taken(interrupted_move));
 }
 
 /* The service has just started. It may not know the controller's number yet. */
@@ -705,6 +700,19 @@ static void test_every_answer(void)
     }
 }
 
+static void clear_trouble_schedule(void)
+{
+    trouble.happens = NULL;
+    trouble.when = 0;
+}
+
+static void learn_then_inject(size_t work, void (*fault)(void))
+{
+    clear_trouble_schedule();
+    learn(work, NULL);
+    trouble.happens = fault;
+}
+
 static void cut(void)
 {
     cut_ms = fake_now_ms;
@@ -726,10 +734,7 @@ static void test_silence(void)
     char text[sizeof(expected)];
     for (size_t i = 0; i < sizeof(gaps) / sizeof(gaps[0]); ++i) {
         for (size_t work = 0; work < gaps[i].works; ++work) {
-            trouble.happens = NULL;
-            trouble.when = 0;
-            learn(work, NULL);
-            trouble.happens = cut;
+            learn_then_inject(work, cut);
             trouble.gap = gaps[i].gap;
             trouble.one_way = gaps[i].one_way;
             unsigned ends = 0, modes = 0;
@@ -761,8 +766,7 @@ static void test_silence(void)
         }
     }
     trouble.one_way = false;
-    trouble.happens = NULL;
-    trouble.when = 0;
+    clear_trouble_schedule();
 }
 
 /* No answer arrives after a start, or only refusals. The controller does not take a
@@ -790,13 +794,19 @@ static void test_start_without_answers(void)
     step = 10;
 }
 
+static void check_print_after_recovery(void)
+{
+    print();
+    check_command_log();
+    fake_stop(&f, &svc);
+}
+
 /* The controller is busy and takes a request late. It refuses the copy of it, and
  * that refusal is damaged. Nothing waits any more, so nothing has to go out again. */
 static void test_damaged_refusal_of_copy(void)
 {
     learn(0, NULL);
     for (int idle = 0; idle < 2; ++idle) {
-        char text[sizeof(expected)];
         if (idle) {
             start();
             UNTIL(!deneb_flow_inflight(&svc.flow));
@@ -810,10 +820,7 @@ static void test_damaged_refusal_of_copy(void)
             turn();
         turn();
         UNTIL(!svc.startup_heat_off);
-        print();
-        write_log(text);
-        CHECK(!strcmp(text, expected));
-        fake_stop(&f, &svc);
+        check_print_after_recovery();
         first = 230;
     }
 }
@@ -824,7 +831,6 @@ static void test_silence_when_idle(void)
 {
     learn(0, NULL);
     for (int early_print = 0; early_print < 2; ++early_print) {
-        char text[sizeof(expected)];
         start();
         UNTIL(!deneb_flow_inflight(&svc.flow));
         f.current[FAKE_NOZZLE] = f.current[FAKE_BED] = 24;
@@ -843,10 +849,7 @@ static void test_silence_when_idle(void)
         CHECK(svc.status.state == DENEB_PRINT_STATE_IDLE);
         CHECK(svc.status.head_report_ms > f.down_until && unheard <= 1200);
         CHECK(most <= DENEB_PRINTSVC_STREAM_WINDOW + 3 + DENEB_FLOW_REQUEST_LIMIT);
-        print();
-        write_log(text);
-        CHECK(!strcmp(text, expected));
-        fake_stop(&f, &svc);
+        check_print_after_recovery();
     }
 }
 
@@ -860,22 +863,16 @@ static void fill(void)
 
 static void test_full_planner(void)
 {
-    char text[sizeof(expected)];
     for (size_t work = 0; work < WORKS; ++work) {
-        trouble.happens = NULL;
-        trouble.when = 0;
-        learn(work, NULL);
-        trouble.happens = fill;
+        learn_then_inject(work, fill);
         do {
             trouble.when++;
             CHECK(!ends_early(work));
-            write_log(text);
-            CHECK(!strcmp(text, expected));
+            check_command_log();
             fake_stop(&f, &svc);
         } while (turns >= trouble.when);
     }
-    trouble.happens = NULL;
-    trouble.when = 0;
+    clear_trouble_schedule();
 }
 
 /* The controller does not take the first request after a start of the service or
@@ -888,7 +885,7 @@ static void test_unknown_number(void)
     learn(0, NULL);
     for (int i = 0; i < 4; ++i) {
         bool silent = i % 2, controller = i / 2;
-        char reply[256], text[sizeof(expected)];
+        char reply[256];
         trouble.work = silent ? "silent" : "refused";
         begin();
         if (controller) {
@@ -915,10 +912,7 @@ static void test_unknown_number(void)
         f.copies = 0;
         for (long long end = fake_now_ms + 6000; fake_now_ms < end;)
             turn();
-        print();
-        write_log(text);
-        CHECK(!strcmp(text, expected));
-        fake_stop(&f, &svc);
+        check_print_after_recovery();
     }
 }
 
@@ -929,10 +923,7 @@ static void test_lost_count(void)
     void (*const happens[])(void) = {lose_count, restart};
     for (size_t i = 0; i < 2; ++i) {
         for (size_t work = 0; work < WORKS; ++work) {
-            trouble.happens = NULL;
-            trouble.when = 0;
-            learn(work, NULL);
-            trouble.happens = happens[i];
+            learn_then_inject(work, happens[i]);
             int early = 0, zero = 0;
             for (trouble.when = 1;; ++trouble.when) {
                 waiting = -1;
@@ -958,8 +949,7 @@ static void test_lost_count(void)
             CHECK(early > 5 && (i == 0 || zero > 5));
         }
     }
-    trouble.happens = NULL;
-    trouble.when = 0;
+    clear_trouble_schedule();
 }
 
 int main(void)

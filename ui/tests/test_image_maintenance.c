@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #undef NDEBUG
+#include "binary_fixture.h"
 #include <dirent.h>
 static struct dirent *scan_readdir(DIR *dir);
 #define readdir scan_readdir
@@ -229,17 +230,6 @@ ssize_t __wrap_pread(int fd, void *buffer, size_t length, off_t offset)
     return __real_pread(fd, buffer, length, offset);
 }
 
-static uint32_t crc32_bits(const unsigned char *p, size_t length)
-{
-    uint32_t crc = 0xffffffffU;
-    for (size_t i = 0; i < length; ++i) {
-        crc ^= p[i];
-        for (int bit = 0; bit < 8; ++bit)
-            crc = crc >> 1 ^ (crc & 1 ? 0xedb88320U : 0);
-    }
-    return ~crc;
-}
-
 /* Every kind at once must fit above the button, by content alone. The
  * classifier itself has its own fixtures in test_install_file.c. */
 static void check_usb_kinds(void)
@@ -255,7 +245,7 @@ static void check_usb_kinds(void)
     write_sparse("usb/firmware.img", STOCK_ARCHIVE_SIZE, gzip, sizeof(gzip), 0);
 
     unsigned char openwrt[96] = {0x27, 0x05, 0x19, 0x56};
-    uint32_t crc = crc32_bits(openwrt, 64);
+    uint32_t crc = crc32_ieee(openwrt, 64);
     for (int i = 0; i < 4; ++i)
         openwrt[4 + i] = (unsigned char)(crc >> (24 - 8 * i));
     memcpy(openwrt + 80, "FWx0\0\0\0\0\1\0\0\0\0\0\0\020", 16);

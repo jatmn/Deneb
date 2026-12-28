@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #undef NDEBUG
+#include "binary_fixture.h"
 #include "tls_fingerprint.h"
 #include "sha256.h"
 #include "tls_fixture.h"
@@ -173,31 +174,10 @@ static void test_fixture(void)
     assert(text[23] == '\n' && text[47] == '\n' && text[71] == '\n' && text[22] != ':');
 }
 
-static void base64_encode(const uint8_t *in, size_t len, char *out)
-{
-    static const char alphabet[] =
-        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    size_t n = 0;
-    for (size_t i = 0; i < len; i += 3) {
-        uint32_t v = (uint32_t)in[i] << 16;
-        if (i + 1 < len)
-            v |= (uint32_t)in[i + 1] << 8;
-        if (i + 2 < len)
-            v |= in[i + 2];
-        out[n++] = alphabet[v >> 18 & 63];
-        out[n++] = alphabet[v >> 12 & 63];
-        out[n++] = i + 1 < len ? alphabet[v >> 6 & 63] : '=';
-        out[n++] = i + 2 < len ? alphabet[v & 63] : '=';
-    }
-    out[n] = '\0';
-}
-
 /* Wrap DER as PEM with lines of the given width. */
 static char *pem_wrapped(const uint8_t *der, size_t len, size_t width)
 {
-    char *b64 = malloc(len / 3 * 4 + 8);
-    assert(b64);
-    base64_encode(der, len, b64);
+    char *b64 = fixture_base64(der, len);
     size_t b64_len = strlen(b64);
     char *pem = malloc(b64_len + b64_len / width + 64);
     assert(pem);

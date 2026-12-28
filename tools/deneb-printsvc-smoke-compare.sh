@@ -93,42 +93,21 @@ fail() {
     failures=$((failures + 1))
 }
 
-summary_value() {
-    file="$1"
-    label="$2"
-    key="$3"
-    awk -v label="$label" -v key="$key" '
-        index($0, "sample=" label " ") {
-            n = split($0, fields, " ");
-            for (i = 1; i <= n; i++) {
-                if (index(fields[i], key "=") == 1) {
-                    sub("^[^=]*=", "", fields[i]);
-                    gsub("\r", "", fields[i]);
-                    print fields[i];
+# Return the first matching field, even when several samples or phases
+# with the same name occur in the supplied evidence.
+evidence_value() {
+    awk -v record="$2 " -v key="$3" '
+        index($0, record) {
+            for (i = 1; i <= NF; i++) {
+                if (index($i, key "=") == 1) {
+                    sub("^[^=]*=", "", $i);
+                    gsub("\r", "", $i);
+                    print $i;
                     exit;
                 }
             }
         }
-    ' "$file"
-}
-
-phase_value() {
-    file="$1"
-    phase="$2"
-    key="$3"
-    awk -v phase="$phase" -v key="$key" '
-        index($0, "phase=" phase " ") {
-            n = split($0, fields, " ");
-            for (i = 1; i <= n; i++) {
-                if (index(fields[i], key "=") == 1) {
-                    sub("^[^=]*=", "", fields[i]);
-                    gsub("\r", "", fields[i]);
-                    print fields[i];
-                    exit;
-                }
-            }
-        }
-    ' "$file"
+    ' "$1"
 }
 
 last_driver_rss_total() {
@@ -150,145 +129,69 @@ last_driver_rss_total() {
 }
 
 require_number() {
-    value="$1"
-    label="$2"
-    case "$value" in
-        ''|*[!0-9.-]*) fail "$label missing or non-numeric"; return 1 ;;
+    case "$1" in
+        ''|*[!0-9.-]*) fail "$2 missing or non-numeric"; return 1 ;;
     esac
-    return 0
 }
 
 require_positive_integer() {
-    value="$1"
-    label="$2"
-
-    if ! require_number "$value" "$label"; then
+    require_number "$1" "$2" || return 1
+    if [ "$1" -le 0 ]; then
+        fail "$2 must be positive"
         return 1
     fi
-    if [ "$value" -le 0 ]; then
-        fail "$label must be positive"
-        return 1
-    fi
-    return 0
 }
 
 require_positive_number() {
-    value="$1"
-    label="$2"
-
-    if ! require_number "$value" "$label"; then
+    require_number "$1" "$2" || return 1
+    if ! awk -v value="$1" 'BEGIN { exit ((value + 0) <= 0) }'; then
+        fail "$2 must be positive"
         return 1
     fi
-    awk -v value="$value" -v label="$label" '
-        BEGIN {
-            if ((value + 0) <= 0) {
-                printf("FAIL: %s must be positive\n", label) > "/dev/stderr";
-                exit 1;
-            }
-        }
-    '
-    if [ "$?" -ne 0 ]; then
-        failures=$((failures + 1))
-        return 1
-    fi
-    return 0
 }
 
-require_less_than() {
+# Compare the stock and native readings using the metric's release rule.
+require_reduction() {
     before="$1"
     after="$2"
     label="$3"
-
-    if ! require_number "$before" "$label stock"; then
-        return 1
-    fi
-    if ! require_number "$after" "$label native"; then
-        return 1
-    fi
-    if [ "$after" -ge "$before" ]; then
-        fail "$label did not improve: stock=$before native=$after"
-        return 1
-    fi
-    return 0
-}
-
-require_at_least() {
-    before="$1"
-    after="$2"
-    label="$3"
-
-    if ! require_number "$before" "$label stock"; then
-        return 1
-    fi
-    if ! require_number "$after" "$label native"; then
-        return 1
-    fi
-    if [ "$after" -lt "$before" ]; then
-        fail "$label regressed: stock=$before native=$after"
-        return 1
-    fi
-    return 0
-}
-
-require_within_percent_floor() {
-    before="$1"
-    after="$2"
-    percent="$3"
-    label="$4"
-
-    if ! require_number "$before" "$label stock"; then
-        return 1
-    fi
-    if ! require_number "$after" "$label native"; then
-        return 1
-    fi
-    if [ $((after * 100)) -lt $((before * percent)) ]; then
-        fail "$label regressed beyond tolerance: stock=$before native=$after minimum_percent=$percent"
-        return 1
-    fi
-    return 0
-}
-
-require_at_most() {
-    before="$1"
-    after="$2"
-    label="$3"
-
-    if ! require_number "$before" "$label stock"; then
-        return 1
-    fi
-    if ! require_number "$after" "$label native"; then
-        return 1
-    fi
-    if [ "$after" -gt "$before" ]; then
-        fail "$label regressed: stock=$before native=$after"
-        return 1
-    fi
-    return 0
+    require_number "$before" "$label stock" || return 1
+    require_number "$after" "$label native" || return 1
+    case "$4" in
+        lower)
+            if [ "$after" -ge "$before" ]; then
+                fail "$label did not improve: stock=$before native=$after"
+                return 1
+            fi
+            ;;
+        no_increase)
+            if [ "$after" -gt "$before" ]; then
+                fail "$label regressed: stock=$before native=$after"
+                return 1
+            fi
+            ;;
+        percent_floor)
+            if [ $((after * 100)) -lt $((before * $5)) ]; then
+                fail "$label regressed beyond tolerance: stock=$before native=$after minimum_percent=$5"
+                return 1
+            fi
+            ;;
+        *) fail "unknown release rule for $label"; return 1 ;;
+    esac
 }
 
 require_pattern() {
-    file="$1"
-    pattern="$2"
-    label="$3"
-
-    if grep -Eq "$pattern" "$file"; then
-        return 0
+    if ! grep -Eq "$2" "$1"; then
+        fail "$3"
+        return 1
     fi
-    fail "$label"
-    return 1
 }
 
 reject_pattern() {
-    file="$1"
-    pattern="$2"
-    label="$3"
-
-    if grep -Eq "$pattern" "$file"; then
-        fail "$label"
+    if grep -Eq "$2" "$1"; then
+        fail "$3"
         return 1
     fi
-    return 0
 }
 
 require_status_phase() {
@@ -413,18 +316,18 @@ require_firmware_proof() {
 }
 
 compare_firmware_proof() {
-    stock_firmware="$(phase_value "$STOCK" firmware-proof firmware)"
-    native_firmware="$(phase_value "$NATIVE_RESOURCE" firmware-proof firmware)"
-    stock_machine="$(phase_value "$STOCK" firmware-proof machine_type)"
-    native_machine="$(phase_value "$NATIVE_RESOURCE" firmware-proof machine_type)"
-    stock_pcb="$(phase_value "$STOCK" firmware-proof pcb_id)"
-    native_pcb="$(phase_value "$NATIVE_RESOURCE" firmware-proof pcb_id)"
-    stock_pcb_valid="$(phase_value "$STOCK" firmware-proof pcb_id_valid)"
-    native_pcb_valid="$(phase_value "$NATIVE_RESOURCE" firmware-proof pcb_id_valid)"
-    stock_bed="$(phase_value "$STOCK" firmware-proof bed_current)"
-    native_bed="$(phase_value "$NATIVE_RESOURCE" firmware-proof bed_current)"
-    stock_nozzle="$(phase_value "$STOCK" firmware-proof nozzle_current)"
-    native_nozzle="$(phase_value "$NATIVE_RESOURCE" firmware-proof nozzle_current)"
+    stock_firmware="$(evidence_value "$STOCK" phase=firmware-proof firmware)"
+    native_firmware="$(evidence_value "$NATIVE_RESOURCE" phase=firmware-proof firmware)"
+    stock_machine="$(evidence_value "$STOCK" phase=firmware-proof machine_type)"
+    native_machine="$(evidence_value "$NATIVE_RESOURCE" phase=firmware-proof machine_type)"
+    stock_pcb="$(evidence_value "$STOCK" phase=firmware-proof pcb_id)"
+    native_pcb="$(evidence_value "$NATIVE_RESOURCE" phase=firmware-proof pcb_id)"
+    stock_pcb_valid="$(evidence_value "$STOCK" phase=firmware-proof pcb_id_valid)"
+    native_pcb_valid="$(evidence_value "$NATIVE_RESOURCE" phase=firmware-proof pcb_id_valid)"
+    stock_bed="$(evidence_value "$STOCK" phase=firmware-proof bed_current)"
+    native_bed="$(evidence_value "$NATIVE_RESOURCE" phase=firmware-proof bed_current)"
+    stock_nozzle="$(evidence_value "$STOCK" phase=firmware-proof nozzle_current)"
+    native_nozzle="$(evidence_value "$NATIVE_RESOURCE" phase=firmware-proof nozzle_current)"
 
     require_firmware_proof "$STOCK" stock
     require_firmware_proof "$NATIVE_RESOURCE" native
@@ -565,18 +468,18 @@ done
 
 compare_firmware_proof
 
-stock_initial_mem="$(summary_value "$STOCK" initial mem_used_kb)"
-native_initial_mem="$(summary_value "$NATIVE_RESOURCE" initial mem_used_kb)"
-stock_final_mem="$(summary_value "$STOCK" final mem_used_kb)"
-native_final_mem="$(summary_value "$NATIVE_RESOURCE" final mem_used_kb)"
+stock_initial_mem="$(evidence_value "$STOCK" sample=initial mem_used_kb)"
+native_initial_mem="$(evidence_value "$NATIVE_RESOURCE" sample=initial mem_used_kb)"
+stock_final_mem="$(evidence_value "$STOCK" sample=final mem_used_kb)"
+native_final_mem="$(evidence_value "$NATIVE_RESOURCE" sample=final mem_used_kb)"
 stock_initial_rss="$(last_driver_rss_total "$STOCK" initial 'print_service[.]py')"
 native_initial_rss="$(last_driver_rss_total "$NATIVE_RESOURCE" initial 'deneb-printsvc')"
 stock_final_rss="$(last_driver_rss_total "$STOCK" final 'print_service[.]py')"
 native_final_rss="$(last_driver_rss_total "$NATIVE_RESOURCE" final 'deneb-printsvc')"
-stock_initial_cpu="$(summary_value "$STOCK" initial cpu_total_jiffies)"
-native_initial_cpu="$(summary_value "$NATIVE_RESOURCE" initial cpu_total_jiffies)"
-stock_final_cpu="$(summary_value "$STOCK" final cpu_total_jiffies)"
-native_final_cpu="$(summary_value "$NATIVE_RESOURCE" final cpu_total_jiffies)"
+stock_initial_cpu="$(evidence_value "$STOCK" sample=initial cpu_total_jiffies)"
+native_initial_cpu="$(evidence_value "$NATIVE_RESOURCE" sample=initial cpu_total_jiffies)"
+stock_final_cpu="$(evidence_value "$STOCK" sample=final cpu_total_jiffies)"
+native_final_cpu="$(evidence_value "$NATIVE_RESOURCE" sample=final cpu_total_jiffies)"
 stock_cpu_interval=""
 native_cpu_interval=""
 if require_number "$stock_initial_cpu" "stock CPU initial" &&
@@ -589,10 +492,10 @@ if require_number "$native_initial_cpu" "native CPU initial" &&
     native_cpu_interval=$((native_final_cpu - native_initial_cpu))
     require_positive_integer "$native_cpu_interval" "native CPU interval"
 fi
-stock_boot="$(phase_value "$STOCK" boot-sync-ready elapsed_seconds)"
-native_boot="$(phase_value "$NATIVE_RESOURCE" boot-sync-ready elapsed_seconds)"
-stock_bps="$(phase_value "$STOCK" job-throughput bytes_per_second)"
-native_bps="$(phase_value "$NATIVE_RESOURCE" job-throughput bytes_per_second)"
+stock_boot="$(evidence_value "$STOCK" phase=boot-sync-ready elapsed_seconds)"
+native_boot="$(evidence_value "$NATIVE_RESOURCE" phase=boot-sync-ready elapsed_seconds)"
+stock_bps="$(evidence_value "$STOCK" phase=job-throughput bytes_per_second)"
+native_bps="$(evidence_value "$NATIVE_RESOURCE" phase=job-throughput bytes_per_second)"
 require_positive_integer "$stock_bps" "stock print throughput"
 require_positive_integer "$native_bps" "native print throughput"
 
@@ -607,14 +510,13 @@ delta_line boot_sync_elapsed "$stock_boot" "$native_boot" seconds
 delta_line print_throughput "$stock_bps" "$native_bps" bytes_per_second
 
 if [ "$REQUIRE_REDUCTION" = "1" ]; then
-    require_less_than "$stock_initial_mem" "$native_initial_mem" "initial memory use"
-    require_less_than "$stock_final_mem" "$native_final_mem" "final memory use"
-    require_less_than "$stock_initial_rss" "$native_initial_rss" "initial print-service RSS"
-    require_less_than "$stock_final_rss" "$native_final_rss" "final print-service RSS"
-    require_less_than "$stock_cpu_interval" "$native_cpu_interval" "CPU interval"
-    require_at_most "$stock_boot" "$native_boot" "boot-sync elapsed time"
-    require_within_percent_floor "$stock_bps" "$native_bps" 85 \
-        "print throughput"
+    require_reduction "$stock_initial_mem" "$native_initial_mem" "initial memory use" lower
+    require_reduction "$stock_final_mem" "$native_final_mem" "final memory use" lower
+    require_reduction "$stock_initial_rss" "$native_initial_rss" "initial print-service RSS" lower
+    require_reduction "$stock_final_rss" "$native_final_rss" "final print-service RSS" lower
+    require_reduction "$stock_cpu_interval" "$native_cpu_interval" "CPU interval" lower
+    require_reduction "$stock_boot" "$native_boot" "boot-sync elapsed time" no_increase
+    require_reduction "$stock_bps" "$native_bps" "print throughput" percent_floor 85
 fi
 
 if [ "$failures" -ne 0 ]; then

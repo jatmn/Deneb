@@ -150,86 +150,74 @@ while [ "$#" -gt 0 ]; do
             RUN_MACRO=1
             MACRO_ACTION="$1"
             ;;
-        --local-job)
-            shift
-            [ "$#" -gt 0 ] || { echo "missing path after --local-job" >&2; exit 2; }
-            RUN_LOCAL_JOB=1
-            LOCAL_JOB_PATH="$1"
-            ;;
-        --job)
-            shift
-            [ "$#" -gt 0 ] || { echo "missing path after --job" >&2; exit 2; }
-            RUN_JOB=1
-            JOB_PATH="$1"
-            ;;
-        --cura-job)
-            shift
-            [ "$#" -gt 0 ] || { echo "missing path after --cura-job" >&2; exit 2; }
-            RUN_CURA_JOB=1
-            CURA_JOB_PATH="$1"
-            ;;
-        --preheat-abort)
-            shift
-            [ "$#" -gt 0 ] || { echo "missing path after --preheat-abort" >&2; exit 2; }
-            RUN_PREHEAT_ABORT=1
-            PREHEAT_ABORT_PATH="$1"
-            ;;
-        --active-abort)
-            shift
-            [ "$#" -gt 0 ] || { echo "missing path after --active-abort" >&2; exit 2; }
-            RUN_ACTIVE_ABORT=1
-            ACTIVE_ABORT_PATH="$1"
-            ;;
-        --active-abort-delay)
-            shift
-            [ "$#" -gt 0 ] || { echo "missing seconds after --active-abort-delay" >&2; exit 2; }
+        --local-job|--job|--cura-job|--preheat-abort|--active-abort|--complete-job)
+            [ "$#" -gt 1 ] || { echo "missing path after $1" >&2; exit 2; }
             case "$1" in
-                ''|*[!0-9]*) echo "invalid active abort delay: $1" >&2; exit 2 ;;
+                --local-job)
+                    RUN_LOCAL_JOB=1
+                    LOCAL_JOB_PATH="$2"
+                    ;;
+                --job)
+                    RUN_JOB=1
+                    JOB_PATH="$2"
+                    ;;
+                --cura-job)
+                    RUN_CURA_JOB=1
+                    CURA_JOB_PATH="$2"
+                    ;;
+                --preheat-abort)
+                    RUN_PREHEAT_ABORT=1
+                    PREHEAT_ABORT_PATH="$2"
+                    ;;
+                --active-abort)
+                    RUN_ACTIVE_ABORT=1
+                    ACTIVE_ABORT_PATH="$2"
+                    ;;
+                --complete-job)
+                    RUN_COMPLETE_JOB=1
+                    COMPLETE_JOB_PATH="$2"
+                    ;;
             esac
-            ACTIVE_ABORT_DELAY="$1"
+            shift
             ;;
         --pause-resume) RUN_PAUSE_RESUME=1 ;;
-        --complete-job)
-            shift
-            [ "$#" -gt 0 ] || { echo "missing path after --complete-job" >&2; exit 2; }
-            RUN_COMPLETE_JOB=1
-            COMPLETE_JOB_PATH="$1"
-            ;;
-        --completion-timeout)
-            shift
-            [ "$#" -gt 0 ] || { echo "missing seconds after --completion-timeout" >&2; exit 2; }
-            case "$1" in
-                ''|*[!0-9]*) echo "invalid completion timeout: $1" >&2; exit 2 ;;
+        --active-abort-delay|--completion-timeout|--abort-settle-timeout|\
+        --firmware-proof-ready-timeout|--ready-timeout)
+            [ "$#" -gt 1 ] || { echo "missing seconds after $1" >&2; exit 2; }
+            case "$2" in
+                ''|*[!0-9]*)
+                    option=$(printf '%s' "${1#--}" | tr '-' ' ')
+                    echo "invalid $option: $2" >&2
+                    exit 2
+                    ;;
             esac
-            COMPLETION_TIMEOUT="$1"
-            ;;
-        --abort-settle-timeout)
-            shift
-            [ "$#" -gt 0 ] || { echo "missing seconds after --abort-settle-timeout" >&2; exit 2; }
             case "$1" in
-                ''|*[!0-9]*) echo "invalid abort settle timeout: $1" >&2; exit 2 ;;
+                --active-abort-delay) ACTIVE_ABORT_DELAY="$2" ;;
+                --completion-timeout) COMPLETION_TIMEOUT="$2" ;;
+                --abort-settle-timeout) ABORT_SETTLE_TIMEOUT="$2" ;;
+                --firmware-proof-ready-timeout) FIRMWARE_PROOF_READY_TIMEOUT="$2" ;;
+                --ready-timeout) READY_TIMEOUT="$2" ;;
             esac
-            ABORT_SETTLE_TIMEOUT="$1"
-            ;;
-        --make-complete-fixture)
             shift
-            [ "$#" -gt 0 ] || { echo "missing path after --make-complete-fixture" >&2; exit 2; }
-            MAKE_COMPLETE_FIXTURE=1
-            MAKE_COMPLETE_FIXTURE_PATH="$1"
-            if [ "$#" -gt 1 ] && printf '%s' "$2" | grep -Eq '^[0-9]+$'; then
-                shift
-                MAKE_COMPLETE_FIXTURE_CYCLES="$1"
-            fi
             ;;
-        --make-active-fixture)
-            shift
-            [ "$#" -gt 0 ] || { echo "missing path after --make-active-fixture" >&2; exit 2; }
-            MAKE_ACTIVE_FIXTURE=1
-            MAKE_ACTIVE_FIXTURE_PATH="$1"
-            if [ "$#" -gt 1 ] && printf '%s' "$2" | grep -Eq '^[0-9]+$'; then
-                shift
-                MAKE_ACTIVE_FIXTURE_CYCLES="$1"
+        --make-complete-fixture|--make-active-fixture)
+            [ "$#" -gt 1 ] || { echo "missing path after $1" >&2; exit 2; }
+            if [ "$1" = --make-active-fixture ]; then
+                MAKE_ACTIVE_FIXTURE=1
+                MAKE_ACTIVE_FIXTURE_PATH="$2"
+            else
+                MAKE_COMPLETE_FIXTURE=1
+                MAKE_COMPLETE_FIXTURE_PATH="$2"
             fi
+            if [ "$#" -gt 2 ] && printf '%s' "$3" | grep -Eq '^[0-9]+$'; then
+                if [ "$1" = --make-active-fixture ]; then
+                    MAKE_ACTIVE_FIXTURE_CYCLES="$3"
+                else
+                    MAKE_COMPLETE_FIXTURE_CYCLES="$3"
+                fi
+                shift
+            fi
+            shift
             ;;
         --make-preheat-abort-fixture)
             shift
@@ -256,14 +244,6 @@ while [ "$#" -gt 0 ]; do
         --boot-sync) RUN_BOOT_SYNC=1 ;;
         --client-proof) RUN_CLIENT_PROOF=1 ;;
         --firmware-proof) RUN_FIRMWARE_PROOF=1 ;;
-        --firmware-proof-ready-timeout)
-            shift
-            [ "$#" -gt 0 ] || { echo "missing seconds after --firmware-proof-ready-timeout" >&2; exit 2; }
-            case "$1" in
-                ''|*[!0-9]*) echo "invalid firmware proof ready timeout: $1" >&2; exit 2 ;;
-            esac
-            FIRMWARE_PROOF_READY_TIMEOUT="$1"
-            ;;
         --summary-parser-selftest) RUN_PARSER_SELFTEST=1 ;;
         --physical-ok) PHYSICAL_OK=1 ;;
         --physical-bundle-ok) PHYSICAL_BUNDLE_OK=1 ;;
@@ -276,33 +256,21 @@ while [ "$#" -gt 0 ]; do
                 *) echo "invalid --prehome-action: $PREHOME_ACTION" >&2; exit 2 ;;
             esac
             ;;
-        --ready-timeout)
-            shift
-            [ "$#" -gt 0 ] || { echo "missing seconds after --ready-timeout" >&2; exit 2; }
+        --log|--summary|--api|--cluster-api)
+            if [ "$#" -lt 2 ]; then
+                case "$1" in
+                    --log|--summary) echo "missing path after $1" >&2 ;;
+                    *) echo "missing URL after $1" >&2 ;;
+                esac
+                exit 2
+            fi
             case "$1" in
-                ''|*[!0-9]*) echo "invalid ready timeout: $1" >&2; exit 2 ;;
+                --log) LOG="$2" ;;
+                --summary) SUMMARY="$2" ;;
+                --api) API_BASE="$2" ;;
+                --cluster-api) CLUSTER_API_BASE="$2" ;;
             esac
-            READY_TIMEOUT="$1"
-            ;;
-        --log)
             shift
-            [ "$#" -gt 0 ] || { echo "missing path after --log" >&2; exit 2; }
-            LOG="$1"
-            ;;
-        --summary)
-            shift
-            [ "$#" -gt 0 ] || { echo "missing path after --summary" >&2; exit 2; }
-            SUMMARY="$1"
-            ;;
-        --api)
-            shift
-            [ "$#" -gt 0 ] || { echo "missing URL after --api" >&2; exit 2; }
-            API_BASE="$1"
-            ;;
-        --cluster-api)
-            shift
-            [ "$#" -gt 0 ] || { echo "missing URL after --cluster-api" >&2; exit 2; }
-            CLUSTER_API_BASE="$1"
             ;;
         -h|--help)
             usage
@@ -348,21 +316,25 @@ summary() {
     printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date)" "$*" >>"$SUMMARY"
 }
 
+check_fixture_cycles() {
+    case "$1" in
+        ''|*[!0-9]*) echo "invalid fixture cycle count: $1" >&2; return 2 ;;
+    esac
+    if [ "$1" -lt 1 ]; then
+        echo "fixture cycle count must be greater than zero" >&2
+        return 2
+    fi
+    if [ "$1" -gt "$2" ]; then
+        echo "fixture cycle count must be $2 or lower to keep $3 travel bounded" >&2
+        return 2
+    fi
+}
+
 write_complete_fixture() {
     path="$1"
     cycle_count="$2"
 
-    case "$cycle_count" in
-        ''|*[!0-9]*) echo "invalid fixture cycle count: $cycle_count" >&2; return 2 ;;
-    esac
-    if [ "$cycle_count" -lt 1 ]; then
-        echo "fixture cycle count must be greater than zero" >&2
-        return 2
-    fi
-    if [ "$cycle_count" -gt 480 ]; then
-        echo "fixture cycle count must be 480 or lower to keep Z travel bounded" >&2
-        return 2
-    fi
+    check_fixture_cycles "$cycle_count" 480 Z || return 2
 
     mkdir -p "$(dirname "$path")" 2>/dev/null || true
     {
@@ -388,17 +360,7 @@ write_active_fixture() {
     path="$1"
     cycle_count="$2"
 
-    case "$cycle_count" in
-        ''|*[!0-9]*) echo "invalid fixture cycle count: $cycle_count" >&2; return 2 ;;
-    esac
-    if [ "$cycle_count" -lt 1 ]; then
-        echo "fixture cycle count must be greater than zero" >&2
-        return 2
-    fi
-    if [ "$cycle_count" -gt 480 ]; then
-        echo "fixture cycle count must be 480 or lower to keep Z travel bounded" >&2
-        return 2
-    fi
+    check_fixture_cycles "$cycle_count" 480 Z || return 2
 
     mkdir -p "$(dirname "$path")" 2>/dev/null || true
     {
@@ -450,17 +412,7 @@ write_representative_fixture() {
     path="$1"
     cycle_count="$2"
 
-    case "$cycle_count" in
-        ''|*[!0-9]*) echo "invalid fixture cycle count: $cycle_count" >&2; return 2 ;;
-    esac
-    if [ "$cycle_count" -lt 1 ]; then
-        echo "fixture cycle count must be greater than zero" >&2
-        return 2
-    fi
-    if [ "$cycle_count" -gt 120 ]; then
-        echo "fixture cycle count must be 120 or lower to keep XYZ travel bounded" >&2
-        return 2
-    fi
+    check_fixture_cycles "$cycle_count" 120 XYZ || return 2
 
     mkdir -p "$(dirname "$path")" 2>/dev/null || true
     {
@@ -491,52 +443,41 @@ fixture_has_representative_geometry() {
         grep -Eq '^; DENEB_REPRESENTATIVE_XYZ_FIXTURE=1$' "$1"
 }
 
-if [ "$MAKE_COMPLETE_FIXTURE" = "1" ]; then
-    write_complete_fixture "$MAKE_COMPLETE_FIXTURE_PATH" "$MAKE_COMPLETE_FIXTURE_CYCLES"
-    rc=$?
-    if [ "$rc" != "0" ]; then
-        summary "phase=make-complete-fixture path=$MAKE_COMPLETE_FIXTURE_PATH cycles=$MAKE_COMPLETE_FIXTURE_CYCLES rc=$rc"
+# Record both the refusal and success paths before any live phase can run.
+finish_fixture() {
+    rc="$1"
+    details="phase=make-$2-fixture path=$3"
+    if [ "$#" -eq 6 ]; then
+        details="$details cycles=$6"
+    fi
+    if [ "$rc" != 0 ]; then
+        summary "$details rc=$rc"
         exit "$rc"
     fi
-    summary "phase=make-complete-fixture path=$MAKE_COMPLETE_FIXTURE_PATH cycles=$MAKE_COMPLETE_FIXTURE_CYCLES rc=0 command=G1_Z"
-    say "wrote complete-job fixture: $MAKE_COMPLETE_FIXTURE_PATH cycles=$MAKE_COMPLETE_FIXTURE_CYCLES"
+    summary "$details rc=0 command=$4"
+    say "wrote $5 fixture: $3${6:+ cycles=$6}"
     exit 0
+}
+
+if [ "$MAKE_COMPLETE_FIXTURE" = "1" ]; then
+    write_complete_fixture "$MAKE_COMPLETE_FIXTURE_PATH" "$MAKE_COMPLETE_FIXTURE_CYCLES"
+    finish_fixture "$?" complete "$MAKE_COMPLETE_FIXTURE_PATH" G1_Z complete-job "$MAKE_COMPLETE_FIXTURE_CYCLES"
 fi
 
 if [ "$MAKE_ACTIVE_FIXTURE" = "1" ]; then
     write_active_fixture "$MAKE_ACTIVE_FIXTURE_PATH" "$MAKE_ACTIVE_FIXTURE_CYCLES"
-    rc=$?
-    if [ "$rc" != "0" ]; then
-        summary "phase=make-active-fixture path=$MAKE_ACTIVE_FIXTURE_PATH cycles=$MAKE_ACTIVE_FIXTURE_CYCLES rc=$rc"
-        exit "$rc"
-    fi
-    summary "phase=make-active-fixture path=$MAKE_ACTIVE_FIXTURE_PATH cycles=$MAKE_ACTIVE_FIXTURE_CYCLES rc=0 command=G1_Z"
-    say "wrote active-job fixture: $MAKE_ACTIVE_FIXTURE_PATH cycles=$MAKE_ACTIVE_FIXTURE_CYCLES"
-    exit 0
+    finish_fixture "$?" active "$MAKE_ACTIVE_FIXTURE_PATH" G1_Z active-job "$MAKE_ACTIVE_FIXTURE_CYCLES"
 fi
 
 if [ "$MAKE_PREHEAT_ABORT_FIXTURE" = "1" ]; then
     write_preheat_abort_fixture "$MAKE_PREHEAT_ABORT_FIXTURE_PATH"
-    rc=$?
-    if [ "$rc" != "0" ]; then
-        summary "phase=make-preheat-abort-fixture path=$MAKE_PREHEAT_ABORT_FIXTURE_PATH rc=$rc"
-        exit "$rc"
-    fi
-    summary "phase=make-preheat-abort-fixture path=$MAKE_PREHEAT_ABORT_FIXTURE_PATH rc=0 command=M109_low_target"
-    say "wrote preheat-abort fixture: $MAKE_PREHEAT_ABORT_FIXTURE_PATH"
-    exit 0
+    finish_fixture "$?" preheat-abort "$MAKE_PREHEAT_ABORT_FIXTURE_PATH" M109_low_target preheat-abort
 fi
 
 if [ "$MAKE_REPRESENTATIVE_FIXTURE" = "1" ]; then
     write_representative_fixture "$MAKE_REPRESENTATIVE_FIXTURE_PATH" "$MAKE_REPRESENTATIVE_FIXTURE_CYCLES"
-    rc=$?
-    if [ "$rc" != "0" ]; then
-        summary "phase=make-representative-fixture path=$MAKE_REPRESENTATIVE_FIXTURE_PATH cycles=$MAKE_REPRESENTATIVE_FIXTURE_CYCLES rc=$rc"
-        exit "$rc"
-    fi
-    summary "phase=make-representative-fixture path=$MAKE_REPRESENTATIVE_FIXTURE_PATH cycles=$MAKE_REPRESENTATIVE_FIXTURE_CYCLES rc=0 command=G1_XYZ"
-    say "wrote representative XYZ fixture: $MAKE_REPRESENTATIVE_FIXTURE_PATH cycles=$MAKE_REPRESENTATIVE_FIXTURE_CYCLES"
-    exit 0
+    finish_fixture "$?" representative "$MAKE_REPRESENTATIVE_FIXTURE_PATH" G1_XYZ \
+        "representative XYZ" "$MAKE_REPRESENTATIVE_FIXTURE_CYCLES"
 fi
 
 physical_phase_requested() {

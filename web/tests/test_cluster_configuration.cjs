@@ -2,7 +2,7 @@
 const assert = require('node:assert/strict');
 const { spawn } = require('node:child_process');
 const fs = require('node:fs');
-const http = require('node:http');
+const {localReply} = require('./service_fixture.cjs');
 const os = require('node:os');
 const path = require('node:path');
 const { socketAddress } = require('./socket_address.cjs');
@@ -16,33 +16,15 @@ const pla = '506c9f0d-e3aa-4bd4-b2d2-23e2425b1aa9';
 const petg = '1cbfaeb3-1906-4b26-b2e7-6f777a8c197a';
 const abs = '60636bb4-518f-42e7-8237-fe77b194ebe0';
 
-function requestJson(socketPath, reqPath, timeout, body, expectedStatus, method = body ? 'PUT' : 'GET',
+async function requestJson(socketPath, reqPath, timeout, body, expectedStatus, method = body ? 'PUT' : 'GET',
                      contentType = 'application/json') {
-    return new Promise((resolve, reject) => {
-        const options = {socketPath, path: reqPath, agent: false, method};
-        if (body) {
-            options.headers = {'Content-Type': contentType, 'Content-Length': Buffer.byteLength(body)};
-        }
-        const req = http.request(options, (res) => {
-            let response = '';
-            res.setEncoding('utf8');
-            res.on('data', (chunk) => { response += chunk; });
-            res.once('error', reject);
-            res.on('end', () => {
-                try {
-                    assert.equal(res.statusCode, expectedStatus, response);
-                    if (expectedStatus === 204)
-                        assert.equal(res.headers['content-length'], undefined);
-                    resolve(expectedStatus === 204 ? response : JSON.parse(response));
-                } catch (error) {
-                    reject(error);
-                }
-            });
-        });
-        req.once('error', reject);
-        req.setTimeout(timeout, () => req.destroy(new Error(`Request timeout: ${reqPath}`)));
-        req.end(body);
-    });
+    const options = {socketPath, path: reqPath, method};
+    if (body) options.headers = {'Content-Type': contentType, 'Content-Length': Buffer.byteLength(body)};
+    const {status, headers, data} = await localReply(options, body, timeout, 'Request timeout: ' + reqPath);
+    const response = data.toString();
+    assert.equal(status, expectedStatus, response);
+    if (expectedStatus === 204) assert.equal(headers['content-length'], undefined);
+    return expectedStatus === 204 ? response : JSON.parse(response);
 }
 
 function getJson(socketPath, reqPath, timeout = 2000) {

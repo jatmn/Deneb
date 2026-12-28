@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 /* Host only. No controller, firmware image or serial port is used. */
+#include "crc.h"
 #include "flow_control.h"
 #include "gcode_command.h"
 #include "gcode_rewrite.h"
@@ -84,6 +85,12 @@ static void check_packet(char **field)
         snprintf(hex, sizeof(hex), "%02X", (unsigned)wire[i]);
         CHECK(!memcmp(hex, field[2] + 2 * i, 2));
     }
+    uint8_t direct[256];
+    size_t written = 0;
+    CHECK(deneb_marlin_packet_encode(seq, command, direct, sizeof(direct), &written) == 0);
+    CHECK(written == n && !memcmp(direct, wire, n));
+    CHECK((direct[n - 2] << 8 | direct[n - 1]) == deneb_crc16_ccitt(direct + 2, n - 4));
+
     CHECK(deneb_marlin_packet_encode(seq, command, wire, n, &n) == 0);
     CHECK(deneb_marlin_packet_encode(seq, command, wire, n - 1, &n) < 0);
 
@@ -163,6 +170,9 @@ static void check_flow(void)
 {
     fixture = "flow";
     row = 0;
+    CHECK(deneb_crc16_ccitt((const uint8_t *)"123456789", 9) == 0x29b1);
+    char ack[] = "o070FEE";
+    check_packet((char *[]){"7", "M105", "FFFF07044D31303589BB", ack});
     deneb_flow_control_t flow;
     deneb_status_t status;
     deneb_heater_wait_t wait;
