@@ -98,8 +98,7 @@ static void write_records(const char *path, unsigned int count, size_t width)
         line[width - 1] = '\n';
         int n = snprintf(line, width, "L%05u ", i);
         assert(n > 0 && (size_t)n < width);
-        line[n] = 'x';
-        assert(fwrite(line, 1, width, file) == width);
+        EXPECT_AFTER(line[n] = 'x', fwrite(line, 1, width, file) == width);
     }
     assert(fclose(file) == 0);
 }
@@ -123,8 +122,7 @@ static int first_record(const char *path)
             assert(strncmp(line, "ts=", 3) == 0 || strncmp(line, "event=", 6) == 0);
         }
     }
-    assert(!ferror(file));
-    assert(fclose(file) == 0);
+    EXPECT_RESULT(ferror(file), 0, fclose(file) == 0);
     return first;
 }
 
@@ -158,8 +156,7 @@ static void test_continuous_rotation(const char *path, const char *archive)
     assert(!log_contains(archive, "original fault"));
     EXPECT_AFTER(deneb_diagnostics_log_close(), deneb_diagnostics_log_open(NULL) == 0);
     EXPECT_AFTER(emit_fault(4001, "fault after restart"), log_contains(path, "native.jobLine=4000 "));
-    assert(log_contains(path, "fault after restart"));
-    assert(log_stat(archive).st_ino == previous_inode);
+    EXPECT_FLAG(log_contains(path, "fault after restart"), true, log_stat(archive).st_ino == previous_inode);
     deneb_diagnostics_log_close();
     printf("%s: rotations=%u peak_managed_bytes=%lld\n",
            path, rotations, (long long)high_water);
@@ -272,8 +269,7 @@ static void test_clip_failure(void)
         write_records(cases[i].path, cases[i].records, 1000);
         pwrite_calls = 0;
         pwrite_fail_at = cases[i].fail_at;
-        pwrite_fail_truncate_to = cases[i].truncate_to;
-        assert(deneb_diagnostics_log_open(NULL) == 0);
+        EXPECT_AFTER(pwrite_fail_truncate_to = cases[i].truncate_to, deneb_diagnostics_log_open(NULL) == 0);
         pwrite_fail_at = 0;
         pwrite_fail_truncate_to = -1;
         assert(pwrite_calls >= cases[i].fail_at);
@@ -292,8 +288,7 @@ static void test_clip_failure(void)
     pread_truncate_to = 256 * 1000;
     EXPECT_RESULT(deneb_diagnostics_log_open(NULL), 0, pread_truncate_to < 0);
     assert(!log_stat(FALLBACK).st_ino);
-    assert(first_record(PRIMARY) == 0);
-    assert(log_contains(PRIMARY, "L00255 "));
+    EXPECT_RESULT(first_record(PRIMARY), 0, log_contains(PRIMARY, "L00255 "));
     assert(!log_contains(PRIMARY, "L00256 "));
     close_primary(FALLBACK);
 }

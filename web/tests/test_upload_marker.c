@@ -263,8 +263,7 @@ static void check_other_requests(void)
     while (!atomic_load(&shared->job))
         usleep(1000);
     assert(atomic_load(&shared->job) == JOB_STARTED && !access(JOB, F_OK));
-    signal_handler(SIGTERM);
-    assert(!pthread_join(api, NULL) && !deneb_background_action_running(SD_LOCK));
+    EXPECT_AFTER(signal_handler(SIGTERM), !pthread_join(api, NULL) && !deneb_background_action_running(SD_LOCK));
     assert(!unlink(DENEB_API_SOCKET_PATH ".lock"));
     settle_card();
 }
@@ -318,8 +317,7 @@ int main(void)
     /* It does not answer in time at all. The service refuses the job, but
      * the finished upload stays on the card for another start. */
     EXPECT_AFTER(job_delay_ms = STUCK_MS, upload(true, "201", NULL) == JOB_REFUSED && !access(JOB, F_OK));
-    assert(!strcmp(shared->error, "storage unavailable or maintenance active"));
-    assert(atomic_load(&shared->startable));
+    EXPECT_STRING(shared->error, "storage unavailable or maintenance active", atomic_load(&shared->startable));
     assert(deneb_pending_job_file_state_default() == DENEB_PENDING_JOB_ABSENT);
     forget_job();
 
@@ -331,12 +329,10 @@ int main(void)
 
     /* The card in the slot was exchanged during the upload. Its marker is
      * unread, so nothing of the job may be published on it. */
-    assert(!upload(true, "503", "6"));
-    assert(access(JOB, F_OK) && errno == ENOENT);
+    EXPECT_RESULT(upload(true, "503", "6"), 0, access(JOB, F_OK) && errno == ENOENT);
 
     /* Nor on a card that never answered the API. */
-    assert(!upload(false, "503", NULL));
-    assert(access(JOB, F_OK) && errno == ENOENT);
+    EXPECT_RESULT(upload(false, "503", NULL), 0, access(JOB, F_OK) && errno == ENOENT);
 
     job_card = NULL;
     assert(!close(epoll_fd));

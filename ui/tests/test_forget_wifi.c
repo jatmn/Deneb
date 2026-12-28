@@ -106,8 +106,7 @@ static void wait_ms(int ms)
 static void check_followed(void)
 {
     const char *none = locale_get("network.not_connected");
-    wire = "192.0.2.9";
-    assert(find_label(lv_screen_active(), none));
+    EXPECT_AFTER(wire = "192.0.2.9", find_label(lv_screen_active(), none));
     EXPECT_SCREEN(wait_ms(2500), find_label(lv_screen_active(), "192.0.2.9 (DHCP)"));
     unsigned reads = uci_reads;
     EXPECT_SCREEN(wait_ms(4000), uci_reads == reads);
@@ -246,8 +245,7 @@ static void test_setup_wifi(const char *locales)
     review_wifi();
     stopping = true;
     tap("Save WPA3");
-    stopping = false;
-    assert(find_label(lv_screen_active(), locale_get("material.busy")));
+    EXPECT_AFTER(stopping = false, find_label(lv_screen_active(), locale_get("material.busy")));
     review_wifi();
     setup_ready = false;
     tap("Save WPA2");
@@ -276,8 +274,7 @@ static void test_setup_wifi(const char *locales)
     review_wifi();
     tap("Save WPA3");
     await_result("network.wifi_reload");
-    saved_mode("sae");
-    assert(access("reloaded", F_OK) && !rename("sbin/off", "sbin/wifi"));
+    EXPECT_AFTER(saved_mode("sae"), access("reloaded", F_OK) && !rename("sbin/off", "sbin/wifi"));
     assert(!unlink("committed-mode"));
     screen_mgr_replace(&screen_network);
     unsigned reads = uci_reads;
@@ -329,16 +326,14 @@ int main(int argc, char **argv)
     assert(lock >= 0 && deneb_wifi_forget(saved) == -1 && !close(lock));
     lock = deneb_background_action_exclusive("./tmp/deneb-admin.lock");
     assert(lock >= 0 && deneb_wifi_forget(saved) == -1 && !close(lock));
-    put("fail-commit", "");
-    assert(deneb_wifi_forget(saved) == -1 && !unlink("fail-commit"));
+    EXPECT_AFTER(put("fail-commit", ""), deneb_wifi_forget(saved) == -1 && !unlink("fail-commit"));
     assert(access("committed-mode", F_OK) && access("reloaded", F_OK));
     static const struct { const char *radio, *station; bool on; } switches[] = {
         {"0", "0", true}, {"1", "0", false}, {"0", "1", false}, {"00", "0", false}, {"0", "", false}
     };
     for (size_t i = 0; i < sizeof(switches) / sizeof(switches[0]); i++) {
         radio_off = switches[i].radio;
-        station_off = switches[i].station;
-        assert(wifi_setup_is_enabled() == switches[i].on);
+        EXPECT_AFTER(station_off = switches[i].station, wifi_setup_is_enabled() == switches[i].on);
     }
     radio_off = station_off = "1";
     lv_init();

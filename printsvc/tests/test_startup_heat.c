@@ -54,8 +54,7 @@ static void check_refused(void)
         assert(i == 3 || deneb_command_reply_result(reply, strlen(reply)) == DENEB_COMMAND_STALE);
     }
     /* Pause does not wait for a print that prepares: there is none. */
-    assert(fake_send(&svc, "PAUSE<{}", reply, sizeof(reply)) < 0);
-    assert(strstr(reply, "no active print to pause"));
+    EXPECT_NEGATIVE(fake_send(&svc, "PAUSE<{}", reply, sizeof(reply)), strstr(reply, "no active print to pause"));
     assert(deneb_command_reply_result(reply, strlen(reply)) != DENEB_COMMAND_PREPARING);
     /* Stop needs nothing more, also from a client that still shows the last
      * print. The reply says that nothing was stopped: a waiting job stays. */

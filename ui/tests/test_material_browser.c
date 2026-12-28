@@ -258,8 +258,7 @@ static void test_newer_builtin(void)
     char upper[37], path[64];
     for (size_t i = 0; i < sizeof(upper); ++i)
         upper[i] = (char)toupper((unsigned char)black[i]);
-    snprintf(path, sizeof(path), "profiles/%s.json", black);
-    assert(choice->print_temp_c == 210);
+    EXPECT_AFTER(snprintf(path, sizeof(path), "profiles/%s.json", black), choice->print_temp_c == 210);
     expect_builtin_temp(210); /* no profiles at all */
 
     /* As Cura uploads it and as USB imports it, also for 1.75 mm filament */
@@ -496,8 +495,7 @@ static void test_material_save(const material_browser_t *b, const deneb_material
         FILE *file = fopen("last_dir", "r");
         char delta[128];
         assert(file && fgets(delta, sizeof(delta), file) && !fclose(file));
-        delta[strcspn(delta, "\n")] = '\0';
-        assert(*delta && access(delta, F_OK) < 0 && errno == ENOENT);
+        EXPECT_AFTER(delta[strcspn(delta, "\n")] = '\0', *delta && access(delta, F_OK) < 0 && errno == ENOENT);
         assert(!unlink("last_dir"));
         char actual[256], expected[256];
         read_uci_log(actual, sizeof(actual));
@@ -612,8 +610,7 @@ static void save_choice(material_browser_t *b, unsigned row, deneb_material_guid
         snprintf(record, sizeof(record), "-P set deneb.system.nozzle_material_guid=%s\n", nozzle);
     fixture_format(expected, "-P set deneb.system.material_guid=%s\n%s-p commit deneb\n",
                              next->guid, record);
-    read_uci_log(actual, sizeof(actual));
-    assert(!strcmp(actual, expected) && !unlink("uci.log"));
+    EXPECT_AFTER(read_uci_log(actual, sizeof(actual)), !strcmp(actual, expected) && !unlink("uci.log"));
 }
 
 /* Brands, then types, then colors, each alphabetical without regard to
@@ -889,8 +886,7 @@ int main(void)
     EXPECT_AFTER(browser_load(&b), b.count == deneb_print_profile_material_choice_count());
     browser_clear(&b);
     char *record = fixture_text(100, "profiles/%s.json", id);
-    assert(!unlink(record));
-    assert(!symlink("../fixture.xml", record));
+    EXPECT_RESULT(unlink(record), 0, !symlink("../fixture.xml", record));
     deneb_material_record_t item;
     assert(deneb_material_catalog_lookup(id, &item));
     assert(!unlink(record) && !rmdir("profiles") && !unlink("fixture.xml"));

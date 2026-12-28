@@ -415,8 +415,7 @@ static void check_verdicts(void)
     const char *names[] = {"other.deneb", "openwrt.bin", "omega2.bin", "UM2C.img", "old.deneb", "notes.txt"};
     char path[32];
     for (size_t i = 0; i < sizeof(names) / sizeof(*names); ++i) {
-        snprintf(path, sizeof(path), "usb/%s", names[i]);
-        assert(!unlink(path));
+        EXPECT_AFTER(snprintf(path, sizeof(path), "usb/%s", names[i]), !unlink(path));
     }
 
     /* An update is cut to its signed sysupgrade payload and made

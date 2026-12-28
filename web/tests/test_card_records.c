@@ -21,14 +21,11 @@ int __wrap_fstatat(int dir, const char *path, struct stat *st, int flags)
         !strcmp(path, "." DENEB_HISTORY_NAME ".0000000000000000.tmp") &&
         !__real_fstatat(dir, path, st, flags)) {
         saw_lookup_error = true;
-        errno = EIO;
-        return -1;
+        return fail_syscall(EIO);
     }
     if ((dir >= 0 && dir == failed_stage && !*path) ||
-        (stat_error && !strcmp(path, "." DENEB_HISTORY_NAME ".0000000000000000.tmp"))) {
-        errno = EIO;
-        return -1;
-    }
+        (stat_error && !strcmp(path, "." DENEB_HISTORY_NAME ".0000000000000000.tmp")))
+        return fail_syscall(EIO);
     return __real_fstatat(dir, path, st, flags);
 }
 
@@ -69,8 +66,7 @@ int __wrap_fstat(int fd, struct stat *st)
             put_text(changed_path, "wx", scratch_replacement);
         }
         fail_stage_stat = false;
-        errno = EIO;
-        return -1;
+        return fail_syscall(EIO);
     }
     return __real_fstat(fd, st);
 }
@@ -156,14 +152,12 @@ static void leased_history_tests(const deneb_print_history_entry_t *entry)
     int acquired = acquisitions;
     int pin = lease.volume;
     int rival = hold_exclusive(open("card", O_RDONLY | O_DIRECTORY));
-    assert(deneb_print_history_append_leased(&lease, entry) < 0);
-    assert(access(HISTORY, F_OK) && errno == ENOENT);
+    EXPECT_NEGATIVE(deneb_print_history_append_leased(&lease, entry), access(HISTORY, F_OK) && errno == ENOENT);
     assert(!flock(rival, LOCK_UN));
 
     /* A replacement after approval must not receive this job. */
     assert(!rename("card", "original") && !mkdir("card", 0700));
-    assert(deneb_print_history_append_leased(&lease, entry) < 0);
-    assert(access(HISTORY, F_OK) && errno == ENOENT);
+    EXPECT_NEGATIVE(deneb_print_history_append_leased(&lease, entry), access(HISTORY, F_OK) && errno == ENOENT);
     assert(access("original/" DENEB_HISTORY_NAME, F_OK) && errno == ENOENT);
     assert(!rmdir("card") && !rename("original", "card"));
 
@@ -171,8 +165,7 @@ static void leased_history_tests(const deneb_print_history_entry_t *entry)
     EXPECT_RESULT(deneb_print_history_append_leased(&lease, entry), 0, acquisitions == acquired);
     assert(lease.volume == pin && readers == 1 && fcntl(pin, F_GETFD) >= 0);
     assert(flock(rival, LOCK_EX | LOCK_NB) < 0 && errno == EWOULDBLOCK);
-    deneb_sd_release(&lease);
-    assert(!readers && !flock(rival, LOCK_EX | LOCK_NB) && !close(rival));
+    EXPECT_AFTER(deneb_sd_release(&lease), !readers && !flock(rival, LOCK_EX | LOCK_NB) && !close(rival));
     assert(!unlink(HISTORY));
 }
 
@@ -297,8 +290,7 @@ static void history_tests(const deneb_print_history_entry_t *entry)
     /* Simulate repeated interrupted writes without assuming ownership of
      * any file the operator already has on the card. */
     history_slots(STAGE, ".tmp", true);
-    assert(deneb_print_history_read_default_array_or_empty(out, sizeof(out)));
-    assert(strstr(out, entry->name));
+    EXPECT_FLAG(deneb_print_history_read_default_array_or_empty(out, sizeof(out)), true, strstr(out, entry->name));
     assert(deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, entry) < 0);
     removed = true;
     assert(deneb_print_history_read_default_array_or_empty(out, sizeof(out)) == DENEB_HISTORY_UNAVAILABLE);
@@ -322,10 +314,8 @@ static int fail_sync;
 int __real_fsync(int fd);
 int __wrap_fsync(int fd)
 {
-    if (fail_sync && !--fail_sync) {
-        errno = EIO;
-        return -1;
-    }
+    if (fail_sync && !--fail_sync)
+        return fail_syscall(EIO);
     int rc = __real_fsync(fd);
     if (!rc && fail_stage_stat && !fail_at_creation)
         failed_stage = fd;

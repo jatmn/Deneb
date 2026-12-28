@@ -165,8 +165,7 @@ static void test_update_records(int dir)
         "123456789012345678901234567890123456789012345678901234567890123\n");
     assert(deneb_update_notice_version(dir, version) == 1 && strlen(version) == 63);
     assert(!unlinkat(dir, DENEB_IMAGE_VERSION_NAME, 0));
-    put(dir, "other-version", "1.5.0\n");
-    assert(!symlinkat("other-version", dir, DENEB_IMAGE_VERSION_NAME));
+    EXPECT_AFTER(put(dir, "other-version", "1.5.0\n"), !symlinkat("other-version", dir, DENEB_IMAGE_VERSION_NAME));
     assert(deneb_update_notice_version(dir, version) == -2 && !version[0]);
     assert(deneb_update_notice_check(dir, &n) == 0);
     assert(!unlinkat(dir, "other-version", 0));
@@ -220,8 +219,7 @@ static void test_interrupted_screen(void)
     lv_obj_t *page = screen_notice.create();
     assert(screen_notice.name && !strcmp(screen_notice.name, "notice.title"));
     assert(!screen_notice.show_back);
-    assert(!strcmp(body_text(page, 0), "Bracket.gcode"));
-    assert(strstr(body_text(page, 1), "42%"));
+    EXPECT_RESULT(strcmp(body_text(page, 0), "Bracket.gcode"), 0, strstr(body_text(page, 1), "42%"));
     assert(!strcmp(body_text(page, 2), locale_get("notice.interrupted_body")));
 
     /* Only the dismissal verb is sent. A refusal keeps the screen open. */
@@ -236,8 +234,7 @@ static void test_interrupted_screen(void)
 
     /* A failed tap cannot dismiss the notice while the link is down or
      * the service is still reading the card after reconnecting. */
-    page = screen_notice.create();
-    assert(!notice_screen_close_if_cleared());
+    EXPECT_AFTER(page = screen_notice.create(), !notice_screen_close_if_cleared());
     state.connected = false;
     EXPECT_AFTER(state.print_interrupted = false, !notice_screen_close_if_cleared());
     send_reply(dismiss_button(page), -1, 3, 1);
@@ -278,8 +275,7 @@ static void test_heat_off_screen(void)
     /* A material change in a pause: the plate stays warm. */
     state.heat_off_id = 1500;
     state.is_paused = true;
-    page = screen_notice.create();
-    assert(!strcmp(body_text(page, 0), locale_get("notice.heat_off_paused")));
+    EXPECT_AFTER(page = screen_notice.create(), !strcmp(body_text(page, 0), locale_get("notice.heat_off_paused")));
     close_notice(page);
     state.is_paused = false;
 
@@ -287,8 +283,7 @@ static void test_heat_off_screen(void)
     EXPECT_AFTER(state.heat_off_id = 0, !notice_screen_pending());
     EXPECT_AFTER(state.heat_off_id = 2000, notice_screen_pending());
     page = screen_notice.create();
-    state.heat_off_id = 0;
-    assert(notice_screen_close_if_cleared() && pops == 2 && !notice_screen_pending());
+    EXPECT_AFTER(state.heat_off_id = 0, notice_screen_close_if_cleared() && pops == 2 && !notice_screen_pending());
     close_notice(page);
 
     /* An interrupted print comes first and does not swallow this one. */
@@ -322,8 +317,7 @@ static void test_update_screen(int dir)
 
     running(dir, "1.0.0");
     notice_screen_check_update();
-    page = screen_notice.create();
-    assert(!notice_screen_close_if_cleared());
+    EXPECT_AFTER(page = screen_notice.create(), !notice_screen_close_if_cleared());
     EXPECT_RESULT(rename(DENEB_UPDATE_NOTICE_DIR, "offline"), 0, !notice_screen_close_if_cleared());
     assert(!rename("offline", DENEB_UPDATE_NOTICE_DIR));
     assert(!deneb_update_notice_dismiss(dir)); /* Same operation as the API. */

@@ -79,8 +79,7 @@ int deneb_print_history_append_leased(const deneb_sd_lease_t *lease,
     assert(!pthread_mutex_unlock(&card_gate));
     atomic_store(&appending, false);
     assert(!strcmp(entry->name, "fixture") && !strcmp(entry->state, "completed"));
-    assert(!strcmp(entry->uuid, expected_uuid));
-    assert(entry->started_at == 10 && entry->finished_at == 15);
+    EXPECT_STRING(entry->uuid, expected_uuid, entry->started_at == 10 && entry->finished_at == 15);
     ++writes;
     return result;
 }
@@ -103,8 +102,7 @@ static void already_printing(void)
     /* Only a subsequently observed start can pin the current approval. */
     EXPECT_AFTER(log_status_transition(&idle), !pins);
     EXPECT_AFTER(log_status_transition(&printing), pins == 1);
-    backend_zmq_deinit();
-    assert(fcntl(last_pin, F_GETFD) < 0);
+    EXPECT_AFTER(backend_zmq_deinit(), fcntl(last_pin, F_GETFD) < 0);
     present = false;
 }
 #endif
@@ -138,8 +136,7 @@ static void stalled_writer(deneb_print_history_entry_t *job)
     history_queue_finish(job);
     EXPECT_AFTER(history_queue_retry(400), history_queue_pending() == 1);
     assert(!pthread_mutex_unlock(&card_gate));
-    wait_writer();
-    assert(writes == before + 1 && !held && fcntl(pin, F_GETFD) < 0);
+    EXPECT_AFTER(wait_writer(), writes == before + 1 && !held && fcntl(pin, F_GETFD) < 0);
     assert(!history_queue_unconfirmed());
     result = 0;
     assert(history_queue_pending() == 1);
@@ -205,11 +202,9 @@ int main(void)
     EXPECT_AFTER(history_queue_retry(11), !writes);
     history_queue_retry(15);
     EXPECT_AFTER(wait_writer(), writes == 1 && !held && history_queue_pending() == 1);
-    result = 0;
-    assert(history_queue_retry(20) == revision);
+    EXPECT_AFTER(result = 0, history_queue_retry(20) == revision);
     EXPECT_AFTER(wait_writer(), history_queue_retry(25) == revision + 1);
-    wait_writer();
-    assert(writes == 2 && fcntl(last_pin, F_GETFD) < 0 && !history_queue_pending());
+    EXPECT_AFTER(wait_writer(), writes == 2 && fcntl(last_pin, F_GETFD) < 0 && !history_queue_pending());
     assert(!history_queue_unconfirmed());
     name[0] = 'f';
     result = DENEB_HISTORY_UNCERTAIN;
@@ -221,8 +216,7 @@ int main(void)
     history_queue_begin();
     replace_receipt();
     history_queue_finish(&job);
-    wait_writer();
-    assert(writes == 3 && fcntl(last_pin, F_GETFD) < 0);
+    EXPECT_AFTER(wait_writer(), writes == 3 && fcntl(last_pin, F_GETFD) < 0);
     assert(history_queue_unconfirmed() && history_queue_approval_dropped() == 1);
     history_queue_finish(&job); /* No receipt pinned at job start. */
     assert(history_queue_approval_dropped() == 2 && !history_queue_pending());
@@ -231,8 +225,7 @@ int main(void)
     history_queue_finish(&job);
     history_queue_close();
     EXPECT_AFTER(wait_writer(), !history_queue_pending() && !history_queue_unconfirmed());
-    assert(!history_queue_approval_dropped());
-    assert(fcntl(last_pin, F_GETFD) < 0);
+    EXPECT_RESULT(history_queue_approval_dropped(), 0, fcntl(last_pin, F_GETFD) < 0);
     /* No storage available. Each overflow must release one pin, and the
      * warning outlives the remaining records when the card returns. */
     int oldest[2];
@@ -254,8 +247,7 @@ int main(void)
         wait_writer();
     }
     assert(!history_queue_pending() && writes == 19);
-    assert(history_queue_overflow_dropped() == 2);
-    assert(!history_queue_approval_dropped());
+    EXPECT_RESULT(history_queue_overflow_dropped(), 2, !history_queue_approval_dropped());
     EXPECT_AFTER(history_queue_close(), !history_queue_overflow_dropped());
     stalled_writer(&job);
     replacement_retry(job);

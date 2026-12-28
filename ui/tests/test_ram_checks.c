@@ -153,8 +153,7 @@ static void pass(int shift)
         tick();
     }
     assert(!strcmp(lv_label_get_text(view.prompt), "Release reset"));
-    assert(!strcmp(lv_label_get_text(view.reading), "Held   6.5 s"));
-    assert(lv_bar_get_value(view.hold) == 65);
+    EXPECT_STRING(lv_label_get_text(view.reading), "Held   6.5 s", lv_bar_get_value(view.hold) == 65);
     pin(button, false);
     tick();
     EXPECT_AFTER(tick(), view.check.long_ms == 6520 && view.check.step == RAM_VERIFY);
@@ -305,8 +304,7 @@ static void failures(void)
     s.flow_ack--;
     assert(ram_check_status(&c, &s, 5000));
     s.flow_ack++;
-    c.last_ack_at = s.last_update_ms = 180000;
-    assert(ram_check_status(&c, &s, 180000));
+    EXPECT_AFTER(c.last_ack_at = s.last_update_ms = 180000, ram_check_status(&c, &s, 180000));
 
     bad_axis = true;
     ram_checks_open(NULL);

@@ -132,8 +132,7 @@ static void test_http_wait(void)
     socklen_t len = sizeof(sa_family_t);
     listen_fd = socket(AF_UNIX, SOCK_STREAM, 0);
     assert(listen_fd >= 0 && bind(listen_fd, (struct sockaddr *)&addr, len) == 0);
-    len = sizeof(addr);
-    assert(getsockname(listen_fd, (struct sockaddr *)&addr, &len) == 0);
+    EXPECT_AFTER(len = sizeof(addr), getsockname(listen_fd, (struct sockaddr *)&addr, &len) == 0);
     assert(len > sizeof(sa_family_t) + 1 && len <= sizeof(addr));
     assert(addr.sun_path[0] == '\0');
     assert(listen(listen_fd, 1) == 0);

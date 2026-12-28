@@ -25,8 +25,7 @@ static int64_t edge_at[1024], lag;
 int deneb_touch_sound_enabled(void)
 {
     if (pause_worker) {
-        sem_post(&entered);
-        assert(!sem_wait(&resume));
+        EXPECT_AFTER(sem_post(&entered), !sem_wait(&resume));
     }
     return setting;
 }
@@ -117,8 +116,7 @@ static int fake_ioctl(int fd, unsigned long op, void *data)
         if (highs == 1) second = now;
         ++highs;
         if (pause_on_high) {
-            sem_post(&entered);
-            assert(!sem_wait(&resume));
+            EXPECT_AFTER(sem_post(&entered), !sem_wait(&resume));
         }
     } else if (highs == 1 && high) pulse = now - first;
     high = v->bits;
@@ -266,10 +264,8 @@ int main(void)
     highs = 0;
     pause_worker = true;
     assert(!sem_init(&entered, 0, 0) && !sem_init(&resume, 0, 0));
-    touch_sound_start();
-    assert(running && closed == 5);
-    touch_sound_submit(SOUND_TAP);
-    assert(!sem_wait(&entered));
+    EXPECT_AFTER(touch_sound_start(), running && closed == 5);
+    EXPECT_AFTER(touch_sound_submit(SOUND_TAP), !sem_wait(&entered));
     for (int i = 0; i < 100; ++i) touch_sound_submit(SOUND_SWIPE);
     sem_post(&resume);
     EXPECT_AFTER(touch_sound_stop(), !running && closed == 6 && second - first == 416667);
@@ -278,8 +274,7 @@ int main(void)
     pause_on_high = true;
     highs = 0;
     touch_sound_start();
-    touch_sound_submit(SOUND_STARTUP);
-    assert(!sem_wait(&entered));
+    EXPECT_AFTER(touch_sound_submit(SOUND_STARTUP), !sem_wait(&entered));
     atomic_store(&stopping, 1);
     sem_post(&resume);
     EXPECT_AFTER(touch_sound_stop(), !running && !high && highs == 1 && closed == 7 && releases == closed);

@@ -113,29 +113,28 @@ static void expect_homing(size_t from, const char *const *lines)
 #define HOMED(from, ...) expect_homing(from, (const char *const[]){__VA_ARGS__, NULL})
 #define NOT_HOMED(from) expect_homing(from, (const char *const[]){NULL})
 
+/* Only the commands emitted by this move count. NULL expects no homing. */
+#define CHECK_HOMING(move, ...) do { \
+    const size_t start_line = f.count; \
+    assert(move); \
+    HOMED(start_line, __VA_ARGS__); \
+} while (0)
+
 static void test_unknown_position(void)
 {
     /* The report: switch on, 50 mm, Z up twice. */
     EXPECT_AFTER(power_on(), jog('Z', -50) == HOMES);
     HOMED(0, "G28 Z");
     expect_at(100, 120, 157);
-    size_t from = f.count;
-    assert(jog('Z', -50) == 0);
-    NOT_HOMED(from);
+    CHECK_HOMING(jog('Z', -50) == 0, NULL);
     expect_at(100, 120, 107);
 
     /* The plate may stand high. It goes down before the head crosses it. */
-    from = f.count;
-    assert(jog('X', 10) == HOMES);
-    HOMED(from, "G28 Z", "G28 X");
+    CHECK_HOMING(jog('X', 10) == HOMES, "G28 Z", "G28 X");
     expect_at(10, 120, 207);
-    from = f.count;
-    assert(jog('Y', -10) == HOMES);
-    HOMED(from, "G28 Y");
+    CHECK_HOMING(jog('Y', -10) == HOMES, "G28 Y");
     expect_at(10, 210, 207);
-    from = f.count;
-    assert(jog('X', 1) == 0 && jog('Y', -1) == 0 && jog('Z', -1) == 0);
-    NOT_HOMED(from);
+    CHECK_HOMING(jog('X', 1) == 0 && jog('Y', -1) == 0 && jog('Z', -1) == 0, NULL);
     expect_at(11, 209, 206);
     fake_stop(&f, &svc);
 
@@ -143,7 +142,7 @@ static void test_unknown_position(void)
     EXPECT_AFTER(power_on(), command(UP) == HOMES);
     HOMED(0, "G28 Z");
     expect_at(100, 120, 206);
-    from = f.count;
+    size_t from = f.count;
     assert(command(DOWN) == 0 && command(DOWN) == SHORT);
     NOT_HOMED(from);
     expect_at(100, 120, 207);
@@ -216,15 +215,11 @@ static void test_head_homing(void)
         char *frame = fixture_text(64, "GCODE<[\"%s\"]", lines[i]);
         EXPECT_AFTER(power_on(), command(frame) == HOMES);
         HOMED(0, "G28 Z", lines[i]);
-        size_t from = f.count;
-        assert(command(frame) == 0);
-        HOMED(from, lines[i]);
+        CHECK_HOMING(command(frame) == 0, lines[i]);
         assert(jog('Z', -1) == 0);
-        from = f.count;
-        assert(command(frame) == HOMES);
-        HOMED(from, "G28 Z", lines[i]);
+        CHECK_HOMING(command(frame) == HOMES, "G28 Z", lines[i]);
         assert(command("GCODE<[\"M84 Z\"]") == 0);
-        from = f.count;
+        size_t from = f.count;
         assert(command(frame) == HOMES);
         EXPECT_AFTER(HOMED(from, "G28 Z", lines[i]), f.at[2] == 207);
         fake_stop(&f, &svc);
@@ -301,19 +296,13 @@ static void test_position_lost(void)
     size_t from;
 
     EXPECT_AFTER(power_on(), command(RELEASE) == 0);
-    from = f.count;
-    assert(jog('Z', -50) == HOMES);
-    HOMED(from, "G28 Z");
-    from = f.count;
-    assert(command("GCODE<[\"M107\"]") == 0 && jog('Z', -1) == 0);
-    NOT_HOMED(from);
+    CHECK_HOMING(jog('Z', -50) == HOMES, "G28 Z");
+    CHECK_HOMING(command("GCODE<[\"M107\"]") == 0 && jog('Z', -1) == 0, NULL);
     assert(command("GCODE<[\"M18 Z\"]") == 0 && jog('Z', -1) == HOMES);
 
     /* The plate can be anywhere now, also right under the head. */
     assert(jog('X', 10) == HOMES && jog('Y', -10) == HOMES);
-    from = f.count;
-    assert(command("GCODE<[\"M84 Z\"]") == 0 && jog('X', 1) == HOMES && jog('Y', -1) == 0);
-    HOMED(from, "G28 Z");
+    CHECK_HOMING(command("GCODE<[\"M84 Z\"]") == 0 && jog('X', 1) == HOMES && jog('Y', -1) == 0, "G28 Z");
     assert(command("GCODE<[\"M18 X\"]") == 0 && jog('Z', -1) == 0 && jog('X', 1) == HOMES);
     /* This releases the feeder alone. */
     from = f.count;
@@ -334,18 +323,14 @@ static void test_position_lost(void)
     /* So can a service that stopped halfway leave its relative moves. */
     deneb_gcode_control_position_lost(&svc);
     f.relative = true;
-    from = f.count;
-    assert(command("GCODE<[\"G28\"]") == HOMES && command("GCODE<[\"G1 X20 Y30\"]") == 0);
-    HOMED(from, "G28 Z", "G28");
+    CHECK_HOMING(command("GCODE<[\"G28\"]") == HOMES && command("GCODE<[\"G1 X20 Y30\"]") == 0, "G28 Z", "G28");
     expect_at(20, 30, 207);
 
     /* Stop interrupts a move somewhere on its way. */
     assert(!fake_send(&svc, "GCODE<[\"G91\",\"G1 Z-50 F300\",\"G90\"]", reply, sizeof(reply)));
     EXPECT_AFTER(fake_turn(&f, &svc, 20), !fake_send(&svc, "ABORT<{}", reply, sizeof(reply)));
     EXPECT_AFTER(run(60), svc.status.manual_state == DENEB_MANUAL_CANCELLED);
-    from = f.count;
-    assert(jog('Z', -1) == HOMES);
-    HOMED(from, "G28 Z");
+    CHECK_HOMING(jog('Z', -1) == HOMES, "G28 Z");
 
     /* A controller that started again refuses the next number. */
     from = f.count;
@@ -364,8 +349,7 @@ static void test_position_lost(void)
     svc.status.plate_id = 42; /* the finished part is still on the plate */
     assert(jog('Z', -1) == REFUSED && jog('X', 1) == REFUSED);
     assert(f.count == from);
-    svc.status.plate_id = 0;
-    assert(jog('Z', -1) == HOMES);
+    EXPECT_AFTER(svc.status.plate_id = 0, jog('Z', -1) == HOMES);
     HOMED(from, "G28 Z");
 
     /* A restarted service knows nothing about the controller's position. */

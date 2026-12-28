@@ -32,6 +32,12 @@
     EXPECT_SERVICE(service, \
         deneb_printsvc_ipc_handle_frame((service), (request), (reply), sizeof(reply)) < 0, effect)
 
+/* Only inspect the wire data once the serializer has emitted bytes. */
+#define EXPECT_FRAME(status, frame, effect) \
+    EXPECT_POSITIVE(deneb_status_serialize_frame((status), (frame), sizeof(frame)), (effect))
+#define EXPECT_PAYLOAD(status, payload, effect) \
+    EXPECT_POSITIVE(deneb_status_serialize_payload((status), (payload), sizeof(payload)), (effect))
+
 /* A standalone status update, including the retained job name. */
 #define APPLY_SNAPSHOT(state, payload, retained, when) \
     assert(deneb_status_state_apply_json(&(state), NULL, (payload), (retained), \

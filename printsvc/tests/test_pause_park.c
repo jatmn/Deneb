@@ -988,8 +988,7 @@ static void test_parked(void)
 {
     char reply[256];
     for (int i = 0; i < 3; i++) {
-        begin_fault_pause();
-        assert(request("PAUSE", reply, sizeof(reply)) < 0);
+        EXPECT_AFTER(begin_fault_pause(), request("PAUSE", reply, sizeof(reply)) < 0);
         assert(request("RESUME", reply, sizeof(reply)) < 0);
         RUN_UNTIL(svc.status.state == DENEB_PRINT_STATE_PAUSED);
         int lines = c.job_lines, moves = c.move_count;
@@ -1010,13 +1009,11 @@ static void test_parked(void)
             check_fault(lines);
         } else if (i == 1) {
             close(c.fd);
-            c.fd = -1;
-            assert(!request("ABORT", reply, sizeof(reply)));
+            EXPECT_AFTER(c.fd = -1, !request("ABORT", reply, sizeof(reply)));
             RUN_UNTIL(svc.status.state == DENEB_PRINT_STATE_ERROR);
             check_fault(lines);
         } else {
-            resume_job();
-            assert(request("PAUSE", reply, sizeof(reply)) < 0);
+            EXPECT_AFTER(resume_job(), request("PAUSE", reply, sizeof(reply)) < 0);
             assert(request("RESUME", reply, sizeof(reply)) < 0);
             wait_resumed();
         }

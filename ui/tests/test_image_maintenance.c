@@ -105,8 +105,7 @@ static void scan_and_wait(lv_obj_t *scan)
 static void check_update_text(void)
 {
     lv_obj_t *page = visible(), *text = lv_obj_get_child(page, 0);
-    lv_obj_update_layout(page);
-    assert(lv_obj_get_child_count(page) == 2 && !lv_obj_get_scroll_bottom(text));
+    EXPECT_AFTER(lv_obj_update_layout(page), lv_obj_get_child_count(page) == 2 && !lv_obj_get_scroll_bottom(text));
     assert(lv_obj_get_y2(text) < lv_obj_get_y(lv_obj_get_child(page, 1)));
     text = lv_obj_get_child(text, 0);
     assert(strstr(lv_label_get_text(lv_obj_get_child(text, 0)), "Version"));
@@ -220,8 +219,7 @@ static void check_usb_kinds(void)
     lv_obj_t *found = label, *scan = scan_button;
     scan_and_wait(scan);
     const char *text = lv_label_get_text(found);
-    assert(strstr(text, "USB install files  5"));
-    assert(strstr(text, locale_get("update.refused")));
+    EXPECT_FLAG(strstr(text, "USB install files  5"), true, strstr(text, locale_get("update.refused")));
     const char *keys[] = {"update.bad_signature", "update.wrong_board", "update.openwrt", "update.legacy"};
     for (size_t i = 0; i < sizeof(keys) / sizeof(*keys); ++i)
         assert(strstr(text, locale_get(keys[i])));
@@ -262,16 +260,14 @@ static void check_usb_kinds(void)
     int changed = open("usb/firmware.img", O_WRONLY | O_CLOEXEC);
     assert(changed >= 0 && pwrite(changed, "x", 1, 100) == 1 && !close(changed));
     scan_and_wait(scan);
-    text = lv_label_get_text(found);
-    assert(strstr(text, "USB install files  4"));
+    EXPECT_AFTER(text = lv_label_get_text(found), strstr(text, "USB install files  4"));
     assert(!strcmp(lv_label_get_text(notice), locale_get("update.disabled")));
     assert(lv_color_eq(lv_obj_get_style_text_color(notice, 0), lv_color_hex(UI_COLOR_WARN)));
     screen_mgr_pop();
     const char *names[] = {"update.deneb", "huge.bin", "firmware.img", "openwrt.bin", "Deneb.deneb", "notes.txt"};
     char path[32];
     for (size_t i = 0; i < sizeof(names) / sizeof(*names); ++i) {
-        snprintf(path, sizeof(path), "usb/%s", names[i]);
-        assert(!unlink(path));
+        EXPECT_AFTER(snprintf(path, sizeof(path), "usb/%s", names[i]), !unlink(path));
     }
     assert(!rmdir("usb"));
 }

@@ -49,6 +49,23 @@
     assert(fixture_effect); \
 } while (0)
 
+/* Report the observed flag or text when a related field disagrees. */
+#define EXPECT_FLAG(flag, expected, effect) EXPECT_RESULT(!!(flag), (expected), (effect))
+#define EXPECT_STRING(field, expected, effect) do { \
+    const char *fixture_text_value = (field); \
+    const char *fixture_text_expected = (expected); \
+    const bool fixture_matches = !strcmp(fixture_text_value, fixture_text_expected); \
+    if (!fixture_matches) \
+        fprintf(stderr, "%s:%d: %s was '%s', expected '%s'\n", \
+                __FILE__, __LINE__, #field, fixture_text_value, fixture_text_expected); \
+    assert(fixture_matches); \
+    const bool fixture_effect = !!(effect); \
+    if (!fixture_effect) \
+        fprintf(stderr, "%s:%d: with %s '%s', expected %s\n", \
+                __FILE__, __LINE__, #field, fixture_text_value, #effect); \
+    assert(fixture_effect); \
+} while (0)
+
 /* A truncated path, command or expected reply would exercise the wrong case. */
 static inline char * __attribute__((format(printf, 3, 4)))
 checked_text(char *out, size_t size, const char *format, ...)
@@ -118,9 +135,20 @@ static inline void expect_child_exit(pid_t pid, int code)
     assert(WIFEXITED(status) && WEXITSTATUS(status) == code);
 }
 
-/* Keep the flags, permissions and choice of open function at the call site. */
-static inline int checked_fd(int fd)
+/* System call doubles return -1 and expose the injected error to the caller. */
+static inline int fail_syscall(int error)
 {
+    errno = error;
+    return -1;
+}
+
+/* Keep the flags, permissions and choice of open function at the call site. */
+#define checked_fd(operation) fixture_descriptor((operation), #operation, __FILE__, __LINE__)
+
+static inline int fixture_descriptor(int fd, const char *operation, const char *file, int line)
+{
+    if (fd < 0)
+        fprintf(stderr, "%s:%d: %s returned %d\n", file, line, operation, fd);
     assert(fd >= 0);
     return fd;
 }

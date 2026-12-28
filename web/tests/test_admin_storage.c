@@ -129,8 +129,7 @@ static void check_files(void)
     int writer = open(DENEB_PRINT_JOB_SPOOL_NAME, O_RDONLY | O_DIRECTORY);
     assert(writer >= 0 && flock(writer, LOCK_EX | LOCK_NB));
     inspect(resp.file_request, 503);
-    api_print_job_release_upload(&saved);
-    assert(!flock(writer, LOCK_EX | LOCK_NB) && !close(writer));
+    EXPECT_AFTER(api_print_job_release_upload(&saved), !flock(writer, LOCK_EX | LOCK_NB) && !close(writer));
     during_read = READ_ERROR;
     inspect(resp.file_request, 503);
     during_read = LOST_APPROVAL;
@@ -151,15 +150,13 @@ static void check_files(void)
             approved = false;
         } else if (attempt == 2) {
             approved = true;
-            assert(!rename("receipt", "old"));
-            assert(!close(open("receipt", O_CREAT | O_WRONLY, 0600)));
+            EXPECT_RESULT(rename("receipt", "old"), 0, !close(open("receipt", O_CREAT | O_WRONLY, 0600)));
         }
         resp.status_code = 200;
         /* Shared print leases permit inspection. Neither revoked approval
          * nor another card's new receipt can authorize the old listing. */
         inspect(resp.file_request, attempt == 0 ? 200 : 409);
-        resp.queue_lock = open(".", O_DIRECTORY | O_RDONLY);
-        assert(resp.queue_lock >= 0);
+        resp.queue_lock = checked_fd(open(".", O_DIRECTORY | O_RDONLY));
         EXPECT_AFTER(stored_files(&resp), resp.status_code == 409 && !access(path, F_OK) && volume < 0);
         if (attempt > 0) {
             assert(!api_admin_prepare_reprint(resp.file_request, &saved, &resp));

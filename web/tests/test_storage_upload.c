@@ -118,8 +118,7 @@ deneb_sd_state_t deneb_sd_inspect(deneb_sd_info_t *out, bool deep)
 bool backend_zmq_poll(void) { return false; }
 void __wrap_api_http_route(const http_request_t *req, http_response_t *resp)
 {
-    assert(!strcmp(req->path, "/api/v1/print_job"));
-    assert(req->upload_size == req->content_length && req->upload_size > 0);
+    EXPECT_STRING(req->path, "/api/v1/print_job", req->upload_size == req->content_length && req->upload_size > 0);
     resp->prepare_print_upload = 1;
 }
 
@@ -274,8 +273,7 @@ static void swap_volume(void)
 {
     /* Simulate the mount disappearing. A new tree at the same path must
      * neither receive the job nor lose its own file during rollback. */
-    assert(!rename("card", "detached"));
-    assert(!mkdir("card", 0700));
+    EXPECT_RESULT(rename("card", "detached"), 0, !mkdir("card", 0700));
     assert(!mkdir(DENEB_PRINT_JOB_SPOOL_DIR, 0700));
     put(JOB, "safe");
 }
@@ -331,10 +329,8 @@ int __wrap_renameat2(int from, const char *src, int to, const char *dest, unsign
 int __real_renameat(int from, const char *src, int to, const char *dest);
 int __wrap_renameat(int from, const char *src, int to, const char *dest)
 {
-    if (storage == DENEB_SD_READ_ONLY) {
-        errno = EROFS;
-        return -1;
-    }
+    if (storage == DENEB_SD_READ_ONLY)
+        return fail_syscall(EROFS);
     return __real_renameat(from, src, to, dest);
 }
 
@@ -382,8 +378,7 @@ static void check_spool(int swap, bool existing)
             assert(!api_upload_spool_rollback(&upload));
     }
     assert(!strcmp(upload.storage.dest_path, JOB));
-    api_upload_spool_release(&upload);
-    assert(fcntl(upload.spool_fd, F_GETFD) == -1 && errno == EBADF);
+    EXPECT_AFTER(api_upload_spool_release(&upload), fcntl(upload.spool_fd, F_GETFD) == -1 && errno == EBADF);
     if (!swap) {
         assert(!api_upload_spool_stage(&other));
         api_upload_spool_release(&other);
@@ -560,8 +555,7 @@ static void check_foreign_kept(void)
     unsigned kept = hidden_uploads(false);
     enum { LEFTOVERS = 6 };
     for (int i = 0; i < LEFTOVERS; ++i) {
-        snprintf(path, sizeof(path), IN_SPOOL(".upload-Zz018%d"), i);
-        assert(!mkdir(path, 0700));
+        EXPECT_AFTER(snprintf(path, sizeof(path), IN_SPOOL(".upload-Zz018%d"), i), !mkdir(path, 0700));
         strcat(path, "/job");
         put(path, "partial");
     }

@@ -158,8 +158,7 @@ static void test_coalesced_reply(bool close_writer)
     const char response[] = "HTTP/1.1 200 OK\r\nContent-Length: 6\r\n\r\n\"idle\"";
     char headers[128];
     char out[64];
-    assert(socketpair(AF_UNIX, SOCK_STREAM, 0, pair) == 0);
-    assert(fcntl(pair[1], F_SETFL, O_NONBLOCK) == 0);
+    EXPECT_RESULT(socketpair(AF_UNIX, SOCK_STREAM, 0, pair), 0, fcntl(pair[1], F_SETFL, O_NONBLOCK) == 0);
     assert(socket_write_all(pair[0], response, sizeof(response) - 1) == 0);
     /* With the writer open, the EOF check must see EAGAIN. */
     if (close_writer)
@@ -247,8 +246,7 @@ static void test_plate_removal(void)
 
 static void install_command(const char *name, const char *script)
 {
-    put(name, script);
-    assert(!chmod(name, 0700) && !setenv("PATH", ".", 1));
+    EXPECT_AFTER(put(name, script), !chmod(name, 0700) && !setenv("PATH", ".", 1));
 }
 
 static void test_profile_fallback(void)
@@ -396,8 +394,7 @@ static void test_masked_frames(void)
         for (size_t j = 0; j < length; j++)
             text[j] = (char)('a' + j % 26);
         text[length] = '\0';
-        capture_size = largest_write = 0;
-        assert(ws_send_text(&ws, text) == 0);
+        EXPECT_AFTER(capture_size = largest_write = 0, ws_send_text(&ws, text) == 0);
         size_t mask_offset = length < 126 ? 2 : 4;
         assert(captured[0] == 0x81 && (captured[1] & 0x80));
         assert((captured[1] & 0x7f) == (length < 126 ? length : 126));

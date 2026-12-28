@@ -405,8 +405,7 @@ static void check_steps(void)
      * and the staging file stays for the next attempt. */
     EXPECT_AFTER(stage_lookup_fails = true, !deneb_factory_reset_step(DENEB_RESET_PRINT_FILES, 7));
     assert(!stage_lookup_fails && same(HOME ".deneb-usb-import/job", "deneb"));
-    assert(deneb_factory_reset_step(DENEB_RESET_PRINT_FILES, 7));
-    assert(!exists(HOME ".deneb-usb-import"));
+    EXPECT_FLAG(deneb_factory_reset_step(DENEB_RESET_PRINT_FILES, 7), true, !exists(HOME ".deneb-usb-import"));
     assert(deneb_factory_reset_step(DENEB_RESET_PRINT_FILES, 7));
     EXPECT_AFTER(put(HOME ".deneb-usb-import", "owner"), deneb_factory_reset_step(DENEB_RESET_PRINT_FILES, 7));
     assert(same(HOME ".deneb-usb-import", "owner") && !unlink(HOME ".deneb-usb-import"));
@@ -473,8 +472,7 @@ static char root[] = "./factory-reset-XXXXXX";
 
 static void enter_root(void)
 {
-    strcpy(root, "./factory-reset-XXXXXX");
-    assert(mkdtemp(root) && !chdir(root));
+    EXPECT_AFTER(strcpy(root, "./factory-reset-XXXXXX"), mkdtemp(root) && !chdir(root));
     card_fixture();
     linux_fixture();
     mounts("overlayfs:/overlay");

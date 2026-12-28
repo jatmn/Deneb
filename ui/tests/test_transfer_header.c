@@ -49,8 +49,7 @@ int main(int argc, char **argv)
                 screen_mgr_update_transfer(true);
                 assert(lv_display_get_inactive_time(lv_display_get_default()) == 0);
             }
-            lv_refr_now(NULL);
-            assert(strstr(lv_label_get_text(title), locale_get("digital_factory.title")));
+            EXPECT_AFTER(lv_refr_now(NULL), strstr(lv_label_get_text(title), locale_get("digital_factory.title")));
             const char *message = locale_get(keys[state]);
             assert(strcmp(message, keys[state]) && strstr(lv_label_get_text(title), message));
             assert((strcmp(message, english[state]) == 0) == (i == 0));
