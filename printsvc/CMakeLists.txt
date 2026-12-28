@@ -217,8 +217,12 @@ endif()
 
 add_executable(deneb-printsvc-tests
     tests/test_printsvc.c
+    src/pending_job.c
+    ../common/print/pending_job_file.c
     ../common/print/pending_job_dispatch.c
 )
+# The status test watches every queue open, including reads by other suites.
+target_compile_definitions(deneb-printsvc-tests PRIVATE DENEB_PENDING_JOB_PATH="pending.json")
 # Test setup as well as checks use assert(), even in a Release host build.
 target_compile_options(deneb-printsvc-tests PRIVATE -UNDEBUG)
 target_link_libraries(deneb-printsvc-tests PRIVATE
@@ -305,6 +309,13 @@ if(BUILD_HOST_STUB)
     endif()
     add_test(NAME deneb-print-record-tests COMMAND deneb-print-record-tests)
     set_tests_properties(deneb-print-record-tests PROPERTIES TIMEOUT 10)
+
+    # Recovery takes the pending-job lock. Use each fixture's private working
+    # directory so it cannot contend with concurrent registration tests.
+    foreach(target IN ITEMS deneb-print-record-tests deneb-pause-material-tests)
+        target_sources(${target} PRIVATE ../common/print/pending_job_file.c)
+        target_compile_definitions(${target} PRIVATE DENEB_PENDING_JOB_PATH="pending.json")
+    endforeach()
 
     add_executable(deneb-finish-tests tests/test_finish.c)
     target_compile_options(deneb-finish-tests PRIVATE -UNDEBUG)
