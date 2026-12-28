@@ -63,9 +63,12 @@ static bool reads_as_text(const char *text)
 /* Example data for the host screen captures is never built for a printer. */
 static bool stub_only(const char *directive, size_t length)
 {
-    char *line = fixture_text(160, "%.*s", (int)length, directive);
-    return strstr(line, "BACKEND_COMM_STUB") && !strstr(line, "ifndef") &&
-           !strstr(line, "!defined(BACKEND_COMM_STUB)") && !strstr(line, "||");
+    char *line = strndup(directive, length);
+    assert(line);
+    bool only = strstr(line, "BACKEND_COMM_STUB") && !strstr(line, "ifndef") &&
+                !strstr(line, "!defined(BACKEND_COMM_STUB)") && !strstr(line, "||");
+    free(line);
+    return only;
 }
 
 /* Report each string literal that reads as text, is not a locale key and is
@@ -217,6 +220,10 @@ int main(int argc, char **argv)
         "}\n";
     fputs("display-text: the next three reports are the self-check\n", stderr);
     assert(scan("sample.c", sample) == 3);
+    /* A continued guard can have a printer-visible alternative far past the first line. */
+    const char *guard = fixture_text(256, "if defined(BACKEND_COMM_STUB) \\\n%170s|| defined(DEVICE)", "");
+    assert(stub_only(guard, (size_t)(strstr(guard, "||") - guard)));
+    assert(!stub_only(guard, strlen(guard)));
     assert(reads_as_text("CONTROLLER") && reads_as_text("Tap   %u ms") && !reads_as_text("%d / 3"));
 
     assert(argc == 2);
