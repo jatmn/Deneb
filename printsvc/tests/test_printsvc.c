@@ -3387,49 +3387,38 @@ static void test_frame_light_helpers(void)
     deneb_frame_light_state_init(&state);
     assert(state.enabled && deneb_frame_light_output_brightness(&state) == 100);
 
-    /* Nothing saved means on. A saved off stays off. */
+    /* Legacy, saved and missing settings. Off keeps the last useful level. */
+    static const struct {
+        int legacy, level, enabled;
+        int on, saved, output;
+    } cases[] = {
+        {-1, -1, -1, 1, 100, 100},
+        {-1, 60, 0, 0, 60, 0},
+        {0, -1, -1, 0, 100, 0},
+        {75, -1, -1, 1, 75, 75},
+        {75, 40, 0, 0, 40, 0},
+        {-1, 0, 1, 1, 100, 100}
+    };
     state = (deneb_frame_light_state_t){0};
-    deneb_frame_light_state_from_values(-1, -1, -1, &state);
-    assert(state.enabled && deneb_frame_light_output_brightness(&state) == 100);
-    deneb_frame_light_state_from_values(-1, 60, 0, &state);
-    assert(!state.enabled && deneb_frame_light_output_brightness(&state) == 0);
-    deneb_frame_light_state_from_values(0, -1, -1, &state);
-    assert(!state.enabled && deneb_frame_light_output_brightness(&state) == 0);
-
-    deneb_frame_light_state_from_values(75, -1, -1, &state);
-    assert(state.enabled);
-    assert(state.brightness == 75);
-    assert(deneb_frame_light_output_brightness(&state) == 75);
-
-    deneb_frame_light_state_from_values(75, 40, 0, &state);
-    assert(!state.enabled);
-    assert(state.brightness == 40);
-    assert(deneb_frame_light_output_brightness(&state) == 0);
-
-    deneb_frame_light_state_from_values(-1, 0, 1, &state);
-    assert(state.enabled);
-    assert(state.brightness == DENEB_FRAME_LIGHT_DEFAULT_BRIGHTNESS);
-    assert(deneb_frame_light_format_save_command(&state, command,
-                                                 sizeof(command)) == 0);
-    assert(strstr(command, "deneb.frame_light.enabled='1'") != NULL);
-    assert(strstr(command, "deneb.frame_light.brightness='100'") != NULL);
+    for (size_t i = 0; i < sizeof(cases) / sizeof(*cases); ++i) {
+        deneb_frame_light_state_from_values(cases[i].legacy, cases[i].level, cases[i].enabled, &state);
+        ASSERT_ROW(i, state.enabled == cases[i].on && state.brightness == cases[i].saved);
+        ASSERT_ROW(i, deneb_frame_light_output_brightness(&state) == cases[i].output);
+    }
+    for (int off = 0; off <= 1; ++off) {
+        if (off) {
+            state.enabled = 0;
+            state.brightness = 37;
+        }
+        assert(!deneb_frame_light_format_save_command(&state, command, sizeof(command)));
+        assert(strstr(command, off ? "deneb.frame_light.enabled='0'" : "deneb.frame_light.enabled='1'"));
+        assert(strstr(command, off ? "deneb.frame_light.brightness='37'" : "deneb.frame_light.brightness='100'"));
 #ifdef DENEB_IMAGE_STORAGE
-    assert(!strstr(command, "ultimaker") && strstr(command, "&& uci -q commit deneb"));
+        assert(!strstr(command, "ultimaker") && strstr(command, "&& uci -q commit deneb"));
 #else
-    assert(strstr(command, "ultimaker.option.framelight='100'") != NULL);
+        assert(strstr(command, off ? "ultimaker.option.framelight='0'" : "ultimaker.option.framelight='100'"));
 #endif
-
-    state.enabled = 0;
-    state.brightness = 37;
-    assert(deneb_frame_light_format_save_command(&state, command,
-                                                 sizeof(command)) == 0);
-    assert(strstr(command, "deneb.frame_light.enabled='0'") != NULL);
-    assert(strstr(command, "deneb.frame_light.brightness='37'") != NULL);
-#ifdef DENEB_IMAGE_STORAGE
-    assert(!strstr(command, "ultimaker") && strstr(command, "&& uci -q commit deneb"));
-#else
-    assert(strstr(command, "ultimaker.option.framelight='0'") != NULL);
-#endif
+    }
     assert(deneb_frame_light_format_save_command(&state, command, 8) != 0);
 }
 
@@ -4280,26 +4269,19 @@ static void test_pending_job_metadata(void)
     job.tracker = 42;
     assert(deneb_pending_job_change_count(&job) == 0);
     assert(deneb_pending_job_serialize(&job, json, sizeof(json)) > 0);
-    assert(strstr(json, "\"name\":\"cube.gcode\"") != NULL);
-    assert(strstr(json, "\"path\":\"/home/3D/deneb-uploads/cube.gcode\"") != NULL);
-    assert(strstr(json, "\"status\":\"pre_print\"") != NULL);
-    assert(strstr(json, "\"cloud_job_id\"") == NULL);
-    assert(strstr(json, "\"owner\":\"Cura\"") != NULL);
-    assert(strstr(json, "\"deneb_tracker\":42") != NULL);
-    assert(strstr(json, "\"configuration_changes_required\"") == NULL);
+    EXPECT_FRAGMENTS(json, "\"name\":\"cube.gcode\"", "\"path\":\"/home/3D/deneb-uploads/cube.gcode\"",
+                     "\"status\":\"pre_print\"", "\"owner\":\"Cura\"", "\"deneb_tracker\":42");
+    assert(!strstr(json, "\"cloud_job_id\"") && !strstr(json, "\"configuration_changes_required\""));
 
     require_profile_changes(&job, "Loaded PLA");
     snprintf(job.material_guid, sizeof(job.material_guid), "target-guid");
     snprintf(job.cloud_job_id, sizeof(job.cloud_job_id), "cloud-job-456");
     assert(deneb_pending_job_change_count(&job) == 2);
     assert(deneb_pending_job_serialize(&job, json, sizeof(json)) > 0);
-    assert(strstr(json, "\"cloud_job_id\":\"cloud-job-456\"") != NULL);
-    assert(strstr(json, "\"status\":\"wait_user_action\"") != NULL);
-    assert(strstr(json, "\"started\":false") != NULL);
-    assert(strstr(json, "\"printer_uuid\"") == NULL);
-    assert(strstr(json, "\"assigned_to\"") != NULL);
-    assert(strstr(json, "\"guid\":\"target-guid\"") == NULL);
+    assert(!strstr(json, "\"printer_uuid\"") && !strstr(json, "\"guid\":\"target-guid\""));
     EXPECT_FRAGMENTS(json,
+        "\"cloud_job_id\":\"cloud-job-456\"", "\"status\":\"wait_user_action\"",
+        "\"started\":false", "\"assigned_to\"",
         "\"material_change\"", "\"print_core_change\"",
         "\"origin_id\":\"loaded-guid\"", "\"origin_name\":\"Loaded PLA\"",
         "\"target_id\":\"target-guid\"", "\"target_name\":\"Target PETG\"",
@@ -4311,17 +4293,11 @@ static void test_pending_job_metadata(void)
 
 static void test_pending_job_metadata_write_file(void)
 {
-    const char *tmp = getenv("TMPDIR");
-    char dir[256], path[sizeof(dir) + sizeof("/pending.json")];
+    const char *path = "pending.json";
     deneb_pending_job_t job;
     deneb_pending_job_file_t loaded;
     deneb_pending_job_conflict_prompt_t prompt;
     char pending_json[8192];
-
-    int length = snprintf(dir, sizeof(dir), "%s/deneb-pending-job-XXXXXX",
-                          tmp ? tmp : "/tmp");
-    assert(length >= 0 && (size_t)length < sizeof(dir) && mkdtemp(dir));
-    snprintf(path, sizeof(path), "%s/pending.json", dir);
 
     deneb_pending_job_init(&job, "/home/3D/deneb-uploads/write-test.gcode");
     job.tracker = 77;
@@ -4398,10 +4374,7 @@ static void test_pending_job_metadata_write_file(void)
     assert(deneb_pending_job_file_load(path, &current) == 0);
     assert(strcmp(current.material.target, "New PETG") == 0);
     assert(deneb_pending_job_file_clear(path) == 0);
-    char lock_path[sizeof(path) + sizeof(".lock")];
-    snprintf(lock_path, sizeof(lock_path), "%s.lock", path);
-    assert(unlink(lock_path) == 0);
-    assert(rmdir(dir) == 0);
+    assert(!unlink("pending.json.lock"));
 
     assert(deneb_pending_job_file_clear_default() == 0);
     deneb_pending_job_file_read_default_array_or_empty(pending_json,
@@ -5666,21 +5639,17 @@ static void test_diagnostics_log_throttles_hot_path_counters(void)
     assert(deneb_diagnostics_log_open(path) == 0);
     deneb_diagnostics_log_status(&status, 1);
 
-    status.flow_ack = 200;
-    status.flow_inflight = 3;
-    snprintf(status.flow_last_response, sizeof(status.flow_last_response),
-             "o010AAA");
-    status.job_line_number = 200;
-    status.command_latency_ms = 18;
-    deneb_diagnostics_log_status(&status, 0);
-
-    status.flow_ack = 201;
-    status.flow_inflight = 2;
-    snprintf(status.flow_last_response, sizeof(status.flow_last_response),
-             "o020BBB");
-    status.job_line_number = 201;
-    status.command_latency_ms = 19;
-    deneb_diagnostics_log_status(&status, 0);
+    static const struct { int line, inflight, latency; const char *reply; } samples[] = {
+        {200, 3, 18, "o010AAA"},
+        {201, 2, 19, "o020BBB"},
+    };
+    for (size_t i = 0; i < sizeof(samples) / sizeof(*samples); ++i) {
+        status.flow_ack = status.job_line_number = samples[i].line;
+        status.flow_inflight = samples[i].inflight;
+        status.command_latency_ms = samples[i].latency;
+        snprintf(status.flow_last_response, sizeof(status.flow_last_response), "%s", samples[i].reply);
+        deneb_diagnostics_log_status(&status, 0);
+    }
 
     status.flow_resend = 1;
     deneb_diagnostics_log_status(&status, 0);
@@ -5689,9 +5658,7 @@ static void test_diagnostics_log_throttles_hot_path_counters(void)
     read_diagnostics(path, buf, sizeof(buf));
 
     assert(count_substrings(buf, "event=status") == 2);
-    assert(strstr(buf, "serial.ack=1") != NULL);
-    assert(strstr(buf, "serial.ack=201") != NULL);
-    assert(strstr(buf, "serial.resend=1") != NULL);
+    EXPECT_FRAGMENTS(buf, "serial.ack=1", "serial.ack=201", "serial.resend=1");
     remove(path);
 }
 
@@ -5772,6 +5739,13 @@ static void test_abort_clears_status(void)
     assert(!unlink(path));
 }
 
+static void expect_queue(const deneb_status_t *status, unsigned queued, unsigned line, unsigned starved)
+{
+    assert(status->job_queue_depth == queued);
+    assert(status->job_line_number == line);
+    assert(status->planner_starvation_count == starved);
+}
+
 static void test_service_context_policy(void)
 {
     deneb_print_service_t svc;
@@ -5825,9 +5799,7 @@ static void test_service_context_policy(void)
                                      sizeof(packet), &written,
                                      &sequence) == 0);
     deneb_service_context_refresh_diagnostics(&svc);
-    assert(svc.status.job_queue_depth == 1);
-    assert(svc.status.job_line_number == 17);
-    assert(svc.status.planner_starvation_count == 3);
+    expect_queue(&svc.status, 1, 17, 3);
 
     assert(sequence == 0);
     assert(deneb_flow_handle_response(&svc.flow, "Resend: 0", &sequence) == 2);
@@ -5839,16 +5811,12 @@ static void test_service_context_policy(void)
     assert(svc.status.flow_ack == 0);
     assert(svc.status.flow_resend == 1);
     assert(svc.status.flow_reject == 2);
-    assert(svc.status.job_queue_depth == 1);
-    assert(svc.status.job_line_number == 42);
-    assert(svc.status.planner_starvation_count == 3);
+    expect_queue(&svc.status, 1, 42, 3);
 
     svc.job_active = 0;
     svc.planner_starvation_count = 4;
     deneb_service_context_refresh_diagnostics(&svc);
-    assert(svc.status.job_queue_depth == 0);
-    assert(svc.status.job_line_number == 0);
-    assert(svc.status.planner_starvation_count == 4);
+    expect_queue(&svc.status, 0, 0, 4);
 
     svc.finish_cleanup_pending = 1;
     svc.job_stream.line_number = 19;
@@ -5899,16 +5867,29 @@ static void test_ipc_frame_policy(void)
                                            reply, sizeof(reply)) < 0);
 }
 
+/* The service can reopen this file during preparation. */
+static const char stream_path[] = "./stream.gcode";
+
+static void begin_stream(deneb_print_service_t *svc, job_request_t *job,
+                         const char *gcode, bool preheat)
+{
+    write_text_fixture(stream_path, gcode);
+    assert(start_service_job(svc, job, stream_path, preheat) == 0);
+    if (!preheat) {
+        drive_service_job_prepare(svc);
+        assert(deneb_print_service_poll_job(svc) == 1);
+        assert(svc->status.state == DENEB_PRINT_STATE_PRINTING && svc->job_active);
+        assert(deneb_flow_inflight(&svc->flow) == 1);
+    }
+}
+
 static void test_job_poll_streams_after_preheat(void)
 {
-    const char *job_path = "/tmp/deneb-printsvc-job-poll-test.gcode";
     deneb_print_service_t svc;
     job_request_t job;
-
-    write_text_fixture(job_path, ";LAYER_CHANGE\nG1 X1 Y1\n;LAYER_CHANGE\nG1 X2 Y2\n"
-                            "; estimated printing time (normal mode) = 4m 1s\n");
-
-    assert(start_service_job(&svc, &job, job_path, true) == 0);
+    begin_stream(&svc, &job,
+                 ";LAYER_CHANGE\nG1 X1 Y1\n;LAYER_CHANGE\nG1 X2 Y2\n"
+                 "; estimated printing time (normal mode) = 4m 1s\n", true);
     assert(deneb_print_service_poll_job(&svc) == 1);
     assert(svc.status.state == DENEB_PRINT_STATE_PREPARING);
     assert(svc.status.time_left == 241 && !svc.job_progress_started);
@@ -5957,9 +5938,7 @@ static void test_job_poll_streams_after_preheat(void)
     assert(svc.status.flow_inflight == 1);
     assert(svc.status.flow_sent == 12);
     assert(strcmp(flow_command_by_send_order(&svc.flow, 11), "G1 X1 Y1") == 0);
-    assert(svc.status.job_queue_depth == 1);
-    assert(svc.status.job_line_number == 2);
-    assert(svc.status.planner_starvation_count == 1);
+    expect_queue(&svc.status, 1, 2, 1);
     assert(svc.job_progress_started && svc.status.time_total == 241);
     deneb_flow_clear_inflight(&svc.flow);
     test_monotonic_ms += 10000;
@@ -5967,22 +5946,14 @@ static void test_job_poll_streams_after_preheat(void)
     assert(svc.status.time_left == 231);
     test_monotonic_ms = -1;
     deneb_print_service_close(&svc);
-    remove(job_path);
+    assert(!unlink(stream_path));
 }
 
 static void test_job_completion_waits_for_finish_cleanup(void)
 {
-    const char *job_path = "/tmp/deneb-printsvc-job-finish-test.gcode";
     deneb_print_service_t svc;
     job_request_t job;
-
-    write_text_fixture(job_path, "G1 X1 Y1\n");
-
-    assert(start_service_job(&svc, &job, job_path, false) == 0);
-    drive_service_job_prepare(&svc);
-    assert(deneb_print_service_poll_job(&svc) == 1);
-    assert(svc.status.state == DENEB_PRINT_STATE_PRINTING);
-    assert(svc.job_active);
+    begin_stream(&svc, &job, "G1 X1 Y1\n", false);
 
     assert(poll_job_after_drain(&svc) == 1);
     expect_finishing(&svc);
@@ -6029,7 +6000,7 @@ static void test_job_completion_waits_for_finish_cleanup(void)
     deneb_serial_close(&svc.serial);
     svc.serial_ready = 0;
 
-    remove(job_path);
+    assert(!unlink(stream_path));
 }
 
 /* Optional Linux host measurement. Read only aggregate counters. */
@@ -6688,6 +6659,17 @@ static int start_faulted_fixture(deneb_print_service_t *svc, uint8_t shutdown[3]
     return peer;
 }
 
+static void check_cooling(deneb_print_service_t *svc, int peer, uint8_t seq,
+                          float nozzle, float bed)
+{
+    char report[96];
+    int n = snprintf(report, sizeof(report), "T0:%.1f/0.0@0f0/0 B%.1f/0.0@0t1/25\n", nozzle, bed);
+    assert(n > 0 && (size_t)n < sizeof(report));
+    controller_acknowledge(peer, seq, report);
+    poll_faulted(svc);
+    expect_faulted_readings(svc, false, nozzle, 0, bed, 0);
+}
+
 static void test_faulted_temperatures_stay_live(void)
 {
     deneb_print_service_t svc;
@@ -6698,16 +6680,10 @@ static void test_faulted_temperatures_stay_live(void)
     poll_faulted(&svc);
 
     /* The panel follows the cooling printer. Only temperatures are asked. */
-    uint8_t seq = faulted_request(&svc, peer);
-    controller_acknowledge(peer, seq, "T0:165.0/0.0@0f0/0 B38.0/0.0@0t1/25\n");
-    poll_faulted(&svc);
-    expect_faulted_readings(&svc, false, 165, 0, 38, 0);
+    check_cooling(&svc, peer, faulted_request(&svc, peer), 165, 38);
 
     /* Fully cold readings admit nothing that the fault refuses. */
-    seq = faulted_request(&svc, peer);
-    controller_acknowledge(peer, seq, "T0:24.0/0.0@0f0/0 B23.0/0.0@0t1/25\n");
-    poll_faulted(&svc);
-    expect_faulted_readings(&svc, false, 24, 0, 23, 0);
+    check_cooling(&svc, peer, faulted_request(&svc, peer), 24, 23);
     svc.status.plate_id = 7;
     static const char *const refused[] = {
         "CHECK_COLD<{}", "CHECK_IDLE<{}", "PLATE_CLEAR<{\"id\":\"7\"}", "RESUME<{}",
@@ -6720,7 +6696,7 @@ static void test_faulted_temperatures_stay_live(void)
 
     /* A damaged request is repeated under its own number. The complaint
      * about the packet must not replace the fault. */
-    seq = faulted_request(&svc, peer);
+    uint8_t seq = faulted_request(&svc, peer);
     char complaint[160], reject[8];
     format_sync_packet('r', seq, 5, reject);
     snprintf(complaint, sizeof(complaint),
@@ -6739,9 +6715,7 @@ static void test_faulted_temperatures_stay_live(void)
     poll_faulted(&svc);
     expect_faulted_readings(&svc, false, 24, 0, 23, 0);
     assert(faulted_request(&svc, peer) == 0);
-    controller_acknowledge(peer, 0, "T0:23.5/0.0@0f0/0 B22.5/0.0@0t1/25\n");
-    poll_faulted(&svc);
-    expect_faulted_readings(&svc, false, 23.5f, 0, 22.5f, 0);
+    check_cooling(&svc, peer, 0, 23.5f, 22.5f);
 
     /* A silent controller ends in missing readings, with one open request. */
     long long answered = test_monotonic_ms;
@@ -6764,9 +6738,7 @@ static void test_faulted_temperatures_stay_live(void)
     controller_send(peer, "T0:22.0/0.0\n", 12);
     poll_faulted(&svc);
     assert(svc.status.head_report_count && !svc.status.bed_report_count);
-    controller_acknowledge(peer, seq, "T0:22.0/0.0@0f0/0 B21.0/0.0@0t1/25\n");
-    poll_faulted(&svc);
-    expect_faulted_readings(&svc, false, 22, 0, 21, 0);
+    check_cooling(&svc, peer, seq, 22, 21);
 
     /* A write that fails is the last one. It may block for a second. */
     close(peer);
@@ -6883,10 +6855,7 @@ static void test_unconfirmed_shutdown_stays_quiet(void)
         /* A late answer to the whole shutdown brings the readings back. */
         controller_acknowledge(peer, shutdown[2], NULL);
         poll_faulted(&svc);
-        controller_acknowledge(peer, faulted_request(&svc, peer),
-                               "T0:60.0/0.0@0f0/0 B30.0/0.0@0t1/25\n");
-        poll_faulted(&svc);
-        expect_faulted_readings(&svc, false, 60, 0, 30, 0);
+        check_cooling(&svc, peer, faulted_request(&svc, peer), 60, 30);
         (void)faulted_request(&svc, peer);
         close_controller_fixture(&svc, peer);
     }
@@ -6967,10 +6936,7 @@ static void test_startup_fault_reports_temperatures(void)
         controller_acknowledge(peer, expect_controller_command(peer, shutdown_commands[i]), NULL);
     poll_faulted(&svc);
     expect_faulted_readings(&svc, true, 0, 0, 0, 0);
-    controller_acknowledge(peer, faulted_request(&svc, peer),
-                           "T0:31.0/0.0@0f0/0 B29.0/0.0@0t1/25\n");
-    poll_faulted(&svc);
-    expect_faulted_readings(&svc, false, 31, 0, 29, 0);
+    check_cooling(&svc, peer, faulted_request(&svc, peer), 31, 29);
     close_controller_fixture(&svc, peer);
     test_monotonic_ms = -1;
 }
@@ -7348,16 +7314,9 @@ static void test_pause_handshake_yields_to_abort_and_fault(void)
 
 static void test_pause_gates_active_job_streaming(void)
 {
-    const char *job_path = "/tmp/deneb-printsvc-job-pause-test.gcode";
     deneb_print_service_t svc;
     job_request_t job;
-
-    write_text_fixture(job_path, "G1 X1 Y1\nG1 X2 Y2\n");
-
-    assert(start_service_job(&svc, &job, job_path, false) == 0);
-    drive_service_job_prepare(&svc);
-    assert(deneb_print_service_poll_job(&svc) == 1);
-    assert(deneb_flow_inflight(&svc.flow) == 1);
+    begin_stream(&svc, &job, "G1 X1 Y1\nG1 X2 Y2\n", false);
 
     assert(deneb_command_parse("PAUSE<{}", &job.cmd) == 0);
     svc.status.position_report_count = 1;
@@ -7423,18 +7382,14 @@ static void test_pause_gates_active_job_streaming(void)
     assert(deneb_flow_inflight(&svc.flow) == 0);
     assert(svc.finish_cleanup_pending);
     assert(svc.job_stream.line_number == 2);
-    remove(job_path);
+    assert(!unlink(stream_path));
 }
 
 static void test_pause_during_preheat_resumes_to_preparing(void)
 {
-    const char *job_path = "/tmp/deneb-printsvc-job-preheat-pause-test.gcode";
     deneb_print_service_t svc;
     job_request_t job;
-
-    write_text_fixture(job_path, "G1 X1 Y1\n");
-
-    assert(start_service_job(&svc, &job, job_path, true) == 0);
+    begin_stream(&svc, &job, "G1 X1 Y1\n", true);
     assert(svc.status.state == DENEB_PRINT_STATE_PREPARING);
     for (int i = 0; i < 8 && svc.job_prepare_stage != 3; ++i) {
         assert(poll_job_after_drain(&svc) >= 0);
@@ -7493,7 +7448,7 @@ static void test_pause_during_preheat_resumes_to_preparing(void)
     assert(deneb_print_service_poll_job(&svc) == 1);
     assert(svc.job_stream.line_number == 1);
     deneb_print_service_close(&svc);
-    remove(job_path);
+    assert(!unlink(stream_path));
 }
 
 static void test_status_parser(void)
@@ -7665,7 +7620,7 @@ static void test_flow_control(void)
     size_t written = 0;
 
     deneb_flow_init(&flow);
-    assert(deneb_flow_prepare_packet(&flow, "M105", packet, sizeof(packet), &written, &seq) == 0);
+    assert(prepare_packet(&flow, "M105", &seq) == 0);
     assert(seq == DENEB_FLOW_INITIAL_SEQUENCE);
     assert(deneb_flow_inflight(&flow) == 1);
     assert(!deneb_flow_has_pending_barrier(&flow));
@@ -7673,7 +7628,7 @@ static void test_flow_control(void)
     assert(deneb_flow_handle_response(&flow, sync, &resend) == 1);
     assert(deneb_flow_inflight(&flow) == 0);
 
-    assert(deneb_flow_prepare_packet(&flow, "G28 X Y", packet, sizeof(packet), &written, &seq) == 0);
+    assert(prepare_packet(&flow, "G28 X Y", &seq) == 0);
     assert(seq == DENEB_FLOW_INITIAL_SEQUENCE + 1);
     assert(deneb_flow_has_pending_barrier(&flow));
     format_sync_packet('r', DENEB_FLOW_INITIAL_SEQUENCE + 1, 5, sync);
@@ -7695,8 +7650,8 @@ static void test_flow_control(void)
     assert(!deneb_flow_has_pending_barrier(&flow));
 
     deneb_flow_init(&flow);
-    assert(prepare_packet(&flow, "M105", &seq) == 0);
-    assert(prepare_packet(&flow, "M105", &seq) == 0);
+    for (int i = 0; i < 2; ++i)
+        assert(prepare_packet(&flow, "M105", &seq) == 0);
     assert(deneb_flow_handle_response(
                &flow,
                "Error:ProtoError:Sequence number is unexpected (received, expected): 0,1",
@@ -7736,25 +7691,17 @@ static void test_flow_control(void)
     assert(flow.next_sequence == 7);
     assert(deneb_flow_inflight(&flow) == 0);
 
-    /* Late resend requests after the entire window drained. */
-    drain_flow_window(&flow, &resend);
-    assert(deneb_flow_inflight(&flow) == 0);
-    assert(deneb_flow_handle_response(&flow, "Resend: 4", &resend) == 3);
-    assert(resend == 0);
-
-    assert(deneb_flow_handle_response(&flow, "Resend: 220", &resend) == 3);
-    assert(flow.next_sequence == 10);
-    assert(deneb_flow_inflight(&flow) == 0);
-
-    drain_flow_window(&flow, &resend);
-    format_sync_packet('r', 4, 5, sync);
-    assert(deneb_flow_handle_response(&flow, sync, &resend) == 3);
-    assert(resend == 0);
-
-    format_sync_packet('r', 220, 5, sync);
-    assert(deneb_flow_handle_response(&flow, sync, &resend) == 3);
-    assert(flow.next_sequence == 10);
-    assert(deneb_flow_inflight(&flow) == 0);
+    /* A drained window refuses late resends in either wire format. */
+    for (int binary = 0; binary <= 1; ++binary) {
+        drain_flow_window(&flow, &resend);
+        assert(deneb_flow_inflight(&flow) == 0);
+        format_sync_packet('r', 4, 5, sync);
+        assert(deneb_flow_handle_response(&flow, binary ? sync : "Resend: 4", &resend) == 3);
+        assert(resend == 0);
+        format_sync_packet('r', 220, 5, sync);
+        assert(deneb_flow_handle_response(&flow, binary ? sync : "Resend: 220", &resend) == 3);
+        assert(flow.next_sequence == 10 && deneb_flow_inflight(&flow) == 0);
+    }
 
     deneb_flow_init(&flow);
     for (int i = 0; i < 4; i++) {
@@ -8287,14 +8234,8 @@ static void test_motion_policy(void)
 
 static void test_motion_firmware_cache(void)
 {
-    char dir[256], hex_path[sizeof(dir) + 16], cache_path[sizeof(dir) + 16];
-    char programmer_path[sizeof(dir) + 16];
-    const char *tmp = getenv("TMPDIR");
-    int length = snprintf(dir, sizeof(dir), "%s/deneb-motion-fw-XXXXXX", tmp && *tmp ? tmp : "/tmp");
-    assert(length >= 0 && (size_t)length < sizeof(dir) && mkdtemp(dir));
-    snprintf(hex_path, sizeof(hex_path), "%s/motion.hex", dir);
-    snprintf(cache_path, sizeof(cache_path), "%s/motion.sha256", dir);
-    snprintf(programmer_path, sizeof(programmer_path), "%s/programmer", dir);
+    const char *hex_path = "./motion.hex", *cache_path = "./motion.sha256";
+    const char *programmer_path = "./programmer";
     char hash[65];
     write_fixture(hex_path, ":00000001FF\n");
 
@@ -8322,7 +8263,6 @@ static void test_motion_firmware_cache(void)
            DENEB_MOTION_FW_CACHE_MATCH);
     assert(unlink(hex_path) == 0);
     assert(unlink(cache_path) == 0);
-    assert(rmdir(dir) == 0);
 }
 
 static void test_pending_job_structure(void)
@@ -9292,27 +9232,26 @@ static void test_pause_preparation_and_timeout(void)
     assert(svc.status.state == DENEB_PRINT_STATE_PRINTING && !svc.status.fault);
 }
 
+static int action_result(pid_t *pid)
+{
+    for (int i = 0; i < 2000; ++i) {
+        int rc = deneb_background_action_poll(pid);
+        if (rc)
+            return rc;
+        usleep(1000);
+    }
+    return 0;
+}
+
 static void test_background_action_ownership(void)
 {
-    char dir[256], lock[sizeof(dir) + 16], log[sizeof(dir) + 16];
-    const char *tmp = getenv("TMPDIR") ? getenv("TMPDIR") : "/tmp";
-    int length = snprintf(dir, sizeof(dir), "%s/deneb-action-XXXXXX", tmp);
-    assert(length >= 0 && (size_t)length < sizeof(dir) && mkdtemp(dir));
-    snprintf(lock, sizeof(lock), "%s/action.lock", dir);
-    snprintf(log, sizeof(log), "%s/action.log", dir);
+    const char *lock = "action.lock", *log = "action.log", *retained = "retained.log";
     pid_t pid = 0, other = 0;
     assert(deneb_background_action_start(lock, "sleep 0.1; exit 0", log, &pid) == 0);
     assert(deneb_background_action_running(lock));
     assert(deneb_background_action_start(lock, "exit 0", log, &other) < 0);
-    int rc = 0;
-    for (int i = 0; i < 2000 && rc == 0; ++i) {
-        rc = deneb_background_action_poll(&pid);
-        if (rc == 0) usleep(1000);
-    }
-    assert(rc == 1 && !deneb_background_action_running(lock));
+    assert(action_result(&pid) == 1 && !deneb_background_action_running(lock));
     assert(unlink(log) == 0);
-    char retained[sizeof(dir) + 16];
-    snprintf(retained, sizeof(retained), "%s/retained.log", dir);
     int saved = open(retained, O_RDWR | O_CREAT | O_EXCL, 0600);
     assert(saved >= 0 && write(saved, "keep", 4) == 4);
     assert(symlink("retained.log", log) == 0);
@@ -9325,15 +9264,9 @@ static void test_background_action_ownership(void)
     assert(close(saved) == 0);
     assert(unlink(log) == 0 && unlink(retained) == 0);
     assert(deneb_background_action_start(lock, "exit 7", log, &pid) == 0);
-    rc = 0;
-    for (int i = 0; i < 2000 && rc == 0; ++i) {
-        rc = deneb_background_action_poll(&pid);
-        if (rc == 0) usleep(1000);
-    }
-    assert(rc == -1);
+    assert(action_result(&pid) == -1);
     unlink(lock);
     unlink(log);
-    assert(rmdir(dir) == 0);
 }
 
 int main(int argc, char **argv)

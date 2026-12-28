@@ -28,7 +28,7 @@ mkdir -p "$TMP_DIR"
 expect_failure() {
     label="$1"
     shift
-    if sh "$@" > "$TMP_DIR/$label.out" 2>&1; then
+    if sh "$@" > "$TMP_DIR/$label.out" 2>&1 || ! grep -q '^FAIL: ' "$TMP_DIR/$label.out"; then
         cat "$TMP_DIR/$label.out"
         echo "FAIL: expected native audit failure: $label" >&2
         exit 1
@@ -36,6 +36,9 @@ expect_failure() {
     echo "PASS: expected native audit failure: $label"
 }
 
+# The audit reads files, never compiles or runs them. Keep its required
+# lines and ordering in stand-alone excerpts so each omission below tests
+# one requirement even when the self-test runs from an installed package.
 # The same four tools are staged without the source tree's .sh suffix.
 write_smoke_tools() {
     cat > "$1/deneb-printsvc-smoke$2" <<'EOF'
@@ -49,18 +52,10 @@ guarded_prehome() {
 physical_safety_plan() {
     summary "phase=$1-safety kind=physical axes=$axes required_home=$required_home travel=$travel stop_conditions=$stop_conditions rc=0"
 }
-write_active_fixture() {
-    :
-}
-write_preheat_abort_fixture() {
-    :
-}
-write_representative_fixture() {
-    :
-}
-wait_for_abort_idle() {
-    :
-}
+write_active_fixture
+write_preheat_abort_fixture
+write_representative_fixture
+wait_for_abort_idle
 summary "phase=physical-safety-gate rc=2 reason=missing_physical_ok"
 summary "phase=physical-bundle-safety-gate rc=2 reason=missing_physical_bundle_ok count=2"
 summary "phase=representative-fixture-safety-gate rc=2 reason=requires_all_axis_home"
@@ -81,13 +76,8 @@ ALLOW_STOCK_SWITCH="${DENEB_PRINTSVC_STOCK_BASELINE_OK:-0}"
 restore_native() {
     /etc/init.d/deneb-printsvc restart
 }
-find_stock_init() {
-    /home/deneb/backups/deneb-ui/init/printserver.orig
-    /rom/etc/init.d/printserver
-}
-wait_for_stock_api_ready() {
-    :
-}
+/home/deneb/backups/deneb-ui/init/printserver.orig
+/rom/etc/init.d/printserver
 wait_for_stock_api_ready "stock-api-ready"
 EOF
 }
@@ -109,11 +99,7 @@ write_valid_package() {
         "$root/LVGL_LICENSE_TLSF.txt" \
         "$root/LODEPNG_LICENSE.txt"
     write_smoke_tools "$root" ""
-    cat > "$root/deneb-runtime-inventory" <<'EOF'
-#!/bin/sh
-grep -q DENEB_COORDINATOR_DISABLED "$0" 2>/dev/null || true
-# DENEB_COORDINATOR_DISABLED
-EOF
+    printf '%s\n' '#!/bin/sh' '# DENEB_COORDINATOR_DISABLED' > "$root/deneb-runtime-inventory"
     cat > "$root/manifest.txt" <<'EOF'
 package: Deneb_Update_test
 version: test
@@ -135,22 +121,8 @@ write_valid_source() {
         "$root/dfsvc/src" "$root/dfsvc/init" \
         "$root/tools"
 
-    cat > "$root/common/print/print_backend_route.c" <<'EOF'
-#include "print_backend_route.h"
-deneb_print_backend_route_t deneb_print_backend_route_default(void) {
-    return deneb_print_backend_route(DENEB_PRINT_BACKEND_NATIVE);
-}
-EOF
-    cat > "$root/UM2C_MODDING_CHECKLIST.md" <<'EOF'
-- [x] Accepted bounded hardware evidence covers native route ownership,
-  observe-only firmware/temperature telemetry, low-temperature heat/preheat
-  abort, active abort cleanup, bounded pause/resume, generated cluster API
-  upload/start/abort, completion flow drain, native driver RSS reduction,
-  diagnostics-log mitigation, short repeated-job stability, and strict
-  stock/native resource comparison for the current bounded evidence set.
-  /tmp/deneb-stock-d82245c.summary, /tmp/deneb-native-d82245c-observe.summary,
-  and /tmp/deneb-84376b4-stability-complete5.summary are accepted summaries.
-EOF
+    echo 'return deneb_print_backend_route(DENEB_PRINT_BACKEND_NATIVE);' > "$root/common/print/print_backend_route.c"
+    echo '- [x] Accepted bounded hardware evidence covers native route ownership,' > "$root/UM2C_MODDING_CHECKLIST.md"
     cat > "$root/docs/PRINTSVC_EVIDENCE_LEDGER.md" <<'EOF'
 | Gate | Status | Authoritative evidence | Notes |
 | --- | --- | --- | --- |
@@ -159,11 +131,8 @@ EOF
 | Active physical soak memory behavior | Investigated, not promotion-complete | /tmp/deneb-a6fe410-long-active-soak.summary | Longer soak still required. |
 EOF
     cat > "$root/common/print/print_backend_route.h" <<'EOF'
-#define DENEB_PRINT_BACKEND_NATIVE 0
 #define DENEB_PRINTSVC_STATUS_URL "tcp://127.0.0.1:5555"
 #define DENEB_PRINTSVC_COMMAND_URL "tcp://127.0.0.1:5556"
-typedef struct { int backend; } deneb_print_backend_route_t;
-deneb_print_backend_route_t deneb_print_backend_route(int backend);
 EOF
     cat > "$root/common/print/digital_factory_service.h" <<'EOF'
 #ifdef DENEB_IMAGE_STORAGE
@@ -173,61 +142,15 @@ EOF
 #endif
 EOF
     cat > "$root/web/src/df_bridge.c" <<'EOF'
-#include "df_bridge.h"
-#define DF_PAIR_REQUEST_FILE "/tmp/deneb-df-pair-request"
-static void clear_pair_request_file(void) {
-    remove(DF_PAIR_REQUEST_FILE);
-}
-static int ensure_native_connector_started_for_connect(void) {
-    int enable_rc = system(DENEB_DF_INIT " enable >/dev/null 2>&1");
-    int start_rc = system(DENEB_DF_INIT " start >/dev/null 2>&1");
-    if (enable_rc == 0 && start_rc == 0)
-        return 0;
-    clear_pair_request_file();
-    return -1;
-}
-int deneb_df_bridge_run(const char *action, int timeout_seconds, char *out, unsigned long out_size) {
-    if (ensure_native_connector_started_for_connect() != 0) {
-        (void)out;
-        (void)out_size;
-        return -1; /* digitalfactory-start-failed */
-    }
+int enable_rc = system(DENEB_DF_INIT " enable >/dev/null 2>&1");
+int start_rc = system(DENEB_DF_INIT " start >/dev/null 2>&1");
+if (enable_rc == 0 && start_rc == 0)
     return 0;
-}
+remove(DF_PAIR_REQUEST_FILE);
+return -1; /* digitalfactory-start-failed */
 EOF
-    cat > "$root/web/src/df_bridge.h" <<'EOF'
-int deneb_df_bridge_run(const char *action, int timeout_seconds, char *out, unsigned long out_size);
-EOF
-    cat > "$root/dfsvc/src/main.c" <<'EOF'
-int main(void) {
-    return 0;
-}
-EOF
-cat > "$root/dfsvc/init/digitalfactory.init" <<'EOF'
-#!/bin/sh /etc/rc.common
-PROG=/usr/bin/deneb-dfsvc
-boot() {
-    if uci -q get ultimaker.option.cluster_id >/dev/null 2>&1; then
-        start
-    else
-        stop >/dev/null 2>&1 || true
-        disable >/dev/null 2>&1 || true
-    fi
-}
-start_service() {
-    procd_open_instance
-    procd_set_param command "$PROG"
-    procd_close_instance
-}
-EOF
-    cat > "$root/ui/CMakeLists.txt" <<'EOF'
-add_executable(deneb-ui src/main.c)
-EOF
-    cat > "$root/ui/src/main.c" <<'EOF'
-int main(void) {
-    return 0;
-}
-EOF
+    echo 'uci -q get ultimaker.option.cluster_id' > "$root/dfsvc/init/digitalfactory.init"
+    echo 'add_executable(deneb-ui src/main.c)' > "$root/ui/CMakeLists.txt"
     cat > "$root/ui/build-package.sh" <<'EOF'
 #!/bin/sh
 DENEB_RELEASE_CHANNEL="${DENEB_RELEASE_CHANNEL:-experimental}"
@@ -270,17 +193,10 @@ sh "$repo_root/tools/write-native-sbom.sh" "$package"
 bash "$repo_root/tools/write-package-checksum.sh" "$package"
 printf 'Verified native-only print service package: %s\n' "$package"
 EOF
-    cat > "$root/tools/deneb-python-runtime-inventory.sh" <<'EOF'
-#!/bin/sh
-# DENEB_COORDINATOR_DISABLED
-EOF
+    printf '%s\n' '#!/bin/sh' '# DENEB_COORDINATOR_DISABLED' > "$root/tools/deneb-python-runtime-inventory.sh"
     cat > "$root/tools/deneb-printsvc-release-gate-selftest.sh" <<'EOF'
 #!/bin/sh
-PACKAGE_VERSION="release-gate-selftest.$$"
-PACKAGE_STAGING="/tmp/Deneb_Update_${PACKAGE_VERSION}"
-cleanup() {
-    rm -rf "$PACKAGE_STAGING"
-}
+rm -rf "$PACKAGE_STAGING"
 DENEB_PACKAGE_VERSION_OVERRIDE="$PACKAGE_VERSION"
 nightly_invalid_stock_summary
 nightly_invalid_native_summary
@@ -296,7 +212,7 @@ generated low-temperature preheat-abort fixture
 generated bounded representative XYZ fixture
 smoke_rejects_representative_without_all_axis_home
 EOF
-cat > "$root/ui/installer/update.sh" <<'EOF'
+    cat > "$root/ui/installer/update.sh" <<'EOF'
 #!/bin/sh
 DENEB_COORDINATOR_DISABLED=1
 deneb-printsvc-native-audit --package-dir /tmp/update
@@ -320,62 +236,25 @@ configure_digitalfactory_boot
 native_printsvc_release_gate: non-experimental packages require verified stock/native smoke summaries with strict resource reduction
 EOF
     cat > "$root/ui/src/screens/screen_digital_factory.c" <<'EOF'
-void connect_cb(void) {
-    /usr/bin/deneb-api digital-factory connect
-    /usr/bin/deneb-api digital-factory disconnect
-}
+/usr/bin/deneb-api digital-factory connect
+/usr/bin/deneb-api digital-factory disconnect
 EOF
-    cat > "$root/web/CMakeLists.txt" <<'EOF'
-add_executable(deneb-api src/main.c src/df_bridge.c)
-EOF
+    echo 'add_executable(deneb-api src/main.c src/df_bridge.c)' > "$root/web/CMakeLists.txt"
     cat > "$root/web/src/main.c" <<'EOF'
-int deneb_df_bridge_run(const char *action, int timeout_seconds, char *out, unsigned long out_size);
-int main(int argc, char **argv) {
-    if (argc > 1 && argv[1][0] && "digital-factory"[0]) {
-        return deneb_df_bridge_run("status", 3, 0, 0);
-    }
-    return 0;
-}
+if (!strcmp(argv[1], "digital-factory"))
+    return deneb_df_bridge_run("status", 3, 0, 0);
 EOF
-    cat > "$root/web/src/api_http.c" <<'EOF'
-void api_http(void) {}
-EOF
-    cat > "$root/printsvc/init/deneb-printsvc.init" <<'EOF'
-#!/bin/sh /etc/rc.common
-start() { /usr/bin/deneb-printsvc; }
-EOF
-cat > "$root/web/init/deneb-web.init" <<'EOF'
-#!/bin/sh /etc/rc.common
-API_PROG=/usr/bin/deneb-api
+    cat > "$root/web/init/deneb-web.init" <<'EOF'
 API_SOCK=/var/run/deneb-api.sock
-start_service() {
-    /etc/init.d/deneb-api start
-    [ -S "$API_SOCK" ] || true
-    procd_open_instance web
-    /usr/sbin/lighttpd -f /etc/deneb/lighttpd.conf -D
-    procd_close_instance
-}
+/etc/init.d/deneb-api start
+procd_open_instance web
 EOF
-    cat > "$root/web/init/deneb-api.init" <<'EOF'
-#!/bin/sh /etc/rc.common
-PROG=/usr/bin/deneb-api
-start_service() {
-    procd_open_instance
-    procd_set_param command "$PROG"
-    procd_close_instance
-}
-EOF
-    cat > "$root/web/init/deneb-mdns.init" <<'EOF'
-#!/bin/sh /etc/rc.common
-PROG=/usr/bin/deneb-mdns
-start_service() {
-    local mdns_enabled=$(uci -q get deneb.mdns.enabled 2>/dev/null || echo "1")
-    [ "$mdns_enabled" = "1" ] || return 0
-    procd_open_instance
-    procd_set_param command "$PROG"
-    procd_close_instance
-}
-EOF
+
+    # These paths only need to exist or be free of disallowed dependencies.
+    touch "$root/web/src/df_bridge.h" "$root/dfsvc/src/main.c" \
+        "$root/ui/src/main.c" "$root/web/src/api_http.c" \
+        "$root/printsvc/init/deneb-printsvc.init" \
+        "$root/web/init/deneb-api.init" "$root/web/init/deneb-mdns.init"
     touch "$root/ui/src/native_client.c" \
         "$root/ui/init/deneb-ui.init" \
         "$root/web/src/native_client.c" \
@@ -599,18 +478,22 @@ if grep -Eq '^\| `(100|107|108)` \|' "$TMP_DIR/runtime-inventory.out"; then
 fi
 echo "PASS: runtime inventory identifies interpreters and classifies their structured arguments"
 
+expect_incomplete_scan() {
+    capture_runtime_inventory
+    grep -F "Inventory incomplete. Could not $1." "$TMP_DIR/runtime-inventory.out" >/dev/null
+    if grep -Fq 'no live Python process found' "$TMP_DIR/runtime-inventory.out"; then
+        echo "FAIL: runtime inventory reported absence with $RUNTIME_SELFTEST_PROC" >&2
+        exit 1
+    fi
+}
+
 RUNTIME_SELFTEST_PROC="$TMP_DIR/runtime-inventory-no-python"
 write_runtime_process 201 "" Z 0 dead
 write_runtime_process 202 "" I 2097152 kworker
 capture_runtime_inventory
 grep -F '| none | none | no live Python process found |' "$TMP_DIR/runtime-inventory.out" >/dev/null
 write_runtime_process 203 "" S 0 unknown
-capture_runtime_inventory
-grep -F 'Inventory incomplete. Could not inspect all live processes (1 unresolved).' "$TMP_DIR/runtime-inventory.out" >/dev/null
-if grep -Fq 'no live Python process found' "$TMP_DIR/runtime-inventory.out"; then
-    echo "FAIL: runtime inventory reported absence when an executable could not be inspected" >&2
-    exit 1
-fi
+expect_incomplete_scan 'inspect all live processes (1 unresolved)'
 echo "PASS: runtime inventory distinguishes complete scans from unreadable processes"
 
 RUNTIME_SELFTEST_PROC="$TMP_DIR/runtime-inventory-transition"
@@ -626,21 +509,11 @@ fi
 printf '%s\n' "$target"
 EOF
 chmod +x "$RUNTIME_SELFTEST_BIN/readlink"
-capture_runtime_inventory
-grep -F 'Inventory incomplete. Could not inspect all live processes (1 unresolved).' "$TMP_DIR/runtime-inventory.out" >/dev/null
-if grep -Fq 'no live Python process found' "$TMP_DIR/runtime-inventory.out"; then
-    echo "FAIL: runtime inventory reported absence after a live executable changed" >&2
-    exit 1
-fi
+expect_incomplete_scan 'inspect all live processes (1 unresolved)'
 echo "PASS: runtime inventory detects a live process switching executable"
 
 RUNTIME_SELFTEST_PROC="$TMP_DIR/runtime-inventory-missing"
-capture_runtime_inventory
-grep -F 'Inventory incomplete. Could not enumerate the process directory.' "$TMP_DIR/runtime-inventory.out" >/dev/null
-if grep -Fq 'no live Python process found' "$TMP_DIR/runtime-inventory.out"; then
-    echo "FAIL: runtime inventory reported absence without a process directory" >&2
-    exit 1
-fi
+expect_incomplete_scan 'enumerate the process directory'
 echo "PASS: runtime inventory detects an unavailable process directory"
 
 RUNTIME_SELFTEST_PROC="$TMP_DIR/runtime-inventory-listing"

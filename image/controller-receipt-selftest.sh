@@ -69,6 +69,7 @@ echo 'PASS: only boot acts, and it runs before the print service'
 # 3. Run "boot" against a stand-in verifier in a private directory.
 root="$tmp/root"
 copy="$tmp/hook"
+# By default verification succeeds without any diagnostic.
 make_root() {
     rm -rf -- "$root"
     mkdir -p "$root/etc/deneb" "$root/share" "$root/sbin" "$root/dev" "$root/gpio"
@@ -124,7 +125,8 @@ if [ -f "$root/answer.err" ]; then cat "$root/answer.err" >&2; fi
 exit "$(cat "$root/answer.status")"
 STANDIN
     chmod +x "$root/sbin/verify"
-    echo 0 > "$root/answer.status"
+    echo "${1:-0}" > "$root/answer.status"
+    if [[ $# == 2 ]]; then printf '%s\n' "$2" > "$root/answer.err"; fi
     : > "$root/log"
 }
 
@@ -192,13 +194,11 @@ CALL
         fail "$shell: $1: not logged as $3"
 }
 
-# usage: repair_root  (other firmware, in an image with the panel notice)
+# A mismatch in an image with a panel notice. $1 selects the repair outcome.
 repair_root() {
-    make_root
-    echo 10 > "$root/answer.status"
-    echo 'Flash mismatch at byte 0x00ca7' > "$root/answer.err"
+    make_root 10 'Flash mismatch at byte 0x00ca7'
     echo notice > "$root/share/notice"
-    echo 0 > "$root/repair.status"
+    echo "${1:-0}" > "$root/repair.status"
 }
 expect_repair() {
     run_boot "$1"
@@ -255,9 +255,7 @@ for shell in "${shells[@]}"; do
     # still leads to a refusal. After the rename there is a receipt.
     for left in created partial complete link; do
         for status in 0 10; do
-            make_root
-            echo "$status" > "$root/answer.status"
-            echo 'Flash mismatch at byte 0x11888' > "$root/answer.err"
+            make_root "$status" 'Flash mismatch at byte 0x11888'
             case $left in
             created) : > "$root/etc/deneb/$unfinished" ;;
             partial) echo ha > "$root/etc/deneb/$unfinished" ;;
@@ -285,30 +283,22 @@ for shell in "${shells[@]}"; do
     echo hash > "$root/etc/deneb/$unfinished"
     expect_not_run "receipt beside an unfinished one"
 
-    make_root
-    echo 10 > "$root/answer.status"
-    echo 'Flash mismatch at byte 0x11888' > "$root/answer.err"
+    make_root 10 'Flash mismatch at byte 0x11888'
     expect_run "other firmware" 'the controller holds other firmware (Flash mismatch at byte 0x11888); nothing was written' err
     for status in 2 6 14 15 17 18 126; do
-        make_root
-        echo "$status" > "$root/answer.status"
-        printf 'first line\nsecond line\n' > "$root/answer.err"
+        make_root "$status" $'first line\nsecond line'
         expect_run "status $status" "the controller check failed with status $status (first line second line); the printer refuses commands" err
     done
 
     # Status 16: the receipt is in place and the print service will use
     # it. The log must not say that the printer refuses commands.
-    make_root
-    echo 16 > "$root/answer.status"
+    make_root 16 'Controller receipt published but directory sync failed'
     : > "$root/answer.receipt"
-    echo 'Controller receipt published but directory sync failed' > "$root/answer.err"
     expect_run "receipt written, sync uncertain" 'the receipt is written but may not survive a power loss' warn
     if grep -Fq 'refuses commands' "$root/log"; then fail "$shell: status 16 logged as a refusal"; fi
     # Any other failure that leaves a receipt behind is not called a refusal either.
-    make_root
-    echo 17 > "$root/answer.status"
+    make_root 17 'Controller receipt or staging file already exists'
     : > "$root/answer.receipt"
-    echo 'Controller receipt or staging file already exists' > "$root/answer.err"
     expect_run "failure with a receipt" 'failed with status 17 (Controller receipt or staging file already exists), yet a receipt exists' err
     if grep -Fq 'refuses commands' "$root/log"; then fail "$shell: a failure with a receipt logged as a refusal"; fi
 
@@ -316,14 +306,12 @@ for shell in "${shells[@]}"; do
     # The settings are on flash and the notice is up before it starts.
     repair_root
     expect_repair "repair" 'the carried firmware was written to the controller and read back; receipt created' notice
-    repair_root
-    echo 16 > "$root/repair.status"
+    repair_root 16
     expect_repair "repair, sync uncertain" 'the controller holds the carried firmware; the receipt is written but may not survive a power loss' warn
     if grep -Fq 'refuses commands' "$root/log"; then fail "$shell: a repair with a receipt logged as a refusal"; fi
     # Nothing had to be written after all. The log must not blame the
     # readback, speak of a write or call it a refusal.
-    repair_root
-    echo 23 > "$root/repair.status"
+    repair_root 23
     expect_repair "repair not needed" 'two more complete readbacks match the carried firmware; nothing was written; receipt created' warn
     if grep -Eq 'refuses commands|did not read the same|was written to' "$root/log"; then
         fail "$shell: a repair that was not needed is logged as something else: $(< "$root/log")"
@@ -333,8 +321,7 @@ for shell in "${shells[@]}"; do
                 '22:the controller did not take the stop instruction, so no other page was changed' \
                 '10:the controller repair failed with status 10 (first line second line)' \
                 '13:the controller repair failed with status 13 (first line second line)'; do
-        repair_root
-        echo "${case%%:*}" > "$root/repair.status"
+        repair_root "${case%%:*}"
         printf 'first line\nsecond line\n' > "$root/repair.err"
         expect_repair "repair status ${case%%:*}" "${case#*:}" err
         grep -Fq 'refuses commands' "$root/log" || fail "$shell: repair status ${case%%:*}: the refusal is not logged"
@@ -370,19 +357,15 @@ for shell in "${shells[@]}"; do
     ln -s missing "$root/etc/deneb/.write.3"
     expect_no_repair "last attempt is a dangling link" 'every attempt to write the controller failed'
 
-    # Nobody could be told: nothing is written, and no file takes the
-    # place of a missing panel.
-    repair_root
-    rm -- "$root/dev/panel"
-    run_boot "no panel"
-    grep -Fq 'the panel cannot show the notice; nothing was written' "$root/log" || fail "$shell: no panel: not logged"
-    if grep -Fq -- --repair-installed "$root/steps"; then fail "$shell: no panel: the repair ran"; fi
-    [[ ! -e $root/dev/panel ]] || fail "$shell: no panel: a file was created"
-    repair_root
-    rm -- "$root/dev/panel"
-    ln -s /dev/full "$root/dev/panel"
-    run_boot "panel error"
-    grep -Fq 'the panel cannot show the notice; nothing was written' "$root/log" || fail "$shell: panel error: not logged"
-    if grep -Fq -- --repair-installed "$root/steps"; then fail "$shell: panel error: the repair ran"; fi
+    # Nobody could be told. No repair may start or recreate a missing panel.
+    for panel in 'no panel' 'panel error'; do
+        repair_root
+        rm -- "$root/dev/panel"
+        if [[ $panel == 'panel error' ]]; then ln -s /dev/full "$root/dev/panel"; fi
+        run_boot "$panel"
+        grep -Fq 'the panel cannot show the notice; nothing was written' "$root/log" || fail "$shell: $panel: not logged"
+        if grep -Fq -- --repair-installed "$root/steps"; then fail "$shell: $panel: the repair ran"; fi
+        [[ $panel != 'no panel' || ! -e $root/dev/panel ]] || fail "$shell: a panel file was created"
+    done
 done
 printf 'PASS: boot under %s\n' "${shells[*]}"

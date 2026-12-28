@@ -331,60 +331,30 @@ check_fixture_cycles() {
 }
 
 write_complete_fixture() {
-    path="$1"
-    cycle_count="$2"
-
-    check_fixture_cycles "$cycle_count" 480 Z || return 2
-
-    mkdir -p "$(dirname "$path")" 2>/dev/null || true
-    {
-        printf '; Deneb native print-service completion smoke fixture\n'
-        printf '; Old-Marlin-safe, no heat, no extrusion, no dwell.\n'
-        printf '; G280 S1 keeps stock print_service.py from adding cold prime extrusion.\n'
-        printf '; Homes Z once to max, then performs bounded relative moves away from max.\n'
-        printf 'G280 S1\n'
-        printf 'G28 Z\n'
-        printf 'G91\n'
-        i=1
-        while [ "$i" -le "$cycle_count" ]; do
-            printf 'G1 Z-0.20 F30\n'
-            i=$((i + 1))
-        done
-        printf 'G90\n'
-        printf 'M114\n'
-    } >"$path" || return 1
-    return 0
+    printf '; Homes Z once to max, then performs bounded relative moves away from max.\n'
+    printf '%s\n' 'G280 S1' 'G28 Z' G91
+    i=1
+    while [ "$i" -le "$1" ]; do
+        printf 'G1 Z-0.20 F30\n'
+        i=$((i + 1))
+    done
+    printf 'G90\n'
 }
 
 write_active_fixture() {
-    path="$1"
-    cycle_count="$2"
-
-    check_fixture_cycles "$cycle_count" 480 Z || return 2
-
-    mkdir -p "$(dirname "$path")" 2>/dev/null || true
-    {
-        printf '; Deneb native print-service active smoke fixture\n'
-        printf '; Old-Marlin-safe, no heat, no extrusion, no dwell.\n'
-        printf '; G280 S1 keeps stock print_service.py from adding cold prime extrusion.\n'
-        printf '; Requires the smoke harness pre-home step; moves only away from homed Z max.\n'
-        printf '; Keep XYZ in absolute mode so pause/resume matches Cura-style jobs.\n'
-        printf 'G280 S1\n'
-        printf 'G90\n'
-        i=1
-        while [ "$i" -le "$cycle_count" ]; do
-            # Leave room for the normal 3 mm completion lift. Approach the
-            # first target at 5 mm/s before the slow 0.1 mm increments.
-            z_tenths=$((1850 - (i - 1)))
-            feed=15
-            if [ "$i" -eq 1 ]; then feed=300; fi
-            printf 'G1 Z%d.%01d F%d\n' \
-                $((z_tenths / 10)) $((z_tenths % 10)) "$feed"
-            i=$((i + 1))
-        done
-        printf 'M114\n'
-    } >"$path" || return 1
-    return 0
+    printf '; Requires the smoke harness pre-home step; moves only away from homed Z max.\n'
+    printf '; Keep XYZ in absolute mode so pause/resume matches Cura-style jobs.\n'
+    printf '%s\n' 'G280 S1' G90
+    # Leave room for the normal 3 mm completion lift. Approach the
+    # first target at 5 mm/s before the slow 0.1 mm increments.
+    feed=300
+    i=0
+    while [ "$i" -lt "$1" ]; do
+        z_tenths=$((1850 - i))
+        printf 'G1 Z%d.%01d F%d\n' $((z_tenths / 10)) $((z_tenths % 10)) "$feed"
+        feed=15
+        i=$((i + 1))
+    done
 }
 
 write_preheat_abort_fixture() {
@@ -409,33 +379,41 @@ write_preheat_abort_fixture() {
 }
 
 write_representative_fixture() {
-    path="$1"
-    cycle_count="$2"
+    printf '; Requires smoke harness --prehome-action home before upload.\n'
+    printf '%s\n' 'G280 S1' G90
+    i=1
+    while [ "$i" -le "$1" ]; do
+        case $((i % 4)) in
+            1) printf 'G1 X30.0 Y30.0 Z185.0 F1800\n' ;;
+            2) printf 'G1 X150.0 Y30.0 Z184.8 F1800\n' ;;
+            3) printf 'G1 X150.0 Y150.0 Z184.6 F1800\n' ;;
+            0) printf 'G1 X30.0 Y150.0 Z184.4 F1800\n' ;;
+        esac
+        i=$((i + 1))
+    done
+}
 
-    check_fixture_cycles "$cycle_count" 120 XYZ || return 2
-
-    mkdir -p "$(dirname "$path")" 2>/dev/null || true
+write_travel_fixture() {
+    case "$1" in
+        completion|active) check_fixture_cycles "$3" 480 Z || return 2 ;;
+        "representative XYZ") check_fixture_cycles "$3" 120 XYZ || return 2 ;;
+        *) return 2 ;;
+    esac
+    mkdir -p "$(dirname "$2")" 2>/dev/null || true
     {
-        printf '; Deneb native print-service representative XYZ smoke fixture\n'
-        printf '; DENEB_REPRESENTATIVE_XYZ_FIXTURE=1\n'
+        printf '; Deneb native print-service %s smoke fixture\n' "$1"
+        if [ "$1" = "representative XYZ" ]; then
+            printf '; DENEB_REPRESENTATIVE_XYZ_FIXTURE=1\n'
+        fi
         printf '; Old-Marlin-safe, no heat, no extrusion, no dwell.\n'
         printf '; G280 S1 keeps stock print_service.py from adding cold prime extrusion.\n'
-        printf '; Requires smoke harness --prehome-action home before upload.\n'
-        printf 'G280 S1\n'
-        printf 'G90\n'
-        i=1
-        while [ "$i" -le "$cycle_count" ]; do
-            case $((i % 4)) in
-                1) printf 'G1 X30.0 Y30.0 Z185.0 F1800\n' ;;
-                2) printf 'G1 X150.0 Y30.0 Z184.8 F1800\n' ;;
-                3) printf 'G1 X150.0 Y150.0 Z184.6 F1800\n' ;;
-                0) printf 'G1 X30.0 Y150.0 Z184.4 F1800\n' ;;
-            esac
-            i=$((i + 1))
-        done
+        case "$1" in
+            completion) write_complete_fixture "$3" ;;
+            active) write_active_fixture "$3" ;;
+            "representative XYZ") write_representative_fixture "$3" ;;
+        esac
         printf 'M114\n'
-    } >"$path" || return 1
-    return 0
+    } >"$2" || return 1
 }
 
 fixture_has_representative_geometry() {
@@ -460,12 +438,12 @@ finish_fixture() {
 }
 
 if [ "$MAKE_COMPLETE_FIXTURE" = "1" ]; then
-    write_complete_fixture "$MAKE_COMPLETE_FIXTURE_PATH" "$MAKE_COMPLETE_FIXTURE_CYCLES"
+    write_travel_fixture completion "$MAKE_COMPLETE_FIXTURE_PATH" "$MAKE_COMPLETE_FIXTURE_CYCLES"
     finish_fixture "$?" complete "$MAKE_COMPLETE_FIXTURE_PATH" G1_Z complete-job "$MAKE_COMPLETE_FIXTURE_CYCLES"
 fi
 
 if [ "$MAKE_ACTIVE_FIXTURE" = "1" ]; then
-    write_active_fixture "$MAKE_ACTIVE_FIXTURE_PATH" "$MAKE_ACTIVE_FIXTURE_CYCLES"
+    write_travel_fixture active "$MAKE_ACTIVE_FIXTURE_PATH" "$MAKE_ACTIVE_FIXTURE_CYCLES"
     finish_fixture "$?" active "$MAKE_ACTIVE_FIXTURE_PATH" G1_Z active-job "$MAKE_ACTIVE_FIXTURE_CYCLES"
 fi
 
@@ -475,38 +453,21 @@ if [ "$MAKE_PREHEAT_ABORT_FIXTURE" = "1" ]; then
 fi
 
 if [ "$MAKE_REPRESENTATIVE_FIXTURE" = "1" ]; then
-    write_representative_fixture "$MAKE_REPRESENTATIVE_FIXTURE_PATH" "$MAKE_REPRESENTATIVE_FIXTURE_CYCLES"
+    write_travel_fixture "representative XYZ" "$MAKE_REPRESENTATIVE_FIXTURE_PATH" "$MAKE_REPRESENTATIVE_FIXTURE_CYCLES"
     finish_fixture "$?" representative "$MAKE_REPRESENTATIVE_FIXTURE_PATH" G1_XYZ \
         "representative XYZ" "$MAKE_REPRESENTATIVE_FIXTURE_CYCLES"
 fi
 
-physical_phase_requested() {
-    [ "$RUN_HEAT" = "1" ] ||
-    [ "$RUN_MOTION" = "1" ] ||
-    [ "$RUN_MACRO" = "1" ] ||
-    [ "$RUN_LOCAL_JOB" = "1" ] ||
-    [ "$RUN_JOB" = "1" ] ||
-    [ "$RUN_CURA_JOB" = "1" ] ||
-    [ "$RUN_PREHEAT_ABORT" = "1" ] ||
-    [ "$RUN_ACTIVE_ABORT" = "1" ] ||
-    [ "$RUN_COMPLETE_JOB" = "1" ]
-}
+# Use one list of phase switches for both acknowledgement checks.
+PHYSICAL_PHASE_COUNT=0
+for requested in "$RUN_HEAT" "$RUN_MOTION" "$RUN_MACRO" "$RUN_LOCAL_JOB" "$RUN_JOB" \
+                 "$RUN_CURA_JOB" "$RUN_PREHEAT_ABORT" "$RUN_ACTIVE_ABORT" "$RUN_COMPLETE_JOB"; do
+    if [ "$requested" = 1 ]; then
+        PHYSICAL_PHASE_COUNT=$((PHYSICAL_PHASE_COUNT + 1))
+    fi
+done
 
-physical_phase_count() {
-    count=0
-    [ "$RUN_HEAT" = "1" ] && count=$((count + 1))
-    [ "$RUN_MOTION" = "1" ] && count=$((count + 1))
-    [ "$RUN_MACRO" = "1" ] && count=$((count + 1))
-    [ "$RUN_LOCAL_JOB" = "1" ] && count=$((count + 1))
-    [ "$RUN_JOB" = "1" ] && count=$((count + 1))
-    [ "$RUN_CURA_JOB" = "1" ] && count=$((count + 1))
-    [ "$RUN_PREHEAT_ABORT" = "1" ] && count=$((count + 1))
-    [ "$RUN_ACTIVE_ABORT" = "1" ] && count=$((count + 1))
-    [ "$RUN_COMPLETE_JOB" = "1" ] && count=$((count + 1))
-    printf '%s\n' "$count"
-}
-
-if physical_phase_requested && [ "$PHYSICAL_OK" != "1" ]; then
+if [ "$PHYSICAL_PHASE_COUNT" -gt 0 ] && [ "$PHYSICAL_OK" != "1" ]; then
     say "ERROR: physical printer phase requested without --physical-ok"
     say "Refusing to heat, home, move axes, start jobs, or run macros without an explicit supervised-machine acknowledgement."
     summary "phase=physical-safety-gate rc=2 reason=missing_physical_ok"
@@ -531,7 +492,6 @@ if { [ "$RUN_JOB" = "1" ] && fixture_has_representative_geometry "$JOB_PATH"; } 
     fi
 fi
 
-PHYSICAL_PHASE_COUNT="$(physical_phase_count)"
 if [ "$PHYSICAL_PHASE_COUNT" -gt 1 ] && [ "$PHYSICAL_BUNDLE_OK" != "1" ]; then
     say "ERROR: multiple physical printer phases requested without --physical-bundle-ok"
     say "Refusing bundled physical validation by default; split the run into supervised single-purpose checks."
@@ -616,22 +576,15 @@ sanitize_summary_value() {
     printf '%s' "$1" | tr -d '\r\n"' | sed 's/[^A-Za-z0-9_.:-]/_/g'
 }
 
-extract_json_string_field() {
-    raw="$1"
-    key="$2"
-
-    value="$(printf '%s' "$raw" |
-        sed -n "s/.*\"$key\"[[:space:]]*:[[:space:]]*\"\\([^\"]*\\)\".*/\\1/p" |
-        head -n 1)"
-    sanitize_summary_value "$value"
-}
-
-extract_json_number_field() {
-    raw="$1"
-    key="$2"
-
-    value="$(printf '%s' "$raw" |
-        sed -n "s/.*\"$key\"[[:space:]]*:[[:space:]]*\\(-\\{0,1\\}[0-9][0-9.]*\\).*/\\1/p" |
+extract_json_field() {
+    case "$3" in
+        string) pattern='"\([^"]*\)"' ;;
+        number) pattern='\(-\{0,1\}[0-9][0-9.]*\)' ;;
+        bool) pattern='\(true\|false\)' ;;
+        *) return 1 ;;
+    esac
+    value="$(printf '%s' "$1" |
+        sed -n "s/.*\"$2\"[[:space:]]*:[[:space:]]*$pattern.*/\\1/p" |
         head -n 1)"
     sanitize_summary_value "$value"
 }
@@ -641,16 +594,6 @@ extract_json_position_z() {
 
     value="$(printf '%s' "$raw" |
         sed -n 's/.*"position"[[:space:]]*:{[^}]*"z"[[:space:]]*:[[:space:]]*\(-\{0,1\}[0-9][0-9.]*\).*/\1/p' |
-        head -n 1)"
-    sanitize_summary_value "$value"
-}
-
-extract_json_bool_field() {
-    raw="$1"
-    key="$2"
-
-    value="$(printf '%s' "$raw" |
-        sed -n "s/.*\"$key\"[[:space:]]*:[[:space:]]*\\(true\\|false\\).*/\\1/p" |
         head -n 1)"
     sanitize_summary_value "$value"
 }
@@ -1005,10 +948,10 @@ firmware_proof() {
         nozzle_raw="$(cat "$nozzle_file" 2>/dev/null || true)"
         air_raw="$(cat "$air_file" 2>/dev/null || true)"
 
-        bed_current="$(extract_json_number_field "$bed_raw" current)"
-        nozzle_current="$(extract_json_number_field "$nozzle_raw" current)"
-        topcap_current="$(extract_json_number_field "$air_raw" current)"
-        [ -n "$topcap_current" ] || topcap_current="$(extract_json_number_field "$root_raw" current)"
+        bed_current="$(extract_json_field "$bed_raw" current number)"
+        nozzle_current="$(extract_json_field "$nozzle_raw" current number)"
+        topcap_current="$(extract_json_field "$air_raw" current number)"
+        [ -n "$topcap_current" ] || topcap_current="$(extract_json_field "$root_raw" current number)"
         if positive_number_value "$bed_current" &&
            positive_number_value "$nozzle_current" &&
            positive_number_value "$topcap_current"; then
@@ -1018,26 +961,21 @@ firmware_proof() {
         elapsed=$((elapsed + interval))
     done
 
-    if [ -s "$root_file" ]; then cat "$root_file" >>"$LOG"; printf '\n' >>"$LOG"; fi
-    if [ -s "$bed_file" ]; then cat "$bed_file" >>"$LOG"; printf '\n' >>"$LOG"; fi
-    if [ -s "$nozzle_file" ]; then cat "$nozzle_file" >>"$LOG"; printf '\n' >>"$LOG"; fi
-    if [ -s "$air_file" ]; then cat "$air_file" >>"$LOG"; printf '\n' >>"$LOG"; fi
+    for response in "$root_file" "$bed_file" "$nozzle_file" "$air_file"; do
+        append_response "$response"
+    done
 
-    firmware="$(extract_json_string_field "$root_raw" firmware)"
-    machine_type="$(extract_json_string_field "$root_raw" machine_type)"
-    [ -n "$machine_type" ] || machine_type="$(extract_json_string_field "$root_raw" machineType)"
-    pcb_id="$(extract_json_number_field "$root_raw" pcb_id)"
-    [ -n "$pcb_id" ] || pcb_id="$(extract_json_number_field "$root_raw" pcbId)"
-    pcb_id_valid="$(extract_json_bool_field "$root_raw" pcb_id_valid)"
-    [ -n "$pcb_id_valid" ] || pcb_id_valid="$(extract_json_bool_field "$root_raw" pcbIdValid)"
+    firmware="$(extract_json_field "$root_raw" firmware string)"
+    machine_type="$(extract_json_field "$root_raw" machine_type string)"
+    [ -n "$machine_type" ] || machine_type="$(extract_json_field "$root_raw" machineType string)"
+    pcb_id="$(extract_json_field "$root_raw" pcb_id number)"
+    [ -n "$pcb_id" ] || pcb_id="$(extract_json_field "$root_raw" pcbId number)"
+    pcb_id_valid="$(extract_json_field "$root_raw" pcb_id_valid bool)"
+    [ -n "$pcb_id_valid" ] || pcb_id_valid="$(extract_json_field "$root_raw" pcbIdValid bool)"
     status_value="$(extract_status_value "$root_raw")"
-    bed_current="$(extract_json_number_field "$bed_raw" current)"
-    bed_target="$(extract_json_number_field "$bed_raw" target)"
-    nozzle_current="$(extract_json_number_field "$nozzle_raw" current)"
-    nozzle_target="$(extract_json_number_field "$nozzle_raw" target)"
-    topcap_present="$(extract_json_bool_field "$root_raw" present)"
-    topcap_current="$(extract_json_number_field "$air_raw" current)"
-    [ -n "$topcap_current" ] || topcap_current="$(extract_json_number_field "$root_raw" current)"
+    bed_target="$(extract_json_field "$bed_raw" target number)"
+    nozzle_target="$(extract_json_field "$nozzle_raw" target number)"
+    topcap_present="$(extract_json_field "$root_raw" present bool)"
     if ! positive_number_value "$bed_current" ||
        ! positive_number_value "$nozzle_current" ||
        ! positive_number_value "$topcap_current"; then
@@ -1139,10 +1077,10 @@ printer_native_idle_flow_step() {
         raw_body="$(cat "$body_file" 2>/dev/null || true)"
         body_value="$(sanitize_summary_value "$raw_body")"
         status_value="$(extract_status_value "$raw_body")"
-        native_active="$(extract_json_bool_field "$raw_body" native_active)"
-        native_stop_allowed="$(extract_json_bool_field "$raw_body" native_stop_allowed)"
-        flow_inflight="$(extract_json_number_field "$raw_body" flow_inflight)"
-        flow_resend="$(extract_json_number_field "$raw_body" flow_resend)"
+        native_active="$(extract_json_field "$raw_body" native_active bool)"
+        native_stop_allowed="$(extract_json_field "$raw_body" native_stop_allowed bool)"
+        flow_inflight="$(extract_json_field "$raw_body" flow_inflight number)"
+        flow_resend="$(extract_json_field "$raw_body" flow_resend number)"
 
         if [ "$rc" = "0" ] &&
            [ "$status_value" = "idle" ] &&

@@ -54,23 +54,17 @@ tail -c +41 -- "$6"
 EOF
 chmod +x "$fake_dtc"
 
-write_be32() {
-    local val=$1 b0 b1 b2 b3
-    b0=$(printf '%03o' $(( (val >> 24) & 255 )))
-    b1=$(printf '%03o' $(( (val >> 16) & 255 )))
-    b2=$(printf '%03o' $(( (val >> 8) & 255 )))
-    b3=$(printf '%03o' $(( val & 255 )))
-    printf '%b' "\\0${b0}\\0${b1}\\0${b2}\\0${b3}"
+# DTB fields are big-endian and MIPS instructions little-endian.
+write_word() {
+    local value=$1 bit octet
+    shift
+    for bit; do
+        printf -v octet '%03o' "$((value >> bit & 255))"
+        printf '%b' "\\$octet"
+    done
 }
-
-write_le32() {
-    local val=$1 b0 b1 b2 b3
-    b0=$(printf '%03o' $(( val & 255 )))
-    b1=$(printf '%03o' $(( (val >> 8) & 255 )))
-    b2=$(printf '%03o' $(( (val >> 16) & 255 )))
-    b3=$(printf '%03o' $(( (val >> 24) & 255 )))
-    printf '%b' "\\0${b0}\\0${b1}\\0${b2}\\0${b3}"
-}
+write_be32() { write_word "$1" 24 16 8 0; }
+write_le32() { write_word "$1" 0 8 16 24; }
 
 make_dtb() {
     local out=$1 dts_src=$2 body_size total_size
@@ -105,6 +99,20 @@ make_raw_kernel() {
 make_raw_image() {
     local out=$1 dtb=$2 kernel=$3
     cat -- "$kernel" "$dtb" > "$out"
+}
+
+# Keep the flash map independent of the production tree and the checker.
+partition() {
+    printf '\n\t\t\t\t\tpartition@%x {\n' "$2"
+    if [[ $1 == firmware ]]; then
+        printf '\t\t\t\t\t\tcompatible = "denx,uimage";\n'
+    fi
+    cat <<EOF
+						label = "$1";
+						reg = <$2 $3>;
+						read-only;
+					};
+EOF
 }
 
 clean_dts="$tmp/clean.dts"
@@ -208,37 +216,15 @@ cat > "$clean_dts" <<'EOF'
 
 				partitions {
 					compatible = "fixed-partitions";
-
-					partition@0 {
-						label = "u-boot";
-						reg = <0x00 0x30000>;
-						read-only;
-					};
-
-					partition@30000 {
-						label = "u-boot-env";
-						reg = <0x30000 0x10000>;
-						read-only;
-					};
-
-					partition@40000 {
-						label = "factory";
-						reg = <0x40000 0x10000>;
-						read-only;
-					};
-
-					partition@50000 {
-						compatible = "denx,uimage";
-						label = "firmware";
-						reg = <0x50000 0x1f30000>;
-						read-only;
-					};
-
-					partition@1f80000 {
-						label = "user";
-						reg = <0x1f80000 0x80000>;
-						read-only;
-					};
+EOF
+{
+    partition u-boot     0x00      0x30000
+    partition u-boot-env 0x30000   0x10000
+    partition factory    0x40000   0x10000
+    partition firmware   0x50000   0x1f30000
+    partition user       0x1f80000 0x80000
+} >> "$clean_dts"
+cat >> "$clean_dts" <<'EOF'
 				};
 			};
 		};
@@ -404,18 +390,16 @@ cp "$clean_img" "$mismatched_img"
 printf 'X' >> "$mismatched_img"
 expect_fail "trailing bytes not matching DTB" "do not match compiled DTB" --image "$mismatched_img" --dtb "$clean_dtb"
 
-bad_magic_dtb="$tmp/bad-magic.dtb"
-{ printf '\x00\x00\x00\x00'; tail -c +5 "$clean_dtb"; } > "$bad_magic_dtb"
-bad_magic_img="$tmp/bad-magic.bin"
-make_raw_image "$bad_magic_img" "$bad_magic_dtb" "$clean_kernel"
-expect_fail "bad FDT magic" "invalid FDT magic" --image "$bad_magic_img" --dtb "$bad_magic_dtb"
-
-bad_size_dtb="$tmp/bad-size.dtb"
-cp "$clean_dtb" "$bad_size_dtb"
-printf ' ' >> "$bad_size_dtb"
-bad_size_img="$tmp/bad-size.bin"
-make_raw_image "$bad_size_img" "$bad_size_dtb" "$clean_kernel"
-expect_fail "FDT totalsize mismatch" "does not match file size" --image "$bad_size_img" --dtb "$bad_size_dtb"
+reject_header() {
+    local dtb="$tmp/$1.dtb" image="$tmp/$1.bin"
+    cat > "$dtb"
+    make_raw_image "$image" "$dtb" "$clean_kernel"
+    expect_fail "$2" "$3" --image "$image" --dtb "$dtb"
+}
+{ printf '\x00\x00\x00\x00'; tail -c +5 "$clean_dtb"; } |
+    reject_header bad-magic "bad FDT magic" "invalid FDT magic"
+{ cat "$clean_dtb"; printf ' '; } |
+    reject_header bad-size "FDT totalsize mismatch" "does not match file size"
 
 # DTB semantic rejections
 test_dts_mutation() {
@@ -445,11 +429,10 @@ test_dts_mutation "upstream 0x1fb0000 firmware size" "partition@50000 reg is" se
 test_dts_mutation "writable user partition" "partition@1f80000 (user) is not marked read-only" \
     awk '/label = "user";/ { in_u=1 } in_u && /read-only;/ { in_u=0; next } { print }'
 
-test_dts_mutation "enabled ethernet node" "/ethernet@10100000 is not disabled" \
-    awk '/ethernet@10100000/ { in_e=1 } in_e && /status = "disabled";/ { sub("disabled", "okay"); in_e=0 } { print }'
-
-test_dts_mutation "enabled esw node" "/esw@10110000 is not disabled" \
-    awk '/esw@10110000/ { in_e=1 } in_e && /status = "disabled";/ { sub("disabled", "okay"); in_e=0 } { print }'
+for node in ethernet@10100000 esw@10110000; do
+    test_dts_mutation "enabled ${node%@*} node" "/$node is not disabled" \
+        sed "/$node {/,/};/s/disabled/okay/"
+done
 
 # Require both nodes and both kernel drivers, only in the wired profile.
 wired_args=(--ethernet-ram --image "$tmp/wired.bin" --dtb "$tmp/wired.dtb")

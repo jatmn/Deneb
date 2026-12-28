@@ -53,26 +53,11 @@ EOF
     cp "$tmp/clean-bin" "$dir/usr/bin/normal-tool"
 }
 
-# Build helper ELF fixtures once on the host.
-cat > "$tmp/clean.c" <<'EOF'
-#include <stdio.h>
-int main(void) {
-    puts("deneb clean helper");
-    return 0;
-}
-EOF
-cc -O2 -s -o "$tmp/clean-bin" "$tmp/clean.c"
+# shellcheck source=image/check-image-policy-selftest.sh
+source "$script_dir/check-image-policy-selftest.sh"
 
-# Stripped ELF with CPython runtime error signature (renamed interpreter).
-cat > "$tmp/stripped-interp.c" <<'EOF'
-#include <stdio.h>
-static const char msg[] = "Fatal Python error: init_fs_encoding";
-int main(void) {
-    puts(msg);
-    return 0;
-}
-EOF
-cc -O2 -s -o "$tmp/stripped-interp" "$tmp/stripped-interp.c"
+marker_elf "$tmp/clean-bin" 'deneb clean helper'
+marker_elf "$tmp/stripped-interp" 'Fatal Python error: init_fs_encoding'
 
 # ELF exporting a CPython entry-point symbol under an unrelated name.
 cat > "$tmp/sym-interp.c" <<'EOF'
@@ -112,9 +97,6 @@ run_check() {
     bash "$checker" --rootfs "$dir" ${mf:+--manifest "$mf"}
 }
 
-# shellcheck source=image/check-image-policy-selftest.sh
-source "$script_dir/check-image-policy-selftest.sh"
-
 expect_pass() {
     check_pass "$1" run_check "$2" "${3:-}"
 }
@@ -125,11 +107,6 @@ expect_fail() {
 
 root="$tmp/rootfs"
 
-# Keep the package databases and ELF fixtures independent across mutations.
-seed_clean() {
-    rm -rf "$1"
-    cp -a "$tmp/clean-rootfs" "$1"
-}
 build_rootfs "$tmp/clean-rootfs"
 
 # Baseline clean rootfs (apk database + manifest).
