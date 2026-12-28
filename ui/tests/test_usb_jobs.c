@@ -7,19 +7,11 @@
 #include "usb_stage_fixture.h"
 #include "fat_fixture.h"
 #include "pending_job_file.h"
-#include <assert.h>
+#include "../../common/tests/fixture_host.h"
 #include <dirent.h>
-#include <errno.h>
-#include <fcntl.h>
 #include <signal.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
 #include <sys/file.h>
-#include <sys/stat.h>
 #include <sys/statvfs.h>
-#include <sys/wait.h>
-#include <unistd.h>
 
 /* Stand in for the detached mount and approved card. The child has no
  * published mount, display, backend, or command sender to fall back on. */
@@ -113,8 +105,7 @@ static void request(char *cmd, const char *arg, int code)
 {
     int channel[2];
     assert(!pipe(channel));
-    pid_t pid = fork();
-    assert(pid >= 0);
+    pid_t pid = fixture_fork();
     if (!pid) {
         close(channel[0]);
         assert(dup2(channel[1], STDOUT_FILENO) == STDOUT_FILENO);
@@ -406,8 +397,7 @@ static void check_root(void)
 
 int main(void)
 {
-    char dir[] = "web-usb-XXXXXX";
-    assert(mkdtemp(dir) && !chdir(dir));
+    char *dir = fixture_workdir("web-usb");
     request(LIST, "0\n", 2);
     assert(!mkdir("usb", 0700));
     request(LIST, "0\n", 3);

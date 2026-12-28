@@ -159,8 +159,7 @@ static void check_stop(double nozzle, double cut, double flow)
 
 int main(void)
 {
-    char dir[] = "./finish-XXXXXX";
-    assert(mkdtemp(dir) && !chdir(dir));
+    char *dir = fixture_workdir("./finish");
     static const finish_case_t cases[] = {
         {.x = 0, .y = 0},
         {.x = 223, .y = 0, .relative_e = true},

@@ -5,10 +5,6 @@
 #include "../../common/tests/fixture_fd.h"
 #include "../../common/tests/fixture_file.h"
 #include "print_usb_stage.h"
-#include <errno.h>
-#include <stdbool.h>
-#include <string.h>
-#include <sys/stat.h>
 
 /* One failed lookup of the USB staging file, as a card read error. */
 static bool stage_lookup_fails;

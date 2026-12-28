@@ -457,8 +457,7 @@ static void test_macros_after_mode(void)
         if (!strstr(entry->d_name, ".gcode"))
             continue;
         snprintf(path, sizeof(path), "%s/%s", DENEB_MACRO_SOURCE, entry->d_name);
-        FILE *file = fopen(path, "r");
-        assert(file);
+        FILE *file = fixture_stream(path, "r");
         lines[fread(lines, 1, sizeof(lines) - 1, file)] = '\0';
         assert(feof(file) && !fclose(file));
         for (int relative = 0; relative < 2; ++relative) {

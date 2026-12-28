@@ -16,16 +16,8 @@
 
 #include "../../common/tests/fixture_fd.h"
 #include "../../common/tests/fixture_file.h"
-#include <assert.h>
-#include <errno.h>
-#include <fcntl.h>
 #include <pthread.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#include <sys/stat.h>
 #include <time.h>
-#include <unistd.h>
 
 /* Hold only the submitting thread's short admission deadline. The real
  * worker still reads and parses the job, and CTest bounds the fixture. */
@@ -1050,8 +1042,7 @@ static void check_admission(void)
     assert(!strcmp(svc.status.error.detail, "unsupported G-code G11 on line 3"));
 
     fixture(1);
-    int writer = open("sample.gcode", O_WRONLY | O_NONBLOCK);
-    assert(writer >= 0);
+    int writer = checked_fd(open("sample.gcode", O_WRONLY | O_NONBLOCK));
     refuse(job);
     assert(!svc.flow.sent_count && !close(writer));
     assert(!pipe(stalled));
@@ -1325,8 +1316,7 @@ static void check_saved_job(void)
 
 int main(void)
 {
-    char directory[] = "/tmp/deneb-reviewed-job-XXXXXX";
-    assert(mkdtemp(directory) && !chdir(directory));
+    char *directory = fixture_workdir("/tmp/deneb-reviewed-job");
     deneb_print_service_init(&svc);
     check_plate();
     check_queued_upload();

@@ -12,14 +12,9 @@
 #include "sd_card.h"
 #include "usb_stage_fixture.h"
 
-#include <assert.h>
-#include <errno.h>
+#include "../../common/tests/fixture_host.h"
 #include <signal.h>
-#include <stdio.h>
-#include <stdlib.h>
 #include <sys/resource.h>
-#include <sys/stat.h>
-#include <sys/wait.h>
 
 static deneb_sd_state_t card_state = DENEB_SD_READY;
 deneb_sd_state_t deneb_sd_inspect(deneb_sd_info_t *out, bool check_empty)
@@ -329,8 +324,7 @@ static void check_preflight(void)
 /* If the boot guard cannot be written, no reset step may start. */
 static void check_guard_failure(void)
 {
-    pid_t child = fork();
-    assert(child >= 0);
+    pid_t child = fixture_fork();
     if (!child) {
         open_reset(7);
         struct rlimit limit = {0, 0};
@@ -339,8 +333,7 @@ static void check_guard_failure(void)
         assert(!dialog.card && dialog.lock < 0);
         _exit(0);
     }
-    int status;
-    assert(waitpid(child, &status, 0) == child && WIFEXITED(status) && !WEXITSTATUS(status));
+    expect_child_exit(child, 0);
     assert_untouched();
     assert(!deneb_background_action_running(DENEB_SETUP_LOCK));
 }
@@ -349,8 +342,7 @@ static void check_guard_failure(void)
  * handler. The parent has no inherited lock or in-memory reset state. */
 static void check_ui_crash(void)
 {
-    pid_t child = fork();
-    assert(child >= 0);
+    pid_t child = fixture_fork();
     if (!child) {
         crash_in_controller = true;
         screen_mgr_push(&screen_factory_reset);

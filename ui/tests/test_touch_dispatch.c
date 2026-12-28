@@ -11,11 +11,8 @@
 #include "lvgl.h"
 #include "lvgl_fixture.h"
 
-#include <assert.h>
-#include <fcntl.h>
+#include "../../common/tests/fixture_host.h"
 #include <linux/input.h>
-#include <string.h>
-#include <unistd.h>
 
 enum { WIDTH = 320, HEIGHT = 240, FRAME_MS = 8, MAX_SOUNDS = 8 };
 

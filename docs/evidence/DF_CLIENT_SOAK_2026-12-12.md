@@ -23,7 +23,7 @@ certificate. No printer or external service was contacted.
   with a WebSocket close and half lost the transport partway through the
   next frame. TLS 1.2 and 1.3 each covered both outcomes. The client
   detected the end, freed its session and reaped the child server.
-- The [descriptor check](../../dfsvc/tests/open_descriptors.h) compared the
+- The [descriptor check](../../common/tests/fixture_fd.h) compared the
   count with the fixture's warmed baseline after each bridge cycle and
   after each failed and successful TLS connection.
 

@@ -10,16 +10,8 @@
 #include "status_state.h"
 
 #include "../../common/tests/fixture_file.h"
-#include <assert.h>
-#include <errno.h>
-#include <fcntl.h>
 #include <pthread.h>
 #include <stdatomic.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#include <sys/stat.h>
-#include <unistd.h>
 
 static bool card_missing;
 
@@ -403,8 +395,7 @@ static void expect_saved(int dir, deneb_print_record_t *notice, const deneb_prin
 static void test_history_retry(bool failed_revert)
 {
     leave_interrupted_job();
-    int dir = open(".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-    assert(dir >= 0);
+    int dir = checked_fd(open(".", O_RDONLY | O_DIRECTORY | O_CLOEXEC));
     deneb_print_record_t first, r;
     char staging[] = "." DENEB_PRINT_RECORD_INTERRUPTED ".tmp";
     appends = 0;
@@ -829,8 +820,7 @@ static void test_service_sends_nothing(bool reviewed)
 
 int main(void)
 {
-    char dir[] = "./print-record-XXXXXX";
-    assert(mkdtemp(dir) && chdir(dir) == 0);
+    char *dir = fixture_workdir("./print-record");
     test_lifecycle();
     test_interrupted_notice();
     test_interrupted_name();

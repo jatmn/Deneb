@@ -1,17 +1,13 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #define _GNU_SOURCE
 #include <arpa/inet.h>
-#include <errno.h>
+#include "../../common/tests/fixture_host.h"
 #include <ifaddrs.h>
 #include <inttypes.h>
 #include <net/if.h>
 #include <pthread.h>
-#include <stdio.h>
-#include <string.h>
-#include <sys/stat.h>
 #include <sys/socket.h>
 #include <time.h>
-#include <unistd.h>
 
 #include "admin_settings.h"
 #include "api_admin.h"

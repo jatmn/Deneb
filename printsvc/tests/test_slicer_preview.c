@@ -4,13 +4,7 @@
 #include "print_job_file.h"
 #include "print_job_review.h"
 #include "print_profile.h"
-#include <errno.h>
-#include <fcntl.h>
-#include <stdbool.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#include <unistd.h>
+#include "../../common/tests/fixture_host.h"
 
 static bool check_preview(const char *path, bool expected)
 {

@@ -61,6 +61,12 @@ module.exports = async function checkUsb(root, request, session, until) {
         expect(await list(action), 200, expected);
         assert.equal(fs.readFileSync(calls, 'utf8'), '--web-usb-' + action + '\n' + action + '\n');
     }
+    async function malformed(action, bodies) {
+        for (const bad of bodies) {
+            supply(0, bad);
+            expect(await action(), 503, unknown);
+        }
+    }
     async function refusals(action, unexpected) {
         supply(2);
         expect(await action(), 409, {outcome: 'rejected', reason: 'absent'});
@@ -81,12 +87,9 @@ module.exports = async function checkUsb(root, request, session, until) {
     const report = {signed: 1, bad_signature: 2, wrong_board: 3, stock: 4, raw: 5, legacy: 113};
     const text = JSON.stringify(report);
     await preflight('updates', ['\n', '\nx', '\0x'], report);
-    for (const bad of [text.slice(0, -1), text + '\0', text.replace('113', '114'),
+    await malformed(scan, [text.slice(0, -1), text + '\0', text.replace('113', '114'),
         text.replace('113', '01'), text.replace('113', '-1'), text.replace('113', '1.0'),
-        JSON.stringify({...report, name: 'secret'}), '{"files":[],"more":false}']) {
-        supply(0, bad);
-        expect(await scan(), 503, unknown);
-    }
+        JSON.stringify({...report, name: 'secret'}), '{"files":[],"more":false}']);
     await refusals(scan, 5);
     supply(0, text);
     await stalled(scan, scan);
@@ -106,14 +109,11 @@ module.exports = async function checkUsb(root, request, session, until) {
         supply(0, JSON.stringify(limit));
         expect(await versions(), 200, limit);
     }
-    for (const bad of [text, verdicts + '\n', verdicts + '\0', verdicts.replace('110', '111'),
+    await malformed(versions, [text, verdicts + '\n', verdicts + '\0', verdicts.replace('110', '111'),
         verdicts.replace('"older":1', '"older":01'), verdicts.replace('"same":1', '"same":-1'),
         verdicts.replace('"newer":1,"same":1', '"same":1,"newer":1'),
         JSON.stringify({...counts, unordered: 0}), JSON.stringify({...counts, newer: 2}),
-        JSON.stringify({...counts, path: 'secret'})]) {
-        supply(0, bad);
-        expect(await versions(), 503, unknown);
-    }
+        JSON.stringify({...counts, path: 'secret'})]);
     await refusals(versions, 4);
     supply(2, verdicts);
     expect(await versions(), 503, unknown);
@@ -133,13 +133,10 @@ module.exports = async function checkUsb(root, request, session, until) {
     const page = {files, more: true};
     supply(0, JSON.stringify(page));
     expect(await list('8\n' + folder), 200, page);
-    for (const bad of ['{}', 'x'.repeat(4096), '{"files":[],"more":false}\0', '{"files":[',
+    await malformed(() => list('0\n'), ['{}', 'x'.repeat(4096), '{"files":[],"more":false}\0', '{"files":[',
         JSON.stringify({files: [...files, files[0]], more: false}),
         JSON.stringify({files: [{name: 'network.txt', bytes: 12, id}], more: false}),
-        JSON.stringify({files: [{name: '../', folder: true}], more: false})]) {
-        supply(0, bad);
-        expect(await list('0\n'), 503, unknown);
-    }
+        JSON.stringify({files: [{name: '../', folder: true}], more: false})]);
     for (const [i, reason] of ['absent', 'busy', 'changed', 'exists', 'space', 'size'].entries()) {
         supply(i + 2);
         expect(await save(selection), 409, {outcome: 'rejected', reason});

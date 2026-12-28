@@ -7,14 +7,8 @@
 #include "ui_theme.h"
 #include "lvgl_fixture.h"
 #include "settings_fixture.h"
-#include <assert.h>
-#include <fcntl.h>
+#include "../../common/tests/fixture_host.h"
 #include <stdatomic.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#include <sys/stat.h>
-#include <unistd.h>
 
 extern const screen_ops_t screen_settings;
 const screen_ops_t screen_about, screen_admin, screen_digital_factory, screen_factory_reset,
@@ -156,8 +150,7 @@ static void check_preference(const char *key, const char *hint, const char *lock
 
 int main(int argc, char **argv)
 {
-    char dir[] = "sound-settings-XXXXXX";
-    assert(mkdtemp(dir) && !chdir(dir));
+    char *dir = fixture_workdir("sound-settings");
     assert(argc == 2 && !symlink(argv[1], "locales"));
     assert(!mkdir("tmp", 0700) && !mkdir("etc", 0700) && !mkdir("etc/deneb", 0700));
     lv_display_t *display = create_panel();
@@ -199,14 +192,14 @@ int main(int argc, char **argv)
     choose_and_check("diagnostics.off", 1, true);
     assert(__real_deneb_touch_sound_set(false));
     reopen_page(0);
-    write_setting(RECORD, "invalid");
+    put(RECORD, "invalid");
     reopen_page(-1);
     choose_and_check("diagnostics.off", 0, false);
     assert(writes == 4);
     screen_mgr_pop();
 
     /* Neither a damaged preference nor a link to Touch sounds grants consent. */
-    write_setting(STARTUP, "1\nX");
+    put(STARTUP, "1\nX");
     open_page("settings.startup_sound");
     wait_readback(-1, false);
     choose_and_check("diagnostics.off", 0, false);
@@ -226,7 +219,7 @@ int main(int argc, char **argv)
     check_record(0);
     const char *invalid[] = {"", "1", "0\nx", "2\n", "invalid"};
     for (size_t i = 0; i < sizeof(invalid) / sizeof(*invalid); i++) {
-        write_setting(WARNINGS, invalid[i]);
+        put(WARNINGS, invalid[i]);
         reopen_page(-1);
     }
     choose_and_check("job_warnings.reject", 1, false);

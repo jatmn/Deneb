@@ -9,13 +9,7 @@
 #include "screen_mgr.h"
 #include "screens/screen_notice.h"
 
-#include <assert.h>
-#include <fcntl.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#include <sys/stat.h>
-#include <unistd.h>
+#include "../../common/tests/fixture_host.h"
 
 extern const screen_ops_t screen_notice, screen_plate;
 
@@ -465,8 +459,7 @@ int main(void)
 {
     char tmp[] = "notice-XXXXXX";
     assert(mkdtemp(tmp) && !chdir(tmp) && !mkdir(DENEB_UPDATE_NOTICE_DIR, 0700));
-    int dir = open(DENEB_UPDATE_NOTICE_DIR, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-    assert(dir >= 0);
+    int dir = checked_fd(open(DENEB_UPDATE_NOTICE_DIR, O_RDONLY | O_DIRECTORY | O_CLOEXEC));
     test_update_records(dir);
     assert(!unlinkat(dir, DENEB_BOOTED_VERSION_NAME, 0));
 

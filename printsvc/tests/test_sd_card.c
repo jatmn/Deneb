@@ -3,23 +3,16 @@
 #undef NDEBUG
 #include "../../common/tests/fixture_fd.h"
 #include "../../common/tests/fixture_file.h"
-#include <assert.h>
-#include <fcntl.h>
 #include <ftw.h>
-#include <stdio.h>
 #include <stdarg.h>
 #include <sys/ioctl.h>
-#include <stdlib.h>
-#include <string.h>
 #include <sys/file.h>
 #include <sys/mman.h>
 #include <sys/prctl.h>
-#include <sys/stat.h>
 #include <sys/sysmacros.h>
 #include <sys/syscall.h>
 #include <sys/resource.h>
 #include <time.h>
-#include <unistd.h>
 #include "job_control.h"
 
 /* No privileges, mounts or real devices. Simulate the kernel's st_dev only
@@ -422,26 +415,24 @@ static void check_marker_exit(void)
     assert(!pipe2(output, O_NONBLOCK));
     atomic_store(marker_gate, -1);
     alarm(20);
-    pid_t caller = fork();
-    assert(caller >= 0);
+    pid_t caller = fixture_fork();
     if (!caller) {
         assert(layout_marker(makedev(179, 0)) == MARKER_UNKNOWN);
         assert(hold_marker_reader() > 0);
         _exit(0);
     }
     assert(!close(output[1]));
-    assert(waitpid(caller, &status, 0) == caller && WIFEXITED(status) && !WEXITSTATUS(status));
+    expect_child_exit(caller, 0);
     pid_t reader = await_marker_reader();
     assert(reader > 0 && waitpid(reader, NULL, WNOHANG) == 0);
     char byte;
     assert(read(output[0], &byte, 1) == 0 && !close(output[0]));
     /* A fresh status command has no in-process record of the orphan.
      * It must fail closed without starting another read on the same card. */
-    pid_t retry = fork();
-    assert(retry >= 0);
+    pid_t retry = fixture_fork();
     if (!retry)
         _exit(layout_marker(makedev(179, 0)) == MARKER_UNKNOWN ? 0 : 1);
-    assert(waitpid(retry, &status, 0) == retry && WIFEXITED(status) && !WEXITSTATUS(status));
+    expect_child_exit(retry, 0);
     pid_t last = atomic_exchange(marker_gate, 0);
     assert(waitpid(reader, &status, 0) == reader && WIFEXITED(status));
     if (last != reader)
@@ -450,11 +441,10 @@ static void check_marker_exit(void)
     assert(waitpid(-1, NULL, WNOHANG) == -1 && errno == ECHILD);
 
     /* Once the original child exits, the next command reads the card. */
-    pid_t recovered = fork();
-    assert(recovered >= 0);
+    pid_t recovered = fixture_fork();
     if (!recovered)
         _exit(layout_marker(makedev(179, 0)) == 0 ? 0 : 1);
-    assert(waitpid(recovered, &status, 0) == recovered && WIFEXITED(status) && !WEXITSTATUS(status));
+    expect_child_exit(recovered, 0);
     alarm(0);
     assert(!prctl(PR_SET_CHILD_SUBREAPER, 0));
 }
@@ -480,8 +470,7 @@ static void check_scan(void)
     assert(!ftruncate(fd, 512) && !close(fd));
     assert(!mkdir("./scan", 0700));
     put("./scan/dev", "179:0");
-    int dir = open("./scan", O_DIRECTORY | O_RDONLY);
-    assert(dir >= 0);
+    int dir = checked_fd(open("./scan", O_DIRECTORY | O_RDONLY));
     fake_disk = 1;
     check_marker_exit();
     deneb_sd_state_t state = check_blank(dir, 1);
@@ -533,8 +522,7 @@ static void check_mkfs_wait(void)
 {
     assert(format_io_idle() && !finish_mkfs(-1));
     alarm(5);
-    pid_t child = fork();
-    assert(child >= 0);
+    pid_t child = fixture_fork();
     if (!child) {
         for (;;) pause();
     }
@@ -548,8 +536,7 @@ static void check_mkfs_wait(void)
     assert(elapsed >= DENEB_MKFS_TIMEOUT_MS - 1 && elapsed < 3000);
     assert(format_io_idle() && waitpid(child, NULL, WNOHANG) == -1 && errno == ECHILD);
     for (int result = 1; result >= 0; --result) {
-        child = fork();
-        assert(child >= 0);
+        child = fixture_fork();
         if (!child)
             _exit(result);
         assert(finish_mkfs(child) == !result);
@@ -560,8 +547,7 @@ static void check_mkfs_wait(void)
 
 static void check_partition_table(void)
 {
-    int fd = open("fixture.mbr", O_RDWR | O_CREAT | O_EXCL, 0600);
-    assert(fd >= 0);
+    int fd = checked_fd(open("fixture.mbr", O_RDWR | O_CREAT | O_EXCL, 0600));
     deneb_sd_info_t info = {.sectors = 31250001};
     deneb_sd_layout_t layout;
     assert(plan_layout(&info, &layout));

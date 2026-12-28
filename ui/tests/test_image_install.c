@@ -30,8 +30,7 @@ static ssize_t test_pwrite(int fd, const void *buffer, size_t length, off_t offs
 
 #include "update_screen_fixture.h"
 
-#include <assert.h>
-#include <stdlib.h>
+#include "../../common/tests/fixture_host.h"
 
 /* ---- Fixtures ---- */
 
@@ -120,8 +119,7 @@ int usb_media_import_root(void)
     assert(held_root == -1);
     if (web_media)
         return web_media;
-    held_root = open("usb", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-    assert(held_root >= 0);
+    held_root = checked_fd(open("usb", O_RDONLY | O_DIRECTORY | O_CLOEXEC));
     return held_root;
 }
 
@@ -182,8 +180,7 @@ static int copy_named(const char *name)
 {
     int fd = image_install_private();
     assert(fd >= 0);
-    int source = open(name, O_RDONLY | O_CLOEXEC);
-    assert(source >= 0);
+    int source = checked_fd(open(name, O_RDONLY | O_CLOEXEC));
     assert(image_install_copy(source, fd, NULL) == IMAGE_INSTALL_COPIED);
     assert(!close(source));
     return fd;
@@ -1134,8 +1131,7 @@ int main(int argc, char **argv)
     check_install_locales();
     assert(!fchdir(cwd) && !close(cwd));
 
-    char root[] = "./image-install-XXXXXX";
-    assert(mkdtemp(root) && !chdir(root));
+    char *root = fixture_workdir("./image-install");
     assert(!mkdir("usb", 0700));
     write_text("update-key.pub", trusted_key);
     write_text("version", "1.2.0\n");

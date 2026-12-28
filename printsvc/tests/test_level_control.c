@@ -8,11 +8,8 @@
 #include "macro_registry.h"
 #include "status_state.h"
 
-#include <assert.h>
+#include "../../common/tests/fixture_host.h"
 #include <inttypes.h>
-#include <stdio.h>
-#include <string.h>
-#include <unistd.h>
 
 /* Read the tracked macro files, send only into a private pipe. */
 int __wrap_deneb_macro_resolve(const char *name, char *path, size_t size)

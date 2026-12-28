@@ -2,12 +2,8 @@
 #define _POSIX_C_SOURCE 200809L
 #include "print_history.h"
 
-#include <errno.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
+#include "../../common/tests/fixture_host.h"
 #include <time.h>
-#include <unistd.h>
 
 int __real_rename(const char *old_path, const char *new_path);
 

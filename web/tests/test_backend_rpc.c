@@ -15,13 +15,9 @@
 #include "../../ui/src/backend_comm.c"
 #endif
 #include "../../common/tests/fixture_file.h"
-#include <assert.h>
-#include <errno.h>
 #include <float.h>
 #include <limits.h>
 #include <pthread.h>
-#include <stdlib.h>
-#include <unistd.h>
 
 #ifndef TEST_WEB_BACKEND
 #include <sys/socket.h>
@@ -532,19 +528,20 @@ static void test_plate_removal(void *pub)
         snprintf(frame, sizeof(frame), "10001<{\"manualId\":\"9\",\"manualState\":2,\"req\":\"Idle\","
                  "\"denebActive\":false,\"plateId\":\"987654321\","
                  "\"plateJobUuid\":\"11111111-2222-4333-8aaa-bbbbbbbbbbbb\"%s}", reason);
-        publish_until(pub, frame, DENEB_MANUAL_COMPLETE);
-        if (key) {
+        for (int delivery = 0; delivery < (key ? 2 : 1); ++delivery) {
             publish_until(pub, frame, DENEB_MANUAL_COMPLETE);
-            assert(state.has_error && !strcmp(state.error_key, key));
-            assert(!strcmp(backend_zmq_get_status_label(), "error"));
-            assert(!strcmp(backend_zmq_get_client_status_label(), stops[i].prompt ? "printing" : "error"));
-        } else {
-            assert(!backend_zmq_has_active_job());
-        }
-        assert(backend_zmq_get_cleanup_job(&job) == stops[i].prompt);
-        if (stops[i].prompt) {
-            assert(!strcmp(job.state, "wait_cleanup") && !strcmp(job.name, "fixture.gcode"));
-            assert(job.time_elapsed >= 0 && job.time_elapsed < job.time_total);
+            if (key) {
+                assert(state.has_error && !strcmp(state.error_key, key));
+                assert(!strcmp(backend_zmq_get_status_label(), "error"));
+                assert(!strcmp(backend_zmq_get_client_status_label(), stops[i].prompt ? "printing" : "error"));
+            } else {
+                assert(!backend_zmq_has_active_job());
+            }
+            assert(backend_zmq_get_cleanup_job(&job) == stops[i].prompt);
+            if (stops[i].prompt) {
+                assert(!strcmp(job.state, "wait_cleanup") && !strcmp(job.name, "fixture.gcode"));
+                assert(job.time_elapsed >= 0 && job.time_elapsed < job.time_total);
+            }
         }
         if (key) {
             expire_status();
@@ -1467,8 +1464,7 @@ int main(void)
     assert(zmq_close(responder) == 0);
     backend_zmq_deinit();
 #endif
-    char dir[] = "/tmp/deneb-rpc-XXXXXX";
-    assert(mkdtemp(dir) && chdir(dir) == 0);
+    char *dir = fixture_workdir("/tmp/deneb-rpc");
     zmq_ctx = zmq_ctx_new();
     assert(zmq_ctx);
     void *server = command_peer("inproc://deneb-rpc-regression");

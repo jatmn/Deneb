@@ -3,6 +3,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const {withFileSync} = require('./service_fixture.cjs');
 
 // Exercise the installed route with the fixture's Web password enabled.
 module.exports = async function checkActivity(root, request, web, session) {
@@ -49,13 +50,10 @@ module.exports = async function checkActivity(root, request, web, session) {
         {group: 'printer', method: 'POST', denied: true}
     ]);
     // Append the malformed entry to the exact history we verified.
-    const fd = fs.openSync(file, fs.constants.O_RDWR | fs.constants.O_APPEND | fs.constants.O_NOFOLLOW);
-    try {
+    withFileSync(file, fs.constants.O_RDWR | fs.constants.O_APPEND | fs.constants.O_NOFOLLOW, fd => {
         assert.deepEqual(fs.readFileSync(fd), before);
         fs.appendFileSync(fd, '0 routed printer put private data'.padEnd(63) + '\n');
-    } finally {
-        fs.closeSync(fd);
-    }
+    });
     assert.deepEqual(await read(), []);
     fs.renameSync(file + '.saved', file);
 };

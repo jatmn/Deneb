@@ -2,14 +2,9 @@
 #ifndef DENEB_TEST_BINARY_FIXTURE_H
 #define DENEB_TEST_BINARY_FIXTURE_H
 
-#include <assert.h>
-#include <fcntl.h>
+#include "../../common/tests/fixture_host.h"
 #include <stddef.h>
-#include <stdio.h>
-#include <string.h>
-#include <unistd.h>
 #include <stdint.h>
-#include <stdlib.h>
 
 /* Fill [first, limit) with identical jobs or update candidates. Use the
  * same pattern with mode 0 to remove the files this test owns. */

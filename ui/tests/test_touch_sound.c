@@ -1,16 +1,12 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #define _GNU_SOURCE
-#include <assert.h>
-#include <fcntl.h>
+#include "../../common/tests/fixture_host.h"
 #include <linux/gpio.h>
 #include <pthread.h>
 #include <semaphore.h>
-#include <stdbool.h>
 #include <stdint.h>
-#include <string.h>
 #include <sys/ioctl.h>
 #include <time.h>
-#include <unistd.h>
 
 static int setting, startup, boards, chips, claims, highs, releases, closed;
 static bool claimed, measuring;

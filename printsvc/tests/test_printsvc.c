@@ -71,20 +71,11 @@
 #include "status_parser.h"
 #include "system_language.h"
 
-#include <assert.h>
-#include <errno.h>
 #include <float.h>
 #include <inttypes.h>
 #include <limits.h>
 #include <math.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
 #include <time.h>
-#include <fcntl.h>
-#include <sys/stat.h>
-#include <sys/wait.h>
-#include <unistd.h>
 
 static long long test_monotonic_ms = -1;
 
@@ -1044,8 +1035,7 @@ static void drive_service_job_prepare(deneb_print_service_t *svc)
 /* An upload name can have all 127 bytes. Its folder must not cut it. */
 static void create_job_file(char *path, const char *gcode)
 {
-    int fd = mkstemp(path);
-    assert(fd >= 0);
+    int fd = checked_fd(mkstemp(path));
     size_t bytes = strlen(gcode);
     assert(!bytes || write(fd, gcode, bytes) == (ssize_t)bytes);
     assert(close(fd) == 0);
@@ -1793,7 +1783,6 @@ static int macro_runner_fake_heater_wait(void *ctx, int wait_bed,
     return fake->fail_heater_wait ? -1 : 0;
 }
 
-
 static void test_native_reply_acceptance(void)
 {
     char reply[256];
@@ -1975,8 +1964,7 @@ static void test_serial_transport_retries_nonblocking_writes(void)
     while (write(pipefd[1], fill, sizeof(fill)) > 0) {
     }
 
-    pid_t child = fork();
-    assert(child >= 0);
+    pid_t child = fixture_fork();
     if (child == 0) {
         uint8_t drain[8192];
         close(pipefd[1]);
@@ -3414,8 +3402,7 @@ static void test_diagnostics_export_helpers(void)
 
     char path[] = "./diag-usb-XXXXXX";
     assert(mkdtemp(path));
-    int dir = open(path, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-    assert(dir >= 0);
+    int dir = checked_fd(open(path, O_RDONLY | O_DIRECTORY | O_CLOEXEC));
     const int length = (int)strlen(expected);
     assert(deneb_diagnostics_write_at(AT_FDCWD, expected, length) == DENEB_EXPORT_FAILED);
     assert(deneb_diagnostics_write_at(dir, NULL, length) == DENEB_EXPORT_FAILED);
@@ -4395,8 +4382,7 @@ static void pending_dispatch_block_cleanup(pending_dispatch_fake_t *fake)
         return;
     /* Hold the first request inside its RPC while another process tries
      * registration, cancellation and Continue with the same record. */
-    pid_t child = fork();
-    assert(child >= 0);
+    pid_t child = fixture_fork();
     if (child == 0) {
         pending_dispatch_fake_t other = { .start_allowed = 1 };
         deneb_pending_job_dispatch_ops_t ops = dispatch_ops(&other);
@@ -4410,8 +4396,7 @@ static void pending_dispatch_block_cleanup(pending_dispatch_fake_t *fake)
         assert(!other.abort_calls && !other.job_calls);
         _exit(0);
     }
-    int status;
-    assert(waitpid(child, &status, 0) == child && WIFEXITED(status) && WEXITSTATUS(status) == 0);
+    expect_child_exit(child, 0);
 
     /* A writer ignoring the lock destroys the pending file during the RPC. */
     put(DENEB_PENDING_JOB_PATH, "not a queued record");
@@ -5098,8 +5083,7 @@ static int load_header_fixture(const char *path, deneb_print_job_file_metadata_t
 static int load_padded_header(const char *path, deneb_print_job_file_metadata_t *meta,
                               size_t padding, const char *key, int spaces, const char *value)
 {
-    FILE *f = fopen(path, "wb");
-    assert(f != NULL);
+    FILE *f = fixture_stream(path, "wb");
     for (size_t i = 0; i < padding; i++)
         assert(fputc(';', f) != EOF);
     assert(fprintf(f, "%s%*s%s", key, spaces, "", value) >= 0);
@@ -5501,8 +5485,7 @@ static void test_system_language_helpers(void)
 
 static void read_diagnostics(const char *path, char *buf, size_t size)
 {
-    FILE *f = fopen(path, "rb");
-    assert(f != NULL);
+    FILE *f = fixture_stream(path, "rb");
     size_t n = fread(buf, 1, size - 1, f);
     assert(!ferror(f));
     assert(fclose(f) == 0);
@@ -6004,8 +5987,7 @@ static void test_repeated_jobs_release_terminal_state(int sample, int mixed)
     assert(fclose(f) == 0);
 
     deneb_print_service_init(&svc);
-    null_fd = open("/dev/null", O_WRONLY);
-    assert(null_fd >= 0);
+    null_fd = checked_fd(open("/dev/null", O_WRONLY));
     svc.serial.fd = null_fd;
     svc.serial_ready = 1;
 
@@ -8188,8 +8170,7 @@ static void test_motion_firmware_cache(void)
 
     static const char programmer[] =
         "#!/bin/sh\n[ \"$#\" -eq 1 ] && [ \"$1\" = \"${0%/*}/motion.hex\" ]\n";
-    int fd = open(programmer_path, O_WRONLY | O_CREAT | O_EXCL, 0700);
-    assert(fd >= 0);
+    int fd = checked_fd(open(programmer_path, O_WRONLY | O_CREAT | O_EXCL, 0700));
     assert(write(fd, programmer, sizeof(programmer) - 1) == sizeof(programmer) - 1);
     assert(close(fd) == 0);
     assert(deneb_motion_firmware_ensure(hex_path, cache_path, programmer_path, 1) ==
@@ -8230,8 +8211,7 @@ static void test_pending_job_structure(void)
     assert(rmdir(staging) == 0);
 
     /* A reader opened before publication still sees the original record. */
-    FILE *f = fopen(path, "rb");
-    assert(f);
+    FILE *f = fixture_stream(path, "rb");
     assert(deneb_pending_job_file_finish_action(path, &job, &plan) == 0);
     char raw[1024];
     assert(fgets(raw, sizeof(raw), f) && fclose(f) == 0);
@@ -8769,8 +8749,7 @@ static uint64_t manual_id_from_new_process(const char *path)
 {
     int output[2];
     assert(pipe(output) == 0);
-    pid_t child = fork();
-    assert(child >= 0);
+    pid_t child = fixture_fork();
     if (child == 0) {
         close(output[0]);
         if (dup2(output[1], STDOUT_FILENO) < 0)

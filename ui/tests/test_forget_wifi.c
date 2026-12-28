@@ -9,15 +9,9 @@
 #include "lvgl_fixture.h"
 #include <arpa/inet.h>
 #include "settings_fixture.h"
-#include <assert.h>
-#include <fcntl.h>
+#include "../../common/tests/fixture_host.h"
 #include <ifaddrs.h>
 #include <pthread.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#include <sys/stat.h>
-#include <unistd.h>
 
 extern const screen_ops_t screen_network;
 void screen_network_set_catalog_placeholder_mode(int enabled);
@@ -198,8 +192,7 @@ static lv_obj_t *notice_create(void)
 static void check_languages(const char *locales)
 {
     const char *langs[] = {"de", "fr", "nl", "zh-Hans", "en-1337", "en-pirate", "en"};
-    int dir = open(".", O_DIRECTORY | O_RDONLY);
-    assert(dir >= 0);
+    int dir = checked_fd(open(".", O_DIRECTORY | O_RDONLY));
     for (size_t i = 0; i < sizeof(langs) / sizeof(*langs); i++) {
         assert(!chdir(locales) && !locale_set(langs[i]) && !fchdir(dir));
         assert(!strcmp(langs[i], "en") || strcmp(locale_get("network.setup_wifi"), "Set up Wi-Fi"));
@@ -278,12 +271,12 @@ static void test_setup_wifi(const char *locales)
     setup_ready = true;
     assert(!lv_obj_get_child_count(top) && access("committed-mode", F_OK) && access("reloaded", F_OK));
 
-    write_setting("second-iface", "");
+    put("second-iface", "");
     review_wifi();
     tap("Save WPA3");
     await_result("settings.save_unconfirmed");
     assert(!unlink("second-iface") && access("committed-mode", F_OK) && access("reloaded", F_OK));
-    write_setting("missing-wireless", "");
+    put("missing-wireless", "");
     review_wifi();
     tap("Save WPA3");
     await_result("admin.unknown");
@@ -343,11 +336,10 @@ static void check_time_sync_examples(void)
 int main(int argc, char **argv)
 {
     assert(argc == 2);
-    char root[] = "./forget-wifi-XXXXXX";
-    assert(mkdtemp(root) && !chdir(root));
+    char *root = fixture_workdir("./forget-wifi");
     assert(!mkdir("tmp", 0700) && !mkdir("etc", 0700) && !mkdir("etc/config", 0700));
     assert(!mkdir("sbin", 0700));
-    write_setting("sbin/wifi", "#!/bin/sh\n[ \"$1\" = reload ] && touch reloaded\n");
+    put("sbin/wifi", "#!/bin/sh\n[ \"$1\" = reload ] && touch reloaded\n");
     assert(!chmod("sbin/wifi", 0700));
     const char *saved = "Test ' station";
     assert(deneb_wifi_forget("Old network") == -1);
@@ -356,7 +348,7 @@ int main(int argc, char **argv)
     assert(lock >= 0 && deneb_wifi_forget(saved) == -1 && !close(lock));
     lock = deneb_background_action_exclusive("./tmp/deneb-admin.lock");
     assert(lock >= 0 && deneb_wifi_forget(saved) == -1 && !close(lock));
-    write_setting("fail-commit", "");
+    put("fail-commit", "");
     assert(deneb_wifi_forget(saved) == -1 && !unlink("fail-commit"));
     assert(access("committed-mode", F_OK) && access("reloaded", F_OK));
     static const struct { const char *radio, *station; bool on; } switches[] = {

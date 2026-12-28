@@ -4,7 +4,7 @@
 const assert = require('node:assert/strict');
 const { spawnSync } = require('node:child_process');
 const { X509Certificate, createPrivateKey, createHash, randomBytes } = require('node:crypto');
-const {signalExit} = require('./service_fixture.cjs');
+const {signalExit, withFileSync} = require('./service_fixture.cjs');
 const { once } = require('node:events');
 const fs = require('node:fs');
 const http = require('node:http');
@@ -23,15 +23,12 @@ const server = imageServer('deneb-tls-', api, lighttpd, px5g);
 const { root } = server;
 
 function readPrivateFile(file) {
-    const fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
-    try {
+    return withFileSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW, fd => {
         const stat = fs.fstatSync(fd);
         assert.ok(stat.isFile());
         assert.equal(stat.mode & 0o777, 0o600);
         return fs.readFileSync(fd);
-    } finally {
-        fs.closeSync(fd);
-    }
+    });
 }
 
 async function withLock(file, mode, action) {
@@ -326,19 +323,13 @@ touch changed
     assert.deepEqual(JSON.parse(fs.readFileSync(profile)), {guid, version: 1});
     const unrouted = '/cluster-api/v1/limits-fixture';
     for (const secure of [false, true]) {
-        assert.equal((await request(secure, unrouted, 'POST', '', {
-            'Content-Length': 4097
-        })).status, 413);
-        assert.equal((await request(secure, unrouted, 'POST', '', {
-            ...multipart, 'Content-Length': 50 * 1024 * 1024 + 1
-        })).status, 413);
-        // The larger body allowance belongs only to print upload routes.
-        assert.equal((await request(secure, unrouted, 'POST', 'x'.repeat(4097), multipart)).status, 413);
-        for (const print of [cluster, cluster + '/']) {
-            assert.equal((await request(secure, print, 'POST', '', {
-                ...multipart, 'Content-Length': 50 * 1024 * 1024 + 1
-            })).status, 413);
-            expectStatus(await request(secure, print, 'POST', 'x'.repeat(4097), multipart), 400);
+        expectStatus(await request(secure, unrouted, 'POST', '', {'Content-Length': 4097}), 413);
+        // Only print upload routes accept a real multipart body above 4 KiB.
+        const tooLarge = {...multipart, 'Content-Length': 50 * 1024 * 1024 + 1};
+        for (const route of [unrouted, cluster, cluster + '/']) {
+            expectStatus(await request(secure, route, 'POST', '', tooLarge), 413, route);
+            expectStatus(await request(secure, route, 'POST', 'x'.repeat(4097), multipart),
+                route === unrouted ? 413 : 400, route);
         }
     }
 
@@ -494,8 +485,11 @@ touch changed
     expectStatus(await adminText('password', 'PUT', 'test', false, {'X-Deneb-HTTPS': '1'}), 403);
     const sdFormat = (method, body, secure = true, headers = {}) => adminText('format', method, body, secure, headers);
     const confirmation = '0123456789abcdef0123456789abcdef';
-    assert.equal((await sdFormat('POST', 'prepare')).status, 403);
-    assert.equal((await sdFormat('PUT', confirmation)).status, 403);
+    async function denyFormat(status, secure = true, headers = {}) {
+        expectStatus(await sdFormat('POST', 'prepare', secure, headers), status);
+        expectStatus(await sdFormat('PUT', confirmation, secure, headers), status);
+    }
+    await denyFormat(403);
     assert.equal((await request(true, admin)).status, 403);
     assert.equal((await changeSSH('on')).status, 403);
     assert.equal((await sound.save('on')).status, 403);
@@ -551,8 +545,15 @@ touch changed
     assert.equal((await changeLight(level, ' 49.5 ')).status, 204);
     assert.equal(JSON.parse((await request(true, level)).data), 50);
     assert.equal(JSON.parse((await request(true, '/api/v1/printer')).data).frame_light_pct, 50);
-    for (const cause of ['controller-fault', 'controller-offline']) {
-        fs.writeFileSync(path.join(root, cause), '');
+    async function withFaults(flags, check) {
+        for (const flag of flags) {
+            const marker = path.join(root, flag);
+            fs.writeFileSync(marker, '');
+            await check(flag);
+            fs.unlinkSync(marker);
+        }
+    }
+    await withFaults(['controller-fault', 'controller-offline'], async cause => {
         const status = JSON.parse((await request(true, '/api/v1/printer')).data);
         assert.equal(status.has_error, cause === 'controller-fault');
         assert.equal(status.connected, cause !== 'controller-offline');
@@ -565,8 +566,7 @@ touch changed
             assert.equal((await request(true, level)).status, 503);
             assert.equal((await request(true, lamp)).status, 503);
         }
-        fs.unlinkSync(path.join(root, cause));
-    }
+    });
     assert.equal((await request(true, level)).status, 503, 'no new target after reconnect');
     expectStatus(await changeLight(lamp, '{"hue": 0, "brightness":100.0, "saturation": 0.0}'), 204);
     assert.deepEqual(JSON.parse((await request(true, lamp)).data), {hue: 0, saturation: 0, brightness: 100});
@@ -588,13 +588,12 @@ touch changed
     assert.deepEqual(JSON.parse((await request(true, jobs)).data).history, saved);
     const historyFile = path.join(root, 'tmp/deneb-print-history.json');
     fs.unlinkSync(historyFile);
-    const empty = JSON.parse((await request(true, jobs)).data);
-    assert.deepEqual(empty.history, []);
-    assert.equal(empty.history_unavailable, undefined);
-    fs.mkdirSync(historyFile);
-    const unreadable = JSON.parse((await request(true, jobs)).data);
-    assert.deepEqual(unreadable.history, []);
-    assert.equal(unreadable.history_unavailable, true);
+    for (const unavailable of [undefined, true]) {
+        if (unavailable) fs.mkdirSync(historyFile);
+        const reply = JSON.parse((await request(true, jobs)).data);
+        assert.deepEqual(reply.history, []);
+        assert.equal(reply.history_unavailable, unavailable);
+    }
     fs.rmdirSync(historyFile);
     fs.writeFileSync(historyFile, JSON.stringify(saved));
     assert.equal((await wifi(fixture, {'X-Deneb-HTTPS': '1'}, false)).status, 403);
@@ -624,11 +623,7 @@ touch changed
     fs.writeFileSync(entry, JSON.stringify({guid: chosen, version: 2,
         brand: 'Workshop', type: 'PETG', color: 'Blau'}));
     await readProfile({nozzle_mm: '0.6', brand: 'Workshop', material: 'PETG', color: 'Blau'});
-    for (const flag of ['bad-nozzle', 'list-profile', 'profile-failed']) {
-        fs.writeFileSync(path.join(root, flag), '');
-        await readProfile(null);
-        fs.unlinkSync(path.join(root, flag));
-    }
+    await withFaults(['bad-nozzle', 'list-profile', 'profile-failed'], () => readProfile(null));
     fs.unlinkSync(entry);
     await readProfile(null);
     fs.unlinkSync(path.join(root, 'profile-saved'));
@@ -641,11 +636,8 @@ touch changed
         assert.equal((await wifi(fixture)).status, 503);
         assert.equal(fs.existsSync(path.join(root, 'committed-mode')), false);
     });
-    for (const cause of ['wrong-mode', 'second-iface', 'fail-commit']) {
-        fs.writeFileSync(path.join(root, cause), '');
-        assert.equal((await wifi(fixture)).status, 503);
-        fs.unlinkSync(path.join(root, cause));
-    }
+    await withFaults(['wrong-mode', 'second-iface', 'fail-commit'], async cause =>
+        expectStatus(await wifi(fixture), 503, cause));
     assert.equal(fs.existsSync(path.join(root, 'committed-mode')), false);
     fs.writeFileSync(path.join(root, 'missing-wireless'), '');
     expectOutcome(await wifi(fixture), 503, 'unknown');
@@ -722,9 +714,12 @@ touch changed
         if (free >= Math.min(before, after) && free <= Math.max(before, after)) break;
         assert.notEqual(attempt, 19, 'free space was never between its readings: ' + readings.join(', '));
     }
-    const reservation = expectStatus(await reserve(), 200);
-    const {key} = JSON.parse(reservation.data);
-    assert.match(key, /^[0-9a-f]{32}$/);
+    async function reserveKey() {
+        const {key} = JSON.parse(expectStatus(await reserve(), 200).data);
+        assert.match(key, /^[0-9a-f]{32}$/);
+        return key;
+    }
+    const key = await reserveKey();
     const submit = (value, model, name) => request(true, '/api/v1/print_job', 'POST',
         uploadBody(model, name), { ...web, ...multipart, 'Idempotency-Key': value });
     const model = ';TIME:12\nG28\n';
@@ -780,7 +775,7 @@ touch changed
     const remove = entry => stored(entry.id + '\n' + entry.name, 'PUT');
     assert.equal((await remove(listed[0])).status, 409, 'must retain a pending job');
     assert.equal(commands(), 'JOB\n');
-    const nextKey = JSON.parse((await reserve()).data).key;
+    const nextKey = await reserveKey();
     const occupied = expectStatus(await submit(nextKey, model, 'other.gcode'), 409);
     assert.notEqual(JSON.parse(occupied.data).outcome, 'reservation_closed');
     // Simulate a completed job before retrying after a lost response.
@@ -852,7 +847,7 @@ touch changed
     await checkSample(';'.repeat(131072) + '\n;TIME:456\n', unknown);
     assert.ok(!fs.readdirSync(path.dirname(pendingPath)).includes(path.basename(pendingPath)));
     assert.equal(commands(), 'JOB\nJOB\n');
-    const receipt = JSON.parse((await reserve()).data).key;
+    const receipt = await reserveKey();
     const invalid = path.join(spool, 'invalid.gcode');
     fs.writeFileSync(invalid, ';PRINT.MAX.X:999\n' + model);
     const invalidFile = JSON.parse((await stored('0')).data).files.find(entry => entry.name === 'invalid.gcode');
@@ -887,15 +882,10 @@ touch changed
     assert.equal((await reprint(receipt, listed[0])).status, 409);
     assert.equal((await reprint(receipt, {...selection, name: 'link.gcode'})).status, 409);
     const savedPath = path.join(spool, selection.name);
-    const savedFile = () => {
-        const fd = fs.openSync(savedPath, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
-        try {
-            const {dev, ino} = fs.fstatSync(fd);
-            return {dev, ino, contents: fs.readFileSync(fd, 'utf8')};
-        } finally {
-            fs.closeSync(fd);
-        }
-    };
+    const savedFile = () => withFileSync(savedPath, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW, fd => {
+        const {dev, ino} = fs.fstatSync(fd);
+        return {dev, ino, contents: fs.readFileSync(fd, 'utf8')};
+    });
     const original = savedFile();
     assert.equal(original.contents, model);
     fs.writeFileSync(pendingPath, 'corrupt', {flag: 'wx'});
@@ -909,11 +899,16 @@ touch changed
     fs.writeFileSync(refusal, '', {flag: 'wx'});
     const printed = await reprint(receipt, selection);
     fs.unlinkSync(refusal);
-    assert.equal(printed.status, 201, printed.data);
-    const [job] = JSON.parse((await request(true, cluster)).data);
-    assert.equal(job.name, selection.name);
+    expectStatus(printed, 201, printed.data);
+    async function queuedFile(name) {
+        const [job] = JSON.parse(expectStatus(await request(true, cluster), 200).data);
+        assert.ok(job);
+        assert.equal(job.name, name);
+        return job;
+    }
+    const job = await queuedFile(selection.name);
     assert.notEqual(job.uuid, JSON.parse(accepted.data).uuid);
-    assert.equal((await reprint(JSON.parse((await reserve()).data).key, selection)).status, 409);
+    assert.equal((await reprint(await reserveKey(), selection)).status, 409);
     fs.unlinkSync(pendingPath);
     assert.deepEqual(JSON.parse((await reprint(receipt, selection)).data), {replayed: true, accepted: true});
     assert.equal(commands(), 'JOB\nJOB\nJOB\n');
@@ -930,34 +925,30 @@ touch changed
             assert.deepEqual(records.map(job => job.uuid), [uuid]);
         });
     };
-    const closed = JSON.parse((await reserve()).data).key;
+    const closed = await reserveKey();
     fs.writeFileSync(path.join(root, 'lose-pending-reply'), '');
     expectOutcome(await reprint(closed, selection), 503, 'unknown');
-    const [prior] = JSON.parse((await request(true, cluster)).data);
-    assert.equal(prior.name, selection.name);
+    const prior = await queuedFile(selection.name);
     await finishReprint(prior.uuid);
     const sent = commands();
     expectOutcome(await reprint(closed, selection), 409, 'reservation_closed');
     assert.equal(commands(), sent);
-    const distinct = await reprint(JSON.parse((await reserve()).data).key, selection);
+    const distinct = await reprint(await reserveKey(), selection);
     assert.equal(distinct.status, 201, distinct.data);
-    const [later] = JSON.parse((await request(true, cluster)).data);
+    const later = await queuedFile(selection.name);
     assert.notEqual(later.uuid, prior.uuid);
     assert.equal(commands(), sent + 'JOB\n');
     await finishReprint(later.uuid);
     // The service may already be printing in either failure case.
     for (const cause of ['lose-pending-reply', 'fail-receipt-save']) {
-        const uncertain = JSON.parse((await reserve()).data).key;
+        const uncertain = await reserveKey();
         const before = commands();
         fs.writeFileSync(path.join(root, 'spool', cause + '.gcode'), 'previous job\n');
         fs.writeFileSync(path.join(root, cause), '');
         expectOutcome(await submit(uncertain, model, cause + '.gcode'), 503, 'unknown');
-        const [pending] = JSON.parse((await request(true, cluster)).data);
-        assert.ok(pending);
-        assert.equal(pending.name, cause + '.gcode');
+        const pending = await queuedFile(cause + '.gcode');
         assert.equal(fs.readFileSync(path.join(root, 'spool', cause + '.gcode'), 'utf8'), model);
-        const another = JSON.parse((await reserve()).data).key;
-        assert.equal((await submit(another, model, 'unrelated.gcode')).status, 409);
+        expectStatus(await submit(await reserveKey(), model, 'unrelated.gcode'), 409);
         // Emulate a native Cura action through the proxy.
         const again = await request(true, cluster + '/' + pending.uuid + '/action',
             'PUT', JSON.stringify({action: 'continue'}), {'Content-Type': 'application/json'});
@@ -975,22 +966,18 @@ touch changed
     const review = async () => JSON.parse((await request(true, jobs)).data);
     const beforeReview = commands();
     for (const action of ['cancel', 'continue', 'lost']) {
-        const key = JSON.parse((await reserve()).data).key;
-        assert.equal((await submit(key, mismatch, 'review.gcode')).status, 201);
+        expectStatus(await submit(await reserveKey(), mismatch, 'review.gcode'), 201);
         const {pending, conflict_id: id} = await review();
         assert.match(id, /^[0-9a-f]{64}$/);
         assert.equal(pending[0].configuration_changes_required.length, 2);
         assert.equal((await decision(id, 'cancel', false)).status, 403);
         assert.equal((await decision(id, 'abort')).status, 400);
-        const queueFd = fs.openSync(pendingPath, fs.constants.O_RDWR | fs.constants.O_NOFOLLOW);
-        try {
+        withFileSync(pendingPath, fs.constants.O_RDWR | fs.constants.O_NOFOLLOW, queueFd => {
             const record = fs.readFileSync(queueFd);
             const offset = record.indexOf('0.8 mm');
             assert.ok(offset >= 0);
             assert.equal(fs.writeSync(queueFd, '0.6 mm', offset), 6);
-        } finally {
-            fs.closeSync(queueFd);
-        }
+        });
         assert.equal((await decision(id, 'continue')).status, 409);
         const next = (await review()).conflict_id;
         assert.notEqual(next, id);
@@ -1022,12 +1009,8 @@ touch changed
     assert.equal(fs.existsSync(path.join(root, 'release-count')), false);
     // The fixture timeout is shorter than the HTTP deadline. A stall
     // must return 503 and the next explicit request must still work.
-    for (const mode of ['release-fail', 'release-stall']) {
-        const flag = path.join(root, mode);
-        fs.writeFileSync(flag, '');
-        assert.equal((await release('check')).status, 503, mode);
-        fs.unlinkSync(flag);
-    }
+    await withFaults(['release-fail', 'release-stall'], async mode =>
+        expectStatus(await release('check'), 503, mode));
     expectBody(await release('check'), 200, { result: 'none', stable: '' });
     assert.equal(fs.readFileSync(path.join(root, 'release-count'), 'utf8'), '...');
     // Settings names the card's state from the readings the touchscreen uses.
@@ -1038,16 +1021,16 @@ touch changed
         const card = path.join(root, 'sys/class/block/mmcblk0');
         const receipt = path.join(root, 'etc/deneb/card.cid');
         fs.chmodSync(path.dirname(receipt), 0o755); // As installed, whatever this host's umask.
-        const set = values => Object.entries(values).forEach(([name, value]) =>
-            fs.writeFileSync(path.join(card, name), value + '\n'));
+        async function reading(values, expected) {
+            for (const [name, value] of Object.entries(values))
+                fs.writeFileSync(path.join(card, name), value + '\n');
+            assert.equal(await problem(), expected);
+        }
         assert.equal(await problem(), 'missing');
         fs.mkdirSync(path.join(card, 'device'), {recursive: true});
-        set({'device/type': 'SD', 'device/cid': 'a'.repeat(32), dev: '179:0', size: 7812499, ro: 0});
-        assert.equal(await problem(), 'too_small');
-        set({size: 7812500});
-        assert.equal(await problem(), 'no_volume');
-        set({ro: 1});
-        assert.equal(await problem(), 'read_only');
+        await reading({'device/type': 'SD', 'device/cid': 'a'.repeat(32), dev: '179:0', size: 7812499, ro: 0}, 'too_small');
+        await reading({size: 7812500}, 'no_volume');
+        await reading({ro: 1}, 'read_only');
         // An exclusive create fails if one of these readings had accepted the card.
         fs.writeFileSync(receipt, 'b'.repeat(32), {mode: 0o600, flag: 'wx'});
         assert.equal(await problem(), 'changed');
@@ -1064,10 +1047,7 @@ touch changed
     assert.equal(JSON.parse((await request(true, admin)).data).format, false);
     await cardStates();
     await checkPreference(policy);
-    for (const [secure, headers] of [[false, {}], [false, {'X-Deneb-HTTPS': '1'}]]) {
-        assert.equal((await sdFormat('POST', 'prepare', secure, headers)).status, 403);
-        assert.equal((await sdFormat('PUT', confirmation, secure, headers)).status, 403);
-    }
+    for (const headers of [{}, {'X-Deneb-HTTPS': '1'}]) await denyFormat(403, false, headers);
     for (const invalid of ['', 'format', 'prepare\n', 'prepare\x00'])
         assert.equal((await sdFormat('POST', invalid)).status, 400);
     for (const invalid of ['', 'yes', confirmation.toUpperCase(), confirmation + '\n'])
@@ -1322,8 +1302,7 @@ touch changed
     assert.equal((await changeSSH('off')).status, 401);
     assert.equal((await sound.save('off')).status, 401);
     await disableAfterRestart(sound);
-    assert.equal((await sdFormat('POST', 'prepare')).status, 401);
-    assert.equal((await sdFormat('PUT', confirmation)).status, 401);
+    await denyFormat(401);
     assert.equal((await sdFormat('PUT', confirmation, true, {Authorization: 'Bearer invalid'})).status, 401);
     // Check the latest attempt before another write can rotate the 128 records.
     const auditFile = path.join(root, 'deneb-remote.activity');

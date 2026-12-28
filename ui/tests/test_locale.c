@@ -3,15 +3,7 @@
 #include "../../common/tests/fixture_file.h"
 #include "../src/locale.c"
 
-#include <assert.h>
 #include <ctype.h>
-#include <fcntl.h>
-#include <stdbool.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#include <sys/stat.h>
-#include <unistd.h>
 
 static void check_rejected_locale_path(const char *lang, const char *filename)
 {
@@ -84,8 +76,7 @@ static void test_capacity(void)
     /* Every default but the last, every reserved JSON-only slot, one excess
      * key, then the last default and a replacement of the first default once
      * the table is full. */
-    FILE *file = fopen("capacity.json", "w");
-    assert(file != NULL);
+    FILE *file = fixture_stream("capacity.json", "w");
     assert(fputc('{', file) == '{');
     for (int i = 0; i < LATE; i++)
         assert(fprintf(file, "\"%s\": \"T%d\",\n", en_defaults[i].key, i) > 0);
@@ -126,8 +117,7 @@ static void test_capacity(void)
 static void test_overlay(void)
 {
     char directory[] = "./deneb-locale-XXXXXX";
-    int cwd = open(".", O_RDONLY);
-    assert(cwd >= 0);
+    int cwd = checked_fd(open(".", O_RDONLY));
     assert(mkdtemp(directory) != NULL);
     assert(chdir(directory) == 0);
 
@@ -211,8 +201,7 @@ static void check_catalog(const char *code)
     static char text[MAX_FILE_SIZE];
     char name[32];
     snprintf(name, sizeof(name), "%s.json", code);
-    FILE *file = fopen(name, "r");
-    assert(file);
+    FILE *file = fixture_stream(name, "r");
     size_t size = fread(text, 1, sizeof(text), file);
     assert(size > 0 && size < sizeof(text) && feof(file) && !fclose(file));
     text[size] = '\0';

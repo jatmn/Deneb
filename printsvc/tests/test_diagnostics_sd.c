@@ -6,20 +6,13 @@
 #include "sd_card.h"
 
 #include "../../common/tests/fixture_file.h"
-#include <assert.h>
 #include "../../common/tests/fixture_fd.h"
-#include <errno.h>
-#include <fcntl.h>
 #include <pthread.h>
 #include <semaphore.h>
 #include <stdatomic.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
 #include <sys/file.h>
 #include <sys/socket.h>
 #include <time.h>
-#include <unistd.h>
 
 #define LOGS "card/deneb-logs"
 #define CURRENT LOGS "/" DENEB_SD_LOG_NAME
@@ -840,8 +833,7 @@ static void recover_first_record(void)
             assert(!symlink("missing", path));
             continue;
         }
-        FILE *file = fopen(path, "wx");
-        assert(file);
+        FILE *file = fixture_stream(path, "wx");
         if (i == 1 || i == 15)
             assert(fputs(DENEB_SD_LOG_HEADER "event=log_open component=deneb-printsvc", file) >= 0);
         if (i == 2)
@@ -887,8 +879,7 @@ static void recover_first_record(void)
 int main(void)
 {
     umask(0077);
-    char tmp[] = "/tmp/deneb-log-sd-XXXXXX";
-    assert(mkdtemp(tmp) && !chdir(tmp));
+    char *tmp = fixture_workdir("/tmp/deneb-log-sd");
     assert(!mkdir("card", 0700) && !mkdir(LOGS, 0700));
     assert(!close(open("approval", O_CREAT | O_EXCL | O_RDWR, 0600)));
     session_tests();

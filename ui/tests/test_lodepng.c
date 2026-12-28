@@ -3,11 +3,7 @@
 #include "lvgl.h"
 #include "image/lv_image_decoder_private.h"
 
-#include <assert.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#include <unistd.h>
+#include "../../common/tests/fixture_host.h"
 
 /* Two 16-bit RGBA pixels, red and half-opacity blue. */
 static const unsigned char rgba16_png[] = {

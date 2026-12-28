@@ -11,15 +11,10 @@
 #include "print_profile.h"
 #include "service.h"
 
-#include <assert.h>
-#include <errno.h>
+#include "../../common/tests/fixture_host.h"
 #include <math.h>
 #include <signal.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
 #include <sys/socket.h>
-#include <unistd.h>
 
 enum { X, Y, Z, E };
 #define UUID "11111111-2222-4333-8444-555555555555"

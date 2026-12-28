@@ -552,8 +552,7 @@ static void test_works_again(void)
 
 int main(void)
 {
-    char folder[] = "/tmp/deneb-stopped-XXXXXX";
-    assert(mkdtemp(folder) && !chdir(folder));
+    char *folder = fixture_workdir("/tmp/deneb-stopped");
     char search[256];
     snprintf(search, sizeof(search), "%s:%s", folder, getenv("PATH"));
     assert(!setenv("PATH", search, 1));

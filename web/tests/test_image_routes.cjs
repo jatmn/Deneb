@@ -123,23 +123,19 @@ server.run(async function run() {
         return new Promise((resolve, reject) => {
             const chunks = [];
             const deadline = setTimeout(() => conn.destroy(new Error('response deadline exceeded')), 3000);
-            function failed(error) {
+            function finish(error) {
                 clearTimeout(deadline);
-                const head = Buffer.concat(chunks).toString('latin1').split('\r\n\r\n', 1)[0];
+                conn.off('close', closed);
+                const text = Buffer.concat(chunks).toString('latin1');
+                if (!error) return resolve(text);
+                const head = text.split('\r\n\r\n', 1)[0];
                 reject(new Error(shown({ head }, what) + ' (' + error.message + ')', { cause: error }));
             }
-            const closed = () => failed(new Error('closed before EOF'));
+            const closed = () => finish(new Error('closed before EOF'));
             conn.on('data', chunk => chunks.push(chunk));
-            conn.once('error', error => {
-                conn.off('close', closed);
-                failed(error);
-            });
+            conn.once('error', finish);
             conn.once('close', closed);
-            conn.once('end', () => {
-                conn.off('close', closed);
-                clearTimeout(deadline);
-                resolve(Buffer.concat(chunks).toString('latin1'));
-            });
+            conn.once('end', () => finish());
         });
     }
     // A failure names the reply it saw, or that none came.
@@ -298,12 +294,13 @@ server.run(async function run() {
     // the API sees it, with full browser headers and a forged HTTPS marker.
     const forged = { ...browser, 'X-Deneb-HTTPS': '1', 'Content-Type': 'text/plain' };
     const table = routes();
+    const webApi = table.filter(r => r.path.startsWith('/api/')).map(({ method, path }) =>
+        ({ method, target: path.endsWith('/') ? path + 'en' : path }));
     const password = JSON.stringify({ password: randomBytes(12).toString('hex') });
     // Cura reads this one when a person adds the printer by address.
     const byAddress = '/api/v1/system';
     assert.ok(table.some(r => r.method === 'GET' && r.path === byAddress), byAddress);
-    for (const { method, path: route } of table.filter(r => r.path.startsWith('/api/'))) {
-        const target = route.endsWith('/') ? route + 'en' : route;
+    for (const { method, target } of webApi) {
         if (method === 'GET' && target === byAddress) continue;
         refusedByProxy(await request(false, target, method, method === 'GET' ? '' : password, forged),
             'HTTP ' + method + ' ' + target);
@@ -336,8 +333,7 @@ server.run(async function run() {
         assert.equal(fs.existsSync(path.join(root, name)), false, name);
 
     // Over HTTPS, reads reach the API; writes need the Web client's header.
-    for (const { method, path: route } of table.filter(r => r.path.startsWith('/api/'))) {
-        const target = route.endsWith('/') ? route + 'en' : route;
+    for (const { method, target } of webApi) {
         if (target === '/api/v1/deneb/events') continue;
         if (method === 'GET') {
             const reply = await request(true, target);
@@ -432,9 +428,10 @@ server.run(async function run() {
         assert.equal((await request(true, printState, 'PUT', action, formatHeaders)).status, 200);
     assert.equal(fs.readFileSync(commands, 'utf8'), 'ABORT\nABORT\nABORT\n');
 
+    const formatActions = [['POST', 'prepare', 'rejected'], ['PUT', CONFIRMATION, 'expired']];
     // The reformat route reaches the API over HTTPS with the Web header,
     // which refuses it before Web setup.
-    for (const [method, body] of [['POST', 'prepare'], ['PUT', CONFIRMATION]]) {
+    for (const [method, body] of formatActions) {
         const reply = await request(true, FORMAT, method, body, formatHeaders);
         assert.equal(reply.status, 403, 'HTTPS ' + method + ' ' + FORMAT + ' before setup');
         reachedApi(reply, 'HTTPS ' + method + ' ' + FORMAT);
@@ -512,7 +509,7 @@ server.run(async function run() {
     // With a password, the reformat route needs the session over HTTPS and
     // is still refused over HTTP with it. No build has a formatter, so a
     // signed-in preparation is refused and a never-issued value is expired.
-    for (const [method, body] of [['POST', 'prepare'], ['PUT', CONFIRMATION]]) {
+    for (const [method, body] of formatActions) {
         refusedByProxy(await request(false, FORMAT, method, body, { ...session, 'X-Deneb-HTTPS': '1' }),
             'HTTP ' + method + ' ' + FORMAT + ' with a session');
         assert.equal((await request(true, FORMAT, method, body, formatHeaders)).status, 401, method + ' without a session');
@@ -522,12 +519,11 @@ server.run(async function run() {
         { ...session, 'Content-Type': 'application/x-www-form-urlencoded' });
     assert.equal(signedIn.status, 200);
     assert.deepEqual(JSON.parse(signedIn.body), []);
-    const prepared = await request(true, FORMAT, 'POST', 'prepare', session);
-    assert.equal(prepared.status, 409, prepared.body);
-    assert.equal(JSON.parse(prepared.body).outcome, 'rejected');
-    const confirmed = await request(true, FORMAT, 'PUT', CONFIRMATION, session);
-    assert.equal(confirmed.status, 409, confirmed.body);
-    assert.equal(JSON.parse(confirmed.body).outcome, 'expired');
+    for (const [method, body, outcome] of formatActions) {
+        const reply = await request(true, FORMAT, method, body, session);
+        assert.equal(reply.status, 409, reply.body);
+        assert.equal(JSON.parse(reply.body).outcome, outcome);
+    }
     await save(false, '/cluster-api/v1/materials/', 4, 12 * 1024);
     assert.equal((await request(false, '/cluster-api/v1/materials/', 'POST', material(5, 1024),
         { ...multipart, Authorization: 'Bearer x' })).status, 403);

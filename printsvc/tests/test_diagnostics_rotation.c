@@ -6,17 +6,10 @@
 
 #include "../../common/tests/fixture_fd.h"
 #include "../../common/tests/fixture_file.h"
-#include <assert.h>
-#include <errno.h>
 #include <limits.h>
 #include <signal.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
 #include <sys/resource.h>
-#include <sys/stat.h>
 #include <time.h>
-#include <unistd.h>
 
 #define PRIMARY DENEB_PRINTSVC_DIAGNOSTIC_LOG
 #define FALLBACK DENEB_PRINTSVC_DIAGNOSTIC_LOG_FALLBACK
@@ -100,8 +93,7 @@ static void write_records(const char *path, unsigned int count, size_t width)
 {
     char line[1024];
     assert(width > 8 && width <= sizeof(line));
-    FILE *file = fopen(path, "w");
-    assert(file);
+    FILE *file = fixture_stream(path, "w");
     for (unsigned int i = 0; i < count; i++) {
         memset(line, 'x', width - 1);
         line[width - 1] = '\n';
@@ -117,8 +109,7 @@ static void write_records(const char *path, unsigned int count, size_t width)
 static int first_record(const char *path)
 {
     char line[2048];
-    FILE *file = fopen(path, "r");
-    assert(file);
+    FILE *file = fixture_stream(path, "r");
     int first = -1;
     int previous = -1;
     while (fgets(line, sizeof(line), file)) {
@@ -190,8 +181,7 @@ static void expect_recovery(const char *path, unsigned line, const char *detail)
 
 static void test_legacy_and_external_rotation(void)
 {
-    FILE *legacy = fopen(PRIMARY, "w");
-    assert(legacy);
+    FILE *legacy = fixture_stream(PRIMARY, "w");
     for (unsigned int i = 0; i < 20000; i++)
         assert(fputs("legacy diagnostic before the retained tail\n", legacy) >= 0);
     assert(fputs("last useful legacy fault\n", legacy) >= 0);
@@ -254,8 +244,7 @@ static void test_clip_boundaries(void)
 
     /* The cut lands exactly after a newline, behind an incomplete record. */
     write_records(PRIMARY, 600, 1024);
-    FILE *tail = fopen(PRIMARY, "a");
-    assert(tail);
+    FILE *tail = fixture_stream(PRIMARY, "a");
     for (unsigned int i = 0; i < 1024; i++)
         assert(fputc('y', tail) == 'y');
     assert(fclose(tail) == 0);
@@ -325,8 +314,7 @@ static void test_oversize_in_place(void)
     char line[1000];
     memset(line, 'x', sizeof(line));
     line[sizeof(line) - 1] = '\n';
-    FILE *legacy = fopen(PRIMARY, "w");
-    assert(legacy);
+    FILE *legacy = fixture_stream(PRIMARY, "w");
     for (unsigned int i = 0; i < 1200; i++)
         assert(fwrite(line, 1, sizeof(line), legacy) == sizeof(line));
     memcpy(line, "most recent complete fault", sizeof("most recent complete fault") - 1);

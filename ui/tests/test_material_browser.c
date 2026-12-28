@@ -3,11 +3,9 @@
 #include "print_preview.h"
 #include "sd_card.h"
 #include "settings_fixture.h"
-#include <assert.h>
+#include "../../common/tests/fixture_host.h"
 #include <ctype.h>
-#include <errno.h>
 #include <sys/file.h>
-#include <sys/stat.h>
 
 static const char id[] = "11111111-0000-0000-0000-000000000001";
 static bool card_ready, card_current, change_on_close, maintenance, read_only;
@@ -341,7 +339,7 @@ static void test_newer_builtin(void)
         assert(deneb_print_profile_material_print_temp(black) == 210 && !card_current && !leases);
         card_current = true;
     }
-    write_setting(path, "{\"guid\"");
+    put(path, "{\"guid\"");
     expect_builtin_temp(210);
     clear_profiles();
     assert(!unlink("fixture.xml"));
@@ -426,8 +424,7 @@ static void use_path(bool here)
 
 static void read_uci_log(char *actual, size_t size)
 {
-    FILE *file = fopen("uci.log", "r");
-    assert(file);
+    FILE *file = fixture_stream("uci.log", "r");
     size_t n = fread(actual, 1, size, file);
     assert(n && n < size && feof(file) && !ferror(file) && !fclose(file));
     actual[n] = '\0';
@@ -480,13 +477,13 @@ static void test_material_save(const material_browser_t *b, const deneb_material
     card_current = true;
     assert(!strcmp(selected, DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID));
     /* What the nozzle holds is not known without the settings. */
-    write_setting("unreadable", "");
+    put("unreadable", "");
     assert(browser_save(b, entry, selected, false) == -1 && !leases && !unlink("unreadable"));
-    write_setting("stall-show", "");
+    put("stall-show", "");
     alarm(5);
     assert(browser_save(b, entry, selected, false) == -1 && !leases && !unlink("stall-show"));
     /* More than a pipe holds must not count as a complete answer. */
-    write_setting("long-show", "");
+    put("long-show", "");
     assert(browser_save(b, entry, selected, false) == -1 && !leases && !unlink("long-show"));
     alarm(0);
     /* The page still shows another selection than the stored one. */
@@ -630,7 +627,7 @@ static void save_choice(material_browser_t *b, unsigned row, deneb_material_guid
                         bool confirmed, const char *nozzle)
 {
     const deneb_material_record_t *next = &b->entries[row];
-    write_setting("selected", selected);
+    put("selected", selected);
     assert(!browser_save(b, next, selected, confirmed) && !leases);
     assert(!strcmp(selected, next->guid));
     char actual[256], expected[256], record[96] = "";
@@ -707,21 +704,21 @@ static void test_grouping_and_order(void)
 
     /* A built-in needs no card. The previous imported profile has unknown
      * temperature and must stay recorded through subsequent selections. */
-    write_setting("held", DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID);
+    put("held", DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID);
     up_to_brands(&b);
     open_row(&b, "Generic", 0);
     open_row(&b, "ABS", 0);
     unsigned builtin = open_row(&b, "Generic", 0);
     assert(!strcmp(b.entries[builtin].guid, deneb_print_profile_material_choice(3)->guid));
     save_choice(&b, builtin, selected, false, b.entries[second].guid);
-    write_setting("held", b.entries[second].guid);
+    put("held", b.entries[second].guid);
     snprintf(selected, sizeof(selected), "%s", deneb_print_profile_material_choice(0)->guid);
     save_choice(&b, builtin, selected, false, NULL);
     save_choice(&b, first, selected, false, NULL);
 
     /* Keep the hotter built-in until the operator confirms a load. */
     snprintf(selected, sizeof(selected), "%s", b.entries[builtin].guid);
-    write_setting("held", DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID);
+    put("held", DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID);
     save_choice(&b, second, selected, false, b.entries[builtin].guid);
     save_choice(&b, second, selected, true, "");
     assert(!truncate("held", 0));
@@ -780,7 +777,7 @@ static void test_incomplete_names(void)
     assert(!unlink("fixture.xml"));
     /* The same GUID in another case: version 2 has no names. */
     label_row(0xaa, "Acme", "PLA", "Blue");
-    write_setting("profiles/000000AA-0000-0000-0000-00000000000B.json",
+    put("profiles/000000AA-0000-0000-0000-00000000000B.json",
                   "{\"guid\":\"000000AA-0000-0000-0000-00000000000B\",\"version\":2}");
     material_browser_t b = {0};
     browser_load(&b);
