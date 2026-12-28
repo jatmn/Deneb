@@ -17,8 +17,7 @@ int main(void)
     assert(upload_reserve(dir, other) < 0);
     EXPECT_RESULT(upload_finish(&claim, UPLOAD_REGISTERED), 0, upload_claim(dir, key, &duplicate) == 201);
     assert(duplicate.fd == -1);
-    assert(upload_reserve(dir, other) == 0 && strcmp(key, other));
-    assert(upload_claim(dir, other, &claim) == 0);
+    EXPECT_FLAG(upload_reserve(dir, other) == 0 && strcmp(key, other), true, upload_claim(dir, other, &claim) == 0);
     close(claim.fd); /* process exited before publishing an outcome */
     assert(upload_claim(dir, other, &duplicate) == 409);
     for (int i = 2; i <= UPLOAD_RECEIPTS; ++i)

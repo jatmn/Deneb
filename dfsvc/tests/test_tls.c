@@ -450,8 +450,7 @@ static void assert_release_command(const test_tls_server_t *server, const char *
     release_port = port;
     release_ca = server->release_trust ? server->release_trust : server->cert_file;
     int channel[2], saved = dup(STDOUT_FILENO);
-    assert(saved >= 0 && !pipe(channel));
-    assert(dup2(channel[1], STDOUT_FILENO) == STDOUT_FILENO);
+    EXPECT_FLAG(saved >= 0 && !pipe(channel), true, dup2(channel[1], STDOUT_FILENO) == STDOUT_FILENO);
     close(channel[1]);
     char *args[] = {"deneb-dfsvc", "--check-release", NULL};
     int result = release_command(2, args);

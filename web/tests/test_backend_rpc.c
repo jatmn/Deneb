@@ -835,8 +835,7 @@ static void test_worst_case_status_event(void)
     size_t full;
     uint64_t revision;
     const char *wire = backend_zmq_get_status_event(&full, &revision);
-    assert(wire && full < STATUS_EVENT_CAP && full == strlen(wire));
-    assert(!strcmp(wire + full - 3, "}\n\n"));
+    EXPECT_FLAG(wire && full < STATUS_EVENT_CAP && full == strlen(wire), true, !strcmp(wire + full - 3, "}\n\n"));
     if (strstr(wire, "\"job_material\"")) {
         expect_string(wire + strlen("data: "), "job_material", sizeof(state.job_material), state.job_material);
     }
@@ -844,8 +843,7 @@ static void test_worst_case_status_event(void)
     assert(!strcmp(backend_zmq_get_status_label(), DENEB_PRINT_PHASE_NAME_PRE_PRINT));
     fill_quotes(state.job_warning, sizeof(state.job_warning));
     size_t len = serialize_status_event(event);
-    assert(len > 0 && len == strlen(event));
-    assert(!strcmp(event + len - 3, "}\n\n"));
+    EXPECT_FLAG(len > 0 && len == strlen(event), true, !strcmp(event + len - 3, "}\n\n"));
     if (strstr(event, "\"job_warning\"")) {
         expect_string(event + strlen("data: "), "job_warning", sizeof(state.job_warning), state.job_warning);
     }
@@ -1080,8 +1078,7 @@ static void test_cluster_faults(void *pub)
     }
     /* No intervening cluster GET is needed to observe a recovery. */
     EXPECT_AFTER(publish_manual_until(pub, DENEB_MANUAL_NONE), !backend_zmq_get_cluster_fault());
-    publish_until(pub, frame, DENEB_MANUAL_NONE);
-    assert(strcmp(backend_zmq_get_cluster_fault()->uuid, previous));
+    EXPECT_AFTER(publish_until(pub, frame, DENEB_MANUAL_NONE), strcmp(backend_zmq_get_cluster_fault()->uuid, previous));
     EXPECT_AFTER(expire_status(), !backend_zmq_get_cluster_fault());
     snprintf(frame, sizeof(frame), pattern, "command_fault", "BED_MAXTEMP_ERROR");
     EXPECT_AFTER(publish_until(pub, frame, DENEB_MANUAL_NONE), !backend_zmq_get_cluster_fault());
@@ -1104,8 +1101,7 @@ static void test_status_projects_manual_ownership(void)
     assert(!status_event);
     test_cluster_faults(pub);
     test_fault_help(pub);
-    publish_manual_until(pub, states[0]);
-    assert(!status_event); /* Receiving status without an SSE consumer is lazy. */
+    EXPECT_AFTER(publish_manual_until(pub, states[0]), !status_event); /* Receiving status without an SSE consumer is lazy. */
     test_job_material(pub, &revision);
     for (size_t i = 0; i < sizeof(states) / sizeof(states[0]); ++i) {
         publish_manual_until(pub, states[i]);
@@ -1173,8 +1169,7 @@ static void *command_peer(const char *url)
     backend_route.command_url = url;
     void *peer = zmq_socket(zmq_ctx, ZMQ_REP);
     int timeout = 2000;
-    assert(peer && zmq_bind(peer, url) == 0);
-    assert(!zmq_setsockopt(peer, ZMQ_RCVTIMEO, &timeout, sizeof(timeout)));
+    EXPECT_FLAG(peer && zmq_bind(peer, url) == 0, true, !zmq_setsockopt(peer, ZMQ_RCVTIMEO, &timeout, sizeof(timeout)));
     return peer;
 }
 
@@ -1284,8 +1279,7 @@ static void test_move_replies(void)
     memset(&state, 0, sizeof(state));
     state.connected = true;
     void *peer = command_peer("inproc://deneb-moves");
-    assert(create_rpc_socket() == 0);
-    assert(!pthread_create(&thread, NULL, serve_moves, peer));
+    EXPECT_RESULT(create_rpc_socket(), 0, !pthread_create(&thread, NULL, serve_moves, peer));
     for (size_t i = 0; i < sizeof(moves) / sizeof(moves[0]); ++i) {
         http_request_t request = {0};
         http_response_t response = {.status_code = 200};

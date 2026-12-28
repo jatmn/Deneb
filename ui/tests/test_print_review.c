@@ -1607,8 +1607,7 @@ static void check_pages(const char *dir)
     for (int i = 0; i < 2; ++i) {
         open_file(blocked[i]);
         observed.plate_id = 43 + i;
-        click(locale_get("print.start"));
-        assert(shown(locale_get("plate.title")) && !sent_jobs && preview_fd < 0);
+        EXPECT_AFTER(click(locale_get("print.start")), shown(locale_get("plate.title")) && !sent_jobs && preview_fd < 0);
         observed.plate_id = 0;
     }
 

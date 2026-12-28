@@ -15,8 +15,7 @@ static const screen_ops_t conflict = {.name = "print_conflict.title", .create = 
 
 static void publish(int fd, deneb_df_transfer_t state)
 {
-    struct timespec now;
-    assert(clock_gettime(CLOCK_MONOTONIC, &now) == 0);
+    FIXTURE_CLOCK(now, CLOCK_MONOTONIC);
     deneb_df_transfer_record_t record = {state, (uint32_t)now.tv_sec};
     assert(pwrite(fd, &record, sizeof(record), 0) == sizeof(record));
 }
@@ -57,8 +56,7 @@ int main(int argc, char **argv)
             lv_obj_get_coords(title, &label);
             lv_obj_get_coords(back, &button);
             fprintf(stderr, "%s [%d,%d]\n", lv_label_get_text(title), label.x1, label.x2);
-            assert(label.x1 > button.x2 && label.x2 < UI_SCREEN_W);
-            assert(label.y1 >= 0 && label.y2 < UI_HEADER_H);
+            EXPECT_FLAG(label.x1 > button.x2 && label.x2 < UI_SCREEN_W, true, label.y1 >= 0 && label.y2 < UI_HEADER_H);
             assert(!lv_obj_is_hidden(back) && screen_mgr_depth() == 2);
         }
     }

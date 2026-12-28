@@ -202,8 +202,7 @@ int main(int argc, char **argv)
     answer(code);
     tap("pair.new");
     EXPECT_SCREEN(answer(other), code[0] && other[0] && strcmp(code, other));
-    assert(!web_pair_consume(code) && web_pair_remaining(other) > 0);
-    assert(!web_pair_create(code)); /* deneb-api --pair */
+    EXPECT_FLAG(!web_pair_consume(code) && web_pair_remaining(other) > 0, true, !web_pair_create(code)); /* deneb-api --pair */
     EXPECT_SCREEN(check_ended(), !web_pair_consume(other) && web_pair_consume(code));
 
     /* Nobody touches the screen until the time is up. */

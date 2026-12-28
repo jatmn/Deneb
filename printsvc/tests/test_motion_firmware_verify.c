@@ -94,8 +94,7 @@ typedef enum {
 
 static int64_t clock_ms(clockid_t clock)
 {
-    struct timespec now;
-    assert(clock_gettime(clock, &now) == 0);
+    FIXTURE_CLOCK(now, clock);
     return (int64_t)now.tv_sec * 1000 + now.tv_nsec / 1000000;
 }
 
@@ -1235,8 +1234,7 @@ static void check_verifier_lock(const char *binary, const char *image_path, cons
     uint8_t seq = 1;
     expect_sign_on(master, &seq, "AVRISP_2", false);
     if (!reset_dir) {
-        int other[2];
-        assert(pipe(other) == 0);
+        FIXTURE_PIPE(other);
         pid_t contender = fixture_fork();
         if (!contender) {
             close(master);
@@ -1823,8 +1821,7 @@ int main(int argc, char **argv)
         size_t filled = 0;
         if (fault != BROKEN) {
             int flags = fcntl(writer, F_GETFL);
-            assert(flags >= 0 && !(flags & O_NONBLOCK));
-            assert(!fcntl(writer, F_SETFL, flags | O_NONBLOCK));
+            EXPECT_FLAG(flags >= 0 && !(flags & O_NONBLOCK), true, !fcntl(writer, F_SETFL, flags | O_NONBLOCK));
             filled = prefill_reset_pipe(fds.reset, fault == RETRY ? 'X' : 'Y');
             assert(queued_bytes(reader) == filled);
             if (fault == TIMEOUT)

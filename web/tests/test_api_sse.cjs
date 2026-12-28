@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 const assert = require('node:assert/strict');
 const loadScripts = require('./load_scripts.cjs');
-const {expectNow} = loadScripts;
+const {expectNow, expectSettled} = loadScripts;
 const timers = new Map();
 const sources = [];
 let id = 0;
@@ -101,8 +101,7 @@ async function testStatusFallback() {
     requests.pop()({status: 'idle'});
     await newer;
     requests.shift()({status: 'paused'});
-    await older;
-    assert.equal(updates.at(-1), 'idle', 'an older fallback reply cannot replace a newer one');
+    expectSettled(await older, () => updates.at(-1), 'idle', 'an older fallback reply cannot replace a newer one');
     api.disconnectSSE();
     api.get = async () => { throw Error('unavailable'); };
     await api.pollStatus();
@@ -110,8 +109,7 @@ async function testStatusFallback() {
     api.connectSSE();
     const failed = api.pollStatus();
     sources.at(-1).onmessage({data: '{"status":"paused"}'});
-    await failed;
-    assert.equal(updates.at(-1), 'paused', 'a late failure cannot override a new stream');
+    expectSettled(await failed, () => updates.at(-1), 'paused', 'a late failure cannot override a new stream');
     api.disconnectSSE();
 }
 

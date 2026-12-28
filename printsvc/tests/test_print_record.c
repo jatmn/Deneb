@@ -367,9 +367,8 @@ static int claimed_append(void *block_staging, const deneb_print_history_entry_t
 
 static void expect_saved(int dir, deneb_print_record_t *notice, const deneb_print_record_t *unsaved)
 {
-    assert(deneb_print_record_log_notice(dir, notice, claimed_append, NULL, unsaved) ==
-           DENEB_PRINT_RECORD_NOTICE);
-    assert(appends == 2 && notice->history_saved);
+    EXPECT_RESULT(deneb_print_record_log_notice(dir, notice, claimed_append, NULL, unsaved), DENEB_PRINT_RECORD_NOTICE,
+        appends == 2 && notice->history_saved);
 }
 
 /* Retry only an append that published nothing, even if the card failed

@@ -458,8 +458,7 @@ int deneb_printsvc_ipc_run(deneb_print_service_t *svc, const volatile sig_atomic
     ++status_runs;
     if (blocked_reason) {
         char frame[1536], reply[256];
-        assert(svc->status.fault && svc->status.state == DENEB_PRINT_STATE_ERROR);
-        assert(!svc->startup_heat_off);
+        EXPECT_SERVICE(svc, svc->status.fault && svc->status.state == DENEB_PRINT_STATE_ERROR, !svc->startup_heat_off);
         EXPECT_FRAME(&svc->status, frame, strstr(frame, "\"denebErrorKey\":\"controller_unverified\"") &&
                 strstr(frame, blocked_reason) && strstr(frame, "\"headMissing\":true") &&
                 strstr(frame, "\"bedMissing\":true"));
@@ -644,8 +643,7 @@ static void change_approval(bool first_use)
     if (first_use)
         assert(!unlink("approval"));
     notify_release = true;
-    assert(!pthread_mutex_lock(&gate));
-    assert(!deneb_diagnostics_log_open(NULL));
+    EXPECT_RESULT(pthread_mutex_lock(&gate), 0, !deneb_diagnostics_log_open(NULL));
     deneb_diag_event_t old = {.text = "previous job\n", .length = 13};
     deneb_sd_log_enqueue(&old);
     assert(!close(open("replacement", O_CREAT | O_EXCL | O_RDWR, 0600)));
@@ -662,8 +660,7 @@ static void stalled_shutdown(void)
     /* The writer cannot finish log_open until after close returns. It
      * still owns its queue and must drain it before a new writer starts. */
     int before = acquired;
-    assert(!pthread_mutex_lock(&gate));
-    assert(!deneb_diagnostics_log_open(NULL));
+    EXPECT_RESULT(pthread_mutex_lock(&gate), 0, !deneb_diagnostics_log_open(NULL));
     /* Count the requested sleep budget while the writer is pinned. */
     measure_drain = true;
     deneb_diagnostics_log_close();
@@ -755,8 +752,7 @@ static void session_tests(void)
     change_approval(false);
     stalled_shutdown();
     /* Stall card I/O. A blocking send would deadlock under this load. */
-    assert(!pthread_mutex_lock(&gate));
-    assert(!deneb_diagnostics_log_open(NULL));
+    EXPECT_RESULT(pthread_mutex_lock(&gate), 0, !deneb_diagnostics_log_open(NULL));
     deneb_status_t status = {0};
     for (unsigned i = 0; i < 5000; i++)
         deneb_diagnostics_log_status(&status, 1);
@@ -865,8 +861,7 @@ int main(void)
         int dir = open(LOGS, O_RDONLY | O_DIRECTORY);
         int fd = open(slots[i], O_RDONLY);
         struct stat st;
-        assert(dir >= 0 && fd >= 0 && !fstat(fd, &st));
-        assert(deneb_sd_log_file_valid(dir, fd, &st, false));
+        EXPECT_FLAG(dir >= 0 && fd >= 0 && !fstat(fd, &st), true, deneb_sd_log_file_valid(dir, fd, &st, false));
         EXPECT_AFTER(st.st_uid ^= 1, !deneb_sd_log_file_valid(dir, fd, &st, false));
         assert(!close(dir) && !close(fd));
         EXPECT_RESULT(chmod(slots[i], 0644), 0, !attempt() && bytes(slots[i]) == before);
@@ -975,8 +970,7 @@ int main(void)
         fail_write = false;
         for (size_t i = 0; i < 2; ++i) {
             struct stat st;
-            assert(!stat(slots[i], &st) && st.st_ino == pinned[i].st_ino);
-            assert(st.st_size == GENERATION);
+            EXPECT_FLAG(!stat(slots[i], &st) && st.st_ino == pinned[i].st_ino, true, st.st_size == GENERATION);
         }
         assert(contains(CURRENT, "second generation"));
         assert(contains(PREVIOUS, "event=log_open") && !contains(PREVIOUS, "second generation"));

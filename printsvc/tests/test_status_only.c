@@ -35,8 +35,7 @@ int __wrap_deneb_serial_open(deneb_serial_transport_t *serial, const char *devic
 
 static int prepare_link(void)
 {
-    int wire[2];
-    assert(socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0, wire) == 0);
+    FIXTURE_SOCKET_PAIR(wire, SOCK_STREAM | SOCK_NONBLOCK);
     next_fd = wire[0];
     return wire[1];
 }
@@ -179,8 +178,7 @@ int main(void)
     test_controller_identity();
     deneb_print_service_t svc;
     char reply[128];
-    int wire[2];
-    assert(socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0, wire) == 0);
+    FIXTURE_SOCKET_PAIR(wire, SOCK_STREAM | SOCK_NONBLOCK);
     deneb_print_service_init(&svc);
     svc.serial.fd = wire[0];
     svc.serial_ready = 1;
@@ -197,8 +195,7 @@ int main(void)
     for (unsigned i = 0; i < 3; ++i) {
         unsigned char packet[10];
         assert(recv(wire[1], packet, sizeof(packet), MSG_WAITALL) == sizeof(packet));
-        assert(packet[0] == 0xff && packet[1] == 0xff);
-        assert(packet[2] == i && packet[3] == 4);
+        EXPECT_FLAG(packet[0] == 0xff && packet[1] == 0xff, true, packet[2] == i && packet[3] == 4);
         assert(memcmp(packet + 4, probes[i], 4) == 0);
     }
     expect_quiet(wire[1]);

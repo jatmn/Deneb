@@ -191,8 +191,7 @@ static void test_print_temperature(void)
 {
     const char *imported = "aaaaaaaa-0000-0000-0000-000000000001";
     assert(!mkdir("profiles", 0700));
-    catalog_row(imported, 1, "Sample");
-    assert(!deneb_print_profile_material_print_temp(imported)); /* from before it was kept */
+    EXPECT_AFTER(catalog_row(imported, 1, "Sample"), !deneb_print_profile_material_print_temp(imported)); /* from before it was kept */
     deneb_material_record_t record = {.brand="Sample", .type="ABS", .color="Red", .version=2, .print_temp_c=245};
     snprintf(record.guid, sizeof(record.guid), "%s", imported);
     assert(!deneb_material_catalog_store_record(&record, "profiles"));
@@ -830,8 +829,7 @@ int main(void)
     stock = NULL;
     card_ready = maintenance = true;
     EXPECT_AFTER(browser_load(&b), b.unavailable && !leases && b.count == deneb_print_profile_material_choice_count());
-    assert(deneb_material_catalog_build_response(NULL, 0, "profiles", &stock, &length) < 0);
-    assert(!stock && !leases);
+    EXPECT_NEGATIVE(deneb_material_catalog_build_response(NULL, 0, "profiles", &stock, &length), !stock && !leases);
     maintenance = false;
     read_only = true;
     EXPECT_AFTER(browser_load(&b), b.unavailable && !leases && b.count == deneb_print_profile_material_choice_count());
@@ -858,8 +856,7 @@ int main(void)
     b.filter[b.depth++] = last;
     assert(!browser_row(&b, 0) && !strcmp(browser_row(&b, last), "PLA"));
     b.filter[b.depth++] = last;
-    assert(!browser_row(&b, 0) && !strcmp(browser_row(&b, last), "Blue"));
-    assert(browser_current(&b.entries[last]));
+    EXPECT_FLAG(!browser_row(&b, 0) && !strcmp(browser_row(&b, last), "Blue"), true, browser_current(&b.entries[last]));
     char command[256];
     assert(deneb_print_profile_material_assignment("bad'guid", command, sizeof(command)) < 0);
     assert(!deneb_print_profile_format_set_nozzle_command("0.4", command, sizeof(command)));

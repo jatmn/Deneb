@@ -408,6 +408,15 @@ test_dts_mutation() {
     expect_fail "download with $label" "$pattern" --image "$img_mut" --embedded-dtb
 }
 
+# Each row supplies a case name, an expected diagnostic and a literal sed
+# edit. Keep the table off the checker's stdin so it cannot consume cases.
+test_dts_edits() {
+    local label pattern edit
+    while IFS='|' read -r label pattern edit; do
+        test_dts_mutation "$label" "$pattern" sed "$edit" </dev/null
+    done
+}
+
 mut="$tmp/mut.dts"
 
 test_dts_mutation "wrong root compatible" 'does not start with "ultimaker,um2-connect"' \
@@ -510,28 +519,16 @@ done
 test_dts_mutation "present spidev@1 node" "spidev@1 node present" \
     awk '/spi@b00 \{/ { print; print "\t\t\tspidev@1 { compatible = \"linux,spidev\"; reg = <0x01>; };"; next } { print }'
 
-test_dts_mutation "wrong touch interrupt trigger" "interrupts is not <16 IRQ_TYPE_EDGE_FALLING>" \
-    sed 's/interrupts = <0x10 0x02>;/interrupts = <0x10 0x01>;/'
-
-test_dts_mutation "wrong touch interrupt-parent phandle" "interrupt-parent does not match" \
-    sed 's/interrupt-parent = <0x07>;/interrupt-parent = <0x99>;/'
-
-test_dts_mutation "missing GPIO interrupt controller" "GPIO interrupt controller missing" \
-    sed '/interrupt-controller;/d'
-
-test_dts_mutation "wrong GPIO compatible" "missing or disabled MT7621 GPIO controller" \
-    sed 's/mediatek,mt7621-gpio/mediatek,mt7621-gpio-bad/'
-
-test_dts_mutation "disabled GPIO controller" "missing or disabled MT7621 GPIO controller" \
-    sed '/gpio@600 {/a status = "disabled";'
-
-test_dts_mutation "bank 2 pin 16" "interrupts is not <16 IRQ_TYPE_EDGE_FALLING>" \
-    sed 's/interrupts = <0x10 /interrupts = <0x50 /'
-
-test_dts_mutation "disabled I2C bus" "disabled MT7621 I2C controller" \
-    sed '/i2c@900 {/,/touchscreen@38 {/s/"okay"/"disabled"/'
-
-test_dts_mutation "disabled touch" "disabled touch controller" sed '/touchscreen@38 {/a status = "disabled";'
+test_dts_edits <<'EDITS'
+wrong touch interrupt trigger|interrupts is not <16 IRQ_TYPE_EDGE_FALLING>|s/interrupts = <0x10 0x02>;/interrupts = <0x10 0x01>;/
+wrong touch interrupt-parent phandle|interrupt-parent does not match|s/interrupt-parent = <0x07>;/interrupt-parent = <0x99>;/
+missing GPIO interrupt controller|GPIO interrupt controller missing|/interrupt-controller;/d
+wrong GPIO compatible|missing or disabled MT7621 GPIO controller|s/mediatek,mt7621-gpio/mediatek,mt7621-gpio-bad/
+disabled GPIO controller|missing or disabled MT7621 GPIO controller|/gpio@600 {/a status = "disabled";
+bank 2 pin 16|interrupts is not <16 IRQ_TYPE_EDGE_FALLING>|s/interrupts = <0x10 /interrupts = <0x50 /
+disabled I2C bus|disabled MT7621 I2C controller|/i2c@900 {/,/touchscreen@38 {/s/"okay"/"disabled"/
+disabled touch|disabled touch controller|/touchscreen@38 {/a status = "disabled";
+EDITS
 
 for axis in x y; do
     test_dts_mutation "wrong raw $axis size" "touchscreen-size-$axis must be" \
@@ -553,15 +550,13 @@ for prop in spi-cpha spi-cpol led-gpios; do
     test_dts_mutation "panel $prop" "unexpected $prop" sed "/display@1 {/a $prop;"
 done
 
-test_dts_mutation "disabled exports" "missing or disabled gpio-export" sed '/gpio-export {/a status = "disabled";'
-
-test_dts_mutation "wrong button name" "must export deneb-reset" sed 's/deneb-reset/reset/'
-
-test_dts_mutation "backlight on buzzer" "backlight gpios must be" sed 's/0x07 19 0/0x07 18 0/'
-
-test_dts_mutation "button active low" "reset-button gpios must be" sed 's/0x07 38 0/0x07 38 1/'
-
-test_dts_mutation "missing initial backlight" "gpio-export,output must be" sed '/gpio-export,output/d'
+test_dts_edits <<'EDITS'
+disabled exports|missing or disabled gpio-export|/gpio-export {/a status = "disabled";
+wrong button name|must export deneb-reset|s/deneb-reset/reset/
+backlight on buzzer|backlight gpios must be|s/0x07 19 0/0x07 18 0/
+button active low|reset-button gpios must be|s/0x07 38 0/0x07 38 1/
+missing initial backlight|gpio-export,output must be|/gpio-export,output/d
+EDITS
 
 for value in ' = <0>' ''; do
     test_dts_mutation "invalid initial backlight" "gpio-export,output must be" sed "s/output = <1>;/output$value;/"
@@ -573,21 +568,14 @@ for node in backlight reset-button; do
     test_dts_mutation "mutable $node direction" "direction must be fixed" \
         sed "/$node {/a gpio-export,direction_may_change;"
 done
-test_dts_mutation "extra buzzer consumer" "unexpected GPIO consumer" sed '/leds {/a buzzer-gpios = <0x07 18 0>;'
-
-test_dts_mutation "backlight claimed as IRQ" "unexpected GPIO interrupt parent" \
-    sed '/leds {/a interrupt-parent = <0x07>; interrupts = <19 2>;'
-
-test_dts_mutation "buzzer claimed as extended IRQ" "unexpected interrupts-extended" \
-    sed '/leds {/a interrupts-extended = <0x07 18 2>;'
-
-test_dts_mutation "remapped backlight IRQ" "unexpected interrupt-map" \
-    sed '/leds {/a interrupt-map = <0 0x07 19 2>;'
-
-test_dts_mutation "enabled PWM" "PWM controller must stay disabled" sed '/pwm@5000 {/,/};/s/disabled/okay/'
-
-test_dts_mutation "wrong default mux" "pinctrl-0 must be" sed 's/pinctrl-0 = <0x0e>/pinctrl-0 = <0x0c>/'
-
-test_dts_mutation "buzzer PWM mux" "pwm0 must select gpio" sed '/pwm0 {/,/};/s/"gpio"/"pwm0"/'
+test_dts_edits <<'EDITS'
+extra buzzer consumer|unexpected GPIO consumer|/leds {/a buzzer-gpios = <0x07 18 0>;
+backlight claimed as IRQ|unexpected GPIO interrupt parent|/leds {/a interrupt-parent = <0x07>; interrupts = <19 2>;
+buzzer claimed as extended IRQ|unexpected interrupts-extended|/leds {/a interrupts-extended = <0x07 18 2>;
+remapped backlight IRQ|unexpected interrupt-map|/leds {/a interrupt-map = <0 0x07 19 2>;
+enabled PWM|PWM controller must stay disabled|/pwm@5000 {/,/};/s/disabled/okay/
+wrong default mux|pinctrl-0 must be|s/pinctrl-0 = <0x0e>/pinctrl-0 = <0x0c>/
+buzzer PWM mux|pwm0 must select gpio|/pwm0 {/,/};/s/"gpio"/"pwm0"/
+EDITS
 
 printf 'PASS: check-ramboot self-test passed\n'

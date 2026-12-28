@@ -56,22 +56,42 @@
     assert(fixture_effect); \
 } while (0)
 
-/* Report the observed flag or text when a related field disagrees. */
+/* Report the observed flag when a related field disagrees. */
 #define EXPECT_FLAG(flag, expected, effect) EXPECT_RESULT(!!(flag), (expected), (effect))
+
+/* Do not print through a mismatched buffer or revisit it after the next check. */
 #define EXPECT_STRING(field, expected, effect) do { \
     const char *fixture_text_value = (field); \
     const char *fixture_text_expected = (expected); \
     const bool fixture_matches = !strcmp(fixture_text_value, fixture_text_expected); \
     if (!fixture_matches) \
-        fprintf(stderr, "%s:%d: %s was '%s', expected '%s'\n", \
-                __FILE__, __LINE__, #field, fixture_text_value, fixture_text_expected); \
+        fprintf(stderr, "%s:%d: %s: %s did not match %s\n", \
+                __FILE__, __LINE__, __func__, #field, #expected); \
     assert(fixture_matches); \
     const bool fixture_effect = !!(effect); \
     if (!fixture_effect) \
-        fprintf(stderr, "%s:%d: with %s '%s', expected %s\n", \
-                __FILE__, __LINE__, #field, fixture_text_value, #effect); \
+        fprintf(stderr, "%s:%d: %s: with %s matching %s, expected %s\n", \
+                __FILE__, __LINE__, __func__, #field, #expected, #effect); \
     assert(fixture_effect); \
 } while (0)
+
+/* Declare local endpoints and sample clocks where the test installs its
+ * syscall overrides. Only expose the result after a successful call. */
+#define FIXTURE_PIPE(name) \
+    int name[2]; \
+    assert(pipe(name) == 0)
+#define FIXTURE_SOCKET_PAIR(name, type) \
+    int name[2]; \
+    assert(socketpair(AF_UNIX, (type), 0, name) == 0)
+#define FIXTURE_CLOCK(name, clock_id) \
+    struct timespec name; \
+    assert(clock_gettime((clock_id), &(name)) == 0)
+
+static inline void close_fixture_pair(const int ends[2])
+{
+    close(ends[0]);
+    close(ends[1]);
+}
 
 /* A truncated path, command or expected reply would exercise the wrong case. */
 static inline char * __attribute__((format(printf, 3, 4)))

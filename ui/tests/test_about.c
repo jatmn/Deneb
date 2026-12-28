@@ -102,9 +102,8 @@ static void check(const char *content, const char *prefix)
                      LV_COORD_MAX, LV_TEXT_FLAG_NONE);
     lv_area_t visible;
     EXPECT_AFTER(lv_obj_get_content_coords(revision, &visible), lv_obj_area_is_visible(revision, &visible));
-    assert(lv_area_get_width(&visible) >= size.x && lv_area_get_height(&visible) >= size.y);
-    assert(lv_obj_get_x2(name) < lv_obj_get_x(revision) ||
-           lv_obj_get_y2(name) < lv_obj_get_y(revision));
+    EXPECT_FLAG(lv_area_get_width(&visible) >= size.x && lv_area_get_height(&visible) >= size.y, true,
+        lv_obj_get_x2(name) < lv_obj_get_x(revision) || lv_obj_get_y2(name) < lv_obj_get_y(revision));
     const char *platform = lv_label_get_text(lv_obj_get_child(card, 1));
     struct utsname os;
     char kernel[25], expected[80];

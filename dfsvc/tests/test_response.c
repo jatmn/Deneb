@@ -56,8 +56,7 @@ static pid_t serve_replies(const local_reply_t *replies, size_t count)
 {
     int server = socket(AF_UNIX, SOCK_STREAM, 0);
     struct sockaddr_un addr = {.sun_family = AF_UNIX, .sun_path = API_SOCKET_PATH};
-    assert(server >= 0 && bind(server, (struct sockaddr *)&addr, sizeof(addr)) == 0);
-    assert(listen(server, 1) == 0);
+    EXPECT_FLAG(server >= 0 && bind(server, (struct sockaddr *)&addr, sizeof(addr)) == 0, true, listen(server, 1) == 0);
     pid_t pid = fixture_fork();
     if (pid != 0) {
         close(server);
@@ -113,8 +112,7 @@ static pid_t serve_replies(const local_reply_t *replies, size_t count)
         if (!reply->close_delimited)
             n += snprintf(header + n, sizeof(header) - (size_t)n, "cOnTeNt-LeNgTh: %zu\r\n",
                           body_size + (size_t)reply->length_delta);
-        assert(n > 0 && (size_t)n < sizeof(header));
-        assert(socket_write_all(fd, header, (size_t)n) == 0);
+        EXPECT_FLAG(n > 0 && (size_t)n < sizeof(header), true, socket_write_all(fd, header, (size_t)n) == 0);
         usleep(1000);
         assert(socket_write_all(fd, "\r\n", 2) == 0);
         /* A declared oversize can be rejected before the peer sends its body. */
@@ -167,8 +165,7 @@ static void test_coalesced_reply(bool close_writer)
     assert(status == (close_writer ? 200 : -1));
     if (close_writer)
         assert(strcmp(out, "\"idle\"") == 0);
-    close(pair[0]);
-    close(pair[1]);
+    close_fixture_pair(pair);
 }
 
 static void make_array(char *out, size_t length, char fill)
@@ -324,11 +321,9 @@ static void test_transfer_lifetime(void)
     struct stat st;
     assert(fd >= 0 && !fstat(fd, &st) && (st.st_mode & 0777) == 0600 && st.st_size == 8);
     assert(!flock(fd, LOCK_EX | LOCK_NB));
-    struct timespec now;
-    assert(!clock_gettime(CLOCK_MONOTONIC, &now));
+    FIXTURE_CLOCK(now, CLOCK_MONOTONIC);
     deneb_df_transfer_record_t stale = {DENEB_DF_TRANSFER_FAILED, (uint32_t)now.tv_sec - 60};
-    assert(write(fd, &stale, sizeof(stale)) == sizeof(stale));
-    assert(deneb_df_transfer_read() == DENEB_DF_TRANSFER_NONE);
+    EXPECT_RESULT(write(fd, &stale, sizeof(stale)), sizeof(stale), deneb_df_transfer_read() == DENEB_DF_TRANSFER_NONE);
     assert(!close(fd) && !unlink(DENEB_DF_TRANSFER_FILE));
     EXPECT_RESULT(mkfifo(DENEB_DF_TRANSFER_FILE, 0600), 0, deneb_df_transfer_read() == DENEB_DF_TRANSFER_NONE);
     assert(!unlink(DENEB_DF_TRANSFER_FILE));
@@ -462,8 +457,7 @@ static void test_firmware_action(void)
     pid_t pid = serve_replies(replies, 3);
     void *ctx = zmq_ctx_new();
     void *pub = zmq_socket(ctx, ZMQ_PAIR), *peer = zmq_socket(ctx, ZMQ_PAIR);
-    assert(pub && peer && !zmq_bind(pub, "inproc://update"));
-    assert(!zmq_connect(peer, "inproc://update"));
+    EXPECT_FLAG(pub && peer && !zmq_bind(pub, "inproc://update"), true, !zmq_connect(peer, "inproc://update"));
     ws_client_t ws = {0};
     fail_after = sizeof(captured);
     for (int i = 0; i < 3; ++i) {

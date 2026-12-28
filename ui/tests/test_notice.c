@@ -213,8 +213,7 @@ static void test_interrupted_screen(void)
     EXPECT_AFTER(state.connected = true, notice_screen_pending());
 
     lv_obj_t *page = screen_notice.create();
-    assert(screen_notice.name && !strcmp(screen_notice.name, "notice.title"));
-    assert(!screen_notice.show_back);
+    EXPECT_FLAG(screen_notice.name && !strcmp(screen_notice.name, "notice.title"), true, !screen_notice.show_back);
     EXPECT_RESULT(strcmp(body_text(page, 0), "Bracket.gcode"), 0, strstr(body_text(page, 1), "42%"));
     assert(!strcmp(body_text(page, 2), locale_get("notice.interrupted_body")));
 
@@ -312,8 +311,7 @@ static void test_update_screen(int dir)
     notice_screen_check_update();
     EXPECT_AFTER(page = screen_notice.create(), !notice_screen_close_if_cleared());
     EXPECT_RESULT(rename(DENEB_UPDATE_NOTICE_DIR, "offline"), 0, !notice_screen_close_if_cleared());
-    assert(!rename("offline", DENEB_UPDATE_NOTICE_DIR));
-    assert(!deneb_update_notice_dismiss(dir)); /* Same operation as the API. */
+    EXPECT_RESULT(rename("offline", DENEB_UPDATE_NOTICE_DIR), 0, !deneb_update_notice_dismiss(dir)); /* Same operation as the API. */
     assert(notice_screen_close_if_cleared() && !notice_screen_pending());
     assert(pops == 2 && sends == 0);
     close_notice(page);

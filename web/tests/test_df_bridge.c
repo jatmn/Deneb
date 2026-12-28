@@ -27,8 +27,7 @@ int __wrap_system(const char *cmd)
 {
     assert(command < sizeof(commands) / sizeof(*commands));
     const char *expected = commands[command].text;
-    assert(strncmp(cmd, expected, strlen(expected)) == 0);
-    assert(strcmp(cmd + strlen(expected), " >/dev/null 2>&1") == 0);
+    EXPECT_RESULT(strncmp(cmd, expected, strlen(expected)), 0, strcmp(cmd + strlen(expected), " >/dev/null 2>&1") == 0);
     assert((access(DF_PAIR_REQUEST_FILE, F_OK) == 0) == commands[command].pairing);
     return commands[command++].result;
 }
@@ -40,8 +39,7 @@ static void test_connector_start(void)
     assert(cwd >= 0 && mkdtemp(directory) && chdir(directory) == 0);
     assert(digital_factory_is_unpaired_disabled() && command == 2);
     assert(ensure_native_connector_started_for_connect() == 0 && command == 4);
-    assert(unlink(DF_PAIR_REQUEST_FILE) == 0);
-    assert(ensure_native_connector_started_for_connect() == -1 && command == 6);
+    EXPECT_RESULT(unlink(DF_PAIR_REQUEST_FILE), 0, ensure_native_connector_started_for_connect() == -1 && command == 6);
     assert(fchdir(cwd) == 0 && close(cwd) == 0 && rmdir(directory) == 0);
 }
 
@@ -61,8 +59,7 @@ static void test_action_messages(void)
     assert(ctx);
     void *pub = zmq_socket(ctx, ZMQ_PAIR);
     void *sub = zmq_socket(ctx, ZMQ_PAIR);
-    assert(zmq_bind(pub, "inproc://df-bridge-result") == 0);
-    assert(zmq_connect(sub, "inproc://df-bridge-result") == 0);
+    EXPECT_RESULT(zmq_bind(pub, "inproc://df-bridge-result"), 0, zmq_connect(sub, "inproc://df-bridge-result") == 0);
     const char *reply = "deneb/df-bridge/123/rpc@reply|D1";
     const char *status = "coordinator::digitalfactory::status";
     const char accepted[] = "\x81\xa8" "accepted\xc3";

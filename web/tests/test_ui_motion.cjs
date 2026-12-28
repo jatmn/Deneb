@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const loadScripts = require('./load_scripts.cjs');
-const {expectNow} = loadScripts;
+const {expectNow, expectSettled} = loadScripts;
 
 const context = {};
 const ui = loadScripts(context, 'ui').ui;
@@ -451,25 +451,20 @@ async function conflictRefresh() {
     app.ui.updateJobsPage(data);
     const decision = buttons()[1].onclick();
     app.loadJobs();
-    await finishRefresh();
-    assert.ok(buttons().every(button => button.disabled));
+    expectSettled(await finishRefresh(), () => buttons().every(button => button.disabled));
     assert.equal(message(), 'web.files.busy');
     expectNow(() => buttons()[0].onclick(), () => sent, 1);
     app.loadJobs();
     fail(Error('lost reply'));
-    await decision;
-    assert.equal(message(), 'web.files.check');
-    await finishRefresh();
-    assert.equal(message(), 'web.files.check');
+    expectSettled(await decision, () => message(), 'web.files.check');
+    expectSettled(await finishRefresh(), () => message(), 'web.files.check');
     assert.ok(buttons().every(button => button.disabled));
     app.loadJobs();
-    await finishRefresh();
-    assert.ok(buttons().every(button => !button.disabled));
+    expectSettled(await finishRefresh(), () => buttons().every(button => !button.disabled));
     const cancel = buttons()[0].onclick();
     app.ui.updateJobsPage({...data, conflict_id: 'b'.repeat(64)});
     fail(Error('old reply'));
-    await cancel;
-    assert.equal(message(), '');
+    expectSettled(await cancel, () => message(), '');
     assert.ok(buttons().every(button => !button.disabled));
 }
 conflictRefresh().catch(error => { console.error(error); process.exitCode = 1; });
@@ -499,8 +494,7 @@ async function jobsReadFailure() {
     expectNow(() => app.loadJobs(), () => reads.length, 1);
     assert.equal(typeof expire, 'function', 'a stalled Jobs read must have a deadline');
     expire();
-    await nextTurn();
-    assert.equal(reads.length, 2, 'only one queued refresh after a stalled read');
+    expectSettled(await nextTurn(), () => reads.length, 2, 'only one queued refresh after a stalled read');
     reads[1](async () => { throw Error('truncated body'); });
     await nextTurn();
     for (const list of [pending, history])
@@ -511,8 +505,7 @@ async function jobsReadFailure() {
         assert.equal(list.firstChild.textContent, 'web.files.busy');
     }
     reads[2](async () => ({pending: [], history: []}));
-    await nextTurn();
-    assert.equal(history.firstChild.getAttribute('data-i18n'), 'web.jobs.no_history');
+    expectSettled(await nextTurn(), () => history.firstChild.getAttribute('data-i18n'), 'web.jobs.no_history');
     assert.equal(expire, null);
 }
 jobsReadFailure().catch(error => { console.error(error); process.exitCode = 1; });
@@ -737,8 +730,7 @@ async function checkRecovery(app) {
     const pausing = expectNow(() => app.cmd('pause'), () => fields['pause-print-btn'].disabled);
     app.cmd('pause');
     app.cmd('resume');
-    await pausing;
-    assert.equal(feedback.textContent, '');
+    expectSettled(await pausing, () => feedback.textContent, '');
     const held = {...running, status: 'paused', is_paused: true, nozzle_temp_set: 0};
     assert.equal(feedbackFor({...held, resume_needs_stop: true}), app.i18n.t('web.control.resume_blocked'));
     assert.ok(fields['resume-print-btn'].disabled && !fields['abort-print-btn'].disabled);
@@ -845,8 +837,7 @@ async function checkRecovery(app) {
     assert.ok(fields['pause-print-btn'].disabled);
     assert.equal(feedback.textContent, '');
     expirePause();
-    await superseded;
-    assert.equal(feedback.textContent, '');
+    expectSettled(await superseded, () => feedback.textContent, '');
     const stops = [];
     app.api.request = (method, path, action, signal) => {
         stops.push({method, path, action, signal});
@@ -894,8 +885,7 @@ async function checkRecovery(app) {
 
     for (const bad of ['', '-1', '111', '2.5', '1e2']) {
         fields['bed-val'].value = bad;
-        await app.setBed();
-        assert.equal(commands.length, 8);
+        expectSettled(await app.setBed(), () => commands.length, 8);
     }
 
     // Pressing a jog button leaves the step field first. A refused step must
@@ -1135,25 +1125,21 @@ async function settings() {
     app.api.get = async () => ({auth_enabled: true, pairing_required: true});
     await app.loadSettings();
     resolveOld({auth_enabled: false, pairing_required: false});
-    await first;
-    assert.equal(toggle['aria-pressed'], 'true');
+    expectSettled(await first, () => toggle['aria-pressed'], 'true');
     assert.equal(pair.hidden, false);
     app.api.get = async () => ({auth_enabled: false});
-    await doubleClick(() => app.toggleAuth());
-    assert.equal(saves, 1);
+    expectSettled(await doubleClick(() => app.toggleAuth()), () => saves, 1);
     assert.equal(toggle['aria-pressed'], 'false');
     assert.equal(pair.hidden, true);
     for (const get of [async () => ({}), async () => { throw Error('offline'); }]) {
         app.api.get = get;
-        await app.loadSettings();
-        assert.equal(toggle.disabled, true);
+        expectSettled(await app.loadSettings(), () => toggle.disabled, true);
         assert.equal(retry.hidden, false);
         expectNow(() => app.toggleAuth(), () => saves, 1);
     }
     assert.match(ui.pages.settings(), /id="settings-retry"[^>]*onclick="Deneb.loadSettings\(\)"/);
     app.api.get = async () => ({auth_enabled: true});
-    await app.loadSettings();
-    assert.equal(toggle.disabled, false);
+    expectSettled(await app.loadSettings(), () => toggle.disabled, false);
     assert.equal(retry.hidden, true);
     assert.equal(toggle['aria-pressed'], 'true');
 
@@ -1169,8 +1155,7 @@ async function settings() {
         result.scrollIntoView = options => assert.equal(options.block, 'nearest');
         async function readOff() {
             preferences[name] = false;
-            await app.loadSettings();
-            assert.equal(card.hidden, false);
+            expectSettled(await app.loadSettings(), () => card.hidden, false);
             assert.equal(button['aria-pressed'], 'false');
         }
         async function retryRead() {
@@ -1179,8 +1164,7 @@ async function settings() {
         }
         async function readUnavailable() {
             preferences[name] = null;
-            await app.loadSettings();
-            assert.ok(card.hidden && !retry.hidden);
+            expectSettled(await app.loadSettings(), () => card.hidden && !retry.hidden);
             await readOff();
         }
         // Acknowledgment alone cannot confirm a switch if its read-back fails.
@@ -1189,8 +1173,7 @@ async function settings() {
                 preferences[name] = null;
                 return {saved: true, [key]: true};
             };
-            await save();
-            assert.ok(card.hidden && !retry.hidden);
+            expectSettled(await save(), () => card.hidden && !retry.hidden);
         }
         return {card, button, result, save, retryRead, readUnavailable, lostReadBack};
     }
@@ -1226,16 +1209,13 @@ async function settings() {
         assert.equal(body, 'check');
         return { result: 'newer', stable: '1.10.0' };
     };
-    await app.loadSettings();
-    assert.equal(release.hidden, true);
+    expectSettled(await app.loadSettings(), () => release.hidden, true);
     expectNow(() => app.checkRelease(), () => fields['ssh-card'].hidden, true);
     assert.equal(read, 0);
     context.window.location.protocol = 'https:';
-    await app.loadSettings();
-    assert.equal(fields['ssh-card'].hidden, false);
+    expectSettled(await app.loadSettings(), () => fields['ssh-card'].hidden, false);
     assert.ok(sound.card.hidden);
-    await app.saveTouchSound();
-    assert.equal(updates.length, 0);
+    expectSettled(await app.saveTouchSound(), () => updates.length, 0);
     await sound.readUnavailable();
     Object.assign(context.window, {AbortController, setTimeout, clearTimeout});
     const put = app.api.put;
@@ -1267,8 +1247,7 @@ async function settings() {
         } else {
             checkSaving();
         }
-        await nextTurn();
-        assert.equal(typeof finishRead, 'function');
+        expectSettled(await nextTurn(), () => typeof finishRead, 'function');
         assert.equal(card.hidden, false);
         assert.equal(fields['ssh-card'].hidden, false, 'read-back keeps the Settings layout');
         if (control === policy) {
@@ -1293,11 +1272,9 @@ async function settings() {
     assert.equal(sound.button['aria-pressed'], 'true');
     assert.deepEqual(sounds, [['/deneb/admin/touch-sound', 'on'], ['/deneb/admin/touch-sound', 'off']]);
     preferences.sound = null;
-    await app.saveTouchSound();
-    assert.ok(sound.card.hidden && !retry.hidden);
+    expectSettled(await app.saveTouchSound(), () => sound.card.hidden && !retry.hidden);
     assert.equal(app.saveTouchSound(), undefined);
-    await sound.retryRead();
-    assert.equal(sound.button['aria-disabled'], 'false');
+    expectSettled(await sound.retryRead(), () => sound.button['aria-disabled'], 'false');
     const soundPut = app.api.put;
     await sound.lostReadBack();
     await sound.retryRead();
@@ -1320,12 +1297,10 @@ async function settings() {
         preferences.policy = value === 'on';
         return {saved: true, reject_job_warnings: preferences.policy};
     };
-    await checkReadBack(policy);
-    assert.equal(confirmations, 0);
+    expectSettled(await checkReadBack(policy), () => confirmations, 0);
     await app.saveJobPolicy();
     assert.deepEqual(policies, ['on']);
-    await app.saveJobPolicy();
-    assert.equal(policy.button['aria-pressed'], 'true');
+    expectSettled(await app.saveJobPolicy(), () => policy.button['aria-pressed'], 'true');
     assert.equal(policy.result.textContent, app.i18n.t('web.ssh.unknown'));
     await app.saveJobPolicy();
     assert.deepEqual(policies, ['on', 'off', 'off']);
@@ -1339,12 +1314,10 @@ async function settings() {
         signal.addEventListener('abort', reject);
     });
     const stalledPreference = app.saveJobPolicy();
-    await nextTurn();
-    assert.equal(policy.card.hidden, false);
+    expectSettled(await nextTurn(), () => policy.card.hidden, false);
     assert.equal(policy.button['aria-disabled'], 'true');
     expirePreference();
-    await stalledPreference;
-    assert.ok(policy.card.hidden && !retry.hidden);
+    expectSettled(await stalledPreference, () => policy.card.hidden && !retry.hidden);
     assert.equal(policies.length, 4, 'a read timeout never repeats a write');
     context.window.setTimeout = setTimeout;
     app.api.get = getSettings;
@@ -1358,19 +1331,16 @@ async function settings() {
     assert.notEqual(policy.result.textContent, app.i18n.t('web.ssh.saved'));
     assert.equal(policy.result.textContent, app.i18n.t('web.settings.changed'));
     assert.equal(policy.card.hidden, false);
-    await policy.lostReadBack();
-    assert.equal(app.saveJobPolicy(), undefined);
+    expectSettled(await policy.lostReadBack(), () => app.saveJobPolicy(), undefined);
     preferences.policy = false;
     app.api.put = put;
     // A build without the release switch has no route, so no button.
     assert.equal(release.hidden, true);
     expectNow(() => app.checkRelease(), () => checks, 0);
     releaseBuilt = true;
-    await app.loadSettings();
-    assert.equal(release.hidden, false);
+    expectSettled(await app.loadSettings(), () => release.hidden, false);
     assert.equal(checks, 0, 'opening Settings must not contact the release service');
-    await doubleClick(() => app.checkRelease());
-    assert.equal(checks, 1);
+    expectSettled(await doubleClick(() => app.checkRelease()), () => checks, 1);
     assert.match(releaseResult.textContent, /1\.10\.0$/);
     app.api.post = async () => ({result: 'newer', stable: '<img>'});
     await app.checkRelease();
@@ -1378,8 +1348,7 @@ async function settings() {
     assert.equal(htmlWrites, 0);
     assert.deepEqual(releaseResult.childNodes, []);
     assert.equal(fields['release-check'].disabled, false);
-    await firmwareSettings(app);
-    assert.equal(fields['ssh-pair-label'].hidden, false);
+    expectSettled(await firmwareSettings(app), () => fields['ssh-pair-label'].hidden, false);
     assert.equal(fields['ssh-toggle']['aria-pressed'], 'false');
     assert.equal(fields['sd-preview'].textContent, '4096 MiB / 256 MiB');
     // Settings says what is wrong with the card in the browser's language.
@@ -1402,16 +1371,14 @@ async function settings() {
     }
     app.i18n.strings = spoken;
     cardProblem = null;
-    await app.loadSettings();
-    assert.ok(problem.hidden && !problem.textContent);
+    expectSettled(await app.loadSettings(), () => problem.hidden && !problem.textContent);
     await doubleClick(() => app.saveSSH(false));
     assert.deepEqual(updates, [['/deneb/admin/ssh', 'on']]);
     assert.equal(fields['ssh-toggle']['aria-pressed'], 'true');
     fields['ssh-pair'].value = ' 0000 1111 2222 3333';
     fields['ssh-password'].value = 'fixture value';
     fields['ssh-confirm'].value = 'mismatch';
-    await app.saveSSH(true);
-    assert.equal(updates.length, 1);
+    expectSettled(await app.saveSSH(true), () => updates.length, 1);
     fields['ssh-confirm'].value = 'fixture value';
     await app.saveSSH(true);
     assert.deepEqual(updates[1], ['/deneb/admin/password', '0000111122223333\nfixture value']);
@@ -1431,8 +1398,7 @@ async function settings() {
     }
     await sdFormat(app, () => { formatSupported = true; });
     app.api.get = async () => ({auth_enabled: true});
-    await app.loadSettings();
-    assert.equal(fields['ssh-card'].hidden, true);
+    expectSettled(await app.loadSettings(), () => fields['ssh-card'].hidden, true);
     assert.equal(fields['sd-card'].hidden, true);
     await liveJobs(app);
 }
@@ -1484,8 +1450,7 @@ async function liveJobs(app) {
     ui.currentPage = 'about';
     app.liveStatus(error);
     app.liveStatus(idle);
-    await reply({});
-    assert.equal(replies.length, 0);
+    expectSettled(await reply({}), () => replies.length, 0);
     await fileRefusal(app, error);
     removeFields('jobs-fault', 'jobs-fault-detail', 'jobs-pending');
     app.network = oldNetwork;
@@ -1543,8 +1508,7 @@ async function fileRefusal(app, error) {
     await lost;
     assert.equal(result.textContent, app.i18n.t('web.jobs.ack_unknown'));
     app.loadJobs();
-    await nextTurn();
-    assert.equal(reconnects, 1);
+    expectSettled(await nextTurn(), () => reconnects, 1);
     assert.ok(button.disabled, 'history and locale refresh cannot authorize another attempt');
     assert.equal(sent.length, 1);
     for (const [reply, key] of [
@@ -1563,8 +1527,7 @@ async function fileRefusal(app, error) {
     const later = box.firstChild.onclick();
     app.liveStatus({...refusal, file_refusal_id: '9'});
     answer({acknowledged: true});
-    await later;
-    assert.ok(!box.firstChild.disabled && !result.textContent);
+    expectSettled(await later, () => !box.firstChild.disabled && !result.textContent);
     const before = reads;
     expectNow(() => app.liveStatus(idle), () => !box.firstChild && fields['jobs-fault'].hidden);
     assert.equal(reads, before + 1);
@@ -1595,21 +1558,18 @@ async function sdFormat(app, enable) {
     };
     app.api.post = respond(() => reply);
     app.api.put = respond(() => formatted);
-    await app.loadSettings();
-    assert.equal(button.disabled, true);
+    expectSettled(await app.loadSettings(), () => button.disabled, true);
     assert.equal(result.textContent, app.i18n.t('web.sd.disabled'));
     await app.formatCard();
     assert.deepEqual(requests, []);
     enable();
-    await app.loadSettings();
-    assert.equal(button.disabled, false);
+    expectSettled(await app.loadSettings(), () => button.disabled, false);
     context.window.location.protocol = 'http:';
     await app.formatCard();
     assert.deepEqual(requests, []);
     context.window.location.protocol = 'https:';
 
-    await doubleClick(() => app.formatCard());
-    assert.equal(requests.length, 2);
+    expectSettled(await doubleClick(() => app.formatCard()), () => requests.length, 2);
     assert.deepEqual(requests[0], ['/deneb/admin/format', 'prepare']);
     assert.ok(requests[1][1].startsWith(app.i18n.t('web.sd.confirm') + '\n'));
     for (const lost of ['print files', 'print history', 'material catalog', 'logs', 'other files'])
@@ -1644,14 +1604,11 @@ async function sdFormat(app, enable) {
     requests.length = 0;
     const formatting = app.formatCard();
     const saving = app.saveTouchSound();
-    await nextTurn();
-    assert.equal(typeof finishRead, 'function');
+    expectSettled(await nextTurn(), () => typeof finishRead, 'function');
     finishFormat({formatted: true});
-    await formatting;
-    assert.equal(button.disabled, true);
+    expectSettled(await formatting, () => button.disabled, true);
     finishRead();
-    await saving;
-    assert.equal(button.disabled, false);
+    expectSettled(await saving, () => button.disabled, false);
     assert.equal(fields['sd-preview'].textContent, '8192 MiB / 256 MiB');
     assert.equal(snapshots, 2);
     assert.equal(requests.length, 3);
@@ -1663,18 +1620,15 @@ async function sdFormat(app, enable) {
     const problem = fields['sd-problem'];
     let cardProblem = 'changed';
     app.api.get = async url => url === '/deneb/admin' ? {...await get(url), card_problem: cardProblem} : get(url);
-    await app.loadSettings();
-    assert.equal(problem.hidden, false);
+    expectSettled(await app.loadSettings(), () => problem.hidden, false);
     formatted = new Promise(resolve => { finishFormat = resolve; });
     const replacing = expectNow(() => app.formatCard(), () => problem.hidden, true);
     await nextTurn();
     assert.equal(result.textContent, app.i18n.t('web.sd.running'));
-    await app.loadSettings();
-    assert.equal(problem.hidden, true);
+    expectSettled(await app.loadSettings(), () => problem.hidden, true);
     cardProblem = null;
     finishFormat({formatted: true});
-    await replacing;
-    assert.equal(problem.hidden, true);
+    expectSettled(await replacing, () => problem.hidden, true);
     cardProblem = 'changed';
     answer = false;
     await app.formatCard();
@@ -1723,24 +1677,20 @@ async function firmwareSettings(app) {
             return answer(signal);
         }
     };
-    await app.loadSettings();
-    assert.ok(firmware.hidden);
+    expectSettled(await app.loadSettings(), () => firmware.hidden);
     available = true;
     context.window.location.protocol = 'http:';
-    await app.loadSettings();
-    assert.ok(firmware.hidden);
+    expectSettled(await app.loadSettings(), () => firmware.hidden);
     app.scanFirmware();
     context.window.location.protocol = 'https:';
-    await app.loadSettings();
-    assert.equal(firmware.hidden, false);
+    expectSettled(await app.loadSettings(), () => firmware.hidden, false);
     assert.equal(build.textContent, 'Deneb 1.2.3 · UM2C');
     assert.equal(scans, 0);
     const scanning = app.scanFirmware();
     assert.ok(!scan.disabled, 'Scan USB stays focusable while checking the drive');
     assert.equal(scan.getAttribute('aria-disabled'), 'true');
     app.scanFirmware();
-    await scanning;
-    assert.equal(scans, 1);
+    expectSettled(await scanning, () => scans, 1);
     assert.equal(scan.getAttribute('aria-disabled'), 'false');
     assert.equal(result.firstChild.className, 'error');
     assert.equal(result.firstChild.textContent, '2 × ');
@@ -1750,11 +1700,9 @@ async function firmwareSettings(app) {
     for (const legacy of [false, true]) {
         available = legacy;
         versions = true;
-        await app.loadSettings();
-        assert.equal(firmware.hidden, false);
+        expectSettled(await app.loadSettings(), () => firmware.hidden, false);
         answer = async () => split;
-        await app.scanFirmware();
-        assert.equal(result.childNodes.length, 5);
+        expectSettled(await app.scanFirmware(), () => result.childNodes.length, 5);
         for (const key of ['older', 'same', 'newer', 'unordered']) {
             const row = result.childNodes.find(x => x.firstChild['data-i18n'] === 'web.firmware.' + key);
             assert.equal(row.textContent, split[key] + ' × ');
@@ -1763,8 +1711,7 @@ async function firmwareSettings(app) {
     }
     async function checkScan(reply, message) {
         answer = async () => { if (reply.rejected) throw reply; return reply; };
-        await app.scanFirmware();
-        assert.equal(result.childNodes.length, 1);
+        expectSettled(await app.scanFirmware(), () => result.childNodes.length, 1);
         assert.equal(result.firstChild.firstChild.textContent, app.i18n.t(message));
         assert.equal(scan.getAttribute('aria-disabled'), 'false');
     }
@@ -1790,8 +1737,7 @@ async function firmwareSettings(app) {
     const previous = app.scanFirmware();
     await app.loadSettings();
     finish({...report, signed: 1});
-    await previous;
-    assert.equal(result.firstChild, undefined);
+    expectSettled(await previous, () => result.firstChild, undefined);
     assert.equal(scan.getAttribute('aria-disabled'), 'false');
     app.api = api;
 }
@@ -1825,8 +1771,7 @@ async function language() {
     i18n.strings = {};
     checkStatus(fault, () => fields['fault-help'].textContent, english['web.fault.serial']);
     context.fetch = async () => ({ok: true, json: () => ({'web.nav.settings': 'Einstellungen'})});
-    await i18n.load('de');
-    assert.equal(label.textContent, 'Einstellungen');
+    expectSettled(await i18n.load('de'), () => label.textContent, 'Einstellungen');
     assert.equal(fields['fault-help'].textContent, english['web.fault.serial']);
 
     const response = lang => ({ok: true, json: () => require('../www/locales/' + lang + '.json')});
@@ -1870,8 +1815,7 @@ async function language() {
     assert.equal(failed.firstChild.firstChild.textContent, 'Unknown');
     assert.equal(failed.childNodes[1].textContent, 'Error');
     assert.ok(details().startsWith(date('fr') + ' '));
-    await decision.childNodes[1].onclick();
-    assert.equal(notice.textContent, 'web.jobs.decided');
+    expectSettled(await decision.childNodes[1].onclick(), () => notice.textContent, 'web.jobs.decided');
     await i18n.load('de');
     assert.equal(notice.textContent, german['web.jobs.decided']);
     assert.ok(date('de') !== date('fr') && details().startsWith(date('de') + ' '));
@@ -1923,8 +1867,7 @@ async function previewNavigation() {
     };
     loadScripts(preview, 'app');
     preview.Deneb.init();
-    await Promise.resolve();
-    assert.equal(preview.window.location.hash, '#/jobs');
+    expectSettled(await Promise.resolve(), () => preview.window.location.hash, '#/jobs');
     assert.deepEqual(links.filter(link => !link.removed).map(link => link.dataset.page), ['status', 'about']);
     assert.equal(pages.at(-1), 'status');
     preview.Deneb.ramPreview = false;
@@ -1949,8 +1892,7 @@ async function previewNavigation() {
     };
     preview.window.location.hash = '#/about';
     preview.Deneb.route();
-    await Promise.resolve();
-    assert.equal(pages.pop(), 'about');
+    expectSettled(await Promise.resolve(), () => pages.pop(), 'about');
     assert.equal(labels['about-version'].textContent, 'Deneb RAM  abc123');
     assert.equal(labels['about-platform'].textContent, 'OpenWrt test / Linux 6');
     assert.match(ui.pages.about(), /id="about-platform"/);
@@ -1960,13 +1902,11 @@ async function previewNavigation() {
         labels['about-legal'].hidden = true;
         notices = reply;
         preview.Deneb.loadAbout();
-        await nextTurn();
-        assert.equal(labels['about-legal'].hidden, true);
+        expectSettled(await nextTurn(), () => labels['about-legal'].hidden, true);
     }
     version = {};
     preview.Deneb.loadAbout();
-    await Promise.resolve();
-    assert.equal(labels['about-version'].textContent, 'Deneb RAM  --');
+    expectSettled(await Promise.resolve(), () => labels['about-version'].textContent, 'Deneb RAM  --');
     assert.equal(labels['about-platform'].textContent, '');
 
     preview.Deneb.loadAbout = () => {};
@@ -2015,21 +1955,18 @@ async function profileRead() {
     for (const bad of [{}, {...profile, nozzle_mm: '9'}, {...profile, color: {}}]) {
         pending = view.readProfile();
         accept(bad);
-        await pending;
-        assert.equal(result.textContent, 'web.profile.failed');
+        expectSettled(await pending, () => result.textContent, 'web.profile.failed');
     }
     pending = view.readProfile();
     expire();
-    await pending;
-    assert.ok(signal.aborted && !button.disabled);
+    expectSettled(await pending, () => signal.aborted && !button.disabled);
     assert.equal(result.textContent, 'web.profile.failed');
     pending = view.readProfile();
     accept(profile);
     expectNow(() => view.updateProfileButton({connected: false}), () => signal.aborted && button.disabled);
     connected();
     const next = view.readProfile();
-    await pending;
-    assert.equal(result.textContent, 'web.profile.reading');
+    expectSettled(await pending, () => result.textContent, 'web.profile.reading');
     assert.ok(button.disabled);
     accept(profile);
     await next;
@@ -2074,13 +2011,11 @@ async function jobsLogin() {
     assert.equal(app.api.token, null);
     const stalePage = app.api.get('/deneb/print_jobs');
     location.hash = '#/about';
-    await assert.rejects(stalePage);
-    assert.equal(location.hash, '#/about');
+    expectSettled(await assert.rejects(stalePage), () => location.hash, '#/about');
     location.hash = '#/jobs';
     const staleSession = app.api.get('/deneb/print_jobs');
     app.api.setToken('replacement');
-    await assert.rejects(staleSession);
-    assert.equal(app.api.token, 'replacement');
+    expectSettled(await assert.rejects(staleSession), () => app.api.token, 'replacement');
     assert.equal(location.hash, '#/jobs');
     app.api.setToken(null);
     await assert.rejects(app.api.post('/deneb/auth', {password: 'bad'}));
@@ -2093,16 +2028,14 @@ async function jobsLogin() {
     app.ui.showPage = () => {};
     app.ui.updateJobsPage = () => {};
     app.route();
-    await nextTurn();
-    assert.equal(requests.length, 1);
+    expectSettled(await nextTurn(), () => requests.length, 1);
     assert.equal(requests[0].url, '/api/v1/deneb/print_jobs');
     assert.equal(requests[0].options.credentials, 'omit');
     assert.equal(requests[0].options.headers.Authorization, undefined);
     assert.equal(location.hash, '#/login');
     assert.match(app.ui.pages.login(), /autocomplete="current-password"/);
     assert.doesNotMatch(app.ui.pages.login(), /Deneb\.setup/);
-    await app.signIn();
-    assert.equal(location.hash, '#/login');
+    expectSettled(await app.signIn(), () => location.hash, '#/login');
     assert.equal(password.value, '');
     assert.equal(submit.disabled, false);
     assert.deepEqual(errors, ['web.login.failed']);
@@ -2159,13 +2092,11 @@ async function jobsLogin() {
     };
     location.protocol = 'http:';
     password.value = 'test';
-    await app.signIn();
-    assert.equal(posts, 0);
+    expectSettled(await app.signIn(), () => posts, 0);
     assert.equal(errors.at(-1), 'web.login.https');
     location.protocol = 'https:';
     password.value = 'test';
-    await doubleClick(() => app.signIn());
-    assert.equal(posts, 1);
+    expectSettled(await doubleClick(() => app.signIn()), () => posts, 1);
     assert.equal(stored.get('deneb_token'), token);
     assert.equal(location.hash, '#/jobs');
     assert.deepEqual(streams, ['/api/v1/deneb/events?token=' + token]);
@@ -2210,8 +2141,7 @@ async function jobsLogin() {
     expectNow(() => reload(), () => app.api.token, replacement);
     assert.equal(streams.at(-1), '/api/v1/deneb/events?token=' + replacement);
     client.fetch = async () => ({status: 401});
-    await assert.rejects(app.api.get('/deneb/print_jobs'));
-    assert.equal(stored.has('deneb_token'), false);
+    expectSettled(await assert.rejects(app.api.get('/deneb/print_jobs')), () => stored.has('deneb_token'), false);
     assert.equal(location.hash, '#/login');
 
     // First setup has no prior token to fall back to.
@@ -2244,8 +2174,7 @@ async function jobsLogin() {
         assert.equal(JSON.parse(options.body).pairing_code, '0123456789abcdef');
         return answer(200, {token, expires});
     };
-    await app.setup(true);
-    assert.equal(location.hash, '#/status');
+    expectSettled(await app.setup(true), () => location.hash, '#/status');
     assert.equal(stored.get('deneb_token'), token);
     assert.equal(streams.at(-1), '/api/v1/deneb/events?token=' + token);
     browser += 30 * day;
@@ -2348,8 +2277,7 @@ async function passwordMessages() {
             return refused();
         };
         await app.changePassword();
-        await app.i18n.load(lang);
-        assert.equal(result.textContent, '');
+        expectSettled(await app.i18n.load(lang), () => result.textContent, '');
         assert.deepEqual(shown(), ['Access unchanged']);
         clear();
     }

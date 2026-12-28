@@ -489,8 +489,7 @@ static void profile_quota_tests(void)
     put_text(scratch, "wx", "partial");
     for (size_t i = 0; i < sizeof(others) / sizeof(others[0]); ++i) {
         snprintf(path, sizeof(path), "card/" DENEB_MATERIAL_CATALOG_NAME "/%s", others[i]);
-        put_text(path, "wx", "reserved");
-        assert(save_profile(1) < 0); /* A similar prefix alone does not exempt a file. */
+        EXPECT_AFTER(put_text(path, "wx", "reserved"), save_profile(1) < 0); /* A similar prefix alone does not exempt a file. */
         assert(!unlink(path));
     }
     assert(!save_profile(1)); /* Last free entry, even with an interrupted import. */
@@ -605,8 +604,7 @@ int main(void)
     assert(!unlink(RECORD) && !save_profile(2));
     profile_publication_tests();
     EXPECT_AFTER(swap_directory = true, save_profile(7) < 0 && !swap_directory);
-    assert(!rmdir("card/" DENEB_MATERIAL_CATALOG_NAME));
-    assert(!rename("old", "card/" DENEB_MATERIAL_CATALOG_NAME));
+    EXPECT_RESULT(rmdir("card/" DENEB_MATERIAL_CATALOG_NAME), 0, !rename("old", "card/" DENEB_MATERIAL_CATALOG_NAME));
     EXPECT_AFTER(put(RECORD, "foreign"), save_profile(3));
     check_file(RECORD, "foreign");
     assert(!unlink(RECORD) && !rmdir("card/" DENEB_MATERIAL_CATALOG_NAME));

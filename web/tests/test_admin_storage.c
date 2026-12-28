@@ -135,8 +135,7 @@ static void check_files(void)
     approved = true;
     during_read = SPOOL_REPLACED;
     inspect(resp.file_request, 409);
-    assert(!rmdir(DENEB_PRINT_JOB_SPOOL_NAME));
-    assert(!rename("old-spool", DENEB_PRINT_JOB_SPOOL_NAME));
+    EXPECT_RESULT(rmdir(DENEB_PRINT_JOB_SPOOL_NAME), 0, !rename("old-spool", DENEB_PRINT_JOB_SPOOL_NAME));
     during_read = NORMAL;
     assert(!access(path, F_OK));
     resp.admin_action = ADMIN_REMOVE;

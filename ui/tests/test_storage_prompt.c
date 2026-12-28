@@ -10,8 +10,7 @@ static int metadata_reads, job_type = -1;
 
 static long long now_ms(void)
 {
-    struct timespec now;
-    assert(!clock_gettime(CLOCK_MONOTONIC, &now));
+    FIXTURE_CLOCK(now, CLOCK_MONOTONIC);
     return now.tv_sec * 1000LL + now.tv_nsec / 1000000;
 }
 

@@ -121,8 +121,7 @@ static void test_manual_travel(int fd)
         for (size_t i = 0; i < sizeof(travel) / sizeof(travel[0]); ++i) {
             assert(submit(&svc, travel[i]) < 0);
             assert(!svc.status.manual_id && !svc.gcode_queue_count && !svc.gcode_queue_active);
-            assert(!svc.status.head_t_set && !svc.flow.sent_count);
-            assert(svc.status.plate_id == (failed ? 0 : 42));
+            EXPECT_FLAG(!svc.status.head_t_set && !svc.flow.sent_count, true, svc.status.plate_id == (failed ? 0 : 42));
         }
     }
     /* The controller would home for the letters in a comment. */
@@ -138,8 +137,7 @@ static void test_manual_travel(int fd)
 int main(void)
 {
     deneb_print_service_t svc;
-    int fd[2];
-    assert(!pipe(fd));
+    FIXTURE_PIPE(fd);
     test_manual_travel(fd[1]);
     uint64_t before_startup = deneb_manual_request_now();
     deneb_print_service_init(&svc);
@@ -165,8 +163,7 @@ int main(void)
     svc.plate_restore_failed = false;
     svc.manual_position.ready = true;
     EXPECT_RESULT(step(&svc, 0, 0), 0, !strcmp(svc.gcode_queue[0], "G90"));
-    assert(!strcmp(svc.gcode_queue[1], "G28 Z"));
-    assert(!deneb_gcode_control_poll(&svc));
+    EXPECT_STRING(svc.gcode_queue[1], "G28 Z", !deneb_gcode_control_poll(&svc));
     EXPECT_RESULT(deneb_flow_handle_response(&svc.flow, "ok", NULL), 1, !deneb_gcode_control_poll(&svc));
     assert(svc.gcode_queue_index == 2 && deneb_flow_has_pending_barrier(&svc.flow));
     EXPECT_RESULT(deneb_gcode_control_poll(&svc), 0, svc.gcode_queue_index == 2);
@@ -204,8 +201,7 @@ int main(void)
     EXPECT_AFTER(cancel(&svc), svc.status.manual_state == DENEB_MANUAL_CANCELLED);
     assert(svc.status.plate_id == 92 && !svc.next_level_step);
     svc.status.plate_id = 0;
-    assert(svc.flow.sent_count == sent && !svc.abort_cleanup_pending);
-    assert(step(&svc, 1, first) < 0);
+    EXPECT_FLAG(svc.flow.sent_count == sent && !svc.abort_cleanup_pending, true, step(&svc, 1, first) < 0);
 
     run_level_step(&svc, 0, 0, false);
     first = svc.status.manual_id;
@@ -231,8 +227,7 @@ int main(void)
     deneb_gcode_control_refresh_manual_status(&svc);
     assert(!svc.next_level_step && svc.status.manual_state == DENEB_MANUAL_CANCELLED);
     assert(svc.status.manual_id == abandoned && !svc.abort_cleanup_pending);
-    assert(!svc.gcode_queue_active && svc.flow.sent_count == sent);
-    assert(step(&svc, 1, abandoned) < 0);
+    EXPECT_FLAG(!svc.gcode_queue_active && svc.flow.sent_count == sent, true, step(&svc, 1, abandoned) < 0);
 
     EXPECT_AFTER(run_level_step(&svc, 0, 0, false), step(&svc, 1, first) < 0);
     assert(step(&svc, 2, svc.status.manual_id) < 0);

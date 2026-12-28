@@ -125,8 +125,7 @@ static void pass(int shift)
     EXPECT_AFTER(tick(), !strcmp(lv_label_get_text(view.stage), "TOUCH     1 / 5"));
     assert(!strcmp(lv_label_get_text(view.prompt), "Tap the gold dot"));
     for (int i = 0; i < 5; ++i) tap(i, i == 2 ? shift : 0);
-    assert(view.check.max_dx == shift && view.check.max_dy == 0);
-    assert(view.check.misses == (shift > 15));
+    EXPECT_FLAG(view.check.max_dx == shift && view.check.max_dy == 0, true, view.check.misses == (shift > 15));
     assert(!strcmp(lv_label_get_text(view.prompt), "Release reset"));
     for (int i = 0; i < 10; ++i) tick();
     pin(button, false);
@@ -354,7 +353,6 @@ int main(int argc, char **argv)
     lv_deinit();
     fclose(light);
     fclose(button);
-    close(events[0]);
-    close(events[1]);
+    close_fixture_pair(events);
     return 0;
 }

@@ -386,8 +386,7 @@ static void check_load_end(void)
         drain();
         const char *sent = sent_lines();
         end[0] = done ? "M401" : "M400";
-        in_order(sent, end);
-        assert(done || !strstr(sent, "M401"));
+        EXPECT_AFTER(in_order(sent, end), done || !strstr(sent, "M401"));
         assert(!svc.status.head_t_set && svc.status.state == DENEB_PRINT_STATE_IDLE);
         assert(action("finish", 0, 0) < 0);
     }
@@ -468,8 +467,7 @@ int main(int argc, char **argv)
     assert(action("feed", 209, 209) < 0);
     for (int direction = 0; direction < 2; direction++) {
         EXPECT_RESULT(action(direction ? "feed" : "retract", 210, 210), 0, !strcmp(svc.gcode_queue[2], "G92 E0"));
-        assert(!strcmp(svc.gcode_queue[3], direction ? "G1 E1 F60" : "G1 E-1 F60"));
-        assert(!strcmp(svc.gcode_queue[4], "M400"));
+        EXPECT_STRING(svc.gcode_queue[3], direction ? "G1 E1 F60" : "G1 E-1 F60", !strcmp(svc.gcode_queue[4], "M400"));
         EXPECT_AFTER(drain(), submit(last_frame) < 0 && !svc.gcode_queue_active);
     }
     /* Without the record, a print could start with an empty nozzle or with
@@ -546,8 +544,7 @@ int main(int argc, char **argv)
     assert(!svc.gcode_queue_active && svc.status.manual_state == DENEB_MANUAL_ERROR);
     assert(action("set", 0, 190) < 0);
     EXPECT_RESULT(action("set", 0, 210), 0, !svc.status.head_t_set);
-    close(wire[0]);
-    close(wire[1]);
+    close_fixture_pair(wire);
     char *uci = fixture_text(64, "%s/uci", tools);
     assert(!unlink(uci) && !rmdir(tools));
     return 0;

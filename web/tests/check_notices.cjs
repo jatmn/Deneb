@@ -5,6 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const loadScripts = require('./load_scripts.cjs');
+const {expectSettled} = loadScripts;
 
 module.exports = async function checkNotices(root, request, web, token) {
     const route = '/api/v1/deneb/notices';
@@ -65,8 +66,7 @@ module.exports = async function checkNotices(root, request, web, token) {
     const previous = network.loadNotices(new Promise(resolve => { delayed = resolve; }));
     await network.loadNotices({image_admin: false});
     delayed({image_admin: true});
-    await previous;
-    assert.ok(card.hidden && reads === 0);
+    expectSettled(await previous, () => card.hidden && reads === 0);
 
     // Jobs entry shares config with uploads. Do not offer to acknowledge
     // an unidentified interruption, even when an update can be dismissed.
@@ -75,8 +75,7 @@ module.exports = async function checkNotices(root, request, web, token) {
     network.loadNotices = settings => (first = read.call(network, settings));
     Deneb.loadJobs();
     network.loadNotices = read;
-    await first;
-    assert.equal(card.hidden, false);
+    expectSettled(await first, () => card.hidden, false);
     assert.deepEqual(rows.map(el => el.tag), ['p', 'p', 'button']);
     assert.match(rows[0].textContent, /interrupted\n.*microSD/);
     assert.match(rows[1].textContent, /2\.1 → 2\.3/);
@@ -89,8 +88,7 @@ module.exports = async function checkNotices(root, request, web, token) {
     Deneb.api.get = get;
     await refresh();
     release({print_interrupted: null, update: null});
-    await stale;
-    assert.equal(rows.length, 3);
+    expectSettled(await stale, () => rows.length, 3);
     await rows[2].onclick();
     assert.match(question, /2\.1 → 2\.3/);
     assert.equal(writes.length, 0);
@@ -102,8 +100,7 @@ module.exports = async function checkNotices(root, request, web, token) {
     assert.equal(writes.length, 1);
     const oldButton = rows[2];
     await refresh();
-    await oldButton.onclick();
-    assert.equal(writes.length, 1);
+    expectSettled(await oldButton.onclick(), () => writes.length, 1);
     await rows[2].onclick();
     assert.match(result.textContent, /dismissed/);
     assert.ok(!fs.existsSync(update));
@@ -161,8 +158,7 @@ module.exports = async function checkNotices(root, request, web, token) {
     await refresh();
     assert.match(rows[0].textContent, /next\.gcode/);
     assert.equal(writes.length, 5);
-    await rows[1].onclick();
-    assert.equal(writes.length, 6);
+    expectSettled(await rows[1].onclick(), () => writes.length, 6);
 
     async function unreadableInterruption(count) {
         fs.writeFileSync(file('interrupted'), '');
@@ -184,8 +180,7 @@ module.exports = async function checkNotices(root, request, web, token) {
     fs.unlinkSync(file('next-interruption'));
     fs.writeFileSync(print, record);
     await refresh();
-    await rows[1].onclick();
-    assert.equal(writes.length, 7);
+    expectSettled(await rows[1].onclick(), () => writes.length, 7);
     fs.unlinkSync(file('interrupted'));
     await refresh('dismissed record stays hidden');
     fs.unlinkSync(print);

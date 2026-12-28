@@ -501,9 +501,8 @@ static void test_prime(void)
             EXPECT_AFTER(run_prime(nozzle), deneb_position_tracker_trusted(&t));
             assert(t.position[X] == 20 && t.position[Y] == 15 && t.position[Z] == 2);
             assert(t.position[E] == -6.5f && t.pulled_back == 6.5f && t.feedrate == 9000);
-            assert(t.axes == DENEB_POSITIONING_ABSOLUTE);
-            assert(t.extruder == (relative_e ? DENEB_POSITIONING_RELATIVE :
-                                  DENEB_POSITIONING_ABSOLUTE));
+            EXPECT_RESULT(t.axes, DENEB_POSITIONING_ABSOLUTE,
+                t.extruder == (relative_e ? DENEB_POSITIONING_RELATIVE : DENEB_POSITIONING_ABSOLUTE));
             assert(t.highest == 6 && fabs(m.printed - 6) < 0.001);
             /* The filament comes back in one spot and is not new, up to here. */
             run("G0 X90 Y90 Z30");
@@ -559,8 +558,7 @@ static void check_arc(const char *line, bool runs, const char *then, bool recove
     deneb_position_tracker_sent(&t, arc);
     for (int i = X; i <= E; i++)
         to[i] = word(arc, "XYZE"[i], &value) ? value : from[i];
-    assert(!runs || arc_lines(arc, from, to));
-    assert(deneb_position_tracker_trusted(&t) == runs);
+    EXPECT_FLAG(!runs || arc_lines(arc, from, to), true, deneb_position_tracker_trusted(&t) == runs);
     if (then)
         deneb_position_tracker_sent(&t, then);
     EXPECT_AFTER(deneb_position_tracker_sent(&t, "G0 X100 Y100 Z2"), deneb_position_tracker_trusted(&t) == recovers);

@@ -101,8 +101,7 @@ static void pass_queue(void)
 
 static void request(char *cmd, const char *arg, int code)
 {
-    int channel[2];
-    assert(!pipe(channel));
+    FIXTURE_PIPE(channel);
     pid_t pid = fixture_fork();
     if (!pid) {
         close(channel[0]);

@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const loadScripts = require('./load_scripts.cjs');
-const {expectNow} = loadScripts;
+const {expectNow, expectSettled} = loadScripts;
 const { Blob } = require('node:buffer');
 
 const fields = Object.create(null);
@@ -168,8 +168,7 @@ async function usbFolderRefresh(dir, seen, copies) {
     };
     await pick(rows[1].print, 'web.usb.saved copy.gcode');
     drive = 'b';
-    await refresh();
-    assert.equal(result.textContent, '9–10');
+    expectSettled(await refresh(), () => result.textContent, '9–10');
     assert.ok(!field('usb-prev').hidden && field('usb-next').hidden);
     await decline(rows[1].print, 'web.usb.confirm\n' + nested + '/part9.gcode', copies);
     assert.equal(rows.length, 2);
@@ -309,29 +308,24 @@ async function run() {
     await checkVisibility(true, true);
     location.protocol = 'https:';
     await checkVisibility(false, true);
-    await client.download();
-    assert.ok(!clicked);
+    expectSettled(await client.download(), () => !clicked);
     // Nothing is claimed about free space before the first reading.
     field('upload-card').hidden = false;
     expectNow(() => client.renderTransfer(), () => field('upload-space').textContent, '');
     field('upload-card').hidden = true;
     admin = true;
-    await checkVisibility(true, false);
-    assert.ok(field('usb-card').hidden);
+    expectSettled(await checkVisibility(true, false), () => field('usb-card').hidden);
     usb = true;
-    await client.loadUpload();
-    assert.equal(field('usb-card').hidden, false);
+    expectSettled(await client.loadUpload(), () => field('usb-card').hidden, false);
     const usable = storage;
     storage = () => Promise.reject(Object.assign(new Error(), {rejected: true, reason: 'too_small'}));
-    await client.loadUpload();
-    assert.equal(field('upload-space').textContent, 'web.card.too_small');
+    expectSettled(await client.loadUpload(), () => field('upload-space').textContent, 'web.card.too_small');
     // Coming back to Jobs waits for a new reading. A format in Settings keeps
     // it waiting, and the older advice may be to switch the printer off.
     let answerSpace;
     storage = () => new Promise(resolve => { answerSpace = resolve; });
     const returning = client.loadUpload();
-    await new Promise(resolve => setImmediate(resolve));
-    assert.equal(typeof answerSpace, 'function');
+    expectSettled(await new Promise(resolve => setImmediate(resolve)), () => typeof answerSpace, 'function');
     assert.equal(field('upload-space').textContent, '');
     // Nor may that visit's reading, answered only after Jobs was opened once
     // more, bring such advice back before the new visit has its own.
@@ -343,28 +337,23 @@ async function run() {
     const reopened = client.loadUpload();
     context.Deneb.api.get = readApi;
     answerOld(Promise.reject(Object.assign(new Error(), {rejected: true, reason: 'changed'})));
-    await returning;
-    assert.equal(field('upload-space').textContent, '');
+    expectSettled(await returning, () => field('upload-space').textContent, '');
     answerConfig({image_admin: true, usb_jobs: true});
     await new Promise(resolve => setImmediate(resolve));
     assert.notEqual(answerSpace, answerOld);
     assert.equal(field('upload-space').textContent, '');
     answerSpace({free_bytes: 0});
-    await reopened;
-    assert.equal(field('upload-space').textContent, 'web.upload.free 0 MiB');
+    expectSettled(await reopened, () => field('upload-space').textContent, 'web.upload.free 0 MiB');
     storage = usable;
-    await client.loadUpload();
-    assert.equal(field('upload-space').textContent, 'web.upload.free 1024 MiB');
+    expectSettled(await client.loadUpload(), () => field('upload-space').textContent, 'web.upload.free 1024 MiB');
     field('wifi-ssid').value = 'é'.repeat(17);
     field('wifi-password').value = 'Synthetic value';
     field('wifi-security').value = 'sae';
     confirmed = true;
-    await client.save();
-    assert.equal(field('wifi-result').textContent, 'web.wifi.invalid');
+    expectSettled(await client.save(), () => field('wifi-result').textContent, 'web.wifi.invalid');
     field('wifi-ssid').value = 'Test test';
     confirmed = false;
-    await client.save();
-    assert.equal(calls.length, 0);
+    expectSettled(await client.save(), () => calls.length, 0);
     confirmed = true;
     const saving = expectNow(() => client.save(), () => field('wifi-password').value, '');
     assert.ok(field('wifi-save').disabled);
@@ -378,8 +367,7 @@ async function run() {
         await client.save();
         assert.equal(field('wifi-result').textContent, result);
     }
-    await client.download();
-    assert.ok(clicked);
+    expectSettled(await client.download(), () => clicked);
     assert.equal(revoked, 'blob:fixture');
     assert.deepEqual(JSON.parse(await blob.text()), {schema: 2, connected: 0});
 
@@ -471,14 +459,11 @@ async function run() {
         assert.equal(field('upload-file').files[0], file);
     }
     field('upload-file').files = [file];
-    await client.upload();
-    assert.equal(client.lastResult, 'web.upload.invalid');
+    expectSettled(await client.upload(), () => client.lastResult, 'web.upload.invalid');
     file.name = 'fixture.ufp';
-    await client.upload();
-    assert.equal(client.lastResult, 'web.upload.busy');
+    expectSettled(await client.upload(), () => client.lastResult, 'web.upload.busy');
     context.Deneb.ui.lastStatus = {connected: true, status: 'idle', plate_waiting: true};
-    await client.upload();
-    assert.equal(transfers.length, 0);
+    expectSettled(await client.upload(), () => transfers.length, 0);
     assert.equal(field('upload-start').disabled, true);
     delete context.Deneb.ui.lastStatus.plate_waiting;
     // An idle printer can start another job during the free-space read.
@@ -500,8 +485,7 @@ async function run() {
         return '1'.repeat(32);
     };
     confirmed = true;
-    await client.upload();
-    assert.ok(checked);
+    expectSettled(await client.upload(), () => checked);
     expectNotSent();
     assert.equal(field('upload-file').value, file.name);
     client.reserveUpload = reserveUpload;
@@ -532,8 +516,7 @@ async function run() {
     file.name = 'fixture.gcode';
     for (const bytes of [10, new Error('busy'), -1, '10']) {
         storage = () => bytes instanceof Error ? Promise.reject(bytes) : Promise.resolve({free_bytes: bytes});
-        await client.upload();
-        assert.equal(questions.at(-1), 'web.upload.confirm\nfixture.gcode');
+        expectSettled(await client.upload(), () => questions.at(-1), 'web.upload.confirm\nfixture.gcode');
         if (bytes !== 10) assert.equal(field('upload-space').textContent, 'web.upload.free_unknown');
     }
     // A card the printer cannot use is named under the file before anything
@@ -562,8 +545,7 @@ async function run() {
             return new Promise(resolve => { resolveReply = resolve; });
         };
         const pendingUpload = client.upload();
-        const signal = await started;
-        assert.equal(field('upload-cancel').disabled, false);
+        const signal = expectSettled(await started, () => field('upload-cancel').disabled, false);
         assert.equal(field('upload-result').textContent, 'web.upload.preparing');
         assert.equal(field('upload-bytes').textContent, '');
         if (timeout) advance(30000);
@@ -576,8 +558,7 @@ async function run() {
         assert.equal(receipts.size, 0);
     }
     context.Deneb.api.post = post;
-    await Promise.all([client.upload(), client.upload()]);
-    assert.equal(transfers.length, 1);
+    expectSettled(await Promise.all([client.upload(), client.upload()]), () => transfers.length, 1);
     const first = '1'.padStart(32, '0');
     assert.deepEqual(transfers[0].headers, {'X-Deneb-Request': '1', Authorization: 'Bearer fixture',
         'Idempotency-Key': first});
@@ -635,8 +616,7 @@ async function run() {
     context.localStorage.setItem = () => { throw new Error('storage disabled'); };
     await client.upload();
     expectNotSent(6);
-    await client.showJog();
-    assert.equal(field('jog-card').hidden, false);
+    expectSettled(await client.showJog(), () => field('jog-card').hidden, false);
     const request = '9223372036859876543';
     const directions = [];
     context.Deneb.api.post = async (url, direction) => {
@@ -671,8 +651,7 @@ async function run() {
     await client.jog(true);
     assert.deepEqual(directions, ['feed', 'retract', 'retract']);
     checkJog({...live, plate_waiting: true}, true);
-    await client.jog(true);
-    assert.equal(directions.length, 3, 'a part on the plate blocks the head');
+    expectSettled(await client.jog(true), () => directions.length, 3, 'a part on the plate blocks the head');
     checkJog(live, false);
     const expired = client.jog(true);
     checkJog({...live, connected: false}, true);
@@ -768,14 +747,12 @@ async function run() {
     advance(10000);
     assert(readingSignal.aborted);
     deliver(sampleFile);
-    await stalledRead;
-    assert.equal(info.textContent, 'web.files.inspect_failed');
+    expectSettled(await stalledRead, () => info.textContent, 'web.files.inspect_failed');
     inspect.onclick();
     const detached = inspect.onclick();
     inspect.isConnected = false;
     deliver(sampleFile);
-    await detached;
-    assert.equal(info.textContent, 'web.files.busy');
+    expectSettled(await detached, () => info.textContent, 'web.files.busy');
     context.Deneb.api.post = pageFiles;
 
     context.document.querySelectorAll = selector => selector === '[data-reprint]' ? [list.row.print] : [];
@@ -799,8 +776,7 @@ async function run() {
     idle.plate_waiting = false;
     checkPrintButtons(idle, true);
     assert.ok(!field('stored-next').hidden);
-    await field('stored-next').onclick();
-    assert.ok(field('stored-next').hidden);
+    expectSettled(await field('stored-next').onclick(), () => field('stored-next').hidden);
     await field('stored-prev').onclick();
     assert.deepEqual(offsets, ['0', '8', '0']);
     const listing = context.Deneb.api.post;
@@ -816,10 +792,8 @@ async function run() {
         if (prints.length === 1) throw new Error('Lost response');
         return {accepted: true, replayed: true};
     };
-    await decline(list.row.print, 'web.upload.confirm\n' + item.name, prints);
-    assert.equal(prints.length, 0);
-    await clickTwice(list.row.print);
-    assert.equal(field('stored-result').textContent, 'web.files.check');
+    expectSettled(await decline(list.row.print, 'web.upload.confirm\n' + item.name, prints), () => prints.length, 0);
+    expectSettled(await clickTwice(list.row.print), () => field('stored-result').textContent, 'web.files.check');
     assert.equal(prints.length, 1);
     assert.deepEqual(prints[0].split('\n').slice(1), [item.id, item.name]);
     await list.row.print.onclick();
@@ -828,8 +802,7 @@ async function run() {
     assert.equal(field('stored-result').textContent, 'web.upload.accepted');
     const interrupted = list.row.print.onclick();
     context.Deneb.ui.lastStatus.connected = false;
-    await interrupted;
-    assert.equal(prints.length, 2);
+    expectSettled(await interrupted, () => prints.length, 2);
     context.Deneb.ui.lastStatus.connected = true;
     const slot = 'deneb-reprint-' + item.id;
     const account = field('stored-account');
@@ -857,8 +830,7 @@ async function run() {
     assert.equal(prints.length, 5);
     context.Deneb.api.get = getJobs;
     outcome = undefined;
-    await list.row.print.onclick();
-    assert.equal(prints.length, 6);
+    expectSettled(await list.row.print.onclick(), () => prints.length, 6);
     assert.notEqual(prints.at(-1).split('\n')[0], issued);
     context.Deneb.api.post = listing;
     await decline(list.row.button, 'web.files.confirm\n' + item.name, calls);
@@ -869,8 +841,7 @@ async function run() {
     assert.equal(field('stored-result').textContent, 'web.files.deleted');
     assert.equal(client.space, 1234);
     context.Deneb.api.post = async () => { throw new Error(); };
-    await client.files(0);
-    assert.equal(field('stored-result').textContent, 'web.files.unavailable');
+    expectSettled(await client.files(0), () => field('stored-result').textContent, 'web.files.unavailable');
 
     // A folder and a selected print are distinct requests. Never turn an
     // import into a print, even when the reply is lost after committing.
@@ -902,14 +873,12 @@ async function run() {
     const relative = dir.name + '/' + item.name;
     await decline(save, 'web.usb.confirm\n' + relative, copies);
     context.Deneb.ui.lastStatus.connected = false;
-    await save.onclick();
-    assert.equal(result.textContent, 'web.upload.busy');
+    expectSettled(await save.onclick(), () => result.textContent, 'web.upload.busy');
     context.Deneb.ui.lastStatus.connected = true;
     await clickTwice(save);
     assert.deepEqual(copies, [['/deneb/admin/usb', item.id + '\n' + relative]]);
     assert.equal(result.textContent, 'web.usb.saved copy.gcode');
-    await field('usb-up').onclick();
-    assert.equal(seen.at(-1), '0\n');
+    expectSettled(await field('usb-up').onclick(), () => seen.at(-1), '0\n');
     for (const reason of ['absent', 'busy', 'changed', 'exists', 'space', 'size', '']) {
         await client.usb(0, dir.name);
         context.Deneb.api.put = async () => {
@@ -938,8 +907,7 @@ async function run() {
     const stalled = expectNow(() => usbList.row.print.onclick(), () => saveSignal);
     expectNow(() => advance(29999), () => saveSignal.aborted, false);
     expectNow(() => advance(1), () => saveSignal.aborted, true);
-    await stalled;
-    assert.equal(result.textContent, 'web.usb.unknown');
+    expectSettled(await stalled, () => result.textContent, 'web.usb.unknown');
     assert.equal(timers.size, 0);
     let release;
     context.Deneb.api.post = () => new Promise(resolve => { release = resolve; });
@@ -947,8 +915,7 @@ async function run() {
     fields['usb-card'] = {hidden: false};
     result.textContent = 'new visit';
     release({files: [dir], more: false});
-    await delayed;
-    assert.equal(result.textContent, 'new visit');
+    expectSettled(await delayed, () => result.textContent, 'new visit');
 }
 
 run().then(closedUploads).catch(err => { console.error(err); process.exitCode = 1; });

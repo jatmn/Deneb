@@ -128,8 +128,7 @@ static void check_stop(double nozzle, double cut, double flow)
         deneb_print_service_t svc;
         put_format(path, "w", "M190 S60\nM109 S%g\nM83\nG1 X90 Y90 Z10 E1500 F9000\n"
                               "M221 S%g\n", nozzle, flow);
-        fake_start(&f, &svc);
-        assert(!fake_send(&svc, "JOB<{\"file\":\"finish.gcode\"}", reply, sizeof(reply)));
+        EXPECT_AFTER(fake_start(&f, &svc), !fake_send(&svc, "JOB<{\"file\":\"finish.gcode\"}", reply, sizeof(reply)));
         for (int i = 0; i < 400 && !svc.finish_cleanup_pending; ++i) {
             fake_turn(&f, &svc, 50);
             fake_heat(&f);
