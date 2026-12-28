@@ -2,16 +2,15 @@
 /* Panel reports go through the real touch driver, the pinned LVGL evdev reader
  * and LVGL's release dispatch. Only the device node and the sound player are
  * replaced: a pipe stands in for /dev/input/event0 and submissions are recorded. */
-#undef NDEBUG
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif
+#include "../../common/tests/fixture_host.h"
 #include "drivers/touch_driver.h"
 #include "drivers/touch_sound.h"
 #include "lvgl.h"
 #include "lvgl_fixture.h"
 
-#include "../../common/tests/fixture_host.h"
 #include <linux/input.h>
 
 enum { WIDTH = 320, HEIGHT = 240, FRAME_MS = 8, MAX_SOUNDS = 8 };

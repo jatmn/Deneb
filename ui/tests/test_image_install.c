@@ -5,7 +5,6 @@
  * each call. Synthetic fixtures only: the stock build swaps the recorded
  * UltiMaker identity for a made-up one. No device is touched.
  */
-#undef NDEBUG
 #include "sysupgrade_fixture.h"
 
 static void after_copy(void);
@@ -30,19 +29,15 @@ static ssize_t test_pwrite(int fd, const void *buffer, size_t length, off_t offs
 
 #include "update_screen_fixture.h"
 
-#include "../../common/tests/fixture_host.h"
-
 /* ---- Fixtures ---- */
 
 static unsigned filesystem_padding;
 
 static size_t sysupgrade_image(const char *board)
 {
-    char json[256];
-    snprintf(json, sizeof(json),
-             "{\"metadata_version\":\"1.1\",\"compat_version\":\"1.0\","
-             "\"supported_devices\":[\"ultimaker,um2-connect\"],"
-             "\"version\":{\"target\":\"ramips/mt76x8\",\"board\":\"%s\"}}", board);
+    char *json = fixture_text(256, "{\"metadata_version\":\"1.1\",\"compat_version\":\"1.0\","
+                                   "\"supported_devices\":[\"ultimaker,um2-connect\"],"
+                                   "\"version\":{\"target\":\"ramips/mt76x8\",\"board\":\"%s\"}}", board);
     return payload_profile(json, filesystem_padding);
 }
 
@@ -169,8 +164,7 @@ static off_t file_size(const char *name)
 
 static void memory(unsigned long long kib)
 {
-    char text[96];
-    snprintf(text, sizeof(text), "MemTotal: 123456 kB\nMemFree: 1 kB\nMemAvailable: %llu kB\n", kib);
+    char *text = fixture_text(96, "MemTotal: 123456 kB\nMemFree: 1 kB\nMemAvailable: %llu kB\n", kib);
     write_text("meminfo", text);
 }
 
@@ -565,8 +559,7 @@ static enum image_install_verdict prepare_choice(int index)
 /* The scan's words for a kind, after "Refused: ". */
 static bool refused_with(const char *key)
 {
-    char text[160];
-    snprintf(text, sizeof(text), "%s%s", locale_get("update.refused"), locale_get(key));
+    char *text = fixture_text(160, "%s%s", locale_get("update.refused"), locale_get(key));
     return !strcmp(lv_label_get_text(ui.text), text);
 }
 
@@ -1161,8 +1154,7 @@ int main(int argc, char **argv)
 #endif
     assert(access("sysupgrade.log", F_OK) && errno == ENOENT);
 
-    char command[64];
-    snprintf(command, sizeof(command), "rm -rf -- '%s'", root);
+    char *command = fixture_text(64, "rm -rf -- '%s'", root);
     assert(!chdir("..") && !system(command));
     free(data);
     locale_deinit();

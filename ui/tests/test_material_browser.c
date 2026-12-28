@@ -3,9 +3,7 @@
 #include "print_preview.h"
 #include "sd_card.h"
 #include "settings_fixture.h"
-#include "../../common/tests/fixture_host.h"
 #include <ctype.h>
-#include <sys/file.h>
 
 static const char id[] = "11111111-0000-0000-0000-000000000001";
 static bool card_ready, card_current, change_on_close, maintenance, read_only;
@@ -110,8 +108,7 @@ static void add_material(const char *color)
 
 static void catalog_row(const char *guid, int version, const char *brand)
 {
-    char path[100];
-    snprintf(path, sizeof(path), "profiles/%s.json", guid);
+    char *path = fixture_text(100, "profiles/%s.json", guid);
     if (!brand) {
         assert(!unlink(path));
         return;
@@ -213,8 +210,7 @@ static void test_print_temperature(void)
     assert(browser_print_temp(&b, "3EE70A86-77D8-4B87-8005-E4A1BC57D2CE") == 210);
     assert(browser_print_temp(&b, id) == INT_MAX && !leases);
     browser_clear(&b);
-    int writer = open("profiles", O_DIRECTORY | O_RDONLY);
-    assert(writer >= 0 && !flock(writer, LOCK_EX | LOCK_NB));
+    int writer = hold_exclusive(open("profiles", O_DIRECTORY | O_RDONLY));
     assert(deneb_print_profile_material_print_temp(imported) == -1 && !close(writer));
     change_on_close = true;
     assert(deneb_print_profile_material_print_temp(imported) == -1);
@@ -323,8 +319,7 @@ static void test_newer_builtin(void)
     expect_builtin_temp(225);
 
     /* A card that cannot be read now, without another try later */
-    int writer = open("profiles", O_DIRECTORY | O_RDONLY);
-    assert(writer >= 0 && !flock(writer, LOCK_EX | LOCK_NB));
+    int writer = hold_exclusive(open("profiles", O_DIRECTORY | O_RDONLY));
     assert(deneb_print_profile_material_print_temp(black) == 210 && !leases && !close(writer));
     bool *states[] = {&maintenance, &read_only, &card_ready};
     for (size_t i = 0; i < sizeof(states) / sizeof(states[0]); ++i) {
@@ -467,8 +462,7 @@ static void test_material_save(const material_browser_t *b, const deneb_material
     maintenance = false;
     fail_after_profile = true;
     assert(browser_save(b, entry, selected, false) == MATERIAL_UNAVAILABLE && !leases && !fail_next_read);
-    int writer = open("profiles", O_DIRECTORY | O_RDONLY);
-    assert(writer >= 0 && !flock(writer, LOCK_EX | LOCK_NB));
+    int writer = hold_exclusive(open("profiles", O_DIRECTORY | O_RDONLY));
     assert(browser_save(b, entry, selected, false) == MATERIAL_UNAVAILABLE && !leases && !close(writer));
     change_on_close = true;
     assert(browser_save(b, entry, selected, false) == MATERIAL_UNAVAILABLE && !leases);
@@ -520,10 +514,10 @@ static void test_material_save(const material_browser_t *b, const deneb_material
         char actual[256], expected[256];
         read_uci_log(actual, sizeof(actual));
         /* The old selection stays known as the material in the nozzle. */
-        snprintf(expected, sizeof(expected), "-P set deneb.system.material_guid=%s\n%s", id,
-                 (!failures[i] || strstr(failures[i], "-commit")) ?
-                     "-P set deneb.system.nozzle_material_guid="
-                     DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID "\n-p commit deneb\n" : "");
+        fixture_format(expected, "-P set deneb.system.material_guid=%s\n%s", id,
+                                 (!failures[i] || strstr(failures[i], "-commit")) ?
+                                 "-P set deneb.system.nozzle_material_guid="
+                                 DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID "\n-p commit deneb\n" : "");
         assert(!strcmp(actual, expected));
         assert(!unlink("uci.log"));
         if (failures[i])
@@ -546,8 +540,7 @@ static void test_material_save(const material_browser_t *b, const deneb_material
 /* Browser fixtures: GUID n carries the given names, or identity only. */
 static void label_row(unsigned n, const char *brand, const char *type, const char *color)
 {
-    char path[100];
-    snprintf(path, sizeof(path), "profiles/%08x-0000-0000-0000-00000000000b.json", n);
+    char *path = fixture_text(100, "profiles/%08x-0000-0000-0000-00000000000b.json", n);
     if (brand)
         put_format(path, "w", "{\"guid\":\"%08x-0000-0000-0000-00000000000b\",\"version\":1,\"brand\":\"%s\","
                    "\"type\":\"%s\",\"color\":\"%s\"}", n, brand, type, color);
@@ -633,8 +626,8 @@ static void save_choice(material_browser_t *b, unsigned row, deneb_material_guid
     char actual[256], expected[256], record[96] = "";
     if (nozzle)
         snprintf(record, sizeof(record), "-P set deneb.system.nozzle_material_guid=%s\n", nozzle);
-    snprintf(expected, sizeof(expected), "-P set deneb.system.material_guid=%s\n%s-p commit deneb\n",
-             next->guid, record);
+    fixture_format(expected, "-P set deneb.system.material_guid=%s\n%s-p commit deneb\n",
+                             next->guid, record);
     read_uci_log(actual, sizeof(actual));
     assert(!strcmp(actual, expected) && !unlink("uci.log"));
 }
@@ -835,8 +828,7 @@ static void test_many_profiles(void)
 
 int main(void)
 {
-    char directory[] = "/tmp/deneb-material-browser-XXXXXX";
-    assert(mkdtemp(directory) && !chdir(directory));
+    char *directory = fixture_workdir("/tmp/deneb-material-browser");
     assert(!setenv("PATH", "/dev/null", 1));
     const char job[] = ";material_guid=%s\n;nozzle_size=0.6\n";
     put_format("sample.gcode", "w", job, id);
@@ -925,8 +917,7 @@ int main(void)
     browser_load(&b);
     assert(b.count == deneb_print_profile_material_choice_count());
     browser_clear(&b);
-    char record[100];
-    snprintf(record, sizeof(record), "profiles/%s.json", id);
+    char *record = fixture_text(100, "profiles/%s.json", id);
     assert(!unlink(record));
     assert(!symlink("../fixture.xml", record));
     deneb_material_record_t item;

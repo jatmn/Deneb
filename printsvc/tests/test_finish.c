@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 /* The end of a job, from its last line to Complete, over the serial link. */
+#include "../../common/tests/fixture_host.h"
 #include "fake_connect.h"
 #include "job_streamer.h"
 
@@ -16,8 +17,7 @@ typedef struct {
 static size_t print_job(fake_connect_t *f, deneb_print_service_t *svc, const char *last)
 {
     char frame[128], reply[256];
-    snprintf(frame, sizeof(frame),
-             "JOB<{\"file\":\"%s\"}", path);
+    fixture_format(frame, "JOB<{\"file\":\"%s\"}", path);
     assert(!fake_send(svc, frame, reply, sizeof(reply)));
     size_t from = f->count;
     for (int i = 0; i < 400 && svc->status.state != DENEB_PRINT_STATE_COMPLETE; ++i) {
@@ -36,8 +36,7 @@ static size_t print_job(fake_connect_t *f, deneb_print_service_t *svc, const cha
 /* Finish one job and follow each step. */
 static void check_job(fake_connect_t *f, deneb_print_service_t *svc, const finish_case_t *c)
 {
-    char last[64];
-    snprintf(last, sizeof(last), "G1 X%g Y%g Z10 E1.5", c->x, c->y);
+    char *last = fixture_text(64, "G1 X%g Y%g Z10 E1.5", c->x, c->y);
     put_format(path, "w", "M190 S60\nM109 S%g\nG1 Z10 F9000\n%s\n%s\n%s",
                c->nozzle ? c->nozzle : 210, c->relative_e ? "M83" : "M82", last, c->after ? c->after : "");
     f->hide_position = c->hide_position;

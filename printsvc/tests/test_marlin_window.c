@@ -1,8 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
+#include "../../common/tests/fixture_host.h"
 #include "marlin_window.h"
-
-#include <assert.h>
-#include <string.h>
 
 /* Synthetic read-only transcripts for Marlin 2.1.2.8. Wire reference:
  * https://github.com/MarlinFirmware/Marlin/blob/1cd56c4ccd483045eb5a92c99e3ad3b5ab1bea6d/Marlin/src/gcode/queue.cpp#L473-L510 */

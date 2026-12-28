@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 /* Manual moves over the serial link: from a known place, inside the machine. */
+#include "../../common/tests/fixture_host.h"
 #include "fake_connect.h"
 #include "buildplate_level.h"
 #include "command_format.h"
@@ -218,8 +219,7 @@ static void test_head_homing(void)
 {
     static const char *const lines[] = {"G28", "G28 X", "G28 Y", "G28 X Y", "G28 Y0"};
     for (size_t i = 0; i < sizeof(lines) / sizeof(lines[0]); ++i) {
-        char frame[64];
-        snprintf(frame, sizeof(frame), "GCODE<[\"%s\"]", lines[i]);
+        char *frame = fixture_text(64, "GCODE<[\"%s\"]", lines[i]);
         power_on();
         assert(command(frame) == HOMES);
         HOMED(0, "G28 Z", lines[i]);
@@ -240,8 +240,7 @@ static void test_head_homing(void)
     /* The controller lowers the plate for these by itself. */
     static const char *const all[] = {"G28 Z", "G28 X Z", "G28 X Y Z", "G28 X0 Y0 Z0"};
     for (size_t i = 0; i < sizeof(all) / sizeof(all[0]); ++i) {
-        char frame[64];
-        snprintf(frame, sizeof(frame), "GCODE<[\"%s\"]", all[i]);
+        char *frame = fixture_text(64, "GCODE<[\"%s\"]", all[i]);
         power_on();
         assert(command(frame) == 0);
         HOMED(0, all[i]);

@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 /* Heaters that somebody set by hand and then forgot, over the serial link. */
+#include "../../common/tests/fixture_host.h"
 #include "fake_connect.h"
 #include "gcode_control.h"
 #include "manual_request.h"
@@ -8,7 +9,6 @@
 #include "status_state.h"
 
 #include <inttypes.h>
-#include <sys/stat.h>
 
 enum { MINUTE = 60000, STEP = 1000 };
 
@@ -59,8 +59,7 @@ static void start(void)
 
 static void set(const char *line)
 {
-    char frame[64];
-    snprintf(frame, sizeof(frame), "GCODE<[\"%s\"]", line);
+    char *frame = fixture_text(64, "GCODE<[\"%s\"]", line);
     fake_send_ok(&svc, frame);
     run(5 * STEP);
 }

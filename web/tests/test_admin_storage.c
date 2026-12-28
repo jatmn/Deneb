@@ -212,8 +212,7 @@ static void check_storage(unsigned blocks, const char *expected)
         assert(resp.status_code == 200 && !strcmp(resp.body, expected));
     else
         assert(resp.status_code == 503 && !strstr(resp.body, "free_bytes"));
-    char named[64];
-    snprintf(named, sizeof(named), "\"outcome\":\"rejected\",\"reason\":\"%s\"}", reason ? reason : "");
+    char *named = fixture_text(64, "\"outcome\":\"rejected\",\"reason\":\"%s\"}", reason ? reason : "");
     assert(!strstr(resp.body, "reason") == !reason && (!reason || strstr(resp.body, named)));
     free(resp.body);
 }
@@ -264,8 +263,7 @@ int main(void)
     char *root = fixture_workdir("space");
     assert(!mkdir(DENEB_PRINT_JOB_SPOOL_NAME, 0755) && !mkdir(LEFTOVER, 0700));
     assert(!close(open(LEFTOVER "/job", O_CREAT | O_WRONLY, 0600)));
-    int upload = open(DENEB_PRINT_JOB_SPOOL_NAME, O_RDONLY | O_DIRECTORY);
-    assert(upload >= 0 && !flock(upload, LOCK_EX | LOCK_NB));
+    int upload = hold_exclusive(open(DENEB_PRINT_JOB_SPOOL_NAME, O_RDONLY | O_DIRECTORY));
     check_storage(258, "{\"free_bytes\":0}");
     assert(!access(LEFTOVER "/job", F_OK) && !close(upload));
     check_storage(258, "{\"free_bytes\":8192}");

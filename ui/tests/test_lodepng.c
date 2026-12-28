@@ -1,9 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-#undef NDEBUG
+#include "../../common/tests/fixture_host.h"
 #include "lvgl.h"
 #include "image/lv_image_decoder_private.h"
-
-#include "../../common/tests/fixture_host.h"
 
 /* Two 16-bit RGBA pixels, red and half-opacity blue. */
 static const unsigned char rgba16_png[] = {

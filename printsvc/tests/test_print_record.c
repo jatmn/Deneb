@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-#undef NDEBUG
 #define _GNU_SOURCE
+#include "../../common/tests/fixture_file.h"
 #include "ipc_zmq.h"
 #include "print_record.h"
 #include "print_record_tracker.h"
@@ -9,7 +9,6 @@
 #include "service.h"
 #include "status_state.h"
 
-#include "../../common/tests/fixture_file.h"
 #include <pthread.h>
 #include <stdatomic.h>
 

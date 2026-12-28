@@ -18,11 +18,7 @@ if [ ! -f "$RUNTIME_INVENTORY" ]; then
     RUNTIME_INVENTORY="${SCRIPT_DIR}/deneb-runtime-inventory"
 fi
 
-cleanup() {
-    rm -rf "$TMP_DIR"
-}
-
-trap cleanup EXIT HUP INT TERM
+trap 'rm -rf "$TMP_DIR"' EXIT HUP INT TERM
 mkdir -p "$TMP_DIR"
 
 expect_failure() {
@@ -36,13 +32,19 @@ expect_failure() {
     echo "PASS: expected native audit failure: $label"
 }
 
+# Only the executable stand-ins run. Source and package excerpts stay data.
+write_script() {
+    printf '%s\n' '#!/bin/sh' > "$1"
+    cat >> "$1"
+    if [ "${2:-}" = executable ]; then chmod +x "$1"; fi
+}
+
 # The audit reads files, never compiles or runs them. Keep its required
 # lines and ordering in stand-alone excerpts so each omission below tests
 # one requirement even when the self-test runs from an installed package.
 # The same four tools are staged without the source tree's .sh suffix.
 write_smoke_tools() {
-    cat > "$1/deneb-printsvc-smoke$2" <<'EOF'
-#!/bin/sh
+    write_script "$1/deneb-printsvc-smoke$2" <<'EOF'
 PHYSICAL_OK="${DENEB_PRINTSVC_SMOKE_PHYSICAL_OK:-0}"
 PHYSICAL_BUNDLE_OK="${DENEB_PRINTSVC_SMOKE_PHYSICAL_BUNDLE_OK:-0}"
 ABORT_SETTLE_TIMEOUT="${DENEB_PRINTSVC_SMOKE_ABORT_SETTLE_TIMEOUT:-60}"
@@ -60,18 +62,15 @@ summary "phase=physical-safety-gate rc=2 reason=missing_physical_ok"
 summary "phase=physical-bundle-safety-gate rc=2 reason=missing_physical_bundle_ok count=2"
 summary "phase=representative-fixture-safety-gate rc=2 reason=requires_all_axis_home"
 EOF
-    cat > "$1/deneb-printsvc-stability$2" <<'EOF'
-#!/bin/sh
+    write_script "$1/deneb-printsvc-stability$2" <<'EOF'
 deneb-printsvc-smoke --native-no-restart
 echo "--complete-job requires --physical-ok"
 EOF
-    cat > "$1/deneb-active-physical-soak-runner$2" <<'EOF'
-#!/bin/sh
+    write_script "$1/deneb-active-physical-soak-runner$2" <<'EOF'
 deneb-printsvc-smoke --native-no-restart --heat --motion --macro home \
     --complete-job "$FIXTURE"
 EOF
-    cat > "$1/deneb-printsvc-stock-baseline$2" <<'EOF'
-#!/bin/sh
+    write_script "$1/deneb-printsvc-stock-baseline$2" <<'EOF'
 ALLOW_STOCK_SWITCH="${DENEB_PRINTSVC_STOCK_BASELINE_OK:-0}"
 restore_native() {
     /etc/init.d/deneb-printsvc restart
@@ -151,8 +150,7 @@ return -1; /* digitalfactory-start-failed */
 EOF
     echo 'uci -q get ultimaker.option.cluster_id' > "$root/dfsvc/init/digitalfactory.init"
     echo 'add_executable(deneb-ui src/main.c)' > "$root/ui/CMakeLists.txt"
-    cat > "$root/ui/build-package.sh" <<'EOF'
-#!/bin/sh
+    write_script "$root/ui/build-package.sh" <<'EOF'
 DENEB_RELEASE_CHANNEL="${DENEB_RELEASE_CHANNEL:-experimental}"
 VERSION="${DENEB_PACKAGE_VERSION_OVERRIDE:-test}"
 PRINTSVC_STOCK_SUMMARY="${DENEB_PRINTSVC_STOCK_SUMMARY:-}"
@@ -177,8 +175,7 @@ find "$STAGING_DIR" \( -name '*.py' -o -name '*python*' -o -name 'print_service.
 find "$STAGING_DIR" \( -name 'deneb-df-bridge.py' \)
 ! grep -Eq '(^|/)deneb-df-bridge$' "$STAGING_DIR/package-files.txt"
 EOF
-    cat > "$root/tools/build-update-release.sh" <<'EOF'
-#!/bin/sh
+    write_script "$root/tools/build-update-release.sh" <<'EOF'
 case "$release_channel" in experimental|nightly|stable) ;; *) die "Invalid release channel: $release_channel" ;; esac
 die "Non-experimental release builds require --printsvc-stock-summary and --printsvc-native-summary."
 package_env+=("DENEB_PRINTSVC_STOCK_SUMMARY=$printsvc_stock_summary")
@@ -194,16 +191,14 @@ bash "$repo_root/tools/write-package-checksum.sh" "$package"
 printf 'Verified native-only print service package: %s\n' "$package"
 EOF
     printf '%s\n' '#!/bin/sh' '# DENEB_COORDINATOR_DISABLED' > "$root/tools/deneb-python-runtime-inventory.sh"
-    cat > "$root/tools/deneb-printsvc-release-gate-selftest.sh" <<'EOF'
-#!/bin/sh
+    write_script "$root/tools/deneb-printsvc-release-gate-selftest.sh" <<'EOF'
 rm -rf "$PACKAGE_STAGING"
 DENEB_PACKAGE_VERSION_OVERRIDE="$PACKAGE_VERSION"
 nightly_invalid_stock_summary
 nightly_invalid_native_summary
 EOF
     write_smoke_tools "$root/tools" .sh
-    cat > "$root/tools/deneb-printsvc-smoke-selftest.sh" <<'EOF'
-#!/bin/sh
+    write_script "$root/tools/deneb-printsvc-smoke-selftest.sh" <<'EOF'
 smoke_requires_physical_ack
 smoke_rejects_physical_bundle
 verify_rejects_missing_physical_safety
@@ -212,8 +207,7 @@ generated low-temperature preheat-abort fixture
 generated bounded representative XYZ fixture
 smoke_rejects_representative_without_all_axis_home
 EOF
-    cat > "$root/ui/installer/update.sh" <<'EOF'
-#!/bin/sh
+    write_script "$root/ui/installer/update.sh" <<'EOF'
 DENEB_COORDINATOR_DISABLED=1
 deneb-printsvc-native-audit --package-dir /tmp/update
 /tmp/update/deneb-printsvc-native-audit-selftest >audit.log
@@ -415,17 +409,13 @@ RUNTIME_SELFTEST_INIT="$TMP_DIR/runtime-inventory-init"
 RUNTIME_SELFTEST_PROC="$TMP_DIR/runtime-inventory-proc"
 RUNTIME_SELFTEST_BIN="$TMP_DIR/runtime-inventory-bin"
 mkdir -p "$RUNTIME_SELFTEST_INIT" "$RUNTIME_SELFTEST_PROC" "$RUNTIME_SELFTEST_BIN"
-cat > "$RUNTIME_SELFTEST_INIT/coordinator" <<'EOF'
-#!/bin/sh
+write_script "$RUNTIME_SELFTEST_INIT/coordinator" executable <<'EOF'
 # DENEB_COORDINATOR_DISABLED
 exit 0
 EOF
-chmod +x "$RUNTIME_SELFTEST_INIT/coordinator"
-cat > "$RUNTIME_SELFTEST_BIN/wget" <<'EOF'
-#!/bin/sh
+write_script "$RUNTIME_SELFTEST_BIN/wget" executable <<'EOF'
 exit 1
 EOF
-chmod +x "$RUNTIME_SELFTEST_BIN/wget"
 
 write_runtime_process() {
     local pid="$1" exe="$2" state="$3" flags="$4" proc="$RUNTIME_SELFTEST_PROC/$1"
@@ -500,15 +490,13 @@ RUNTIME_SELFTEST_PROC="$TMP_DIR/runtime-inventory-transition"
 write_runtime_process 204 /usr/bin/dash S 0 python3 -
 DENEB_TEST_READLINK="$(command -v readlink)"
 export DENEB_TEST_READLINK
-cat > "$RUNTIME_SELFTEST_BIN/readlink" <<'EOF'
-#!/bin/sh
+write_script "$RUNTIME_SELFTEST_BIN/readlink" executable <<'EOF'
 target=$("$DENEB_TEST_READLINK" "$1") || exit 1
 if [ "$target" = /usr/bin/dash ]; then
     ln -sfn /usr/bin/python3 "$1"
 fi
 printf '%s\n' "$target"
 EOF
-chmod +x "$RUNTIME_SELFTEST_BIN/readlink"
 expect_incomplete_scan 'inspect all live processes (1 unresolved)'
 echo "PASS: runtime inventory detects a live process switching executable"
 
@@ -520,14 +508,12 @@ RUNTIME_SELFTEST_PROC="$TMP_DIR/runtime-inventory-listing"
 write_runtime_process 205 /usr/bin/python3 S 0 python3 -m compileall
 DENEB_TEST_LS="$(command -v ls)"
 export DENEB_TEST_LS
-cat > "$RUNTIME_SELFTEST_BIN/ls" <<'EOF'
-#!/bin/sh
+write_script "$RUNTIME_SELFTEST_BIN/ls" executable <<'EOF'
 "$DENEB_TEST_LS" "$@" || exit $?
 if [ "$#" -eq 2 ] && [ "$2" = "$DENEB_RUNTIME_INVENTORY_PROC_DIR" ]; then
     chmod a-r "$2"
 fi
 EOF
-chmod +x "$RUNTIME_SELFTEST_BIN/ls"
 if ! capture_runtime_inventory; then
     chmod u+r "$RUNTIME_SELFTEST_PROC"
     exit 1

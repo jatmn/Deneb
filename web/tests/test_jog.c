@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
+#include "../../common/tests/fixture_host.h"
 #include "../src/api_admin.c"
-#include <assert.h>
 
 static printer_state_t state;
 static char data[192], frame[192];
@@ -104,8 +104,8 @@ int main(void)
         const char *action = i ? "feed" : "retract";
         assert(send_action(1, action) == 200);
         assert(sscanf(data, "{\"request\":\"%20[0-9]", id) == 1);
-        snprintf(expected, sizeof(expected), "{\"macro\":\"deneb_material\",\"action\":\"%s\","
-                 "\"target\":210,\"previous\":210,\"request\":\"%s\"}", action, id);
+        fixture_format(expected, "{\"macro\":\"deneb_material\",\"action\":\"%s\","
+                                 "\"target\":210,\"previous\":210,\"request\":\"%s\"}", action, id);
         lost = i;
         assert(send_action(0, id) == (lost ? 503 : 200));
         assert(!strcmp(frame, expected) && calls == i + 1);

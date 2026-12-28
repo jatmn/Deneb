@@ -1,5 +1,4 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-#undef NDEBUG
 #include "../../common/tests/fixture_fd.h"
 #include "binary_fixture.h"
 #include "tls_fingerprint.h"
@@ -125,8 +124,7 @@ static void check_fixture(const char *pem, const char *openssl, uint8_t digest[3
     char path[64], command[160], line[160];
     snprintf(path, sizeof(path), "%s/cert", dir);
     write_file(path, pem, strlen(pem));
-    snprintf(command, sizeof(command),
-             "openssl x509 -noout -fingerprint -sha256 -in %s 2>/dev/null", path);
+    fixture_format(command, "openssl x509 -noout -fingerprint -sha256 -in %s 2>/dev/null", path);
     FILE *pipe = popen(command, "r");
     assert(pipe);
     bool got = fgets(line, sizeof(line), pipe) != NULL;

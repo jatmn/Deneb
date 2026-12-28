@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 /* Host only. No controller, firmware image or serial port is used. */
+#include "../../common/tests/fixture_host.h"
 #include "crc.h"
 #include "flow_control.h"
 #include "gcode_command.h"
@@ -9,9 +10,6 @@
 #include "status_parser.h"
 
 #include <ctype.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
 
 static const char *fixture;
 static unsigned row;
@@ -81,8 +79,7 @@ static void check_packet(char **field)
     CHECK(seq == expected && flow.next_sequence == (expected + 1) % 255);
     CHECK(n == strlen(command) + 6 && strlen(field[2]) == 2 * n);
     for (size_t i = 0; i < n; i++) {
-        char hex[3];
-        snprintf(hex, sizeof(hex), "%02X", (unsigned)wire[i]);
+        char *hex = fixture_text(3, "%02X", (unsigned)wire[i]);
         CHECK(!memcmp(hex, field[2] + 2 * i, 2));
     }
     uint8_t direct[256];
@@ -151,8 +148,7 @@ static void check_stop(char **field)
         "19:UNSUPPORTED_BOARD_ID", "20:24HP_CHECK_FAILED", "51:MAXTEMP_1",
         "52:MINTEMP_1", "54:HEATER_ERROR_1"
     };
-    char key[64];
-    snprintf(key, sizeof(key), "%s:%s", field[0], field[1]);
+    char *key = fixture_text(64, "%s:%s", field[0], field[1]);
     CHECK(row - 2 < sizeof(reasons) / sizeof(reasons[0]));
     CHECK(!strcmp(key, reasons[row - 2]));
     if (!strcmp(key, "12:GCODE")) {

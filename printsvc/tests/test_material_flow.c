@@ -151,8 +151,7 @@ static void drain(void)
  * They answer only a read with a time limit. */
 static void write_settings(const char *dir, const char *size, const char *older, const char *first)
 {
-    char path[128];
-    snprintf(path, sizeof(path), "%s/uci", dir);
+    char *path = fixture_text(128, "%s/uci", dir);
     put_format(path, "w", "#!/bin/sh\n%s\n[ \"$2\" = show ] || exit 1\n"
                           "echo \"" DENEB_PROFILE_NOZZLE_MATERIAL_KEY "='%s'\"\n"
                           "echo \"" DENEB_PROFILE_SECTION "nozzle_size='%s'\"\n", first, older, size);
@@ -598,8 +597,7 @@ int main(int argc, char **argv)
     assert(!svc.status.head_t_set);
     close(wire[0]);
     close(wire[1]);
-    char uci[64];
-    snprintf(uci, sizeof(uci), "%s/uci", tools);
+    char *uci = fixture_text(64, "%s/uci", tools);
     assert(!unlink(uci) && !rmdir(tools));
     return 0;
 }

@@ -142,8 +142,7 @@ static void accept_position(void)
 
 static bool listed(const char *codes, const char *line)
 {
-    char code[16];
-    snprintf(code, sizeof(code), " %.*s ", (int)strcspn(line, " "), line);
+    char *code = fixture_text(16, " %.*s ", (int)strcspn(line, " "), line);
     return strstr(codes, code);
 }
 
@@ -230,7 +229,7 @@ static void execute(const char *line, char *reply, size_t size)
 static void answer(char code, uint8_t sequence)
 {
     char packet[16];
-    snprintf(packet, sizeof(packet), "%c%02X%02X", code, sequence, 15);
+    fixture_format(packet, "%c%02X%02X", code, sequence, 15);
     snprintf(packet + 5, sizeof(packet) - 5, "%02X\n", deneb_crc8((const uint8_t *)packet, 5));
     assert(write(c.fd, packet, 8) == 8);
 }
@@ -322,8 +321,7 @@ static void step(void)
 
 static int request(const char *verb, char *reply, size_t size)
 {
-    char frame[96];
-    snprintf(frame, sizeof(frame), "%s<{}", verb);
+    char *frame = fixture_text(96, "%s<{}", verb);
     return deneb_printsvc_ipc_handle_frame(&svc, frame, reply, size);
 }
 
@@ -659,8 +657,8 @@ static void test_flow(void)
     };
     char job[512], reply[256];
     for (size_t i = 0; i < sizeof(jobs) / sizeof(*jobs); i++) {
-        snprintf(job, sizeof(job), HEAT "G0 X100 Y100 Z5 F9000\nG1 X110 Y100 E1 F1500\n%s"
-                 "G0 Y120\nG1 Y130 E3\nG1 Y140 E4\nG1 Y150 E5\n", jobs[i].lines);
+        fixture_format(job, HEAT "G0 X100 Y100 Z5 F9000\nG1 X110 Y100 E1 F1500\n%s"
+                            "G0 Y120\nG1 Y130 E3\nG1 Y140 E4\nG1 Y150 E5\n", jobs[i].lines);
         start_with_reference(job);
         for (int again = 0; again < 2; again++) {
             RUN_UNTIL(strstr(c.log, again ? "G0 Y120\n" : jobs[i].lines));
@@ -702,9 +700,8 @@ static void test_no_target(void)
 /* Pause after a line and one more move. */
 static void hold_after(const char *line)
 {
-    char job[512];
-    snprintf(job, sizeof(job), "%sG0 X100 Y100 Z5 F9000\nG1 X110 Y100 E1 F1500\n%s\n"
-             "G1 Y110 E2\nG1 Y120 E3\nG1 Y130 E4\n", HEAT, line);
+    char *job = fixture_text(512, "%sG0 X100 Y100 Z5 F9000\nG1 X110 Y100 E1 F1500\n%s\n"
+                                  "G1 Y110 E2\nG1 Y120 E3\nG1 Y130 E4\n", HEAT, line);
     start_with_reference(job);
     print_lines(reference_lines - 4);
     PAUSE_AND_WAIT();
@@ -740,10 +737,10 @@ static void test_skipped_arc(void)
         {"G3 X110.04 Y100 I10 E5", "G3 X110 Y120 J10 E1\nG0 Y110 Z5", 2, "G0 Z50\n", 60},
     };
     for (size_t i = 0; i < sizeof(jobs) / sizeof(*jobs); i++) {
-        char job[512];
-        snprintf(job, sizeof(job), "%sG0 X100 Y100 Z5 F9000\nG1 X110 Y100 E1 F1500\n%s%s\n"
-                 "%s\nG1 Y120 E3\nG1 Y130 E4\n", HEAT, jobs[i].before ? jobs[i].before : "",
-                 jobs[i].arc, jobs[i].then);
+        char *job = fixture_text(512,
+            "%sG0 X100 Y100 Z5 F9000\nG1 X110 Y100 E1 F1500\n%s%s\n"
+            "%s\nG1 Y120 E3\nG1 Y130 E4\n", HEAT, jobs[i].before ? jobs[i].before : "",
+            jobs[i].arc, jobs[i].then);
         start_with_reference(job);
         print_lines(reference_lines - 4 - jobs[i].moves);
         PAUSE_AND_WAIT();
@@ -830,8 +827,7 @@ static void test_home_offset(void)
         {false, "M83\nM82" HOP, true},
     };
     for (size_t i = 0; i < sizeof(jobs) / sizeof(*jobs); i++) {
-        char job[512];
-        snprintf(job, sizeof(job), HEAT "%s", jobs[i].job);
+        char *job = fixture_text(512, HEAT "%s", jobs[i].job);
         if (i) {
             RUN_UNTIL(svc.status.state == DENEB_PRINT_STATE_COMPLETE && !svc.job_active &&
                       !svc.finish_cleanup_pending && !deneb_flow_inflight(&svc.flow));

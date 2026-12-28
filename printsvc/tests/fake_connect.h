@@ -98,8 +98,7 @@ int __wrap_clock_gettime(clockid_t clock, struct timespec *now)
 /* Connect reads exponents too, but no hexadecimal numbers. */
 static double fake_number(const char *text)
 {
-    char decimal[256];
-    snprintf(decimal, sizeof(decimal), "%.*s", (int)strcspn(text, "xX"), text);
+    char *decimal = fixture_text(256, "%.*s", (int)strcspn(text, "xX"), text);
     return strtod(decimal, NULL);
 }
 
@@ -292,8 +291,8 @@ static void fake_write(fake_connect_t *f, const char *text)
 static void fake_answer(fake_connect_t *f, const char *report, char code, unsigned number)
 {
     char reply[8], line[160];
-    snprintf(reply, sizeof(reply), "%c%02X%02X", code, number,
-             15 - (f->moves ? f->moves : f->moving));
+    fixture_format(reply, "%c%02X%02X", code, number,
+                          15 - (f->moves ? f->moves : f->moving));
     unsigned check = deneb_crc8((const unsigned char *)reply, 5);
     if (code == 'r' && f->bent) {
         f->bent--;

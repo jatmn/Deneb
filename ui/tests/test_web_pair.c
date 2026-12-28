@@ -2,7 +2,7 @@
 /* The Web pairing code on the touchscreen, from the Access and storage button
  * to the check that the Web API makes. Only the boot clock is simulated. The code
  * is saved in a temporary directory. */
-#undef NDEBUG
+#include "../../common/tests/fixture_host.h"
 #include "admin_settings.h"
 #include "locale.h"
 #include "screen_mgr.h"
@@ -11,7 +11,6 @@
 #include "web_pairing.h"
 #include "lvgl_fixture.h"
 
-#include "../../common/tests/fixture_host.h"
 #include <stdatomic.h>
 #include <sys/random.h>
 #include <time.h>
@@ -139,12 +138,10 @@ static void answer(char code[17])
 /* The button waits for the switch and then follows its result. */
 static void switch_pages(const char *shown, bool works)
 {
-    char text[64];
-    snprintf(text, sizeof(text), "%s    %s", locale_get("admin.web_ui"), locale_get(shown));
+    char *text = fixture_text(64, "%s    %s", locale_get("admin.web_ui"), locale_get(shown));
     lv_obj_t *web = lv_obj_get_parent(find_label(lv_screen_active(), text));
     switch_fails = !works;
-    lv_obj_send_event(web, LV_EVENT_CLICKED, NULL);
-    assert(lv_obj_is_disabled(button("admin.pair")));
+    EXPECT_CLICK(web, lv_obj_is_disabled(button("admin.pair")));
     for (int i = 0; i < 2000 && lv_obj_is_disabled(web); i++)
         tick();
     assert(!lv_obj_is_disabled(web));

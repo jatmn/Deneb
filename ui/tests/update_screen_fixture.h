@@ -2,12 +2,9 @@
 #ifndef DENEB_TEST_UPDATE_SCREEN_FIXTURE_H
 #define DENEB_TEST_UPDATE_SCREEN_FIXTURE_H
 
+#include "../../common/tests/fixture_host.h"
 #include "binary_fixture.h"
 #include "maintenance_fixture.h"
-
-#include <assert.h>
-#include <stdio.h>
-#include <string.h>
 
 static lv_obj_t *visible(void)
 {
@@ -24,8 +21,7 @@ static const char trusted_key[] = "untrusted comment: test key\n"
 
 static void usign_exits(int status)
 {
-    char body[64];
-    snprintf(body, sizeof(body), "cat > /dev/null\nexit %d\n", status);
+    char *body = fixture_text(64, "cat > /dev/null\nexit %d\n", status);
     script("usign", body);
 }
 

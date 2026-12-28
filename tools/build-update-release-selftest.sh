@@ -66,18 +66,15 @@ printf '%s\n' 'Reached fixture packager'
 exit 47
 EOF
 
-release() {
-    if bash "$repo/tools/build-update-release.sh" "$@" > "$fixture/wrapper.log" 2>&1; then
-        result=0
-    else
-        result=$?
-    fi
-}
-
-expect_result() {
-    if [ "$result" -ne "$1" ] || ! grep -Fq -- "$2" "$fixture/wrapper.log"; then
+# A successful compiler check reaches the fixture packager and stops there.
+check_build() {
+    local name=$1 web=$2 lighttpd=$3
+    local expected=${4:-47} message=${5:-Reached fixture packager} result=0
+    bash "$repo/tools/build-update-release.sh" --build-directory "$name" \
+        --web-build-directory "$web" --lighttpd-root "$lighttpd" > "$fixture/wrapper.log" 2>&1 || result=$?
+    if [[ $result != "$expected" ]] || ! grep -Fq -- "$message" "$fixture/wrapper.log"; then
         cat "$fixture/wrapper.log" >&2
-        printf 'Expected exit %s and output containing: %s\n' "$1" "$2" >&2
+        printf 'Expected exit %s and output containing: %s\n' "$expected" "$message" >&2
         exit 1
     fi
 }
@@ -87,16 +84,14 @@ test_reuse() {
     export CMAKE_GENERATOR="$generator"
     make_lighttpd "$lighttpd_root"
 
-    release --build-directory "$name" --web-build-directory "$name" --lighttpd-root "$lighttpd_root"
-    expect_result 47 'Reached fixture packager'
+    check_build "$name" "$name" "$lighttpd_root"
     # Keep the real compiler record and exercise reuse without a FILEPATH entry
     # across CMake versions that write different cache layouts.
     sed -i '/^CMAKE_C_COMPILER:FILEPATH=/d' \
         "$repo/web/$name/CMakeCache.txt" "$lighttpd_root/build-musl-static/CMakeCache.txt"
     sed -i 's/^DENEB_RAM_PREVIEW:BOOL=OFF$/DENEB_RAM_PREVIEW:BOOL=ON/' "$repo/ui/$name/CMakeCache.txt"
     grep -Fxq 'DENEB_RAM_PREVIEW:BOOL=ON' "$repo/ui/$name/CMakeCache.txt"
-    release --build-directory "$name" --web-build-directory "$name" --lighttpd-root "$lighttpd_root"
-    expect_result 47 'Reached fixture packager'
+    check_build "$name" "$name" "$lighttpd_root"
     grep -Fxq 'DENEB_RAM_PREVIEW:BOOL=OFF' "$repo/ui/$name/CMakeCache.txt"
     printf 'Cold and warm compiler checks passed with %s.\n' "$generator"
 }
@@ -111,15 +106,13 @@ cmake -S "$repo/web" -B "$repo/web/host" -DCMAKE_C_COMPILER:FILEPATH="$(command 
 # A stale pinned record from another CMake version must never match.
 mkdir -p "$repo/web/host/CMakeFiles/0.0.0"
 cp "$repo/web/make"/CMakeFiles/*/CMakeCCompiler.cmake "$repo/web/host/CMakeFiles/0.0.0/"
-release --build-directory make --web-build-directory host --lighttpd-root "$fixture/lighttpd-make"
-expect_result 1 'Existing build directory is not configured for the pinned mipsel musl compiler'
+check_build make host "$fixture/lighttpd-make" 1 'Existing build directory is not configured for the pinned mipsel musl compiler'
 
 wrong_lighttpd="$fixture/lighttpd-other"
 make_lighttpd "$wrong_lighttpd"
 cmake -S "$wrong_lighttpd" -B "$wrong_lighttpd/build-musl-static" \
     -DCMAKE_C_COMPILER:FILEPATH="$toolchain-other" >/dev/null
-release --build-directory make --web-build-directory make --lighttpd-root "$wrong_lighttpd"
-expect_result 1 'Existing lighttpd build directory is not configured for the pinned mipsel musl compiler'
+check_build make make "$wrong_lighttpd" 1 'Existing lighttpd build directory is not configured for the pinned mipsel musl compiler'
 printf '%s\n' 'Compiler reuse rejected the native and alternate compiler directories.'
 
 # Simulate a cache last written by another CMake version with its own pinned
@@ -130,8 +123,7 @@ mkdir -p "$mixed_build/CMakeFiles/0.0.0"
 cp "$active_record" "$mixed_build/CMakeFiles/0.0.0/"
 cp "$wrong_lighttpd/build-musl-static"/CMakeFiles/*/CMakeCCompiler.cmake "$active_record"
 sed -i 's/^\(CMAKE_CACHE_\(MAJOR\|MINOR\|PATCH\)_VERSION:INTERNAL=\).*/\10/' "$mixed_build/CMakeCache.txt"
-release --build-directory make --web-build-directory make --lighttpd-root "$fixture/lighttpd-make"
-expect_result 1 'CMake version mismatch'
+check_build make make "$fixture/lighttpd-make" 1 'CMake version mismatch'
 printf '%s\n' 'Compiler reuse rejected conflicting records from different CMake versions.'
 
 # A runtime archive in the compiler's standard library search is implicit to
@@ -172,16 +164,14 @@ runtime_executable="$lighttpd_proof/build-musl-static/build/lighttpd"
 
 # The old runtime has no receipt. The existing release path permits the build.
 make_runtime 11
-release --build-directory proof --web-build-directory proof --lighttpd-root "$lighttpd_proof"
-expect_result 47 'Reached fixture packager'
+check_build proof proof "$lighttpd_proof"
 test "$("$runtime_executable")" = 11
 test ! -e "$runtime_executable.deneb-runtime.receipt"
 
 # A freshly verified runtime replaces the old archive without updating its mtime.
 make_runtime 22
 record_native_dependency mips-toolchain "$DENEB_TOOLCHAIN_ROOT"
-release --build-directory proof --web-build-directory proof --lighttpd-root "$lighttpd_proof"
-expect_result 47 'Reached fixture packager'
+check_build proof proof "$lighttpd_proof"
 test "$("$runtime_executable")" = 22
 runtime_key=$(mips_toolchain_key "$DENEB_TOOLCHAIN_ROOT")
 mips_runtime_output_verified "$runtime_key" "$runtime_executable" "$runtime_executable"
@@ -190,8 +180,7 @@ mips_runtime_output_verified "$runtime_key" "$runtime_executable" "$runtime_exec
 # An unchanged verified application need not relink.
 api_executable="$repo/web/proof/deneb-api"
 runtime_inode=$(stat -c %i "$api_executable")
-release --build-directory proof --web-build-directory proof --lighttpd-root "$lighttpd_proof"
-expect_result 47 'Reached fixture packager'
+check_build proof proof "$lighttpd_proof"
 test "$runtime_inode" = "$(stat -c %i "$api_executable")"
 printf '%s\n' 'Backdated runtime replacement relinks warm lighttpd and unchanged verified links are reused.'
 
@@ -208,6 +197,16 @@ test -x "$mismatched_output"
 test ! -e "$mismatched_output.deneb-runtime.receipt"
 printf '%s\n' 'Warm cache with the expected root and a different compiler keeps its output without a pinned receipt.'
 
+check_unverified_driver() {
+    local build=$1 compiler=$2 expected=$3
+    shift 3
+    cmake -S "$lighttpd_proof" -B "$build" -DCMAKE_C_COMPILER:FILEPATH="$compiler" "$@" >/dev/null
+    cmake --build "$build" --target lighttpd >/dev/null
+    mips_release_build "$DENEB_TOOLCHAIN_ROOT" "$build" lighttpd build/lighttpd
+    test "$("$build/build/lighttpd")" = "$expected"
+    test ! -e "$build/build/lighttpd.deneb-runtime.receipt"
+}
+
 # A wrapper can have the same inode and still resolve to a different sysroot.
 alternate_root="$fixture/alternate toolchain"
 alternate_compiler="$alternate_root/bin/$MIPS_TOOLCHAIN_TARGET-gcc"
@@ -217,14 +216,8 @@ ln "$wrapper_path" "$alternate_wrapper"
 ln -s "${alternate_wrapper##*/}" "$alternate_compiler"
 test "$wrapper_path" -ef "$alternate_wrapper"
 make_runtime 33 "$alternate_root/fixture-lib/libfixture.a"
-alternate_build="$fixture/hardlinked-toolchain-build"
-cmake -S "$lighttpd_proof" -B "$alternate_build" -DCMAKE_C_COMPILER:FILEPATH="$alternate_compiler" \
-    -DMUSL_CROSS:PATH="$DENEB_TOOLCHAIN_ROOT" >/dev/null
-cmake --build "$alternate_build" --target lighttpd >/dev/null
-mips_release_build "$DENEB_TOOLCHAIN_ROOT" "$alternate_build" lighttpd build/lighttpd
-alternate_output="$alternate_build/build/lighttpd"
-test "$("$alternate_output")" = 33
-test ! -e "$alternate_output.deneb-runtime.receipt"
+check_unverified_driver "$fixture/hardlinked-toolchain-build" "$alternate_compiler" 33 \
+    -DMUSL_CROSS:PATH="$DENEB_TOOLCHAIN_ROOT"
 printf '%s\n' 'A hard-linked wrapper in a different toolchain directory leaves runtime provenance unverified.'
 
 # A symlink with another tool name can resolve to the same wrapper but run a
@@ -233,11 +226,5 @@ custom_compiler="${toolchain%-gcc}-custom"
 ln -s "${wrapper_path##*/}" "$custom_compiler"
 mkdir -p "$DENEB_TOOLCHAIN_ROOT/custom-lib"
 make_runtime 44 "$DENEB_TOOLCHAIN_ROOT/custom-lib/libfixture.a"
-custom_build="$fixture/custom-driver-build"
-cmake -S "$lighttpd_proof" -B "$custom_build" -DCMAKE_C_COMPILER:FILEPATH="$custom_compiler" >/dev/null
-cmake --build "$custom_build" --target lighttpd >/dev/null
-mips_release_build "$DENEB_TOOLCHAIN_ROOT" "$custom_build" lighttpd build/lighttpd
-custom_output="$custom_build/build/lighttpd"
-test "$("$custom_output")" = 44
-test ! -e "$custom_output.deneb-runtime.receipt"
+check_unverified_driver "$fixture/custom-driver-build" "$custom_compiler" 44
 printf '%s\n' 'An alias selecting a different driver leaves runtime provenance unverified.'

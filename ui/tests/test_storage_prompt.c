@@ -1,8 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-#undef NDEBUG
+#include "../../common/tests/fixture_host.h"
 #include "../src/screens/screen_print.c"
 #include "binary_fixture.h"
-#include <assert.h>
 #include <time.h>
 
 static bool fail_read, remove_candidate;

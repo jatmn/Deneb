@@ -1,16 +1,12 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-#undef NDEBUG
 #ifndef _LARGEFILE64_SOURCE
 #define _LARGEFILE64_SOURCE
 #endif
+#include "../../common/tests/fixture_host.h"
 #include "drivers/fb_driver.h"
 #include "lvgl.h"
 
-#include <assert.h>
-#include <fcntl.h>
 #include <linux/fb.h>
-#include <stdarg.h>
-#include <string.h>
 #include <sys/mman.h>
 
 enum { WIDTH = 320, HEIGHT = 240, PITCH = WIDTH + 2, DEVICE_FD = 123 };

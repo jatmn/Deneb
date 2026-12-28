@@ -1,5 +1,4 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-#undef NDEBUG
 #include "../../common/tests/fixture_fd.h"
 #include "lvgl_fixture.h"
 #include "image_platform.h"

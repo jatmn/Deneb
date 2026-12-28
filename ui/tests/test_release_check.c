@@ -1,11 +1,8 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 /* Fixture replies for the Check for update parser and version comparison.
  * No test here starts the client or opens a socket. */
+#include "../../common/tests/fixture_host.h"
 #include "release_check.h"
-
-#include <assert.h>
-#include <stdio.h>
-#include <string.h>
 
 static deneb_release_result_t parse(const char *reply, size_t length, const char *installed,
                                     char stable[DENEB_RELEASE_SIZE])

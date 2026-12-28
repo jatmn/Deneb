@@ -1,14 +1,10 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-#undef NDEBUG
+#include "../../common/tests/fixture_host.h"
 #include "digital_factory_transfer.h"
 #include "drivers/fb_driver.h"
 #include "locale.h"
 #include "screen_mgr.h"
 #include "ui_theme.h"
-
-#include <assert.h>
-#include <stdio.h>
-#include <string.h>
 
 static lv_obj_t *page(void) { return ui_create_screen(4, 4, false); }
 
@@ -28,8 +24,7 @@ static void publish(int fd, deneb_df_transfer_t state)
 int main(int argc, char **argv)
 {
     assert(argc == 2 && chdir(argv[1]) == 0);
-    int fd = open(DENEB_DF_TRANSFER_FILE, O_CREAT | O_TRUNC | O_WRONLY | O_NOFOLLOW, 0600);
-    assert(fd >= 0 && flock(fd, LOCK_EX | LOCK_NB) == 0);
+    int fd = hold_exclusive(open(DENEB_DF_TRANSFER_FILE, O_CREAT | O_TRUNC | O_WRONLY | O_NOFOLLOW, 0600));
     lv_init();
     deneb_fonts_init();
     assert(!fb_driver_init() && !locale_init("en"));

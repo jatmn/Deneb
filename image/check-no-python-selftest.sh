@@ -25,18 +25,15 @@ trap cleanup_restricted_tree EXIT
 build_rootfs() {
     local dir=$1
     mkdir -p "$dir/bin" "$dir/etc/init.d" "$dir/lib/apk/db" "$dir/usr/bin" "$dir/usr/lib"
-    cat > "$dir/lib/apk/db/installed" <<'EOF'
-P:base-files
-V:1661~64900e756e-r1
-D:libc netifd
-
-P:dropbear
-V:2025.88-r1
-D:libc
-
-P:wpa-supplicant-mbedtls
-V:2025.08.26-r1
-D:libc libmbedtls hostapd-common
+    local name version depends separator=''
+    while read -r name version depends; do
+        printf '%sP:%s\nV:%s\nD:%s\n' "$separator" "$name" "$version" "$depends"
+        printf '%s - %s\n' "$name" "$version" >&3
+        separator=$'\n'
+    done 3> "$clean_manifest" > "$dir/lib/apk/db/installed" <<'EOF'
+base-files 1661~64900e756e-r1 libc netifd
+dropbear 2025.88-r1 libc
+wpa-supplicant-mbedtls 2025.08.26-r1 libc libmbedtls hostapd-common
 EOF
     cat > "$dir/etc/init.d/dropbear" <<'EOF'
 #!/bin/sh /etc/rc.common
@@ -50,7 +47,7 @@ marker_elf "$tmp/clean-bin" 'deneb clean helper'
 marker_elf "$tmp/stripped-interp" 'Fatal Python error: init_fs_encoding'
 
 # ELF exporting a CPython entry-point symbol under an unrelated name.
-cat > "$tmp/sym-interp.c" <<'EOF'
+cc -O2 -Wl,--export-dynamic -o "$tmp/sym-interp" -x c - <<'EOF'
 int Py_Main(int argc, char **argv) {
     (void)argc;
     (void)argv;
@@ -60,48 +57,30 @@ int main(void) {
     return Py_Main(0, (char **)0);
 }
 EOF
-cc -O2 -Wl,--export-dynamic -o "$tmp/sym-interp" "$tmp/sym-interp.c"
 
 # Dummy libpython shared library + a program dynamically linked against it.
-cat > "$tmp/libpython.c" <<'EOF'
+cc -shared -fPIC -Wl,-soname,libpython3.12.so.1.0 -o "$tmp/libpython3.12.so.1.0" -x c - <<'EOF'
 int Py_Initialize(void) { return 0; }
 EOF
-cc -shared -fPIC -Wl,-soname,libpython3.12.so.1.0 -o "$tmp/libpython3.12.so.1.0" "$tmp/libpython.c"
 ln -s libpython3.12.so.1.0 "$tmp/libpython3.12.so"
 
-cat > "$tmp/linked.c" <<'EOF'
+cc -O2 -o "$tmp/linked-to-libpython" -x c - -L"$tmp" -lpython3.12 -Wl,--no-as-needed <<'EOF'
 extern int Py_Initialize(void);
 int main(void) { return Py_Initialize(); }
 EOF
-cc -O2 -o "$tmp/linked-to-libpython" "$tmp/linked.c" -L"$tmp" -lpython3.12 -Wl,--no-as-needed
-
-clean_manifest="$tmp/clean.manifest"
-cat > "$clean_manifest" <<'EOF'
-base-files - 1661~64900e756e-r1
-dropbear - 2025.88-r1
-wpa-supplicant-mbedtls - 2025.08.26-r1
-EOF
-
-run_check() {
-    local dir=$1 mf=${2:-}
-    bash "$checker" --rootfs "$dir" ${mf:+--manifest "$mf"}
-}
-
-expect_pass() {
-    check_pass "$1" run_check "$2" "${3:-}"
-}
 
 expect_fail() {
-    check_rejection "$1 ($2)" "[$2]" run_check "$3" "${4:-}"
+    check_rejection "$1 ($2)" "[$2]" bash "$checker" --rootfs "$root" ${3:+--manifest "$3"}
 }
 
+clean_manifest="$tmp/clean.manifest"
 root="$tmp/rootfs"
 
 build_rootfs "$tmp/clean-rootfs"
 
 # Baseline clean rootfs (apk database + manifest).
 seed_clean "$root"
-expect_pass "clean rootfs with apk db and manifest" "$root" "$clean_manifest"
+check_pass "clean rootfs with apk db and manifest" bash "$checker" --rootfs "$root" --manifest "$clean_manifest"
 
 # Baseline clean rootfs with opkg database instead of apk.
 seed_clean "$root"
@@ -116,45 +95,45 @@ Package: dropbear
 Version: 2025.88
 Depends: libc
 EOF
-expect_pass "clean rootfs with opkg db" "$root" "$clean_manifest"
+check_pass "clean rootfs with opkg db" bash "$checker" --rootfs "$root" --manifest "$clean_manifest"
 
 # Fail-closed when no package database exists (even with an empty opkg/info dir).
 seed_clean "$root"
 rm -rf "$root/lib/apk"
 mkdir -p "$root/usr/lib/opkg/info"
-expect_fail "rootfs with only an empty opkg/info directory" "form-1-package" "$root"
+expect_fail "rootfs with only an empty opkg/info directory" "form-1-package"
 
 # Fail-closed when a directory in rootfs cannot be traversed (skip only if root).
 if [ "$(id -u)" -ne 0 ]; then
     seed_clean "$root"
     mkdir -p "$root/usr/restricted"
     chmod 000 "$root/usr/restricted"
-    expect_fail "rootfs with unreadable directory" "form-2-interpreter" "$root" "$clean_manifest"
+    expect_fail "rootfs with unreadable directory" "form-2-interpreter" "$clean_manifest"
     chmod 700 "$root/usr/restricted"
 fi
 
 # Form 1a: installed package whose name names Python (apk db).
 seed_clean "$root"
 printf '\nP:python3-light\nV:3.12.7-r1\nD:libc\n' >> "$root/lib/apk/db/installed"
-expect_fail "form 1a: installed package named python3-light" "form-1-package" "$root" "$clean_manifest"
+expect_fail "form 1a: installed package named python3-light" "form-1-package" "$clean_manifest"
 
 # Form 1b: installed package whose dependency names Python (apk db).
 seed_clean "$root"
 printf '\nP:helper-pkg\nV:1.0-r1\nD:libc libpython3\n' >> "$root/lib/apk/db/installed"
-expect_fail "form 1b: package depending on libpython3" "form-1-package" "$root" "$clean_manifest"
+expect_fail "form 1b: package depending on libpython3" "form-1-package" "$clean_manifest"
 
 # Form 1c: manifest lists a Python package.
 seed_clean "$root"
 bad_manifest="$tmp/bad.manifest"
 cp "$clean_manifest" "$bad_manifest"
 printf 'python3-base - 3.12.7-r1\n' >> "$bad_manifest"
-expect_fail "form 1c: manifest containing python3-base" "form-1-package" "$root" "$bad_manifest"
+expect_fail "form 1c: manifest containing python3-base" "form-1-package" "$bad_manifest"
 
 reject_binary() {
     local label=$1 tag=$2 binary=$3 destination=$4
     seed_clean "$root"
     cp "$tmp/$binary" "$root/usr/$destination"
-    expect_fail "$label" "$tag" "$root" "$clean_manifest"
+    expect_fail "$label" "$tag" "$clean_manifest"
 }
 
 # Test the filename, runtime strings and exported symbol independently.
@@ -169,14 +148,14 @@ reject_binary "form 3b: binary linked against libpython" form-3-libpython linked
 # Form 4: Python library directory.
 seed_clean "$root"
 mkdir -p "$root/usr/lib/python3.12"
-expect_fail "form 4: /usr/lib/python3.12 directory" "form-4-library-dir" "$root" "$clean_manifest"
+expect_fail "form 4: /usr/lib/python3.12 directory" "form-4-library-dir" "$clean_manifest"
 
 # Form 5a, 5b, 5c: .py, .pyc, .pyo files.
 for ext in py pyc pyo; do
     seed_clean "$root"
     mkdir -p "$root/usr/share"
     printf 'data\n' > "$root/usr/share/module.$ext"
-    expect_fail "form 5: .$ext file" "form-5-py-extension" "$root" "$clean_manifest"
+    expect_fail "form 5: .$ext file" "form-5-py-extension" "$clean_manifest"
 done
 
 # Form 6a, 6b, 6c: scripts whose first line names Python.
@@ -188,7 +167,7 @@ do
     seed_clean "$root"
     printf '%s\nprint("hi")\n' "$shebang" > "$root/usr/bin/tool"
     chmod 755 "$root/usr/bin/tool"
-    expect_fail "form 6: shebang ($shebang)" "form-6-shebang" "$root" "$clean_manifest"
+    expect_fail "form 6: shebang ($shebang)" "form-6-shebang" "$clean_manifest"
 done
 
 printf 'PASS: check-no-python self-test passed for all six forms\n'

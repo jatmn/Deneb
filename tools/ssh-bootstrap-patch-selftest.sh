@@ -109,24 +109,22 @@ cat() {
     command cat "$@"
 }
 EOF
+    partial_read() (
+        # shellcheck disable=SC1091
+        . "$suite_dir/fail-cat.sh"
+        "$1" "$u_in" "$u_out" "partial read"
+    )
     for operation in patch_replace_known_block patch_ensure_import_os; do
-        if (
-            # shellcheck disable=SC1091
-            . "$suite_dir/fail-cat.sh"
-            "$operation" "$u_in" "$u_out" "partial read"
-        ) >/dev/null 2>&1; then
-            echo "failed cat partial read was accepted by $operation" >&2
-            exit 1
-        fi
+        expect_refusal "failed cat partial read was accepted by $operation" partial_read "$operation"
     done
 
-    # Reject truncated staging writes (for example BusyBox awk under ENOSPC/ulimit -f).
+    # Reject truncated staging writes, including BusyBox awk under ulimit -f.
     printf '%s' "$PATCH_OLD1" > "$u_in"
     PATCH_NEW=$(awk 'BEGIN { for (i = 0; i < 40; i++) printf "0123456789abcdef0123456789abcdef\n" }')
-    if ( ulimit -f 1 && patch_replace_known_block "$u_in" "$u_out" "truncated write" ) >/dev/null 2>&1; then
-        echo "truncated staging write was accepted" >&2
-        exit 1
-    fi
+    short_write() (
+        ulimit -f 1 && patch_replace_known_block "$u_in" "$u_out" "truncated write"
+    )
+    expect_refusal "truncated staging write was accepted" short_write
 
     # Log expected and actual byte counts when staged output verification fails.
     printf 'short' > "$u_out"
@@ -142,19 +140,17 @@ EOF
 '
     PATCH_NEW='active Deneb block
 '
-    for bad_case in unknown old_and_new old_twice new_twice old1_and_old2; do
-        case "$bad_case" in
-            unknown) printf '# mentions *.deneb only\n' > "$u_in" ;;
-            old_and_new) printf '%s%s' "$PATCH_OLD1" "$PATCH_NEW" > "$u_in" ;;
-            old_twice) printf '%s%s' "$PATCH_OLD1" "$PATCH_OLD1" > "$u_in" ;;
-            new_twice) printf '%s%s' "$PATCH_NEW" "$PATCH_NEW" > "$u_in" ;;
-            old1_and_old2) printf '%s%s' "$PATCH_OLD1" "$PATCH_OLD2" > "$u_in" ;;
-        esac
-        if patch_replace_known_block "$u_in" "$u_out" "invalid $bad_case" 2>/dev/null; then
-            echo "invalid patch fixture ($bad_case) was accepted" >&2
-            exit 1
-        fi
-    done
+    reject_block() {
+        printf '%s' "$2" > "$u_in"
+        expect_refusal "invalid patch fixture ($1) was accepted" \
+            patch_replace_known_block "$u_in" "$u_out" "invalid $1"
+    }
+    reject_block unknown '# mentions *.deneb only
+'
+    reject_block old_and_new "$PATCH_OLD1$PATCH_NEW"
+    reject_block old_twice "$PATCH_OLD1$PATCH_OLD1"
+    reject_block new_twice "$PATCH_NEW$PATCH_NEW"
+    reject_block old1_and_old2 "$PATCH_OLD1$PATCH_OLD2"
 
     # Both stock line endings must produce the same LF output.
     printf 'from __future__ import annotations\n\nimport os\nimport logging\n' > "$suite_dir/unit.want"
@@ -439,14 +435,13 @@ EOF
     PATH=$saved_path
 fi
 
-preflight_line=$(grep -n '^install_deneb_update_lane preflight$' "$installer" | cut -d: -f1)
-apply_line=$(grep -n '^install_deneb_update_lane apply$' "$installer" | cut -d: -f1)
-credential_line=$(grep -n '^set_shadow_hash root ' "$installer" | cut -d: -f1)
-[ -n "$preflight_line" ]
-[ -n "$apply_line" ]
-[ -n "$credential_line" ]
-[ "$preflight_line" -lt "$apply_line" ]
-[ "$apply_line" -lt "$credential_line" ]
+last_line=0
+for command in 'install_deneb_update_lane preflight$' 'install_deneb_update_lane apply$' 'set_shadow_hash root '; do
+    line=$(grep -n "^$command" "$installer" | cut -d: -f1)
+    [ -n "$line" ]
+    [ "$last_line" -lt "$line" ]
+    last_line=$line
+done
 
 # GETTING_STARTED owns the bootstrap host-package contract. The public site
 # no longer documents this retired install. README must not keep a second apt

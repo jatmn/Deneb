@@ -1573,8 +1573,7 @@ static void installed_repair_tests(const char *writer, const char *plain,
     for (size_t i = 0; i < sizeof(publications) / sizeof(publications[0]); ++i) {
         memcpy(flash, other, sizeof(flash));
         for (int mark = 1; mark <= 2; ++mark) {
-            char name[64];
-            snprintf(name, sizeof(name), "receipt-dir/.motion-controller-write.%d", mark);
+            char *name = fixture_text(64, "receipt-dir/.motion-controller-write.%d", mark);
             int fd = openat(root, name, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
             assert(fd >= 0 && close(fd) == 0);
         }

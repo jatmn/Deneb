@@ -2,12 +2,10 @@
 #ifndef DENEB_TEST_LVGL_FIXTURE_H
 #define DENEB_TEST_LVGL_FIXTURE_H
 
+#include "../../common/tests/fixture_host.h"
 #include "app_fonts.h"
 #include "locale.h"
 #include "lvgl.h"
-#include <assert.h>
-#include <stdio.h>
-#include <string.h>
 
 static inline lv_display_t *create_panel(void)
 {
@@ -99,10 +97,23 @@ static inline lv_obj_t *visible_button(const char *text)
     return button_in(lv_screen_active(), text);
 }
 
+/* Some refusal tests deliberately send clicks to disabled controls. A handler
+ * can replace the screen, so never inspect the target after delivery. */
+static inline void send_click(lv_obj_t *target)
+{
+    assert(target);
+    lv_obj_send_event(target, LV_EVENT_CLICKED, NULL);
+}
+
+#define EXPECT_CLICK(target, effect) do { \
+    send_click(target); \
+    assert((effect) && "after clicking " #target); \
+} while (0)
+
 static inline void tap_enabled(lv_obj_t *button)
 {
     assert(!lv_obj_is_disabled(button));
-    lv_obj_send_event(button, LV_EVENT_CLICKED, NULL);
+    send_click(button);
 }
 
 #endif

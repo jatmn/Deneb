@@ -1,11 +1,8 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-#undef NDEBUG
+#include "../../common/tests/fixture_host.h"
 #include "lvgl.h"
 #include "draw/lv_draw_private.h"
 #include "draw/sw/lv_draw_sw.h"
-
-#include <assert.h>
-#include <string.h>
 
 enum { WIDTH = 47, HEIGHT = 32 };
 LV_DRAW_BUF_DEFINE_STATIC(frame, WIDTH, HEIGHT, LV_COLOR_FORMAT_RGB565);

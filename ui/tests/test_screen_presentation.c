@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-#undef NDEBUG
+#include "../../common/tests/fixture_file.h"
 #include "app_fonts.h"
 #include "backend_comm.h"
 #include "command_format.h"
@@ -16,7 +16,6 @@
 #include "settings_store.h"
 #include "usb_import.h"
 #include "usb_media.h"
-#include "../../common/tests/fixture_file.h"
 #include "lvgl_fixture.h"
 
 #include <inttypes.h>
@@ -298,11 +297,9 @@ int backend_send_command(const char *verb, const char *payload)
         previous = expected_moves[0].previous;
         memmove(expected_moves, expected_moves + 1, --expected_count * sizeof(expected_moves[0]));
     }
-    char expected[144];
-    snprintf(expected, sizeof(expected),
-             "{\"macro\":\"deneb_material\",\"action\":\"%s\",\"target\":%d,"
-             "\"previous\":%d,\"request\":\"%" PRIu64 "\"}",
-             action, target, previous, request);
+    char *expected = fixture_text(144, "{\"macro\":\"deneb_material\",\"action\":\"%s\",\"target\":%d,"
+                                       "\"previous\":%d,\"request\":\"%" PRIu64 "\"}",
+                                       action, target, previous, request);
     assert(!strcmp(payload, expected));
     if (target && strcmp(action, "finish")) {
         observed.manual_id = request;
@@ -377,8 +374,7 @@ static int proposal(void)
     }
     assert(!lv_obj_has_state(set, LV_STATE_DISABLED));
     int degrees = lv_slider_get_value(material_slider());
-    char value[16];
-    snprintf(value, sizeof(value), "%d\u00b0C", degrees);
+    char *value = fixture_text(16, "%d\u00b0C", degrees);
     lv_obj_t *target = find_label(lv_obj_get_parent(set), value);
     lv_obj_update_layout(set);
     assert(target && lv_obj_is_visible(target));
@@ -410,9 +406,8 @@ static void show_steps(bool load)
         {"material.load_lever", "material.load_push", "material.load_close"}
     };
     const char *name = locale_get(load ? "material.load_short" : "material.unload_short");
-    char steps[400];
-    snprintf(steps, sizeof(steps), "%s\n%s\n%s", locale_get(keys[load][0]),
-             locale_get(keys[load][1]), locale_get(keys[load][2]));
+    char *steps = fixture_text(400, "%s\n%s\n%s", locale_get(keys[load][0]),
+                                    locale_get(keys[load][1]), locale_get(keys[load][2]));
     unsigned sent = material_requests;
     lv_obj_t *button = visible_button(name);
     lv_obj_update_layout(button);
@@ -492,7 +487,7 @@ static void check_diagnostics_usb_export(void)
     assert(!find_label(lv_screen_active(), locale_get("diagnostics.web_only")));
     lv_obj_t *button = visible_button(locale_get("diagnostics.export_logs"));
     assert(!lv_obj_has_state(button, LV_STATE_DISABLED));
-    lv_obj_send_event(button, LV_EVENT_CLICKED, NULL);
+    send_click(button);
     for (int i = 0; i < 200 && !find_label(lv_screen_active(), locale_get("diagnostics.usb_required")); i++) {
         usleep(5000);
         tick_count(2);
@@ -652,8 +647,7 @@ static bool heater_tap(lv_obj_t *button, const char *lines)
     heater_lines[0] = '\0';
     tick_count(1);
     bool enabled = !lv_obj_has_state(button, LV_STATE_DISABLED);
-    lv_obj_send_event(button, LV_EVENT_CLICKED, NULL);
-    assert(!strcmp(heater_lines, enabled ? lines : ""));
+    EXPECT_CLICK(button, !strcmp(heater_lines, enabled ? lines : ""));
     return enabled;
 }
 
@@ -918,8 +912,7 @@ static void check_unconfirmed_conflict(void)
             assert(!n || above.x1 > below.x2);
             below = above;
             /* No word is cut in two. */
-            char words[64];
-            snprintf(words, sizeof(words), "%s", lv_label_get_text(label));
+            char *words = fixture_text(64, "%s", lv_label_get_text(label));
             for (char *w = strtok(words, " "); w; w = strtok(NULL, " ")) {
                 lv_text_get_size(&word, w, font, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
                 assert(word.x <= lv_obj_get_content_width(label));
@@ -930,10 +923,10 @@ static void check_unconfirmed_conflict(void)
     /* The page shows the whole name of every built-in material at once. */
     const deneb_print_profile_material_choice_t *material;
     for (size_t i = 0; (material = deneb_print_profile_material_choice(i)); ++i) {
-        char named[256];
-        snprintf(named, sizeof(named), "{\"type_of_change\":\"material_change\",\"index\":0,\"origin_id\":\"%s\","
-                 "\"origin_name\":\"%s\",\"target_id\":\"x\",\"target_name\":\"Imported\"}",
-                 material->guid, material->label);
+        char *named = fixture_text(256,
+            "{\"type_of_change\":\"material_change\",\"index\":0,\"origin_id\":\"%s\","
+            "\"origin_name\":\"%s\",\"target_id\":\"x\",\"target_name\":\"Imported\"}",
+            material->guid, material->label);
         settings_hold(material->guid, "");
         queue_fixture(5, nozzle, named);
         open_conflict("Material", material->label, "Imported");
@@ -945,9 +938,9 @@ static void check_unconfirmed_conflict(void)
     }
     /* A longer one moves, on one line, also if the settings answer later. */
     static const char longest[] = "Another brand with a long name, a type and at the end its color";
-    char named[256];
-    snprintf(named, sizeof(named), "{\"type_of_change\":\"material_change\",\"index\":0,\"origin_id\":\"\","
-             "\"origin_name\":\"Unknown\",\"target_id\":\"x\",\"target_name\":\"%s\"}", longest);
+    char *named = fixture_text(256,
+        "{\"type_of_change\":\"material_change\",\"index\":0,\"origin_id\":\"\","
+        "\"origin_name\":\"Unknown\",\"target_id\":\"x\",\"target_name\":\"%s\"}", longest);
     settings_hold(imported_guid, "");
     queue_fixture(5, nozzle, named);
     screen_mgr_push(&screen_print_conflict);
@@ -995,8 +988,7 @@ static void check_invalid_conflict(void)
     check_row("Material", "Unknown", "Unknown");
     lv_obj_t *button = visible_button("Continue Anyway");
     assert(lv_obj_has_state(button, LV_STATE_DISABLED));
-    lv_obj_send_event(button, LV_EVENT_CLICKED, NULL);
-    assert(find_label(lv_screen_active(), "Invalid job details. Cancel only."));
+    EXPECT_CLICK(button, find_label(lv_screen_active(), "Invalid job details. Cancel only."));
     assert(!print_conflict_close_if_answered());
     assert(starts == previous_starts && aborts == previous_aborts);
     click("Cancel");
@@ -1012,8 +1004,8 @@ static void check_answered_elsewhere(void)
     unsigned previous_starts = starts, previous_aborts = aborts;
     assert(!print_conflict_close_if_answered());
     for (int i = 0; i < 4; ++i) {
-        snprintf(other, sizeof(other), "\"status\":\"wait_user_action\",\"uuid\":\"%s\",\"name\":\"Test.gcode\","
-                 "\"configuration_changes_required\":[%s]", uuid, nozzle);
+        fixture_format(other, "\"status\":\"wait_user_action\",\"uuid\":\"%s\",\"name\":\"Test.gcode\","
+                              "\"configuration_changes_required\":[%s]", uuid, nozzle);
         queue_field(other);
         screen_mgr_push(&screen_print_conflict);
         assert(!print_conflict_close_if_answered() && screen_mgr_depth() == 2);
@@ -1241,8 +1233,7 @@ static void start_load(int target)
     assert(find_label(lv_screen_active(), locale_get("material.parking")));
     assert(!find_label(lv_screen_active(), locale_get("material.load_running")));
     unsigned sent = material_requests;
-    lv_obj_send_event(done, LV_EVENT_CLICKED, NULL);
-    assert(material_requests == sent);
+    EXPECT_CLICK(done, material_requests == sent);
     observed.material_phase = DENEB_MATERIAL_PHASE_FEED;
     tick_count(1);
     assert(!lv_obj_has_state(done, LV_STATE_DISABLED));
@@ -1502,8 +1493,7 @@ static void select_material(const char *type, bool in_nozzle)
         lv_obj_add_state(answer, LV_STATE_CHECKED);
     lv_obj_t *confirm = lv_obj_get_child(lv_obj_get_parent(row), -1);
     assert(find_label(confirm, locale_get("confirm.title")));
-    lv_obj_send_event(confirm, LV_EVENT_CLICKED, NULL);
-    assert(!strcmp(screen_mgr_current_name(), "material.set"));
+    EXPECT_CLICK(confirm, !strcmp(screen_mgr_current_name(), "material.set"));
     click(LV_SYMBOL_LEFT);
 }
 
@@ -2005,7 +1995,7 @@ int main(int argc, char **argv)
         usleep(1000);
     lv_obj_t *set = visible_button(locale_get("temp.set"));
     assert(lv_obj_has_state(set, LV_STATE_DISABLED));
-    lv_obj_send_event(set, LV_EVENT_CLICKED, NULL);
+    send_click(set);
     adjust_material_target(205);
     tick_count(1);
     expect_proposal(205);

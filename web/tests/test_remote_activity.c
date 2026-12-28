@@ -1,8 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #define DENEB_ADMIN_ROOT "."
+#include "../../common/tests/fixture_host.h"
 #include "remote_activity.h"
-#include <assert.h>
-#include <stdlib.h>
 
 static void check_history(void)
 {

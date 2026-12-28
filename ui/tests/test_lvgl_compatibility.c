@@ -1,11 +1,8 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-#undef NDEBUG
+#include "../../common/tests/fixture_host.h"
 #include "lvgl.h"
 #include "misc/lv_array.h"
 #include "misc/lv_text_private.h"
-
-#include <assert.h>
-#include <string.h>
 
 static void test_memory_paths(void)
 {

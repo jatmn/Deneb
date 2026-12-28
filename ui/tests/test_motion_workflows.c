@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: MPL-2.0 */
+#include "../../common/tests/fixture_host.h"
 #include "../src/screens/screen_level.c"
 #include <pthread.h>
 /* The lookup of the selected material is done at once here. */
@@ -17,10 +18,7 @@ static int run_lookup(pthread_t *thread, const void *attributes, void *(*start)(
 #undef pthread_create
 #undef pthread_detach
 #include "../src/screens/screen_jog.c"
-#include <assert.h>
-#include <stdlib.h>
 #include <inttypes.h>
-#include <string.h>
 
 static printer_state_t observed;
 static uint64_t admitted_operation;
@@ -61,13 +59,12 @@ int backend_send_command(const char *verb, const char *payload)
         level_sent_previous = level_sent_step == DENEB_BUILDPLATE_LEVEL_STEP_1 ?
                               0 : observed.manual_id;
         if (level_sent_previous)
-            snprintf(expected, sizeof(expected),
-                     "{\"macro\":\"buildplate_level_step2.gcode\",\"previous\":\"%" PRIu64
-                     "\",\"request\":\"%" PRIu64 "\"}", level_sent_previous, current_request);
+            fixture_format(expected, "{\"macro\":\"buildplate_level_step2.gcode\",\"previous\":\"%" PRIu64
+                                     "\",\"request\":\"%" PRIu64 "\"}", level_sent_previous, current_request);
         else
-            snprintf(expected, sizeof(expected),
-                     "{\"macro\":\"buildplate_level_step1.gcode\",\"request\":\"%" PRIu64 "\"}",
-                     current_request);
+            fixture_format(expected,
+                "{\"macro\":\"buildplate_level_step1.gcode\",\"request\":\"%" PRIu64 "\"}",
+                current_request);
         assert(!strcmp(expected, payload));
         return macro_rc;
     }
@@ -80,11 +77,10 @@ int backend_send_command(const char *verb, const char *payload)
         assert(!change_recorded);
     int heat = !strcmp(expected_material, "heat");
     int cool = !strcmp(expected_material, "cool");
-    snprintf(expected, sizeof(expected),
-             "{\"macro\":\"deneb_material\",\"action\":\"%s\",\"target\":%d,"
-             "\"previous\":%d,\"request\":\"%" PRIu64 "\"}",
-             heat || cool ? "set" : expected_material, cool ? 0 : 190, heat ? 0 : 190,
-             current_request);
+    fixture_format(expected, "{\"macro\":\"deneb_material\",\"action\":\"%s\",\"target\":%d,"
+                             "\"previous\":%d,\"request\":\"%" PRIu64 "\"}",
+                             heat || cool ? "set" : expected_material, cool ? 0 : 190, heat ? 0 : 190,
+                             current_request);
     assert(!strcmp(expected, payload));
     if (cool)
         strcpy(sent_gcode, "M104 S0");

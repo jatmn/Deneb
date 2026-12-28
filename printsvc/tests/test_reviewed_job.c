@@ -85,8 +85,7 @@ int __wrap_deneb_print_job_file_extract_ufp_thumbnail_fd(int source, int output)
     struct stat job, input;
     assert(!stat("sample.ufp", &job) && !fstat(source, &input));
     assert(job.st_dev == input.st_dev && job.st_ino == input.st_ino);
-    char target[48];
-    snprintf(target, sizeof(target), "/proc/self/fd/%d", output);
+    char *target = fixture_text(48, "/proc/self/fd/%d", output);
     ssize_t n = readlink(target, staged, sizeof(staged));
     assert(n > 0 && (size_t)n < sizeof(staged));
     staged[n] = 0;

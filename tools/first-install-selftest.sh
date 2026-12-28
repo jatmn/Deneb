@@ -664,13 +664,15 @@ refuse_unreadable_output() {
         stage
     done
 }
+refuse_with_file() {
+    local flag=mock/$1
+    touch "$flag"
+    refuse "${@:2}"
+    rm "$flag"
+}
 check_stock_refusals() {
-    touch mock/alter
-    refuse '/firmware.bin digest' test
-    rm mock/alter
-    touch mock/refuse
-    refuse 'stock image check' test
-    rm mock/refuse
+    refuse_with_file alter '/firmware.bin digest' test
+    refuse_with_file refuse 'stock image check' test
 }
 mkfifo pipe
 verify_runs() {
@@ -717,18 +719,14 @@ verify_runs() {
     done
     # The updater sources every script in its directory.
     for extra in extra.sh .hidden.sh note; do
-        touch "mock/lib/upgrade/$extra"
-        refuse 'unexpected updater files'
-        rm "mock/lib/upgrade/$extra"
+        refuse_with_file "lib/upgrade/$extra" 'unexpected updater files'
     done
     rmdir mock/lib/upgrade/keep.d
     refuse 'unexpected updater files'
     mkdir mock/lib/upgrade/keep.d
     # The staged image is checked after it is put together and again after
     # the stock check, which is given a writable file.
-    touch mock/short-append
-    refuse '/firmware.bin digest'
-    rm mock/short-append
+    refuse_with_file short-append '/firmware.bin digest'
     check_stock_refusals
 }
 # The staged image as the write request left it.
@@ -786,27 +784,24 @@ install_runs() {
         staged_image "$moment"
         stage
     done
-    # The updater returns, with or without an error, and nothing takes over.
-    for outcome in write-error returned; do
+    # A returned updater, even one that reports an error, waits out the
+    # full time. A wait that cannot start does not shorten it.
+    for outcome in write-error returned sleep-fails; do
         begin
-        if [[ $outcome == write-error ]]; then touch mock/write-error; fi
+        if [[ $outcome != returned ]]; then touch "mock/$outcome"; fi
         status=0
         "${shell[@]}" "$exercise" >log 2>&1 || status=$?
-        rm -f mock/write-error
-        waited_out "$outcome"
-        grep -Fq 'Deneb refused: the write did not start. Switch the printer off and on again' log
-        [[ $(grep -c 'returned an error' log) == $([[ $outcome == write-error ]] && echo 1 || echo 0) ]]
+        if [[ $outcome != returned ]]; then rm "mock/$outcome"; fi
+        if [[ $outcome == sleep-fails ]]; then
+            waited_out 'failed waits'
+            [[ $(wc -l < mock/tries) == 39 ]] || fail 'counted a failed wait'
+        else
+            waited_out "$outcome"
+            grep -Fq 'Deneb refused: the write did not start. Switch the printer off and on again' log
+            [[ $(grep -c 'returned an error' log) == $([[ $outcome == write-error ]] && echo 1 || echo 0) ]]
+        fi
         stage
     done
-    # A wait that cannot start does not shorten the time.
-    begin
-    touch mock/sleep-fails
-    status=0
-    "${shell[@]}" "$exercise" >log 2>&1 || status=$?
-    rm mock/sleep-fails
-    waited_out 'failed waits'
-    [[ $(wc -l < mock/tries) == 39 ]] || fail 'counted a failed wait'
-    stage
     # After the request, messages that cannot be written end nothing: full
     # error output, and output whose reader went away during the request.
     begin
