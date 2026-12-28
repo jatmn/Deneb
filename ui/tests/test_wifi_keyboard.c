@@ -14,8 +14,7 @@ static char expected[64];
 WRAP_HOST_CALL(void, free, void *ptr)
 {
     if (ptr && ptr == editor) {
-        const char zero[sizeof(expected)] = {0};
-        assert(!memcmp(ptr, zero, sizeof(zero)));
+        FIXTURE_OUTPUT(const char zero[sizeof(expected)] = {0}, !memcmp(ptr, zero, sizeof(zero)));
         editor = NULL;
         field = NULL;
     }
@@ -43,8 +42,7 @@ static lv_obj_t *open_editor(lv_obj_t *parent, bool password)
     editor = lv_obj_get_user_data(panel);
     field = lv_obj_get_child(panel, -1);
     masked = password;
-    assert(editor && !*lv_label_get_text(field));
-    return panel;
+    return CHECKED_VALUE(editor && !*lv_label_get_text(field), panel);
 }
 
 static lv_obj_t *find(lv_obj_t *panel, const char *text)
@@ -58,10 +56,8 @@ static lv_obj_t *find(lv_obj_t *panel, const char *text)
     return NULL;
 }
 
-static void tap(lv_obj_t *panel, const char *text)
-{
-    lv_obj_send_event(find(panel, text), LV_EVENT_CLICKED, NULL);
-}
+FIXTURE_ACTION(static void tap(lv_obj_t *panel, const char *text),
+               lv_obj_send_event(find(panel, text), LV_EVENT_CLICKED, NULL))
 
 static void bounds(lv_obj_t *panel)
 {
@@ -73,8 +69,7 @@ static void bounds(lv_obj_t *panel)
         if (!lv_obj_check_type(obj, &lv_button_class)) continue;
         assert(lv_obj_get_width(obj) >= 30 && lv_obj_get_height(obj) >= 30);
         for (uint32_t j = 0; j < i; ++j) {
-            lv_area_t b;
-            lv_obj_get_coords(lv_obj_get_child(panel, j), &b);
+            PREPARE_FIXTURE(lv_area_t b, lv_obj_get_coords(lv_obj_get_child(panel, j), &b));
             assert(a.x2 < b.x1 || a.x1 > b.x2 || a.y2 < b.y1 || a.y1 > b.y2);
         }
     }

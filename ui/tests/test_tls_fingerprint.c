@@ -29,8 +29,7 @@ WRAP_HOST_CALL(ssize_t, read, int fd, void *buf, size_t count)
         watched_buf = buf;
     read_fd = fd;
     if (read_budget == 0) {
-        if (!read_error)
-            return 0;
+        RETURN_WHEN(!read_error, 0);
         return fail_syscall(read_error);
     }
     ssize_t n = __real_read(fd, buf, count < read_budget ? count : read_budget);
@@ -65,10 +64,8 @@ static void watch_reads(size_t budget, int error, int interruptions)
     watched_buf = NULL;
 }
 
-static tls_fingerprint_result_t from_text(const char *pem, uint8_t digest[32])
-{
-    return tls_fingerprint_from_pem(pem, strlen(pem), digest);
-}
+FIXTURE_REPLY(static tls_fingerprint_result_t from_text(const char *pem, uint8_t digest[32]),
+              tls_fingerprint_from_pem(pem, strlen(pem), digest))
 
 static void write_file(const char *path, const char *data, size_t len)
 {
@@ -108,8 +105,7 @@ static void check_fixture(const char *pem, const char *openssl, uint8_t digest[3
     assert(from_text(pem, digest) == TLS_FINGERPRINT_OK);
     tls_fingerprint_format(digest, text);
     /* The display differs from OpenSSL's text only at the line breaks. */
-    char joined[TLS_FINGERPRINT_TEXT_SIZE];
-    strcpy(joined, text);
+    PREPARE_FIXTURE(char joined[TLS_FINGERPRINT_TEXT_SIZE], strcpy(joined, text));
     for (char *p = joined; *p; p++)
         if (*p == '\n')
             *p = ':';
@@ -144,8 +140,7 @@ static void test_fixture(void)
     assert(memcmp(px5g_digest, fixture_digest, 32) != 0);
 
     /* Lowercase and uppercase nibbles at both ends. */
-    uint8_t edge[32];
-    memset(edge, 0, sizeof(edge));
+    FIXTURE_FILL(uint8_t, edge, 32, 0);
     edge[0] = 0x0a;
     edge[31] = 0xf0;
     EXPECT_AFTER(tls_fingerprint_format(edge, text), strlen(text) == TLS_FINGERPRINT_TEXT_SIZE - 1);
@@ -169,10 +164,7 @@ static char *pem_wrapped(const uint8_t *der, size_t len, size_t width)
     return pem;
 }
 
-static char *pem_of(const uint8_t *der, size_t len)
-{
-    return pem_wrapped(der, len, 64);
-}
+FIXTURE_REPLY(static char *pem_of(const uint8_t *der, size_t len), pem_wrapped(der, len, 64))
 
 /* Every DER length form, padding and final line length agrees with a
  * direct hash of the DER. */
@@ -198,8 +190,7 @@ static void test_synthetic_sequences(void)
             continue;
         }
         der[0] = 0x30;
-        for (size_t i = header; i < len; i++)
-            der[i] = (uint8_t)(i * 7 + len);
+        RUN_RANGE(size_t, i, header, len, der[i] = (uint8_t)(i * 7 + len));
         char *pem = pem_of(der, len);
         uint8_t digest[32], expected[32];
         tls_fingerprint_result_t result = from_text(pem, digest);
@@ -207,8 +198,7 @@ static void test_synthetic_sequences(void)
             assert(result == TLS_FINGERPRINT_INVALID);
         } else {
             assert(result == TLS_FINGERPRINT_OK);
-            deneb_sha256_t ctx;
-            deneb_sha256_init(&ctx);
+            PREPARE_FIXTURE(deneb_sha256_t ctx, deneb_sha256_init(&ctx));
             deneb_sha256_update(&ctx, der, len);
             EXPECT_AFTER(deneb_sha256_final(&ctx, expected), memcmp(digest, expected, 32) == 0);
         }
@@ -235,11 +225,10 @@ static void test_synthetic_sequences(void)
     der[1] = 0x82;
     der[2] = 0x01;
     der[3] = 0x28;
-    static const struct { size_t width; tls_fingerprint_result_t result; } widths[] = {
+    FOR_FIXTURE_ROWS(i, widths, (static const struct { size_t width; tls_fingerprint_result_t result; }),
         {64, TLS_FINGERPRINT_OK}, {65, TLS_FINGERPRINT_INVALID},
         {76, TLS_FINGERPRINT_INVALID}, {63, TLS_FINGERPRINT_INVALID},
-    };
-    for (size_t i = 0; i < sizeof(widths) / sizeof(widths[0]); i++) {
+    ) {
         char *pem = pem_wrapped(der, 4 + 0x128, widths[i].width);
         FIXTURE_OUTPUT(uint8_t digest[32], from_text(pem, digest) == widths[i].result);
         free(pem);
@@ -276,8 +265,7 @@ static void test_malformed(void)
     expect_edit_invalid("zj0EAwIw\nFjEU", "zj0EAwIw\n FjEU");
     expect_edit_invalid("MIIB", "MII B");
     /* Inside the signature the DER shape alone would not notice. */
-    static const char *const foreign[] = {"Us B", "Us\rB", "Us*B", "Us-B", "Us=B", "Us\xc3\x9f"};
-    for (size_t i = 0; i < sizeof(foreign) / sizeof(foreign[0]); i++)
+    FOR_FIXTURE_ROWS(i, foreign, (static const char *const), "Us B", "Us\rB", "Us*B", "Us-B", "Us=B", "Us\xc3\x9f")
         expect_edit_invalid("UscB", foreign[i]);
     /* A short line before the last one, even when the total is aligned. */
     expect_edit_invalid("iTRvEq9q\n", "iTRv\nEq9q\n");
@@ -351,8 +339,7 @@ static void test_read(void)
     /* Empty, at the size limit and one byte over it. */
     write_file("tls/empty.pem", "", 0);
     assert(tls_fingerprint_read("tls", "empty.pem", digest) == TLS_FINGERPRINT_INVALID);
-    static char big[TLS_FINGERPRINT_MAX_FILE + 1];
-    memset(big, 'x', sizeof(big));
+    FIXTURE_FILL(static char, big, TLS_FINGERPRINT_MAX_FILE + 1, 'x');
     memcpy(big, tls_fixture, sizeof(tls_fixture) - 1);
     write_file("tls/limit.pem", big, TLS_FINGERPRINT_MAX_FILE);
     assert(tls_fingerprint_read("tls", "limit.pem", digest) == TLS_FINGERPRINT_OK);

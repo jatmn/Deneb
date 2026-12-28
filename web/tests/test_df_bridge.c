@@ -45,8 +45,7 @@ static void test_connector_start(void)
 static void publish(void *pub, const char *action, const char *target,
                     const void *data, size_t size)
 {
-    mp_buf_t key = {0};
-    assert(mp_encode_key(&key, 0, action, "digitalfactory", target) == 0);
+    FIXTURE_OUTPUT(mp_buf_t key = {0}, mp_encode_key(&key, 0, action, "digitalfactory", target) == 0);
     assert(zmq_send(pub, key.buf, key.len, ZMQ_SNDMORE) == (int)key.len);
     assert(zmq_send(pub, data, size, 0) == (int)size);
     free(key.buf);
@@ -94,8 +93,7 @@ static void test_action_messages(void)
 
 int main(void)
 {
-    test_connector_start();
-    assert(!bridge_action_complete("connect", false, false, false, 0, ""));
+    EXPECT_AFTER(test_connector_start(), !bridge_action_complete("connect", false, false, false, 0, ""));
     assert(!bridge_action_complete("connect", false, false, true, DF_STATE_CONNECTED, ""));
     assert(!bridge_action_complete("connect", true, false, true, DF_STATE_CONNECTED, ""));
     assert(!bridge_action_complete("connect", true, true, true, DF_STATE_RECONNECTING, ""));

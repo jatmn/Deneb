@@ -21,8 +21,7 @@ WRAP_HOST_CALL(ssize_t, write, int fd, const void *data, size_t size)
     if (fstat(fd, &st) == 0 && S_ISREG(st.st_mode)) {
         cut_power("cut-created");
         const char *fault = getenv("DENEB_TEST_FAIL_DIR_FSYNC");
-        if (fault && !strcmp(fault, "cut-partial"))
-            size /= 2;
+        INJECT_WHEN(fault && !strcmp(fault, "cut-partial"), size /= 2);
         ssize_t written = __real_write(fd, data, size);
         cut_power("cut-partial");
         cut_power("cut-written");
@@ -76,8 +75,7 @@ int __wrap_fsync(int fd)
                                    !strcmp(fault, "replace-and-fail"))) {
             if (rename(stage, DENEB_MOTION_FW_DIR "/saved") != 0 || symlink("saved", stage) != 0)
                 _exit(98);
-            if (!strcmp(fault, "replace-and-fail"))
-                return fail_syscall(EIO);
+            RETURN_WHEN(!strcmp(fault, "replace-and-fail"), fail_syscall(EIO));
         }
 #endif
         if ((S_ISDIR(st.st_mode) && !strcmp(fault, "1")) ||

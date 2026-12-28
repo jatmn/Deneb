@@ -46,8 +46,7 @@ static int acknowledge(const char *body)
     http_request_t req = {.method = "POST", .image_https = 1, .content_type = "text/plain"};
     http_response_t resp = {.status_code = 200, .admin_action = ADMIN_BUSY};
     strcpy(req.body, body);
-    req.body_len = (int)strlen(body);
-    api_admin_ack_file_refusal(&req, &resp);
+    INPUT_STEP(req.body_len, (int)strlen(body), api_admin_ack_file_refusal(&req, &resp));
     return resp.status_code;
 }
 
@@ -61,8 +60,7 @@ static void test_file_refusal(void)
     assert(acknowledge(" 1") == 400 && acknowledge("9\n") == 400);
     assert(acknowledge("18446744073709551614") == 409);
     EXPECT_AFTER(state.connected = false, acknowledge(id) == 409);
-    state.connected = true;
-    EXPECT_AFTER(state.native_active = true, acknowledge(id) == 409 && !calls);
+    INPUT_STEP(state.connected, true, EXPECT_AFTER(state.native_active = true, acknowledge(id) == 409 && !calls));
     state.native_active = false;
     EXPECT_AFTER(refusal_reply = DENEB_COMMAND_STALE, acknowledge(id) == 409 && calls == 1 && strstr(data, "rejected"));
     refusal_reply = DENEB_COMMAND_UNCONFIRMED;

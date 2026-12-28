@@ -45,8 +45,7 @@ static inline void write_fixture(const char *name, const void *bytes, size_t len
 static inline void script(const char *name, const char *body)
 {
     char *text = fixture_text(1024, "#!/bin/sh\n%s", body);
-    write_fixture(name, text, strlen(text));
-    assert(!chmod(name, 0700));
+    EXPECT_AFTER(write_fixture(name, text, strlen(text)), !chmod(name, 0700));
 }
 
 #ifdef DENEB_RESET_INPUT

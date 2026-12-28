@@ -118,12 +118,10 @@ module.exports = async function checkUsb(root, request, session, until) {
     expect(await versions(), 503, unknown);
     const unranked = {...counts, newer: 0, same: 0, older: 0, unordered: 4};
     supply(0, JSON.stringify(unranked));
-    fs.unlinkSync(file('usr/share/deneb/usb-updates'));
-    fs.unlinkSync(file('usr/share/deneb/usb-jobs'));
+    for (const name of ['usr/share/deneb/usb-updates', 'usr/share/deneb/usb-jobs']) fs.unlinkSync(file(name));
     assert.equal((await scan()).status, 403);
     expect(await versions(), 200, unranked);
-    fs.writeFileSync(file('usr/share/deneb/usb-updates'), '');
-    fs.writeFileSync(file('usr/share/deneb/usb-jobs'), '');
+    for (const name of ['usr/share/deneb/usb-updates', 'usr/share/deneb/usb-jobs']) fs.writeFileSync(file(name), '');
 
     const empty = {files: [], more: false};
     supply(0, JSON.stringify(empty));
@@ -154,8 +152,7 @@ module.exports = async function checkUsb(root, request, session, until) {
     await stalled(() => save(selection), () => list('0\n'));
     assert.equal(fs.existsSync(file('usb-partial')), false);
     assert.equal(fs.readFileSync(calls, 'utf8'), '--web-usb-save\n' + selection + '\n');
-    fs.writeFileSync(file('usb-timeout'), '');
-    fs.writeFileSync(file('usb-ignore'), '');
+    for (const name of ['usb-timeout', 'usb-ignore']) fs.writeFileSync(file(name), '');
     expect(await save(selection), 503, unknown);
     expect(await save(selection), 200, saved);
     // Every admitted copy kept the queue from its idle reply onward, so

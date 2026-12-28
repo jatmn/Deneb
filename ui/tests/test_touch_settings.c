@@ -27,15 +27,11 @@ WRAP_HOST_CALL(bool, deneb_touch_sound_set, bool enabled)
     return ok;
 }
 
-static lv_obj_t *button(const char *key)
-{
-    return visible_button(locale_get(key));
-}
+FIXTURE_REPLY(static lv_obj_t *button(const char *key), visible_button(locale_get(key)))
 
 static void visible(lv_obj_t *obj)
 {
-    lv_area_t rect;
-    lv_obj_get_coords(obj, &rect);
+    PREPARE_FIXTURE(lv_area_t rect, lv_obj_get_coords(obj, &rect));
     assert(rect.x1 >= 0 && rect.x2 < 320 && rect.y1 >= UI_HEADER_H && rect.y2 < 240);
 }
 
@@ -76,11 +72,8 @@ static void wait_readback(int expected, bool warning)
             melody ? deneb_startup_sound_enabled() : deneb_touch_sound_enabled()) == expected);
 }
 
-static void choose_and_check(const char *option, int expected, bool warning)
-{
-    tap_enabled(button(option));
-    wait_readback(expected, warning);
-}
+FIXTURE_ACTION(static void choose_and_check(const char *option, int expected, bool warning),
+               OBSERVE_AFTER(tap_enabled(button(option)), wait_readback(expected, warning)))
 
 static void open_page(const char *key)
 {
@@ -99,8 +92,7 @@ static void reopen_page(int expected)
 {
     const char *key = screen_mgr_current_name();
     screen_mgr_pop();
-    open_page(key);
-    wait_readback(expected, false);
+    OBSERVE_AFTER(open_page(key), wait_readback(expected, false));
 }
 
 static void check_record(int expected)
@@ -121,8 +113,7 @@ static void check_preference(const char *key, const char *hint, const char *lock
 {
     const char *on = other_sound_enabled ? "diagnostics.on" : "job_warnings.reject";
     const char *off = other_sound_enabled ? "diagnostics.off" : "job_warnings.warn";
-    open_page(key);
-    wait_readback(0, false);
+    OBSERVE_AFTER(open_page(key), wait_readback(0, false));
     visible(find_label(lv_screen_active(), locale_get(hint)));
     int held = checked_fd(deneb_background_action_exclusive(lock));
     choose_and_check(on, 0, true);
@@ -133,8 +124,7 @@ static void check_preference(const char *key, const char *hint, const char *lock
     else
         check_record(1);
     choose_and_check(off, 0, false);
-    if (!other_sound_enabled)
-        check_record(0);
+    INJECT_WHEN(!other_sound_enabled, check_record(0));
     screen_mgr_pop();
 }
 
@@ -162,8 +152,7 @@ int main(int argc, char **argv)
     open_page("settings.job_warnings");
     EXPECT_SCREEN(wait_readback(0, false), access(WARNINGS, F_OK));
     choose_and_check("job_warnings.reject", 1, false);
-    check_record(1);
-    assert(access(RECORD, F_OK));
+    EXPECT_AFTER(check_record(1), access(RECORD, F_OK));
     screen_mgr_pop();
     open_page("settings.touch_sound");
     EXPECT_SCREEN(INPUT_STEP(hold, false, wait_readback(1, false)), writes == 1);
@@ -181,21 +170,18 @@ int main(int argc, char **argv)
 
     /* Neither a damaged preference nor a link to Touch sounds grants consent. */
     put(STARTUP, "1\nX");
-    open_page("settings.startup_sound");
-    wait_readback(-1, false);
+    OBSERVE_AFTER(open_page("settings.startup_sound"), wait_readback(-1, false));
     choose_and_check("diagnostics.off", 0, false);
     assert(!unlink(STARTUP) && !symlink("touch-sound", STARTUP));
     choose_and_check("diagnostics.on", -1, true);
     assert(!unlink(STARTUP) && deneb_touch_sound_enabled() == 0);
     screen_mgr_pop();
 
-    open_page("settings.job_warnings");
-    wait_readback(1, false);
+    OBSERVE_AFTER(open_page("settings.job_warnings"), wait_readback(1, false));
     lock = checked_fd(deneb_background_action_exclusive("tmp/deneb-maintenance.lock"));
     choose_and_check("job_warnings.warn", 1, true);
     EXPECT_RESULT(close(lock), 0, deneb_set_reject_job_warnings(false));
-    reopen_page(0);
-    check_record(0);
+    OBSERVE_AFTER(reopen_page(0), check_record(0));
     FOR_EACH_TEXT(rejected, "", "1", "0\nx", "2\n", "invalid") {
         put(WARNINGS, rejected);
         reopen_page(-1);
@@ -211,8 +197,7 @@ int main(int argc, char **argv)
     assert(!unlink(WARNINGS));
     screen_mgr_pop();
 
-    const char *languages[] = {"en", "de", "fr", "nl", "zh-Hans", "en-pirate", "en-1337"};
-    for (size_t i = 0; i < sizeof(languages) / sizeof(*languages); ++i) {
+    FOR_FIXTURE_ROWS(i, languages, (const char *), "en", "de", "fr", "nl", "zh-Hans", "en-pirate", "en-1337") {
         assert(!locale_set(languages[i]));
         assert(!strcmp(locale_get("settings.touch_sound"), "Touch sounds") == (i == 0));
         assert(!strcmp(locale_get("settings.startup_sound"), "Startup melody") == (i == 0));
@@ -228,6 +213,5 @@ int main(int argc, char **argv)
     assert(!unlink(RECORD) && !unlink(STARTUP) && !unlink(WARNINGS));
     assert(!rmdir("etc/deneb") && !rmdir("etc"));
     assert(!unlink("tmp/deneb-maintenance.lock") && !unlink("tmp/deneb-admin.lock") && !rmdir("tmp"));
-    assert(!unlink("locales") && !chdir("..") && !rmdir(dir));
-    return 0;
+    return CHECKED_VALUE(!unlink("locales") && !chdir("..") && !rmdir(dir), 0);
 }

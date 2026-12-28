@@ -40,8 +40,7 @@ usb_import_result_t usb_import_materials(usb_material_import_t *result)
     ++reads;
     reading = true;
     pthread_cond_broadcast(&changed);
-    while (!released)
-        pthread_cond_wait(&changed, &lock);
+    DRIVE_WHILE(!released, pthread_cond_wait(&changed, &lock));
     *result = next_reply;
     reading = released = false;
     pthread_cond_broadcast(&changed);
@@ -52,22 +51,16 @@ usb_import_result_t usb_import_materials(usb_material_import_t *result)
 int deneb_sd_acquire(deneb_sd_lease_t *lease)
 {
     assert(pthread_equal(pthread_self(), ui_thread));
-    if (lease_fails)
-        return -1;
+    RETURN_WHEN(lease_fails, -1);
     lease->volume = checked_fd(open(".", O_RDONLY | O_DIRECTORY | O_CLOEXEC));
     ++leases;
     return 0;
 }
 
-int deneb_sd_acquire_ready(deneb_sd_lease_t *lease)
-{
-    return deneb_sd_acquire(lease) ? DENEB_SD_LEASE_ABSENT : 0;
-}
+FIXTURE_REPLY(int deneb_sd_acquire_ready(deneb_sd_lease_t *lease), deneb_sd_acquire(lease) ? DENEB_SD_LEASE_ABSENT : 0)
 
-bool deneb_sd_lease_current(const deneb_sd_lease_t *lease)
-{
-    return leases && lease->volume >= 0 && (!lost_after || access(lost_after, F_OK));
-}
+FIXTURE_REPLY(bool deneb_sd_lease_current(const deneb_sd_lease_t *lease),
+              leases && lease->volume >= 0 && (!lost_after || access(lost_after, F_OK)))
 
 void deneb_sd_release(deneb_sd_lease_t *lease)
 {
@@ -78,8 +71,7 @@ void deneb_sd_release(deneb_sd_lease_t *lease)
 static void wait_reading(void)
 {
     pthread_mutex_lock(&lock);
-    while (!reading)
-        pthread_cond_wait(&changed, &lock);
+    DRIVE_WHILE(!reading, pthread_cond_wait(&changed, &lock));
     pthread_mutex_unlock(&lock);
 }
 
@@ -88,18 +80,14 @@ static void release_reply(void)
     pthread_mutex_lock(&lock);
     released = true;
     pthread_cond_broadcast(&changed);
-    while (released)
-        pthread_cond_wait(&changed, &lock);
+    DRIVE_WHILE(released, pthread_cond_wait(&changed, &lock));
     pthread_mutex_unlock(&lock);
     /* The reply is out, but the worker may not have moved the state yet. */
     assert(import_worker_running && !pthread_join(import_worker, NULL));
     import_worker_running = false;
 }
 
-static const char *shown(void)
-{
-    return lv_label_get_text(status_label);
-}
+FIXTURE_REPLY(static const char *shown(void), lv_label_get_text(status_label))
 
 static void start_import(const usb_material_import_t *reply)
 {
@@ -130,10 +118,7 @@ static deneb_material_record_t record(const char *guid, const char *brand, int v
     return r;
 }
 
-static bool saved(const char *guid)
-{
-    return !access(fixture_text(96, "profiles/%s.json", guid), F_OK);
-}
+FIXTURE_REPLY(static bool saved(const char *guid), !access(fixture_text(96, "profiles/%s.json", guid), F_OK))
 
 /* The answer is off on every new page: a selection names the next material. */
 static bool in_nozzle;
@@ -150,8 +135,7 @@ static void review_action(bool confirm)
     assert(lv_obj_get_x2(cancel) < lv_obj_get_x(save));
     assert(!strcmp(lv_label_get_text(lv_obj_get_child(row, 0)), locale_get("material.in_nozzle")));
     assert(!lv_obj_has_state(in_nozzle_switch, LV_STATE_CHECKED));
-    if (in_nozzle)
-        lv_obj_add_state(in_nozzle_switch, LV_STATE_CHECKED);
+    INJECT_WHEN(in_nozzle, lv_obj_add_state(in_nozzle_switch, LV_STATE_CHECKED));
     assert(lv_obj_is_visible(save) && lv_obj_is_visible(cancel));
     EXPECT_CLICK(confirm ? save : cancel, !strcmp(screen_mgr_current_name(), "material.set") && !leases);
 }
@@ -212,8 +196,7 @@ int main(void)
     lv_display_set_buffers(display, draw_buffer, NULL, sizeof(draw_buffer),
                            LV_DISPLAY_RENDER_MODE_PARTIAL);
     screen_mgr_init();
-    screen_mgr_push(&screen_set_material);
-    check_built_in_choices();
+    OBSERVE_AFTER(screen_mgr_push(&screen_set_material), check_built_in_choices());
 
     /* Each failed read shows its own message and saves nothing. */
     static const struct { int status; const char *key; } failures[] = {
@@ -233,8 +216,7 @@ int main(void)
 
     /* A card that cannot be leased saves nothing. */
     reply.status = USB_IMPORT_OK;
-    lease_fails = true;
-    import_once(&reply);
+    INPUT_STEP(lease_fails, true, import_once(&reply));
     lease_fails = false;
     assert(!strcmp(shown(), locale_get("storage.failed")));
     assert(!saved("10000000-0000-0000-0000-000000000001"));
@@ -242,8 +224,7 @@ int main(void)
     /* Two records saved. */
     reply.count = 2;
     reply.records[0] = record("10000000-0000-0000-0000-000000000002", "Sample", 1);
-    reply.records[1] = record("10000000-0000-0000-0000-000000000003", "Sample", 2);
-    import_once(&reply);
+    INPUT_STEP(reply.records[1], record("10000000-0000-0000-0000-000000000003", "Sample", 2), import_once(&reply));
     char expected[160];
     EXPECT_AFTER(fixture_format(expected, "%s: 2", locale_get("material.import")), !strcmp(shown(), expected));
     assert(saved("10000000-0000-0000-0000-000000000002") &&
@@ -282,14 +263,12 @@ int main(void)
     create_flag("fail");
     /* With the switch on, this names what the nozzle holds. The material
      * before it is gone. */
-    in_nozzle = true;
-    send_click(blue);
+    INPUT_STEP(in_nozzle, true, send_click(blue));
     EXPECT_AFTER(review_action(true), !strcmp(shown(), locale_get("settings.save_failed")) && !unlink("fail"));
     assert(!recorded_old_material());
     assert(!unlink("attempted") && access("selected", F_OK));
     /* Without it this is the next material, and the old one is still in there. */
-    in_nozzle = false;
-    send_click(blue);
+    INPUT_STEP(in_nozzle, false, send_click(blue));
     EXPECT_AFTER(review_action(true), recorded_old_material());
     assert(!unlink("attempted") && !access("selected", F_OK));
     assert(!strcmp(current_guid, reply.records[1].guid) && lv_obj_is_hidden(status_label));
@@ -323,28 +302,23 @@ int main(void)
 
     /* Profiles the child refused, or a record the catalog refuses, make the
      * import incomplete. The valid record is still saved. */
-    reply.count = 2;
-    reply.refused = 0;
+    REPORT_PAIR(reply, count = 2, refused = 0);
     reply.records[0] = record("10000000-0000-0000-0000-000000000004", "Sample", 1);
-    reply.records[1] = record("../escape", "Sample", 1);
-    import_once(&reply);
+    INPUT_STEP(reply.records[1], record("../escape", "Sample", 1), import_once(&reply));
     char count[] = "1";
     assert(!locale_format_s(expected, sizeof(expected), "material.import_incomplete_fmt", count));
     assert(!strcmp(shown(), expected) && saved("10000000-0000-0000-0000-000000000004"));
     assert(access("escape.json", F_OK) && access("../escape.json", F_OK));
-    reply.count = 1;
-    reply.refused = 3;
+    REPORT_PAIR(reply, count = 1, refused = 3);
     reply.records[0] = record("10000000-0000-0000-0000-000000000005", "Sample", 1);
     EXPECT_AFTER(import_once(&reply), !strcmp(shown(), expected) && saved("10000000-0000-0000-0000-000000000005"));
 
     /* A save that cannot be confirmed stops the import. Nothing after it is
      * written, and the message says not to retry. */
-    reply.refused = 0;
-    reply.count = 2;
+    REPORT_PAIR(reply, refused = 0, count = 2);
     reply.records[0] = record("10000000-0000-0000-0000-000000000007", "Sample", 1);
     reply.records[1] = record("10000000-0000-0000-0000-000000000008", "Sample", 1);
-    lost_after = "profiles/10000000-0000-0000-0000-000000000007.json";
-    import_once(&reply);
+    INPUT_STEP(lost_after, "profiles/10000000-0000-0000-0000-000000000007.json", import_once(&reply));
     lost_after = NULL;
     char none[] = "0";
     assert(!locale_format_s(expected, sizeof(expected), "material.import_stopped_fmt", none));
@@ -352,8 +326,7 @@ int main(void)
 
     /* One import at a time. */
     reply.refused = 0;
-    reply.records[0] = record("10000000-0000-0000-0000-000000000006", "Sample", 1);
-    start_import(&reply);
+    INPUT_STEP(reply.records[0], record("10000000-0000-0000-0000-000000000006", "Sample", 1), start_import(&reply));
     EXPECT_AFTER(import_material_cb(NULL), !strcmp(shown(), locale_get("network.import_running")));
 
     /* Closing the screen abandons the read. Nothing from it is saved, and the

@@ -281,10 +281,8 @@ touch changed
     const body = JSON.stringify({ password: randomBytes(12).toString('hex') });
     for (const url of [setup, auth, '/', '/api/v1/print_job', '/cluster-api/v2/print_jobs'])
         assert.equal((await request(false, url, 'POST', body)).status, 403, url);
-    for (const method of ['PUT', 'DELETE']) {
-        assert.equal((await request(false, '/api/v1/print_job/state', method)).status, 403);
-        assert.equal((await request(false, '/', method)).status, 403);
-    }
+    for (const method of ['PUT', 'DELETE'])
+        for (const url of ['/api/v1/print_job/state', '/']) expectStatus(await request(false, url, method), 403);
     assert.equal(fs.existsSync(path.join(root, 'web-auth.conf')), false);
     assert.equal((await request(false, '/api/v1/deneb/events')).status, 403);
     assert.equal((await request(false, cluster, 'GET', '', { Authorization: 'Bearer test' })).status, 403);
@@ -356,8 +354,7 @@ touch changed
     const legacy = { minVersion: 'TLSv1', maxVersion: 'TLSv1.1', ciphers: 'DEFAULT@SECLEVEL=0' };
     await refuses(tlsPort, identity.toString(), legacy, { key: pem, cert: identity.toString(), ...legacy }, PROTOCOL_VERSION);
     const index = expectStatus(await request(true, '/'), 200);
-    assert.equal(index.headers['cache-control'], 'no-store');
-    assert.equal(index.headers['referrer-policy'], 'no-referrer');
+    expectFields(index.headers, {'cache-control': 'no-store', 'referrer-policy': 'no-referrer'});
     const assets = [...index.data.matchAll(/"(assets\/([a-f0-9]{64})\.(?:css|js))"/g)];
     assert.equal(assets.length, 6 + Number(releaseCheck));
     let releaseScripts = 0;
@@ -492,8 +489,7 @@ touch changed
         () => sound.save('on'),
         () => password('\ntest example'));
     const open = { auth_required: false };
-    assert.equal(await pair(open), 403);
-    assert.equal(await pair(JSON.parse(body)), 403);
+    for (const options of [open, JSON.parse(body)]) assert.equal(await pair(options), 403);
     const stale = issue();
     const future = Buffer.alloc(24);
     future.writeBigInt64LE(0x7fffffffffffffffn);
@@ -557,8 +553,7 @@ touch changed
             assert.equal(JSON.parse((await request(true, level)).data), status.frame_light_pct);
             assert.equal(JSON.parse((await request(true, lamp)).data).brightness, 50);
         } else {
-            assert.equal((await request(true, level)).status, 503);
-            assert.equal((await request(true, lamp)).status, 503);
+            for (const route of [level, lamp]) assert.equal((await request(true, route)).status, 503);
         }
     });
     assert.equal((await request(true, level)).status, 503, 'no new target after reconnect');
@@ -574,8 +569,7 @@ touch changed
     const marker = {'X-Deneb-HTTPS': '1'};
     assert.deepEqual(JSON.parse((await request(null, jobs, 'GET', '', marker)).data).history, saved);
     for (const [secure, headers] of [[null, {}], [false, marker], [false, {'x-deneb-https': '1'}]]) {
-        const denied = expectStatus(await request(secure, jobs, 'GET', '', headers), 403);
-        assert.doesNotMatch(denied.data, /private\.gcode/);
+        assert.doesNotMatch(expectStatus(await request(secure, jobs, 'GET', '', headers), 403).data, /private\.gcode/);
     }
     assert.equal((await request(null, jobs, 'GET', '', {'X-Deneb-HTTPS': ['1', '1']})).status, 400);
     assert.deepEqual(JSON.parse((await request(true, jobs, 'GET', '', {'X-Deneb-HTTPS': '0'})).data).history, saved);
@@ -650,8 +644,7 @@ touch changed
         ethernet: { connected: true, enabled: true },
         wifi: { connected: false, enabled: true, mode: 'AUTO', ssid: '' }
     });
-    fs.unlinkSync(path.join(root, 'interfaces'));
-    fs.unlinkSync(path.join(root, 'fail-reload'));
+    for (const name of ['interfaces', 'fail-reload']) fs.unlinkSync(path.join(root, name));
     assert.equal(fs.readFileSync(path.join(root, 'committed-mode'), 'utf8'), 'sae');
     assert.equal((await ack('1')).status, 409);
     assert.equal((await ack('1\0')).status, 400);
@@ -794,8 +787,7 @@ touch changed
     const sample = path.join(spool, unlisted.name);
     const checkSample = async (contents, expected) => {
         fs.writeFileSync(sample, contents);
-        const page = JSON.parse((await stored('0')).data);
-        const file = page.files.find(item => item.name === unlisted.name);
+        const file = JSON.parse((await stored('0')).data).files.find(item => item.name === unlisted.name);
         assert.deepEqual(await inspected(file), {...unknown, ...expected});
         assert.equal(fs.readFileSync(sample, 'utf8'), contents);
         fs.unlinkSync(sample);
@@ -944,8 +936,7 @@ touch changed
         assert.equal((await decision(id, 'cancel', false)).status, 403);
         assert.equal((await decision(id, 'abort')).status, 400);
         withFileSync(pendingPath, fs.constants.O_RDWR | fs.constants.O_NOFOLLOW, queueFd => {
-            const record = fs.readFileSync(queueFd);
-            const offset = record.indexOf('0.8 mm');
+            const offset = fs.readFileSync(queueFd).indexOf('0.8 mm');
             assert.ok(offset >= 0);
             assert.equal(fs.writeSync(queueFd, '0.6 mm', offset), 6);
         });
@@ -975,8 +966,7 @@ touch changed
     }
     assert.equal(commands(), beforeReview + 'JOB\nJOB\n');
     assert.equal((await release('check', false)).status, 403);
-    assert.equal((await release('https://other.invalid')).status, 400);
-    assert.equal((await release('check\x00')).status, 400);
+    for (const invalid of ['https://other.invalid', 'check\x00']) assert.equal((await release(invalid)).status, 400);
     assert.equal(fs.existsSync(path.join(root, 'release-count')), false);
     // The fixture timeout is shorter than the HTTP deadline. A stall
     // must return 503 and the next explicit request must still work.
@@ -1257,8 +1247,7 @@ touch changed
         () => inspect(selection, true, session),
         () => request(true, setupProfile, 'GET', '', session));
     for (const headers of [{}, {Authorization: 'Bearer invalid'}]) {
-        const denied = expectStatus(await request(true, jobs, 'GET', '', headers), 401);
-        assert.doesNotMatch(denied.data, /private\.gcode/);
+        assert.doesNotMatch(expectStatus(await request(true, jobs, 'GET', '', headers), 401).data, /private\.gcode/);
     }
     await require('./check_activity.cjs')(root, request, web, session);
     assert.deepEqual(expectJson(await request(true, jobs, 'GET', '', session), 200).history, saved);
@@ -1299,10 +1288,8 @@ touch changed
     }
     async function limited(value, seconds) {
         const reply = expectStatus(await signIn(value), 429);
-        assert.equal(reply.headers['retry-after'], String(seconds));
-        assert.equal(reply.headers['cache-control'], 'no-store');
-        assert.equal(JSON.parse(reply.data).retry_after, seconds);
-        assert.equal(JSON.parse(reply.data).token, undefined);
+        expectFields(reply.headers, {'retry-after': String(seconds), 'cache-control': 'no-store'});
+        expectFields(JSON.parse(reply.data), {retry_after: seconds, token: undefined});
     }
     advanceTo(1000);
     await fourFailures();
@@ -1343,8 +1330,7 @@ touch changed
     const right = JSON.parse(next).password;
     const digest = (url = verify, headers = {}) => request(true, url, 'GET', '', headers);
     async function challenge() {
-        const reply = expectStatus(await digest(), 401);
-        return reply.headers['www-authenticate'];
+        return expectStatus(await digest(), 401).headers['www-authenticate'];
     }
     const answer = async (given, secret, { uri = verify, user = 'operator', method = 'GET' } = {}) =>
         ({ Authorization: await digestAnswer(given, user, secret, method, uri) });

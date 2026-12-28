@@ -12,7 +12,7 @@ const fs = require('node:fs');
 const net = require('node:net');
 const path = require('node:path');
 const tls = require('node:tls');
-const { expectStatus } = require('./service_fixture.cjs');
+const { expectFields, expectStatus } = require('./service_fixture.cjs');
 const imageServer = require('./image_server.cjs');
 const { socketAddress } = require('./socket_address.cjs');
 
@@ -76,8 +76,7 @@ server.run(async function run() {
         fs.rmSync(dir, { recursive: true, force: true });
     }
     expectStatus(server.generate(dir), 0, r => r.stderr.toString());
-    const pem = fs.readFileSync(path.join(dir, 'server.pem'));
-    const identity = new X509Certificate(pem);
+    const identity = new X509Certificate(fs.readFileSync(path.join(dir, 'server.pem')));
     // Ten years from generation, P-256, named deneb.local only.
     const days = (Date.parse(identity.validTo) - Date.parse(identity.validFrom)) / 86400000;
     assert.equal(days, 3650);
@@ -207,16 +206,17 @@ server.run(async function run() {
         assert.equal(reply.status, 403, shown(reply, what));
         assert.match(reply.headers['content-type'] ?? '', /^text\/html/, shown(reply, what));
     };
-    const reachedApi = (reply, what) => {
+    const reachedApi = (reply, what, target) => {
         assert.match(reply.headers['content-type'] ?? '', /^(application\/json|text\/event-stream)/,
             shown(reply, what));
         assert.notEqual(reply.status, 413, shown(reply, what));
+        if (target !== undefined) transportHeaders(reply, target);
     };
     // HSTS would turn a self-signed or replaced certificate into a hard
     // failure with no way past it. No route sets a cookie.
     const transportHeaders = (reply, what) => {
-        assert.equal(reply.headers['strict-transport-security'], undefined, what);
-        assert.equal(reply.headers['set-cookie'], undefined, what);
+        for (const key of ['strict-transport-security', 'set-cookie'])
+            assert.equal(reply.headers[key], undefined, what);
         // The API also sets nosniff itself; a repeated value is still nosniff.
         for (const [name, value] of [['x-content-type-options', 'nosniff'],
             ['x-frame-options', 'DENY'], ['referrer-policy', 'no-referrer']])
@@ -245,15 +245,12 @@ server.run(async function run() {
         }
         for (const method of ['POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS'])
             refusedByProxy(await request(false, page, method, 'x'), method + ' ' + page);
-        const secure = expectStatus(await request(true, page), status, page);
-        transportHeaders(secure, page);
+        transportHeaders(expectStatus(await request(true, page), status, page), page);
     }
     // Monitor in Cura opens these two addresses in the browser.
     for (const [page, target] of [['/print_jobs', '/#/jobs'], ['/printers', '/#/status']]) {
-        const first = expectStatus(await request(false, page), 301, r => shown(r, page));
-        assert.equal(first.headers.location, 'https://deneb.local' + page);
-        const second = expectStatus(await request(true, page), 301, r => shown(r, page));
-        assert.equal(second.headers.location, target);
+        for (const [secure, to] of [[false, 'https://deneb.local' + page], [true, target]])
+            assert.equal(expectStatus(await request(secure, page), 301, r => shown(r, page)).headers.location, to);
         assert.equal((await request(true, page + '/x')).status, 404, page);
         for (const secure of [false, true])
             assert.notEqual((await request(secure, page, 'POST', 'x')).status, 200, page);
@@ -264,8 +261,7 @@ server.run(async function run() {
         const reply = await request(true, '/legal/' + name, 'GET', '', { 'Sec-Fetch-Site': 'same-origin' });
         assert.equal(reply.status, 200, name);
         assert.equal(Buffer.from(reply.body, 'latin1').toString(), notice);
-        assert.equal(reply.headers['content-type'], 'text/plain; charset=utf-8');
-        assert.equal(reply.headers['cache-control'], 'no-store');
+        expectFields(reply.headers, {'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store'});
     }
     refusedByProxy(await request(true, '/legal/README.txt', 'GET', '', { 'Sec-Fetch-Site': 'cross-site' }), 'cross-site');
     refusedByProxy(await request(true, '/legal/README.txt', 'OPTIONS'), 'OPTIONS');
@@ -305,8 +301,7 @@ server.run(async function run() {
     reachedApi(system, byAddress);
     checkCuraIdentity(JSON.parse(system.body));
     // Cura does not read this route. It keeps UltiMaker's number.
-    const hardware = await request(true, byAddress + '/hardware');
-    assert.deepEqual(JSON.parse(hardware.body), { typeid: 9065, revision: 0 });
+    assert.deepEqual(JSON.parse((await request(true, byAddress + '/hardware')).body), { typeid: 9065, revision: 0 });
     for (const method of ['HEAD', 'POST', 'PUT', 'DELETE', 'OPTIONS'])
         refusedByProxy(await request(false, byAddress, method, '', forged), 'HTTP ' + method + ' ' + byAddress);
     for (const headers of [{ Authorization: 'Bearer x' }, { Origin: 'null' }, { 'Sec-Fetch-Site': 'cross-site' }])
@@ -330,31 +325,29 @@ server.run(async function run() {
     for (const { method, target } of webApi) {
         if (target === '/api/v1/deneb/events') continue;
         if (method === 'GET') {
-            const reply = await request(true, target);
-            reachedApi(reply, 'HTTPS GET ' + target);
-            transportHeaders(reply, target);
+            reachedApi(await request(true, target), 'HTTPS GET ' + target, target);
         } else {
             refusedByProxy(await request(true, target, method, 'x', { 'Content-Type': 'text/plain' }),
                 'HTTPS ' + method + ' ' + target + ' without the Web header');
         }
     }
+    const jsonBody = (reply, status, label) => JSON.parse(expectStatus(reply, status, label).body);
     // Header checks must stay on the small form route, even with a multipart boundary.
-    const validate = (body, type = 'application/x-www-form-urlencoded') =>
-        request(true, '/api/v1/printer/validate_header', 'POST', body, { ...browser, 'Content-Type': type });
+    const validate = (body, type = 'application/x-www-form-urlencoded', headers = browser) =>
+        request(true, '/api/v1/printer/validate_header', 'POST', body, { ...headers, 'Content-Type': type });
     for (const body of ['', 'file=', 'missing=x', 'file=x&file=y', 'file=%', 'file=%FG',
         'file=%1F%8B', 'file=PK%03%04', 'file=%E1%83', 'file=x%00y', 'file=x'.padEnd(4096, 'x')])
         assert.equal((await validate(body)).status, 400, body.slice(0, 20));
     assert.equal((await validate('file=x'.padEnd(4097, 'x'))).status, 413);
     for (const type of ['text/plain', 'application/json', 'multipart/form-data; boundary=foo']) {
-        const reply = expectStatus(await validate('file=x', type), 400, type);
-        assert.match(JSON.parse(reply.body).message, /form-encoded/);
+        assert.match(jsonBody(await validate('file=x', type), 400, type).message, /form-encoded/);
     }
     const header = ';FLAVOR:UltiGCode\n;MINX:0\n;MINY:0\n;MINZ:0\n;MAXX:223\n;MAXY:220\n;MAXZ:205\n';
     const form = new URLSearchParams({file: header}).toString();
-    const valid = expectStatus(await validate(form.padEnd(4095, ' '), 'application/x-www-form-urlencoded; charset=UTF-8'), 200);
-    assert.deepEqual(JSON.parse(valid.body), []);
-    const invalid = expectStatus(await validate(form.replace('223', '224')), 200);
-    assert.equal(JSON.parse(invalid.body)[0].fault_code, 'MACHINE_TOO_SMALL_FOR_GCODE');
+    const encodedType = 'application/x-www-form-urlencoded; charset=UTF-8';
+    assert.deepEqual(jsonBody(await validate(form.padEnd(4095, ' '), encodedType), 200), []);
+    const faults = jsonBody(await validate(form.replace('223', '224')), 200);
+    assert.equal(faults[0].fault_code, 'MACHINE_TOO_SMALL_FOR_GCODE');
     const classic = size => validate(new URLSearchParams({file: header + ';NOZZLE_DIAMETER:' + size}).toString());
     assert.deepEqual(JSON.parse((await classic('0.40')).body), []);
     assert.deepEqual(JSON.parse((await classic('0.6')).body).map(f => [f.fault_code, f.fault_level]),
@@ -377,8 +370,7 @@ server.run(async function run() {
         conn.once('error', reject);
         conn.setTimeout(3000, () => conn.destroy(new Error('event stream deadline exceeded')));
     });
-    assert.match(events, /^HTTP\/1\.1 200/);
-    assert.match(events, /content-type: text\/event-stream/i);
+    for (const pattern of [/^HTTP\/1\.1 200/, /content-type: text\/event-stream/i]) assert.match(events, pattern);
     assert.doesNotMatch(events, /strict-transport-security|set-cookie/i);
     // The HTTPS setup action itself reaches the API, which needs a code.
     const unpaired = expectStatus(await request(true, '/api/v1/deneb/setup', 'POST', password, browser), 403);
@@ -408,8 +400,8 @@ server.run(async function run() {
         ['PUT', printState, 'pause'],
         ['PUT', printState, '{"action":"resume"}', { ...browser, Authorization: 'Bearer invalid' }]
     ]) {
-        const rejected = expectStatus(await request(true, target, method, body, headers), 403, method + ' ' + target);
-        assert.equal(JSON.parse(rejected.body).outcome, 'rejected');
+        const reply = await request(true, target, method, body, headers);
+        assert.equal(jsonBody(reply, 403, method + ' ' + target).outcome, 'rejected');
     }
     assert.equal(fs.existsSync(commands), false);
     assert.match(fs.readFileSync(path.join(root, 'deneb-remote.activity'), 'utf8'), /denied job post/);
@@ -423,8 +415,7 @@ server.run(async function run() {
     for (const [method, body] of formatActions) {
         const reply = await request(true, FORMAT, method, body, formatHeaders);
         assert.equal(reply.status, 403, 'HTTPS ' + method + ' ' + FORMAT + ' before setup');
-        reachedApi(reply, 'HTTPS ' + method + ' ' + FORMAT);
-        transportHeaders(reply, FORMAT);
+        reachedApi(reply, 'HTTPS ' + method + ' ' + FORMAT, FORMAT);
     }
     assert.equal(fs.existsSync(path.join(root, 'web-auth.conf')), false);
 
@@ -439,8 +430,7 @@ server.run(async function run() {
             const body = method === 'PUT' ? '{"action":"print"}' : '';
             const reply = await request(secure, target, method, body,
                 method === 'PUT' ? { 'Content-Type': 'application/json' } : {});
-            reachedApi(reply, (secure ? 'HTTPS ' : 'HTTP ') + method + ' ' + target);
-            transportHeaders(reply, target);
+            reachedApi(reply, (secure ? 'HTTPS ' : 'HTTP ') + method + ' ' + target, target);
         }
     }
     assert.equal(JSON.parse((await request(false, '/cluster-api/v1/print_jobs')).body).length, 0);
@@ -486,8 +476,8 @@ server.run(async function run() {
     expectStatus(await request(true, '/api/v1/deneb/setup', 'POST',
         JSON.stringify({ ...JSON.parse(password), pairing_code: code }), browser), 200, r => r.body);
     refusedByProxy(await request(false, '/api/v1/deneb/auth', 'POST', password, browser), 'HTTP login');
-    const login = expectStatus(await request(true, '/api/v1/deneb/auth', 'POST', password, browser), 200);
-    const session = { ...formatHeaders, Authorization: 'Bearer ' + JSON.parse(login.body).token };
+    const login = jsonBody(await request(true, '/api/v1/deneb/auth', 'POST', password, browser), 200);
+    const session = { ...formatHeaders, Authorization: 'Bearer ' + login.token };
     assert.equal((await request(true, printState, 'PUT', 'abort', formatHeaders)).status, 401);
     assert.equal((await request(true, bed, 'PUT', heat, formatHeaders)).status, 401);
     assert.equal((await request(true, bed, 'PUT', heat, session)).status, 200);
@@ -500,13 +490,9 @@ server.run(async function run() {
         assert.equal((await request(true, FORMAT, method, body, formatHeaders)).status, 401, method + ' without a session');
     }
     assert.equal((await validate(form)).status, 401);
-    const signedIn = expectStatus(await request(true, '/api/v1/printer/validate_header', 'POST', form,
-        { ...session, 'Content-Type': 'application/x-www-form-urlencoded' }), 200);
-    assert.deepEqual(JSON.parse(signedIn.body), []);
-    for (const [method, body, outcome] of formatActions) {
-        const reply = expectStatus(await request(true, FORMAT, method, body, session), 409, r => r.body);
-        assert.equal(JSON.parse(reply.body).outcome, outcome);
-    }
+    assert.deepEqual(jsonBody(await validate(form, undefined, session), 200), []);
+    for (const [method, body, outcome] of formatActions)
+        assert.equal(jsonBody(await request(true, FORMAT, method, body, session), 409, r => r.body).outcome, outcome);
     await save(false, '/cluster-api/v1/materials/', 4, 12 * 1024);
     assert.equal((await request(false, '/cluster-api/v1/materials/', 'POST', material(5, 1024),
         { ...multipart, Authorization: 'Bearer x' })).status, 403);

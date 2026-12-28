@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const {expectFields, localReply, startService, stopService} = require('./service_fixture.cjs');
+const {reportFailure, expectFields, localReply, startService, stopService} = require('./service_fixture.cjs');
 const os = require('node:os');
 const path = require('node:path');
 const { socketAddress } = require('./socket_address.cjs');
@@ -46,6 +46,10 @@ async function checkPendingActions(socketPath, tmp) {
     fs.mkdirSync(path.dirname(file));
     // The stub consumes each flag once. Fail if a previous flag survived.
     const mark = (flag) => fs.writeFileSync(flag, '', {flag: 'wx'});
+    function flagged(flag, ...args) {
+        mark(flag);
+        return action(...args);
+    }
     const assertAbsent = (name) => assert.throws(() => fs.readFileSync(name), {code: 'ENOENT'});
     const replaceQueue = (contents) => {
         const next = file + '.new';
@@ -58,8 +62,7 @@ async function checkPendingActions(socketPath, tmp) {
     }]));
     const material = [{type_of_change: 'material_change', origin_name: 'PLA', target_name: 'PETG'}];
     queue(undefined, material);
-    assert.equal((await action('continue', 503)).message, 'Missing queue tracker');
-    assert.equal((await action('cancel', 503)).message, 'Missing queue tracker');
+    for (const verb of ['continue', 'cancel']) assert.equal((await action(verb, 503)).message, 'Missing queue tracker');
     assert.equal((await override(503)).message, 'Missing queue tracker');
     replaceQueue('[{"deneb_tracker":');
     assert.equal((await action('cancel', 503)).message, 'Missing queue tracker');
@@ -87,8 +90,7 @@ async function checkPendingActions(socketPath, tmp) {
     assert.equal((await getPrinter(socketPath)).status, 'idle');
     assert.equal((await getJson(socketPath, '/cluster-api/v1/print_jobs'))[0].uuid, guid);
     for (const id of [fallbackGuid, '0', defaultGuid, guid + '/extra']) {
-        await action('continue', 409, id);
-        await action('cancel', 409, id);
+        for (const verb of ['continue', 'cancel']) await action(verb, 409, id);
         await override(409, id);
         await remove(id, 409);
     }
@@ -96,8 +98,7 @@ async function checkPendingActions(socketPath, tmp) {
         '{"force": true', '{"force": trueish}', '{"force": true} {}', '{"force": true}\0', '{}',
         'force', '{"action": "force"}'])
         assert.match((await override(400, guid, body)).message, /force/, body);
-    await action('continue', 409, guid + '/preview_image');
-    await action('cancel', 409, guid + '/preview_image');
+    for (const verb of ['continue', 'cancel']) await action(verb, 409, guid + '/preview_image');
     await remove(guid + '/preview_image', 409);
     assert.equal(fs.readFileSync(file, 'utf8'), original);
     assert.ok(!fs.existsSync(path.join(tmp, 'accepted-commands')));
@@ -106,8 +107,7 @@ async function checkPendingActions(socketPath, tmp) {
     const refused = path.join(tmp, 'refuse-idle-abort');
     const pending = () => JSON.parse(fs.readFileSync(file))[0];
     async function blockedCleanup(verb) {
-        mark(marker);
-        assert.deepEqual(await action(verb), warning);
+        assert.deepEqual(await flagged(marker, verb), warning);
         if (verb === 'cancel') fs.unlinkSync(refused); // An idle ABORT would have consumed this flag.
         assertAbsent(marker);
         assert.equal(pending().status, 'wait_user_action');
@@ -145,14 +145,12 @@ async function checkPendingActions(socketPath, tmp) {
 
     queue(7, material);
     const lost = path.join(tmp, 'lose-pending-reply');
-    mark(lost);
-    assert.deepEqual(await action('continue'), unknown);
+    assert.deepEqual(await flagged(lost, 'continue'), unknown);
     assert.deepEqual(await action('continue'), unknown);
     assert.equal(pending().status, 'wait_user_action');
     // An unanswered idle check is safe to repeat. The earlier start is not.
     const idleLost = path.join(tmp, 'idle-reply-lost');
-    mark(idleLost);
-    assert.equal((await action('cancel', 503)).message, 'Failed to cancel print');
+    assert.equal((await flagged(idleLost, 'cancel', 503)).message, 'Failed to cancel print');
     assertAbsent(idleLost);
     assert.equal(pending().status, 'wait_user_action');
     assert.deepEqual(await action('continue'), unknown);
@@ -163,8 +161,7 @@ async function checkPendingActions(socketPath, tmp) {
 
     // The service can be busy even while Cura's snapshot still says idle.
     queue(8, material);
-    mark(lost);
-    assert.deepEqual(await action('continue'), unknown);
+    assert.deepEqual(await flagged(lost, 'continue'), unknown);
     const queued = fs.readFileSync(file);
     const claims = fs.readFileSync(file + '.lock');
     async function preservesClaim(flag, send) {
@@ -177,8 +174,7 @@ async function checkPendingActions(socketPath, tmp) {
     const busy = path.join(tmp, 'service-busy');
     await preservesClaim(busy, () => action('cancel', 409));
     assert.deepEqual(await action('continue'), unknown);
-    const beforeClear = accepted();
-    assert.equal(beforeClear.length, 7);
+    const beforeClear = expectFields(accepted(), {length: 7});
     assert.equal(beforeClear.at(-1), 'JOB');
     // The Web snapshot is idle, but the service may already be preparing
     // the job. A busy service or lost confirmation must preserve the claim.
@@ -228,20 +224,17 @@ async function checkPendingActions(socketPath, tmp) {
         const early = {message: 'Pause is not possible yet. The print has to heat the nozzle first.'};
         const sent = accepted();
         mark(preparing);
-        assert.deepEqual(await action('pause', 409), early);
-        assert.deepEqual(await state('pause', 409), early);
+        for (const send of [action, state]) assert.deepEqual(await send('pause', 409), early);
         assert.deepEqual(accepted(), sent);
         fs.unlinkSync(preparing);
-        assert.deepEqual(await action('pause'), {message: 'OK'});
-        assert.deepEqual(await state('pause'), {message: 'OK'});
+        for (const send of [action, state]) assert.deepEqual(await send('pause'), {message: 'OK'});
         assert.deepEqual(accepted(), [...sent, 'PAUSE', 'PAUSE']);
         // So does a Resume that waits for a material change, or for the answer after it.
         const open = {message: 'Resume is not possible yet. Finish the material change on the touchscreen first.'};
         for (const reason of ['material-changing', 'material-asked']) {
             const waiting = path.join(tmp, reason);
             mark(waiting);
-            assert.deepEqual(await action('resume', 409), open);
-            assert.deepEqual(await state('resume', 409), open);
+            for (const send of [action, state]) assert.deepEqual(await send('resume', 409), open);
             fs.unlinkSync(waiting);
         }
         assert.deepEqual(accepted(), [...sent, 'PAUSE', 'PAUSE']);
@@ -256,11 +249,9 @@ async function checkPendingActions(socketPath, tmp) {
         // An explicit refusal permits a retry. Immediate repeats for
         // this job must send just one scoped ABORT, even across callers.
         const beforeStop = accepted();
-        mark(refused);
-        await action('stop', 503);
+        await flagged(refused, 'stop', 503);
         assertAbsent(refused);
-        assert.deepEqual(await action('stop'), {message: 'OK'});
-        assert.deepEqual(await action('stop'), {message: 'OK'});
+        for (let i = 0; i < 2; i++) assert.deepEqual(await action('stop'), {message: 'OK'});
         assert.deepEqual(accepted(), [...beforeStop, 'ABORT']);
         // Active DELETE is a separate scoped abort, even during Stop cooldown.
         assert.equal(await remove(guid, 204), '');
@@ -274,8 +265,7 @@ async function checkPendingActions(socketPath, tmp) {
 
         fs.unlinkSync(path.join(tmp, 'replacement-job'));
         queue(11, material);
-        mark(lost);
-        assert.deepEqual(await action('stop'), unknown);
+        assert.deepEqual(await flagged(lost, 'stop'), unknown);
         assert.equal(pending().uuid, guid);
         assert.deepEqual(accepted(), [...beforeStop, 'ABORT', 'ABORT', 'ABORT', 'ABORT']);
     } finally {
@@ -402,10 +392,8 @@ async function checkHeader(socketPath, tmp, store) {
 }
 
 function getPrinter(socketPath, timeout = 2000) {
-    return getJson(socketPath, '/cluster-api/v1/printers', timeout).then((records) => {
-        assert.equal(records.length, 1);
-        return records[0];
-    });
+    return getJson(socketPath, '/cluster-api/v1/printers', timeout)
+        .then(records => expectFields(records, {length: 1})[0]);
 }
 
 const extruders = '/api/v1/printer/heads/0/extruders';
@@ -486,8 +474,7 @@ async function checkNetwork(socketPath, tmp, store) {
     // interface list, a radio that cannot be checked, or a station or all of
     // sysfs hidden.
     interfaces(wired, wireless);
-    await flag('wireless-failed', unavailable);
-    await flag('fail-interfaces', unavailable);
+    for (const key of ['wireless-failed', 'fail-interfaces']) await flag(key, unavailable);
     fs.rmdirSync(path.join(station, 'phy80211'));
     assert.equal((await network()).wifi.connected, false);
     fs.symlinkSync('phy80211', path.join(station, 'phy80211'));
@@ -708,8 +695,7 @@ exit 1
             assert.equal(await read(), fallback);
             await cached(fallback);
         }
-        fs.unlinkSync(path.join(tmp, 'override/ultimaker'));
-        fs.unlinkSync(path.join(tmp, 'delta/ultimaker'));
+        for (const file of ['override/ultimaker', 'delta/ultimaker']) fs.unlinkSync(path.join(tmp, file));
         // A cold failure must not fall through to the alternate GUID.
         await checkCache('ultimaker.option.host_guid', {
             value: config, missing: firmware, cold: defaultGuid, warm: guid, fallback: fallbackGuid,
@@ -736,7 +722,4 @@ exit 1
     assert.match(api.log, /deneb-api: upload answered with HTTP 409: .*Another print job is already pending/);
 }
 
-main().catch((error) => {
-    console.error(error);
-    process.exitCode = 1;
-});
+main().catch(reportFailure);

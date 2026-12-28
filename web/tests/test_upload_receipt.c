@@ -30,6 +30,5 @@ int main(void)
     EXPECT_RESULT(symlinkat("missing", dir, ".deneb-web-receipts"), 0, upload_reserve(dir, key) < 0);
     assert(unlinkat(dir, ".deneb-web-receipts", 0) == 0);
     close(dir);
-    assert(rmdir(path) == 0);
-    return 0;
+    return CHECKED_VALUE(rmdir(path) == 0, 0);
 }

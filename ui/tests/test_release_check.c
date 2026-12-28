@@ -11,11 +11,9 @@ static deneb_release_result_t parse(const char *reply, size_t length, const char
     return deneb_release_parse(reply, length, installed, stable);
 }
 
-static deneb_release_result_t parse_text(const char *reply, const char *installed,
-                                         char stable[DENEB_RELEASE_SIZE])
-{
-    return parse(reply, strlen(reply), installed, stable);
-}
+FIXTURE_REPLY(static deneb_release_result_t parse_text(const char *reply, const char *installed,
+                                         char stable[DENEB_RELEASE_SIZE]),
+              parse(reply, strlen(reply), installed, stable))
 
 /* A refused reply shows no version. */
 static void refused(const char *reply, size_t length)
@@ -98,8 +96,7 @@ static void hostile_replies(void)
     refused(NULL, 9);
 
     /* Overlong replies just under and at the buffer size. */
-    char edge[64];
-    memset(edge, '1', sizeof(edge));
+    FIXTURE_FILL(char, edge, 64, '1');
     memcpy(edge + 35, "\n200", 4);
     refused(edge, 39);
     memcpy(edge + 36, "\n200", 4);
@@ -108,10 +105,10 @@ static void hostile_replies(void)
 
 static void comparisons(void)
 {
-    static const struct {
+    FOR_FIXTURE_ROWS(i, cases, (static const struct {
         const char *stable, *installed;
         deneb_release_result_t result;
-    } cases[] = {
+    }),
         {"1.2.3", "1.2.3", DENEB_RELEASE_CURRENT},
         {"1.2.4", "1.2.3", DENEB_RELEASE_NEWER},
         {"1.3.0", "1.2.3", DENEB_RELEASE_NEWER},
@@ -153,8 +150,7 @@ static void comparisons(void)
         {"1.2.3", "01.2.3", DENEB_RELEASE_DEVELOPMENT},
         {"1.2.3", "1000000.0.0", DENEB_RELEASE_DEVELOPMENT},
         {"0.0.1", "unknown", DENEB_RELEASE_DEVELOPMENT},
-    };
-    for (size_t i = 0; i < sizeof(cases) / sizeof(*cases); ++i) {
+    ) {
         char reply[40], stable[DENEB_RELEASE_SIZE];
         int n = fixture_length(reply, "%s\n200", cases[i].stable);
         deneb_release_result_t result = parse(reply, (size_t)n, cases[i].installed, stable);

@@ -24,7 +24,7 @@ module.exports = async function checkNotices(root, request, web, token) {
     const fields = {};
     const writes = [];
     let agree = false, question, reads = 0, failRead = false;
-    const context = {
+    const Deneb = loadScripts({
         document: {
             addEventListener() {},
             getElementById: id => fields[id],
@@ -45,8 +45,7 @@ module.exports = async function checkNotices(root, request, web, token) {
             return {status: response.status, ok: response.status === 200,
                 json: async () => JSON.parse(response.data)};
         }
-    };
-    const Deneb = loadScripts(context, 'api', 'ui', 'network', 'app', 'i18n');
+    }, 'api', 'ui', 'network', 'app', 'i18n');
     Deneb.i18n.strings = require('../www/locales/en.json');
     for (const [, id] of Deneb.ui.pages.jobs().matchAll(/id="([^"]+)"/g))
         if (!id.startsWith('jobs-') || id === 'jobs-notices') fields[id] = {};

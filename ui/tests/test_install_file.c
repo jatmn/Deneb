@@ -23,8 +23,7 @@ static const char key[] = "test-key";
  * for Ed25519 only to check that the classifier asks before parsing. */
 static void sign_bytes(const unsigned char *bytes, size_t length, const char *label, uint8_t out[64])
 {
-    deneb_sha256_t sha;
-    deneb_sha256_init(&sha);
+    PREPARE_FIXTURE(deneb_sha256_t sha, deneb_sha256_init(&sha));
     deneb_sha256_update(&sha, bytes, length);
     deneb_sha256_final(&sha, out);
     memset(out + 32, 0, 32);
@@ -37,8 +36,7 @@ static bool verify_fake(void *context, int fd, uint64_t length, const uint8_t si
     ++verify_calls;
     unsigned char *copy = fixture_alloc(length ? length : 1);
     bool ok = install_read_at(fd, copy, length, 0);
-    uint8_t expected[64];
-    sign_bytes(copy, length, context, expected);
+    PREPARE_FIXTURE(uint8_t expected[64], sign_bytes(copy, length, context, expected));
     free(copy);
     return ok && !memcmp(expected, signature, 64);
 }
@@ -51,8 +49,7 @@ static void envelope_with(const char *metadata, const char *digits)
     char *length = fixture_text(21, "%08zu", strlen(metadata));
     put(digits ? digits : length, 8);
     put("DENEB002", 8);
-    uint8_t signature[64];
-    sign_bytes(data, used, key, signature);
+    PREPARE_FIXTURE(uint8_t signature[64], sign_bytes(data, used, key, signature));
     put(signature, 64);
 }
 
@@ -75,8 +72,7 @@ static void signed_update(const char *fw_board, const char *board, const char *o
 static int write_file(const char *name, const unsigned char *bytes, size_t length)
 {
     int fd = open(name, O_RDWR | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
-    assert(fd >= 0 && write(fd, bytes, length) == (ssize_t)length);
-    return fd;
+    return CHECKED_VALUE(fd >= 0 && write(fd, bytes, length) == (ssize_t)length, fd);
 }
 
 static enum install_file_kind identify_from(const char *name, off_t fail_at)
@@ -87,16 +83,14 @@ static enum install_file_kind identify_from(const char *name, off_t fail_at)
     fail_from = fail_at;
     enum install_file_kind kind = install_file_identify(fd, (uint64_t)st.st_size);
     fail_fd = -1;
-    assert(!close(fd));
-    return kind;
+    return CHECKED_VALUE(!close(fd), kind);
 }
 
 static enum install_file_kind classify_named(const char *name, const struct install_file_verifier *verifier)
 {
     int fd = checked_fd(open(name, O_RDONLY | O_CLOEXEC));
     enum install_file_kind kind = install_file_classify(fd, verifier, NULL);
-    assert(!close(fd));
-    return kind;
+    return CHECKED_VALUE(!close(fd), kind);
 }
 
 static void expect(const char *name, enum install_file_kind identified, enum install_file_kind final)
@@ -111,15 +105,11 @@ static void expect(const char *name, enum install_file_kind identified, enum ins
     assert(kind == final);
 }
 
-static void store(const char *name)
-{
-    assert(!close(write_file(name, data, used)));
-}
+FIXTURE_ACTION(static void store(const char *name), assert(!close(write_file(name, data, used))))
 
 static void store_and_expect(const char *name, enum install_file_kind identified, enum install_file_kind final)
 {
-    store(name);
-    expect(name, identified, final);
+    OBSERVE_AFTER(store(name), expect(name, identified, final));
 }
 
 static void tar_member(const char *name, char type, size_t size, bool gnu, bool corrupt)
@@ -146,17 +136,13 @@ static void tar_end(void)
     put(zero, sizeof(zero));
 }
 
-static void check_crc(void)
-{
-    assert(deneb_crc32((const unsigned char *)"123456789", 9) == 0xcbf43926U);
-}
+FIXTURE_ACTION(static void check_crc(void), assert(deneb_crc32((const unsigned char *)"123456789", 9) == 0xcbf43926U))
 
 static const char *classify_reason(const char *name, struct install_file_report *report)
 {
     int fd = checked_fd(open(name, O_RDONLY | O_CLOEXEC));
     install_file_classify(fd, &trusted, report);
-    assert(!close(fd));
-    return report->reason ? report->reason : "";
+    return CHECKED_VALUE(!close(fd), report->reason ? report->reason : "");
 }
 
 static void check_deneb(void)
@@ -196,14 +182,13 @@ static void check_deneb(void)
 
     /* Both the verdict without a report and the reason printed by the host checkers. */
     struct install_file_report report;
-    const struct { const char *fw, *board, *os, *controller, *reason; } wrong[] = {
+    FOR_FIXTURE_ROWS(i, wrong, (const struct { const char *fw, *board, *os, *controller, *reason; }),
         {"ultimaker_um2-connect", "onion,omega2p", "1.10.0", "2022.4.4", "invalid update metadata"},
         {"onion_omega2p", "ultimaker,um2-connect", "1.10.0", "2022.4.4", "printer profile required"},
         {"ultimaker_um2-connect", "ultimaker,um2-connect", "01.2.3", "2022.4.4", "version components"},
         {"ultimaker_um2-connect", "ultimaker,um2-connect", "1.2", "2022.4.4", "version components"},
         {"ultimaker_um2-connect", "ultimaker,um2-connect", "1.10.0", "2022.4.5", "controller package version"},
-    };
-    for (size_t i = 0; i < sizeof(wrong) / sizeof(*wrong); ++i) {
+    ) {
         signed_update(wrong[i].fw, wrong[i].board, wrong[i].os, wrong[i].controller);
         store_and_expect("wrong.deneb", INSTALL_FILE_DENEB_UNVERIFIED, INSTALL_FILE_WRONG_BOARD_OR_LAYOUT);
         assert(strstr(classify_reason("wrong.deneb", &report), wrong[i].reason));
@@ -212,11 +197,10 @@ static void check_deneb(void)
     /* Signed payload damage, each resealed so that only one check fails:
      * header CRC, kernel CRC, the fwtool CRC itself, SquashFS magic,
      * version and size, and a kernel extent past the filesystem. */
-    const struct { size_t offset; bool header, fwtool; } damage[] = {
+    FOR_FIXTURE_ROWS(i, damage, (const struct { size_t offset; bool header, fwtool; }),
         {35, false, true}, {64, true, true}, {0, true, false}, {68, true, true},
         {68 + 28, true, true}, {68 + 44, true, true}, {15, true, true},
-    };
-    for (size_t i = 0; i < sizeof(damage) / sizeof(*damage); ++i) {
+    ) {
         payload("ultimaker_um2-connect");
         if (damage[i].fwtool)
             data[damage[i].offset] ^= damage[i].offset == 15 ? 0x40 : 1;
@@ -226,8 +210,7 @@ static void check_deneb(void)
             memset(data + 4, 0, 4);
             set_be32(4, crc32_ieee(data, 64));
         }
-        if (damage[i].fwtool)
-            set_be32(used - 12, crc32_ieee(data, used - 16) ^ 0xffffffffU);
+        INJECT_WHEN(damage[i].fwtool, set_be32(used - 12, crc32_ieee(data, used - 16) ^ 0xffffffffU));
         envelope_with(metadata_for("ultimaker,um2-connect", "1.10.0", "2022.4.4"), NULL);
         store_and_expect("layout.deneb", INSTALL_FILE_DENEB_UNVERIFIED, INSTALL_FILE_WRONG_BOARD_OR_LAYOUT);
     }
@@ -289,15 +272,14 @@ static const char *profile_reason(const char *json)
     store("profile.bin");
     int fd = checked_fd(open("profile.bin", O_RDONLY | O_CLOEXEC));
     const char *reason = install_file_check_layout(fd, used, NULL);
-    assert(!close(fd));
-    return reason;
+    return CHECKED_VALUE(!close(fd), reason);
 }
 
 /* The fwtool record is read as JSON: whitespace inside strings, escaped
  * quotes and backslashes, member order and extra members are all valid. */
 static void check_profile(void)
 {
-    static const char *const valid[] = {
+    FOR_FIXTURE_ROWS(i, valid, (static const char *const),
         "{\"metadata_version\":\"1.1\",\"compat_version\":\"1.0\",\"supported_devices\":"
         "[\"ultimaker,um2-connect\"],\"version\":{\"target\":\"ramips/mt76x8\",\"board\":\"ultimaker_um2-connect\"}}",
         /* An escaped quote, then spaced members that must still be found. */
@@ -308,14 +290,13 @@ static void check_profile(void)
         "{\"note\":\"dir\\\\\", \"version\":{\"dist\":\"OpenWrt\", \"board\":\"ultimaker_um2-connect\","
         " \"target\":\"ramips/mt76x8\"}, \"supported_devices\":[\"ultimaker,um2-connect\"],"
         " \"compat_version\":\"1.0\", \"metadata_version\":\"1.1\", \"n\": [1, {\"a\": null}]}",
-    };
-    for (size_t i = 0; i < sizeof(valid) / sizeof(*valid); ++i) {
+    ) {
         const char *reason = profile_reason(valid[i]);
         if (reason)
             fprintf(stderr, "profile %zu: %s\n", i, reason);
         assert(!reason);
     }
-    static const char *const refused[] = {
+    FOR_FIXTURE_ROWS(i, refused, (static const char *const),
         /* Required members only inside a string or a nested object. */
         "{\"note\":\"\\\"metadata_version\\\": \\\"1.1\\\"\",\"compat_version\":\"1.0\",\"supported_devices\":"
         "[\"ultimaker,um2-connect\"],\"version\":{\"target\":\"ramips/mt76x8\",\"board\":\"ultimaker_um2-connect\"}}",
@@ -332,8 +313,7 @@ static void check_profile(void)
         "{\"metadata_version\":\"1.1\",\"compat_version\":\"1.0\",\"supported_devices\":"
         "[\"ultimaker,um2-connect\"],\"version\":{\"target\":\"ramips/mt76x8\",\"board\":\"ultimaker_um2-connect\"}}{}",
         "[]",
-    };
-    for (size_t i = 0; i < sizeof(refused) / sizeof(*refused); ++i) {
+    ) {
         const char *reason = profile_reason(refused[i]);
         if (!reason || strcmp(reason, "printer profile required"))
             fprintf(stderr, "refused profile %zu: %s\n", i, reason ? reason : "accepted");
@@ -420,12 +400,11 @@ static void check_packages(void)
     /* No script, a nested script, a directory, a bad checksum, an old tar
      * without the ustar magic or a member running past the end are not
      * packages Deneb names. */
-    struct { const char *name; char type; size_t size; bool corrupt, v7; } other[] = {
+    FOR_FIXTURE_ROWS(i, other, (struct { const char *name; char type; size_t size; bool corrupt, v7; }),
         {"readme.txt", '0', 10, false, false}, {"dir/update.sh", '0', 10, false, false},
         {"update.sh", '5', 0, false, false}, {"update.sh", '0', 10, true, false},
         {"update.sh", '0', 10, false, true},
-    };
-    for (size_t i = 0; i < sizeof(other) / sizeof(*other); ++i) {
+    ) {
         reset();
         tar_member(other[i].name, other[i].type, other[i].size, false, other[i].corrupt);
         if (other[i].v7) {
@@ -464,8 +443,7 @@ static int grow_fd = -1;
 static bool verify_then_grow(void *context, int fd, uint64_t length, const uint8_t signature[64])
 {
     bool ok = verify_fake(context, fd, length, signature);
-    assert(pwrite(grow_fd, "x", 1, (off_t)length + 64) == 1);
-    return ok;
+    return CHECKED_VALUE(pwrite(grow_fd, "x", 1, (off_t)length + 64) == 1, ok);
 }
 
 static void check_change(void)
@@ -530,8 +508,7 @@ static void check_usign(void)
         put(&byte, 1);
     }
     store("signed.bin");
-    uint8_t signature[64];
-    memset(signature, 'r', 32);
+    PREPARE_FIXTURE(uint8_t signature[64], memset(signature, 'r', 32));
     memset(signature + 32, 1, 32);
     FIXTURE_OUTPUT(bool error, usign_run("0", signature, &error) && !error);
     size_t length;
@@ -551,8 +528,7 @@ static void check_usign(void)
     assert(!usign_run("2", signature, &error) && error);
     assert(!usign_run("signal", signature, &error) && error);
     /* S at or above the group order is refused before usign starts. */
-    uint8_t high[64];
-    memcpy(high, signature, 64);
+    PREPARE_FIXTURE(uint8_t high[64], memcpy(high, signature, 64));
     memcpy(high + 32, group_order, 32);
     assert(!usign_run("0", high, &error) && !error && access("usign-message", F_OK));
     EXPECT_AFTER(high[32] = 0xec, usign_run("0", high, &error) && !error);
@@ -566,17 +542,15 @@ static void check_usign(void)
     fail_fd = -1;
     assert(!close(fd));
     /* A missing program or a missing or malformed key. */
-    const char *const keys[] = {
+    FOR_FIXTURE_ROWS(i, keys, (const char *const),
         "missing.pub",
         "RWQxMjM0NTY3OGtra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tr\n",
         "untrusted comment: test key\nRWQxMjM0NTY3OGtra2tra2tra2tra2tra2tra2tra2tra2tra2tra2t\n",
         "untrusted comment: test key\nRWQxMjM0NTY3OGtra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tr\nx",
         "untrusted comment: test key\nUlcxMjM0NTY3OGtra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tr\n",
         "untrusted comment: test key\nRWQxMjM0NTY3OGtra2tra2tra2tra2tra2tra2tra2tra2tra2tra2t=\n",
-    };
-    for (size_t i = 0; i < sizeof(keys) / sizeof(*keys); ++i) {
-        if (i)
-            write_text("bad.pub", keys[i]);
+    ) {
+        INJECT_WHEN(i, write_text("bad.pub", keys[i]));
         struct install_file_usign broken = {"./usign", i ? "bad.pub" : keys[0], false};
         fd = open("signed.bin", O_RDONLY | O_CLOEXEC);
         assert(fd >= 0 && !install_file_usign_verify(&broken, fd, 100000, signature) && broken.error);

@@ -32,8 +32,7 @@ WRAP_HOST_CALL(struct dirent *, readdir, DIR *dir)
         return NULL;
     }
     struct dirent *entry = __real_readdir(dir);
-    if (entry && job_type >= 0 && !strncmp(entry->d_name, "job", 3))
-        entry->d_type = job_type;
+    INJECT_WHEN(entry && job_type >= 0 && !strncmp(entry->d_name, "job", 3), entry->d_type = job_type);
     if (entry && remove_candidate && !strcmp(entry->d_name, "gone.gcode")) {
         entry->d_type = DT_REG;
         assert(!unlinkat(dirfd(dir), entry->d_name, 0));
@@ -107,8 +106,7 @@ static void check_file_sources(void)
     numbered_files(jobs, MAX_FILES, MAX_FILES + 1, 0666, "", 0);
     assert(!scan_device_files(true) && file_count == MAX_FILES && more_files);
     check_slow_page();
-    print_file_entry_t first[MAX_FILES];
-    memcpy(first, file_entries, sizeof(first));
+    FIXTURE_COPY(print_file_entry_t, first, MAX_FILES, file_entries);
     file_offset = MAX_FILES;
     const int types[] = {DT_UNKNOWN, DT_REG};
     for (int i = 0; i < 2; ++i) {
@@ -131,8 +129,7 @@ static void check_file_sources(void)
     assert(!close(open("usb/new.gcode", O_WRONLY | O_CREAT | O_EXCL, 0600)));
     file_offset = MAX_FILES;
     assert(!scan_device_files(false) && file_count == MAX_FILES && more_files && local_files);
-    file_offset += MAX_FILES;
-    assert(!scan_device_files(false) && file_count == 1 && !more_files && local_files);
+    EXPECT_AFTER(file_offset += MAX_FILES, !scan_device_files(false) && file_count == 1 && !more_files && local_files);
     assert(!strncmp(file_entries[0].path, "local/", 6));
     file_offset = 0;
     assert(!scan_device_files(true) && file_count == 1 && !strcmp(file_entries[0].name, "new.gcode"));
@@ -161,8 +158,7 @@ int main(void)
             EXPECT_FLAG(strstr(message, "4 GB minimum"), true, strstr(message, "8 GB recommended"));
         }
         EXPECT_WHEN(state == DENEB_SD_CHANGED, strstr(message, "No data erased"));
-        if (state == DENEB_SD_PREPARING)
-            assert(strstr(message, "Keep power on") && strstr(message, "Reopen Print"));
+        EXPECT_WHEN(state == DENEB_SD_PREPARING, strstr(message, "Keep power on") && strstr(message, "Reopen Print"));
         if (state == DENEB_SD_READ_ONLY || state == DENEB_SD_NO_VOLUME)
             assert(strstr(message, "another microSD card"));
     }

@@ -148,8 +148,7 @@ static void model_move(const char *line)
         double top = fmin(fmax(m.real[Z], m.real[Z] + to[Z] - m.planned[Z]), TOP);
         m.counted = fmax(m.counted, m.sound[Z] && m.given[Z] && !m.near[Z] ? top : TOP);
     }
-    bool unsettled[4];
-    memcpy(unsettled, m.near, sizeof(unsettled));
+    FIXTURE_COPY(bool, unsettled, 4, m.near);
     float end[4], before[4];
     memcpy(end, m.at, sizeof(end));
     memcpy(before, m.planned, sizeof(before));
@@ -282,8 +281,7 @@ static int lines;
 static bool complain(const char *what)
 {
     fprintf(stderr, "%s\n", what);
-    for (int i = 0; i < lines; i++)
-        fprintf(stderr, "  %s\n", program[i]);
+    RUN_RANGE(int, i, 0, lines, fprintf(stderr, "  %s\n", program[i]));
     fprintf(stderr, "  reported %g %g %g %g, starts at %g %g %g %g, really %g %g %g\n",
             m.at[X], m.at[Y], m.at[Z], m.at[E], m.planned[X], m.planned[Y], m.planned[Z],
             m.planned[E], m.real[X], m.real[Y], m.real[Z]);
@@ -421,8 +419,7 @@ static void test_leftover_filament(void)
     };
     begin(false);
     m.at[E] = m.planned[E] = -20;
-    for (size_t i = 0; i < sizeof(job) / sizeof(*job); i++)
-        run(job[i]);
+    RUN_TABLE(i, job, run(job[i]));
     assert(m.printed > 0);
 }
 
@@ -430,7 +427,7 @@ static void test_leftover_filament(void)
  * first line and takes back with the others. All of it starts at E0 and Z1. */
 static void test_feed_and_retract(void)
 {
-    static const struct { const char *lines[5]; double printed; } jobs[] = {
+    FOR_FIXTURE_ROWS(i, jobs, (static const struct { const char *lines[5]; double printed; }),
         {{"G3 X115 Y10 E5", "G2 X105 Y0 I-5 J-5 E0"}, 1},
         {{"G3 X115 Y10 E5", "G3 X105 Y0 Z3 E0"}, 2},   /* exactly two lines */
         {{"G3 X115 Y10 E5", "G3 X105 Y0 Z2.9 E0"}, 0}, /* only one, which feeds nothing */
@@ -440,11 +437,9 @@ static void test_feed_and_retract(void)
         {{"G3 E5", "G2 J-10430.776 E0", "G0 Z4", "G1 E3"}, 4},
         /* All but one line in 62 of the 5 mm went in, so this is no new filament. */
         {{"G3 E5", "G2 J-10 E0", "G0 Z4", "G1 E4.9"}, 1},
-    };
-    for (size_t i = 0; i < sizeof(jobs) / sizeof(*jobs); i++) {
+    ) {
         begin(false);
-        for (size_t p = 0; p < sizeof(prepare) / sizeof(*prepare); p++)
-            run(prepare[p]);
+        RUN_TABLE(p, prepare, run(prepare[p]));
         for (size_t n = 0; jobs[i].lines[n]; n++)
             run(jobs[i].lines[n]);
         assert(fabs(m.printed - jobs[i].printed) < 0.001 || complain("prints elsewhere"));
@@ -455,7 +450,7 @@ static void test_feed_and_retract(void)
 /* Filament that returns with a difference, in one spot at Z1. */
 static void test_tiny_amounts(void)
 {
-    static const struct { const char *lines[10]; double highest; } jobs[] = {
+    FOR_FIXTURE_ROWS(i, jobs, (static const struct { const char *lines[10]; double highest; }),
         /* The last micrometer can count, but not the travel after it. */
         {{"G1 X110 E1", "G1 E0", "G92 E0", "G1 E1.001", "G0 Z203"}, 1},
         {{"G1 X110 E1", "G1 E0", "G1 E1.0009", "G0 Z203"}, 1},
@@ -466,11 +461,9 @@ static void test_tiny_amounts(void)
         {{"G1 X110 E1", "M83", "G0 Z203", "G1 E0.0004", "G1 E0.0004", "G1 E0.0004"}, 203},
         {{"G1 X110 E1", "M83", "G0 Z203", "G1 E0.0008", "G1 E-2", "G1 E2.0008"}, 203},
         {{"G1 X110 E1", "M83", "G0 Z203", "G1 X111 E0.0004"}, 203}, /* a thin line */
-    };
-    for (size_t i = 0; i < sizeof(jobs) / sizeof(*jobs); i++) {
+    ) {
         begin(false);
-        for (size_t p = 0; p < sizeof(prepare) / sizeof(*prepare); p++)
-            run(prepare[p]);
+        RUN_TABLE(p, prepare, run(prepare[p]));
         for (size_t n = 0; jobs[i].lines[n]; n++)
             run(jobs[i].lines[n]);
         assert(fabs(t.highest - jobs[i].highest) < 0.001 || complain("counts otherwise"));
@@ -482,8 +475,7 @@ static void run_prime(size_t nozzle)
     deneb_gcode_rewrite_t prime;
     float ratio = strtof(deneb_print_profile_nozzle_choice(nozzle)->size, NULL) / 0.4f;
     assert(deneb_gcode_rewrite_special("G280", ratio, &prime) == 1 && prime.count == 13);
-    for (size_t i = 0; i < prime.count; i++)
-        run(prime.commands[i]);
+    RUN_RANGE(size_t, i, 0, prime.count, run(prime.commands[i]));
 }
 
 /* The prime feeds on its way from Z2 to Z6, then pulls 6.5 mm back higher up,
@@ -493,11 +485,9 @@ static void test_prime(void)
     for (size_t nozzle = 0; nozzle < deneb_print_profile_nozzle_choice_count(); nozzle++) {
         for (int relative_e = 0; relative_e <= 1; relative_e++) {
             begin(false);
-            for (size_t p = 0; p < sizeof(prepare) / sizeof(*prepare); p++)
-                run(prepare[p]);
+            RUN_TABLE(p, prepare, run(prepare[p]));
             run("G0 X20 Y5");
-            if (relative_e)
-                run("M83");
+            INJECT_WHEN(relative_e, run("M83"));
             EXPECT_AFTER(run_prime(nozzle), deneb_position_tracker_trusted(&t));
             assert(t.position[X] == 20 && t.position[Y] == 15 && t.position[Z] == 2);
             assert(t.position[E] == -6.5f && t.pulled_back == 6.5f && t.feedrate == 9000);
@@ -518,9 +508,7 @@ static void test_random_programs(void)
     memset(&seen, 0, sizeof(seen));
     for (int n = 0; n < 50000; n++) {
         begin(pick(2));
-        for (size_t p = 0; p < sizeof(prepare) / sizeof(*prepare); p++)
-            if (n % 4 || pick(4))
-                run(prepare[p]);
+        RUN_TABLE(p, prepare, INJECT_WHEN(n % 4 || pick(4), run(prepare[p])));
         for (int i = 0; i < 40; i++) {
             if (!pick(80)) {
                 run_prime((size_t)pick(4));
@@ -552,15 +540,13 @@ static void check_arc(const char *line, bool runs, const char *then, bool recove
     snprintf(arc, sizeof(arc), "%s%s", line, strchr(line, 'E') ? "" : " E1");
     t = (deneb_position_tracker_t){0};
     deneb_position_tracker_start_job(&t);
-    for (size_t p = 0; p < sizeof(prepare) / sizeof(*prepare); p++)
-        deneb_position_tracker_sent(&t, prepare[p]);
+    RUN_TABLE(p, prepare, deneb_position_tracker_sent(&t, prepare[p]));
     deneb_position_tracker_sent(&t, "G0 X105 Y100");
     deneb_position_tracker_sent(&t, arc);
     for (int i = X; i <= E; i++)
         to[i] = word(arc, "XYZE"[i], &value) ? value : from[i];
     EXPECT_FLAG(!runs || arc_lines(arc, from, to), true, deneb_position_tracker_trusted(&t) == runs);
-    if (then)
-        deneb_position_tracker_sent(&t, then);
+    INJECT_WHEN(then, deneb_position_tracker_sent(&t, then));
     EXPECT_AFTER(deneb_position_tracker_sent(&t, "G0 X100 Y100 Z2"), deneb_position_tracker_trusted(&t) == recovers);
 }
 
@@ -597,15 +583,12 @@ static void test_arcs(void)
         /* These make the reported position of the other axes the real one. */
         {"G28 X", false}, {"G28 Z", false}, {"G92 Y100", false}, {"G92 Z1", false},
     };
-    for (size_t i = 0; i < sizeof(edges) / sizeof(*edges); i++)
-        check_arc(edges[i].arc, edges[i].runs, NULL, true);
-    for (size_t i = 0; i < sizeof(then) / sizeof(*then); i++)
-        check_arc("G3 X115 Y110 E5", false, then[i].command, then[i].recovers);
+    RUN_TABLE(i, edges, check_arc(edges[i].arc, edges[i].runs, NULL, true));
+    RUN_TABLE(i, then, check_arc("G3 X115 Y110 E5", false, then[i].command, then[i].recovers));
 
     /* A full circle or nothing, but without filament both come to the same. */
     begin(false);
-    for (size_t p = 0; p < sizeof(prepare) / sizeof(*prepare); p++)
-        run(prepare[p]);
+    RUN_TABLE(p, prepare, run(prepare[p]));
     assert(run("G3 X105 Y0 I10"));
 
     /* After homing, nothing tells whether this arc changes the height. */
@@ -650,7 +633,7 @@ static void test_arcs(void)
 /* What outlives a job. */
 static void test_tracker(void)
 {
-    static const struct { const char *line; bool same_job, next_job; } cases[] = {
+    FOR_FIXTURE_ROWS(i, cases, (static const struct { const char *line; bool same_job, next_job; }),
         {"M900 K1", false, true}, {"M206 X1", false, true}, {"M206 X0 Y0 Z0", true, true},
         {"M206 X", true, true}, {"M206 X1E1", false, true}, {"M502", false, false},
         {"M12001 X1", false, false}, {"M84 E", true, true}, {"M84", false, true},
@@ -661,8 +644,7 @@ static void test_tracker(void)
         {"G0 X-1", false, true}, {"M104 S200", true, true}, {"G1 X1 Y", false, true},
         {"G2 X115 Y10 I0 J10", true, true}, {"G3 X105 Y0 I5 E1", false, true},
         {"G2 X115 I", false, true},
-    };
-    for (size_t i = 0; i < sizeof(cases) / sizeof(*cases); i++) {
+    ) {
         t = (deneb_position_tracker_t){0};
         for (int job = 0; job < 2; job++) {
             deneb_position_tracker_start_job(&t);
@@ -670,8 +652,7 @@ static void test_tracker(void)
                 assert(!deneb_position_tracker_trusted(&t));
                 deneb_position_tracker_sent(&t, prepare[p]);
             }
-            bool trusted = !job || cases[i].next_job;
-            assert(deneb_position_tracker_trusted(&t) == trusted);
+            FIXTURE_RESULT(bool trusted, !job || cases[i].next_job, deneb_position_tracker_trusted(&t) == trusted);
             if (!job) {
                 deneb_position_tracker_sent(&t, cases[i].line);
                 assert(deneb_position_tracker_trusted(&t) == cases[i].same_job);
@@ -691,8 +672,7 @@ static void test_tracker(void)
         deneb_position_tracker_start_job(&t);
         for (size_t p = 0; p < sizeof(prepare) / sizeof(*prepare); p++) {
             const char *line = p == 1 ? cleared[i].prepared : prepare[p];
-            if (line)
-                deneb_position_tracker_sent(&t, line);
+            INJECT_WHEN(line, deneb_position_tracker_sent(&t, line));
         }
         deneb_position_tracker_sent(&t, cleared[i].set);
         deneb_position_tracker_sent(&t, "G0 X105 Y0 Z1");

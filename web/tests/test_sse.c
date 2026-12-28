@@ -17,10 +17,7 @@ bool backend_zmq_poll(void)
     return poll_result;
 }
 
-const printer_state_t *backend_zmq_get_state(void)
-{
-    return &printer_state;
-}
+FIXTURE_REPLY(const printer_state_t *backend_zmq_get_state(void), &printer_state)
 
 int api_print_job_prepare_upload(const char *boundary, const char *upload_path,
                                  api_print_upload_t *upload STUB_UNUSED, http_response_t *resp STUB_UNUSED,
@@ -28,8 +25,7 @@ int api_print_job_prepare_upload(const char *boundary, const char *upload_path,
 {
     assert(strcmp(boundary, "status-fixture") == 0);
     assert(strcmp(upload_path, UPLOAD_FD_PREFIX "17") == 0);
-    assert(!atomic_load(cancelled));
-    return 0;
+    return CHECKED_VALUE(!atomic_load(cancelled), 0);
 }
 
 upload_result_t api_print_job_commit_upload(api_print_upload_t *upload STUB_UNUSED, http_response_t *resp)
@@ -66,15 +62,13 @@ static void test_upload_status_pending(void)
     uploads[0] = (upload_t){ .client_fd = -1, .temp_fd = -1,
                              .request = calloc(1, sizeof(upload_request_t)) };
     assert(uploads[0].request);
-    preparation.upload = &uploads[0];
-    EXPECT_AFTER(preparation.prepared = 0, collect_print_upload(true));
+    INPUT_STEP(preparation.upload, &uploads[0], EXPECT_AFTER(preparation.prepared = 0, collect_print_upload(true)));
     assert(!preparation.upload && status_polls == 2);
 }
 
 static void test_event_wait(void)
 {
-    const uint64_t now = (uint64_t)UINT32_MAX + 1;
-    assert(next_wait_ms(now, -1) == -1);
+    FIXTURE_RESULT(const uint64_t now, (uint64_t)UINT32_MAX + 1, next_wait_ms(now, -1) == -1);
 
     printer_state.connected = true;
     printer_state.last_update_ms = (uint32_t)(now - 100);
@@ -96,8 +90,7 @@ static void test_event_wait(void)
     FIXTURE_OUTPUT(uint64_t notification, read(fd, &notification, sizeof(notification)) == sizeof(notification));
     assert(pthread_join(preparation.thread, NULL) == 0 && preparation.prepared);
 
-    signal_handler(SIGTERM);
-    assert(!running && epoll_wait(epoll_fd, &ready, 1, 0) == 1 && ready.data.fd == fd);
+    EXPECT_AFTER(signal_handler(SIGTERM), !running && epoll_wait(epoll_fd, &ready, 1, 0) == 1 && ready.data.fd == fd);
     assert(close(atomic_exchange(&wake_fd, -1)) == 0);
     running = true;
     preparation.upload = NULL;
@@ -129,8 +122,7 @@ static void test_http_wait(void)
     int extra = socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0);
     assert(extra >= 0 && connect(extra, (struct sockaddr *)&addr, len) == 0);
     handle_accept();
-    char response[128] = {0};
-    assert(read(extra, response, sizeof(response) - 1) > 0);
+    FIXTURE_OUTPUT(char response[128] = {0}, read(extra, response, sizeof(response) - 1) > 0);
     assert(!strcmp(response, "HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"));
     assert(read(extra, response, sizeof(response)) == 0);
     close(extra);
@@ -199,26 +191,21 @@ int main(void)
 
     ++status_revision;
     EXPECT_AFTER(sse_push_status(now + SSE_PUSH_INTERVAL_MS - 1), snapshot_requests == 1);
-    for (int i = 0; i < MAX_SSE_CLIENTS; ++i)
-        assert_quiet(peers[i][1]);
+    RUN_RANGE(int, i, 0, MAX_SSE_CLIENTS, assert_quiet(peers[i][1]));
 
     now += SSE_PUSH_INTERVAL_MS;
     EXPECT_AFTER(sse_push_status(now), snapshot_requests == 2);
-    for (int i = 0; i < MAX_SSE_CLIENTS; ++i)
-        assert_event(peers[i][1], status_event);
+    RUN_RANGE(int, i, 0, MAX_SSE_CLIENTS, assert_event(peers[i][1], status_event));
 
     now += SSE_PUSH_INTERVAL_MS;
     sse_push_status(now);
-    for (int i = 0; i < MAX_SSE_CLIENTS; ++i)
-        assert_quiet(peers[i][1]);
+    RUN_RANGE(int, i, 0, MAX_SSE_CLIENTS, assert_quiet(peers[i][1]));
     now += SSE_KEEPALIVE_MS;
     sse_push_status(now);
-    for (int i = 0; i < MAX_SSE_CLIENTS; ++i)
-        assert_event(peers[i][1], "event: ping\ndata: 1\n\n");
+    RUN_RANGE(int, i, 0, MAX_SSE_CLIENTS, assert_event(peers[i][1], "event: ping\ndata: 1\n\n"));
 
     ++status_revision;
-    for (int i = 0; i < MAX_SSE_CLIENTS; ++i)
-        close(peers[i][1]);
+    RUN_RANGE(int, i, 0, MAX_SSE_CLIENTS, close(peers[i][1]));
     now += SSE_PUSH_INTERVAL_MS;
     EXPECT_AFTER(sse_push_status(now), sse_client_count == 0);
     EXPECT_RANGE(int, i, 0, MAX_SSE_CLIENTS, fcntl(peers[i][0], F_GETFD) == -1 && errno == EBADF);

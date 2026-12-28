@@ -12,10 +12,7 @@ static deneb_print_service_t svc;
 static int wire[2];
 static deneb_pending_job_file_state_t queue;
 
-deneb_pending_job_file_state_t __wrap_deneb_pending_job_file_state_default(void)
-{
-    return queue;
-}
+FIXTURE_REPLY(deneb_pending_job_file_state_t __wrap_deneb_pending_job_file_state_default(void), queue)
 
 static int send_frame(const char *frame, const char *expected)
 {
@@ -29,8 +26,7 @@ static bool ready(void)
 {
     unsigned before = svc.flow.sent_count;
     int rc = send_frame("CHECK_COLD<{}", NULL);
-    assert(svc.flow.sent_count == before);
-    return !rc;
+    return CHECKED_VALUE(svc.flow.sent_count == before, !rc);
 }
 
 static void start_probe(void)
@@ -50,8 +46,7 @@ static void reply_to_probe(const char *line, bool numbered)
     assert(write(wire[1], packet, strlen(packet)) == (ssize_t)strlen(packet));
     FIXTURE_OUTPUT(deneb_motion_runtime_t runtime, !deneb_service_context_motion_runtime(&svc, &runtime));
     EXPECT_POSITIVE(deneb_motion_runtime_poll(&runtime), !ready()); /* The position probe is still outstanding. */
-    while (deneb_flow_inflight(&svc.flow))
-        assert(deneb_flow_handle_response(&svc.flow, "ok", NULL) == 1);
+    DRIVE_WHILE(deneb_flow_inflight(&svc.flow), assert(deneb_flow_handle_response(&svc.flow, "ok", NULL) == 1));
 }
 
 static void sample(const char *line, bool numbered)
@@ -79,12 +74,11 @@ int main(void)
         EXPECT_AFTER(sample(bad_input, true), !ready());
     }
     /* The same displayed readings can have different CHECK_COLD results. */
-    const char *rounded[] = {
+    FOR_FIXTURE_ROWS(i, rounded, (const char *),
         "T0:49.96/0@0 B49.96/0@0\n",
         "T0:50.04/0@0 B49.96/0@0\n",
         "T0:49.96/0@0 B50.04/0@0\n"
-    };
-    for (size_t i = 0; i < sizeof(rounded) / sizeof(*rounded); i++) {
+    ) {
         char payload[1536];
         sample(rounded[i], true);
         assert(deneb_status_serialize_payload(&svc.status, payload, sizeof(payload)) > 0);
@@ -96,8 +90,7 @@ int main(void)
     EXPECT_AFTER(sample(cold, true), ready());
     EXPECT_AFTER(queue = DENEB_PENDING_JOB_UNTRACKED, !ready());
     EXPECT_AFTER(queue = DENEB_PENDING_JOB_TRACKED, !ready());
-    queue = DENEB_PENDING_JOB_ABSENT;
-    EXPECT_AFTER(svc.status.manual_state = DENEB_MANUAL_RUNNING, !ready());
+    INPUT_STEP(queue, DENEB_PENDING_JOB_ABSENT, EXPECT_AFTER(svc.status.manual_state = DENEB_MANUAL_RUNNING, !ready()));
     EXPECT_AFTER(svc.status.manual_state = DENEB_MANUAL_CANCELLING, !ready());
     svc.status.manual_state = DENEB_MANUAL_COMPLETE;
 #define BLOCKED(field, value) do { svc.field = value; assert(!ready()); svc.field = 0; } while (0)
@@ -151,6 +144,5 @@ int main(void)
     close(wire[1]);
     deneb_print_service_close(&svc);
     assert(!unlink(DENEB_MAINTENANCE_LOCK));
-    assert(!chdir("..") && !rmdir(dir));
-    return 0;
+    return CHECKED_VALUE(!chdir("..") && !rmdir(dir), 0);
 }

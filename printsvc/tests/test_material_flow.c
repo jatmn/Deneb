@@ -41,8 +41,7 @@ static void sample(const char *line)
 
 static void ack(void)
 {
-    while (deneb_flow_inflight(&svc.flow))
-        assert(deneb_flow_handle_response(&svc.flow, "ok", NULL) == 1);
+    DRIVE_WHILE(deneb_flow_inflight(&svc.flow), assert(deneb_flow_handle_response(&svc.flow, "ok", NULL) == 1));
     svc.flow.moves_made = svc.move_check.waiting; /* so its report says */
 }
 
@@ -62,12 +61,10 @@ enum { PANEL_FRAME_SIZE = 1536 };
 
 static int panel_read(deneb_backend_status_state_t *panel, size_t capacity)
 {
-    char frame[PANEL_FRAME_SIZE];
-    assert(capacity <= sizeof(frame));
+    FIXTURE_OUTPUT(char frame[PANEL_FRAME_SIZE], capacity <= sizeof(frame));
     FIXTURE_RESULT(int n, deneb_status_serialize_frame(&svc.status, frame, capacity), n > 6 && (size_t)n < capacity);
     assert(!strncmp(frame, "10001<", 6) && frame[n - 1] == '}');
-    assert(!deneb_status_state_apply_json_span(panel, NULL, frame + 6, n - 6, NULL, 0, NULL, 0));
-    return n;
+    return CHECKED_VALUE(!deneb_status_state_apply_json_span(panel, NULL, frame + 6, n - 6, NULL, 0, NULL, 0), n);
 }
 
 static void check_panel_sample(bool ready)
@@ -89,8 +86,7 @@ static int panel_phase(void)
 {
     deneb_backend_status_state_t panel = {0};
     panel_read(&panel, PANEL_FRAME_SIZE);
-    assert(!panel.material_phase || panel.manual_state == DENEB_MANUAL_RUNNING);
-    return panel.material_phase;
+    return CHECKED_VALUE(!panel.material_phase || panel.manual_state == DENEB_MANUAL_RUNNING, panel.material_phase);
 }
 
 /* What the controller has received since the last call */
@@ -145,10 +141,8 @@ static void write_settings(const char *dir, const char *size, const char *older,
     assert(!chmod(path, 0700));
 }
 
-static void set_nozzle(const char *dir, const char *size)
-{
-    write_settings(dir, size, DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID, "");
-}
+FIXTURE_ACTION(static void set_nozzle(const char *dir, const char *size),
+               write_settings(dir, size, DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID, ""))
 
 /* All lines reached the controller, in this order. */
 static void in_order(const char *sent, const char *const *lines)
@@ -318,8 +312,7 @@ static void check_occupied_plate(void)
         svc.status.plate_id = failed ? 0 : 27;
         svc.plate_restore_failed = failed;
         for (int parked = 1; parked >= 0; parked--) {
-            if (!parked)
-                deneb_gcode_control_position_lost(&svc);
+            INJECT_WHEN(!parked, deneb_gcode_control_position_lost(&svc));
             assert(action("set", 200, 210) < 0);
             EXPECT_TABLE(i, moves, action(moves[i], 210, 210) < 0);
         }
@@ -369,8 +362,7 @@ static void check_load_end(void)
         EXPECT_AFTER(sample("T0:209/210\n"), svc.gcode_queue_active && svc.status.head_t_set == 210);
         drain();
         const char *sent = sent_lines();
-        end[0] = done ? "M401" : "M400";
-        EXPECT_AFTER(in_order(sent, end), done || !strstr(sent, "M401"));
+        INPUT_STEP(end[0], done ? "M401" : "M400", EXPECT_AFTER(in_order(sent, end), done || !strstr(sent, "M401")));
         assert(!svc.status.head_t_set && svc.status.state == DENEB_PRINT_STATE_IDLE);
         assert(action("finish", 0, 0) < 0);
     }
@@ -382,8 +374,7 @@ static void check_load_end(void)
 int main(int argc, char **argv)
 {
     assert(argc == 2);
-    char tools[] = "/tmp/deneb-material-nozzle-XXXXXX";
-    assert(mkdtemp(tools) && !setenv("PATH", tools, 1));
+    FIXTURE_OUTPUT(char tools[] = "/tmp/deneb-material-nozzle-XXXXXX", mkdtemp(tools) && !setenv("PATH", tools, 1));
     set_nozzle(tools, "0.4");
     assert(!socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0, wire));
     deneb_print_service_init(&svc);
@@ -427,8 +418,7 @@ int main(int argc, char **argv)
     FOR_EACH_TEXT(bad_input, "T0:207/210\n", "T0:235.1/210\n", "T0:210/0\n",
             "T0:207.99/210\n", "T0:210/210.01\n", /* display rounding must not authorize a move */
             "T0:210\n", "T0:210/210x\n", "T0:nan/210\n", "T0:inf/210\n", "T0:bad\n") {
-        svc.status.head_t_set = 210;
-        measured("T0:210/210\n");
+        INPUT_STEP(svc.status.head_t_set, 210, measured("T0:210/210\n"));
         measured(bad_input);
         EXPECT_AFTER(check_panel_sample(false), action("unload", 210, 210) < 0 && !svc.gcode_queue_active);
     }
@@ -439,10 +429,8 @@ int main(int argc, char **argv)
     assert(deneb_material_temperature_ready(262.1f, 260));
     assert(!deneb_material_temperature_ready(261, 261));
     assert(!deneb_material_temperature_ready(210, NAN));
-    measured("T0:213/210@0 B25/0@0\n");
-    check_panel_sample(true);
-    measured("T0:208/210@0 B25/0@0\n");
-    check_panel_sample(true);
+    OBSERVE_AFTER(measured("T0:213/210@0 B25/0@0\n"), check_panel_sample(true));
+    OBSERVE_AFTER(measured("T0:208/210@0 B25/0@0\n"), check_panel_sample(true));
     svc.status.material_sample_ms -= DENEB_STATUS_STALE_MS;
     EXPECT_AFTER(check_panel_sample(false), action("unload", 210, 210) < 0);
     measured("T0:208/210@0 B25/0@0\n");
@@ -470,8 +458,7 @@ int main(int argc, char **argv)
         }
     }
     EXPECT_AFTER(set_nozzle(tools, "0.4"), !action("unload", 210, 210));
-    char retry[sizeof(last_frame)];
-    strcpy(retry, last_frame);
+    PREPARE_FIXTURE(char retry[sizeof(last_frame)], strcpy(retry, last_frame));
     EXPECT_STRING(svc.gcode_queue[3], "G1 E-360 F300", !strcmp(svc.gcode_queue[4], "M400"));
     assert(action("set", 0, 210) < 0 && action("load", 210, 210) < 0);
     hold();
@@ -488,8 +475,7 @@ int main(int argc, char **argv)
     long long now = deneb_service_context_monotonic_ms();
     assert(svc.material_drain_ms > now + 175000 && svc.material_drain_ms <= now + 182000);
     assert(deneb_job_control_cancel_manual(&svc, prior, reply, sizeof(reply)) < 0);
-    cancel(false);
-    check_panel_sample(false);
+    OBSERVE_AFTER(cancel(false), check_panel_sample(false));
     EXPECT_AFTER(heat(), !action("feed", 210, 210)); /* does not wait for the stopped load */
     drain();
     measured("T0:210/210\n");
@@ -501,16 +487,14 @@ int main(int argc, char **argv)
         set_nozzle(tools, sizes[i][0]);
         EXPECT_RESULT(action("load", 210, 210), 0, !strcmp(svc.gcode_queue[3], sizes[i][1]));
         hold();
-        svc.material_drain_ms = 1;
-        drain();
+        INPUT_STEP(svc.material_drain_ms, 1, drain());
         EXPECT_AFTER(heat(), !action("feed", 210, 210) && !strcmp(svc.gcode_queue[3], sizes[i][2]));
         drain();
         measured("T0:210/210\n");
         /* Unloading does not press filament through the nozzle. */
         assert(!action("unload", 210, 210) && !strcmp(svc.gcode_queue[3], "G1 E-360 F300"));
         hold();
-        svc.material_drain_ms = 1;
-        drain();
+        INPUT_STEP(svc.material_drain_ms, 1, drain());
         measured("T0:210/210\n");
     }
     assert(!action("load", 210, 210));
@@ -529,6 +513,5 @@ int main(int argc, char **argv)
     assert(action("set", 0, 190) < 0);
     EXPECT_RESULT(action("set", 0, 210), 0, !svc.status.head_t_set);
     close_fixture_pair(wire);
-    assert(!unlink(fixture_text(64, "%s/uci", tools)) && !rmdir(tools));
-    return 0;
+    return CHECKED_VALUE(!unlink(fixture_text(64, "%s/uci", tools)) && !rmdir(tools), 0);
 }

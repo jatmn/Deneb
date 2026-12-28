@@ -18,6 +18,11 @@
 #include <time.h>
 #include <unistd.h>
 
+/* Check a fixture's precondition before yielding the value. Include the
+ * proposed result in a failure and never evaluate it on the failure path. */
+#define CHECKED_VALUE(condition, result) \
+    (assert((condition) && "before returning " #result), (result))
+
 /* Linker --wrap calls must agree with the real function, including
  * variadic and callback parameters. Give both symbols one signature. */
 #define WRAP_HOST_CALL(result, name, ...) \
@@ -66,6 +71,45 @@
     } \
 } while (0)
 
+/* One local case table and its loop. The table supplies its own bound.
+ * Parenthesize the element type to allow commas in anonymous records.
+ * Keep qualifiers and storage duration at the call site. */
+#define FIXTURE_ROW_TYPE(...) __VA_ARGS__
+#ifdef DENEB_TEST_TRACE_INPUTS
+static inline bool trace_fixture_row(const char *file, int line, const char *table, size_t index)
+{
+    int saved = errno;
+    fprintf(stderr, "%s:%d: %s[%zu]\n", file, line, table, index);
+    errno = saved;
+    return true;
+}
+#define FIXTURE_ROW(table, index) trace_fixture_row(__FILE__, __LINE__, #table, index)
+#else
+#define FIXTURE_ROW(table, index) true
+#endif
+
+#define FOR_FIXTURE_ROWS(index, table, type, ...) \
+    FIXTURE_ROW_TYPE type table[] = {__VA_ARGS__}; \
+    for (size_t index = 0; index < sizeof(table) / sizeof(*table) && FIXTURE_ROW(table, index); ++index)
+
+/* Drive an indexed stimulus rather than checking an expression as in
+ * EXPECT_RANGE. Report the index before entering a callback or wait.
+ * Use the caller's counter type. Bounds can change during the test. */
+#define RUN_RANGE(type, index, first, end, step) do { \
+    for (type index = (first); index < (end) && FIXTURE_ROW(step, index); ++index) \
+        step; \
+} while (0)
+#define RUN_TABLE(index, table, step) \
+    RUN_RANGE(size_t, index, 0, sizeof(table) / sizeof(*(table)), step)
+
+/* Unbounded simulations have their own deadline or peer. Trace the wait
+ * once, without adding a limit or taking an extra sample of the condition. */
+#define DRIVE_WHILE(pending, step) do { \
+    TRACE_INPUT("while " #pending " run " #step); \
+    while (pending) \
+        step; \
+} while (0)
+
 /* Walk a table of strings once, including any NULL test inputs. */
 #define FOR_EACH_TEXT(value, ...) \
     for (const char *const fixture_inputs[] = {__VA_ARGS__}, *const *fixture_cursor = fixture_inputs, *value; \
@@ -76,13 +120,75 @@
 /* Host callbacks keep the full interface even when the stub needs only part. */
 #define STUB_UNUSED __attribute__((unused))
 
-/* Deliver one simulated input before the event that consumes it. Pass this
- * step to EXPECT_AFTER, EXPECT_SCREEN or EXPECT_MOTION so that their failure
- * reports identify the injected field and value as well as the event. */
+/* A callback can fail inside the simulated event, before the caller checks
+ * its effect. Build with -DDENEB_TEST_TRACE_INPUTS to see which input led
+ * there. Log expressions only. Never sample the device or the clock twice. */
+#ifdef DENEB_TEST_TRACE_INPUTS
+#define TRACE_INPUT(message) do { \
+    int saved_input_errno = errno; \
+    fprintf(stderr, "%s:%d: %s: %s\n", __FILE__, __LINE__, __func__, (message)); \
+    errno = saved_input_errno; \
+} while (0)
+#else
+#define TRACE_INPUT(message) ((void)0)
+#endif
+
 #define INPUT_STEP(field, value, event) do { \
+    TRACE_INPUT(#field " = " #value " before " #event); \
     (field) = (value); \
     event; \
 } while (0)
+
+/* One report can change both halves of a reading (for example the
+ * reported temperature and its setpoint). Trace them as one sample,
+ * update in wire order and keep every other field from the last sample.
+ * Use the address once, including when selecting a particular record. */
+#define REPORT_PAIR(record, first, second) do { \
+    __typeof__(&(record)) fixture_record = &(record); \
+    TRACE_INPUT(#record ": " #first ", " #second); \
+    fixture_record->first; \
+    fixture_record->second; \
+} while (0)
+
+/* Read a corresponding pair from one report. Check the first member
+ * before reading the second, and name the source in both diagnostics. */
+#define EXPECT_REPORT_PAIR(record, first, second) do { \
+    __typeof__(&(record)) fixture_record = &(record); \
+    CHECK_FIXTURE(fixture_record->first, #record, #first); \
+    CHECK_FIXTURE(fixture_record->second, #record, #second); \
+} while (0)
+
+/* A probe can itself wait, consume a reply or verify several fields. Show
+ * whether we entered the probe or stalled in the initiating operation. */
+#define OBSERVE_AFTER(operation, probe) do { \
+    TRACE_INPUT("start " #operation); \
+    operation; \
+    TRACE_INPUT("checking " #probe); \
+    probe; \
+} while (0)
+
+/* Retain the real function signature, even for a fixed reply. Trace the
+ * callback before evaluating the reply (it can call another fixture). */
+#define FIXTURE_REPLY(signature, result) \
+    signature { \
+        TRACE_INPUT("reply with " #result); \
+        return (result); \
+    }
+#define FIXTURE_ACTION(signature, effect) \
+    signature { \
+        TRACE_INPUT("perform " #effect); \
+        effect; \
+    }
+
+/* Record which optional event or failure actually fired. Never re-run a
+ * trigger: some remove a marker, consume input or advance a fault counter. */
+#define INJECT_WHEN(trigger, event) do { \
+    if (trigger) { \
+        TRACE_INPUT("when " #trigger " run " #event); \
+        event; \
+    } \
+} while (0)
+#define RETURN_WHEN(trigger, reply) INJECT_WHEN(trigger, return (reply))
 
 /* Keep the operation in the failure report. The same output buffer or
  * simulated device often survives many steps of one scenario. */
@@ -152,6 +258,18 @@
     binding = (operation); \
     CHECK_FIXTURE((check), #binding " from " #operation, #check)
 
+/* Unchecked initializers (e.g. array snapshots and widget bounds) can
+ * themselves enter callbacks. Trace the producer with its destination. */
+#define PREPARE_FIXTURE(destination, producer) \
+    destination; \
+    TRACE_INPUT("prepare " #destination " with " #producer); \
+    producer
+
+#define FIXTURE_FILL(type, name, size, byte) \
+    PREPARE_FIXTURE(type name[size], memset(name, byte, sizeof(name)))
+#define FIXTURE_COPY(type, name, size, from) \
+    PREPARE_FIXTURE(type name[size], memcpy(name, from, sizeof(name)))
+
 /* For output parameters include the destination type and array bound in
  * failures. Retain automatic storage and do not prefill unread bytes. */
 #define FIXTURE_OUTPUT(destination, check) \
@@ -195,8 +313,7 @@ checked_text(char *out, size_t size, const char *format, ...)
     va_start(args, format);
     int length = vsnprintf(out, size, format, args);
     va_end(args);
-    assert(length >= 0 && (size_t)length < size);
-    return out;
+    return CHECKED_VALUE(length >= 0 && (size_t)length < size, out);
 }
 
 /* Scratch text lives until the end of the calling block. Use fixture_format
@@ -207,8 +324,7 @@ checked_text(char *out, size_t size, const char *format, ...)
 /* Some callers also need the emitted byte count for the next write. */
 static inline int fixture_count(int length, size_t size)
 {
-    assert(length > 0 && (size_t)length < size);
-    return length;
+    return CHECKED_VALUE(length > 0 && (size_t)length < size, length);
 }
 
 #define fixture_length(array, ...) \
@@ -219,8 +335,7 @@ static inline void prepend_tools(const char *dir, const char *path)
 {
     assert(path);
     size_t size = strlen(dir) + strlen(path) + 2;
-    char *search = malloc(size);
-    assert(search);
+    FIXTURE_RESULT(char *search, malloc(size), search);
     checked_text(search, size, "%s:%s", dir, path);
     assert(!setenv("PATH", search, 1));
     free(search);
@@ -232,27 +347,23 @@ static inline void prepend_tools(const char *dir, const char *path)
 
 static inline char *checked_dir(char *dir)
 {
-    assert(dir);
-    return dir;
+    return CHECKED_VALUE(dir, dir);
 }
 
 static inline char *enter_workdir(char *dir)
 {
-    assert(!chdir(dir));
-    return dir;
+    return CHECKED_VALUE(!chdir(dir), dir);
 }
 
 static inline pid_t fixture_fork(void)
 {
-    pid_t pid = fork();
-    assert(pid >= 0);
+    FIXTURE_RESULT(pid_t pid, fork(), pid >= 0);
     return pid;
 }
 
 static inline void expect_child_exit(pid_t pid, int code)
 {
-    int status;
-    assert(waitpid(pid, &status, 0) == pid);
+    FIXTURE_OUTPUT(int status, waitpid(pid, &status, 0) == pid);
     assert(WIFEXITED(status) && WEXITSTATUS(status) == code);
 }
 
@@ -270,8 +381,7 @@ static inline int fixture_descriptor(int fd, const char *operation, const char *
 {
     if (fd < 0)
         fprintf(stderr, "%s:%d: %s returned %d\n", file, line, operation, fd);
-    assert(fd >= 0);
-    return fd;
+    return CHECKED_VALUE(fd >= 0, fd);
 }
 
 /* Keep short writes visible, including on streams with injected errors. */
@@ -291,29 +401,25 @@ static inline void replace_fixture_fd(int fd, int target)
 
 static inline void *fixture_alloc(size_t size)
 {
-    void *data = malloc(size);
-    assert(data);
+    FIXTURE_RESULT(void *data, malloc(size), data);
     return data;
 }
 
 static inline FILE *fixture_scratch(void)
 {
-    FILE *file = tmpfile();
-    assert(file);
+    FIXTURE_RESULT(FILE *file, tmpfile(), file);
     return file;
 }
 
 /* Acquire the competing writer before asking the service to use the resource. */
 static inline int hold_exclusive(int fd)
 {
-    assert(fd >= 0 && !flock(fd, LOCK_EX | LOCK_NB));
-    return fd;
+    return CHECKED_VALUE(fd >= 0 && !flock(fd, LOCK_EX | LOCK_NB), fd);
 }
 
 static inline FILE *fixture_stream(const char *path, const char *mode)
 {
-    FILE *file = fopen(path, mode);
-    assert(file);
+    FIXTURE_RESULT(FILE *file, fopen(path, mode), file);
     return file;
 }
 

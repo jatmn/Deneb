@@ -12,8 +12,7 @@ static int fail_fd = -1;
 static off_t fail_from;
 static ssize_t test_pread(int fd, void *buffer, size_t length, off_t offset)
 {
-    if (fd == fail_fd && offset + (off_t)length > fail_from)
-        return fail_syscall(EIO);
+    RETURN_WHEN(fd == fail_fd && offset + (off_t)length > fail_from, fail_syscall(EIO));
     return pread(fd, buffer, length, offset);
 }
 
@@ -28,8 +27,7 @@ static void put(const void *bytes, size_t length)
 {
     if (used + length > capacity) {
         capacity = (used + length) * 2;
-        data = realloc(data, capacity);
-        assert(data);
+        EXPECT_AFTER(data = realloc(data, capacity), data);
     }
     memcpy(data + used, bytes, length);
     used += length;
@@ -69,11 +67,9 @@ static size_t payload_profile(const char *json, unsigned filesystem_padding)
     fs[28] = 4;
     /* SquashFS bytes_used, little-endian. */
     uint32_t bytes = sizeof(fs) + filesystem_padding;
-    for (int i = 0; i < 4; ++i)
-        fs[40 + i] = bytes >> (8 * i);
+    RUN_RANGE(int, i, 0, 4, fs[40 + i] = bytes >> (8 * i));
     put(fs, sizeof(fs));
-    static const unsigned char block[4096];
-    assert(!(filesystem_padding % sizeof(block)));
+    FIXTURE_OUTPUT(static const unsigned char block[4096], !(filesystem_padding % sizeof(block)));
     for (unsigned i = 0; i < filesystem_padding; i += sizeof(block))
         put(block, sizeof(block));
     size_t info = used;

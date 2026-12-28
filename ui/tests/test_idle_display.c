@@ -46,8 +46,7 @@ static uint16_t advance(uint32_t ms)
 
 static void press(lv_indev_t *device, bool down)
 {
-    pressed = down;
-    lv_indev_read(device);
+    INPUT_STEP(pressed, down, lv_indev_read(device));
     advance(250);
 }
 
@@ -79,10 +78,9 @@ int main(void)
 
     /* A busy or unavailable printer wakes immediately on the next tick
      * and starts a new idle interval before it may dim again. */
-    bool *busy[] = {&blocked, &stopping, &status.has_error, &status.is_paused,
+    FOR_FIXTURE_ROWS(i, busy, (bool *),&blocked, &stopping, &status.has_error, &status.is_paused,
                     &status.is_printing, &status.native_active, &status.native_stop_allowed,
-                    &status.nozzle_temp_missing, &status.bed_temp_missing};
-    for (size_t i = 0; i < sizeof(busy) / sizeof(busy[0]); ++i) {
+                    &status.nozzle_temp_missing, &status.bed_temp_missing) {
         assert(advance(60000) == first);
         EXPECT_AFTER(*busy[i] = true, advance(250) == 0xffff);
         assert(advance(180000) == 0xffff);
@@ -90,10 +88,8 @@ int main(void)
     }
     assert(advance(60000) == first);
     EXPECT_AFTER(status.connected = false, advance(250) == 0xffff);
-    status.connected = true;
-    EXPECT_AFTER(status.nozzle_temp_set = 190, advance(180000) == 0xffff);
-    status.nozzle_temp_set = 0;
-    EXPECT_AFTER(status.bed_temp_cur = 60, advance(180000) == 0xffff);
+    INPUT_STEP(status.connected, true, EXPECT_AFTER(status.nozzle_temp_set = 190, advance(180000) == 0xffff));
+    INPUT_STEP(status.nozzle_temp_set, 0, EXPECT_AFTER(status.bed_temp_cur = 60, advance(180000) == 0xffff));
     status.bed_temp_cur = 23;
     EXPECT_AFTER(page = "app.name", advance(60000) == first);
     EXPECT_AFTER(page = "notice.title", advance(250) == 0xffff);
@@ -110,8 +106,7 @@ int main(void)
         assert(advance(60000) == second);
         assert(advance(60000) == third);
         EXPECT_AFTER(status.bed_temp_cur = 50, advance(250) == 0xffff);
-        status.bed_temp_cur = 23;
-        EXPECT_AFTER(status.nozzle_temp_missing = true, advance(180000) == 0xffff);
+        INPUT_STEP(status.bed_temp_cur, 23, EXPECT_AFTER(status.nozzle_temp_missing = true, advance(180000) == 0xffff));
         status.nozzle_temp_missing = false;
     }
     lv_deinit();

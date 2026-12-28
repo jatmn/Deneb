@@ -49,8 +49,7 @@ static int test_zmq_poll(zmq_pollitem_t *items, int nitems, long timeout)
     if (g_stop_on_long_poll) {
         g_long_poll_calls++;
         g_last_poll_timeout = timeout;
-        if (g_stop_ptr)
-            *g_stop_ptr = 1;
+        INJECT_WHEN(g_stop_ptr, *g_stop_ptr = 1);
         return 0;
     }
     return zmq_poll(items, nitems, timeout);
@@ -87,8 +86,7 @@ static int check_status_write(int state, const char *expected)
 {
     write_status_file(state, "");
     FILE *fp = fopen(g_test_status_file, "rb");
-    char report[128] = "";
-    assert(fp && fread(report, 1, sizeof(report), fp) == strlen(expected));
+    FIXTURE_OUTPUT(char report[128] = "", fp && fread(report, 1, sizeof(report), fp) == strlen(expected));
     assert(!ferror(fp) && !fclose(fp) && !strcmp(report, expected));
     return g_status_close_count;
 }
@@ -133,8 +131,7 @@ int main(void)
     void *input = zmq_socket(ctx, ZMQ_PAIR);
     void *output = zmq_socket(ctx, ZMQ_PAIR);
     EXPECT_RESULT(zmq_bind(input, "inproc://deneb-retry"), 0, zmq_connect(output, "inproc://deneb-retry") == 0);
-    int timeout = 1000;
-    assert(zmq_setsockopt(output, ZMQ_RCVTIMEO, &timeout, sizeof(timeout)) == 0);
+    FIXTURE_RESULT(int timeout, 1000, zmq_setsockopt(output, ZMQ_RCVTIMEO, &timeout, sizeof(timeout)) == 0);
     bool want_connect = false;
     bool connect_requested = false;
     const char *bridge = "deneb/df-bridge/123";

@@ -15,8 +15,7 @@ static uint16_t pixels[240][320];
 WRAP_HOST_CALL(ssize_t, read, int fd, void *data, size_t length)
 {
     if (fragment) {
-        if (++read_calls == 1)
-            return fail_syscall(EINTR);
+        RETURN_WHEN(++read_calls == 1, fail_syscall(EINTR));
         if (length > 3)
             length = 3;
     }
@@ -48,11 +47,7 @@ FILE *__wrap_popen(const char *command, const char *mode)
     return f;
 }
 
-int __wrap_pclose(FILE *f)
-{
-    assert(!fclose(f));
-    return command_status;
-}
+FIXTURE_REPLY(int __wrap_pclose(FILE *f), CHECKED_VALUE(!fclose(f), command_status))
 
 static void check_id(const char *id, bool expect_code)
 {
@@ -83,8 +78,7 @@ static void check_id(const char *id, bool expect_code)
 
 static void check(const char *content, const char *prefix)
 {
-    if (content)
-        put_text(DENEB_OS_RELEASE, "wx", content);
+    INJECT_WHEN(content, put_text(DENEB_OS_RELEASE, "wx", content));
     lv_obj_t *page = screen_about.create();
     lv_obj_update_layout(page);
     lv_obj_t *card = lv_obj_get_child(page, 0);
@@ -94,10 +88,9 @@ static void check(const char *content, const char *prefix)
     assert(!strcmp(lv_label_get_text(name), "Deneb RAM"));
     assert(!strcmp(lv_label_get_text(revision), DENEB_VERSION));
     /* A complete label string can still scroll through a clipped viewport. */
-    lv_point_t size;
-    lv_text_get_size(&size, DENEB_VERSION, lv_obj_get_style_text_font(revision, 0),
+    PREPARE_FIXTURE(lv_point_t size, lv_text_get_size(&size, DENEB_VERSION, lv_obj_get_style_text_font(revision, 0),
                      lv_obj_get_style_text_letter_space(revision, 0), 0,
-                     LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+                     LV_COORD_MAX, LV_TEXT_FLAG_NONE));
     lv_area_t visible;
     EXPECT_AFTER(lv_obj_get_content_coords(revision, &visible), lv_obj_area_is_visible(revision, &visible));
     EXPECT_FLAG(lv_area_get_width(&visible) >= size.x && lv_area_get_height(&visible) >= size.y, true,
@@ -158,24 +151,17 @@ int main(int argc, char **argv)
     put_text("locales/fr.json", "wx", "{\"about.description\":\"Description en français\"}");
     EXPECT_RESULT(locale_set("fr"), 0, !strcmp(locale_get("about.description"), "Description en français"));
     check("DISTRIB_RELEASE='25.12.6'\n", "OpenWrt 25.12.6  /  Linux ");
-    assert(!unlink("locales/fr.json") && !rmdir("locales"));
-    check_notices(argv[1]);
+    OBSERVE_AFTER(assert(!unlink("locales/fr.json") && !rmdir("locales")), check_notices(argv[1]));
     address = "02:11:22:33:44:55";
     deneb_guid = "F10DB942-D39B-4666-B2B1-6302C7CD58F9";
-    host_guid = "00000000-0000-0000-0000-021122334455";
-    check_id(host_guid, true);
-    host_guid = NULL;
-    check_id("f10db942-d39b-4666-b2b1-6302c7cd58f9", true);
-    host_guid = DENEB_PRINTER_DEFAULT_GUID;
-    check_id(address, false);
-    host_guid = "00000000-0000-0000-0000-021122334455-extra";
-    check_id(address, false);
+    INPUT_STEP(host_guid, "00000000-0000-0000-0000-021122334455", check_id(host_guid, true));
+    INPUT_STEP(host_guid, NULL, check_id("f10db942-d39b-4666-b2b1-6302c7cd58f9", true));
+    INPUT_STEP(host_guid, DENEB_PRINTER_DEFAULT_GUID, check_id(address, false));
+    INPUT_STEP(host_guid, "00000000-0000-0000-0000-021122334455-extra", check_id(address, false));
     host_guid = deneb_guid = NULL;
     check_id(address, false);
-    address = NULL;
-    check_id(DENEB_PRINTER_UNAVAILABLE_ID, false);
-    host_guid = "00000000-0000-0000-0000-021122334455";
-    check_id(host_guid, true);
+    INPUT_STEP(address, NULL, check_id(DENEB_PRINTER_UNAVAILABLE_ID, false));
+    INPUT_STEP(host_guid, "00000000-0000-0000-0000-021122334455", check_id(host_guid, true));
     close_panel(display);
     assert(!chdir("..") && !rmdir(tmp));
 }

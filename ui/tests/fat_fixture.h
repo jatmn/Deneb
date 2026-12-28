@@ -16,8 +16,7 @@ static ino_t inode(const char *path)
 static inline int fat_hidden(int fd)
 {
     FIXTURE_OUTPUT(struct stat st, !fstat(fd, &st) && (fcntl(fd, F_GETFL) & O_ACCMODE) == O_RDONLY);
-    if (st.st_ino == unreadable)
-        return fail_syscall(EIO);
+    RETURN_WHEN(st.st_ino == unreadable, fail_syscall(EIO));
     return st.st_ino == hidden_file || st.st_ino == hidden_folder;
 }
 

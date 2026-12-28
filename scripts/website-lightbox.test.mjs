@@ -133,6 +133,10 @@ class FakeElement {
   }
 
   select() {}
+  edit(value, type = 'input') {
+    this.value = value;
+    this.dispatch(type);
+  }
   click() { this.dispatch('click'); }
 }
 
@@ -278,20 +282,24 @@ function buildNetForm(body, kind) {
   const dlBtn = root.appendChild(new FakeElement('button', { 'data-builder-download': '' }, 'Download'));
   const output = root.appendChild(new FakeElement('pre', { 'data-builder-output': '' }));
   const status = root.appendChild(new FakeElement('p', { 'data-builder-status': '', hidden: true }));
-  function edit(name, value) {
-    fields[name].value = value;
-    fields[name].dispatch(name === 'encryption' ? 'change' : 'input');
+  function edit(name, value, initial = {}) {
+    for (const [key, preset] of Object.entries(initial)) fields[key].value = preset;
+    fields[name].edit(value, name === 'encryption' ? 'change' : 'input');
   }
-  function expectDownload(name, value, enabled, label = name) {
-    edit(name, value);
+  function expectDownload(name, value, enabled, { initial, label = name } = {}) {
+    edit(name, value, initial);
     assert.equal(dlBtn.disabled, !enabled, label);
   }
-  function expectBlocked(name, value) {
-    expectDownload(name, value, false);
+  function expectBlocked(name, value, initial) {
+    expectDownload(name, value, false, { initial });
     assert.equal(copyBtn.disabled, true);
     assert.equal(status.classList.contains('is-error'), true);
   }
-  return { presets, fields, copyBtn, dlBtn, output, status, edit, expectDownload, expectBlocked };
+  function expectOutput(checks) {
+    for (const [text, present] of Object.entries(checks))
+      assert.equal(output.textContent.includes(text), present, text);
+  }
+  return { presets, fields, copyBtn, dlBtn, output, status, edit, expectDownload, expectBlocked, expectOutput };
 }
 
 test('lightbox opens, steps with prev/next and arrow keys, and hides nav for a single visible screen', () => {
@@ -362,10 +370,7 @@ test('gallery filter combines category and search query and handles both positiv
   // Changing category while searching must keep the query.
   for (const [query, matches] of [['Status', [1]], [null, []], ['network', [2]], ['nonexistent-screen', []]]) {
     if (query === null) g.buttons.settings.click();
-    else {
-      g.search.value = query;
-      g.search.dispatch('input');
-    }
+    else g.search.edit(query);
     assert.equal(g.count.textContent, 'Showing ' + matches.length + ' of 3');
     visible(...matches);
     assert.equal(g.empty.hidden, matches.length > 0);
@@ -388,8 +393,7 @@ test('searching the published gallery for setup keeps every first-run screen in 
     const { dialog, titleEl, countEl, nextBtn } = g;
     const captionEl = dialog.querySelector('.deneb-zoom-caption');
     g.buttons[group].click();
-    g.search.value = 'setup';
-    g.search.dispatch('input');
+    g.search.edit('setup');
     const shown = g.cards.filter((c) => !c.card.hidden).map((c) => c.href);
     const wanted = firstRun.map(([href]) => href);
     assert.deepEqual(shown.filter((href) => wanted.includes(href)), wanted, group);
@@ -432,15 +436,9 @@ test('builders reject malformed network syntax and firmware parser buffer overru
   wifi.expectBlocked('ssid', 'é'.repeat(16) + 'x'); // 33 UTF-8 bytes
 
   // Restore valid SSID and verify invalid country code, bad IPv4, bad netmask, bad DNS, bad hostname, bad NTP.
-  wifi.fields.ssid.value = 'ValidNet';
-  wifi.expectDownload('country', 'U', false);
-
-  wifi.fields.country.value = 'US';
-  wifi.fields.password.value = 'secret';
-  wifi.expectDownload('encryption', 'none', false);
-
-  wifi.fields.password.value = '';
-  wifi.expectDownload('encryption', 'psk2', false);
+  wifi.expectDownload('country', 'U', false, { initial: { ssid: 'ValidNet' } });
+  wifi.expectDownload('encryption', 'none', false, { initial: { country: 'US', password: 'secret' } });
+  wifi.expectDownload('encryption', 'psk2', false, { initial: { password: '' } });
 
   wifi.presets.static.click();
   assert.equal(wifi.dlBtn.disabled, false);
@@ -529,7 +527,7 @@ test('wifi builder blocks blank SSID, omits static-only fields in DHCP mode, and
 
   // Clearing SSID disables export and avoids emitting an invalid config without ssid=.
   f.expectBlocked('ssid', '   ');
-  assert.equal(f.output.textContent.includes('password='), false);
+  f.expectOutput({ 'password=': false });
   assert.equal(f.status.hidden, false);
   assert.equal(f.presets.wpa2.classList.contains('is-active'), false);
   assert.equal(f.presets.wpa2.getAttribute('aria-pressed'), 'false');
@@ -538,19 +536,16 @@ test('wifi builder blocks blank SSID, omits static-only fields in DHCP mode, and
   assert.equal(h.downloads.length, 0);
 
   // Restore SSID, enter custom DNS without static IP -> omitted with DHCP warning.
-  f.fields.ssid.value = 'WorkshopNet';
-  f.edit('dns', '1.1.1.1');
+  f.edit('dns', '1.1.1.1', { ssid: 'WorkshopNet' });
   assert.equal(f.copyBtn.disabled, false);
-  assert.equal(f.output.textContent.includes('ssid=WorkshopNet'), true);
-  assert.equal(f.output.textContent.includes('dns='), false);
+  f.expectOutput({ 'ssid=WorkshopNet': true, 'dns=': false });
   assert.equal(f.status.hidden, false);
   assert.equal(f.status.classList.contains('is-warn'), true);
 
   // Static preset sets active button and includes DNS; subsequent edit clears preset indicator.
   f.presets.static.click();
   assert.equal(f.presets.static.classList.contains('is-active'), true);
-  assert.equal(f.output.textContent.includes('ip=10.0.0.50'), true);
-  assert.equal(f.output.textContent.includes('dns=10.0.0.1 8.8.8.8'), true);
+  f.expectOutput({ 'ip=10.0.0.50': true, 'dns=10.0.0.1 8.8.8.8': true });
   assert.equal(f.status.hidden, true);
 
   f.edit('hostname', 'CustomPrinter');
@@ -563,9 +558,7 @@ test('ethernet builder omits DNS/netmask/gateway when IP is cleared and supports
 
   f.edit('ip', '');
   assert.equal(f.copyBtn.disabled, false);
-  assert.equal(f.output.textContent.includes('dns='), false);
-  assert.equal(f.output.textContent.includes('netmask='), false);
-  assert.equal(f.output.textContent.includes('gateway='), false);
+  f.expectOutput({ 'dns=': false, 'netmask=': false, 'gateway=': false });
   assert.equal(f.status.classList.contains('is-warn'), true);
 
   f.presets.dhcp.click();
@@ -577,8 +570,7 @@ test('wifi builder enforces WPA/WPA2 PSK format and normalizes tabbed DNS/NTP li
   const { wifi, eth } = networkForms(['wifi', 'eth']);
 
   // Auto + short password infers psk2 -> must be rejected.
-  wifi.fields.encryption.value = 'auto';
-  wifi.expectBlocked('password', 'short');
+  wifi.expectBlocked('password', 'short', { encryption: 'auto' });
 
   // Explicit psk also rejects <8 chars and >63 non-hex chars, accepts 64-digit hex PSK.
   wifi.expectDownload('encryption', 'psk', false);
@@ -591,7 +583,7 @@ test('wifi builder enforces WPA/WPA2 PSK format and normalizes tabbed DNS/NTP li
   wifi.edit('encryption', 'wep');
   for (const [key, ok] of [['abcd', false], ['abcde', true], ['abcdefghijklm', true],
                            ['0123456789', true], ['012345678g', false], ['a'.repeat(26), true]]) {
-    wifi.expectDownload('password', key, ok, key);
+    wifi.expectDownload('password', key, ok, { label: key });
   }
 
   // Pasted tabs in DNS and NTP are normalized to single spaces for firmware strtok(" ,;").
@@ -604,9 +596,8 @@ test('wifi builder enforces WPA/WPA2 PSK format and normalizes tabbed DNS/NTP li
   ]) {
     form.fields.dns.value = dns;
     form.expectDownload('ntp', '0.us.pool.ntp.org\t1.us.pool.ntp.org', true);
-    assert.equal(form.output.textContent.includes('dns=' + expected + '\n'), true);
-    assert.equal(form.output.textContent.includes('ntp=0.us.pool.ntp.org 1.us.pool.ntp.org\n'), true);
-    assert.equal(form.output.textContent.includes('\t'), false);
+    form.expectOutput({ ['dns=' + expected + '\n']: true,
+      'ntp=0.us.pool.ntp.org 1.us.pool.ntp.org\n': true, '\t': false });
   }
 });
 

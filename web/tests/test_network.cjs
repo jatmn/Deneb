@@ -3,8 +3,9 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const {reportFailure, expectFields} = require('./service_fixture.cjs');
 const loadScripts = require('./load_scripts.cjs');
-const {expectNow, expectSettled, expectSequence, expectMatch} = loadScripts;
+const {nextTurn, expectNow, expectSettled, expectSequence, expectMatch} = loadScripts;
 const { Blob } = require('node:buffer');
 
 const fields = Object.create(null);
@@ -60,8 +61,7 @@ const context = {
         createElement(tag) {
             assert.equal(tag, 'a');
             return {click() {
-                assert.equal(this.download, 'deneb-diagnostics.json');
-                assert.equal(this.href, 'blob:fixture');
+                expectFields(this, {download: 'deneb-diagnostics.json', href: 'blob:fixture'});
                 clicked = true;
             }};
         }
@@ -91,6 +91,14 @@ const context = {
 };
 const client = loadScripts(context, 'ui', 'network').network;
 
+function recordPost(route, requests, respond) {
+    context.Deneb.api.post = async (url, body) => {
+        assert.equal(url, '/deneb/admin/' + route);
+        requests.push(body);
+        return respond(body);
+    };
+}
+
 async function decline(button, prompt, attempts) {
     const before = attempts.length;
     confirmed = false;
@@ -118,15 +126,13 @@ async function usbFolderRefresh(dir, seen, copies) {
     card.contains = target => target === context.document.body || Object.values(fields).includes(target) ||
         rows.some(row => row.print === target);
     const part = n => ({name: 'part' + n + '.gcode', bytes: 10, id: drive.repeat(64)});
-    context.Deneb.api.post = async (url, body) => {
-        assert.equal(url, '/deneb/admin/usb');
-        seen.push(body);
+    recordPost('usb', seen, body => {
         if (scan) throw Object.assign(new Error(), {rejected: true, reason: scan});
         if (body === '0\n' + dir.name) return {files: [{folder: true, name: 'Sub'}], more: false};
         assert.ok(body === '0\n' + nested || body === '8\n' + nested, body);
         return body[0] === '0' ? {files: Array.from({length: 8}, (_, i) => part(i)), more: true} :
             {files: [part(8), part(9)], more: false};
-    };
+    });
     context.Deneb.api.put = (url, body) => { copies.push([url, body]); return copy(); };
     const reload = field('usb-reload'), active = () => context.document.activeElement;
     await client.usb(0, dir.name);
@@ -315,7 +321,7 @@ async function run() {
     let answerSpace;
     storage = () => new Promise(resolve => { answerSpace = resolve; });
     const returning = client.loadUpload();
-    expectSettled(await new Promise(resolve => setImmediate(resolve)), () => typeof answerSpace, 'function');
+    expectSettled(await nextTurn(), () => typeof answerSpace, 'function');
     assert.equal(field('upload-space').textContent, '');
     // Nor may that visit's reading, answered only after Jobs was opened once
     // more, bring such advice back before the new visit has its own.
@@ -329,7 +335,7 @@ async function run() {
     answerOld(Promise.reject(Object.assign(new Error(), {rejected: true, reason: 'changed'})));
     expectSettled(await returning, () => field('upload-space').textContent, '');
     answerConfig({image_admin: true, usb_jobs: true});
-    await new Promise(resolve => setImmediate(resolve));
+    await nextTurn();
     assert.notEqual(answerSpace, answerOld);
     assert.equal(field('upload-space').textContent, '');
     answerSpace({free_bytes: 0});
@@ -436,8 +442,7 @@ async function run() {
     const file = {name: 'fixture.txt', size: 10, arrayBuffer: async () => Buffer.from('test model')};
     function checkStopped(message, sent) {
         assert.equal(transfers.length, sent);
-        assert.equal(client.transfer, null);
-        assert.equal(client.lastResult, message);
+        expectFields(client, {transfer: null, lastResult: message});
         assert.equal(field('upload-result').textContent, message);
     }
     function expectNotSent(sent = 0, message = 'web.upload.not_sent') {
@@ -542,6 +547,7 @@ async function run() {
     }
     context.Deneb.api.post = post;
     expectSettled(await Promise.all([client.upload(), client.upload()]), () => transfers.length, 1);
+    const uploadKey = index => transfers[index].headers['Idempotency-Key'];
     const first = '1'.padStart(32, '0');
     assert.deepEqual(transfers[0].headers, {'X-Deneb-Request': '1', Authorization: 'Bearer fixture',
         'Idempotency-Key': first});
@@ -560,13 +566,13 @@ async function run() {
     assert.equal(field('upload-bytes').textContent, '');
     transfers[0].reply(201, {uuid: 'late'});
     file.name = 'fixture.gcode';
-    expectSettled(await client.upload(), () => transfers[1].headers['Idempotency-Key'], first);
+    expectSettled(await client.upload(), () => uploadKey(1), first);
     transfers[1].upload.onload();
     expectNow(() => client.cancel(), () => field('upload-cancel').disabled && client.transfer);
     assert.equal(field('upload-result').textContent, 'web.upload.waiting');
     transfers[1].reply(507);
     checkStopped('web.upload.space', 2);
-    expectSettled(await client.upload(), () => transfers[2].headers['Idempotency-Key'], first);
+    expectSettled(await client.upload(), () => uploadKey(2), first);
     assert.ok(!transfers[2].timeout);
     for (let i = 1; i <= 6; i++) {
         expectNow(() => advance(25000), () => client.transfer);
@@ -575,20 +581,19 @@ async function run() {
     transfers[2].upload.onload();
     expectNow(() => advance(119999), () => client.transfer);
     expectNow(() => advance(1), () => client.transfer, null);
-    expectSettled(await client.upload(), () => transfers[3].headers['Idempotency-Key'], first);
+    expectSettled(await client.upload(), () => uploadKey(3), first);
     assert.equal(reserved, 1);
     expectNow(() => transfers[3].reply(201, {replayed: true, accepted: true}), () => receipts.size, 0);
     checkStopped('web.upload.accepted', 4);
     assert.equal(timers.size, 0);
     await client.upload();
-    assert.notEqual(transfers[4].headers['Idempotency-Key'], first);
+    assert.notEqual(uploadKey(4), first);
     advance(29000);
     transfers[4].upload.onprogress({lengthComputable: false, loaded: 0});
     advance(1000);
     checkStopped('web.upload.unknown', 5);
     // The printer refused the declared size before publishing this upload.
-    await client.upload();
-    assert.equal(transfers[5].headers['Idempotency-Key'], transfers[4].headers['Idempotency-Key']);
+    expectSettled(await client.upload(), () => uploadKey(5), uploadKey(4));
     expectNow(() => transfers[5].reply(422), () => field('upload-result').textContent, 'web.files.bounds_outside');
     assert.equal(receipts.size, 1);
     // A browser that cannot remember the key must not send the file.
@@ -599,11 +604,7 @@ async function run() {
     expectSettled(await client.showJog(), () => field('jog-card').hidden, false);
     const request = '9223372036859876543';
     const directions = [];
-    context.Deneb.api.post = async (url, direction) => {
-        assert.equal(url, '/deneb/admin/jog');
-        directions.push(direction);
-        return {request, target: 210};
-    };
+    recordPost('jog', directions, () => ({request, target: 210}));
     confirmed = false;
     const count = calls.length;
     expectSettled(await client.jog(true), () => calls.length, count);
@@ -650,17 +651,13 @@ async function run() {
         }
     });
     const offsets = [];
-    context.Deneb.api.post = async (url, offset) => {
-        assert.equal(url, '/deneb/admin/files');
-        offsets.push(offset);
-        return offset === '0' ? {files: Array(8).fill(item), more: true} : {files: [item], more: false};
-    };
+    recordPost('files', offsets, offset =>
+        offset === '0' ? {files: Array(8).fill(item), more: true} : {files: [item], more: false});
     expectSettled(await client.files(0), () => list.row.name, item.name);
     assert.equal(list.row.size, '123 B');
     const inspect = list.row.inspect, info = list.row.info;
-    assert.equal(inspect['aria-controls'], info.id);
-    assert.equal(inspect['aria-label'], 'web.files.inspect ' + item.name);
-    assert.equal(inspect['aria-expanded'], 'false');
+    expectFields(inspect, {'aria-controls': info.id, 'aria-label': 'web.files.inspect ' + item.name,
+        'aria-expanded': 'false'});
     assert(info.hidden);
     const pageFiles = context.Deneb.api.post;
     let deliver, readingSignal;
@@ -818,24 +815,19 @@ async function run() {
     usbList.appendChild = row => { usbList.row = row; };
     const result = field('usb-result');
     const dir = {folder: true, name: 'Pièces & 2'};
-    context.Deneb.api.post = async (url, body) => {
-        assert.equal(url, '/deneb/admin/usb');
-        seen.push(body);
-        if (body === '0\n') return {files: [dir], more: false};
-        return {files: Array(8).fill(item), more: body.startsWith('0\n')};
-    };
+    recordPost('usb', seen, body => body === '0\n' ? {files: [dir], more: false} :
+        {files: Array(8).fill(item), more: body.startsWith('0\n')});
     context.Deneb.api.put = async (url, body) => {
         copies.push([url, body]);
         return {saved: true, name: 'copy.gcode'};
     };
     await client.usb(0, '');
-    const open = usbList.row.print;
-    assert.equal(open.textContent, 'web.usb.open');
+    const open = expectFields(usbList.row.print, {textContent: 'web.usb.open'});
     await open.onclick();
     expectSettled(await open.onclick(), () => field('usb-path').textContent, '/' + dir.name);
     await field('usb-next').onclick();
-    await field('usb-prev').onclick();
-    assert.deepEqual(seen, ['0\n', '0\n' + dir.name, '8\n' + dir.name, '0\n' + dir.name]);
+    expectSequence(await field('usb-prev').onclick(), () => seen,
+        ['0\n', '0\n' + dir.name, '8\n' + dir.name, '0\n' + dir.name]);
     const save = usbList.row.print;
     const relative = dir.name + '/' + item.name;
     await decline(save, 'web.usb.confirm\n' + relative, copies);
@@ -884,4 +876,4 @@ async function run() {
     expectSettled(await delayed, () => result.textContent, 'new visit');
 }
 
-run().then(closedUploads).catch(err => { console.error(err); process.exitCode = 1; });
+run().then(closedUploads).catch(reportFailure);

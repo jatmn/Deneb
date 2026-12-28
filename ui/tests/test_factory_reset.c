@@ -186,13 +186,11 @@ static unsigned controller_applied;
 /* Stands in for a controller-defaults command that does not exist yet. */
 bool deneb_reset_controller_fixture(bool apply)
 {
-    if (!apply)
-        return controller_available;
+    RETURN_WHEN(!apply, controller_available);
     /* Runs after SSH is off and before anything is erased. */
     assert(!exists("ssh-running") && exists(HOME "deneb-print-history.json") &&
            exists("overlay/upper/etc/shadow"));
-    if (crash_in_controller)
-        raise(SIGKILL);
+    INJECT_WHEN(crash_in_controller, raise(SIGKILL));
     ++controller_applied;
     return controller_works;
 }
@@ -213,8 +211,7 @@ static void check_no_erase_before_confirmation(void)
     screen_mgr_push(&screen_factory_reset);
     lv_tick_inc(30000);
     EXPECT_CLICK(dialog.confirm, !dialog.card && dialog.lock < 0);
-    send_click(dialog.cancel);
-    assert_untouched();
+    OBSERVE_AFTER(send_click(dialog.cancel), assert_untouched());
 
     /* The button hold opens the same prompt and confirms nothing. */
     button(0, 100);
@@ -227,16 +224,14 @@ static void check_no_erase_before_confirmation(void)
 static void check_exclusions(void)
 {
     /* A print or a pending Stop refuses the prompt and any hold. */
-    printing = true;
-    open_reset(0);
+    INPUT_STEP(printing, true, open_reset(0));
     send_click(dialog.confirm);
     send_click(dialog.cancel);
     int depth = screen_mgr_depth();
     button(1, 6100);
     EXPECT_SCREEN(button(0, 50), screen_mgr_depth() == depth);
     printing = false;
-    stopping = true;
-    open_reset(0);
+    INPUT_STEP(stopping, true, open_reset(0));
     send_click(dialog.cancel);
     stopping = false;
 
@@ -253,8 +248,7 @@ static void check_exclusions(void)
     send_click(dialog.cancel);
 
     /* A changed or unaccepted card has no token. */
-    card_state = DENEB_SD_CHANGED;
-    open_reset(0);
+    INPUT_STEP(card_state, DENEB_SD_CHANGED, open_reset(0));
     send_click(dialog.cancel);
     card_state = DENEB_SD_READY;
     assert_untouched();
@@ -326,8 +320,7 @@ static void check_ui_crash(void)
 {
     pid_t child = fixture_fork();
     if (!child) {
-        crash_in_controller = true;
-        screen_mgr_push(&screen_factory_reset);
+        INPUT_STEP(crash_in_controller, true, screen_mgr_push(&screen_factory_reset));
         send_click(dialog.confirm);
         _exit(1);
     }
@@ -342,8 +335,7 @@ static void check_ui_crash(void)
     assert(!dialog.card && dialog.lock < 0 && lv_obj_has_state(dialog.confirm, LV_STATE_DISABLED));
     assert(!strcmp(lv_label_get_text(dialog.status), locale_get("reset.blocked")));
     send_click(dialog.confirm);
-    send_click(dialog.cancel);
-    assert_card(true);
+    OBSERVE_AFTER(send_click(dialog.cancel), assert_card(true));
     assert_overlay_intact();
 }
 
@@ -351,8 +343,7 @@ static void check_ui_crash(void)
  * changed, and the lock stays held until the restart. */
 static void check_failed_controller_step(void)
 {
-    controller_works = false;
-    screen_mgr_push(&screen_factory_reset);
+    INPUT_STEP(controller_works, false, screen_mgr_push(&screen_factory_reset));
     EXPECT_CLICK(dialog.confirm, dialog.lock >= 0 && controller_applied == 1);
     assert(!strcmp(lv_label_get_text(dialog.status), locale_get("reset.incomplete")));
     assert(!exists("ssh-running") && !exists("ssh-enabled"));

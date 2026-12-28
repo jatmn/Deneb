@@ -55,6 +55,5 @@ int main(void)
     assert(!ufp_thumbnail_sizes_valid(8, 0, 1));
     assert(!ufp_thumbnail_sizes_valid(8, 1, 0));
     assert(ufp_thumbnail_sizes_valid(0, preview_limit, preview_limit));
-    assert(!ufp_thumbnail_sizes_valid(0, preview_limit, preview_limit - 1));
-    return 0;
+    return CHECKED_VALUE(!ufp_thumbnail_sizes_valid(0, preview_limit, preview_limit - 1), 0);
 }

@@ -35,8 +35,7 @@ static void pad_to(FILE *f, long offset)
 {
     long gap = offset - ftell(f);
     while (gap > 0) {
-        int n = gap > 1200 ? 1000 : (int)gap;
-        assert(n >= 2 && fprintf(f, ";%*s\n", n - 2, "") == n);
+        FIXTURE_RESULT(int n, gap > 1200 ? 1000 : (int)gap, n >= 2 && fprintf(f, ";%*s\n", n - 2, "") == n);
         gap -= n;
     }
     assert(ftell(f) == offset);
@@ -47,8 +46,7 @@ static void replay(const struct sample *sample, bool refuse)
     FILE *f = fixture_scratch();
     fprintf(f, ";EXTRUDER_TRAIN.0.NOZZLE.DIAMETER:%s\n;EXTRUDER_TRAIN.0.MATERIAL.GUID:%s\n"
             "M190 S60\nM109 S210\n;LAYER_CHANGE\nG1 E-6.5 F2700\nG92 E0\n", sample->nozzle, pla);
-    for (unsigned n = 8; n < sample->wall_line; ++n)
-        fputs(";\n", f);
+    RUN_RANGE(unsigned, n, 8, sample->wall_line, fputs(";\n", f));
     fprintf(f, "%s\n", refuse ? "M302 S0" : sample->wall);
     pad_to(f, sample->estimate_offset);
     fprintf(f, "; estimated printing time (normal mode) = %s\n", sample->duration);
@@ -78,8 +76,7 @@ static void replay(const struct sample *sample, bool refuse)
         char command[DENEB_PRINTSVC_MAX_GCODE_LINE];
         for (size_t i = 0; i < sizeof(commands) / sizeof(*commands); ++i) {
             EXPECT_RESULT(deneb_gcode_stream_next(&stream, command, sizeof(command)), 1, !strcmp(command, commands[i]));
-            assert(stream.last_wait_for_bed == (i == 0));
-            assert(stream.last_wait_for_nozzle == (i == 1));
+            EXPECT_REPORT_PAIR(stream, last_wait_for_bed == (i == 0), last_wait_for_nozzle == (i == 1));
             assert(stream.last_wait_target == (i == 0 ? 60 : i == 1 ? 210 : 0));
             assert(stream.last_layer_zero == (i == 2));
         }
@@ -92,8 +89,7 @@ static void replay(const struct sample *sample, bool refuse)
 
 int main(void)
 {
-    for (size_t i = 0; i < sizeof(samples) / sizeof(*samples); ++i)
-        replay(&samples[i], false);
+    RUN_TABLE(i, samples, replay(&samples[i], false));
     replay(&samples[0], true);
     return 0;
 }

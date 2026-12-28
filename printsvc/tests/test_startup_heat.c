@@ -91,8 +91,7 @@ static bool looks_ready(void)
     assert(ready == !deneb_status_state_manual_busy(&s));
     assert(ready == deneb_status_state_heater_allowed(&s));
     assert(ready == !strcmp(label, "idle") && ready == !strcmp(cura, "idle"));
-    assert(ready == (panel == DENEB_PRINT_DISPLAY_STATE_IDLE));
-    return ready;
+    return CHECKED_VALUE(ready == (panel == DENEB_PRINT_DISPLAY_STATE_IDLE), ready);
 }
 
 /* The heaters are off, and the service has said so, within this time. The
@@ -144,8 +143,7 @@ static void test_start(void)
     static const double heat[][2] = {{210, 60}, {180, 0}, {0, 60}, {0, 0}};
     for (size_t i = 0; i < sizeof(startup_numbers) / sizeof(startup_numbers[0]); ++i) {
         for (size_t h = 0; h < sizeof(heat) / sizeof(heat[0]); ++h) {
-            start(startup_numbers[i], heat[h][0], heat[h][1]);
-            wait_off(5000);
+            OBSERVE_AFTER(start(startup_numbers[i], heat[h][0], heat[h][1]), wait_off(5000));
             check_ready_and_stop();
         }
 
@@ -162,9 +160,7 @@ static void test_garbled_number(void)
 {
     for (unsigned i = 0; i < 6 * 8; ++i) {
         start(i / 8, i % 2 ? 210 : 0, i % 2 ? 60 : 0);
-        f.garbled = 1 + i % 8 / 2;
-        wait_off(20000);
-        check_ready_and_stop();
+        OBSERVE_AFTER(INPUT_STEP(f.garbled, 1 + i % 8 / 2, wait_off(20000)), check_ready_and_stop());
     }
 }
 
@@ -181,8 +177,7 @@ static void test_trouble(void)
             start(37, 210, 60);
             f.bad = bad[i / 2];
             f.moves = full ? 15 : 0;
-            *(i % 2 ? &f.unheard : &f.lost) = trials[trial].losses;
-            wait_off(full ? 3000 : 30000);
+            INPUT_STEP(*(i % 2 ? &f.unheard : &f.lost), trials[trial].losses, wait_off(full ? 3000 : 30000));
             if (full)
                 assert(f.count == 3 && !strcmp(f.log[0], "M104 S0") &&
                        !strcmp(f.log[1], "M140 S0") && !strcmp(f.log[2], "M401"));
@@ -198,14 +193,12 @@ static void test_loss_at_the_limit(void)
     static const char *const bad[] = {"M105", "M114"};
     for (int i = 0; i < 2 * 2; ++i) {
         start(37, 210, 60);
-        f.bad = "M104 S0";
-        f.lost = 1000;
+        REPORT_PAIR(f, bad = "M104 S0", lost = 1000);
         while (svc.heat_off.tries < DENEB_FLOW_RESEND_ATTEMPT_LIMIT ||
                fake_now_ms + 10 - svc.heat_off.tried_ms < 3000)
             fake_turn(&f, &svc, 10);
         svc.last_status_probe_ms = 0; /* the next request is due now */
-        f.bad = bad[i / 2];
-        f.lost = i % 2 ? 0 : 1;
+        REPORT_PAIR(f, bad = bad[i / 2], lost = i % 2 ? 0 : 1);
         f.unheard = i % 2;
         EXPECT_AFTER(fake_turn(&f, &svc, 10), !svc.heat_off.tries && f.target[FAKE_NOZZLE] == 210);
         wait_off(20000);
@@ -228,12 +221,9 @@ static void test_silent_controller(void)
 
     /* Without a link nothing is sent and nothing is accepted. */
     start(37, 210, 60);
-    svc.serial_ready = 0;
-    RUN_STEPS(100, fake_turn(&f, &svc, 250));
-    check_refused();
+    OBSERVE_AFTER(INPUT_STEP(svc.serial_ready, 0, RUN_STEPS(100, fake_turn(&f, &svc, 250))), check_refused());
     assert(!svc.flow.sent_count && svc.startup_heat_off);
-    svc.serial_ready = 1;
-    wait_off(5000);
+    INPUT_STEP(svc.serial_ready, 1, wait_off(5000));
     fake_stop(&f, &svc);
 }
 
@@ -243,8 +233,7 @@ static void test_fault(void)
     static const char fault[] = "Error:Thermal runaway\n";
     char reply[256];
     EXPECT_AFTER(start(0, 210, 60), write(f.fd, fault, sizeof(fault) - 1) == sizeof(fault) - 1);
-    RUN_STEPS(100, fake_turn(&f, &svc, 10));
-    assert(svc.status.fault && svc.startup_heat_off);
+    EXPECT_AFTER(RUN_STEPS(100, fake_turn(&f, &svc, 10)), svc.status.fault && svc.startup_heat_off);
     assert(!f.target[FAKE_NOZZLE] && !f.target[FAKE_BED]);
     assert(fake_send(&svc, "GCODE<[\"M104 S200\"]", reply, sizeof(reply)) < 0);
     assert(!fake_send(&svc, "ABORT<{}", reply, sizeof(reply)));

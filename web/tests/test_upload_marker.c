@@ -44,8 +44,7 @@ static void show_card(struct stat *st)
 {
     struct stat known;
     if (!stat("./dev/mmcblk0", &known) && known.st_ino == st->st_ino) {
-        st->st_mode = S_IFBLK | 0600;
-        st->st_rdev = makedev(179, 0);
+        REPORT_PAIR(*st, st_mode = S_IFBLK | 0600, st_rdev = makedev(179, 0));
     }
     if ((!stat("card", &known) && known.st_ino == st->st_ino) ||
         (!stat(DENEB_PRINT_JOB_SPOOL_DIR, &known) && known.st_ino == st->st_ino))
@@ -81,8 +80,7 @@ static int card_fstatat(int fd, const char *name, struct stat *st, int flags)
 static int published_start_allowed(const deneb_status_t *status)
 {
     char json[1536], name[128] = "";
-    deneb_backend_status_state_t state;
-    deneb_status_state_init(&state);
+    PREPARE_FIXTURE(deneb_backend_status_state_t state, deneb_status_state_init(&state));
     assert(deneb_status_serialize_payload(status, json, sizeof(json)) > 0);
     assert(!deneb_status_state_apply_json(&state, NULL, json, name, sizeof(name), NULL, 1));
     return deneb_status_state_print_start_allowed(&state);
@@ -168,8 +166,7 @@ static const http_request_t request = { .method = "POST", .path = "/api/v1/print
 
 static void expect_reply(int fd, const char *status)
 {
-    char reply[256] = {0};
-    assert(recv(fd, reply, sizeof(reply) - 1, 0) > 0 && !strncmp(reply, "HTTP/1.1 ", 9));
+    FIXTURE_OUTPUT(char reply[256] = {0}, recv(fd, reply, sizeof(reply) - 1, 0) > 0 && !strncmp(reply, "HTTP/1.1 ", 9));
     assert(!status || !strncmp(reply + 9, status, strlen(status)));
     assert(!close(fd));
 }
@@ -216,8 +213,7 @@ static int send_request(const char *head, const char *content)
     int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
     assert(fd >= 0 && len > 0 && (size_t)len < sizeof(text));
     SLEEP_WHILE(connect(fd, (struct sockaddr *)&addr, sizeof(addr)), 1000);
-    assert(send(fd, text, (size_t)len, 0) == len);
-    return fd;
+    return CHECKED_VALUE(send(fd, text, (size_t)len, 0) == len, fd);
 }
 
 /* Status and Cancel get their answers while that read waits for the card. */
@@ -228,15 +224,13 @@ static void expect_no_wait(int read)
     int status = send_request("GET /api/v1/printer/status", "");
     int cancel = send_request("PUT /api/v1/print_job/state", "\"abort\"");
     expect_reply(status, "200");
-    expect_reply(cancel, "200");
-    assert(monotonic_ms() - start < 100);
+    EXPECT_AFTER(expect_reply(cancel, "200"), monotonic_ms() - start < 100);
 }
 
 static void *run_api(void *unused)
 {
     char *args[] = {"deneb-api", NULL};
-    assert(!deneb_api_main(1, args));
-    return unused;
+    return CHECKED_VALUE(!deneb_api_main(1, args), unused);
 }
 
 /* The API's own loop, with a card that is busy for the upload's worker and
@@ -285,8 +279,7 @@ int main(void)
         {SYS "/mmcblk0p1/dev", "179:1"}, {SYS "/mmcblk0p1/ro", "0"}
     };
     assert(!symlink("mmcblk0/mmcblk0p1", SYS "p1"));
-    for (size_t i = 0; i < sizeof(files) / sizeof(files[0]); ++i)
-        put(files[i][0], files[i][1]);
+    RUN_TABLE(i, files, put(files[i][0], files[i][1]));
     int commands[2], result;
     assert(!socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, commands));
     pid_t child = fixture_fork();
@@ -336,6 +329,5 @@ int main(void)
     assert(!unlink(DENEB_PENDING_JOB_PATH ".lock"));
     for (size_t i = sizeof(dirs) / sizeof(dirs[0]); i--;)
         assert(!rmdir(dirs[i]));
-    assert(!chdir("..") && !rmdir(tmp));
-    return 0;
+    return CHECKED_VALUE(!chdir("..") && !rmdir(tmp), 0);
 }

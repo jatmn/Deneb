@@ -22,10 +22,8 @@ static const char axes[] = "XYZ";
 static fake_connect_t f;
 static deneb_print_service_t svc;
 
-int __wrap_deneb_macro_resolve(const char *name, char *path, size_t size)
-{
-    return snprintf(path, size, "%s/%s", DENEB_MACRO_SOURCE, name) < (int)size ? 0 : -1;
-}
+FIXTURE_REPLY(int __wrap_deneb_macro_resolve(const char *name, char *path, size_t size),
+              snprintf(path, size, "%s/%s", DENEB_MACRO_SOURCE, name) < (int)size ? 0 : -1)
 
 static void run(int turns)
 {
@@ -58,8 +56,7 @@ static int command(const char *frame)
     int result = deneb_command_reply_result(reply, strlen(reply));
     EXPECT_AFTER(run(30), result >= 0 || f.count == from);
     assert(!svc.status.fault && svc.status.state != DENEB_PRINT_STATE_ERROR);
-    assert(result < 0 || svc.status.manual_state == DENEB_MANUAL_COMPLETE);
-    return result;
+    return CHECKED_VALUE(result < 0 || svc.status.manual_state == DENEB_MANUAL_COMPLETE, result);
 }
 
 static int macro(const char *lines)
@@ -76,8 +73,7 @@ static int jog(char axis, float distance)
 {
     char frame[160];
     FIXTURE_OUTPUT(deneb_gcode_jog_sequence_t seq, !deneb_gcode_build_jog_sequence(axis, distance, &seq));
-    assert(deneb_command_format_gcode(seq.lines, 3, frame, sizeof(frame)) > 0);
-    return command(frame);
+    return CHECKED_VALUE(deneb_command_format_gcode(seq.lines, 3, frame, sizeof(frame)) > 0, command(frame));
 }
 
 /* What the Web service sends for a position request. */
@@ -87,8 +83,7 @@ static int api(const char *json)
     deneb_gcode_motion_plan_t plan;
     assert(deneb_gcode_plan_motion_from_json(json, &plan) == DENEB_GCODE_MOTION_PLAN_OK);
     assert(plan.kind == DENEB_GCODE_MOTION_PLAN_ABSOLUTE_POSITION);
-    assert(deneb_command_format_gcode(plan.absolute_lines, 2, frame, sizeof(frame)) > 0);
-    return command(frame);
+    return CHECKED_VALUE(deneb_command_format_gcode(plan.absolute_lines, 2, frame, sizeof(frame)) > 0, command(frame));
 }
 
 static void expect_at(double x, double y, double z)
@@ -121,65 +116,52 @@ static void test_unknown_position(void)
 {
     /* The report: switch on, 50 mm, Z up twice. */
     EXPECT_AFTER(power_on(), jog('Z', -50) == HOMES);
-    HOMED(0, "G28 Z");
-    expect_at(100, 120, 157);
-    CHECK_HOMING(jog('Z', -50) == 0, NULL);
-    expect_at(100, 120, 107);
+    OBSERVE_AFTER(HOMED(0, "G28 Z"), expect_at(100, 120, 157));
+    OBSERVE_AFTER(CHECK_HOMING(jog('Z', -50) == 0, NULL), expect_at(100, 120, 107));
 
     /* The plate may stand high. It goes down before the head crosses it. */
-    CHECK_HOMING(jog('X', 10) == HOMES, "G28 Z", "G28 X");
-    expect_at(10, 120, 207);
-    CHECK_HOMING(jog('Y', -10) == HOMES, "G28 Y");
-    expect_at(10, 210, 207);
+    OBSERVE_AFTER(CHECK_HOMING(jog('X', 10) == HOMES, "G28 Z", "G28 X"), expect_at(10, 120, 207));
+    OBSERVE_AFTER(CHECK_HOMING(jog('Y', -10) == HOMES, "G28 Y"), expect_at(10, 210, 207));
     CHECK_HOMING(jog('X', 1) == 0 && jog('Y', -1) == 0 && jog('Z', -1) == 0, NULL);
     expect_at(11, 209, 206);
     fake_stop(&f, &svc);
 
     /* The buttons for the build plate, and both head axes in one move. */
     EXPECT_AFTER(power_on(), command(UP) == HOMES);
-    HOMED(0, "G28 Z");
-    expect_at(100, 120, 206);
+    OBSERVE_AFTER(HOMED(0, "G28 Z"), expect_at(100, 120, 206));
     size_t from = f.count;
     assert(command(DOWN) == 0 && command(DOWN) == SHORT);
-    NOT_HOMED(from);
-    expect_at(100, 120, 207);
+    OBSERVE_AFTER(NOT_HOMED(from), expect_at(100, 120, 207));
     assert(command("GCODE<[\"G90\",\"G1 X20 Y30 Z40 F9000\"]") == HOMES);
-    HOMED(from, "G28 X Y");
-    expect_at(20, 30, 40);
+    OBSERVE_AFTER(HOMED(from, "G28 X Y"), expect_at(20, 30, 40));
     fake_stop(&f, &svc);
 
     /* A first move toward the switch ends there. */
     EXPECT_AFTER(power_on(), jog('Z', 10) == (HOMES | SHORT));
     assert(jog('X', -10) == (HOMES | SHORT));
-    assert(jog('Y', 10) == (HOMES | SHORT));
-    expect_at(0, 220, 207);
+    OBSERVE_AFTER(assert(jog('Y', 10) == (HOMES | SHORT)), expect_at(0, 220, 207));
     fake_stop(&f, &svc);
 }
 
 static void test_axis_ends(void)
 {
     EXPECT_AFTER(power_on(), command(CENTER) == 0);
-    HOMED(0, "G28 X Y Z");
-    expect_at(105, 0, 207);
+    OBSERVE_AFTER(HOMED(0, "G28 X Y Z"), expect_at(105, 0, 207));
     /* The report: Home, then +50 mm in X three times. */
     assert(jog('X', 50) == 0 && jog('X', 50) == 0);
-    assert(jog('X', 50) == SHORT);
-    expect_at(223, 0, 207);
+    OBSERVE_AFTER(assert(jog('X', 50) == SHORT), expect_at(223, 0, 207));
     assert(jog('X', 1) == SHORT && jog('Y', -1) == SHORT && jog('Z', 1) == SHORT);
     expect_at(223, 0, 207);
     EXPECT_RANGE(int, i, 0, 4, jog('X', -50) == 0 && jog('Y', 50) == 0 && jog('Z', -50) == 0);
     assert(jog('X', -50) == SHORT && jog('Y', 50) == SHORT && jog('Z', -50) == SHORT);
     expect_at(0, 220, 0);
-    assert(command(UP) == SHORT);
-    expect_at(0, 220, 0);
+    OBSERVE_AFTER(assert(command(UP) == SHORT), expect_at(0, 220, 0));
     /* Other parts of a shortened move stay as they are. */
     assert(command("GCODE<[\"G90\",\"G0 X500 Y12.5 Z-1 F1200\"]") == SHORT);
-    expect_at(223, 12.5, 0);
-    assert(f.feed == 1200);
+    EXPECT_AFTER(expect_at(223, 12.5, 0), f.feed == 1200);
     HOMED(0, "G28 X Y Z");
     assert(command("GCODE<[\"G1 Xnan\"]") == REFUSED && command("GCODE<[\"G1 Yinf\"]") == REFUSED);
-    assert(jog('X', -1) == 0);
-    expect_at(222, 12.5, 0);
+    OBSERVE_AFTER(assert(jog('X', -1) == 0), expect_at(222, 12.5, 0));
     fake_stop(&f, &svc);
 }
 
@@ -188,13 +170,11 @@ static void job(const char *lines)
 {
     char reply[256];
     bool parked = false;
-    put("range.gcode", lines);
-    assert(!fake_send(&svc, "JOB<{\"file\":\"range.gcode\"}", reply, sizeof(reply)));
+    EXPECT_AFTER(put("range.gcode", lines), !fake_send(&svc, "JOB<{\"file\":\"range.gcode\"}", reply, sizeof(reply)));
     for (int i = 0; i < 2000 && svc.status.state != DENEB_PRINT_STATE_COMPLETE; ++i) {
         fake_turn(&f, &svc, 20);
         if (!strcmp(f.log[f.count - 1], "G0 X105 Y0 F9000")) {
-            expect_at(105, 0, 207);
-            assert(!f.swept);
+            EXPECT_AFTER(expect_at(105, 0, 207), !f.swept);
             parked = true;
         }
     }
@@ -235,8 +215,7 @@ static void test_plate_first(void)
     for (size_t i = 0; i < 2 * sizeof(frames) / sizeof(frames[0]); ++i) {
         size_t request = i / 2;
         power_on();
-        f.at[2] = 5;
-        EXPECT_WHEN(i % 2, command("GCODE<[\"G90\",\"G1 X50 Y60 Z5 F6000\"]") == HOMES);
+        INPUT_STEP(f.at[2], 5, EXPECT_WHEN(i % 2, command("GCODE<[\"G90\",\"G1 X50 Y60 Z5 F6000\"]") == HOMES));
         size_t from = f.count;
         assert(command(frames[request]) == (request == 2 ? HOMES : 0));
         if (request == 2)
@@ -247,8 +226,7 @@ static void test_plate_first(void)
         fake_stop(&f, &svc);
     }
     power_on();
-    f.at[2] = 5;
-    job("G1 X10 Y10 Z5 F6000\n");
+    INPUT_STEP(f.at[2], 5, job("G1 X10 Y10 Z5 F6000\n"));
     fake_stop(&f, &svc);
 }
 
@@ -257,14 +235,11 @@ static void test_api_position(void)
 {
     EXPECT_AFTER(power_on(), api("{\"z\":10}") == HOMES);
     HOMED(0, "G28 Z");
-    expect_at(100, 120, 10);
-    assert(f.feed == 9000);
+    EXPECT_AFTER(expect_at(100, 120, 10), f.feed == 9000);
     assert(api("{\"x\":105.25,\"y\":12.345,\"z\":100.004,\"speed\":12.5}") == HOMES);
-    expect_at(105.25, 12.345, 100.004);
-    assert(f.feed == 750);
+    EXPECT_AFTER(expect_at(105.25, 12.345, 100.004), f.feed == 750);
     size_t from = f.count;
-    assert(api("{\"x\":-0.0,\"y\":219.999,\"z\":0.05}") == 0);
-    expect_at(0, 219.999, 0.05);
+    OBSERVE_AFTER(assert(api("{\"x\":-0.0,\"y\":219.999,\"z\":0.05}") == 0), expect_at(0, 219.999, 0.05));
     assert(api("{\"x\":123.456,\"speed\":300}") == 0 && f.feed == 18000);
     expect_at(123.456, 219.999, 0.05);
     NOT_HOMED(from);
@@ -309,8 +284,7 @@ static void test_position_lost(void)
     f.offset[0] = 10, f.offset[2] = -5;
     EXPECT_AFTER(deneb_gcode_control_position_lost(&svc), command(CENTER) == 0);
     expect_at(105, 0, 207);
-    assert(command("GCODE<[\"G90\",\"G1 X0 Z0\"]") == 0);
-    expect_at(0, 0, 0);
+    OBSERVE_AFTER(assert(command("GCODE<[\"G90\",\"G1 X0 Z0\"]") == 0), expect_at(0, 0, 0));
 
     /* So can a service that stopped halfway leave its relative moves. */
     deneb_gcode_control_position_lost(&svc);
@@ -327,8 +301,7 @@ static void test_position_lost(void)
     /* A controller that started again refuses the next number. */
     from = f.count;
     assert(jog('Z', -1) == 0);
-    f.next = 99;
-    run(500);
+    INPUT_STEP(f.next, 99, run(500));
     NOT_HOMED(from);
     assert(jog('Z', -1) == HOMES);
     assert(jog('Z', -1) == 0);
@@ -353,10 +326,8 @@ static void test_position_lost(void)
     assert(jog('Z', -1) == HOMES);
 
     /* A fault leaves the motors as they were. */
-    svc.status.fault = 1;
-    run(5);
-    svc.status.fault = 0;
-    svc.status.state = DENEB_PRINT_STATE_IDLE;
+    INPUT_STEP(svc.status.fault, 1, run(5));
+    REPORT_PAIR(svc.status, fault = 0, state = DENEB_PRINT_STATE_IDLE);
     EXPECT_AFTER(INPUT_STEP(svc.status.manual_state, DENEB_MANUAL_COMPLETE, run(5)), jog('Z', -1) == HOMES);
     fake_stop(&f, &svc);
 }
@@ -473,28 +444,22 @@ static void place_home(place_t *w, int axis)
 static void place_after(place_t *w, const char *line)
 {
     bool named[3];
-    for (int i = 0; i < 3; ++i)
-        named[i] = strchr(line, axes[i]);
+    RUN_RANGE(int, i, 0, 3, named[i] = strchr(line, axes[i]));
     if (!strcmp(line, "G90") || !strcmp(line, "G91")) {
         w->relative = line[2] == '1';
     } else if (!strncmp(line, "G28", 3)) {
-        if (!w->known[2] || w->at[2] < end[2])
-            place_home(w, 2);
-        for (int i = 0; i < 3; ++i)
-            if (named[i] || !line[3])
-                place_home(w, i);
+        INJECT_WHEN(!w->known[2] || w->at[2] < end[2], place_home(w, 2));
+        RUN_RANGE(int, i, 0, 3, INJECT_WHEN(named[i] || !line[3], place_home(w, i)));
     } else if (!strncmp(line, "M84", 3) || !strncmp(line, "M18", 3)) {
         for (int i = 0; i < 3; ++i)
             if (named[i] || !line[3])
                 w->known[i] = false;
     } else if (line[0] == 'G' && (named[0] || named[1] || named[2])) {
         bool head = (named[0] && !w->known[0]) || (named[1] && !w->known[1]);
-        if (!w->known[2] || head)
-            place_home(w, 2);
+        INJECT_WHEN(!w->known[2] || head, place_home(w, 2));
         for (int i = 0; i < 3; ++i) {
             double value;
-            if (named[i] && !w->known[i])
-                place_home(w, i);
+            INJECT_WHEN(named[i] && !w->known[i], place_home(w, i));
             if (fake_word(line, axes[i], &value))
                 w->at[i] = fmin(fmax(w->relative ? w->at[i] + value : value, 0), end[i]);
         }
@@ -523,9 +488,7 @@ static void test_random_requests(void)
         if (chance < 0.2)
             want = (place_t){0};
         /* Without its motor an axis can be pushed anywhere. */
-        for (int i = 0; i < 3; ++i)
-            if (!f.homed[i])
-                f.at[i] = random_number() * end[i];
+        RUN_RANGE(int, i, 0, 3, INJECT_WHEN(!f.homed[i], f.at[i] = random_number() * end[i]));
 
         bool relative = want.relative, ready = p->ready;
         char lines[256] = "";
@@ -539,8 +502,7 @@ static void test_random_requests(void)
         FIXTURE_RESULT(int result, macro(lines), result >= 0);
         notes |= (unsigned)result;
         alone += relative && !ready && p->ready;
-        for (size_t i = 0; i < f.count; ++i)
-            moved += f.log[i][0] == 'G' && f.log[i][1] <= '1';
+        RUN_RANGE(size_t, i, 0, f.count, moved += f.log[i][0] == 'G' && f.log[i][1] <= '1');
         for (int i = 0; i < 3; ++i) {
             assert(p->known[i] == want.known[i] && (f.homed[i] || !p->known[i]));
             if (p->known[i])
@@ -567,8 +529,7 @@ static void test_restart_during_move(void)
             EXPECT_WHEN(homed, command(CENTER) == 0);
             assert(!fake_send(&svc, first, reply, sizeof(reply)));
             RUN_STEPS(turns, fake_turn(&f, &svc, 20));
-            bool busy = svc.gcode_queue_active;
-            assert(busy || turns);
+            FIXTURE_RESULT(bool busy, svc.gcode_queue_active, busy || turns);
             fake_restart(&f);
             size_t from = f.count;
             RUN_STEPS(100, fake_turn(&f, &svc, 20));
@@ -602,17 +563,13 @@ static void test_lines(void)
     }
     assert(macro("M2060e-1 X5\n") == REFUSED && macro("M206E0 X5\n") == REFUSED);
     assert(macro("G92 E0\n") == 0 && command("GCODE<[\"G28 X0\"]") == 0);
-    HOMED(from, "G28 X0");
-    expect_at(0, 0, 207);
+    OBSERVE_AFTER(HOMED(from, "G28 X0"), expect_at(0, 0, 207));
 
     /* Comments, line numbers, spaces, small letters and exponents. */
     from = f.count;
-    assert(macro("G1 X5 ; Y9 Z9\nN7 G01Z2e2\nN8G0 Y 7*12\nG1 x50\n") == 0);
-    expect_at(5, 7, 200);
-    assert(command("GCODE<[\"G1 X6 ; Y9 Z9\",\"g1 X50\"]") == 0);
-    expect_at(6, 7, 200);
-    assert(macro("N9 G01 X1e3 Y0x10\n") == SHORT);
-    expect_at(223, 0, 200);
+    OBSERVE_AFTER(assert(macro("G1 X5 ; Y9 Z9\nN7 G01Z2e2\nN8G0 Y 7*12\nG1 x50\n") == 0), expect_at(5, 7, 200));
+    OBSERVE_AFTER(assert(command("GCODE<[\"G1 X6 ; Y9 Z9\",\"g1 X50\"]") == 0), expect_at(6, 7, 200));
+    OBSERVE_AFTER(assert(macro("N9 G01 X1e3 Y0x10\n") == SHORT), expect_at(223, 0, 200));
     NOT_HOMED(from);
 
     /* Commands between G91 and the move leave the move relative. */
@@ -621,11 +578,9 @@ static void test_lines(void)
         double y = f.at[1];
         snprintf(frame, sizeof(frame), "GCODE<[\"G91\",\"%s\",\"G1 Y10\",\"G90\"]", intervening);
         if (strncmp(intervening, "M42", 3)) {
-            assert(command(frame) == 0);
-            expect_at(223, y + 10, 200);
+            OBSERVE_AFTER(assert(command(frame) == 0), expect_at(223, y + 10, 200));
         } else {
-            assert(command(frame) == (HOMES | SHORT));
-            expect_at(223, 220, 207);
+            OBSERVE_AFTER(assert(command(frame) == (HOMES | SHORT)), expect_at(223, 220, 207));
             assert(command("GCODE<[\"G90\",\"G1 X223 Y20 Z200\"]") == HOMES);
         }
     }
@@ -646,20 +601,16 @@ static void test_level(void)
 {
     power_on();
     FIXTURE_RESULT(uint64_t id, level(DENEB_BUILDPLATE_LEVEL_STEP_1, 0), id);
-    HOMED(0, "G28 Z", "G28 X Y");
-    expect_at(122, 216, 0.1);
-    assert((id = level(DENEB_BUILDPLATE_LEVEL_STEP_2, id)));
-    expect_at(222, 40, 0.1);
+    OBSERVE_AFTER(HOMED(0, "G28 Z", "G28 X Y"), expect_at(122, 216, 0.1));
+    OBSERVE_AFTER(assert((id = level(DENEB_BUILDPLATE_LEVEL_STEP_2, id))), expect_at(222, 40, 0.1));
     /* After a restart of the controller the next step is refused. */
     fake_restart(&f);
     run(5);
-    size_t from = f.count;
-    assert(!level(DENEB_BUILDPLATE_LEVEL_STEP_3, id) && f.count == from);
+    FIXTURE_RESULT(size_t from, f.count, !level(DENEB_BUILDPLATE_LEVEL_STEP_3, id) && f.count == from);
     assert(level(DENEB_BUILDPLATE_LEVEL_STEP_1, 0));
     HOMED(from, "G28 Z", "G28 X Y");
     /* Left at the plate, the head does not cross it. */
-    assert(jog('X', 10) == 0);
-    expect_at(132, 216, 0.1);
+    OBSERVE_AFTER(assert(jog('X', 10) == 0), expect_at(132, 216, 0.1));
     fake_stop(&f, &svc);
 }
 

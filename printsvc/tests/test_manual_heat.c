@@ -1,6 +1,5 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 /* Heaters that somebody set by hand and then forgot, over the serial link. */
-#include "../../common/tests/fixture_host.h"
 #include "fake_connect.h"
 #include "gcode_control.h"
 #include "manual_request.h"
@@ -88,8 +87,7 @@ static void expect_off(long long idle, double nozzle, double bed)
 static void test_targets(void)
 {
     start();
-    set("M104 S200");
-    expect_off(5 * STEP, 200, 0);
+    OBSERVE_AFTER(set("M104 S200"), expect_off(5 * STEP, 200, 0));
 
     /* The notice stays while nothing happens, and a new target ends it. */
     uint64_t first = report().heat_off_id;
@@ -108,25 +106,22 @@ static void test_targets(void)
     set("M142 w100");
     /* In one request these are a queue, but still no use of the heat. */
     EXPECT_AFTER(set("M106 S100\",\"M142 w50"), svc.status.manual_state == DENEB_MANUAL_COMPLETE);
-    expect_off(20 * MINUTE + 20 * STEP, 200, 60);
-    assert(report().heat_off_id > first);
+    EXPECT_AFTER(expect_off(20 * MINUTE + 20 * STEP, 200, 60), report().heat_off_id > first);
     fake_stop(&f, &svc);
 }
 
 /* Off means that the controller says so, whatever got lost on the way. */
 static void test_confirmation(void)
 {
-    static const struct { const char *bad; unsigned lost, unheard; int broken; } trouble[] = {
+    FOR_FIXTURE_ROWS(i, trouble, (static const struct { const char *bad; unsigned lost, unheard; int broken; }),
         {"M140 S0", 0, 0, 1}, {"M104 S0", 0, 0, 3}, {"M140 S0", 1, 0, 0}, {"M104 S0", 2, 0, 0},
         {"M140 S0", 0, 1, 0}, {"M104 S0", 0, 1, 0}, {NULL, 5, 0, 0}, {NULL, 0, 6, 0}
-    };
-    for (size_t i = 0; i < sizeof(trouble) / sizeof(trouble[0]); ++i) {
+    ) {
         start();
         set("M104 S200");
         set("M140 S60");
         run(30 * MINUTE - 6 * STEP);
-        f.bad = trouble[i].bad;
-        f.lost = trouble[i].lost;
+        REPORT_PAIR(f, bad = trouble[i].bad, lost = trouble[i].lost);
         f.unheard = trouble[i].unheard;
         broken_writes = trouble[i].broken;
         EXPECT_AFTER(run(40 * STEP), !f.lost && !f.unheard && !broken_writes);
@@ -141,8 +136,7 @@ static void test_confirmation(void)
      * off. In silence the controller turns them off by itself. */
     start();
     set("M140 S60");
-    f.bad = NULL;
-    f.lost = 100000;
+    REPORT_PAIR(f, bad = NULL, lost = 100000);
     EXPECT_AFTER(run(30 * MINUTE + 60 * STEP), svc.status.state == DENEB_PRINT_STATE_ERROR && !svc.status.heat_off_id);
     assert(!strcmp(svc.status.error.category, "serial"));
     unsigned sent = svc.flow.sent_count;
@@ -228,8 +222,7 @@ static void test_material(void)
     run(29 * MINUTE + 50 * STEP);
     EXPECT_AFTER(material("unload", 210, 210), svc.gcode_queue_active);
     EXPECT_AFTER(run(30 * STEP), svc.gcode_queue_active && f.target[0] == 210);
-    while (svc.gcode_queue_active)
-        run(STEP);
+    DRIVE_WHILE(svc.gcode_queue_active, run(STEP));
     assert(svc.status.manual_state == DENEB_MANUAL_COMPLETE);
     expect_off(0, 210, 0);
 
@@ -246,8 +239,7 @@ static void test_material(void)
     double fed = f.fed;
     material("load", 210, 210);
     EXPECT_AFTER(run(MINUTE), svc.gcode_queue_active && f.target[0] == 210);
-    while (svc.gcode_queue_active)
-        run(STEP);
+    DRIVE_WHILE(svc.gcode_queue_active, run(STEP));
     assert(svc.status.manual_state == DENEB_MANUAL_COMPLETE && !f.target[0]);
     assert(f.fed > fed + 100 && fake_find(&f, from, "M140 S0") == f.count);
     EXPECT_AFTER(run(60 * MINUTE), !report().heat_off_id && svc.status.state == DENEB_PRINT_STATE_IDLE);
@@ -267,8 +259,7 @@ static void test_material(void)
     /* A target in a queue is use as well. */
     set("M104 S200");
     run(29 * MINUTE);
-    set("M106 S0\",\"M104 S210");
-    expect_off(5 * STEP, 210, 0);
+    OBSERVE_AFTER(set("M106 S0\",\"M104 S210"), expect_off(5 * STEP, 210, 0));
     fake_stop(&f, &svc);
 }
 
@@ -277,9 +268,7 @@ static void test_restart(void)
 {
     fake_start(&f, &svc);
     f.target[0] = 200;
-    f.target[1] = 60;
-    run(5 * STEP);
-    expect_off(5 * STEP, 200, 60);
+    OBSERVE_AFTER(INPUT_STEP(f.target[1], 60, run(5 * STEP)), expect_off(5 * STEP, 200, 60));
     fake_stop(&f, &svc);
 }
 
@@ -291,8 +280,7 @@ static void test_job(void)
     EXPECT_RANGE(int, i, 0, 400, fputs("G1 X20\nG1 X10\n", file) >= 0);
     assert(!fclose(file));
     start();
-    set("M104 S200");
-    expect_off(5 * STEP, 200, 0);
+    OBSERVE_AFTER(set("M104 S200"), expect_off(5 * STEP, 200, 0));
     fake_send_ok(&svc, "JOB<{\"file\":\"manual.gcode\",\"uuid\":\"12345678-1234-4123-8123-123456789abc\"}");
     STEP_WHILE(60, fake_find(&f, 0, "G1 X20") == f.count, run(STEP));
     assert(fake_find(&f, 0, "G1 X20") < f.count && !report().heat_off_id);
@@ -305,8 +293,7 @@ static void test_job(void)
 
 int main(void)
 {
-    char dir[] = "./manual-XXXXXX";
-    assert(mkdtemp(dir) && !chdir(dir) && !setenv("PATH", ".", 1));
+    FIXTURE_OUTPUT(char dir[] = "./manual-XXXXXX", mkdtemp(dir) && !chdir(dir) && !setenv("PATH", ".", 1));
     /* The touchscreen has recorded the unload in the settings. */
     fake_settings(DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID);
     test_targets();
@@ -315,6 +302,5 @@ int main(void)
     test_material();
     test_restart();
     test_job();
-    assert(!unlink("uci") && !chdir("..") && !rmdir(dir));
-    return 0;
+    return CHECKED_VALUE(!unlink("uci") && !chdir("..") && !rmdir(dir), 0);
 }

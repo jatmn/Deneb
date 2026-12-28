@@ -44,17 +44,11 @@ static void stop(void)
     assert(!rmdir(settings) && !unlink(path));
 }
 
-static bool sent(const char *command)
-{
-    return fake_find(&f, 0, command) < f.count;
-}
+FIXTURE_REPLY(static bool sent(const char *command), fake_find(&f, 0, command) < f.count)
 
 /* Print until the controller has this command. */
-static void until(const char *command)
-{
-    STEP_WHILE(100, !sent(command), fake_turn(&f, &svc, 50));
-    assert(sent(command));
-}
+FIXTURE_ACTION(static void until(const char *command),
+               EXPECT_AFTER(STEP_WHILE(100, !sent(command), fake_turn(&f, &svc, 50)), sent(command)))
 
 /* Print until the job waits for this heater. */
 static void until_wait(int heater)
@@ -99,10 +93,7 @@ static void expect_reason(const char *key, const char *category, const char *det
     stop();
 }
 
-static void expect_stop(const char *key, const char *detail)
-{
-    expect_reason(key, "heating", detail);
-}
+FIXTURE_ACTION(static void expect_stop(const char *key, const char *detail), expect_reason(key, "heating", detail))
 
 static void test_cold_heater(int heater)
 {
@@ -122,17 +113,13 @@ static void test_slow_heaters(void)
 {
     start("M140 S110\nM104 S210\nM190 S110\nM109 S210\nM190 S110\nG1 X10 Y10\n", "");
     until_wait(FAKE_BED);
-    f.current[FAKE_BED] = 60;
-    hold(29 * MINUTE, DENEB_PRINT_STATE_PREPARING);
-    f.current[FAKE_BED] = 110;
-    until_wait(FAKE_NOZZLE);
+    INPUT_STEP(f.current[FAKE_BED], 60, hold(29 * MINUTE, DENEB_PRINT_STATE_PREPARING));
+    INPUT_STEP(f.current[FAKE_BED], 110, until_wait(FAKE_NOZZLE));
     hold(3 * MINUTE - 10 * STEP, DENEB_PRINT_STATE_PREPARING);
     f.current[FAKE_BED] = 60;
-    f.current[FAKE_NOZZLE] = 210;
-    until_wait(FAKE_BED);
+    INPUT_STEP(f.current[FAKE_NOZZLE], 210, until_wait(FAKE_BED));
     EXPECT_AFTER(hold(29 * MINUTE, DENEB_PRINT_STATE_PREPARING), !sent("G1 X10 Y10"));
-    f.current[FAKE_BED] = 110;
-    until("G1 X10 Y10");
+    INPUT_STEP(f.current[FAKE_BED], 110, until("G1 X10 Y10"));
     stop();
 }
 
@@ -142,8 +129,7 @@ static void test_job_targets(void)
     start("G1 X10 Y10\n", ",\"bedTset\":110,\"headTset\":210");
     until("G28 X Y Z");
     hold(20 * MINUTE, DENEB_PRINT_STATE_PREPARING);
-    f.current[FAKE_BED] = 110;
-    hold(3 * MINUTE - 5 * STEP, DENEB_PRINT_STATE_PREPARING);
+    INPUT_STEP(f.current[FAKE_BED], 110, hold(3 * MINUTE - 5 * STEP, DENEB_PRINT_STATE_PREPARING));
     expect_stop("nozzle_timeout", "nozzle did not reach 210 C within 3 minutes");
 }
 
@@ -160,8 +146,7 @@ static void pause_bed_wait(long long elapsed)
     start("M104 S210\nM190 S110\nG1 X10 Y10\n", "");
     until_wait(FAKE_BED);
     f.current[FAKE_NOZZLE] = 210;
-    f.current[FAKE_BED] = 60;
-    hold(elapsed, DENEB_PRINT_STATE_PREPARING);
+    INPUT_STEP(f.current[FAKE_BED], 60, hold(elapsed, DENEB_PRINT_STATE_PREPARING));
     pause_and_cool();
 }
 
@@ -173,13 +158,11 @@ static void test_pause(bool warm)
     hold(180 * MINUTE, DENEB_PRINT_STATE_PAUSED);
     fake_send_ok(&svc, "RESUME<{}");
     RUN_STEPS(60, fake_turn(&f, &svc, STEP));
-    f.current[FAKE_NOZZLE] = 210;
-    RUN_STEPS(23 * 60, fake_turn(&f, &svc, STEP));
+    INPUT_STEP(f.current[FAKE_NOZZLE], 210, RUN_STEPS(23 * 60, fake_turn(&f, &svc, STEP)));
     assert(svc.job_active && !svc.status.fault && !sent("G1 X10 Y10"));
     if (warm) {
         f.current[FAKE_BED] = 110;
-        STEP_WHILE(20, !sent("G1 X10 Y10"), fake_turn(&f, &svc, STEP));
-        assert(sent("G1 X10 Y10"));
+        EXPECT_AFTER(STEP_WHILE(20, !sent("G1 X10 Y10"), fake_turn(&f, &svc, STEP)), sent("G1 X10 Y10"));
         stop();
         return;
     }
@@ -196,8 +179,7 @@ static void test_resume_dip(void)
         f.current[FAKE_BED] = i < 5 || (i >= 65 && i < 70) ? 108.5 : 110;
         EXPECT_AFTER(fake_turn(&f, &svc, STEP), svc.job_active && !svc.abort_requested && !svc.status.fault);
     }
-    f.current[FAKE_NOZZLE] = 210;
-    until("G1 X10 Y10");
+    INPUT_STEP(f.current[FAKE_NOZZLE], 210, until("G1 X10 Y10"));
     stop();
 }
 
@@ -206,15 +188,12 @@ static void resume_until_late(double reached, int turns)
 {
     start("M109 S210\nG1 X1 Y1\nM400\nG1 X2 Y2\nM400\nG1 X3 Y3\nM400\nG1 X10 Y10\n", "");
     until_wait(FAKE_NOZZLE);
-    f.current[FAKE_NOZZLE] = 210;
-    until("G1 X1 Y1");
+    INPUT_STEP(f.current[FAKE_NOZZLE], 210, until("G1 X1 Y1"));
     pause_and_cool();
     /* The time of Resume decides when the readings come. */
-    while (turns-- > 0)
-        fake_turn(&f, &svc, STEP / 4);
+    DRIVE_WHILE(turns-- > 0, fake_turn(&f, &svc, STEP / 4));
     fake_send_ok(&svc, "RESUME<{}");
-    f.current[FAKE_NOZZLE] = reached;
-    hold(10 * MINUTE - LAST * STEP, DENEB_PRINT_STATE_PREPARING);
+    INPUT_STEP(f.current[FAKE_NOZZLE], reached, hold(10 * MINUTE - LAST * STEP, DENEB_PRINT_STATE_PREPARING));
 }
 
 static void test_resume_nozzle(double reached)
@@ -289,6 +268,5 @@ int main(void)
     test_resume_last_reading(false);
     test_resume_last_reading(true);
     test_lost_file();
-    assert(!chdir("..") && !rmdir(dir));
-    return 0;
+    return CHECKED_VALUE(!chdir("..") && !rmdir(dir), 0);
 }

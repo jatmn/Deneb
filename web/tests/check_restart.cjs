@@ -4,7 +4,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const {expectJson} = require('./service_fixture.cjs');
+const {expectFields, expectJson} = require('./service_fixture.cjs');
 const loadScripts = require('./load_scripts.cjs');
 const {expectNow, expectSettled, expectSequence} = loadScripts;
 
@@ -24,8 +24,7 @@ module.exports = async function checkRestart(root, request, web, password, cycle
     const prepare = async () => {
         const offer = expectJson(await send('POST', 'prepare'), 200, r => r.data);
         assert.match(offer.confirm, /^[0-9a-f]{32}$/);
-        assert.equal(offer.expires, 15);
-        return offer.confirm;
+        return expectFields(offer, {expires: 15}).confirm;
     };
     const spent = async value => {
         assert.equal(expectJson(await send('PUT', value), 409).outcome, 'expired');
@@ -39,8 +38,7 @@ module.exports = async function checkRestart(root, request, web, password, cycle
     assert.equal((await send('POST', 'prepare')).status, 503);
     const first = await prepare();
     const second = await prepare();
-    await spent(first);
-    await spent(second);
+    for (const offer of [first, second]) await spent(offer);
     const bound = await prepare();
     assert.equal((await send('PUT', bound, await login())).status, 409);
     await spent(bound);
@@ -48,9 +46,7 @@ module.exports = async function checkRestart(root, request, web, password, cycle
     const delayedPrepare = async () => {
         fs.writeFileSync(clock, '100000');
         fs.writeFileSync(file('cold-reply-ms'), '100900');
-        const offer = await prepare();
-        assert.equal(fs.readFileSync(clock, 'utf8'), '100900');
-        return offer;
+        return expectSettled(await prepare(), () => fs.readFileSync(clock, 'utf8'), '100900');
     };
     const current = await delayedPrepare();
     fs.writeFileSync(clock, '115899');
@@ -135,9 +131,8 @@ module.exports = async function checkRestart(root, request, web, password, cycle
         assert.deepEqual(calls, []);
         if (result === 'accepted') {
             const temperature = {current: 50, target: 0};
-            Deneb.ui.updateStatus({...idle, bed: {temperature},
-                heads: [{extruders: [{hotend: {temperature}}]}]});
-            assert.equal(button.disabled, false);
+            expectNow(() => Deneb.ui.updateStatus({...idle, bed: {temperature},
+                heads: [{extruders: [{hotend: {temperature}}]}]}), () => button.disabled, false);
             fs.writeFileSync(file('cold-busy'), '');
             expectSequence(await Deneb.restartPrinter(), () => calls.splice(0), ['POST']);
             assert.match(fields['restart-result'].textContent, /Restart refused/);

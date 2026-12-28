@@ -43,8 +43,7 @@ static int fixture_clock_gettime(clockid_t id, struct timespec *ts)
 {
     if (!session_ms || id != CLOCK_MONOTONIC)
         return clock_gettime(id, ts);
-    ts->tv_sec = session_ms / 1000;
-    ts->tv_nsec = session_ms % 1000 * 1000000;
+    REPORT_PAIR(*ts, tv_sec = session_ms / 1000, tv_nsec = session_ms % 1000 * 1000000);
     return 0;
 }
 
@@ -61,10 +60,7 @@ static int session_poll(zmq_pollitem_t *items, int count, long timeout);
 #define mbedtls_x509_crt_parse_path(chain, path) mbedtls_x509_crt_parse_path(chain, \
     strcmp(path, "/etc/ssl/certs") ? (path) : "../trusted")
 #define clock_gettime fixture_clock_gettime
-int __wrap_sethostname(const char *name STUB_UNUSED, size_t len STUB_UNUSED)
-{
-    return 0;
-}
+FIXTURE_REPLY(int __wrap_sethostname(const char *name STUB_UNUSED, size_t len STUB_UNUSED), 0)
 static char status_path[4096];
 /* Keep the connector's publisher so the fixture can act as a bridge. */
 static void *connector_pub;
@@ -128,10 +124,8 @@ static unsigned retry_reads;
 static ws_client_t *retry_client;
 static bool reject_upgrade;
 
-static bool fixture_upgrade_header_is_text(const char *header, size_t length)
-{
-    return !reject_upgrade && ws_upgrade_header_is_text(header, length);
-}
+FIXTURE_REPLY(static bool fixture_upgrade_header_is_text(const char *header, size_t length),
+              !reject_upgrade && ws_upgrade_header_is_text(header, length))
 
 static int fixture_ssl_read(mbedtls_ssl_context *ssl, unsigned char *buf, size_t len)
 {
@@ -139,8 +133,7 @@ static int fixture_ssl_read(mbedtls_ssl_context *ssl, unsigned char *buf, size_t
         ++upgrade_reads;
     if (!first_retry) {
         int n = mbedtls_ssl_read(ssl, buf, len);
-        if (session_ms && n > 0)
-            session_ms += READ_MS;
+        INJECT_WHEN(session_ms && n > 0, session_ms += READ_MS);
         return n;
     }
     switch (++retry_reads) {
@@ -351,8 +344,7 @@ static void check_confirmation(ws_client_t *client, unsigned budget_ms)
             !read_and_handle_ws_message(pub, client, &state, pin, sizeof(pin), &status, &last_rx, &want, false));
         assert(state == DF_STATE_RECONNECTING && last_rx == 1000 && !status);
     }
-    if (budget_ms < DF_WS_PING_TIMEOUT_MS)
-        session_ms = last_rx + DF_WS_PING_TIMEOUT_MS - budget_ms;
+    INJECT_WHEN(budget_ms < DF_WS_PING_TIMEOUT_MS, session_ms = last_rx + DF_WS_PING_TIMEOUT_MS - budget_ms);
     int rc = read_and_handle_ws_message(pub, client, &state, pin, sizeof(pin),
                                         &status, &last_rx, &want, false);
     if (budget_ms < DF_WS_PING_TIMEOUT_MS) {
@@ -397,15 +389,13 @@ static void disconnect_with_buffered_response(ws_client_t *client)
     void *service = zmq_socket(ctx, ZMQ_PAIR);
     FIXTURE_RESULT(void *bridge, zmq_socket(ctx, ZMQ_PAIR), service && bridge);
     EXPECT_RESULT(zmq_bind(service, "inproc://df-bridge"), 0, !zmq_connect(bridge, "inproc://df-bridge"));
-    int timeout = 1000;
-    assert(!zmq_setsockopt(bridge, ZMQ_RCVTIMEO, &timeout, sizeof(timeout)));
+    FIXTURE_RESULT(int timeout, 1000, !zmq_setsockopt(bridge, ZMQ_RCVTIMEO, &timeout, sizeof(timeout)));
     const char *source = "deneb/df-bridge/123";
     bool want = true, requested = false;
     publish_request(bridge, source, DISCONNECT_SERVICE "@execute|D1");
     assert(ws_wait_readable_or_command(client, service, service, 5000, &want, &requested) == 0);
     assert(!want && !requested);
-    expect_reply(bridge, source);
-    assert(mbedtls_ssl_check_pending(&client->ssl));
+    EXPECT_AFTER(expect_reply(bridge, source), mbedtls_ssl_check_pending(&client->ssl));
     ws_send_close(client);
 
     publish_request(bridge, source, CONNECT_SERVICE "@execute|D1");
@@ -529,8 +519,7 @@ finished: ;
  * parsed in place in a buffer as large as the command's own. */
 static int release_fixture(const char *reply, size_t size, char output[RELEASE_BODY_LIMIT + 4])
 {
-    static char response[RELEASE_HEADER_LIMIT + RELEASE_BODY_LIMIT + 1];
-    assert(size < sizeof(response));
+    FIXTURE_OUTPUT(static char response[RELEASE_HEADER_LIMIT + RELEASE_BODY_LIMIT + 1], size < sizeof(response));
     memcpy(response, reply, size);
     return release_response(response, size, output);
 }
@@ -538,23 +527,22 @@ static int release_fixture(const char *reply, size_t size, char output[RELEASE_B
 static void test_release_framing(void)
 {
     char output[RELEASE_BODY_LIMIT + 4];
-    static const struct {
+    FOR_FIXTURE_ROWS(i, accepted, (static const struct {
         const char *reply, *output;
-    } accepted[] = {
+    }),
         {"HTTP/1.1 200 OK\r\nContent-Length: 32\r\n\r\n12345678901234567890123456789012",
          "12345678901234567890123456789012\n200"},
         {"HTTP/1.1 200 OK\r\nContent-Length:5\r\n\r\n1.2.3", "1.2.3\n200"},
         {"HTTP/1.1 200 OK\r\nContent-Length: \t6 \t\r\n\r\n1.2.3\n", "1.2.3\n\n200"},
         {"HTTP/1.1 200 OK\r\nContent-Encoding: identity\r\nContent-Length: 4\r\n\r\nnone", "none\n200"},
         {"HTTP/1.0 200 Fine\r\nServer: x\r\nContent-Length: 05\r\n\r\n1.2.3", "1.2.3\n200"},
-    };
-    for (size_t i = 0; i < sizeof(accepted) / sizeof(*accepted); ++i) {
+    ) {
         size_t want = strlen(accepted[i].output);
         assert(release_fixture(accepted[i].reply, strlen(accepted[i].reply), output) == (int)want);
         assert(!memcmp(output, accepted[i].output, want));
     }
 
-    static const char *const refused[] = {
+    FOR_FIXTURE_ROWS(i, refused, (static const char *const),
         "",
         "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n",
         "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\n",
@@ -612,8 +600,7 @@ static void test_release_framing(void)
         "HTTP/1.1 200 OK\r\nContent-Length: 11\r\n\r\n1.2.3\n4.5.6",
         "HTTP/1.1 200 OK\r\nContent-Length: 15\r\n\r\n<html>1.2.3</a>",
         "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\n1.2.x",
-    };
-    for (size_t i = 0; i < sizeof(refused) / sizeof(*refused); ++i) {
+    ) {
         if (release_fixture(refused[i], strlen(refused[i]), output) >= 0) {
             fprintf(stderr, "accepted release reply %zu\n", i);
             assert(0);
@@ -648,23 +635,18 @@ static void test_release(test_tls_server_t *server)
     assert(release_command(3, args));
     assert(release_command(2, args + 1));
     server->release_reply = "HTTP/1.0 200 OK\r\ncOnTeNt-LeNgTh: 5\r\n\r\nnone\n";
-    server->release_output = "none\n\n200";
-    assert_connection(server, "localhost", NULL);
+    INPUT_STEP(server->release_output, "none\n\n200", assert_connection(server, "localhost", NULL));
     server->release_reply = "HTTP/1.1 200 OK\r\nContent-Length: 7\r\n\r\n1.10.0\n";
-    server->release_output = "1.10.0\n\n200";
-    assert_connection(server, "localhost", NULL);
+    INPUT_STEP(server->release_output, "1.10.0\n\n200", assert_connection(server, "localhost", NULL));
     // Reject an untrusted peer, then a trusted peer for the wrong hostname.
     test_tls_server_t refused = *server;
     refused.expect_success = false;
     refused.release_output = NULL;
-    refused.release_trust = "local.crt";
-    assert_connection(&refused, "localhost", NULL);
+    INPUT_STEP(refused.release_trust, "local.crt", assert_connection(&refused, "localhost", NULL));
     refused.cert_file = "local.crt";
-    refused.key_file = "local.key";
-    assert_connection(&refused, "localhost", NULL);
+    INPUT_STEP(refused.key_file, "local.key", assert_connection(&refused, "localhost", NULL));
     server->release_reply = "HTTP/1.1 302 Found\r\nLocation: /other\r\nContent-Length: 5\r\n\r\n1.2.3";
-    server->release_output = NULL;
-    assert_connection(server, "localhost", NULL);
+    INPUT_STEP(server->release_output, NULL, assert_connection(server, "localhost", NULL));
     server->release_reply = NULL;
 
     test_release_framing();
@@ -695,23 +677,17 @@ int main(int argc, char **argv)
     for (size_t i = 0; i < sizeof(budgets) / sizeof(*budgets); ++i) {
         server.confirmation_ms = budgets[i];
         server.version = MBEDTLS_SSL_VERSION_TLS1_3;
-        assert_connection(&server, "localhost", argv[3]);
-        assert(count_fd_entries(false) == initial);
+        EXPECT_AFTER(assert_connection(&server, "localhost", argv[3]), count_fd_entries(false) == initial);
         server.version = MBEDTLS_SSL_VERSION_TLS1_2;
-        assert_connection(&server, "localhost", argv[3]);
-        assert(count_fd_entries(false) == initial);
+        EXPECT_AFTER(assert_connection(&server, "localhost", argv[3]), count_fd_entries(false) == initial);
     }
-    server.confirmation_ms = 0;
-    assert_connection(&server, "localhost", argv[3]);
-    server.reject_upgrade = true;
-    assert_connection(&server, "localhost", argv[3]);
+    INPUT_STEP(server.confirmation_ms, 0, assert_connection(&server, "localhost", argv[3]));
+    INPUT_STEP(server.reject_upgrade, true, assert_connection(&server, "localhost", argv[3]));
     server.reject_upgrade = false;
-    server.expect_success = false;
-    assert_connection(&server, "127.0.0.1", argv[3]);
+    INPUT_STEP(server.expect_success, false, assert_connection(&server, "127.0.0.1", argv[3]));
     assert_connection(&server, "localhost", argv[4]);
     server.version = MBEDTLS_SSL_VERSION_TLS1_3;
-    server.expect_success = true;
-    assert_connection(&server, "localhost", argv[3]);
+    INPUT_STEP(server.expect_success, true, assert_connection(&server, "localhost", argv[3]));
     /* Never run host UCI when the disconnect request clears a cluster ID. */
     assert(!setenv("PATH", "/dev/null", 1));
     /* Each retry follows a refusal. Exercise both TLS versions with peer
@@ -721,18 +697,14 @@ int main(int argc, char **argv)
         server.cycle = i;
         server.version = (i & 1) ? MBEDTLS_SSL_VERSION_TLS1_2 : MBEDTLS_SSL_VERSION_TLS1_3;
         server.unavailable = true;
-        assert_connection(&server, "localhost", argv[3]);
-        assert(count_fd_entries(false) == baseline);
+        EXPECT_AFTER(assert_connection(&server, "localhost", argv[3]), count_fd_entries(false) == baseline);
         server.unavailable = false;
-        assert_connection(&server, "localhost", argv[3]);
-        assert(count_fd_entries(false) == baseline);
+        EXPECT_AFTER(assert_connection(&server, "localhost", argv[3]), count_fd_entries(false) == baseline);
     }
     assert(!chdir(argv[3]) && !chdir("..") && !mkdir("client", 0700) && !chdir("client"));
-    server.cert_file = "../trusted/server.crt";
-    server.key_file = "../server.key";
+    REPORT_PAIR(server, cert_file = "../trusted/server.crt", key_file = "../server.key");
     server.sessions = DF_TEST_SESSIONS;
-    assert_connection(&server, "localhost", "../trusted");
-    assert(count_fd_entries(false) == baseline);
+    EXPECT_AFTER(assert_connection(&server, "localhost", "../trusted"), count_fd_entries(false) == baseline);
     mbedtls_psa_crypto_free();
     return 0;
 }

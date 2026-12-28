@@ -138,7 +138,12 @@ function previewCertificate(root, openssl, stdio) {
     return fs.readFileSync(path.join(root, 'cert'), 'utf8');
 }
 
+function reportFailure(error) {
+    console.error(error);
+    process.exitCode = 1;
+}
+
 module.exports = {
-    expectFields, expectJson, expectStatus,
+    reportFailure, expectFields, expectJson, expectStatus,
     signalExit, startService, stopService, startReply, localReply, previewCertificate, pollEvery, unusedPort, withFileSync
 };

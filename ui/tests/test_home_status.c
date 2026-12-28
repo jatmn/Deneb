@@ -43,10 +43,7 @@ int deneb_background_action_share(const char *lock_path) { (void)lock_path; forb
 static const char *hostname = "deneb";
 static const char *friendly;
 static unsigned lookups;
-void deneb_printer_identity_hostname(char *out, size_t size)
-{
-    snprintf(out, size, "%s", hostname);
-}
+FIXTURE_ACTION(void deneb_printer_identity_hostname(char *out, size_t size), snprintf(out, size, "%s", hostname))
 
 void deneb_printer_identity_friendly_name(char *out, size_t size)
 {
@@ -75,8 +72,7 @@ int main(void)
     deneb_fonts_init();
     assert(!fb_driver_init() && !locale_init("en"));
     screen_mgr_init();
-    screen_mgr_push(&screen_home);
-    expect_link(false);
+    OBSERVE_AFTER(screen_mgr_push(&screen_home), expect_link(false));
     assert(!strcmp(lv_label_get_text(printer), "deneb") && lookups == 1);
     EXPECT_CLICK(lv_obj_get_parent(printer), !strcmp(screen_mgr_current_name(), "settings.network"));
     EXPECT_SCREEN(INPUT_STEP(hostname, "new-host", frame()), lookups == 1); /* Covered menus do no work. */
@@ -89,24 +85,18 @@ int main(void)
     int report = open(DF_STATUS_FILE, O_WRONLY | O_CREAT, 0600);
     assert(report >= 0 && dprintf(report, "state=connected\n") > 0);
     expect_link(false); /* A stale report is insufficient. */
-    assert(!flock(report, LOCK_EX | LOCK_NB));
-    expect_link(true);
-    assert(!fchmod(report, 0666));
-    expect_link(false);
-    assert(!fchmod(report, 0600));
-    expect_link(true);
+    OBSERVE_AFTER(assert(!flock(report, LOCK_EX | LOCK_NB)), expect_link(true));
+    OBSERVE_AFTER(assert(!fchmod(report, 0666)), expect_link(false));
+    OBSERVE_AFTER(assert(!fchmod(report, 0600)), expect_link(true));
     EXPECT_CLICK(lv_obj_get_parent(cloud), !strcmp(screen_mgr_current_name(), "settings.digital_factory"));
     assert(!close(report));
-    screen_mgr_pop();
-    expect_link(false);
+    OBSERVE_AFTER(screen_mgr_pop(), expect_link(false));
 
     report = open(DF_STATUS_FILE, O_WRONLY | O_TRUNC);
     assert(report >= 0 && dprintf(report, "state=enter_pin pin=4321\n") > 0);
-    assert(!flock(report, LOCK_EX | LOCK_NB));
-    expect_link(false);
+    OBSERVE_AFTER(assert(!flock(report, LOCK_EX | LOCK_NB)), expect_link(false));
     assert(!close(report) && !unlink(DF_STATUS_FILE));
-    assert(!symlink(DENEB_PRINTER_NAME_CONFIG, DF_STATUS_FILE));
-    expect_link(false);
+    OBSERVE_AFTER(assert(!symlink(DENEB_PRINTER_NAME_CONFIG, DF_STATUS_FILE)), expect_link(false));
     EXPECT_RESULT(unlink(DF_STATUS_FILE), 0, !mkfifo(DF_STATUS_FILE, 0600));
     expect_link(false);
     assert(!unlink(DF_STATUS_FILE) && lookups == 3);
@@ -123,12 +113,10 @@ int main(void)
     unsigned before = lookups;
     report = open(DF_STATUS_FILE, O_WRONLY | O_CREAT, 0600);
     EXPECT_FLAG(report >= 0 && dprintf(report, "state=connected\n") > 0, true, !flock(report, LOCK_EX | LOCK_NB));
-    screen_mgr_replace(&screen_home_example);
-    expect_link(false);
+    OBSERVE_AFTER(screen_mgr_replace(&screen_home_example), expect_link(false));
     assert(!strcmp(lv_label_get_text(printer), "Studio west"));
     screen_mgr_push(&screen_network);
-    screen_mgr_pop();
-    expect_link(false);
+    OBSERVE_AFTER(screen_mgr_pop(), expect_link(false));
     assert(!strcmp(lv_label_get_text(printer), "Studio west") && lookups == before);
     assert(!close(report) && !unlink(DF_STATUS_FILE));
 
@@ -138,12 +126,11 @@ int main(void)
     assert(has_text(lv_screen_active(), locale_get("setup.card_ready")));
     assert(!has_text(lv_screen_active(), locale_get("storage.use")));
     assert(!has_text(lv_screen_active(), locale_get("admin.format")));
-    const screen_ops_t *setup[] = {
+    FOR_FIXTURE_ROWS(i, setup, (const screen_ops_t *),
         &screen_setup_welcome_example, &screen_setup_card_example,
         &screen_replace_card_example, &screen_setup_network_example,
         &screen_setup_unsaved_example,
-    };
-    for (size_t i = 0; i < sizeof(setup) / sizeof(setup[0]); ++i) {
+    ) {
         screen_mgr_replace(setup[i]);
         frame();
     }
@@ -151,6 +138,5 @@ int main(void)
 
     fb_driver_deinit();
     lv_deinit();
-    assert(!chdir("..") && !rmdir(dir));
-    return 0;
+    return CHECKED_VALUE(!chdir("..") && !rmdir(dir), 0);
 }
