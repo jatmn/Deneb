@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 const assert = require('node:assert/strict');
-const { spawn } = require('node:child_process');
 const fs = require('node:fs');
-const {localReply} = require('./service_fixture.cjs');
+const {localReply, startService, stopService} = require('./service_fixture.cjs');
 const os = require('node:os');
 const path = require('node:path');
 const { socketAddress } = require('./socket_address.cjs');
@@ -589,21 +588,11 @@ exit 1
     // The paused-job check also sends a REST Resume, which needs Web setup.
     store('web-auth.conf', 'setup_complete=1\nauth_disabled=1\n');
     const socketPath = socketAddress(tmp, 'api.sock');
-    const api = spawn(apiBinary, [], {
-        cwd: tmp,
-        env: {...process.env, PATH: path.join(tmp, 'bin') + ':' + process.env.PATH},
-        stdio: ['ignore', 'ignore', 'pipe']
-    });
-    let stderr = '';
-    api.stderr.setEncoding('utf8').on('data', (chunk) => { stderr += chunk; });
-    const stopped = new Promise((resolve) => {
-        api.once('close', resolve);
-        api.on('error', (error) => { stderr += error.message + '\n'; });
-    });
+    const api = startService(apiBinary, [], tmp, {...process.env, PATH: path.join(tmp, 'bin') + ':' + process.env.PATH});
     try {
-        for (let i = 0; i < 80 && api.exitCode === null && !fs.existsSync(socketPath); i++)
+        for (let i = 0; i < 80 && api.child.exitCode === null && !fs.existsSync(socketPath); i++)
             await delay(25);
-        assert.ok(fs.existsSync(socketPath), stderr);
+        assert.ok(fs.existsSync(socketPath), api.log);
         await checkHeader(socketPath, tmp, store);
         store('config/ultimaker', config);
         store('fail-once', 'ultimaker.option.host_guid io\n');
@@ -754,16 +743,13 @@ exit 1
         store('config/ultimaker', config);
         await checkUnconfirmedMaterial(socketPath, tmp, store);
     } finally {
-        if (api.exitCode === null && api.signalCode === null) api.kill('SIGTERM');
-        const force = setTimeout(() => api.kill('SIGKILL'), 1000);
-        await stopped;
-        clearTimeout(force);
+        await stopService(api, 1000);
         fs.rmSync(tmp, {recursive: true, force: true});
     }
-    assert.match(stderr, /deneb-api: stop print command failed/);
-    assert.match(stderr, /deneb-api: stop print command unconfirmed/);
+    assert.match(api.log, /deneb-api: stop print command failed/);
+    assert.match(api.log, /deneb-api: stop print command unconfirmed/);
     // Cura does not show why the printer refused an upload.
-    assert.match(stderr, /deneb-api: upload answered with HTTP 409: .*Another print job is already pending/);
+    assert.match(api.log, /deneb-api: upload answered with HTTP 409: .*Another print job is already pending/);
 }
 
 main().catch((error) => {

@@ -196,7 +196,9 @@ void lv_label_set_text(lv_obj_t *obj, const char *text)
 /* Only an open page reads its labels again. */
 char *lv_label_get_text(const lv_obj_t *obj) { (void)obj; abort(); }
 
-static void expect_uci_call(const char *call)
+/* Required commands match the entire call. Forbidden fragments also
+ * catch calls with a different option count, package or value. */
+static bool uci_log_contains(const char *text, bool exact)
 {
     FILE *file = fopen("uci-calls", "r");
     assert(file);
@@ -204,20 +206,21 @@ static void expect_uci_call(const char *call)
     bool found = false;
     while (fgets(line, sizeof(line), file)) {
         assert(!strstr(line, WRONG_ETH "."));
-        if (strcmp(line, call) == 0)
+        if (exact ? !strcmp(line, text) : strstr(line, text) != NULL)
             found = true;
     }
-    assert(fclose(file) == 0 && found);
+    assert(!ferror(file) && !fclose(file));
+    return found;
+}
+
+static void expect_uci_call(const char *line)
+{
+    assert(uci_log_contains(line, true));
 }
 
 static void expect_no_uci_call(const char *part)
 {
-    FILE *file = fopen("uci-calls", "r");
-    assert(file);
-    char line[256];
-    while (fgets(line, sizeof(line), file))
-        assert(!strstr(line, part));
-    assert(fclose(file) == 0);
+    assert(!uci_log_contains(part, false));
 }
 
 /* Every call logged by an import that saves and uses a new name. The
@@ -432,30 +435,11 @@ static void check_file_reads(void)
 }
 #endif
 
-/* An import only configures the station and the wired client. It never
- * enables an access point or a DHCP server. */
-static void expect_client_only(void)
-{
-    FILE *file = fopen("uci-calls", "r");
-    assert(file);
-    char line[256];
-    while (fgets(line, sizeof(line), file))
-        assert(!strstr(line, "dhcp.") && !strstr(line, ".mode") &&
-               !strstr(line, "wireless.ap.disabled='0'"));
-    assert(!fclose(file));
-}
-
 static bool uci_called(const char *operation, const char *package)
 {
-    char expected[64], line[256];
-    bool found = false;
+    char expected[64];
     snprintf(expected, sizeof(expected), "3|%s|%s\n", operation, package);
-    FILE *file = fopen("uci-calls", "r");
-    assert(file);
-    while (fgets(line, sizeof(line), file))
-        found |= !strcmp(line, expected);
-    assert(!fclose(file));
-    return found;
+    return uci_log_contains(expected, true);
 }
 
 static void read_store(const char *directory, const char *package, char text[1024])
@@ -469,13 +453,22 @@ static void read_store(const char *directory, const char *package, char text[102
     text[length] = '\0';
 }
 
+static void expect_store(const char *package, const char *saved, const char *staged)
+{
+    char text[1024];
+    read_store("config", package, text);
+    assert(!strcmp(text, saved));
+    read_store("staged", package, text);
+    assert(!strcmp(text, staged));
+}
+
 /* Fail to save each package in turn, then to change the running name. The
  * saved files stay as they were, also those saved before the failure. uci
  * get returns staged settings, so none stay. */
 static void check_failed_save(void (*import)(lv_event_t *), const char *key,
                               const char *const packages[], size_t count)
 {
-    char before[4][1024], text[1024], flag[64];
+    char before[4][1024], flag[64];
     bool named = !strcmp(packages[0], "ultimaker");
     assert(count <= 4 && !strcmp(running_name, "fixture"));
     for (size_t i = 0; i < count; i++)
@@ -487,15 +480,11 @@ static void check_failed_save(void (*import)(lv_event_t *), const char *key,
             write_setting(flag, "");
         }
         assert(!unlink("uci-calls"));
-        start(import);
-        finish(locale_get(key));
+        run_action(import, locale_get(key));
         for (size_t i = 0; i < count; i++) {
             assert(uci_called("commit", packages[i]) == (!fail_hostname && i <= failed));
             assert(uci_called("import", packages[i]) == (!fail_hostname && i < failed));
-            read_store("config", packages[i], text);
-            assert(!strcmp(text, before[i]));
-            read_store("staged", packages[i], text);
-            assert(!text[0]);
+            expect_store(packages[i], before[i], "");
         }
         expect_no_uci_call("restart");
         assert(!strcmp(running_name, "fixture") && !strcmp(shown_hostname, "fixture"));
@@ -511,7 +500,7 @@ int main(void)
     int original_directory = open(".", O_RDONLY);
     assert(original_directory >= 0 && mkdtemp(directory) && chdir(directory) == 0);
     /* Like uci: set stages a change, commit and import replace the file. */
-    write_setting("uci", "#!/bin/sh\nstage=staged\n"
+    install_uci("#!/bin/sh\nstage=staged\n"
                       "case $1 in\n"
                       "-P) [ \"$3\" = set ] || exit 1; stage=$2; shift 2;;\n"
                       "-p) [ \"$3\" != set ] || exit 1; stage=$2; shift 2;;\n"
@@ -553,7 +542,7 @@ int main(void)
         snprintf(path, sizeof(path), "staged/%s", packages[i]);
         write_setting(path, "");
     }
-    assert(chmod("uci", 0700) == 0 && setenv("PATH", ".", 1) == 0);
+    assert(setenv("PATH", ".", 1) == 0);
     write_setting("wifi.txt", "ssid=Fixture Network\npassword=Bob's $guest key\ncountry=ca\n");
     write_setting("eth.txt", "ip=192.0.2.80\ndns=192.0.2.53, 192.0.2.54\n"
                           "gateway=192.0.2.1\nnetmask=255.255.255.0\nhostname=fixture\n");
@@ -579,7 +568,10 @@ int main(void)
     assert(!strcmp(running_name, "deneb") && !strcmp(shown_hostname, "deneb"));
 
     run_action(import_eth_cb, "New Ethernet 192.0.2.80");
-    expect_client_only();
+    /* Only the station and wired client, never an access point or DHCP server. */
+    expect_no_uci_call("dhcp.");
+    expect_no_uci_call(".mode");
+    expect_no_uci_call("wireless.ap.disabled='0'");
     expect_uci_call("2|set|wireless.radio0.country=CA\n");
     expect_uci_call("2|set|wireless.sta.ssid=Fixture Network\n");
     expect_uci_call("2|set|wireless.sta.key=Bob's $guest key\n");
@@ -605,10 +597,7 @@ int main(void)
         assert(!unlink("uci-calls"));
         write_setting(concurrent ? "concurrent" : "staged/network", edit);
         run_action(reset_eth_cb, "Failed to save Ethernet config");
-        read_store("config", "network", after);
-        assert(!strcmp(before, after));
-        read_store("staged", "network", after);
-        assert(!strcmp(edit, after));
+        expect_store("network", before, edit);
         expect_no_uci_call("commit");
         expect_no_uci_call("revert");
         expect_no_uci_call("reload");
@@ -627,10 +616,7 @@ int main(void)
         assert(!unlink("uci-calls"));
         write_setting(failures_at[i], "");
         run_action(reset_eth_cb, "Failed to save Ethernet config");
-        read_store("config", "network", after);
-        assert(!strcmp(before, after));
-        read_store("staged", "network", after);
-        assert(!*after);
+        expect_store("network", before, "");
         if (!strncmp(failures_at[i], "drop-", 5))
             expect_no_uci_call("commit");
         if (!strcmp(failures_at[i], "lost-commit"))
@@ -709,12 +695,10 @@ int main(void)
     };
     for (size_t i = 0; i < sizeof(failures) / sizeof(*failures); ++i) {
         worker_usb_result = failures[i].result;
-        start(import_eth_cb);
-        finish(locale_get(failures[i].key));
+        run_action(import_eth_cb, locale_get(failures[i].key));
     }
     worker_usb_result = NET_USB_CONFIG_INVALID;
-    start(import_wifi_cb);
-    finish(locale_get("network.wifi_parse_error"));
+    run_action(import_wifi_cb, locale_get("network.wifi_parse_error"));
     worker_usb_result = NET_USB_CONFIG_FOUND;
 
     /* A committed profile can still fail to restart time sync. Exercise

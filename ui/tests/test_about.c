@@ -1,8 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #undef NDEBUG
-#include "app_fonts.h"
+#include "lvgl_fixture.h"
 #include "image_platform.h"
-#include "locale.h"
 #include "printer_identity.h"
 #include "screen_mgr.h"
 #include <assert.h>
@@ -58,13 +57,6 @@ int __wrap_pclose(FILE *f)
 {
     assert(!fclose(f));
     return command_status;
-}
-
-static void flush(lv_display_t *display, const lv_area_t *area, uint8_t *data)
-{
-    (void)area;
-    (void)data;
-    lv_display_flush_ready(display);
 }
 
 static void check_id(const char *id, bool expect_code)
@@ -165,14 +157,11 @@ int main(int argc, char **argv)
     assert(argc == 2);
     char tmp[] = "about-XXXXXX";
     assert(mkdtemp(tmp) && !chdir(tmp));
-    lv_init();
-    deneb_fonts_init();
-    assert(!locale_init("en"));
-    lv_display_t *display = lv_display_create(320, 240);
-    assert(display);
+    lv_display_t *display = create_panel();
+    assert(display && !locale_init("en"));
     lv_display_set_color_format(display, LV_COLOR_FORMAT_RGB565);
     lv_display_set_buffers(display, pixels, NULL, sizeof(pixels), LV_DISPLAY_RENDER_MODE_FULL);
-    lv_display_set_flush_cb(display, flush);
+    lv_display_set_flush_cb(display, finish_frame);
     fragment = 1;
     check("DISTRIB_ID='OpenWrt'\nDISTRIB_RELEASE='25.12.6'\nDISTRIB_EXTRA='extra'\n",
           "OpenWrt 25.12.6  /  Linux ");
@@ -204,7 +193,6 @@ int main(int argc, char **argv)
     check_id(DENEB_PRINTER_UNAVAILABLE_ID, false);
     host_guid = "00000000-0000-0000-0000-021122334455";
     check_id(host_guid, true);
-    locale_deinit();
-    lv_deinit();
+    close_panel(display);
     assert(!chdir("..") && !rmdir(tmp));
 }

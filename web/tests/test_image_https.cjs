@@ -107,7 +107,7 @@ function expectBody(reply, status, body) {
     assert.deepEqual(JSON.parse(reply.data), body);
 }
 
-async function checkPreference(file, field, read, save) {
+async function checkPreference({file, field, read, save}) {
     assert.equal(await read(), false);
     for (const tls of [false, null]) assert.equal((await save('on', {}, tls)).status, 403);
     for (const invalid of ['', 'ON', '1', 'on\n', 'off\0on'])
@@ -463,12 +463,16 @@ touch changed
     assert.equal((await ack('1')).status, 403);
     const jog = (method, value) => adminText('jog', method, value);
     assert.equal((await jog('POST', 'feed')).status, 403);
-    const policy = path.join(root, 'etc/deneb/reject-job-warnings');
-    const setPolicy = (value, headers = {}, tls = true) => request(tls, admin + '/reject-job-warnings',
-        'PUT', value, {...web, 'Content-Type': 'text/plain', ...headers});
-    const readPolicy = async (headers = {}) =>
-        JSON.parse((await request(true, admin, 'GET', '', {...web, ...headers})).data).reject_job_warnings;
-    assert.equal((await setPolicy('on')).status, 403);
+    function preference(route, field) {
+        const file = path.join(root, 'etc/deneb', route);
+        const read = async (headers = {}) =>
+            JSON.parse((await request(true, admin, 'GET', '', {...web, ...headers})).data)[field];
+        const save = (value, headers = {}, tls = true) => request(tls, admin + '/' + route,
+            'PUT', value, {...web, 'Content-Type': 'text/plain', ...headers});
+        return {file, field, read, save};
+    }
+    const policy = preference('reject-job-warnings', 'reject_job_warnings');
+    assert.equal((await policy.save('on')).status, 403);
     const diagnostics = admin + '/diagnostics';
     const lamp = '/api/v1/printer/led';
     const level = lamp + '/brightness';
@@ -484,11 +488,7 @@ touch changed
     const activity = admin + '/activity';
     assert.equal((await request(true, activity)).status, 403);
     const changeSSH = (body, headers = {}) => adminText('ssh', 'PUT', body, true, headers);
-    const sound = path.join(root, 'etc/deneb/touch-sound');
-    const readSound = async (headers = {}) =>
-        JSON.parse((await request(true, admin, 'GET', '', {...web, ...headers})).data).touch_sound;
-    const setSound = (value, headers = {}, tls = true) => request(tls, admin + '/touch-sound',
-        'PUT', value, {...web, 'Content-Type': 'text/plain', ...headers});
+    const sound = preference('touch-sound', 'touch_sound');
     const password = (body, headers = {}) => adminText('password', 'PUT', body, true, headers);
     expectStatus(await adminText('password', 'PUT', 'test', false, {'X-Deneb-HTTPS': '1'}), 403);
     const sdFormat = (method, body, secure = true, headers = {}) => adminText('format', method, body, secure, headers);
@@ -497,7 +497,7 @@ touch changed
     assert.equal((await sdFormat('PUT', confirmation)).status, 403);
     assert.equal((await request(true, admin)).status, 403);
     assert.equal((await changeSSH('on')).status, 403);
-    assert.equal((await setSound('on')).status, 403);
+    assert.equal((await sound.save('on')).status, 403);
     assert.equal((await password('\ntest example')).status, 403);
     const open = { auth_required: false };
     assert.equal(await pair(open), 403);
@@ -1064,7 +1064,7 @@ touch changed
     // This fixture, like every image build, has no block-device backend.
     assert.equal(JSON.parse((await request(true, admin)).data).format, false);
     await cardStates();
-    await checkPreference(policy, 'reject_job_warnings', readPolicy, setPolicy);
+    await checkPreference(policy);
     for (const [secure, headers] of [[false, {}], [false, {'X-Deneb-HTTPS': '1'}]]) {
         assert.equal((await sdFormat('POST', 'prepare', secure, headers)).status, 403);
         assert.equal((await sdFormat('PUT', confirmation, secure, headers)).status, 403);
@@ -1076,7 +1076,7 @@ touch changed
     expectOutcome(await sdFormat('POST', 'prepare'), 409, 'rejected');
     assert.equal((await sdFormat('PUT', confirmation)).status, 409);
     // No sound by default. Only the preference file is used by this API.
-    await checkPreference(sound, 'touch_sound', readSound, setSound);
+    await checkPreference(sound);
     assert.equal(JSON.parse((await request(true, admin)).data).ssh, false);
     for (const invalid of ['start', 'on\x00', 'on\n', ''])
         assert.equal((await changeSSH(invalid)).status, 400);
@@ -1128,17 +1128,17 @@ touch changed
         assert.equal((await usbRoot()).status, visible ? 409 : 403);
         for (const page of ['/index.html', '/legal/README.txt'])
             assert.equal((await request(true, page)).status, visible ? 200 : 404, page);
-        assert.equal(await readSound(), visible ? true : undefined);
-        if (!visible) assert.equal((await setSound('off')).status, 403);
+        assert.equal(await sound.read(), visible ? true : undefined);
+        if (!visible) assert.equal((await sound.save('off')).status, 403);
         assert.equal((await request(true, admin)).status, 200);
-        assert.equal(await readPolicy(), visible ? true : undefined);
-        if (!visible) assert.equal((await setPolicy('off')).status, 403);
+        assert.equal(await policy.read(), visible ? true : undefined);
+        if (!visible) assert.equal((await policy.save('off')).status, 403);
         assert.equal((await request(false, cluster)).data, '[]');
     }
     // The panel hides the pages after the request was accepted, just before
     // the save takes the admin lock. The save is refused and changes nothing.
     const hideAtLock = path.join(root, 'hide-pages-at-admin-lock');
-    for (const [save, file] of [[setSound, sound], [setPolicy, policy]]) {
+    for (const {save, file} of [sound, policy]) {
         const before = fs.readFileSync(file, 'utf8');
         fs.writeFileSync(hideAtLock, '');
         assert.equal((await save(before === '1\n' ? 'off' : 'on')).status, 403);
@@ -1196,9 +1196,9 @@ touch changed
     await until(() => fs.existsSync(path.join(root, 'waiting')), 'password helper did not start');
     // The helper is waiting for this test. No response can depend on its exit.
     const busy = expectStatus(await request(true, admin), 503);
-    assert.equal((await setPolicy('off')).status, 503);
+    assert.equal((await policy.save('off')).status, 503);
     assert.equal(JSON.parse(busy.data).outcome, 'rejected');
-    assert.equal((await setSound('off')).status, 503);
+    assert.equal((await sound.save('off')).status, 503);
     const keepalive = Promise.all(streams.map(stream => once(stream, 'data')));
     const [rest, cura] = await Promise.all([request(true, '/api/v1/printer'), request(false, cluster)]);
     assert.equal(rest.status, 200);
@@ -1301,11 +1301,14 @@ touch changed
     assert.equal(fs.readFileSync(path.join(root, 'release-count'), 'utf8'), '....');
     assert.equal((await wifi(fixture)).status, 401);
     for (const headers of [{}, {Authorization: 'Bearer invalid'}])
-        assert.equal((await setPolicy('off', headers)).status, 401);
-    assert.equal(await readPolicy(session), true, 'policy must survive API restart');
-    expectBody(await setPolicy('off', session), 200, {saved: true, reject_job_warnings: false});
-    assert.equal(await readPolicy(session), false);
-    assert.equal(fs.readFileSync(policy, 'utf8'), '0\n');
+        assert.equal((await policy.save('off', headers)).status, 401);
+    async function disableAfterRestart({read, save, field, file}) {
+        assert.equal(await read(session), true, field + ' must survive API restart');
+        expectBody(await save('off', session), 200, {saved: true, [field]: false});
+        assert.equal(await read(session), false);
+        assert.equal(fs.readFileSync(file, 'utf8'), '0\n');
+    }
+    await disableAfterRestart(policy);
     assert.equal((await request(true, diagnostics)).status, 401);
     assert.equal((await request(true, setupProfile)).status, 401);
     assert.equal((await inspect(selection)).status, 401);
@@ -1324,11 +1327,8 @@ touch changed
     assert.equal((await request(true, diagnostics, 'GET', '', {Authorization: 'Bearer ' + token})).status, 200);
     assert.equal((await password('\ntest example')).status, 401);
     assert.equal((await changeSSH('off')).status, 401);
-    assert.equal((await setSound('off')).status, 401);
-    assert.equal(await readSound(session), true, 'saved preference must survive API restarts');
-    expectBody(await setSound('off', session), 200, {saved: true, touch_sound: false});
-    assert.equal(await readSound(session), false);
-    assert.equal(fs.readFileSync(sound, 'utf8'), '0\n');
+    assert.equal((await sound.save('off')).status, 401);
+    await disableAfterRestart(sound);
     assert.equal((await sdFormat('POST', 'prepare')).status, 401);
     assert.equal((await sdFormat('PUT', confirmation)).status, 401);
     assert.equal((await sdFormat('PUT', confirmation, true, {Authorization: 'Bearer invalid'})).status, 401);

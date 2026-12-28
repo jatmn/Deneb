@@ -3,6 +3,7 @@
  * the USB child, and the records are saved on the touchscreen thread. */
 #undef NDEBUG
 #include "settings_fixture.h"
+#include "lvgl_fixture.h"
 #include <assert.h>
 #include <pthread.h>
 #include <stdbool.h>
@@ -108,13 +109,18 @@ static const char *shown(void)
     return lv_label_get_text(status_label);
 }
 
-/* Tap Import, let the child answer, and run the save timer once. */
-static void import_once(const usb_material_import_t *reply)
+static void start_import(const usb_material_import_t *reply)
 {
     next_reply = *reply;
     import_material_cb(NULL);
     assert(import_timer && !strcmp(shown(), locale_get("material.importing")));
     wait_reading();
+}
+
+/* Tap Import, let the child answer, and run the save timer once. */
+static void import_once(const usb_material_import_t *reply)
+{
+    start_import(reply);
     save_usb_materials(import_timer);
     assert(import_timer && atomic_load(&import_state) == IMPORT_READING);
     release_reply();
@@ -141,12 +147,6 @@ static bool saved(const char *guid)
     char path[96];
     snprintf(path, sizeof(path), "profiles/%s.json", guid);
     return !access(path, F_OK);
-}
-
-static void flush(lv_display_t *display, const lv_area_t *area, uint8_t *pixels)
-{
-    assert(area && pixels);
-    lv_display_flush_ready(display);
 }
 
 /* The answer is off on every new page: a selection names the next material. */
@@ -224,7 +224,7 @@ int main(void)
     lv_display_t *display = lv_display_create(320, 240);
     assert(display && !locale_init("en"));
     lv_display_set_color_format(display, LV_COLOR_FORMAT_RGB565);
-    lv_display_set_flush_cb(display, flush);
+    lv_display_set_flush_cb(display, finish_frame);
     lv_display_set_buffers(display, draw_buffer, NULL, sizeof(draw_buffer),
                            LV_DISPLAY_RENDER_MODE_PARTIAL);
     screen_mgr_init();
@@ -285,9 +285,7 @@ int main(void)
                           DENEB_PROFILE_MATERIAL_KEY, reply.records[1].guid,
                           DENEB_PROFILE_CONFIG, reply.records[1].guid) > 0);
     assert(!fclose(uci) && !chmod("uci", 0700));
-    next_reply = (usb_material_import_t){.status = USB_IMPORT_FAILED};
-    import_material_cb(NULL);
-    wait_reading();
+    start_import(&(usb_material_import_t){.status = USB_IMPORT_FAILED});
     lv_obj_send_event(lv_obj_get_child(material_list, 1), LV_EVENT_CLICKED, NULL); /* Sample, after Generic */
     lv_obj_send_event(lv_obj_get_child(material_list, 0), LV_EVENT_CLICKED, NULL);  /* PETG */
     assert(lv_obj_get_child_count(material_list) == 2);
@@ -325,9 +323,7 @@ int main(void)
     assert(!strcmp(lv_label_get_text(lv_obj_get_child(blue, 1)), "2. Blue"));
     /* A later selection supersedes the error. A subsequent successful
      * import still needs to show the count when the worker returns. */
-    next_reply = reply;
-    import_material_cb(NULL);
-    wait_reading();
+    start_import(&reply);
     lv_obj_send_event(blue, LV_EVENT_CLICKED, NULL);
     review_action(true);
     assert(!unlink("attempted"));
@@ -383,9 +379,7 @@ int main(void)
     /* One import at a time. */
     reply.refused = 0;
     reply.records[0] = record("10000000-0000-0000-0000-000000000006", "Sample", 1);
-    next_reply = reply;
-    import_material_cb(NULL);
-    wait_reading();
+    start_import(&reply);
     import_material_cb(NULL);
     assert(!strcmp(shown(), locale_get("network.import_running")));
 
@@ -400,8 +394,7 @@ int main(void)
 
     /* Closing after the read but before the save also drops the reply. */
     assert(set_material_create());
-    import_material_cb(NULL);
-    wait_reading();
+    start_import(&reply);
     release_reply();
     assert(atomic_load(&import_state) == IMPORT_READ);
     set_material_destroy();

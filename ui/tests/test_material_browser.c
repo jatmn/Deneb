@@ -637,6 +637,24 @@ static void up_to_brands(material_browser_t *b)
     memset(b->page, 0, sizeof(b->page));
 }
 
+/* Check every command and carry the committed selection into the next
+ * review. NULL leaves the nozzle record alone and "" explicitly clears it. */
+static void save_choice(material_browser_t *b, unsigned row, deneb_material_guid_t selected,
+                        bool confirmed, const char *nozzle)
+{
+    const deneb_material_record_t *next = &b->entries[row];
+    write_setting("selected", selected);
+    assert(!browser_save(b, next, selected, confirmed) && !leases);
+    assert(!strcmp(selected, next->guid));
+    char actual[256], expected[256], record[96] = "";
+    if (nozzle)
+        snprintf(record, sizeof(record), "-P set deneb.system.nozzle_material_guid=%s\n", nozzle);
+    snprintf(expected, sizeof(expected), "-P set deneb.system.material_guid=%s\n%s-p commit deneb\n",
+             next->guid, record);
+    read_uci_log(actual, sizeof(actual));
+    assert(!strcmp(actual, expected) && !unlink("uci.log"));
+}
+
 /* Brands, then types, then colors, each alphabetical without regard to
  * case. Different spellings stay separate rows; identical names stay
  * together, ordered by GUID. The choice is saved through Set Material. */
@@ -712,68 +730,32 @@ static void test_grouping_and_order(void)
           "esac\n");
     deneb_material_guid_t selected = DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID;
     use_path(true);
-    write_setting("selected", selected);
-    assert(!browser_save(&b, &b.entries[second], selected, false) && !leases);
-    assert(!strcmp(selected, b.entries[second].guid));
-    write_setting("selected", selected);
-    char actual[256];
-    read_uci_log(actual, sizeof(actual));
-    assert(!strcmp(actual, "-P set deneb.system.material_guid=00000007-0000-0000-0000-00000000000b\n"
-                           "-P set deneb.system.nozzle_material_guid="
-                           DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID "\n"
-                           "-p commit deneb\n"));
-    assert(!unlink("uci.log"));
-    /* Nothing was loaded since, so each of the two can be in the nozzle. The
-     * second one is imported. Its temperature is not known, so it stays. */
+    save_choice(&b, second, selected, false, DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID);
+
+    /* A built-in needs no card. The previous imported profile has unknown
+     * temperature and must stay recorded through subsequent selections. */
     write_setting("held", DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID);
-    /* A built-in needs no card and is saved the same way. */
     up_to_brands(&b);
     open_row(&b, "Generic", 0);
     open_row(&b, "ABS", 0);
     unsigned builtin = open_row(&b, "Generic", 0);
-    assert(!browser_save(&b, &b.entries[builtin], selected, false) && !leases);
-    assert(!strcmp(selected, deneb_print_profile_material_choice(3)->guid));
-    read_uci_log(actual, sizeof(actual));
-    char record[96];
-    snprintf(record, sizeof(record), "-P set deneb.system.nozzle_material_guid=%s\n",
-             b.entries[second].guid);
-    assert(strstr(actual, record));
-    /* Whatever is selected after that, it stays recorded. */
+    assert(!strcmp(b.entries[builtin].guid, deneb_print_profile_material_choice(3)->guid));
+    save_choice(&b, builtin, selected, false, b.entries[second].guid);
     write_setting("held", b.entries[second].guid);
-    for (int i = 0; i < 2; ++i) {
-        const deneb_material_record_t *next = &b.entries[i ? first : builtin];
-        snprintf(selected, sizeof(selected), "%s", deneb_print_profile_material_choice(i ? 3 : 0)->guid);
-        write_setting("selected", selected);
-        assert(!unlink("uci.log") && !browser_save(&b, next, selected, false) && !leases);
-        read_uci_log(actual, sizeof(actual));
-        assert(strstr(actual, next->guid) && !strstr(actual, "nozzle_material_guid"));
-    }
-    /* The built-in one is hotter than the one recorded. */
+    snprintf(selected, sizeof(selected), "%s", deneb_print_profile_material_choice(0)->guid);
+    save_choice(&b, builtin, selected, false, NULL);
+    save_choice(&b, first, selected, false, NULL);
+
+    /* Keep the hotter built-in until the operator confirms a load. */
     snprintf(selected, sizeof(selected), "%s", b.entries[builtin].guid);
-    write_setting("selected", selected);
     write_setting("held", DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID);
-    assert(!unlink("uci.log") && !browser_save(&b, &b.entries[second], selected, false) && !leases);
-    read_uci_log(actual, sizeof(actual));
-    char hotter[96];
-    snprintf(hotter, sizeof(hotter), "-P set deneb.system.nozzle_material_guid=%s\n",
-             b.entries[builtin].guid);
-    assert(strstr(actual, hotter));
-    /* The person says that this one is in the nozzle. Nothing older may stay
-     * recorded. */
-    write_setting("selected", selected);
-    assert(!unlink("uci.log") && !browser_save(&b, &b.entries[second], selected, true) && !leases);
-    read_uci_log(actual, sizeof(actual));
-    assert(!strcmp(actual, "-P set deneb.system.material_guid=00000007-0000-0000-0000-00000000000b\n"
-                           "-P set deneb.system.nozzle_material_guid=\n"
-                           "-p commit deneb\n"));
-    assert(!unlink("uci.log") && !truncate("held", 0));
-    write_setting("selected", selected);
-    assert(!browser_save(&b, &b.entries[builtin], selected, true) && !leases);
-    read_uci_log(actual, sizeof(actual));
-    assert(strstr(actual, "deneb.system.material_guid=") && !strstr(actual, "nozzle_material_guid"));
+    save_choice(&b, second, selected, false, b.entries[builtin].guid);
+    save_choice(&b, second, selected, true, "");
+    assert(!truncate("held", 0));
+    save_choice(&b, builtin, selected, true, NULL);
     use_path(false);
     assert(!unlink("held") && !unlink("selected"));
-    assert(!unlink("uci.log") && !unlink("uci"));
+    assert(!unlink("uci"));
     browser_clear(&b);
     clear_profiles();
 }
@@ -827,10 +809,8 @@ static void test_incomplete_names(void)
     assert(!unlink("fixture.xml"));
     /* The same GUID in another case: version 2 has no names. */
     label_row(0xaa, "Acme", "PLA", "Blue");
-    FILE *file = fopen("profiles/000000AA-0000-0000-0000-00000000000B.json", "w");
-    assert(file);
-    fputs("{\"guid\":\"000000AA-0000-0000-0000-00000000000B\",\"version\":2}", file);
-    assert(!fclose(file));
+    write_setting("profiles/000000AA-0000-0000-0000-00000000000B.json",
+                  "{\"guid\":\"000000AA-0000-0000-0000-00000000000B\",\"version\":2}");
     material_browser_t b = {0};
     browser_load(&b);
     assert(!b.unavailable && !b.limited && !leases);

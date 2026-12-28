@@ -1,12 +1,45 @@
 // SPDX-License-Identifier: MPL-2.0
 'use strict';
 const assert = require('node:assert/strict');
-const {execFileSync} = require('node:child_process');
+const {execFileSync, spawn} = require('node:child_process');
 const fs = require('node:fs');
 const http = require('node:http');
 const path = require('node:path');
 const net = require('node:net');
 const {setTimeout: delay} = require('node:timers/promises');
+
+// Keep stderr until close, including output written just before exit.
+// History writers also report readiness on stdout and must propagate spawn errors.
+function startService(binary, args, cwd, env, captureOutput = false) {
+    const child = spawn(binary, args, {cwd, env, stdio: captureOutput ? 'pipe' : ['ignore', 'ignore', 'pipe']});
+    const service = {child, log: '', output: '', stopped: false};
+    child.stderr.setEncoding('utf8').on('data', chunk => { service.log += chunk; });
+    if (captureOutput) child.stdout.setEncoding('utf8').on('data', chunk => { service.output += chunk; });
+    service.done = new Promise((resolve, reject) => {
+        child.on('error', error => {
+            if (captureOutput) reject(error);
+            else service.log += error.message + '\n';
+        });
+        child.once('close', (code, signal) => {
+            service.stopped = true;
+            resolve({code, signal});
+        });
+    });
+    service.done.catch(() => {}); // A writer can fail before its caller awaits it.
+    return service;
+}
+
+async function stopService(service, timeout) {
+    if (service.stopped) return;
+    const {child} = service;
+    if (child.exitCode === null && child.signalCode === null) child.kill('SIGTERM');
+    const force = setTimeout(() => child.kill('SIGKILL'), timeout);
+    try {
+        await service.done;
+    } finally {
+        clearTimeout(force);
+    }
+}
 
 // Each caller keeps its original polling interval and deadline.
 function pollEvery(interval, deadline) {
@@ -56,4 +89,4 @@ function previewCertificate(root, openssl, stdio) {
     return fs.readFileSync(path.join(root, 'cert'), 'utf8');
 }
 
-module.exports = {localReply, previewCertificate, pollEvery, unusedPort};
+module.exports = {startService, stopService, localReply, previewCertificate, pollEvery, unusedPort};

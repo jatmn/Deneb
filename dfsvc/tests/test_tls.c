@@ -573,6 +573,8 @@ static void test_release_framing(void)
     static const struct {
         const char *reply, *output;
     } accepted[] = {
+        {"HTTP/1.1 200 OK\r\nContent-Length: 32\r\n\r\n12345678901234567890123456789012",
+         "12345678901234567890123456789012\n200"},
         {"HTTP/1.1 200 OK\r\nContent-Length:5\r\n\r\n1.2.3", "1.2.3\n200"},
         {"HTTP/1.1 200 OK\r\nContent-Length: \t6 \t\r\n\r\n1.2.3\n", "1.2.3\n\n200"},
         {"HTTP/1.1 200 OK\r\nContent-Encoding: identity\r\nContent-Length: 4\r\n\r\nnone", "none\n200"},
@@ -589,6 +591,7 @@ static void test_release_framing(void)
         "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n",
         "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\n",
         /* Status lines other than HTTP/1.x 200 with a reason. */
+        "HTTP/1.1 404 Not Found\r\nContent-Length: 5\r\n\r\n1.2.3",
         "HTTP/1.1 200\r\nContent-Length: 5\r\n\r\n1.2.3",
         "HTTP/1.1 2000 OK\r\nContent-Length: 5\r\n\r\n1.2.3",
         "HTTP/1.1 201 Created\r\nContent-Length: 5\r\n\r\n1.2.3",
@@ -619,11 +622,18 @@ static void test_release_framing(void)
         "HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\n1.2.3",
         "HTTP/1.1 200 OK\r\nContent-Length: 18446744073709551621\r\n\r\n1.2.3",
         "HTTP/1.1 200 OK\r\nContent-Length: 5\r\ncontent-length: 5\r\n\r\n1.2.3",
+        "HTTP/1.1 200 OK\r\n\r\n1.2.3",
+        "HTTP/1.1 200 OK\r\nContent-Length: 5\r\nContent-Length: 5\r\n\r\n1.2.3",
+        "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\n1.2.34",
+        "HTTP/1.1 200 OK\r\nContent-Length: 6\r\n\r\n1.2.3",
+        "HTTP/1.1 200 OK\r\nContent-Length: 33\r\n\r\n123456789012345678901234567890123",
         /* Encodings the command does not decode. */
         "HTTP/1.1 200 OK\r\nTransfer-Encoding: identity\r\nContent-Length: 5\r\n\r\n1.2.3",
         "HTTP/1.1 200 OK\r\nContent-Length: 5\r\ntransfer-encoding: chunked\r\n\r\n1.2.3",
         "HTTP/1.1 200 OK\r\nContent-Encoding: br\r\nContent-Length: 5\r\n\r\n1.2.3",
         "HTTP/1.1 200 OK\r\nContent-Encoding:\r\nContent-Length: 5\r\n\r\n1.2.3",
+        "HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: 5\r\n\r\n1.2.3",
+        "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nContent-Length: 5\r\n\r\n1.2.3",
         /* Bodies other than digits and periods or "none". */
         "HTTP/1.1 200 OK\r\nContent-Length: 1\r\n\r\n\n",
         "HTTP/1.1 200 OK\r\nContent-Length: 7\r\n\r\n1.2.3\r\n",
@@ -633,6 +643,7 @@ static void test_release_framing(void)
         "HTTP/1.1 200 OK\r\nContent-Length: 6\r\n\r\n 1.2.3",
         "HTTP/1.1 200 OK\r\nContent-Length: 11\r\n\r\n1.2.3\n4.5.6",
         "HTTP/1.1 200 OK\r\nContent-Length: 15\r\n\r\n<html>1.2.3</a>",
+        "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\n1.2.x",
     };
     for (size_t i = 0; i < sizeof(refused) / sizeof(*refused); ++i) {
         if (release_fixture(refused[i], strlen(refused[i]), output) >= 0) {
@@ -641,9 +652,12 @@ static void test_release_framing(void)
         }
     }
 
-    /* A NUL in the headers, and headers at and over the 4 KiB limit. */
+    /* Embedded NULs require explicit lengths. */
+    static const char binary[] = "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\n1.2.\0";
+    assert(release_fixture(binary, sizeof(binary) - 1, output) < 0);
     static const char nul[] = "HTTP/1.1 200 OK\r\nX: a\0b\r\nContent-Length: 5\r\n\r\n1.2.3";
     assert(release_fixture(nul, sizeof(nul) - 1, output) < 0);
+    /* Headers at and over the 4 KiB limit. */
     static char big[RELEASE_HEADER_LIMIT + 64];
     const char *head = "HTTP/1.1 200 OK\r\nContent-Length: 5\r\nX: ";
     const char *tail = "\r\n\r\n1.2.3";
@@ -686,28 +700,6 @@ static void test_release(test_tls_server_t *server)
     assert_connection(server, "localhost", NULL);
     server->release_reply = NULL;
 
-    char output[RELEASE_BODY_LIMIT + 4];
-    char full[] = "HTTP/1.1 200 OK\r\nContent-Length: 32\r\n\r\n12345678901234567890123456789012";
-    assert(release_response(full, sizeof(full) - 1, output) == 36);
-    assert(!memcmp(output, "12345678901234567890123456789012\n200", 36));
-    static const char *invalid[] = {
-        "HTTP/1.1 200 OK\r\nContent-Length: 33\r\n\r\n123456789012345678901234567890123",
-        "HTTP/1.1 200 OK\r\nContent-Length: 6\r\n\r\n1.2.3",
-        "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\n1.2.34",
-        "HTTP/1.1 404 Not Found\r\nContent-Length: 5\r\n\r\n1.2.3",
-        "HTTP/1.1 200 OK\r\nContent-Length: 5\r\nContent-Length: 5\r\n\r\n1.2.3",
-        "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nContent-Length: 5\r\n\r\n1.2.3",
-        "HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: 5\r\n\r\n1.2.3",
-        "HTTP/1.1 200 OK\r\n\r\n1.2.3",
-        "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\n1.2.x"
-    };
-    for (size_t i = 0; i < sizeof(invalid) / sizeof(*invalid); ++i) {
-        char response[256];
-        strcpy(response, invalid[i]);
-        assert(release_response(response, strlen(response), output) < 0);
-    }
-    char binary[] = "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\n1.2.\0";
-    assert(release_response(binary, sizeof(binary) - 1, output) < 0);
     test_release_framing();
 }
 
