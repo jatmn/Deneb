@@ -109,32 +109,18 @@ EOF
 
 run_check() {
     local dir=$1 mf=${2:-}
-    bash "$checker" --rootfs "$dir" ${mf:+--manifest "$mf"} > "$tmp/out.log" 2>&1
+    bash "$checker" --rootfs "$dir" ${mf:+--manifest "$mf"}
 }
 
+# shellcheck source=image/check-image-policy-selftest.sh
+source "$script_dir/check-image-policy-selftest.sh"
+
 expect_pass() {
-    local label=$1 out="$tmp/out.log"
-    if ! run_check "$2" "${3:-}"; then
-        cat "$out" >&2
-        printf 'FAIL: expected PASS for %s\n' "$label" >&2
-        exit 1
-    fi
-    printf 'PASS: %s\n' "$label"
+    check_pass "$1" run_check "$2" "${3:-}"
 }
 
 expect_fail() {
-    local label=$1 tag=$2 out="$tmp/out.log"
-    if run_check "$3" "${4:-}"; then
-        cat "$out" >&2
-        printf 'FAIL: expected failure [%s] for %s, but check passed\n' "$tag" "$label" >&2
-        exit 1
-    fi
-    if ! grep -Fq "[$tag]" "$out"; then
-        cat "$out" >&2
-        printf 'FAIL: %s failed without expected tag [%s]\n' "$label" "$tag" >&2
-        exit 1
-    fi
-    printf 'PASS: rejects %s (%s)\n' "$label" "$tag"
+    check_rejection "$1 ($2)" "[$2]" run_check "$3" "${4:-}"
 }
 
 root="$tmp/rootfs"

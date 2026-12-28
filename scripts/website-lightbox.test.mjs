@@ -2,29 +2,19 @@
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { test } from 'node:test';
-import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
 
-const LIGHTBOX_SOURCE = readFileSync(
-  fileURLToPath(new URL('../website/assets/js/lightbox.js', import.meta.url)),
-  'utf8',
-);
+const LIGHTBOX_SOURCE = readFileSync(new URL('../website/assets/js/lightbox.js', import.meta.url), 'utf8');
+const guide = readFileSync(new URL('../website/content/docs/touchscreen.md', import.meta.url), 'utf8');
 
-function makeClassList(initial = []) {
-  const set = new Set(initial);
-  return {
-    add(name) { set.add(name); },
-    remove(name) { set.delete(name); },
-    contains(name) { return set.has(name); },
-    toggle(name, force) {
-      if (force === undefined) {
-        if (set.has(name)) { set.delete(name); return false; }
-        set.add(name); return true;
-      }
-      if (force) set.add(name); else set.delete(name);
-      return Boolean(force);
-    },
-  };
+class ClassList extends Set {
+  contains(name) { return this.has(name); }
+  remove(name) { this.delete(name); }
+  toggle(name, force = !this.has(name)) {
+    if (force) this.add(name);
+    else this.delete(name);
+    return Boolean(force);
+  }
 }
 
 class FakeElement {
@@ -34,6 +24,9 @@ class FakeElement {
     this.children = [];
     this.parentNode = null;
     this.listeners = new Map();
+    this.style = {};
+    this._text = text;
+    this.className = attrs.class ?? '';
     this.hidden = false;
     this.disabled = false;
     this.open = false;
@@ -42,27 +35,17 @@ class FakeElement {
     this.src = '';
     this.alt = '';
     this.download = '';
-    this.style = {};
-    this._text = text;
-    this.classList = makeClassList();
-    for (const [k, v] of Object.entries(attrs)) {
-      if (k === 'class') {
-        for (const c of String(v).split(/\s+/).filter(Boolean)) this.classList.add(c);
-      } else if (k === 'value') {
-        this.value = v;
-      } else if (k === 'href') {
-        this.href = v;
-      } else if (k === 'hidden') {
-        this.hidden = Boolean(v);
-      } else {
-        this.attributes.set(k, String(v));
-      }
+    for (const [key, value] of Object.entries(attrs)) {
+      if (key === 'class') continue;
+      if (key === 'hidden') this.hidden = Boolean(value);
+      else if (key === 'value' || key === 'href') this[key] = value;
+      else this.setAttribute(key, value);
     }
   }
 
-  get className() { return ''; }
+  get className() { return [...this.classList].join(' '); }
   set className(val) {
-    this.classList = makeClassList(String(val).split(/\s+/).filter(Boolean));
+    this.classList = new ClassList(String(val).split(/\s+/).filter(Boolean));
   }
 
   get textContent() {
@@ -112,27 +95,15 @@ class FakeElement {
   }
 
   matches(sel) {
-    if (sel === 'img') return this.tagName === 'IMG';
-    if (sel === 'a.deneb-zoom') return this.tagName === 'A' && this.classList.contains('deneb-zoom');
-    if (sel === '.deneb-screen') return this.classList.contains('deneb-screen');
-    if (sel === '.deneb-catalog .deneb-screen') {
-      return this.classList.contains('deneb-screen') && Boolean(this.closest('.deneb-catalog'));
-    }
-    if (sel === '.deneb-catalog') return this.classList.contains('deneb-catalog');
-    if (sel === 'h3') return this.tagName === 'H3';
-    if (sel === 'p') return this.tagName === 'P';
-    if (sel === '.deneb-zoom-title') return this.classList.contains('deneb-zoom-title');
-    if (sel === '.deneb-zoom-count') return this.classList.contains('deneb-zoom-count');
-    if (sel === '.deneb-zoom-caption') return this.classList.contains('deneb-zoom-caption');
-    if (sel === '.deneb-zoom-nav') return this.classList.contains('deneb-zoom-nav');
-    if (sel === '.hextra-tabs-panel') return this.classList.contains('hextra-tabs-panel');
-    if (sel === '[data-step="-1"]') return this.getAttribute('data-step') === '-1';
-    if (sel === '[data-step="1"]') return this.getAttribute('data-step') === '1';
-    if (sel === 'button[data-filter]') return this.tagName === 'BUTTON' && this.getAttribute('data-filter') !== null;
-    if (sel === 'button[data-preset]') return this.tagName === 'BUTTON' && this.getAttribute('data-preset') !== null;
-    const attrMatch = sel.match(/^\[([a-z0-9-]+)\]$/i);
-    if (attrMatch) return this.getAttribute(attrMatch[1]) !== null;
-    return false;
+    if (sel === '.deneb-catalog .deneb-screen')
+      return this.matches('.deneb-screen') && Boolean(this.closest('.deneb-catalog'));
+    if (sel === 'a.deneb-zoom') return this.tagName === 'A' && this.matches('.deneb-zoom');
+    if (sel.startsWith('.')) return this.classList.contains(sel.slice(1));
+    if (sel.startsWith('button[')) return this.tagName === 'BUTTON' && this.matches(sel.slice(6));
+    const attr = sel.match(/^\[([a-z0-9-]+)(?:="([^"]*)")?\]$/i);
+    if (!attr) return this.tagName === sel.toUpperCase();
+    const value = this.getAttribute(attr[1]);
+    return attr[2] === undefined ? value !== null : value === attr[2];
   }
 
   closest(sel) {
@@ -144,18 +115,14 @@ class FakeElement {
     return null;
   }
 
-  querySelectorAll(sel) {
-    const found = [];
-    const walk = (node) => {
-      for (const child of node.children) {
-        if (child.matches(sel)) found.push(child);
-        walk(child);
-      }
-    };
-    walk(this);
-    return found;
+  *descendants() {
+    for (const child of this.children) {
+      yield child;
+      yield* child.descendants();
+    }
   }
 
+  querySelectorAll(sel) { return [...this.descendants()].filter(node => node.matches(sel)); }
   querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
 
   set innerHTML(html) {
@@ -176,32 +143,15 @@ class FakeElement {
   click() { this.dispatch('click'); }
 }
 
-function createHarness({ clipboard, execCommand = () => true, hash = '', readyState = 'complete' } = {}) {
-  const docRoot = new FakeElement('html');
-  const body = docRoot.appendChild(new FakeElement('body'));
-  const timers = [];
-  let nextTimerId = 1;
+function createHarness({ clipboard, hash = '', readyState = 'complete' } = {}) {
+  const timers = new Set();
   const downloads = [];
   const execCalls = [];
-  const winListeners = new Map();
-
-  const findById = (node, id) => {
-    for (const child of node.children) {
-      if (child.getAttribute('id') === id) return child;
-      const found = findById(child, id);
-      if (found) return found;
-    }
-    return null;
-  };
-
-  const document = {
+  const document = Object.assign(new FakeElement('html'), {
     readyState,
-    body,
-    addEventListener(type, fn) { docRoot.addEventListener(type, fn); },
-    dispatch(type) { docRoot.dispatch(type); },
-    getElementById(id) { return findById(docRoot, id); },
-    querySelector(sel) { return docRoot.querySelector(sel); },
-    querySelectorAll(sel) { return docRoot.querySelectorAll(sel); },
+    getElementById(id) {
+      return [...this.descendants()].find(node => node.getAttribute('id') === id) ?? null;
+    },
     createElement(tag) {
       const el = new FakeElement(tag);
       if (tag === 'dialog') {
@@ -215,48 +165,23 @@ function createHarness({ clipboard, execCommand = () => true, hash = '', readySt
     },
     execCommand(cmd) {
       execCalls.push(cmd);
-      return execCommand(cmd);
+      return true;
     },
-  };
-
-  const windowObj = {
+  });
+  document.body = document.appendChild(new FakeElement('body'));
+  const window = Object.assign(new FakeElement('window'), {
     location: { hash },
-    addEventListener(type, fn) {
-      if (!winListeners.has(type)) winListeners.set(type, []);
-      winListeners.get(type).push(fn);
+    setTimeout(fn) {
+      const timer = { fn };
+      timers.add(timer);
+      return timer;
     },
-    dispatch(type) {
-      for (const fn of winListeners.get(type) || []) fn();
-    },
-    setTimeout(fn, delay) {
-      const id = nextTimerId++;
-      timers.push({ id, fn, delay, cleared: false });
-      return id;
-    },
-    clearTimeout(id) {
-      for (const t of timers) if (t.id === id) t.cleared = true;
-    },
-  };
-
-  const blobs = [];
-  class FakeBlob {
-    constructor(parts) { this.text = parts.join(''); }
-  }
-  const URLObj = {
-    createObjectURL(blob) {
-      const url = `blob:test/${blobs.length}`;
-      blobs.push(blob);
-      return url;
-    },
-    revokeObjectURL() {},
-  };
+    clearTimeout(timer) { timers.delete(timer); },
+  });
 
   const context = vm.createContext({
-    document,
-    window: windowObj,
+    document, window, Blob, URL,
     navigator: clipboard ? { clipboard } : {},
-    Blob: FakeBlob,
-    URL: URLObj,
   });
 
   function boot() {
@@ -264,12 +189,12 @@ function createHarness({ clipboard, execCommand = () => true, hash = '', readySt
   }
 
   function flushTimers() {
-    for (const t of timers.splice(0)) {
-      if (!t.cleared) t.fn();
+    for (const timer of [...timers]) {
+      if (timers.delete(timer)) timer.fn();
     }
   }
 
-  return { body, document, window: windowObj, boot, timers, flushTimers, downloads, blobs, execCalls };
+  return { body: document.body, document, window, boot, flushTimers, downloads, execCalls };
 }
 
 function buildGallery(body) {
@@ -327,7 +252,15 @@ function buildNetForm(body, kind) {
   const dlBtn = root.appendChild(new FakeElement('button', { 'data-builder-download': '' }, 'Download'));
   const output = root.appendChild(new FakeElement('pre', { 'data-builder-output': '' }));
   const status = root.appendChild(new FakeElement('p', { 'data-builder-status': '', hidden: true }));
-  return { root, presets, fields, copyBtn, dlBtn, output, status };
+  function edit(name, value) {
+    fields[name].value = value;
+    fields[name].dispatch(name === 'encryption' ? 'change' : 'input');
+  }
+  function expectDownload(name, value, enabled) {
+    edit(name, value);
+    assert.equal(dlBtn.disabled, !enabled, name);
+  }
+  return { presets, fields, copyBtn, dlBtn, output, status, edit, expectDownload };
 }
 
 test('lightbox opens, steps with prev/next and arrow keys, and hides nav for a single visible screen', () => {
@@ -369,7 +302,6 @@ test('lightbox opens, steps with prev/next and arrow keys, and hides nav for a s
 });
 
 test('touchscreen gallery counts match the published examples and their categories', () => {
-  const guide = readFileSync(new URL('../website/content/docs/touchscreen.md', import.meta.url), 'utf8');
   const cards = [...guide.matchAll(/<article class="deneb-screen" data-category="([^"]+)">/g)];
   const counts = new Map([['all', cards.length]]);
   for (const [, category] of cards) counts.set(category, (counts.get(category) ?? 0) + 1);
@@ -384,7 +316,6 @@ test('touchscreen gallery counts match the published examples and their categori
 
 test('every touchscreen capture is a native 320×240 PNG linked from the guide', () => {
   const dir = new URL('../docs/touchscreen-screens/', import.meta.url);
-  const guide = readFileSync(new URL('../website/content/docs/touchscreen.md', import.meta.url), 'utf8');
   const linked = new Set([...guide.matchAll(/\/images\/screens\/([a-z0-9-]+\.png)/g)].map(match => match[1]));
   const images = readdirSync(dir).filter(name => name.endsWith('.png'));
   assert.deepEqual(linked, new Set(images));
@@ -441,7 +372,6 @@ function visibleText(html) {
 }
 
 function buildPublishedGallery(body) {
-  const guide = readFileSync(new URL('../website/content/docs/touchscreen.md', import.meta.url), 'utf8');
   const bar = body.appendChild(new FakeElement('div', { 'data-screen-filters': '' }));
   const buttons = {};
   for (const [, group] of guide.matchAll(/data-filter="([^"]+)"/g)) {
@@ -534,20 +464,15 @@ test('builders reject malformed network syntax and firmware parser buffer overru
   h.boot();
 
   // An SSID is at most 32 bytes. Count UTF-8 bytes, not UTF-16 units.
-  wifi.fields.ssid.value = 'é'.repeat(16); // 32 UTF-8 bytes
-  wifi.fields.ssid.dispatch('input');
-  assert.equal(wifi.dlBtn.disabled, false);
-  wifi.fields.ssid.value = 'é'.repeat(16) + 'x'; // 33 UTF-8 bytes
-  wifi.fields.ssid.dispatch('input');
+  wifi.expectDownload('ssid', 'é'.repeat(16), true); // 32 UTF-8 bytes
+  wifi.edit('ssid', 'é'.repeat(16) + 'x'); // 33 UTF-8 bytes
   assert.equal(wifi.copyBtn.disabled, true);
   assert.equal(wifi.dlBtn.disabled, true);
   assert.equal(wifi.status.classList.contains('is-error'), true);
 
   // Restore valid SSID and verify invalid country code, bad IPv4, bad netmask, bad DNS, bad hostname, bad NTP.
   wifi.fields.ssid.value = 'ValidNet';
-  wifi.fields.country.value = 'U';
-  wifi.fields.country.dispatch('input');
-  assert.equal(wifi.dlBtn.disabled, true);
+  wifi.expectDownload('country', 'U', false);
 
   wifi.fields.country.value = 'US';
   wifi.fields.encryption.value = 'none';
@@ -556,63 +481,43 @@ test('builders reject malformed network syntax and firmware parser buffer overru
   assert.equal(wifi.dlBtn.disabled, true);
 
   wifi.fields.password.value = '';
-  wifi.fields.encryption.value = 'psk2';
-  wifi.fields.encryption.dispatch('change');
-  assert.equal(wifi.dlBtn.disabled, true);
+  wifi.expectDownload('encryption', 'psk2', false);
 
   wifi.presets.static.click();
   assert.equal(wifi.dlBtn.disabled, false);
 
-  wifi.fields.ip.value = '999.168.1.1';
-  wifi.fields.ip.dispatch('input');
-  assert.equal(wifi.dlBtn.disabled, true);
+  wifi.expectDownload('ip', '999.168.1.1', false);
 
   wifi.fields.ip.value = '10.0.0.50';
-  wifi.fields.netmask.value = '255.0.255.0'; // non-contiguous mask
-  wifi.fields.netmask.dispatch('input');
-  assert.equal(wifi.dlBtn.disabled, true);
+  wifi.expectDownload('netmask', '255.0.255.0', false); // non-contiguous mask
 
   wifi.fields.netmask.value = '255.255.255.0';
-  wifi.fields.dns.value = '10.0.0.1 not-an-ip';
-  wifi.fields.dns.dispatch('input');
-  assert.equal(wifi.dlBtn.disabled, true);
+  wifi.expectDownload('dns', '10.0.0.1 not-an-ip', false);
 
   wifi.fields.dns.value = '10.0.0.1';
-  wifi.fields.hostname.value = 'bad host!';
-  wifi.fields.hostname.dispatch('input');
-  assert.equal(wifi.dlBtn.disabled, true);
+  wifi.expectDownload('hostname', 'bad host!', false);
 
   wifi.fields.hostname.value = 'Printer-3D-01';
-  wifi.fields.ntp.value = 'bad ntp/host';
-  wifi.fields.ntp.dispatch('input');
-  assert.equal(wifi.dlBtn.disabled, true);
+  wifi.expectDownload('ntp', 'bad ntp/host', false);
 
-  wifi.fields.ntp.value = '0.us.pool.ntp.org 1.us.pool.ntp.org';
-  wifi.fields.ntp.dispatch('input');
-  assert.equal(wifi.dlBtn.disabled, false);
+  wifi.expectDownload('ntp', '0.us.pool.ntp.org 1.us.pool.ntp.org', true);
 
   // Ethernet malformed gateway blocks export.
-  eth.fields.gateway.value = '192.168.1';
-  eth.fields.gateway.dispatch('input');
+  eth.edit('gateway', '192.168.1');
   assert.equal(eth.copyBtn.disabled, true);
   assert.equal(eth.dlBtn.disabled, true);
 });
 
 test('clipboard writes are serialized so newer configs commit last and edits cancel pending copies', async () => {
   const written = [];
-  const resolvers = [];
-  const rejectors = [];
+  const copies = [];
   const clipboard = {
     writeText(text) {
       written.push(text);
-      return new Promise((res, rej) => {
-        resolvers.push(res);
-        rejectors.push(rej);
-      });
+      return new Promise((resolve, reject) => { copies.push({ resolve, reject }); });
     },
   };
-
-  const h = createHarness({ clipboard, execCommand: () => true });
+  const h = createHarness({ clipboard });
   const f = buildNetForm(h.body, 'eth');
   h.boot();
 
@@ -622,15 +527,14 @@ test('clipboard writes are serialized so newer configs commit last and edits can
   assert.equal(written[0].includes('ip=192.168.1.100'), true);
 
   // Edit field while copy #1 is still in flight -> cancels copy #1.
-  f.fields.ip.value = '192.168.1.101';
-  f.fields.ip.dispatch('input');
+  f.edit('ip', '192.168.1.101');
 
   // Start copy #2 with ip=192.168.1.101 -> queued until copy #1 settles (never concurrent).
   f.copyBtn.click();
   assert.equal(written.length, 1);
 
   // Settle copy #1 with rejection -> must NOT run execCommand fallback for stale text; dispatches copy #2 instead.
-  rejectors[0](new Error('denied'));
+  copies[0].reject(new Error('denied'));
   await Promise.resolve();
   await Promise.resolve();
   assert.equal(h.execCalls.length, 0);
@@ -638,13 +542,12 @@ test('clipboard writes are serialized so newer configs commit last and edits can
   assert.equal(written[1].includes('ip=192.168.1.101'), true);
 
   // Resolve copy #2 -> feedback shows Copied ✓ and resets after timer.
-  resolvers[1]();
+  copies[1].resolve();
   await Promise.resolve();
   assert.equal(f.copyBtn.textContent, 'Copied ✓');
 
   // Editing while feedback is shown resets button immediately; timer no longer clobbers later state.
-  f.fields.ip.value = '192.168.1.102';
-  f.fields.ip.dispatch('input');
+  f.edit('ip', '192.168.1.102');
   assert.equal(f.copyBtn.textContent, 'Copy');
   h.flushTimers();
   assert.equal(f.copyBtn.textContent, 'Copy');
@@ -653,7 +556,7 @@ test('clipboard writes are serialized so newer configs commit last and edits can
   f.copyBtn.click();
   assert.equal(written.length, 3);
   f.presets.full.click();
-  rejectors[2](new Error('denied'));
+  copies[2].reject(new Error('denied'));
   await Promise.resolve();
   await Promise.resolve();
   assert.equal(h.execCalls.length, 0);
@@ -662,7 +565,6 @@ test('clipboard writes are serialized so newer configs commit last and edits can
   // Verify non-overlapping Clipboard API rejection uses the execCommand fallback.
   const h2 = createHarness({
     clipboard: { writeText: () => Promise.reject(new Error('denied')) },
-    execCommand: () => true,
   });
   const f2 = buildNetForm(h2.body, 'eth');
   h2.boot();
@@ -679,8 +581,7 @@ test('wifi builder blocks blank SSID, omits static-only fields in DHCP mode, and
   h.boot();
 
   // Clearing SSID disables export and avoids emitting an invalid config without ssid=.
-  f.fields.ssid.value = '   ';
-  f.fields.ssid.dispatch('input');
+  f.edit('ssid', '   ');
   assert.equal(f.copyBtn.disabled, true);
   assert.equal(f.dlBtn.disabled, true);
   assert.equal(f.output.textContent.includes('password='), false);
@@ -694,8 +595,7 @@ test('wifi builder blocks blank SSID, omits static-only fields in DHCP mode, and
 
   // Restore SSID, enter custom DNS without static IP -> omitted with DHCP warning.
   f.fields.ssid.value = 'WorkshopNet';
-  f.fields.dns.value = '1.1.1.1';
-  f.fields.dns.dispatch('input');
+  f.edit('dns', '1.1.1.1');
   assert.equal(f.copyBtn.disabled, false);
   assert.equal(f.output.textContent.includes('ssid=WorkshopNet'), true);
   assert.equal(f.output.textContent.includes('dns='), false);
@@ -709,8 +609,7 @@ test('wifi builder blocks blank SSID, omits static-only fields in DHCP mode, and
   assert.equal(f.output.textContent.includes('dns=10.0.0.1 8.8.8.8'), true);
   assert.equal(f.status.hidden, true);
 
-  f.fields.hostname.value = 'CustomPrinter';
-  f.fields.hostname.dispatch('input');
+  f.edit('hostname', 'CustomPrinter');
   assert.equal(f.presets.static.classList.contains('is-active'), false);
   assert.equal(f.presets.static.getAttribute('aria-pressed'), 'false');
 });
@@ -720,8 +619,7 @@ test('ethernet builder omits DNS/netmask/gateway when IP is cleared and supports
   const f = buildNetForm(h.body, 'eth');
   h.boot();
 
-  f.fields.ip.value = '';
-  f.fields.ip.dispatch('input');
+  f.edit('ip', '');
   assert.equal(f.copyBtn.disabled, false);
   assert.equal(f.output.textContent.includes('dns='), false);
   assert.equal(f.output.textContent.includes('netmask='), false);
@@ -741,28 +639,20 @@ test('wifi builder enforces WPA/WPA2 PSK format and normalizes tabbed DNS/NTP li
 
   // Auto + short password infers psk2 -> must be rejected.
   wifi.fields.encryption.value = 'auto';
-  wifi.fields.password.value = 'short';
-  wifi.fields.password.dispatch('input');
+  wifi.edit('password', 'short');
   assert.equal(wifi.copyBtn.disabled, true);
   assert.equal(wifi.dlBtn.disabled, true);
   assert.equal(wifi.status.classList.contains('is-error'), true);
 
   // Explicit psk also rejects <8 chars and >63 non-hex chars, accepts 64-digit hex PSK.
-  wifi.fields.encryption.value = 'psk';
-  wifi.fields.encryption.dispatch('change');
-  assert.equal(wifi.dlBtn.disabled, true);
+  wifi.expectDownload('encryption', 'psk', false);
 
-  wifi.fields.password.value = 'a'.repeat(64); // valid 64-hex PSK
-  wifi.fields.password.dispatch('input');
-  assert.equal(wifi.dlBtn.disabled, false);
+  wifi.expectDownload('password', 'a'.repeat(64), true); // valid 64-hex PSK
 
-  wifi.fields.password.value = 'z'.repeat(64); // 64 non-hex chars -> invalid
-  wifi.fields.password.dispatch('input');
-  assert.equal(wifi.dlBtn.disabled, true);
+  wifi.expectDownload('password', 'z'.repeat(64), false); // 64 non-hex chars -> invalid
 
   // WEP takes 5 or 13 characters, or 10 or 26 hex digits.
-  wifi.fields.encryption.value = 'wep';
-  wifi.fields.encryption.dispatch('change');
+  wifi.edit('encryption', 'wep');
   for (const [key, ok] of [['abcd', false], ['abcde', true], ['abcdefghijklm', true],
                            ['0123456789', true], ['012345678g', false], ['a'.repeat(26), true]]) {
     wifi.fields.password.value = key;
@@ -775,17 +665,13 @@ test('wifi builder enforces WPA/WPA2 PSK format and normalizes tabbed DNS/NTP li
   wifi.fields.password.value = 'ValidPass123';
   wifi.fields.ip.value = '10.0.0.50';
   wifi.fields.dns.value = '1.1.1.1\t8.8.8.8,9.9.9.9';
-  wifi.fields.ntp.value = '0.us.pool.ntp.org\t1.us.pool.ntp.org';
-  wifi.fields.ntp.dispatch('input');
-  assert.equal(wifi.dlBtn.disabled, false);
+  wifi.expectDownload('ntp', '0.us.pool.ntp.org\t1.us.pool.ntp.org', true);
   assert.equal(wifi.output.textContent.includes('dns=1.1.1.1 8.8.8.8 9.9.9.9\n'), true);
   assert.equal(wifi.output.textContent.includes('ntp=0.us.pool.ntp.org 1.us.pool.ntp.org\n'), true);
   assert.equal(wifi.output.textContent.includes('\t'), false);
 
   eth.fields.dns.value = '8.8.8.8\t8.8.4.4';
-  eth.fields.ntp.value = '0.us.pool.ntp.org\t1.us.pool.ntp.org';
-  eth.fields.ntp.dispatch('input');
-  assert.equal(eth.dlBtn.disabled, false);
+  eth.expectDownload('ntp', '0.us.pool.ntp.org\t1.us.pool.ntp.org', true);
   assert.equal(eth.output.textContent.includes('dns=8.8.8.8 8.8.4.4\n'), true);
   assert.equal(eth.output.textContent.includes('ntp=0.us.pool.ntp.org 1.us.pool.ntp.org\n'), true);
   assert.equal(eth.output.textContent.includes('\t'), false);
@@ -798,29 +684,22 @@ test('OS fragment hash waits for DOMContentLoaded after deferred Hextra tabs ini
   const scrolled = [];
   const clicked = [];
 
-  const tabLinux = h.body.appendChild(new FakeElement('button', {
-    id: 'tabs-tab-0',
-    class: 'hextra-tabs-toggle',
-    'data-state': 'selected',
-  }, 'Native Debian / Linux'));
-  const tabWin = h.body.appendChild(new FakeElement('button', {
-    id: 'tabs-tab-1',
-    class: 'hextra-tabs-toggle',
-  }, 'Windows PowerShell'));
-
-  const panelLinux = h.body.appendChild(new FakeElement('div', {
-    class: 'hextra-tabs-panel',
-    'aria-labelledby': 'tabs-tab-0',
-  }));
-  const hLinux = panelLinux.appendChild(new FakeElement('h3', { id: 'native-debianlinux' }, 'Native Debian/Linux'));
-  hLinux.scrollIntoView = () => { scrolled.push('native-debianlinux'); };
-
-  const panelWin = h.body.appendChild(new FakeElement('div', {
-    class: 'hextra-tabs-panel',
-    'aria-labelledby': 'tabs-tab-1',
-  }));
-  const hWin = panelWin.appendChild(new FakeElement('h3', { id: 'windows-with-debian-wsl-2' }, 'Windows with Debian WSL 2'));
-  hWin.scrollIntoView = () => { scrolled.push('windows-with-debian-wsl-2'); };
+  function addTab(index, label, id, heading) {
+    const tab = h.body.appendChild(new FakeElement('button', {
+      id: 'tabs-tab-' + index,
+      class: 'hextra-tabs-toggle',
+    }, label));
+    const panel = h.body.appendChild(new FakeElement('div', {
+      class: 'hextra-tabs-panel',
+      'aria-labelledby': tab.getAttribute('id'),
+    }));
+    const anchor = panel.appendChild(new FakeElement('h3', { id }, heading));
+    anchor.scrollIntoView = () => { scrolled.push(id); };
+    return tab;
+  }
+  const tabLinux = addTab(0, 'Native Debian / Linux', 'native-debianlinux', 'Native Debian/Linux');
+  const tabWin = addTab(1, 'Windows PowerShell', 'windows-with-debian-wsl-2', 'Windows with Debian WSL 2');
+  tabLinux.setAttribute('data-state', 'selected');
 
   // 1. lightbox.js executes first (before Hextra installs tab handlers) -> must NOT click yet.
   h.boot();
@@ -830,16 +709,13 @@ test('OS fragment hash waits for DOMContentLoaded after deferred Hextra tabs ini
   // 2. Hextra's tabs.js runs next: restores saved Linux tab and installs click listeners.
   tabLinux.setAttribute('data-state', 'selected');
   tabWin.setAttribute('data-state', '');
-  tabLinux.addEventListener('click', () => {
-    clicked.push('linux');
-    tabLinux.setAttribute('data-state', 'selected');
-    tabWin.setAttribute('data-state', '');
-  });
-  tabWin.addEventListener('click', () => {
-    clicked.push('windows');
-    tabWin.setAttribute('data-state', 'selected');
-    tabLinux.setAttribute('data-state', '');
-  });
+  for (const [tab, name, other] of [[tabLinux, 'linux', tabWin], [tabWin, 'windows', tabLinux]]) {
+    tab.addEventListener('click', () => {
+      clicked.push(name);
+      tab.setAttribute('data-state', 'selected');
+      other.setAttribute('data-state', '');
+    });
+  }
 
   // 3. DOMContentLoaded fires after all deferred scripts -> activates Windows tab and scrolls.
   h.document.dispatch('DOMContentLoaded');
