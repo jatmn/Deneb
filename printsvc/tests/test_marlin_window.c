@@ -7,11 +7,9 @@
 FIXTURE_ACTION(void observe(deneb_marlin_window_t *w, const char *record), w && record,
     deneb_marlin_window_observe(w, record, strlen(record)))
 
-static void expect(deneb_marlin_window_t *w, deneb_probe_t probe, const char *expected)
-{
-    char output[DENEB_PROBE_BYTES] = "old";
-    EXPECT_TEXT_RESULT(output, strlen(expected), expected, deneb_marlin_window_frame(w, probe, TEXT_BUFFER(output)));
-}
+FIXTURE_SEQUENCE(void expect(deneb_marlin_window_t *w, deneb_probe_t probe, const char *expected), w && expected,
+    char output[DENEB_PROBE_BYTES] = "old",
+    EXPECT_TEXT_RESULT(output, strlen(expected), expected, deneb_marlin_window_frame(w, probe, TEXT_BUFFER(output))))
 
 /* The probe must see the full ordered batch, including ignored replies. */
 #define EXPECT_AFTER_REPLIES(window, probe, expected, ...) do { \

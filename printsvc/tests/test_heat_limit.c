@@ -38,19 +38,13 @@ FIXTURE_ACTION(void until(const char *command), command,
     EXPECT_AFTER(STEP_WHILE(100, !fake_sent(&f, command), fake_turn(50)), fake_sent(&f, command)))
 
 /* Print until the job waits for this heater. */
-static void until_wait(int heater)
-{
-    const deneb_heater_wait_t *wait = &svc.heater_wait;
-    STEP_WHILE(100, !(wait->active && (heater ? wait->wait_bed : wait->wait_head)), fake_turn(50));
-    assert(wait->active);
-}
+FIXTURE_SEQUENCE(void until_wait(int heater), heater == FAKE_BED || heater == FAKE_NOZZLE,
+    const deneb_heater_wait_t *wait = &svc.heater_wait,
+    STEP_WHILE(100, !(wait->active && (heater == FAKE_BED ? wait->wait_bed : wait->wait_head)), fake_turn(50));
+    assert(wait->active && (heater == FAKE_BED ? wait->wait_bed : wait->wait_head)))
 
-static void hold(long long ms, int state)
-{
-    for (; ms > 0; ms -= STEP) {
-        EXPECT_AFTER(fake_turn(STEP), (int)svc.status.state == state);
-    }
-}
+FIXTURE_ACTION(void hold(long long ms, int state), ms > 0 && ms % STEP == 0 && ms / STEP <= INT_MAX,
+    RUN_STEPS(ms / STEP, EXPECT_AFTER(fake_turn(STEP), (int)svc.status.state == state)))
 
 /* The normal Stop, then Idle with the reason. */
 static void expect_reason(const char *key, const char *category, const char *detail)
@@ -182,11 +176,9 @@ static void resume_until_late(double reached, int turns)
     DRIVE_VALUE(f.current[FAKE_NOZZLE], reached, hold(10 * MINUTE - LAST * STEP, DENEB_PRINT_STATE_PREPARING));
 }
 
-static void test_resume_nozzle(double reached)
-{
-    resume_until_late(reached, 0);
-    expect_stop("nozzle_timeout", "nozzle did not reach 210 C within 10 minutes");
-}
+FIXTURE_SEQUENCE(void test_resume_nozzle(double reached), isfinite(reached),
+    resume_until_late(reached, 0),
+    expect_stop("nozzle_timeout", "nozzle did not reach 210 C within 10 minutes"))
 
 /* A nozzle that gets hot in the last seconds, or a controller that loses the
  * target then: the reason follows the last reading that the service has, also

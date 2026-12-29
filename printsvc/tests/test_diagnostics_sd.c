@@ -116,16 +116,14 @@ static enum { NO_REPLACEMENT, AFTER_READ, AFTER_WRITE } replace_at;
 static bool interrupt_copy;
 static bool occupy_backup;
 static unsigned fail_move;
-WRAP_HOST_CALL(int, renameat2, int from, const char *old, int to, const char *name, unsigned flags)
-{
+INTERCEPT_CALL(int, renameat2, (int from, const char *old, int to, const char *name, unsigned flags),
+               (from, old, to, name, flags),
     assert(from == to && flags == RENAME_NOREPLACE);
     if (occupy_backup && !strcmp(name, DENEB_SD_LOG_NAME DENEB_DIAG_PREVIOUS_SUFFIX)) {
         occupy_backup = false;
         put_text(PREVIOUS, "wx", "private\n");
     }
-    FAIL_SYSCALL_WHEN(fail_move && !--fail_move, EIO);
-    return __real_renameat2(from, old, to, name, flags);
-}
+    FAIL_SYSCALL_WHEN(fail_move && !--fail_move, EIO))
 
 INTERCEPT_CALL(ssize_t, pwrite, (int fd, const void *data, size_t length, off_t offset),
                (fd, data, length, offset),
@@ -158,8 +156,7 @@ COUNTED_RESPONSE(deneb_sd_state_t, deneb_sd_prepare, (void), prepares, permit ? 
 CHECKED_RESPONSE(deneb_sd_state_t, deneb_sd_inspect, (deneb_sd_info_t *info, bool scan), info && !scan,
     DRIVE_VALUE(info->partitions, 2, info->data_partition = ready ? 1 : 0), ready ? DENEB_SD_READY : DENEB_SD_NO_VOLUME)
 
-WRAP_HOST_CALL(int, fsync, int fd)
-{
+INTERCEPT_CALL(int, fsync, (int fd), (fd),
     FAIL_SYSCALL_WHEN(++syncs == fail_sync, EIO);
     EXPECT_WHEN(occupy_name && syncs == 1, !close(open(CURRENT, O_WRONLY | O_CREAT | O_EXCL, 0600)));
     EXPECT_WHEN(expose_dir && syncs == 1, !chmod(LOGS, 0770));
@@ -168,9 +165,7 @@ WRAP_HOST_CALL(int, fsync, int fd)
     }
     if (syncs == 1 && replace_log)
         replace_current();
-    EXPECT_WHEN(syncs == 3 && replace_dir, !rename(LOGS, "old-dir") && !mkdir(LOGS, 0700));
-    return __real_fsync(fd);
-}
+    EXPECT_WHEN(syncs == 3 && replace_dir, !rename(LOGS, "old-dir") && !mkdir(LOGS, 0700)))
 
 static const char first_probe[] = DENEB_SD_LOG_HEADER "event=storage_probe component=deneb-printsvc\n";
 static char *args[] = {"deneb-storage-session", "--use-existing", "extra", NULL};
@@ -290,21 +285,11 @@ WRAP_HOST_CALL(ssize_t, recvmsg, int fd, struct msghdr *msg, int flags)
 }
 
 static _Atomic time_t test_time;
-WRAP_HOST_CALL(int, clock_gettime, clockid_t clock, struct timespec *ts)
-{
-    time_t now = test_time;
-    if (clock != CLOCK_MONOTONIC || !now)
-        return __real_clock_gettime(clock, ts);
-    *ts = (struct timespec){.tv_sec = now};
-    return 0;
-}
+FIXTURE_CLOCK_OVERRIDE(CLOCK_MONOTONIC, atomic_load(&test_time))
 
-WRAP_HOST_CALL(ssize_t, sendmsg, int fd, const struct msghdr *msg, int flags)
-{
+INTERCEPT_CALL(ssize_t, sendmsg, (int fd, const struct msghdr *msg, int flags), (fd, msg, flags),
     CHECK_THEN((flags & MSG_DONTWAIT) && (flags & MSG_NOSIGNAL), ++sends);
-    FAIL_ONCE_WHEN(drop_next, true, EAGAIN);
-    return __real_sendmsg(fd, msg, flags);
-}
+    FAIL_ONCE_WHEN(drop_next, true, EAGAIN))
 
 INTERCEPT_CALL(int, socketpair, (int domain, int type, int protocol, int *fds), (domain, type, protocol, fds),
     COUNT_EVENT(starts, RETURN_ERROR_IF(fail_queue, -1)))
@@ -316,13 +301,10 @@ static bool dry_run;
 WRAP_RESPONSE(bool, deneb_plate_restore, (deneb_print_service_t *svc, const char *directory),
     FIXTURE_REPLY(!strcmp(directory, "/etc/deneb"), __real_deneb_plate_restore(svc, "settings")))
 
-WRAP_HOST_CALL(deneb_motion_fw_result_t, deneb_motion_firmware_check_cache,
-    const char *hex, const char *cache, char digest[65])
-{
+INTERCEPT_CALL(deneb_motion_fw_result_t, deneb_motion_firmware_check_cache,
+               (const char *hex, const char *cache, char digest[65]), (startup_hex, "receipt", digest),
     assert(!strcmp(hex, "/usr/share/deneb/motion-controller/stock/cygnus-marlin.hex"));
-    CHECK_THEN(!strcmp(cache, "/etc/deneb/motion-controller-firmware.sha256") && digest, ++receipt_checks);
-    return __real_deneb_motion_firmware_check_cache(startup_hex, "receipt", digest);
-}
+    CHECK_THEN(!strcmp(cache, "/etc/deneb/motion-controller-firmware.sha256") && digest, ++receipt_checks))
 
 int __wrap_deneb_print_service_open_motion(deneb_print_service_t *svc)
 {

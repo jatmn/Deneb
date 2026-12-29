@@ -127,7 +127,8 @@ read_summary() {
             pcb = scalar("pcb_id")
             valid = scalar("pcb_id_valid")
             if (valid !~ /^(true|false|unknown)$/ || pcb !~ /^([0-9]+|unknown)$/ ||
-                (valid == "true" && pcb == "unknown") || / pcb_id_valid=.* pcb_id_valid=/)
+                (valid == "true" && pcb == "unknown") ||
+                /[[:space:]]pcb_id=.*[[:space:]]pcb_id=/ || /[[:space:]]pcb_id_valid=.*[[:space:]]pcb_id_valid=/)
                 invalid("firmware-proof PCB metadata")
             identity = scalar("firmware") OFS scalar("machine_type") OFS pcb OFS valid
             proof = identity OFS temperature("bed_current") OFS temperature("nozzle_current")

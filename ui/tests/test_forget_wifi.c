@@ -120,12 +120,10 @@ static void review_wifi(void)
     EXPECT_FLAG(find_label(lv_layer_top(), "Synthetic key"), false, !visible_label("Synthetic key"));
 }
 
-static void save_wpa3(const char *result)
-{
-    review_wifi();
+FIXTURE_SEQUENCE(void save_wpa3(const char *result), result,
+    review_wifi(),
     tap("Save WPA3");
-    await_result(result);
-}
+    await_result(result))
 
 FIXTURE_ACTION(void saved_mode(const char *expected), expected,
     EXPECT_FILE_TEXT("committed-mode", 16, expected))

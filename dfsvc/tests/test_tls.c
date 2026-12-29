@@ -154,11 +154,9 @@ static int fixture_ssl_check_pending(const mbedtls_ssl_context *ssl)
 FIXTURE_ACTION(void send_record(mbedtls_ssl_context *ssl, const void *data, size_t size), ssl && (data || !size),
     assert(size <= INT_MAX && mbedtls_ssl_write(ssl, data, size) == (int)size))
 
-static void expect_client_control(mbedtls_ssl_context *ssl, uint8_t opcode)
-{
-    FIXTURE_OUTPUT(uint8_t frame[6], mbedtls_ssl_read(ssl, frame, sizeof(frame)) == (int)sizeof(frame));
-    assert(frame[0] == (0x80 | opcode) && frame[1] == 0x80);
-}
+FIXTURE_SEQUENCE(void expect_client_control(mbedtls_ssl_context *ssl, uint8_t opcode), ssl && opcode < 0x10,
+    FIXTURE_OUTPUT(uint8_t frame[6], mbedtls_ssl_read(ssl, frame, sizeof(frame)) == (int)sizeof(frame)),
+    assert(frame[0] == (0x80 | opcode) && frame[1] == 0x80))
 
 #include "session_fixture.h"
 
@@ -493,10 +491,9 @@ FIXTURE_MEASUREMENT(int release_fixture(const char *reply, size_t size, char out
     memcpy(response, reply, size),
     release_response(response, size, output))
 
-static void refuse_reply(size_t index, const char *reply, char output[RELEASE_BODY_LIMIT + 4])
-{
-    FAIL_FIXTURE_IF(release_fixture(reply, strlen(reply), output) >= 0, "accepted release reply %zu\n", index);
-}
+FIXTURE_ACTION(void refuse_reply(size_t index, const char *reply, char output[RELEASE_BODY_LIMIT + 4]),
+    reply && output,
+    FAIL_FIXTURE_IF(release_fixture(reply, strlen(reply), output) >= 0, "accepted release reply %zu\n", index))
 
 static void test_release_framing(void)
 {

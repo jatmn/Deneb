@@ -508,15 +508,14 @@ int main(void)
     run_action(import_wifi_cb, "New Wi-Fi Fixture Network");
     expect_rename("Workshop", "network.wwan");
     run_action(import_eth_cb, "Ethernet set to DHCP");
-    put("wifi.txt", "ssid=Fixture Network\nhostname=Refused\n");
-    put("eth.txt", "ip=192.0.2.80\nhostname=Refused\n");
-    check_failed_save(import_wifi_cb, "network.wifi_save_failed", packages, 4);
-    check_failed_save(import_eth_cb, "network.eth_save_failed", eth_packages, 3);
-    /* The same without a new name. */
-    put("wifi.txt", "ssid=Fixture Network\nip=192.0.2.81\nntp=ntp.example\n");
-    put("eth.txt", "ip=192.0.2.80\nntp=ntp.example\n");
-    check_failed_save(import_wifi_cb, "network.wifi_save_failed", packages + 1, 3);
-    check_failed_save(import_eth_cb, "network.eth_save_failed", eth_packages + 1, 2);
+    /* A named import also saves the first (ultimaker) package. */
+    for (unsigned unnamed = 0; unnamed < 2; ++unnamed) {
+        put("wifi.txt", unnamed ? "ssid=Fixture Network\nip=192.0.2.81\nntp=ntp.example\n"
+                                : "ssid=Fixture Network\nhostname=Refused\n");
+        put("eth.txt", unnamed ? "ip=192.0.2.80\nntp=ntp.example\n" : "ip=192.0.2.80\nhostname=Refused\n");
+        check_failed_save(import_wifi_cb, "network.wifi_save_failed", packages + unnamed, 4 - unnamed);
+        check_failed_save(import_eth_cb, "network.eth_save_failed", eth_packages + unnamed, 3 - unnamed);
+    }
     put("wifi.txt", "ssid=Fixture Network\npassword=Bob's $guest key\ncountry=ca\n");
     put("eth.txt", "hostname=fixture\n");
 

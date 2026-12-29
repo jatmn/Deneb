@@ -334,19 +334,19 @@ static void test_macros_after_mode(void)
 {
     unsigned moving = 0;
     FIXTURE_RESULT(DIR *dir, opendir(DENEB_MACRO_SOURCE), dir);
-    for (const struct dirent *entry; (entry = readdir(dir));) {
+    for (const char *name; (name = next_fixture_name(dir));) {
         char path[512], lines[1024];
         double place[2][3];
         bool moves = false;
-        if (!strstr(entry->d_name, ".gcode"))
+        if (!strstr(name, ".gcode"))
             continue;
-        read_fixture_text(fixture_format(path, "%s/%s", DENEB_MACRO_SOURCE, entry->d_name), lines, sizeof(lines) - 1);
+        read_fixture_text(fixture_format(path, "%s/%s", DENEB_MACRO_SOURCE, name), lines, sizeof(lines) - 1);
         for (int relative = 0; relative < 2; ++relative) {
             FAKE_SESSION(EXPECT_AFTER(power_on(), command("GCODE<[\"G90\",\"G1 X50 Y60 Z70 F6000\"]") == HOMES));
             assert(command(relative ? "GCODE<[\"G91\"]" : "GCODE<[\"G90\"]") == 0);
             size_t from = f.count;
             /* This one homes the head with the plate still up. */
-            assert(macro(lines) == (strcmp(entry->d_name, "print_finish.gcode") ? 0 : HOMES));
+            assert(macro(lines) == (strcmp(name, "print_finish.gcode") ? 0 : HOMES));
             for (; from < f.count; ++from)
                 moves |= deneb_manual_position_needed(f.log[from]);
             assert(!moves || (!f.relative && !svc.manual_position.relative));

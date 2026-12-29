@@ -18,7 +18,7 @@
 static _Thread_local int hold_deadline, fail_start, fail_digest_read, fail_digest_write;
 FAIL_WORKER_START_WHEN(fail_start)
 
-FIXTURE_CLOCK_OVERRIDE(CLOCK_MONOTONIC, hold_deadline, 1)
+FIXTURE_CLOCK_OVERRIDE(CLOCK_MONOTONIC, hold_deadline ? 1 : 0)
 
 /* Hold a real preflight read until the service has processed Stop. */
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
@@ -100,12 +100,10 @@ WRAP_HOST_CALL(ssize_t, pread, int fd, void *buf, size_t n, off_t pos)
 }
 
 /* A future rewrite refusal must be caught even when the opcode is legal. */
-WRAP_HOST_CALL(int, deneb_gcode_rewrite_special,
-    const char *line, float nozzle, deneb_gcode_rewrite_t *rewrite)
-{
+INTERCEPT_CALL(int, deneb_gcode_rewrite_special,
+               (const char *line, float nozzle, deneb_gcode_rewrite_t *rewrite), (line, nozzle, rewrite),
     assert(nozzle == 1); /* the check sees the same prime as the print */
-    return !strcmp(line, "G280 S777") ? -1 : __real_deneb_gcode_rewrite_special(line, nozzle, rewrite);
-}
+    RETURN_ERROR_IF(!strcmp(line, "G280 S777"), -1))
 
 /* Simulate a filesystem whose timestamp granularity misses an edit. */
 static struct stat original;
@@ -134,13 +132,11 @@ static deneb_print_service_t svc;
      !svc.job_prepare_stage && !svc.heater_wait.active && !svc.flow.sent_count)
 
 static int finish_check(void);
-static void refuse(const char *frame)
-{
-    int rc = send_ipc_frame(&svc, frame);
+FIXTURE_SEQUENCE(void refuse(const char *frame), frame && *frame,
+    int rc = send_ipc_frame(&svc, frame),
     SAMPLE_WHEN(svc.job_check, rc, finish_check());
     assert(rc < 0);
-    EXPECT_STATE_AFTER(&svc, NO_JOB_STARTED(), IDLE);
-}
+    EXPECT_STATE_AFTER(&svc, NO_JOB_STARTED(), IDLE))
 
 FIXTURE_SEQUENCE(void expect_refusal(const char *frame, const char *detail), frame && detail,
     refuse(frame),
@@ -148,12 +144,10 @@ FIXTURE_SEQUENCE(void expect_refusal(const char *frame, const char *detail), fra
 
 /* End a long comment just before a chunk boundary, then split a command
  * across it. The job must stay interruptible without starting preparation. */
-static void long_fixture(const char *tail)
-{
-    FIXTURE_BYTES(static char, padding, 65533 - 7, 'x');
+FIXTURE_SEQUENCE(void long_fixture(const char *tail), tail,
+    FIXTURE_BYTES(static char, padding, 65533 - 7, 'x'),
     FILE *f = fixture_stream("sample.gcode", "w");
-    FINISH_HANDLE(f, fprintf(f, "G1 X1\n;%.*s\n%s", (int)sizeof(padding), padding, tail) == 65534 + (int)strlen(tail));
-}
+    FINISH_HANDLE(f, fprintf(f, "G1 X1\n;%.*s\n%s", (int)sizeof(padding), padding, tail) == 65534 + (int)strlen(tail)))
 
 static int finish_check(void)
 {

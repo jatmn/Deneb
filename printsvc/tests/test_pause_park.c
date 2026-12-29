@@ -57,15 +57,13 @@ static trace_t paused[LINES], reference[LINES];
 static const char pattern[] = "/tmp/deneb-pause-XXXXXX.gcode";
 static char path[sizeof(pattern)];
 
-static void machine(float out[4])
-{
+FIXTURE_ACTION(void machine(float out[4]), out,
     for (int i = X; i <= Z; i++)
         out[i] = c.planned[i] + c.origin[i];
-    out[E] = c.filament;
-}
+    out[E] = c.filament)
 
 /* One straight line of the planner. */
-static void plan_line(const float end[4])
+static void plan_line(const float end[4], bool arc STUB_UNUSED, const float *first_target STUB_UNUSED)
 {
     float z = fmaxf(c.planned[Z], end[Z]) + c.origin[Z];
     /* The controller skips a move of at most five steps and stays behind. Then
@@ -90,15 +88,8 @@ static void move(const char *line)
     SAMPLE_WHEN(word(line, 'F', &value) && value > 0, c.feedrate, value);
     machine(from);
     /* The next line makes up for whatever a skipped arc left out. */
-    unsigned lines = line[1] > '1' ? arc_lines(line, c.logical, next) : 1;
-    memcpy(to, c.logical, sizeof(to));
-    for (unsigned n = 1; n < lines; n++) {
-        arc_line(c.logical, next, lines, to);
-        plan_line(to);
-    }
-    if (lines)
-        plan_line(next);
-    memcpy(c.logical, next, sizeof(next));
+    bool arc = line[1] > '1';
+    plan_path(c.logical, next, arc ? arc_lines(line, c.logical, next) : 1, arc, plan_line);
     EXPECT_AFTER(machine(to), !c.released);
     assert(to[X] >= 0 && to[X] <= 223 && to[Y] >= 0 && to[Y] <= 220 && to[Z] >= 0 && to[Z] <= 205);
     if (!c.paused) {
@@ -419,12 +410,10 @@ static void check_pause(float lift_to, float pulled_back)
     EXPECT_FLAG(c.lowest_travel >= lift_to - 0.001f, true, c.lowest_travel >= fminf(c.printed + 10, 205) - 0.001f);
 }
 
-static void finish_parked(float height, float retraction)
-{
-    check_pause(height, retraction);
+FIXTURE_SEQUENCE(void finish_parked(float height, float retraction), isfinite(height) && isfinite(retraction),
+    check_pause(height, retraction),
     resume_and_wait();
-    finish_and_compare();
-}
+    finish_and_compare())
 
 #define HEAT "M140 S60\nM109 S210\n"
 #define FIRST_MOVE "G0 X100 Y100 Z5 F9000\nG1 X110 Y100 E1 F1500\n"

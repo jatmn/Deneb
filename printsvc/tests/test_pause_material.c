@@ -71,11 +71,9 @@ FIXTURE_SEQUENCE(void print(const char *job), job,
 FIXTURE_ACTION(void print_next(const char *job), job,
     CHECK_THEN(deneb_plate_clear(&svc, svc.status.plate_id), print(job)))
 
-static void start(const char *job)
-{
-    fake_start();
-    CHECK_THEN(!mkdir(settings, 0700) && deneb_plate_restore(&svc, settings), print(job));
-}
+FIXTURE_SEQUENCE(void start(const char *job), job,
+    fake_start(),
+    CHECK_THEN(!mkdir(settings, 0700) && deneb_plate_restore(&svc, settings), print(job)))
 
 static void end(void)
 {
@@ -124,12 +122,10 @@ FIXTURE_PROBE(bool idle_change(void),
 FIXTURE_ACTION(void open_change(int target), !action("set", target),
     changing = opened = true)
 
-static void heat(int target)
-{
-    open_change(target);
+FIXTURE_SEQUENCE(void heat(int target), target > 0,
+    open_change(target),
     RUN_UNTIL(idle_change() && deneb_status_material_sample_ready(&svc.status), 50);
-    assert(svc.status.state == DENEB_PRINT_STATE_PAUSED && f.target[0] == target);
-}
+    assert(svc.status.state == DENEB_PRINT_STATE_PAUSED && f.target[0] == target))
 
 FIXTURE_ACTION(void move(const char *name), name && !action(name, (int)svc.status.head_t_set),
     EXPECT_AFTER(RUN_UNTIL(idle_change(), 500), svc.status.manual_state == DENEB_MANUAL_COMPLETE))
@@ -175,12 +171,10 @@ static void same(held_t a, held_t b)
 }
 
 /* The job has printed, so the filament had filled the nozzle before the pause. */
-static void park_after(const char *line)
-{
-    pause_after(line);
+FIXTURE_SEQUENCE(void park_after(const char *line), line && *line,
+    pause_after(line),
     tip = f.fed + svc.flow.position.pulled_back * (100 + f.flow) / 100;
-    before = held();
-}
+    before = held())
 
 FIXTURE_READING(bool reported(const char *field),
     FIXTURE_OUTPUT(char frame[2048], STATUS_PAYLOAD(&svc.status, frame) > 0),
@@ -273,12 +267,10 @@ static void test_same_print(void)
 }
 
 /* What the touchscreen reads from the same report */
-static deneb_backend_status_state_t seen(void)
-{
-    FIXTURE_BACKEND_STATE(state);
-    fake_observe(&svc, &state, NULL);
-    return state;
-}
+FIXTURE_MEASUREMENT(deneb_backend_status_state_t seen(void),
+    FIXTURE_BACKEND_STATE(state),
+    fake_observe(&svc, &state, NULL),
+    state)
 
 static void test_refused(void)
 {

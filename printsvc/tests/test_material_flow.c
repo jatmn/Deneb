@@ -1,9 +1,9 @@
 /* SPDX-License-Identifier: MPL-2.0 */
+#include "../../common/tests/fixture_fd.h"
 #include "../../common/tests/fixture_file.h"
 #include "service_fixture.h"
 #include "service_context.h"
 
-#include <dirent.h>
 #include <math.h>
 
 static deneb_print_service_t svc;
@@ -125,13 +125,11 @@ FIXTURE_ACTION(void set_nozzle(const char *dir, const char *size), dir,
     write_settings(dir, size, DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID, ""))
 
 /* All lines reached the controller, in this order. */
-static void in_order(const char *sent, const char *const *lines)
-{
+FIXTURE_ACTION(void in_order(const char *sent, const char *const *lines), sent && lines,
     for (; *lines; ++lines) {
         EXPECT_AFTER(sent = strstr(sent, *lines), sent);
         sent += strlen(*lines);
-    }
-}
+    })
 
 static const char *const park[] = {"G90", "G28 Z", "G28 X Y", "G0 X105 Y0 F9000", "M400", NULL};
 
@@ -238,22 +236,22 @@ static void check_installed_macros(const char *dir)
 {
     FIXTURE_RESULT(DIR *macros, opendir(dir), macros);
     int count = 0, resets = 0;
-    for (struct dirent *entry; (entry = readdir(macros)); ) {
-        const char *end = strrchr(entry->d_name, '.');
+    for (const char *name; (name = next_fixture_name(macros));) {
+        const char *end = strrchr(name, '.');
         if (!end || strcmp(end, ".gcode"))
             continue;
-        char path[512], line[160], last[160] = "", reply[128], sent[2048] = "";
-        assert(snprintf(path, sizeof(path), "%s/%s", dir, entry->d_name) < (int)sizeof(path));
+        char line[160], last[160] = "", reply[128], sent[2048] = "";
+        const char *path = fixture_text(512, "%s/%s", dir, name);
         FILE *f = fixture_stream(path, "r");
         while (fgets(line, sizeof(line), f)) {
             line[strcspn(line, ";\r\n")] = '\0';
             if (*line)
                 strcpy(last, line);
         }
-        assert(!fclose(f));
+        FINISH_HANDLE(f, feof(f) && !ferror(f));
         while (*sent_lines()) {}
         FAIL_FIXTURE_IF(deneb_gcode_control_run_file(&svc, path, TEXT_BUFFER(reply)),
-                        "%s: %s\n", entry->d_name, reply);
+                        "%s: %s\n", name, reply);
         for (int i = 0; i < 64 && svc.gcode_queue_active; i++) {
             CHECK_THEN(deneb_gcode_control_poll(&svc) >= 0, ack());
             FIXTURE_RESULT(const char *more, sent_lines(), strlen(sent) + strlen(more) < sizeof(sent));

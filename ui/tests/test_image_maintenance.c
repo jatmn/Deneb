@@ -142,13 +142,11 @@ static void check_usb(void)
 /* The stick stops answering while a stock-sized file is hashed, after the
  * 8-byte trailer read and the header read have succeeded. */
 static atomic_bool fail_stock_reads;
-WRAP_HOST_CALL(ssize_t, pread, int fd, void *buffer, size_t length, off_t offset)
-{
+INTERCEPT_CALL(ssize_t, pread, (int fd, void *buffer, size_t length, off_t offset),
+               (fd, buffer, length, offset),
     struct stat st;
-    if (atomic_load(&fail_stock_reads) && length > 64 && !fstat(fd, &st) && st.st_size == STOCK_ARCHIVE_SIZE)
-        return fail_syscall(EIO);
-    return __real_pread(fd, buffer, length, offset);
-}
+    FAIL_SYSCALL_WHEN(atomic_load(&fail_stock_reads) && length > 64 &&
+                      !fstat(fd, &st) && st.st_size == STOCK_ARCHIVE_SIZE, EIO))
 
 /* Every kind at once must fit above the button, by content alone. The
  * classifier itself has its own fixtures in test_install_file.c. */

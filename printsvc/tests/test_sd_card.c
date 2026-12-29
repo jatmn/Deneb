@@ -307,11 +307,9 @@ FIXTURE_MEASUREMENT(int fixture_current(int fd, const char *name, struct stat *s
     SAMPLE_WHEN(!result && mounted && fixture_at(st, SD_DATA), st->st_dev, mounted),
     result)
 
-static void replace_identity(int *pending, const char *path)
-{
+FIXTURE_ACTION(void replace_identity(int *pending, const char *path), pending && path,
     if (*pending)
-        DRIVE_VALUE(*pending, 0, identity(path, 'b'));
-}
+        DRIVE_VALUE(*pending, 0, identity(path, 'b')))
 
 FIXTURE_READING(int fixture_sync(int fd),
     replace_identity(&swap_during_write, CID), fsync(fd))
@@ -1370,12 +1368,10 @@ static void check_marker_reread(void)
     CHECK_THEN(!rename(P1, "./partition1") && !rename(P2, "./partition2"), io_test->refreshes = 0);
 }
 
-static void prepare_card(const char *sequence)
-{
-    put(SD_SYS "/diskseq", sequence);
+FIXTURE_SEQUENCE(void prepare_card(const char *sequence), sequence,
+    put(SD_SYS "/diskseq", sequence),
     EXPECT_AFTER(alarm(20), deneb_sd_prepare() == DENEB_SD_PREPARING);
-    SLEEP_WHILE(atomic_load(&preparing), 1000);
-}
+    SLEEP_WHILE(atomic_load(&preparing), 1000))
 
 /* The checks that accept a new layout after mounting must not reopen
  * the released card. Its next read stalls, but maintenance must not be

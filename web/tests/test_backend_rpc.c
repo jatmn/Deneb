@@ -185,12 +185,10 @@ static void publish_complete(void *pub, const char *fields, const char *extra)
     publish_until(pub, frame, DENEB_MANUAL_COMPLETE);
 }
 
-static const char *event_payload(const char *event, size_t len)
-{
-    assert(len >= 3 && len < STATUS_EVENT_CAP && !event[len]);
-    EXPECT_FLAG(len == strlen(event), true, !strcmp(event + len - 3, "}\n\n"));
-    return FIXTURE_REPLY(!strncmp(event, "data: {", strlen("data: {")), event + strlen("data: "));
-}
+FIXTURE_MEASUREMENT(const char *event_payload(const char *event, size_t len),
+    assert(len >= 3 && len < STATUS_EVENT_CAP && !event[len]),
+    EXPECT_FLAG(len == strlen(event), true, !strcmp(event + len - 3, "}\n\n")),
+    FIXTURE_REPLY(!strncmp(event, "data: {", strlen("data: {")), event + strlen("data: ")))
 
 static const char *checked_event(uint64_t *previous, bool require_new, const char *scenario)
 {
@@ -258,13 +256,12 @@ static void check_light(struct status_stream *s, const char *fields, int expecte
 }
 
 /* Keep the parser limit of each consumer, including the short UI fields. */
-static void expect_string(const char *json, const char *key, size_t limit, const char *expected)
-{
-    FIXTURE_OUTPUT(char value[128], limit <= sizeof(value));
+FIXTURE_SEQUENCE(void expect_string(const char *json, const char *key, size_t limit, const char *expected),
+    json && key,
+    FIXTURE_OUTPUT(char value[128], limit <= sizeof(value)),
     bool found = !deneb_json_get_value(json, key, value, limit);
     FAIL_FIXTURE_IF(found != (expected != NULL) || (found && strcmp(value, expected)),
-                    "Unexpected %s in %s\n", key, json);
-}
+                    "Unexpected %s in %s\n", key, json))
 
 #define ACTIVE_MATERIAL "\"denebActive\":true,\"jobMaterial\":"
 static void check_material(struct status_stream *s, const char *fields, const char *expected, bool require_new)

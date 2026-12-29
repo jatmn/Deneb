@@ -16,19 +16,16 @@
 #define STAGE "card/." DENEB_HISTORY_NAME "."
 static bool stat_error, fail_stage_lookup, saw_lookup_error, fail_at_creation;
 static int failed_stage = -1;
-WRAP_HOST_CALL(int, fstatat, int dir, const char *path, struct stat *st, int flags)
-{
+INTERCEPT_CALL(int, fstatat, (int dir, const char *path, struct stat *st, int flags),
+               (dir, path, st, flags),
     /* Optionally fail the name lookup too, but only once the slot exists. */
     if (fail_stage_lookup && (fail_at_creation || failed_stage >= 0) &&
         !strcmp(path, "." DENEB_HISTORY_NAME ".0000000000000000.tmp") &&
         !__real_fstatat(dir, path, st, flags)) {
         DRIVE_VALUE(saw_lookup_error, true, return fail_syscall(EIO));
     }
-    if ((dir >= 0 && dir == failed_stage && !*path) ||
-        (stat_error && !strcmp(path, "." DENEB_HISTORY_NAME ".0000000000000000.tmp")))
-        return fail_syscall(EIO);
-    return __real_fstatat(dir, path, st, flags);
-}
+    FAIL_SYSCALL_WHEN((dir >= 0 && dir == failed_stage && !*path) ||
+                      (stat_error && !strcmp(path, "." DENEB_HISTORY_NAME ".0000000000000000.tmp")), EIO))
 
 static enum history_change {
     NORMAL, SWAP_FILE, ADD_FILE, SWAP_STAGE, BLOCK_BACKUP, OTHER_WRITER, LOSE_AFTER_RENAME
@@ -40,15 +37,12 @@ static const char *scratch_replacement;
 FIXTURE_ACTION(void check_file(const char *path, const char *text), path && text,
     EXPECT_FILE_TEXT(path, 257, text))
 
-static void find_one(const char *pattern)
-{
-    FIXTURE_OUTPUT(glob_t found, !glob(pattern, GLOB_NOSORT, NULL, &found) && found.gl_pathc == 1);
+FIXTURE_SEQUENCE(void find_one(const char *pattern), pattern && *pattern,
+    FIXTURE_OUTPUT(glob_t found, !glob(pattern, GLOB_NOSORT, NULL, &found) && found.gl_pathc == 1),
     fixture_length(changed_path, "%s", found.gl_pathv[0]);
-    globfree(&found);
-}
+    globfree(&found))
 
-WRAP_HOST_CALL(int, fstat, int fd, struct stat *st)
-{
+INTERCEPT_CALL(int, fstat, (int fd, struct stat *st), (fd, st),
     if (fail_at_creation && fail_stage_stat && fd >= 0 &&
         (fcntl(fd, F_GETFL) & O_ACCMODE) == O_WRONLY)
         failed_stage = fd;
@@ -58,9 +52,7 @@ WRAP_HOST_CALL(int, fstat, int fd, struct stat *st)
             put_text(changed_path, "wx", scratch_replacement);
         }
         DRIVE_VALUE(fail_stage_stat, false, return fail_syscall(EIO));
-    }
-    return __real_fstat(fd, st);
-}
+    })
 
 /* Deliberately put the lease and the unmounted fallback on different paths. */
 static bool ready, removed, swap_directory, writer_finished;

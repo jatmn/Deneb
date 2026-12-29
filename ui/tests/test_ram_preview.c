@@ -23,7 +23,7 @@ static atomic_bool freeze_deadline, delay_reap;
 static _Atomic(pid_t) stalled_pid;
 static int wait_error;
 static sem_t scan_reaped;
-FIXTURE_CLOCK_OVERRIDE(CLOCK_MONOTONIC, atomic_load(&freeze_deadline), 1)
+FIXTURE_CLOCK_OVERRIDE(CLOCK_MONOTONIC, atomic_load(&freeze_deadline))
 
 WRAP_HOST_CALL(pid_t, waitpid, pid_t pid, int *status, int options)
 {
@@ -204,12 +204,10 @@ FIXTURE_PROBE(bool page_message(const char *key), page_text(locale_get(key)))
 
 /* A setup page has a title, a card with the text, and a row of buttons. The
  * text needs no scrolling. */
-static const char *setup_text(void)
-{
-    FIXTURE_RESULT(lv_obj_t *content, layout_page(), lv_obj_get_child_count(content) == 3);
-    FIXTURE_RESULT(lv_obj_t *card, child_at(content, 1), !lv_obj_get_scroll_bottom(card));
-    return lv_label_get_text(caption_of(child_at(card, 0)));
-}
+FIXTURE_MEASUREMENT(const char *setup_text(void),
+    FIXTURE_RESULT(lv_obj_t *content, layout_page(), lv_obj_get_child_count(content) == 3),
+    FIXTURE_RESULT(lv_obj_t *card, child_at(content, 1), !lv_obj_get_scroll_bottom(card)),
+    lv_label_get_text(caption_of(child_at(card, 0))))
 
 FIXTURE_SEQUENCE(void step(const char *message, int button), message,
     EXPECT_FLAG(deneb_setup_active(), true, strstr(setup_text(), message)),

@@ -132,10 +132,8 @@ FIXTURE_SEQUENCE(void assert_event(int fd, const char *expected), fd >= 0 && exp
         assert(recv(fd, received, length, MSG_WAITALL | MSG_DONTWAIT) == (ssize_t)length));
     assert(memcmp(received, expected, length) == 0))
 
-static void assert_quiet(int fd)
-{
-    FIXTURE_OUTPUT(char byte, recv(fd, &byte, 1, MSG_DONTWAIT) < 0 && errno == EAGAIN);
-}
+FIXTURE_ACTION(void assert_quiet(int fd), fd >= 0,
+    FIXTURE_OUTPUT(char byte, recv(fd, &byte, 1, MSG_DONTWAIT) < 0 && errno == EAGAIN))
 
 int main(void)
 {

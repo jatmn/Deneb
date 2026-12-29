@@ -5,8 +5,7 @@
 #undef main
 #include "api_deneb.h"
 #include "background_action.h"
-#include "../../common/tests/fixture_host.h"
-#include <dirent.h>
+#include "../../common/tests/fixture_fd.h"
 #include <linux/magic.h>
 #include <sys/statvfs.h>
 #include <sys/vfs.h>
@@ -28,14 +27,13 @@ WRAP_HOST_CALL(int, fstatfs, int fd, struct statfs *fs)
 static unsigned hidden_uploads(bool files)
 {
     unsigned count = 0;
-    DIR *dir = opendir(DENEB_PRINT_JOB_SPOOL_DIR);
-    for (struct dirent *e; dir && (e = readdir(dir));) {
-        if (e->d_name[0] == '.' && strcmp(e->d_name, ".") && strcmp(e->d_name, "..") &&
-            (!files || !access(fixture_text(512, DENEB_PRINT_JOB_SPOOL_DIR "/%s/job", e->d_name), F_OK)))
+    FIXTURE_RESULT(DIR *dir, opendir(DENEB_PRINT_JOB_SPOOL_DIR), dir);
+    for (const char *name; (name = next_fixture_name(dir));) {
+        if (name[0] == '.' && strcmp(name, ".") && strcmp(name, "..") &&
+            (!files || !fixture_missing(fixture_text(512, DENEB_PRINT_JOB_SPOOL_DIR "/%s/job", name))))
             ++count;
     }
-    if (dir) closedir(dir);
-    return count;
+    return FIXTURE_REPLY(!closedir(dir), count);
 }
 
 static bool leftovers_fill_card;

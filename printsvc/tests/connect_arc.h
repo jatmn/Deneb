@@ -37,13 +37,26 @@ static unsigned arc_lines(const char *line, const float from[], const float to[]
     return lines ? lines : 1;
 }
 
-/* The end of the next of these lines. The first one starts where the planner
- * is, but is aimed from the position that the controller reports. Here X and Y
- * take a straight way: only their ends matter in these tests. */
-static void arc_line(const float from[], const float to[], unsigned lines, float end[])
+/* Even if the planner fell behind, add each float step from the reported
+ * position. Only endpoints matter in XY, so these test arcs travel straight.
+ * Pass the final target on the first intermediate step to check filament. */
+static void plan_path(float from[4], const float to[4], unsigned lines, bool arc,
+                      void (*plan)(const float end[4], bool arc, const float *first_target))
 {
-    for (int i = 0; i < 4; i++)
-        end[i] += (to[i] - from[i]) / lines;
+    if (lines > 1) {
+        float end[4], step[4];
+        memcpy(end, from, sizeof(end));
+        for (int i = 0; i < 4; ++i)
+            step[i] = (to[i] - from[i]) / lines;
+        for (unsigned n = 1; n < lines; ++n) {
+            for (int i = 0; i < 4; ++i)
+                end[i] += step[i];
+            plan(end, true, n == 1 ? to : NULL);
+        }
+    }
+    if (lines)
+        plan(to, arc, NULL);
+    memcpy(from, to, 4 * sizeof(*from)); /* Even a skipped arc changes the reported position. */
 }
 
 #endif

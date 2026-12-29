@@ -72,13 +72,11 @@ static void inspect(const char *selection, int expected)
     CHECK_THEN(resp.body && !!strstr(resp.body, "nozzle_mm") == (expected == 200), free(resp.body));
 }
 
-static void select_file(http_response_t *resp)
-{
-    resp->admin_action = ADMIN_FILES;
+FIXTURE_SEQUENCE(void select_file(http_response_t *resp), resp,
+    resp->admin_action = ADMIN_FILES,
     DRIVE_TEXT(resp->file_request, "0", EXPECT_AFTER(stored_files(resp), resp->status_code == 200));
     FIXTURE_RESULT(const char *id, strstr(resp->body, "\"id\":\""), id);
-    fixture_format(resp->file_request, "%.64s\npart.gcode", id + 6);
-}
+    fixture_format(resp->file_request, "%.64s\npart.gcode", id + 6))
 
 static void check_files(void)
 {
@@ -141,7 +139,7 @@ int __wrap_fstatvfs(int fd, struct statvfs *fs)
     CHECK_THEN(volume >= 0 && fd == volume, ++readings);
     if (stat_error) return -1;
     /* An interrupted upload uses the last free blocks. */
-    unsigned available = access(LEFTOVER "/job", F_OK) ? free_blocks : 0;
+    unsigned available = fixture_missing(LEFTOVER "/job") ? free_blocks : 0;
     *fs = (struct statvfs){ .f_frsize = 4096, .f_bavail = available };
     return 0;
 }

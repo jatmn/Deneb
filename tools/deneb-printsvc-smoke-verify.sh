@@ -94,16 +94,16 @@ function requires(flag) {
 }
 function present(pattern) {
     if (reporting) return pattern in seen
-    # Avoid compiling expressions on unrelated records, particularly
-    # during a long wait for the job to finish.
-    match(pattern, /^[ a-zA-Z0-9=_-]+/)
-    pending[pattern] = index(pattern, "|") ? "" : substr(pattern, 1, RLENGTH)
+    # Group alternatives inside their shared literal prefix so unrelated
+    # records never compile the full expression during a long job.
+    pending[pattern] = match(pattern, /^[ a-zA-Z0-9=_-]+/) ? substr(pattern, 1, RLENGTH) : ""
     return 0
 }
 function report(ok, label) {
     if (!reporting) return
     if (ok) print "PASS: " label
     else {
+        fflush()
         print "FAIL: " label > "/dev/stderr"
         failures++
     }
@@ -166,7 +166,7 @@ function abort_job(stage, state, policy,    label) {
             label " physical safety plan present")
     require(" phase=" label "-start .*rc=0", stage " abort job start passed")
     snapshot(label "-" state, label " " state, "printing", "true", label)
-    require(" phase=" label " .*rc=0| phase=" stage "-stop .*rc=0", stage " abort/stop passed")
+    require(" phase=" stage "-(abort|stop) .*rc=0", stage " abort/stop passed")
     cleanup(stage, label, policy, stage "-aborted")
 }
 # Prefer a running snapshot. Idle alone cannot prove fast completion.
@@ -315,7 +315,7 @@ function check_all() {
             require(" phase=job-resume .*rc=0", "job resume passed")
             snapshot("job-resumed", "job-resumed", "printing", "true")
         }
-        require(" phase=job-abort .*rc=0| phase=job-stop .*rc=0", "job abort/stop passed")
+        require(" phase=job-(abort|stop) .*rc=0", "job abort/stop passed")
         cleanup("job", "job abort", "pending", "job-aborted")
     }
 
@@ -374,8 +374,10 @@ BEGIN {
 resources_requested && /(^| )sample=(initial|final) / && / pid=/ && $0 ~ driver {
     if (!check_driver()) bad_rss = 1
 }
-(stock || requires("--firmware-proof")) && / phase=firmware-proof / && / pcb_id_valid=/ {
-    if (!/ pcb_id_valid=(true|false|unknown)( |$)/ || / pcb_id_valid=.* pcb_id_valid=/)
+(stock || requires("--firmware-proof")) && / phase=firmware-proof / {
+    if (!/ pcb_id=([0-9]+|unknown)( |$)/ || !/ pcb_id_valid=(true|false|unknown)( |$)/ ||
+        (/ pcb_id=unknown / && / pcb_id_valid=true( |$)/) ||
+        /[[:space:]]pcb_id=.*[[:space:]]pcb_id=/ || /[[:space:]]pcb_id_valid=.*[[:space:]]pcb_id_valid=/)
         bad_pcb = 1
 }
 {
@@ -390,8 +392,9 @@ END {
     reporting = 1
     check_all()
     if (bad_rss) report(0, "driver RSS missing or not positive")
-    if (bad_pcb) report(0, "invalid PCB validity flag")
+    if (bad_pcb) report(0, "invalid firmware-proof PCB metadata")
     if (failures) {
+        fflush()
         print failures " verification failure(s)" > "/dev/stderr"
         exit 1
     }

@@ -63,13 +63,11 @@ WRAP_RESPONSE(bool, deneb_sd_lease_current, (const deneb_sd_lease_t *lease), lea
 
 FIXTURE_PROBE(int exists(const char *name), !fixture_missing(name))
 
-static int occurrences(const char *text, const char *needle)
-{
-    int found = 0;
+FIXTURE_MEASUREMENT(int occurrences(const char *text, const char *needle),
+    int found = 0,
     for (const char *p = text; (p = strstr(p, needle)); p += strlen(needle))
-        found++;
-    return found;
-}
+        found++,
+    found)
 
 static const char first_id[] = "11111111-2222-4333-8aaa-bbbbbbbbbbbb";
 static const char second_id[] = "33333333-2222-4333-8aaa-bbbbbbbbbbbb";

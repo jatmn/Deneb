@@ -115,11 +115,9 @@ INTERCEPT_CALL(const char *, inet_ntop, (int family, const void *addr, char *tex
 WRAP_RESPONSE(int, socket, (int domain, int type, int protocol),
     FIXTURE_REPLY(domain == AF_INET && type == SOCK_DGRAM && protocol == 0, FIXTURE_SOCKET))
 
-int __wrap_bind(int fd, const struct sockaddr *addr, socklen_t size)
-{
-    assert(fd == FIXTURE_SOCKET && size == sizeof(struct sockaddr_in));
-    return FIXTURE_REPLY(ntohs(((const struct sockaddr_in *)addr)->sin_port) == 5353, 0);
-}
+WRAP_RESPONSE(int, bind, (int fd, const struct sockaddr *addr, socklen_t size),
+    FIXTURE_REPLY(fd == FIXTURE_SOCKET && size == sizeof(struct sockaddr_in),
+        FIXTURE_REPLY(ntohs(((const struct sockaddr_in *)addr)->sin_port) == 5353, 0)))
 
 WRAP_RESPONSE(int, fcntl, (int fd, int command, ...),
     FIXTURE_REPLY(fd == FIXTURE_SOCKET && (command == F_GETFL || command == F_SETFL), 0))

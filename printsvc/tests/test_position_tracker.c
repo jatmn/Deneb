@@ -46,7 +46,7 @@ static struct {
 static int pick(int n) { return (int)(fixture_sample() * n); }
 
 /* plan_buffer_line(): makes up for whatever a skipped arc left out. */
-static void model_line(const float to[], bool arc)
+static void model_line(const float to[], bool arc, const float *first_target)
 {
     double from = m.real[Z], fed = ((double)to[E] - m.planned[E]) * m.flow / 100;
     bool path = arc;
@@ -67,6 +67,8 @@ static void model_line(const float to[], bool arc)
     SAMPLE_WHEN(fresh || some || m.vague || m.near[E], m.may_fed, fmax(m.may_fed, m.fed));
     SAMPLE_FIELDS_WHEN(fresh, m, most_fed, m.fed, printed, fmax(m.printed, top));
     m.vague = !fresh && (m.vague || m.near[E]);
+    if (first_target)
+        seen.hidden += to[E] > m.planned[E] + 0.1f && to[E] > first_target[E] + 0.1f;
     memcpy(m.planned, to, sizeof(m.planned));
     memset(m.near, 0, sizeof(m.near));
 }
@@ -127,20 +129,10 @@ static void model_move(const char *line)
     }
     bool unsettled[4];
     memcpy(unsettled, m.near, sizeof(unsettled));
-    float end[4], before[4];
-    memcpy(end, m.at, sizeof(end));
-    memcpy(before, m.planned, sizeof(before));
-    for (unsigned n = 1; n < count; n++) {
-        arc_line(m.at, to, count, end);
-        model_line(end, true);
-        seen.hidden += n == 1 && end[E] > before[E] + 0.1f && end[E] > to[E] + 0.1f;
-    }
-    if (count)
-        model_line(to, arc);
+    plan_path(m.at, to, count, arc, model_line);
     m.vague |= unsure;
     if (near)
         memcpy(m.near, unsettled, sizeof(unsettled));
-    memcpy(m.at, to, sizeof(m.at));
 }
 
 /* plan_set_position(): the reported position becomes the planner's own. */

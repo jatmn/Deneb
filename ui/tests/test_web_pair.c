@@ -29,7 +29,7 @@ STUB_RESPONSE(deneb_sd_state_t, deneb_sd_inspect, (deneb_sd_info_t *info STUB_UN
 bool deneb_sd_format_plan(deneb_sd_layout_t *layout) { (void)layout; return false; }
 
 static atomic_int later;
-FIXTURE_CLOCK_OVERRIDE(CLOCK_BOOTTIME, true, 1000 + later)
+FIXTURE_CLOCK_OVERRIDE(CLOCK_BOOTTIME, 1000 + later)
 
 static atomic_int hold;
 INTERCEPT_CALL(ssize_t, getrandom, (void *buffer, size_t size, unsigned flags), (buffer, size, flags),

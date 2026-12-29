@@ -107,11 +107,9 @@ static void tap(int i, int shift)
     EXPECT_AFTER(tick(), !view.check.down && view.check.point == i + 1);
 }
 
-static void sample_reset(bool high, int count)
-{
-    pin(button, high);
-    RUN_STEPS(count, tick());
-}
+FIXTURE_SEQUENCE(void sample_reset(bool high, int count), button && count > 0,
+    pin(button, high),
+    RUN_STEPS(count, tick()))
 
 static void pass(int shift)
 {

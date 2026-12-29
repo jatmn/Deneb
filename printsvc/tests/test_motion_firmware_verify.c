@@ -100,12 +100,10 @@ FIXTURE_READING(int64_t clock_ms(clockid_t clock),
 
 /* Stands in for the reset GPIO. The kernel records when the tool writes a
  * level, so a loaded machine that reads it late still sees the real pulse. */
-static void open_reset_line(int line[2])
-{
-    const int on = 1;
+FIXTURE_SEQUENCE(void open_reset_line(int line[2]), line,
+    const int on = 1,
     assert(socketpair(AF_UNIX, SOCK_SEQPACKET, 0, line) == 0);
-    assert(setsockopt(line[0], SOL_SOCKET, SO_TIMESTAMPNS, &on, sizeof(on)) == 0);
-}
+    assert(setsockopt(line[0], SOL_SOCKET, SO_TIMESTAMPNS, &on, sizeof(on)) == 0))
 
 /* The time at which the tool wrote this level, on CLOCK_REALTIME. */
 static int64_t read_reset_level(int fd, char expected)
@@ -134,13 +132,11 @@ FIXTURE_MEASUREMENT(int64_t reset_pulse(int fd, bool high),
     int64_t end = read_reset_level(fd, high ? '0' : '1'),
     FIXTURE_REPLY(end - start >= 15 && end - start <= 1000, end))
 
-static uint8_t checksum(const uint8_t *bytes, size_t len)
-{
-    uint8_t result = 0;
+FIXTURE_MEASUREMENT(uint8_t checksum(const uint8_t *bytes, size_t len),
+    uint8_t result = 0,
     for (size_t i = 0; i < len; ++i)
-        result ^= bytes[i];
-    return result;
-}
+        result ^= bytes[i],
+    result)
 
 /* Every session starts at sequence one and wraps after 255. Both kinds
  * of peer validate the complete request before reusing its frame for the
@@ -450,11 +446,9 @@ static void expect_sparse(controller_t *peer, peer_case_t fault)
     }
 }
 
-static void expect_readback(controller_t *peer, uint32_t pages)
-{
+FIXTURE_ACTION(void expect_readback(controller_t *peer, uint32_t pages), peer && pages && pages <= sizeof(flash) / 256,
     for (uint32_t page = 0; page < pages; ++page)
-        expect_page(peer, page * 128, flash + page * 256, 256, false, 0);
-}
+        expect_page(peer, page * 128, flash + page * 256, 256, false, 0))
 
 static void expect_compact_readback(controller_t *peer, uint8_t last_byte, peer_case_t fault)
 {

@@ -145,11 +145,10 @@ WRAP_HOST_CALL(void, deneb_gcode_stream_close, deneb_gcode_stream_t *stream)
 } while (0)
 
 /* These fixtures feed several reports through the same parser state. */
-static void expect_report(deneb_status_t *status, const char *line, deneb_status_parse_result_t expected)
-{
-    deneb_status_parse_result_t result = deneb_status_parse_marlin_line(status, line);
-    FAIL_FIXTURE_IF(result != expected, "report %s parsed as %d, expected %d\n", line, result, expected);
-}
+FIXTURE_SEQUENCE(void expect_report(deneb_status_t *status, const char *line, deneb_status_parse_result_t expected),
+    status && line,
+    deneb_status_parse_result_t result = deneb_status_parse_marlin_line(status, line),
+    FAIL_FIXTURE_IF(result != expected, "report %s parsed as %d, expected %d\n", line, result, expected))
 
 FIXTURE_ACTION(void expect_command(const char *frame, deneb_command_t *cmd, deneb_command_type_t verb),
     frame && cmd,
@@ -815,12 +814,10 @@ static void drive_service_job_prepare(deneb_print_service_t *svc)
 }
 
 /* An upload name can have all 127 bytes. Its folder must not cut it. */
-static void create_job_file(char *path, const char *gcode)
-{
-    int fd = checked_fd(mkstemp(path));
+FIXTURE_SEQUENCE(void create_job_file(char *path, const char *gcode), path && gcode,
+    int fd = checked_fd(mkstemp(path)),
     FIXTURE_RESULT(size_t bytes, strlen(gcode), !bytes || write(fd, gcode, bytes) == (ssize_t)bytes);
-    assert(close(fd) == 0);
-}
+    assert(close(fd) == 0))
 
 static void test_job_name(void)
 {
@@ -879,10 +876,8 @@ FIXTURE_SEQUENCE(void expect_finished(deneb_print_service_t *svc), svc,
 FIXTURE_ACTION(void printing_file(deneb_print_service_t *svc, const char *file), svc && file,
     DRIVE_VALUE(svc->status.state, DENEB_PRINT_STATE_PRINTING, fixture_format(svc->status.file, "%s", file)))
 
-static void prepare_job(deneb_command_t *cmd, const char *path, const char *fields)
-{
-    expect_command(fixture_text(512, "JOB<{\"file\":\"%s\"%s}", path, fields), cmd, DENEB_COMMAND_JOB);
-}
+FIXTURE_ACTION(void prepare_job(deneb_command_t *cmd, const char *path, const char *fields), cmd && path && fields,
+    expect_command(fixture_text(512, "JOB<{\"file\":\"%s\"%s}", path, fields), cmd, DENEB_COMMAND_JOB))
 
 static void test_job_control_policy(void)
 {
@@ -2248,12 +2243,10 @@ FIXTURE_READING(const char *resolve_name(filename_fixture_t *f, const char *file
     "{\"file\":\"/home/cygnus/marlindriver/gcode/" DENEB_PRINT_MACRO_HOME_AND_CENTER_HEAD \
     "\",\"req\":\"PREHEATING\",\"headTset\":" head ",\"bedTset\":60"
 
-static deneb_status_filename_context_t unnamed_file(const deneb_status_payload_t *payload)
-{
-    return deneb_status_filename_context_from_fields(
+FIXTURE_PROBE(deneb_status_filename_context_t unnamed_file(const deneb_status_payload_t *payload),
+    deneb_status_filename_context_from_fields(
         payload->req, "", payload->uuid, payload->time_total, payload->time_left,
-        payload->bed_temp_set, payload->nozzle_temp_set, payload->is_printing, payload->is_paused);
-}
+        payload->bed_temp_set, payload->nozzle_temp_set, payload->is_printing, payload->is_paused))
 
 static void test_status_payload_filename_resolution(void)
 {
@@ -3192,13 +3185,11 @@ static void test_print_backend_route_contract(void)
     }
 }
 
-static void require_profile_changes(deneb_pending_job_t *job, const char *material)
-{
-    SAMPLE_FIELDS(*job, material_change_required, 1, print_core_change_required, 1);
+FIXTURE_SEQUENCE(void require_profile_changes(deneb_pending_job_t *job, const char *material), job && material,
+    SAMPLE_FIELDS(*job, material_change_required, 1, print_core_change_required, 1),
     SAMPLE_TEXT(*job, origin_material_guid, "loaded-guid", origin_material_name, material);
     fixture_format(job->target_material_name, "Target PETG");
-    SAMPLE_TEXT(*job, origin_nozzle_id, "0.4 mm", nozzle_id, "0.6 mm");
-}
+    SAMPLE_TEXT(*job, origin_nozzle_id, "0.4 mm", nozzle_id, "0.6 mm"))
 
 static void test_pending_job_metadata(void)
 {
@@ -3385,19 +3376,15 @@ static int pending_dispatch_fake_job(void *ctx,
     "[{\"type_of_change\":\"material_change\",\"origin_name\":\"PLA\",\"target_name\":\"PETG\"}]"
 #define WAITING_CHANGES "\"configuration_changes_required\":" MATERIAL_CHANGE_JSON
 
-static void write_pending_dispatch_fixture(const char *path)
-{
+FIXTURE_ACTION(void write_pending_dispatch_fixture(const char *path), path && *path,
     write_fixture(path, "[{\"name\":\"Cube\",\"path\":\"/home/3D/cube.gcode\","
-                        "\"status\":\"wait_user_action\",\"deneb_tracker\":42," WAITING_CHANGES "}]\n");
-}
+                        "\"status\":\"wait_user_action\",\"deneb_tracker\":42," WAITING_CHANGES "}]\n"))
 
-static void write_build_volume_fixture(const char *path,
-                                       const char *bounds_metadata)
-{
+FIXTURE_ACTION(void write_build_volume_fixture(const char *path,
+                                               const char *bounds_metadata), path && *path,
     write_fixture(path, "%s; material_guid='506c9f0d-e3aa-4bd4-b2d2-23e2425b1aa9'\n"
                         "; nozzle_size=0.4\n"
-                        "G28\nG1 X1 Y1 Z0.2\n", bounds_metadata ? bounds_metadata : "");
-}
+                        "G28\nG1 X1 Y1 Z0.2\n", bounds_metadata ? bounds_metadata : ""))
 
 static void test_pending_job_dispatch_helpers(void)
 {
@@ -3893,13 +3880,11 @@ static void test_slicer_estimate(void)
     }
 }
 
-static int load_header_fixture(const char *path, deneb_print_job_file_metadata_t *meta,
-                               const char *header)
-{
-    write_text_fixture(path, header);
-    deneb_print_job_file_metadata_init(meta);
-    return deneb_print_job_file_metadata_load(path, meta);
-}
+FIXTURE_MEASUREMENT(int load_header_fixture(const char *path, deneb_print_job_file_metadata_t *meta,
+                                            const char *header),
+    write_text_fixture(path, header),
+    deneb_print_job_file_metadata_init(meta),
+    deneb_print_job_file_metadata_load(path, meta))
 
 /* Position a key and its value independently across read and scan boundaries. */
 static int load_padded_header(const char *path, deneb_print_job_file_metadata_t *meta,
@@ -4309,13 +4294,11 @@ typedef struct {
 FIXTURE_PROBE(int send_job_request(deneb_print_service_t *svc, job_request_t *request),
     deneb_print_service_handle_command(svc, &request->cmd, TEXT_BUFFER(request->reply)))
 
-static int start_service_job(deneb_print_service_t *svc, job_request_t *request,
-                             const char *path, bool preheat)
-{
-    deneb_print_service_init(svc);
-    prepare_job(&request->cmd, path, preheat ? ",\"bedTset\":60,\"headTset\":200" : "");
-    return send_job_request(svc, request);
-}
+FIXTURE_MEASUREMENT(int start_service_job(deneb_print_service_t *svc, job_request_t *request,
+                                          const char *path, bool preheat),
+    deneb_print_service_init(svc),
+    prepare_job(&request->cmd, path, preheat ? ",\"bedTset\":60,\"headTset\":200" : ""),
+    send_job_request(svc, request))
 
 static void test_abort_clears_status(void)
 {
@@ -6604,12 +6587,10 @@ static uint64_t manual_id_from_new_process(const char *path)
     return id;
 }
 
-static void drain_manual_abort(deneb_print_service_t *svc)
-{
+FIXTURE_SEQUENCE(void drain_manual_abort(deneb_print_service_t *svc), svc,
     STEP_WHILE(20, svc->abort_cleanup_pending,
-        CHECK_THEN(deneb_job_control_poll_abort_cleanup(svc) >= 0, acknowledge_inflight(&svc->flow, &(uint8_t){0})));
-    assert(!svc->abort_cleanup_pending);
-}
+        CHECK_THEN(deneb_job_control_poll_abort_cleanup(svc) >= 0, acknowledge_inflight(&svc->flow, &(uint8_t){0}))),
+    assert(!svc->abort_cleanup_pending))
 
 FIXTURE_READING(int start_manual_pipe(deneb_print_service_t *svc),
     deneb_print_service_init(svc), attach_output_pipe(svc))
@@ -6876,12 +6857,10 @@ static void test_pause_preparation_and_timeout(void)
         svc.status.state == DENEB_PRINT_STATE_PRINTING && !svc.status.fault);
 }
 
-static int action_result(pid_t *pid)
-{
-    int rc = 0;
-    STEP_WHILE(2000, !(rc = deneb_background_action_poll(pid)), assert(usleep(1000) == 0));
-    return rc;
-}
+FIXTURE_MEASUREMENT(int action_result(pid_t *pid),
+    int rc = 0,
+    STEP_WHILE(2000, !(rc = deneb_background_action_poll(pid)), assert(usleep(1000) == 0)),
+    rc)
 
 static void test_background_action_ownership(void)
 {

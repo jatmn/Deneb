@@ -145,11 +145,9 @@ static const char body[] = "--fixture\r\nContent-Disposition: form-data; name=\"
 static const http_request_t request = { .method = "POST", .path = "/api/v1/print_job",
     .is_multipart = 1, .multipart_boundary = "fixture", .content_length = sizeof(body) - 1 };
 
-static void expect_reply(int fd, const char *status)
-{
-    FIXTURE_OUTPUT(char reply[256] = {0}, recv(fd, reply, sizeof(reply) - 1, 0) > 0 && !strncmp(reply, "HTTP/1.1 ", 9));
-    FINISH_HANDLE(fd, !status || !strncmp(reply + 9, status, strlen(status)));
-}
+FIXTURE_SEQUENCE(void expect_reply(int fd, const char *status), fd >= 0,
+    FIXTURE_OUTPUT(char reply[256] = {0}, recv(fd, reply, sizeof(reply) - 1, 0) > 0 && !strncmp(reply, "HTTP/1.1 ", 9)),
+    FINISH_HANDLE(fd, !status || !strncmp(reply + 9, status, strlen(status))))
 
 /* Let the card answer at once, and wait until no read is left in it. */
 static void settle_card(void)

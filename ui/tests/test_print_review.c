@@ -377,19 +377,15 @@ static unsigned count_images(lv_obj_t *object)
 
 FIXTURE_PROBE(bool shown(const char *text), visible_label(text) != NULL)
 
-static void pass(uint32_t ms)
-{
-    lv_tick_inc(ms);
-    lv_anim_refr_now();
-}
+FIXTURE_SEQUENCE(void pass(uint32_t ms), ms,
+    lv_tick_inc(ms),
+    lv_anim_refr_now())
 
 /* Buttons that lead to a print are grey for the first second of their page. */
-static void wait_for_page(const char *text)
-{
+FIXTURE_ACTION(void wait_for_page(const char *text), text,
     if (!strcmp(text, locale_get("print.start")) || !strcmp(text, locale_get("print.import")) ||
         !strcmp(text, locale_get("print_conflict.continue")))
-        pass(1000);
-}
+        pass(1000))
 
 FIXTURE_SEQUENCE(void click(const char *text), text,
     wait_for_page(text),
@@ -485,11 +481,9 @@ static void refresh_page(void)
     advance_ui(500);
 }
 
-static void refresh_until_stale(int elapsed_ms)
-{
+FIXTURE_ACTION(void refresh_until_stale(int elapsed_ms), elapsed_ms >= 0 && elapsed_ms < DENEB_STATUS_STALE_MS,
     for (; elapsed_ms < DENEB_STATUS_STALE_MS; elapsed_ms += 500)
-        refresh_page();
-}
+        refresh_page())
 
 static char starting[64];
 
@@ -631,11 +625,9 @@ FIXTURE_READING(const char *older_material(void),
     FIXTURE_OUTPUT(static deneb_print_profile_materials_t materials, !deneb_print_profile_read_materials(&materials)),
     materials.older)
 
-static void click_and_wait_for_files(const char *text)
-{
-    click(text);
-    wait_for_files();
-}
+FIXTURE_SEQUENCE(void click_and_wait_for_files(const char *text), text && *text,
+    click(text),
+    wait_for_files())
 
 static void open_print_files(const char *folder)
 {
@@ -1057,12 +1049,9 @@ static void check_saved_jobs(unsigned before, unsigned checks)
 /* Fail or hold the write that makes a deletion last. */
 static atomic_bool fail_sync;
 static atomic_int hold_sync;
-WRAP_HOST_CALL(int, fsync, int fd)
-{
+INTERCEPT_CALL(int, fsync, (int fd), (fd),
     pause_if_requested(&hold_sync);
-    FAIL_SYSCALL_WHEN(atomic_load(&fail_sync), EIO);
-    return __real_fsync(fd);
-}
+    FAIL_SYSCALL_WHEN(atomic_load(&fail_sync), EIO))
 
 /* Another service's card lease that ends once it has refused an exclusive
  * lock on the card. */

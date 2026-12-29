@@ -300,12 +300,10 @@ FIXTURE_ACTION(void click(const char *text), text, tap_enabled(visible_button(te
 #define EXPECT_READING(field, value, effect) \
     EXPECT_SCREEN(INPUT_STEP(observed.field, value, tick_count(1)), effect)
 
-static lv_obj_t *material_slider(void)
-{
-    FIXTURE_RESULT(lv_obj_t *panel, lv_obj_get_parent(active_button("temp.set")), panel);
-    lv_obj_t *slider = lv_obj_get_child_by_type(panel, 0, &lv_slider_class);
-    return FIXTURE_REPLY(slider && lv_obj_is_visible(slider), slider);
-}
+FIXTURE_MEASUREMENT(lv_obj_t *material_slider(void),
+    FIXTURE_RESULT(lv_obj_t *panel, lv_obj_get_parent(active_button("temp.set")), panel),
+    lv_obj_t *slider = lv_obj_get_child_by_type(panel, 0, &lv_slider_class),
+    FIXTURE_REPLY(slider && lv_obj_is_visible(slider), slider))
 
 static int proposal(void)
 {
@@ -371,11 +369,9 @@ static unsigned tick_count(unsigned steps)
     return state_reads - initial;
 }
 
-static void wait_for_panel_worker(unsigned ticks)
-{
-    usleep(5000);
-    tick_count(ticks);
-}
+FIXTURE_SEQUENCE(void wait_for_panel_worker(unsigned ticks), ticks,
+    usleep(5000),
+    tick_count(ticks))
 
 /* The list reaches the bottom margin with any number of requests, and its
  * rows keep a readable height. */
@@ -442,12 +438,10 @@ void __wrap_usb_media_unpublish(void)
     WITH_FIXTURE_LOCK(mount_lock, named = false);
 }
 
-static bool mount_state(bool *busy)
-{
-    bool result = FIXTURE_REPLY(!pthread_mutex_lock(&mount_lock), named);
-    SAMPLE_WHEN(busy, *busy, publishing);
-    return FIXTURE_REPLY(!pthread_mutex_unlock(&mount_lock), result);
-}
+FIXTURE_MEASUREMENT(bool mount_state(bool *busy),
+    bool result = FIXTURE_REPLY(!pthread_mutex_lock(&mount_lock), named),
+    SAMPLE_WHEN(busy, *busy, publishing),
+    FIXTURE_REPLY(!pthread_mutex_unlock(&mount_lock), result))
 
 static void check_stale_mount(void)
 {
@@ -471,7 +465,7 @@ static void check_print_mount_on_close(void)
     CHECK_THEN(!pthread_mutex_lock(&mount_lock), hold_publish = true);
     SNAPSHOT_BEFORE(before, publishes, AFTER_OK(pthread_mutex_unlock(&mount_lock), screen_mgr_push(&screen_print)));
     for (int i = 0; i < 400 && !busy; i++) {
-        mount_state(&busy);
+        assert(!mount_state(&busy));
         if (!busy)
             wait_for_panel_worker(1);
     }
@@ -933,12 +927,10 @@ static void test_print_conflict(void)
 FIXTURE_ACTION(void publish_material_sample(void), observed.connected,
     DRIVE_VALUE(observed.material_sample_ms, lv_tick_get(), tick_count(1)))
 
-static void set_and_park(int target)
-{
-    CHECK_SAMPLE(observed.nozzle_temp_cur, (float)target, "before parking");
+FIXTURE_SEQUENCE(void set_and_park(int target), target > 0,
+    CHECK_SAMPLE(observed.nozzle_temp_cur, (float)target, "before parking"),
     CHECK_THEN(lv_obj_is_disabled(active_button("material.load_short")), head_in_front(target));
-    tick_count(1);
-}
+    tick_count(1))
 
 /* Heats at the suggested value. */
 static void heat_nozzle(int target)

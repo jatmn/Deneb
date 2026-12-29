@@ -150,13 +150,11 @@ STUB_CALLBACK(lv_timer_delete, (lv_timer_t *timer), timer == (lv_timer_t *)&time
 FIXTURE_ACTION(void observe_operation(uint64_t id, deneb_manual_state_t state), id,
     SAMPLE_FIELDS(observed, manual_id, id, manual_state, state))
 
-static void finish_first_point(uint64_t operation)
-{
-    admitted_operation = operation;
+FIXTURE_SEQUENCE(void finish_first_point(uint64_t operation), operation,
+    admitted_operation = operation,
     EXPECT_MOTION(level_next_cb(NULL), active_timer && level_sent_step == DENEB_BUILDPLATE_LEVEL_STEP_1);
     CHECK_THEN(!level_sent_previous, observe_operation(admitted_operation, DENEB_MANUAL_COMPLETE));
-    EXPECT_MOTION(active_timer(NULL), level_workflow.step_count == 1);
-}
+    EXPECT_MOTION(active_timer(NULL), level_workflow.step_count == 1))
 
 static void test_level_plate(void)
 {
@@ -573,12 +571,10 @@ static void test_material_paused_suggestion(void)
 }
 
 /* Leaving always ends the change. The print stays paused. */
-static void load_in_pause(uint64_t heat, uint64_t load)
-{
-    pause_print();
+FIXTURE_SEQUENCE(void load_in_pause(uint64_t heat, uint64_t load), heat && load && heat != load,
+    pause_print(),
     heat_in_pause(heat);
-    start_move(load_filament, load, 0);
-}
+    start_move(load_filament, load, 0))
 
 static void test_material_leave_paused(void)
 {

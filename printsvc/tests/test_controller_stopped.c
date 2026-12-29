@@ -85,11 +85,9 @@ static void material(const char *action, int target)
     RUN_STEPS(100, turn()); /* a fresh temperature */
 }
 
-static void change_material(int target)
-{
+FIXTURE_ACTION(void change_material(int target), target > 0,
     FOR_EACH_TEXT(action, "set", "unload", "load")
-        material(action, target);
-}
+        material(action, target))
 
 static void by_hand(const char *frame)
 {

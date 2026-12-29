@@ -15,15 +15,13 @@ FIXTURE_MEASUREMENT(deneb_backend_status_state_t report(void),
 
 /* Writes of f.bad that fail in the serial port of the printer. */
 static int broken_writes;
-WRAP_HOST_CALL(int, deneb_serial_write_all, deneb_serial_transport_t *t, const uint8_t *data, size_t len)
-{
+INTERCEPT_CALL(int, deneb_serial_write_all, (deneb_serial_transport_t *t, const uint8_t *data, size_t len),
+               (t, data, len),
     size_t size = broken_writes ? strlen(f.bad) : 0;
     if (size && len > 4 + size && !memcmp(data + 4, f.bad, size)) {
         broken_writes--;
         return -1;
-    }
-    return __real_deneb_serial_write_all(t, data, len);
-}
+    })
 
 static void run(long long ms)
 {

@@ -78,17 +78,14 @@ INTERCEPT_CALL(int, kill, (pid_t pid, int sig), (pid, sig),
         return 0;
     })
 
-WRAP_HOST_CALL(int, fsync, int fd)
-{
+INTERCEPT_CALL(int, fsync, (int fd), (fd),
     FIXTURE_OUTPUT(struct stat st, !fstat(fd, &st));
     if (interrupt_sync && (st.st_mode & S_IFMT) == interrupt_sync)
         _exit(0); /* Lose the UI process before it can roll back the marker. */
     if (fail_sync && (st.st_mode & S_IFMT) == fail_sync) {
         DRIVE_WHEN(skip_first_sync, skip_first_sync, false, return __real_fsync(fd));
         DRIVE_VALUE(fail_sync, 0, return fail_syscall(EIO));
-    }
-    return __real_fsync(fd);
-}
+    })
 
 WRAP_RESPONSE(int, system, (const char *command STUB_UNUSED),
     FIXTURE_REPLY(0 && "image settings must not call system()", -1))
@@ -345,12 +342,10 @@ static void choose_light(bool success)
     CHECK_AND_POP(label_reads(page.label, success ? "Saved: on at 63%" : "Save failed"));
 }
 
-static void check_light_warning(light_page_t page, const char *text)
-{
-    assert(lv_color_eq(lv_obj_get_style_bg_color(page.on, 0), lv_color_hex(UI_COLOR_BTN)));
-    assert(lv_color_eq(lv_obj_get_style_bg_color(page.off, 0), lv_color_hex(UI_COLOR_BTN)));
-    assert(label_reads(page.label, text));
-}
+FIXTURE_ACTION(void check_light_warning(light_page_t page, const char *text), page.on && page.off && page.label,
+    FOR_FIXTURE_ROWS(i, buttons, (lv_obj_t *), page.on, page.off)
+        assert(lv_color_eq(lv_obj_get_style_bg_color(buttons[i], 0), lv_color_hex(UI_COLOR_BTN)));
+    assert(label_reads(page.label, text)))
 
 static void advance_light_startup(void)
 {
@@ -444,22 +439,8 @@ static void test_light_recovery(void)
     CHECK_AND_POP(!deneb_frame_light_read_saved_state(&saved) && !saved.enabled && saved.brightness == 47);
 }
 
-static void fail_retry(mode_t type)
-{
-    EXPECT_SCREEN_WITH(fail_sync, type, click(-1, "Try again"), !fail_sync && !setup_complete() && deneb_setup_active());
-}
-
-static void interrupt_retry(mode_t type)
-{
-    FIXTURE_CHILD(child) {
-        DRIVE_VALUE(interrupt_sync, type, click(-1, "Try again"));
-        _exit(1); /* Did not reach the requested sync. */
-    }
-    expect_child_exit(child, 0);
-    fresh_process("--unfinished");
-    FIXTURE_OUTPUT(struct stat st, !lstat(DENEB_SETUP_DIR "/" SETUP_MARKER, &st));
-    assert(S_ISREG(st.st_mode) && !(st.st_mode & 07777) && !setup_complete());
-}
+FIXTURE_ACTION(void fail_retry(mode_t type), !fail_sync && (type == S_IFREG || type == S_IFDIR),
+    EXPECT_SCREEN_WITH(fail_sync, type, click(-1, "Try again"), !fail_sync && !setup_complete() && deneb_setup_active()))
 
 static void review_nozzle(lv_obj_t *button, bool confirm, const char *expected)
 {
@@ -527,8 +508,17 @@ static void test_setup(void)
     EXPECT_SCREEN(click(-1, "Finish"), !setup_complete() && deneb_setup_active());
     check_message("Try again");
     AFTER_OK(close(lock), fail_retry(S_IFREG));
-    interrupt_retry(S_IFREG);
-    interrupt_retry(S_IFDIR); /* Interrupted again while repairing the first attempt. */
+    /* Interrupted first on the file, then again while repairing that attempt. */
+    FOR_FIXTURE_ROWS(i, syncs, (const mode_t), S_IFREG, S_IFDIR) {
+        FIXTURE_CHILD(child) {
+            DRIVE_VALUE(interrupt_sync, syncs[i], click(-1, "Try again"));
+            _exit(1); /* Did not reach the requested sync. */
+        }
+        expect_child_exit(child, 0);
+        fresh_process("--unfinished");
+        FIXTURE_OUTPUT(struct stat st, !lstat(DENEB_SETUP_DIR "/" SETUP_MARKER, &st));
+        assert(S_ISREG(st.st_mode) && !(st.st_mode & 07777) && !setup_complete());
+    }
     fail_retry(S_IFDIR);
     check_message("Try again");
     fresh_process("--unfinished"); /* Keep the language, repeat setup. */

@@ -144,14 +144,15 @@ static inline int reply_clock_ms(struct timespec *out, int64_t ms)
     return 0;
 }
 
-/* Override one clock at whole-second precision. Keep other clocks and
- * the callers' real deadlines running while the simulation is paused. */
-#define FIXTURE_CLOCK_OVERRIDE(id, enabled, seconds) \
+/* Zero leaves the selected clock running. Sample a changing clock only
+ * once so the decision and the reported time use the same value. */
+#define FIXTURE_CLOCK_OVERRIDE(id, seconds) \
     WRAP_HOST_CALL(int, clock_gettime, clockid_t clock, struct timespec *now) \
     { \
-        if (clock != (id) || !(enabled)) \
+        const time_t stamp_ = clock == (id) ? (seconds) : 0; \
+        if (!stamp_) \
             return __real_clock_gettime(clock, now); \
-        *now = (struct timespec){.tv_sec = (seconds)}; \
+        *now = (struct timespec){.tv_sec = stamp_}; \
         return 0; \
     }
 
