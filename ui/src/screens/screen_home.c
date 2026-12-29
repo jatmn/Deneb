@@ -145,13 +145,11 @@ const screen_ops_t screen_home = {
 #if defined(BACKEND_COMM_STUB) && defined(HOME_SHORTCUTS)
 /* Capture the installed layout without reading a host name or cloud report,
  * even when another catalog page pops back to Home. */
-static lv_obj_t *home_example_create(void)
+static void show_studio(void)
 {
-    lv_obj_t *screen = home_create();
     lv_label_set_text(printer, "Studio west");
     show_link(false);
-    return screen;
 }
 
-SCREEN_EXAMPLE(home, "app.name", home_example_create, home_destroy, false);
+SCREEN_VARIANT(home, "app.name", show_sample(home_create(), show_studio), home_destroy, false);
 #endif

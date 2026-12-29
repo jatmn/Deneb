@@ -295,26 +295,25 @@ done:
     mbedtls_ssl_ticket_free(&tickets);
 }
 
-static void expect_buffered_frame(ws_client_t *client, const char *expected)
-{
-    EXPECT_RESULT(mbedtls_net_poll(&client->net, MBEDTLS_NET_POLL_READ, 0), 0, ws_wait_readable(client, 250) == 1);
-    char message[16];
-    EXPECT_TEXT_FROM(message, 0, expected, ws_read_text, client);
-}
-
 static void assert_buffered_frames(ws_client_t *client)
 {
     assert(upgrade_reads <= 4);
-    char message[16];
-    assert(mbedtls_net_poll(&client->net, MBEDTLS_NET_POLL_READ, 0) == 0);
-    EXPECT_RESULT(ws_wait_readable(client, 250), 1, ws_read_text(client, TEXT_BUFFER(message)) == 1);
-    expect_buffered_frame(client, "ok");
-    assert(ws_send_control(client, 0x9, NULL, 0) == 0);
-    EXPECT_RESULT(ws_wait_readable(client, 1000), 1, ws_read_text(client, TEXT_BUFFER(message)) == 1);
-    expect_buffered_frame(client, "one");
-    expect_buffered_frame(client, "two");
-    assert(ws_send_control(client, 0x9, NULL, 0) == 0);
-    EXPECT_RESULT(ws_wait_readable(client, 1000), 1, ws_read_text(client, TEXT_BUFFER(message)) == 1);
+    /* Only request another pong after draining the buffered frames. */
+    FOR_FIXTURE_ROWS(i, frames, (const struct { bool ping; const char *text; }),
+        {false, NULL}, {false, "ok"}, {true, NULL}, {false, "one"}, {false, "two"}, {true, NULL}) {
+        bool ping = frames[i].ping;
+        if (ping)
+            assert(ws_send_control(client, 0x9, NULL, 0) == 0);
+        else
+            assert(mbedtls_net_poll(&client->net, MBEDTLS_NET_POLL_READ, 0) == 0);
+        assert(ws_wait_readable(client, ping ? 1000 : 250) == 1);
+        FIXTURE_BYTES(char, message, 16, '!');
+        const char *expected = frames[i].text;
+        EXPECT_RESULT(ws_read_text(client, TEXT_BUFFER(message)), expected ? 0 : 1,
+                      !expected || memchr(message, 0, sizeof(message)));
+        if (expected)
+            EXPECT_TEXT_EQ(message, expected);
+    }
 }
 
 static void check_confirmation(ws_client_t *client, unsigned budget_ms)
@@ -492,12 +491,10 @@ finished: ;
 
 /* Hostile and unusual framing for the Check for update reply. Each reply is
  * parsed in place in a buffer as large as the command's own. */
-static int release_fixture(const char *reply, size_t size, char output[RELEASE_BODY_LIMIT + 4])
-{
-    FIXTURE_OUTPUT(static char response[RELEASE_HEADER_LIMIT + RELEASE_BODY_LIMIT + 1], size < sizeof(response));
-    memcpy(response, reply, size);
-    return release_response(response, size, output);
-}
+FIXTURE_MEASUREMENT(int release_fixture(const char *reply, size_t size, char output[RELEASE_BODY_LIMIT + 4]),
+    FIXTURE_OUTPUT(static char response[RELEASE_HEADER_LIMIT + RELEASE_BODY_LIMIT + 1], size < sizeof(response)),
+    memcpy(response, reply, size),
+    release_response(response, size, output))
 
 static void test_release_framing(void)
 {

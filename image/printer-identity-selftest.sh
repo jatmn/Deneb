@@ -28,8 +28,12 @@ echo 'PASS: the step checks the settings the services read'
 net="$root/net/eth0"
 real_uci=$(command -v uci || true)
 
-make_uci() {
-    mkdir -p "$root/bin"
+prepare_identity() {
+    rm -rf -- "$root" "$tmp/fresh"
+    mkdir -p "$root"/{bin,config,saved,delta,uci-defaults}
+    cp "$script_dir"/files/etc/config/{system,network} "$root/config/"
+    cp "$script_dir/packages/deneb-ui/files/deneb.config" "$root/config/deneb"
+    cp "$script_dir/packages/deneb-dfsvc/files/ultimaker.config" "$root/config/ultimaker"
     if [[ $uci == real ]]; then
         # -t, not -P: with -P, uci accepts a commit and writes nothing.
         printf '#!/bin/sh\nexec "%s" -c "%s" -C "%s" -t "%s" "$@"\n' \
@@ -38,34 +42,29 @@ make_uci() {
         # Reads the settings files, keeps changes beside them.
         cat > "$root/bin/uci" <<'STANDIN'
 #!/bin/sh
-root=$(cd "$(dirname "$0")/.." && pwd)
+root=${DENEB_TEST_ROOT:?}
 if [ "$1" = -q ]; then shift; fi
 package=${2%%.*}
-options() {
-    awk -v q="'" '
+case "$1" in
+get|show)
+    # Start with the shipped options, then apply saved and unsaved edits in order.
+    cat "$root/saved/$package" "$root/delta/$package" 2>/dev/null |
+    awk -v q="'" -v cmd="$1" -v package="$package" -v key="${2#*.}" '
         $1 == "config" {
             section = $3 == "" ? "@" $2 "[" count[$2]++ "]" : $3
             gsub(q, "", section)
-            print section "=" $2
+            value[section] = $2
         }
-        $1 == "option" { value = $3; gsub(q, "", value); print section "." $2 "=" value }
-    ' "$root/config/$1"
-    cat "$root/saved/$1" "$root/delta/$1" 2> /dev/null
-}
-# The last change of an option counts. "-NAME" is a deleted one.
-current() {
-    options "$1" | awk '
+        $1 == "option" { gsub(q, "", $3); value[section "." $2] = $3 }
         /^-/ { delete value[substr($0, 2)]; next }
-        { at = index($0, "="); value[substr($0, 1, at - 1)] = substr($0, at + 1) }
-        END { for (name in value) print name "=" value[name] }'
-}
-case "$1" in
-get)
-    current "$package" | awk -v key="${2#*.}=" '
-        index($0, key) == 1 { value = substr($0, length(key) + 1); found = 1 }
-        END { if (found) print value; exit !found }'
+        FILENAME == "-" { value[$1] = substr($0, length($1) + 2) }
+        END {
+            if (cmd == "show") {
+                for (name in value) print package "." name "=" q value[name] q
+            } else if (key in value) print value[key]
+            else exit 1
+        }' "$root/config/$package" FS="=" -
     ;;
-show) current "$2" | sed "s/^/$2./; s/=\(.*\)/='\1'/" ;;
 set|delete)
     [ ! -e "$root/set-fails" ] || exit 1
     prefix=
@@ -85,6 +84,8 @@ esac
 STANDIN
     fi
     chmod +x "$root/bin/uci"
+    new_image
+    mv "$root" "$tmp/fresh"
 }
 
 set_ethernet() {
@@ -95,14 +96,8 @@ set_ethernet() {
 
 # usage: make_root [ADDRESS [TYPE]]  (no address: no Ethernet port)
 make_root() {
-    rm -rf -- "$root"
-    mkdir -p "$root/config" "$root/saved" "$root/delta" "$root/uci-defaults"
-    cp "$script_dir"/files/etc/config/{system,network} "$root/config/"
-    cp "$script_dir/packages/deneb-ui/files/deneb.config" "$root/config/deneb"
-    cp "$script_dir/packages/deneb-dfsvc/files/ultimaker.config" "$root/config/ultimaker"
-    make_uci
+    reset_boot_root
     if [[ -n ${1-} ]]; then set_ethernet "$@"; fi
-    new_image
 }
 # An update brings the step back and keeps the settings.
 new_image() {
@@ -121,26 +116,21 @@ boot() {
         uci commit
         rm -f $applied' sh "$root/uci-defaults" > "$root/log" 2>&1 || fail "$label: the boot stopped"
 }
-value() {
-    "$root/bin/uci" -q get "$1" || echo unset
+expect_value() {
+    local actual
+    actual=$("$root/bin/uci" -q get "$1" || echo unset)
+    [[ $actual == "$2" ]] || fail "$label: $1 is $actual, expected $2"
 }
 # usage: boot_expect ID NAME gone|again [LOG]
 boot_expect() {
     boot
-    local id name state=gone
-    id=$(value deneb.system.guid)
-    name=$(value 'system.@system[0].hostname')
-    [[ $id == "$1" ]] || fail "$label: ID is $id, expected $1"
-    [[ $name == "$2" ]] || fail "$label: name is $name, expected $2"
+    local state=gone
+    expect_value deneb.system.guid "$1"
+    expect_value 'system.@system[0].hostname' "$2"
     if [[ -e $root/uci-defaults/$step ]]; then state=again; fi
     [[ -z $(find "$root/delta" -type f -size +0) ]] || fail "$label: changes were not saved"
     [[ $state == "$3" ]] || fail "$label: next boot is $state, expected $3"
     boot_log "$label" "${4-}" output
-}
-expect_wifi_name() {
-    local wifi
-    wifi=$(value network.wwan.hostname)
-    [[ $wifi == "$1" ]] || fail "$label: the Wi-Fi name is $wifi, expected $1"
 }
 set_option() {
     "$root/bin/uci" set "$1" && "$root/bin/uci" commit "${1%%.*}"
@@ -148,13 +138,12 @@ set_option() {
 
 # First boot with an owner's saved settings. An empty address means no port.
 configured_boot() {
-    local address=$1 expected_id=$2 expected_name=$3 option
-    shift 3
-    make_root "$address"
-    for option; do
+    local option
+    make_root "$1"
+    for option in "${@:4}"; do
         set_option "$option"
     done
-    boot_expect "$expected_id" "$expected_name" gone
+    boot_expect "$2" "$3" gone
 }
 
 retry_save() {
@@ -173,7 +162,7 @@ run_cases() {
     label="$shell, $uci uci"
 
     make_root "$mac"
-    [[ $(value 'system.@system[0].hostname') == deneb ]] || fail "$label: the image's default name is not deneb"
+    expect_value 'system.@system[0].hostname' deneb
     boot_expect "$id" "$name" gone
     [[ $name =~ ^[A-Za-z][A-Za-z0-9-]{0,62}$ ]] || fail "$name is not a valid hostname"
     boot_expect "$id" "$name" gone
@@ -189,27 +178,27 @@ run_cases() {
 
     # An ID under either key stays, and the default name is still replaced.
     configured_boot "$mac" unset "$name" "ultimaker.option.host_guid=$owner"
-    [[ $(value ultimaker.option.host_guid) == "$owner" ]] || fail "$label: host_guid changed"
+    expect_value ultimaker.option.host_guid "$owner"
     configured_boot "$mac" "$owner" "$name" "deneb.system.guid=$owner"
 
     # A name the owner set stays, also when it is the default's word.
     configured_boot "$mac" "$id" Workshop 'system.@system[0].hostname=Workshop'
     for key in network.wwan.hostname network.lan.hostname; do
         configured_boot "$mac" "$id" deneb "$key=deneb"
-        [[ $(value "$key") == deneb ]] || fail "$label: $key changed"
+        expect_value "$key" deneb
         # Another name there does not make "deneb" a choice.
         configured_boot "$mac" "$id" "$name" "$key=Ultimaker-2C"
-        expect_wifi_name unset
+        expect_value network.wwan.hostname unset
     done
 
     # The name wifi.txt used to give every printer goes, also when the ID and
     # name are set. It stays when it is the hostname too: the owner chose it.
     configured_boot '' "$id" Workshop "deneb.system.guid=$id" \
         'system.@system[0].hostname=Workshop' network.wwan.hostname=Ultimaker-2C
-    expect_wifi_name unset
+    expect_value network.wwan.hostname unset
     configured_boot "$mac" "$id" Ultimaker-2C \
         'system.@system[0].hostname=Ultimaker-2C' network.wwan.hostname=Ultimaker-2C
-    expect_wifi_name Ultimaker-2C
+    expect_value network.wwan.hostname Ultimaker-2C
 
     # Without a usable address nothing is invented. A later boot tries again.
     # Type 1 is an address the kernel made up for this boot.
@@ -236,15 +225,15 @@ run_cases() {
         new_image
         set_option network.wwan.hostname=Ultimaker-2C
         retry_save "$bad" 'remove network.wwan.hostname' "$id" "$name"
-        expect_wifi_name unset
+        expect_value network.wwan.hostname unset
     done
 }
 
-boot_shells
 ucis=(stand-in)
 if [[ -n $real_uci ]]; then ucis+=(real); fi
 for shell in "${shells[@]}"; do
     for uci in "${ucis[@]}"; do
+        prepare_identity
         run_cases
         printf 'PASS: first boots under %s with the %s uci\n' "$shell" "$uci"
     done

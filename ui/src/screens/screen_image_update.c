@@ -534,15 +534,13 @@ static lv_obj_t *update_create(void)
 
 #if defined(BACKEND_COMM_STUB) && defined(DENEB_IMAGE_ADMIN) && !defined(DENEB_STATUS_ONLY)
 /* Feed the same result presenter without opening a USB drive. */
-static lv_obj_t *scan_example(void)
+static void scan_example(void)
 {
-    lv_obj_t *screen = update_create();
     show_found(2 | ((1 << INSTALL_FILE_STOCK_ULTIMAKER |
                      1 << INSTALL_FILE_LEGACY_DENEB_PACKAGE) << KIND_SHIFT));
-    return screen;
 }
 
-SCREEN_EXAMPLE(scan, "maintenance.update_firmware", scan_example, NULL, true);
+SCREEN_VARIANT(scan, "maintenance.update_firmware", show_sample(update_create(), scan_example), NULL, true);
 #endif
 
 const screen_ops_t screen_update = {

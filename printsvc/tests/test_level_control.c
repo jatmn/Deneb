@@ -42,28 +42,22 @@ static void drain(deneb_print_service_t *svc)
 static void run_level_step(deneb_print_service_t *svc, unsigned index, uint64_t previous,
                            bool expect_reset)
 {
-    static const char *const wheel[] = {
-        "G1 X122 Y216 F6000", "G1 X222 Y40 F6000", "G1 X23 Y40 F6000", "G1 X122 Y216 F6000"
+    static const char *const paths[][7] = {
+        {"G90", "G28 Z", "G28 X Y", "G1 X122 Y216 F6000", "G1 Z5 F6000", "G1 Z0.1 F300", "M400"},
+        {"G90", "G1 Z5 F6000", "G1 X222 Y40 F6000", "G1 Z0.1 F300", "M400"},
+        {"G90", "G1 Z5 F6000", "G1 X23 Y40 F6000", "G1 Z0.1 F300", "M400"},
+        {"G90", "G1 Z5 F6000", "G1 X122 Y216 F6000", "G1 Z0.1 F300", "M400"},
+        {"G90", "G28 Z", "G28 X Y", "M400", "M18"},
     };
-    bool first = index == DENEB_BUILDPLATE_LEVEL_STEP_1;
-    bool finish = index == DENEB_BUILDPLATE_LEVEL_STEP_FINISH;
+    assert(index < sizeof(paths) / sizeof(paths[0]));
     assert(!step(svc, index, previous));
     size_t i = 0;
     if (expect_reset) {
         EXPECT_STRING(svc->gcode_queue[i++], "G90", !strcmp(svc->gcode_queue[i++], "M206 X0 Y0 Z0"));
     }
-    assert(!strcmp(svc->gcode_queue[i++], "G90"));
-    if (first || finish) {
-        EXPECT_STRING(svc->gcode_queue[i++], "G28 Z", !strcmp(svc->gcode_queue[i++], "G28 X Y"));
-    }
-    if (!finish) {
-        EXPECT_WHEN(!first, !strcmp(svc->gcode_queue[i++], "G1 Z5 F6000"));
-        assert(!strcmp(svc->gcode_queue[i++], wheel[index]));
-        EXPECT_WHEN(first, !strcmp(svc->gcode_queue[i++], "G1 Z5 F6000"));
-        assert(!strcmp(svc->gcode_queue[i++], "G1 Z0.1 F300"));
-    }
-    assert(!strcmp(svc->gcode_queue[i++], "M400"));
-    EXPECT_WHEN(finish, !strcmp(svc->gcode_queue[i++], "M18"));
+    for (size_t j = 0; j < sizeof(*paths) / sizeof(**paths) && paths[index][j]; ++j, ++i)
+        FAIL_FIXTURE_IF(i >= svc->gcode_queue_count || strcmp(svc->gcode_queue[i], paths[index][j]),
+                        "level step %u, queue[%zu] expected %s\n", index + 1, i, paths[index][j]);
     /* The service adds a final drain after the macro's own stop. */
     EXPECT_STRING(svc->gcode_queue[i++], "M400", i == svc->gcode_queue_count);
     drain(svc);
@@ -116,10 +110,9 @@ int main(void)
         EXPECT_OVERRIDE(svc.last_ui_request, startup - UINT64_C(5000000001), startup,
             send_request(&svc, 0, 0, startup - UINT64_C(5000000000)) < 0);
     }
-    assert(send_ipc_frame(&svc, "MACRO<{\"macro\":\"buildplate_level_step1.gcode\"}") < 0);
-    assert(send_ipc_frame(&svc, "MACRO<{\"macro\":\"buildplate_level_step1.gcode\",\"request\":\"4\"}") < 0);
-    assert(send_ipc_frame(&svc,
-        "MACRO<{\"macro\":\"buildplate_level_step1.gcode\",\"request\":\"18446744073709551615\"}") < 0);
+    EXPECT_EACH_TEXT(suffix,
+        send_ipc_frame(&svc, fixture_text(128, "MACRO<{\"macro\":\"buildplate_level_step1.gcode\"%s}", suffix)) < 0,
+        "", ",\"request\":\"4\"", ",\"request\":\"18446744073709551615\"");
     assert(step(&svc, 1, 4) < 0);
     /* A cached clear screen cannot start a new home on an occupied plate.
      * Clearing it later must not make the rejected request replayable. */
@@ -136,7 +129,7 @@ int main(void)
     FIXTURE_RESULT(uint64_t first, svc.status.manual_id, step(&svc, 1, first) < 0);
     EXPECT_AFTER(cancel(&svc), !svc.gcode_queue_active && svc.abort_cleanup_pending);
     deneb_backend_status_state_t panel = {0};
-    FIXTURE_OUTPUT(char frame[1536], deneb_status_serialize_payload(&svc.status, frame, sizeof(frame)) > 0);
+    FIXTURE_OUTPUT(char frame[1536], STATUS_PAYLOAD(&svc.status, frame) > 0);
     assert(!deneb_status_state_apply_json(&panel, NULL, frame, NULL, 0, NULL, 0));
     assert(!panel.is_printing && !panel.native_active && !panel.native_stop_allowed);
     assert(panel.manual_id == first && panel.manual_state == DENEB_MANUAL_CANCELLING);

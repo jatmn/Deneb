@@ -23,8 +23,7 @@ int main(int argc, char **argv)
                           "digital_factory.check_jobs"};
     const char *english[] = {NULL, "Receiving print", "Transfer failed", "Unconfirmed. Check Jobs"};
     FOR_FIXTURE_ROWS(i, langs, (const char *), "en", "de", "fr", "nl", "zh-Hans", "en-pirate", "en-1337") {
-        assert(!locale_set(langs[i]));
-        EXPECT_AFTER(screen_mgr_rebuild_stack(), label_reads(title, locale_get(status.name)));
+        EXPECT_TRANSITION(!locale_set(langs[i]), screen_mgr_rebuild_stack(), label_reads(title, locale_get(status.name)));
         for (int state = DENEB_DF_TRANSFER_RECEIVING; state <= DENEB_DF_TRANSFER_UNCONFIRMED; state++) {
             FIXTURE_CLOCK(now, CLOCK_MONOTONIC);
             deneb_df_transfer_record_t record = {state, (uint32_t)now.tv_sec};

@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MPL-2.0
 const assert = require('node:assert/strict');
+const {expectSettled, expectSequence} = require('./load_scripts.cjs');
 const fs = require('node:fs');
 const {fixtureRoot, reportFailure, expectFields, localReply,
-    writeFixture, startService, stopService} = require('./service_fixture.cjs');
+    writeFixture, consumeText, inject, primeRequest, startService, stopService} = require('./service_fixture.cjs');
 const path = require('node:path');
 const { socketAddress } = require('./socket_address.cjs');
 const { setTimeout: delay } = require('node:timers/promises');
@@ -80,8 +81,7 @@ async function checkPendingActions(socketPath, tmp) {
     for (const verb of ['continue', 'cancel', 'resume', 'stop'])
         assert.match((await action(verb, 409)).message, /touchscreen/);
     assert.match((await override(409)).message, /touchscreen/);
-    await remove(guid, 409);
-    assert.equal(fs.readFileSync(file, 'utf8'), original);
+    expectSettled(await remove(guid, 409), () => fs.readFileSync(file, 'utf8'), original);
     assertAbsent(path.join(tmp, 'accepted-commands'));
     fs.unlinkSync(occupied);
     assert.equal(await getJson(socketPath, '/api/v1/printer/status'), 'idle');
@@ -97,8 +97,7 @@ async function checkPendingActions(socketPath, tmp) {
         'force', '{"action": "force"}'])
         assert.match((await override(400, guid, body)).message, /force/, body);
     for (const verb of ['continue', 'cancel']) await action(verb, 409, guid + '/preview_image');
-    await remove(guid + '/preview_image', 409);
-    assert.equal(fs.readFileSync(file, 'utf8'), original);
+    expectSettled(await remove(guid + '/preview_image', 409), () => fs.readFileSync(file, 'utf8'), original);
     assert.ok(!fs.existsSync(path.join(tmp, 'accepted-commands')));
     const warning = {message: 'Command accepted. Check job status. Do not retry.'};
     const unknown = {message: 'Command unconfirmed. Check job status. Do not retry.'};
@@ -114,8 +113,7 @@ async function checkPendingActions(socketPath, tmp) {
         assert.deepEqual(await action('continue'), unknown);
         assert.equal(pending().status, 'wait_user_action');
     }
-    await blockedCleanup('continue');
-    assert.deepEqual(accepted(), ['JOB']);
+    expectSequence(await blockedCleanup('continue'), () => accepted(), ['JOB']);
     queue(2, material);
     assert.deepEqual(await override(), {message: 'OK'});
     assert.ok(pending().configuration_changes_handled);
@@ -178,8 +176,7 @@ async function checkPendingActions(socketPath, tmp) {
     // The Web snapshot is idle, but the service may already be preparing
     // the job. A busy service or lost confirmation must preserve the claim.
     for (const [flag, status] of [[busy, 409], [idleLost, 503]]) {
-        await preservesClaim(flag, () => remove(guid, status));
-        assert.deepEqual(accepted(), beforeClear);
+        expectSequence(await preservesClaim(flag, () => remove(guid, status)), () => accepted(), beforeClear);
     }
     assert.equal(await remove(guid, 204), '');
     assertAbsent(file);
@@ -211,10 +208,9 @@ async function checkPendingActions(socketPath, tmp) {
         assert.deepEqual(accepted(), beforeClear);
         assert.deepEqual(await state('resume'), {message: 'OK'});
         assert.deepEqual(accepted(), [...beforeClear, 'RESUME']);
-        assert.equal(fs.readFileSync(file, 'utf8'), untracked);
+        consumeText(file, untracked);
 
         // With no queue, cluster Resume still targets the paused job.
-        fs.unlinkSync(file);
         assert.deepEqual(await action('resume'), {message: 'OK'});
 
         // A Pause that comes too early says so on both routes, and works later.
@@ -253,8 +249,7 @@ async function checkPendingActions(socketPath, tmp) {
         assert.equal(await remove(guid, 204), '');
         assert.deepEqual(accepted(), [...beforeStop, 'ABORT', 'ABORT']);
         assert.equal(pending().uuid, fallbackGuid);
-        fs.writeFileSync(path.join(tmp, 'replacement-job'), '');
-        assert.deepEqual(await action('stop', 200, fallbackGuid), {message: 'OK'});
+        assert.deepEqual(await inject(tmp, 'replacement-job', () => action('stop', 200, fallbackGuid)), {message: 'OK'});
         assertAbsent(file);
         await state('stop');
         assert.deepEqual(accepted(), [...beforeStop, 'ABORT', 'ABORT', 'ABORT']);
@@ -312,8 +307,7 @@ async function checkUnconfirmedMaterial(socketPath, tmp, store) {
     clear();
     store('config/ultimaker', selected + older);
     const before = accepted();
-    await upload();
-    assert.equal(accepted(), before, 'a selection must not start a print');
+    expectSettled(await upload(), () => accepted(), before, 'a selection must not start a print');
     assert.equal(pending().status, 'wait_user_action');
     const [change, ...others] = pending().configuration_changes_required;
     assert.deepEqual(others, []);
@@ -328,8 +322,7 @@ async function checkUnconfirmedMaterial(socketPath, tmp, store) {
     assert.equal(accepted(), before + 1);
     assert.equal(fs.readFileSync(settings, 'utf8'), selected);
     clear();
-    await upload();
-    assert.equal(accepted(), before + 2);
+    expectSettled(await upload(), () => accepted(), before + 2);
     assert.equal(pending().configuration_changes_required, undefined);
     clear();
 }
@@ -380,8 +373,7 @@ async function checkHeader(socketPath, tmp, store) {
     assert.deepEqual(await validate(header, unconfirmed), notLoaded);
     // No selection yet means Generic PLA. Settings that cannot be read do not.
     assert.deepEqual(await validate(header, ''), []);
-    store('fail-show', '');
-    assert.deepEqual(await validate(header), notLoaded);
+    assert.deepEqual(await inject(tmp, 'fail-show', () => validate(header)), notLoaded);
     fs.unlinkSync(path.join(tmp, 'fail-show'));
 }
 
@@ -420,6 +412,7 @@ async function checkNetwork(socketPath, tmp, store) {
         fs.rmSync(marker, {force: true});
     };
     const network = () => getJson(socketPath, route);
+    const withMode = mode => primeRequest(path.join(tmp, 'committed-mode'), mode, network);
     const unavailable = async () => assert.deepEqual(
         await requestJson(socketPath, route, 2000, null, 503), {message: 'Network state unavailable'});
     const station = path.join(tmp, 'net/phy0-sta0');
@@ -450,8 +443,7 @@ async function checkNetwork(socketPath, tmp, store) {
         [[['eth0', LINKED], ['eth0:1', LINKED, '192.0.2.6']], off, yes, on, no, 'CABLE']
     ]) {
         interfaces(...list);
-        store('committed-mode', wifiSwitch ? 'sae' : 'removed');
-        assert.deepEqual(await network(), {
+        assert.deepEqual(await withMode(wifiSwitch ? 'sae' : 'removed'), {
             ethernet: {connected: ethernet, enabled: ethernetOn},
             wifi: {connected: wifi, enabled: wifiSwitch, mode, ssid: ''}
         }, JSON.stringify([list, wifiSwitch]));
@@ -459,8 +451,7 @@ async function checkNetwork(socketPath, tmp, store) {
 
     // As on the touchscreen, Wi-Fi is on only with a saved name and both
     // the radio and the station switched on.
-    store('committed-mode', 'sae');
-    assert.equal((await network()).wifi.enabled, true);
+    assert.equal((await withMode('sae')).wifi.enabled, true);
     for (const name of ['no-ssid', 'radio-off', 'station-off'])
         await flag(name, async () => assert.equal((await network()).wifi.enabled, false, name));
 
@@ -572,8 +563,7 @@ exit 1
         store('fail-once', 'ultimaker.option.material_guid io\n');
         assert.deepEqual(await getJson(socketPath, activeMaterial), {GUID: '', guid: '', length_remaining: -1});
         store('config/ultimaker', config + '# restored\n');
-        store('uci-calls', '');
-        const first = await getPrinter(socketPath);
+        const first = await inject(tmp, 'uci-calls', () => getPrinter(socketPath));
         function checkConfiguration(printer, name, id, core, material) {
             expectFields(printer, {friendly_name: name, uuid: id});
             assert.equal(printer.configuration[0].print_core_id, core);
@@ -608,8 +598,7 @@ exit 1
         const beforePersistent = calls().length;
         await checkSnapshot(1, beforePersistent + 6);
         // A refresh taking longer than the interval must still get a cooldown.
-        store('fail-slow', '');
-        await checkSnapshot(1, beforePersistent + 12, 'one retry must be immediate', 8000);
+        await inject(tmp, 'fail-slow', () => checkSnapshot(1, beforePersistent + 12, 'one retry must be immediate', 8000));
         await checkSnapshot(3, beforePersistent + 12, 'persistent failure reran UCI on every poll');
         await delay(5100);
         await checkSnapshot(1, beforePersistent + 18, 'failed refresh was never retried');
@@ -640,20 +629,21 @@ exit 1
         await checkMaterial(socketPath, pla, '0.4 mm');
 
         const imported = 'AABBCCDD-0123-4567-89AB-0123456789AB';
-        store('delta/ultimaker', 'ultimaker.option.material_guid=' + imported + '\n');
-        await checkMaterial(socketPath, imported, '0.4 mm');
+        function selectMaterial(value, expected) {
+            store('delta/ultimaker', 'ultimaker.option.material_guid=' + value + '\n');
+            return checkMaterial(socketPath, expected, '0.4 mm');
+        }
+        await selectMaterial(imported, imported);
         store('fail-once', 'ultimaker.option.material_guid io\n');
         store('delta/ultimaker', 'ultimaker.option.material_guid=' + petg + '\n');
         assert.equal((await getJson(socketPath, activeMaterial)).guid, imported, 'preserve last good profile');
         assert.equal((await getJson(socketPath, activeMaterial)).guid, petg, 'retry a failed refresh');
         for (const invalid of [pla + 'x', 'bad","extra":true,"guid":"bad']) {
-            store('delta/ultimaker', 'ultimaker.option.material_guid=' + invalid + '\n');
-            await checkMaterial(socketPath, '', '0.4 mm');
+            await selectMaterial(invalid, '');
             assert.equal((await getPrinter(socketPath)).configuration[0].material.guid, undefined);
         }
         store('multiline-material', '');
-        store('delta/ultimaker', 'ultimaker.option.material_guid=' + pla + '\n');
-        await checkMaterial(socketPath, '', '0.4 mm');
+        await selectMaterial(pla, '');
         fs.unlinkSync(path.join(tmp, 'multiline-material'));
 
         // Both narrow caches must retry transient errors, but a confirmed

@@ -4,6 +4,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const {inject, primeRequest, afterUnlink} = require('./service_fixture.cjs');
 const loadScripts = require('./load_scripts.cjs');
 const {delayedRequest, nextTurn, expectSettled, expectSequence, expectMatch} = loadScripts;
 
@@ -28,7 +29,7 @@ module.exports = async function checkNotices(root, request, web, token) {
         document: {
             addEventListener() {},
             getElementById: id => fields[id],
-            createElement: tag => ({tag, setAttribute(key, value) { this[key] = value; }})
+            createElement: loadScripts.element
         },
         window: {Promise, AbortController, location: {hash: '#/jobs', protocol: 'https:'}},
         setTimeout, clearTimeout,
@@ -47,15 +48,11 @@ module.exports = async function checkNotices(root, request, web, token) {
         }
     }, 'api', 'ui', 'network', 'app', 'i18n');
     Deneb.i18n.strings = require('../www/locales/en.json');
-    for (const [, id] of Deneb.ui.pages.jobs().matchAll(/id="([^"]+)"/g))
-        if (!id.startsWith('jobs-') || id === 'jobs-notices') fields[id] = {};
+    loadScripts.mountPage(fields, Deneb.ui.pages.jobs(), loadScripts.element,
+        id => !id.startsWith('jobs-') || id === 'jobs-notices');
     let card = fields['jobs-notices'];
     const result = fields['notice-result'];
-    const rows = [];
-    Object.assign(fields['notice-list'], {appendChild(el) { rows.push(el); }});
-    Object.defineProperties(fields['notice-list'], {
-        firstChild: {get: () => rows[0]}, textContent: {set() { rows.length = 0; }}
-    });
+    const rows = fields['notice-list'].childNodes;
     const network = Deneb.network;
     async function refresh(hidden) {
         await network.loadNotices(Deneb.api.get('/deneb/config'));
@@ -104,13 +101,11 @@ module.exports = async function checkNotices(root, request, web, token) {
     const record = 'deneb-print-record 1\nuuid=job\nfile=<part>.gcode\nsource=usb\n' +
         'started_at=1760000000\nupdated_at=1760000300\nprogress_tenths=123\n' +
         'elapsed=300\ntime_total=2000\nhistory=saved\nend=1\n';
-    fs.writeFileSync(print, record);
-    expectMatch(await refresh(), () => rows[0].textContent, /<part>\.gcode · 12\.3% · usb\nLast saved/);
-    fs.unlinkSync(print);
-    expectMatch(await rows[1].onclick(), () => result.textContent, /changed/);
+    const readInterruption = (data = record) => primeRequest(print, data, refresh);
+    expectMatch(await readInterruption(), () => rows[0].textContent, /<part>\.gcode · 12\.3% · usb\nLast saved/);
+    expectMatch(await afterUnlink(print, () => rows[1].onclick()), () => result.textContent, /changed/);
     assert.ok(!fs.existsSync(file('notice-command')));
-    fs.writeFileSync(print, record);
-    await refresh();
+    await readInterruption();
     fs.writeFileSync(file('lose-dismissal'), '');
     const button = rows[1];
     expectMatch(await Promise.all([button.onclick(), button.onclick()]), () => result.textContent, /unconfirmed/);
@@ -133,24 +128,20 @@ module.exports = async function checkNotices(root, request, web, token) {
     card = fields['jobs-notices'] = {};
     await refresh('a new card must not offer the same dismissal');
     // A pre-dismissal status frame can arrive after the command reply.
-    fs.writeFileSync(file('queued-interruption'), '');
-    await refresh('a queued frame must not restore the dismissed record');
-    fs.unlinkSync(print);
-    await refresh('the dismissed record is gone but status is still catching up');
+    await inject(root, 'queued-interruption', () => refresh('a queued frame must not restore the dismissed record'));
+    await afterUnlink(print, () => refresh('the dismissed record is gone but status is still catching up'));
     saveUpdate('2.2');
     expectSequence(await refresh(), () => rows.map(el => el.tag), ['p', 'button']);
     assert.match(rows[0].textContent, /2\.2 → 2\.3/);
     fs.unlinkSync(update);
 
     // A new interruption can arrive between reads without an intervening clear.
-    fs.writeFileSync(print, record.replace('<part>', 'next'));
-    expectMatch(await refresh(), () => rows[0].textContent, /next\.gcode/);
+    expectMatch(await readInterruption(record.replace('<part>', 'next')), () => rows[0].textContent, /next\.gcode/);
     assert.equal(writes.length, 5);
     expectSettled(await rows[1].onclick(), () => writes.length, 6);
 
     async function unreadableInterruption(count) {
-        fs.writeFileSync(file('interrupted'), '');
-        expectSequence(await refresh(), () => rows.map(el => el.tag), ['p']);
+        expectSequence(await inject(root, 'interrupted', refresh), () => rows.map(el => el.tag), ['p']);
         assert.match(rows[0].textContent, /interrupted\n.*microSD/);
         assert.equal(writes.length, count);
     }
@@ -159,18 +150,13 @@ module.exports = async function checkNotices(root, request, web, token) {
     fs.unlinkSync(file('interrupted'));
     fs.unlinkSync(print);
     fs.unlinkSync(file('queued-interruption'));
-    fs.writeFileSync(file('next-interruption'), '');
-    await unreadableInterruption(6);
+    await inject(root, 'next-interruption', () => unreadableInterruption(6));
 
     // An observed clear also retires the dismissal, even if the fixture
     // reuses the same status timestamp.
-    fs.unlinkSync(file('next-interruption'));
-    fs.writeFileSync(print, record);
-    await refresh();
+    await afterUnlink(file('next-interruption'), readInterruption);
     expectSettled(await rows[1].onclick(), () => writes.length, 7);
-    fs.unlinkSync(file('interrupted'));
-    await refresh('dismissed record stays hidden');
-    fs.unlinkSync(print);
-    await unreadableInterruption(7);
+    await afterUnlink(file('interrupted'), () => refresh('dismissed record stays hidden'));
+    await afterUnlink(print, () => unreadableInterruption(7));
     fs.unlinkSync(file('interrupted'));
 };

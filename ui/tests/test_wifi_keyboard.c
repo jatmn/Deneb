@@ -51,16 +51,18 @@ FIXTURE_ACTION(void tap(lv_obj_t *panel, const char *text), panel && text,
 static void bounds(lv_obj_t *panel)
 {
     lv_refr_now(NULL);
-    for (uint32_t i = 0; i < lv_obj_get_child_count(panel); ++i) {
-        lv_obj_t *obj = lv_obj_get_child(panel, i);
-        FIXTURE_RESULT(lv_area_t a, widget_bounds(obj), a.x1 >= 0 && a.y1 >= 0 && a.x2 < 320 && a.y2 < 240);
+    uint32_t count = lv_obj_get_child_count(panel);
+    FIXTURE_RESULT(lv_area_t *boxes, calloc(count, sizeof(*boxes)), count && boxes);
+    for (uint32_t i = 0; i < count; ++i) {
+        lv_obj_t *obj = child_at(panel, i);
+        boxes[i] = panel_bounds(obj, 0);
         if (!lv_obj_check_type(obj, &lv_button_class)) continue;
         assert(lv_obj_get_width(obj) >= 30 && lv_obj_get_height(obj) >= 30);
-        for (uint32_t j = 0; j < i; ++j) {
-            lv_area_t b = widget_bounds(lv_obj_get_child(panel, j));
-            assert(a.x2 < b.x1 || a.x1 > b.x2 || a.y2 < b.y1 || a.y1 > b.y2);
-        }
+        lv_area_t a = boxes[i];
+        EXPECT_RANGE(uint32_t, j, 0, i,
+                     a.x2 < boxes[j].x1 || a.x1 > boxes[j].x2 || a.y2 < boxes[j].y1 || a.y1 > boxes[j].y2);
     }
+    free(boxes);
 }
 
 int main(void)

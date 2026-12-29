@@ -22,7 +22,8 @@ for (const invalid of [null, {}, {status: 'idle'}, {connected: true},
     assert.equal(ui.motionAllowed(invalid), false);
 }
 assert.match(ui.pages.status(), /id="progress-text">--</);
-assert.doesNotMatch(ui.pages.jobs(), /No active print job|web\.jobs\.no_(pending|history)/);
+const jobsPage = ui.pages.jobs();
+assert.doesNotMatch(jobsPage, /No active print job|web\.jobs\.no_(pending|history)/);
 // The touchscreen shows the pairing code in four groups. Leave room for the spaces.
 const pairInputs = (ui.pages.setup() + ui.pages.settings()).match(/<input[^>]*id="(?:pair-code|ssh-pair)"[^>]*>/g);
 assert.equal(pairInputs.length, 3);
@@ -32,19 +33,19 @@ for (const input of pairInputs) assert.ok(/maxlength="(\d+)"/.exec(input)[1] >= 
  * the same status. Keep the newest position when returning from another tab. */
 const jog = {disabled: true};
 const heat = {disabled: false};
-let announcements = 0;
+const announcements = loadScripts.element();
 const fields = {
     'status-dot': {},
-    'status-text': {
-        get textContent() { return this.value; },
-        set textContent(value) { this.value = value; announcements++; }
-    },
+    'status-text': announcements,
     'motion-pos-x': {},
     'pause-print-btn': {},
     'resume-print-btn': {},
     'motion-note': {classList: {toggle() {}}}
 };
-function addFields(ids, create = () => ({})) {
+function addFields(ids, create = () => ({}), page) {
+    if (page !== undefined) {
+        for (const id of ids) assert.ok(page.includes(' id="' + id + '"'), 'Missing page control: ' + id);
+    }
     return ids.map(id => fields[id] = create());
 }
 function removeFields(...ids) {
@@ -58,7 +59,7 @@ function checkStatus(status, ...check) {
     expectNow(() => ui.updateStatus(status), ...check);
 }
 function checkStatusText(status, expected, hidden = {}) {
-    ui.updateStatus(status);
+    for (const frame of Array.isArray(status) ? status : [status]) ui.updateStatus(frame);
     for (const [id, value] of Object.entries(hidden)) assert.equal(fields[id].hidden, value, id);
     for (const [id, text] of Object.entries(expected)) assert.equal(fields[id].textContent, text, id);
 }
@@ -75,7 +76,7 @@ checkStatusText({...idle, pos_x: 12}, {'motion-pos-x': '12.0'});
 assert.equal(heat.disabled, false);
 assert.equal(jog.disabled, false);
 checkStatusText({...idle, pos_x: 13, manual_action_allowed: false}, {'motion-pos-x': '13.0'});
-assert.equal(announcements, 1);
+assert.equal(announcements.said.length, 1);
 assert.equal(jog.disabled, true);
 ui.currentPage = 'settings';
 checkStatusText({...idle, status: 'paused', pos_x: 14}, {'status-text': 'paused', 'motion-pos-x': '13.0'});
@@ -150,7 +151,9 @@ const fault = {...idle, status: 'error', has_error: true, diagnostics: {
 }};
 context.localStorage = {getItem: () => null};
 loadScripts(context, 'i18n');
-const english = require('../www/locales/en.json');
+const locales = path.join(__dirname, '../www/locales');
+const catalog = lang => require(path.join(locales, lang + '.json'));
+const english = catalog('en');
 context.Deneb.i18n.strings = english;
 checkStatusText(fault,
     {'fault-key': 'ER207 · serial_fault', 'fault-detail': fault.diagnostics.error_detail,
@@ -159,8 +162,8 @@ checkStatusText(fault,
 const advices = new Set(Array.from(fs.readFileSync(
     path.join(__dirname, '../../common/print/controller_fault.h'), 'utf8').matchAll(/"error\.(\w+)"/g), match => match[1]));
 assert.ok(advices.has('nozzle') && advices.has('other'));
-for (const name of fs.readdirSync(path.join(__dirname, '../www/locales'))) {
-    const strings = context.Deneb.i18n.strings = require('../www/locales/' + name);
+for (const name of fs.readdirSync(locales)) {
+    const strings = context.Deneb.i18n.strings = require(path.join(locales, name));
     const seen = new Set();
     for (const advice of advices) {
         assert.ok(strings['web.fault.' + advice], name + ' ' + advice);
@@ -181,8 +184,7 @@ checkStatusText({...fault, diagnostics: {error_key: 'new_fault', error_code: nul
 context.Deneb.i18n.strings = {};
 checkStatusText({...fault, diagnostics: null}, {'fault-help': english['web.fault.other']});
 for (const clear of [{...fault, connected: false}, {...idle, diagnostics: fault.diagnostics}, idle]) {
-    ui.updateStatus(fault);
-    checkStatusText(clear, {'fault-detail': ''}, {'printer-fault': true});
+    checkStatusText([fault, clear], {'fault-detail': ''}, {'printer-fault': true});
 }
 checkStatusText({...running, heads: [{position: {x: 0}}]}, {'pos-x': '0.0', 'progress-text': '40%'});
 assert.match(ui.pages.status(), /<dl id="print-details" hidden>/);
@@ -198,8 +200,7 @@ for (const [data, total] of [
 ]) checkStatusText(data, {'time-total': total, 'time-left': '--:--', 'job-material': '--'});
 for (const change of [{connected: false}, {native_active: false}, {status: 'idle'}, {status: 'aborting'},
     {status: 'heating'}, {status: 'error'}, {has_error: true}, {serviceUnavailable: true}]) {
-    ui.updateStatus(printingFile);
-    checkStatusText({...printingFile, ...change},
+    checkStatusText([printingFile, {...printingFile, ...change}],
         {'job-material': '--', 'time-total': '--:--', 'time-left': '--:--'}, {'print-details': true});
 }
 // Live updates also work in the read-only dashboard, which omits Stop.
@@ -207,8 +208,7 @@ context.Deneb.ramPreview = true;
 assert.doesNotMatch(ui.pages.status(), /abort-print-btn/);
 delete fields['abort-print-btn'];
 fields['nozzle-temp'] = {};
-ui.updateStatus({...idle, nozzle_temp_cur: 22});
-checkStatusText({...idle, nozzle_temp_cur: 23}, {'nozzle-temp': '23.0'});
+checkStatusText([{...idle, nozzle_temp_cur: 22}, {...idle, nozzle_temp_cur: 23}], {'nozzle-temp': '23.0'});
 context.Deneb.ramPreview = false;
 addFields(['bed-temp', 'bed-target', 'nozzle-target']);
 checkStatusText({...idle, nozzle_temp_cur: null}, {'nozzle-temp': '--', 'bed-temp': '--'});
@@ -232,11 +232,9 @@ for (const status of [warned, {...warned, status: 'printing'}, {...warned, statu
 }
 for (const change of [{job_warning: undefined}, {connected: false}, {status: 'error'}, {status: 'offline'},
     {has_error: true}, {native_active: false}, {job_warning: {}}]) {
-    ui.updateStatus(warned);
-    checkStatusText({...warned, ...change}, {'job-warning-text': ''}, {'job-warning': true});
+    checkStatusText([warned, {...warned, ...change}], {'job-warning-text': ''}, {'job-warning': true});
 }
 // Render with the exact Web resources served by the locale endpoint.
-const locales = path.join(__dirname, '../www/locales');
 const catalogs = fs.readdirSync(locales).filter(name => name.endsWith('.json'));
 assert.ok(catalogs.includes('en.json'));
 const rules = fs.readFileSync(path.join(__dirname, '../../common/print/print_state_rules.c'), 'utf8')
@@ -306,7 +304,6 @@ for (const name of catalogs) {
     let changes = 0;
     const button = {
         'data-motion-step': '10',
-        classList: {toggle() {}},
         getAttribute(name) { return this[name]; },
         setAttribute(name, value) { changes++; this[name] = value; }
     };
@@ -331,28 +328,12 @@ for (const name of catalogs) {
 // Only the visible current job changes on a status event. Count writes, not
 // just equal output, so a renderer that rebuilds the row fails this test.
 let writes = 0;
-function element() {
-    let text = '';
-    let width;
-    return {
-        childNodes: [],
-        get firstChild() { return this.childNodes[0]; },
-        get textContent() { return text; },
-        set textContent(value) { writes++; this.childNodes = []; text = value; },
-        style: {
-            get width() { return width; },
-            set width(value) { writes++; width = value; }
-        },
-        appendChild(child) { writes++; this.childNodes.push(child); },
-        setAttribute(name, value) { this[name] = value; },
-        getAttribute(name) { return this[name]; }
-    };
-}
+const element = () => loadScripts.element(undefined, () => { writes++; });
 function checkNoWrites(status) {
     writes = 0;
     checkStatus(status, () => writes, 0);
 }
-fields['jobs-current'] = element();
+addFields(['jobs-current'], element, jobsPage);
 const currentJob = () => fields['jobs-current'].firstChild;
 context.document.createElement = element;
 ui.currentPage = 'jobs';
@@ -362,8 +343,7 @@ ui.updateStatus(print);
 const row = currentJob();
 checkNoWrites({...print, time_left: 199});
 checkStatus({...print, progress: 45.9, is_paused: true, status: 'paused'}, currentJob, row);
-assert.equal(row.childNodes[1].textContent, context.Deneb.i18n.strings['web.status.paused']);
-assert.equal(row.childNodes[1].className, 'jobs-item-status paused');
+expectFields(row.childNodes[1], {textContent: context.Deneb.i18n.strings['web.status.paused'], className: 'jobs-item-status paused'});
 assert.match(row.firstChild.childNodes[1].textContent, /^3m \/ 6m · 45% · /);
 assert.equal(row.firstChild.childNodes[2].firstChild.style.width, '45.9%');
 assert.equal(row.role, undefined);
@@ -385,7 +365,7 @@ expectNow(() => ui.updateJobsPage({current: print}), () => currentJob().classNam
 assert.equal(currentJob().getAttribute('data-i18n'), 'web.jobs.no_current');
 checkNoWrites(idle);
 // A disconnected printer or a refreshed list retires both choices.
-fields['jobs-pending'] = element();
+addFields(['jobs-pending'], element, jobsPage);
 context.window.location = {protocol: 'https:'};
 const priorNetwork = context.Deneb.network;
 context.Deneb.network = {canPrint: () => ui.lastStatus.connected};
@@ -416,11 +396,12 @@ ui.updateJobsPage({pending: []});
 context.Deneb.network = priorNetwork;
 delete fields['jobs-pending'];
 
+const nativeTimers = {setTimeout, clearTimeout};
 async function conflictRefresh() {
     const list = element();
     const app = loadScripts({
         window: {AbortController, location: {protocol: 'https:'}}, confirm: () => true,
-        setTimeout, clearTimeout,
+        ...nativeTimers,
         document: {addEventListener() {}, createElement: element,
             getElementById: id => id === 'jobs-pending' ? list : null},
         Deneb: {network: {canPrint: () => true, loadUpload() {}}, i18n: {t: key => key}}
@@ -430,10 +411,7 @@ async function conflictRefresh() {
     const message = () => list.childNodes[3].textContent;
     let sent = 0;
     app.api = {get: delayedRequest(), put: delayedRequest(() => { sent++; })};
-    function finishRefresh() {
-        app.api.get.resolve(data);
-        return nextTurn();
-    }
+    const finishRefresh = () => nextTurn(() => app.api.get.resolve(data));
     app.ui.updateJobsPage(data);
     const decision = buttons()[1].onclick();
     app.loadJobs();
@@ -503,7 +481,9 @@ function checkHistory(data, count, messages) {
     for (const [index, key] of Object.entries(messages))
         assert.equal(rows[index].getAttribute('data-i18n'), 'web.jobs.' + key);
 }
-fields['jobs-history'] = element();
+addFields(['jobs-history'], element, jobsPage);
+const ended = '2026-12-14T10:05:00Z';
+const jobDate = lang => new Date(ended).toLocaleString(lang, {dateStyle: 'short', timeStyle: 'short'});
 const savedJobName = () => fields['jobs-history'].firstChild.firstChild.firstChild.firstChild.textContent;
 assert.match(renderHistory({history_blocked: true}).firstChild.textContent, /microSD/);
 assert.doesNotMatch(renderHistory({history_blocked: false}).firstChild.textContent, /microSD/);
@@ -526,9 +506,8 @@ assert.equal(renderHistory({history_approval_dropped: 0}).firstChild.getAttribut
 // newest first. A date from an unset clock and an unknown result stay as saved.
 {
     const {strings, lang} = context.Deneb.i18n;
-    context.Deneb.i18n.strings = require('../www/locales/de.json');
+    context.Deneb.i18n.strings = catalog('de');
     context.Deneb.i18n.lang = 'de';
-    const ended = '2026-12-14T10:05:00Z';
     const job = {time_elapsed: 60, time_total: 120, progress: 100, source: 'web'};
     const results = [
         ['done.gcode', 'completed', ended, 'Abgeschlossen', ' completed'],
@@ -548,7 +527,6 @@ assert.equal(renderHistory({history_approval_dropped: 0}).firstChild.getAttribut
     assert.deepEqual(rows.map(row => [row.firstChild.firstChild.textContent,
         row.childNodes[1].textContent, row.childNodes[1].className]), expected.reverse());
     const meta = row => row.firstChild.childNodes[1].textContent;
-    const jobDate = lang => new Date(ended).toLocaleString(lang, {dateStyle: 'short', timeStyle: 'short'});
     assert.equal(meta(rows[7]), jobDate('de') + ' \u00b7 1m / 2m \u00b7 100% \u00b7 web');
     for (const row of rows.slice(0, 6)) assert.equal(meta(row), '1m / 2m \u00b7 100% \u00b7 web');
     // A language tag the browser rejects still shows the time.
@@ -562,6 +540,13 @@ assert.equal(renderHistory({history_approval_dropped: 0}).firstChild.getAttribut
         assert.equal(text.firstChild.firstChild.textContent, 'Unbekannt');
     }
     Object.assign(context.Deneb.i18n, {strings, lang});
+}
+
+function initialDashboard(setup_complete, ui) {
+    return {
+        api: {get: async () => ({setup_complete}), connectSSE() {}, onStatus() {}, pollStatus() {}},
+        i18n: {load() {}}, ui
+    };
 }
 
 function checkCancelFocus() {
@@ -584,10 +569,7 @@ function checkCancelFocus() {
             constructor(callback) { this.callback = callback; }
             observe(target) { assert.ok(target === header || target === notice); resize = this.callback; }
         },
-        Deneb: {
-            api: {get: async () => ({setup_complete: true}), connectSSE() {}, onStatus() {}, pollStatus() {}},
-            i18n: {load() {}}, ui
-        }
+        Deneb: initialDashboard(true, ui)
     };
     dashboard.window = dashboard;
     loadScripts(dashboard, 'app');
@@ -658,8 +640,7 @@ function checkCancelFocus() {
 
 async function checkRecovery(app) {
     context.window.AbortController = AbortController;
-    context.setTimeout = setTimeout;
-    context.clearTimeout = clearTimeout;
+    Object.assign(context, nativeTimers);
     context.window.Promise = Promise;
     const commands = [];
     const record = async (path, body) => { commands.push([path, body]); };
@@ -674,7 +655,6 @@ async function checkRecovery(app) {
     const cancelledResult = fields['cancel-result'] = element();
     fields['cancel-notice'] = {hidden: true};
     addFields(['cancel-dismiss', 'abort-print-btn']);
-    context.confirm = () => true;
     ui.currentPage = 'control';
     ui.updateStatus({...idle, plate_waiting: true});
     expectList(() => app.jog('X', 1), () => commands, [], 'dispatch must recheck removal even if a button was enabled');
@@ -839,8 +819,7 @@ async function checkRecovery(app) {
     assert.equal(cancelledResult.textContent, app.i18n.t('web.control.cancel_accepted'));
     assert.equal(fields['abort-print-btn'].disabled, false);
     ui.currentPage = 'control';
-    context.setTimeout = setTimeout;
-    context.clearTimeout = clearTimeout;
+    Object.assign(context, nativeTimers);
     app.api.request = send;
     ui.updateStatus(idle);
     await app.setNozzle();
@@ -857,12 +836,7 @@ async function checkRecovery(app) {
     // refuse the jog too, not move by the step from before.
     const stepField = Object.assign(fields['motion-step-input'] = element(), {value: '10'});
     const described = fields['motion-distance'] = element();
-    const alerts = fields['error-text'] = {
-        said: [],
-        get textContent() { return this.said.at(-1) ?? ''; },
-        set textContent(text) { this.said.push(text); },
-        removeAttribute() {}
-    };
+    const alerts = fields['error-text'] = loadScripts.element();
     const shown = fields['error-notice'] = {hidden: true, style: {}};
     const limits = app.i18n.t('web.control.step_invalid');
     const press = () => { ui.newError = false; app.jog('X', 1); };
@@ -958,10 +932,9 @@ async function checkRecovery(app) {
     assert.match(light, /aria-labelledby="light-label"/);
     assert.match(light, /aria-describedby="light-target-label light-target"/);
     assert.match(light, /aria-valuetext="50%"/);
-    const lamp = fields['light-card'] = {};
-    const slider = fields['light-slider'] = Object.assign(element(), {dataset: {}, value: '50'});
-    const [lightSet, lightOff, value, target, result] =
-        addFields(['light-set', 'light-off', 'light-value', 'light-target', 'light-result']);
+    renderLights(fields.content, control);
+    const [lamp, slider, lightSet, lightOff, value, target, result] =
+        ['card', 'slider', 'set', 'off', 'value', 'target', 'result'].map(name => fields['light-' + name]);
     const level = {...idle, frame_light_pct: 25};
     const writes = [];
     const lightWrite = app.api.put = delayedRequest((path, body) => writes.push([path, body]));
@@ -999,13 +972,13 @@ async function checkRecovery(app) {
     assert.equal(slider.value, '70');
     assert.equal(slider.getAttribute('aria-valuetext'), '70%');
     assert.equal(value.textContent, '70%');
-    // Navigation replaces the entire card, including its live result.
-    const render = ui.setTrustedStaticHtml;
-    ui.setTrustedStaticHtml = (content, html) => {
-        for (const id of Object.keys(fields)) if (id.startsWith('light-')) delete fields[id];
-        for (const [, id] of html.matchAll(/id="(light-[^"]+)"/g)) fields[id] = element();
+    // The first load and subsequent navigation both replace the entire card.
+    function renderLights(content, html) {
+        loadScripts.mountPage(fields, html, element, id => id.startsWith('light-'));
         if (fields['light-slider']) Object.assign(fields['light-slider'], {dataset: {}, value: '50'});
-    };
+    }
+    const render = ui.setTrustedStaticHtml;
+    ui.setTrustedStaticHtml = renderLights;
     for (const [percent, error, key, away] of [
         [70, null, 'web.light.accepted'],
         [0, {rejected: true}, 'web.light.rejected'],
@@ -1059,11 +1032,12 @@ async function settings() {
     // Images without the release switch leave release_check.js out: no card.
     assert.doesNotMatch(ui.pages.settings(), /release/);
     loadScripts(context, 'release_check');
-    assert.match(ui.pages.settings(), /id="release-card" hidden>.*onclick="Deneb.checkRelease\(\)"/);
+    const page = ui.pages.settings();
+    assert.match(page, /id="release-card" hidden>.*onclick="Deneb.checkRelease\(\)"/);
     const app = loadScripts(context, 'app');
     await checkRecovery(app);
     ui.currentPage = 'settings';
-    const [toggle, retry, pair] = addFields(['auth-toggle', 'settings-retry', 'pair-label'], element);
+    const [toggle, retry, pair] = addFields(['auth-toggle', 'settings-retry', 'pair-label'], element, page);
     fields['new-password'] = {value: 'example'};
     const oldSettings = delayedRequest();
     let saves = 0;
@@ -1100,13 +1074,13 @@ async function settings() {
 
     addFields(['ssh-card', 'sd-card', 'sd-preview', 'ssh-toggle', 'ssh-save',
         'ssh-result', 'ssh-pair-label', 'ssh-password', 'ssh-confirm', 'ssh-pair', 'sd-format',
-        'sd-result', 'sd-problem'], element);
+        'sd-result', 'sd-problem'], element, page);
     let read = 0;
     const updates = [];
     let ssh = false;
     const preferences = {};
     function preference(name, key, save) {
-        const [card, button, result] = addFields([name + '-card', name + '-toggle', name + '-result'], element);
+        const [card, button, result] = addFields([name + '-card', name + '-toggle', name + '-result'], element, page);
         result.scrollIntoView = options => assert.equal(options.block, 'nearest');
         async function readOff() {
             preferences[name] = false;
@@ -1153,7 +1127,7 @@ async function settings() {
         return {saved: true};
     };
     context.window.location = {protocol: 'http:'};
-    const [release, , releaseResult] = addFields(['release-card', 'release-check', 'release-result'], element);
+    const [release, , releaseResult] = addFields(['release-card', 'release-check', 'release-result'], element, page);
     let htmlWrites = 0;
     Object.defineProperty(releaseResult, 'innerHTML', {set() { htmlWrites++; }});
     let checks = 0;
@@ -1171,7 +1145,7 @@ async function settings() {
     assert.ok(sound.card.hidden);
     expectSettled(await app.saveTouchSound(), () => updates.length, 0);
     await sound.readUnavailable();
-    Object.assign(context.window, {AbortController, setTimeout, clearTimeout});
+    Object.assign(context.window, {AbortController, ...nativeTimers});
     const put = app.api.put;
     const sounds = [];
     app.api.put = async (url, value) => {
@@ -1348,15 +1322,16 @@ async function settings() {
 async function liveJobs(app) {
     const oldNetwork = app.network;
     const replies = [];
-    function reply(data) {
-        replies.shift()(data);
-        return nextTurn();
-    }
-    app.network = {loadUpload() { assert.fail('live events must not restart upload setup'); },
-        updatePrintButtons() {}};
+    const reply = data => nextTurn(() => replies.shift()({pending: [], history: [], ...data}));
+    loadScripts(context, 'network');
+    app.network.loadUpload = () => assert.fail('live events must not restart upload setup');
     app.api = {get: atRoute('/deneb/print_jobs', () =>
-        new Promise(resolve => replies.push(data => resolve({pending: [], history: [], ...data}))))};
-    const [queue, banner, detail] = addFields(['jobs-pending', 'jobs-fault', 'jobs-fault-detail'], element);
+        new Promise(resolve => replies.push(resolve)))};
+    const [queue, banner, detail] = addFields(['jobs-pending', 'jobs-fault', 'jobs-fault-detail'], element, jobsPage);
+    const [upload] = addFields(['upload-start', 'plate-waiting'], element, ui.pages.jobs());
+    const query = context.document.querySelectorAll;
+    const reprint = element();
+    context.document.querySelectorAll = selector => selector === '[data-reprint]' ? [reprint] : query(selector);
     ui.currentPage = 'jobs';
     ui.lastStatus = idle;
     app.liveStatus(print);
@@ -1370,8 +1345,8 @@ async function liveJobs(app) {
     await reply({current: {name: 'obsolete'}, pending: [{name: 'obsolete'}]});
     assert.equal(replies.length, 1, 'one newer snapshot after the earlier read');
     assert.equal(queue.childNodes.length, 0, 'never restore a superseded pending decision');
-    await reply({history: [], history_pending: 1});
-    assert.equal(fields['jobs-history'].firstChild.getAttribute('data-i18n'), 'web.jobs.history_pending');
+    expectSettled(await reply({history: [], history_pending: 1}),
+        () => fields['jobs-history'].firstChild.getAttribute('data-i18n'), 'web.jobs.history_pending');
     for (let i = 0; i < 100; i++) {
         app.liveStatus({...error, history_revision: 1, bed_temp_cur: 30 + i});
         assert.equal(detail.textContent, '<M204> line 7125');
@@ -1381,14 +1356,21 @@ async function liveJobs(app) {
     assert.equal(queue.firstChild.getAttribute('data-i18n'), 'web.jobs.no_pending');
     expectNow(() => app.liveStatus({connected: false, status: 'offline'}), () => banner.hidden && !detail.textContent);
     assert.equal(replies.length, 0);
-    for (const frame of [idle, print]) {
-        app.liveStatus(frame);
-        await reply({});
-    }
-    expectNow(() => app.liveStatus({...idle, plate_waiting: true}), () => replies.length, 1);
+    const controls = () => [upload.disabled, reprint.disabled, replies.length];
+    const waiting = {...idle, plate_waiting: true};
+    expectList(() => app.liveStatus(idle), controls, [false, false, 1]);
+    await reply();
+    // A plate change updates both controls without another history read.
+    expectList(() => app.liveStatus(waiting), controls, [true, true, 0]);
+    expectList(() => app.liveStatus(idle), controls, [false, false, 0]);
+    expectList(() => app.liveStatus(print), controls, [true, true, 1]);
+    await reply();
+    expectList(() => app.liveStatus(waiting), controls, [true, true, 1]);
     ui.currentPage = 'about';
     for (const status of [error, idle]) app.liveStatus(status);
-    expectSettled(await reply({}), () => replies.length, 0);
+    expectSequence(await reply(), controls, [true, true, 0]);
+    context.document.querySelectorAll = query;
+    removeFields('upload-start', 'plate-waiting');
     await fileRefusal(app, error);
     removeFields('jobs-fault', 'jobs-fault-detail', 'jobs-pending');
     app.network = oldNetwork;
@@ -1399,7 +1381,7 @@ async function fileRefusal(app, error) {
     let expire, answer, reads = 0, reconnects = 0;
     context.window = {...original, location: {protocol: 'https:', hash: '#/jobs'}, AbortController,
         setTimeout(fn, ms) { assert.equal(ms, 10000); expire = fn; }, clearTimeout() { expire = null; }};
-    const [box, result] = addFields(['jobs-refusal', 'jobs-refusal-result'], element);
+    const [box, result] = addFields(['jobs-refusal', 'jobs-refusal-result'], element, jobsPage);
     const sent = [];
     app.network = null;
     app.api = {
@@ -1583,9 +1565,10 @@ async function sdFormat(app, enable) {
 
 async function firmwareSettings(app) {
     // Local media has its own capability, independent of the online check.
-    assert.match(ui.pages.settings(), /id="firmware-card" hidden>.*onclick="Deneb.scanFirmware\(\)"/);
+    const page = ui.pages.settings();
+    assert.match(page, /id="firmware-card" hidden>.*onclick="Deneb.scanFirmware\(\)"/);
     const [firmware, build, scan, result] =
-        addFields(['firmware-card', 'firmware-build', 'firmware-scan', 'firmware-result'], element);
+        addFields(['firmware-card', 'firmware-build', 'firmware-scan', 'firmware-result'], element, page);
     const api = app.api;
     const report = {signed: 0, bad_signature: 0, wrong_board: 0, stock: 0, raw: 0, legacy: 0};
     let available = false, versions = false, scans = 0;
@@ -1668,6 +1651,7 @@ async function firmwareSettings(app) {
 
 async function language() {
     const i18n = context.Deneb.i18n;
+    const response = lang => ({ok: true, json: () => catalog(lang)});
     const select = fields['lang-select'] = {};
     const label = {getAttribute: () => 'web.nav.settings'};
     fields['page-heading'] = label;
@@ -1687,9 +1671,8 @@ async function language() {
         i18n.strings = {};
         const reported = {...fault, diagnostics: {error_category: category, error_advice: advice}};
         checkStatus(reported, () => fields['fault-help'].textContent, english['web.fault.' + precaution], category);
-        context.fetch = async () => ({ok: true, json: () => require('../www/locales/de.json')});
-        await i18n.load('de');
-        assert.equal(fields['fault-help'].textContent, require('../www/locales/de.json')['web.fault.' + advice]);
+        context.fetch = async () => response('de');
+        expectSettled(await i18n.load('de'), () => fields['fault-help'].textContent, catalog('de')['web.fault.' + advice]);
     }
     i18n.strings = {};
     checkStatus(fault, () => fields['fault-help'].textContent, english['web.fault.serial']);
@@ -1697,14 +1680,13 @@ async function language() {
     expectSettled(await i18n.load('de'), () => label.textContent, 'Einstellungen');
     assert.equal(fields['fault-help'].textContent, english['web.fault.serial']);
 
-    const response = lang => ({ok: true, json: () => require('../www/locales/' + lang + '.json')});
     const germanRequest = context.fetch = delayedRequest();
     const first = i18n.load('de');
     context.fetch = async url => response(url.split('/').pop());
     await i18n.load('fr');
     germanRequest.resolve(response('de'));
     expectSequence(await first, () => stored, ['deneb_lang', 'fr']);
-    assert.equal(fields['fault-help'].textContent, require('../www/locales/fr.json')['web.fault.serial']);
+    assert.equal(fields['fault-help'].textContent, catalog('fr')['web.fault.serial']);
     assert.equal(label.textContent, 'Réglages');
     assert.equal(context.document.title, 'Réglages · Deneb');
     assert.equal(context.document.documentElement.lang, 'fr');
@@ -1714,12 +1696,12 @@ async function language() {
 
     // Jobs can arrive before the catalog. The same rows then change language.
     // A decision that was already sent stays sent.
-    const german = require('../www/locales/de.json');
+    const german = catalog('de');
     const app = context.Deneb, {api, loadJobs, network} = app;
     const marked = node => [...(node['data-i18n'] ? [node] : []), ...node.childNodes.flatMap(marked)];
     context.document.querySelectorAll = selector => selector === '[data-i18n]' ?
         ['jobs-current', 'jobs-pending', 'jobs-history'].flatMap(id => marked(fields[id])) : [];
-    const pending = fields['jobs-pending'] = element();
+    const [pending] = addFields(['jobs-pending'], element, jobsPage);
     app.network = {canPrint: () => true};
     app.api = {put: async () => ({accepted: true})};
     app.loadJobs = () => { ui.conflictChoices = {}; };
@@ -1728,20 +1710,19 @@ async function language() {
     ui.updateStatus(idle);
     i18n.strings = {};
     ui.updateJobsPage({pending: [conflict], conflict_id: 'c'.repeat(64),
-        history: [{state: 'error'}, {name: 'part.gcode', state: 'queued', finished_at: '2026-12-14T10:05:00Z'}]});
+        history: [{state: 'error'}, {name: 'part.gcode', state: 'queued', finished_at: ended}]});
     const [saved, failed] = fields['jobs-history'].firstChild.childNodes;
     const [, comparison, decision, notice] = pending.childNodes;
-    const date = lang => new Date('2026-12-14T10:05:00Z').toLocaleString(lang, {dateStyle: 'short', timeStyle: 'short'});
     const details = () => saved.firstChild.childNodes[1].textContent;
     function jobLabel(row, name, state) {
         assert.equal(row.firstChild.firstChild.textContent, name);
         assert.equal(row.childNodes[1].textContent, state);
     }
     jobLabel(failed, 'Unknown', 'Error');
-    assert.ok(details().startsWith(date('fr') + ' '));
+    assert.ok(details().startsWith(jobDate('fr') + ' '));
     expectSettled(await decision.childNodes[1].onclick(), () => notice.textContent, 'web.jobs.decided');
     expectSettled(await i18n.load('de'), () => notice.textContent, german['web.jobs.decided']);
-    assert.ok(date('de') !== date('fr') && details().startsWith(date('de') + ' '));
+    assert.ok(jobDate('de') !== jobDate('fr') && details().startsWith(jobDate('de') + ' '));
     checkNoWrites({...idle});
     jobLabel(failed, german['web.about.unknown'], german['web.jobs.result.error']);
     jobLabel(saved, 'part.gcode', 'queued');
@@ -1777,11 +1758,7 @@ async function previewNavigation() {
             querySelectorAll: selector => selector === 'nav a' ? links : []
         },
         window: {location: {hash: '#/jobs'}, addEventListener() {}},
-        Deneb: {
-            api: {get: async () => ({setup_complete: false}), connectSSE() {}, onStatus() {}, pollStatus() {}},
-            i18n: {load() {}},
-            ui: {pages: ui.pages, showPage(page) { pages.push(page); }}
-        }
+        Deneb: initialDashboard(false, {pages: ui.pages, showPage(page) { pages.push(page); }})
     };
     loadScripts(preview, 'app');
     preview.Deneb.init();
@@ -1949,11 +1926,7 @@ async function jobsLogin() {
     assert.deepEqual(errors, ['web.login.failed']);
 
     const wait = elements['login-wait'] = {};
-    const notices = [];
-    elements['login-status'] = {
-        get textContent() { return notices.at(-1) || ''; },
-        set textContent(value) { notices.push(value); }
-    };
+    const {said: notices} = elements['login-status'] = loadScripts.element();
     app.i18n.t = (key, fallback) => key === 'web.login.wait' ? fallback : key;
     let elapsed = 0, retries = 0, tick;
     client.performance = {now: () => elapsed};
@@ -2088,17 +2061,8 @@ jobsLogin().catch(reportFailure);
 // Drive the real Settings and setup handlers. Each password message uses the
 // page language and follows a switch while it shows.
 async function passwordMessages() {
-    const node = () => {
-        const attributes = {};
-        return {
-            textContent: '', value: '',
-            setAttribute(name, value) { attributes[name] = String(value); },
-            getAttribute(name) { return attributes[name] ?? null; },
-            removeAttribute(name) { delete attributes[name]; }
-        };
-    };
     // The error is outside the pages and stays on every one.
-    const notice = {hidden: true, style: {}}, error = node();
+    const notice = {hidden: true, style: {}}, error = loadScripts.element('<span>');
     const shown = () => notice.hidden || notice.style.visibility ? [] : [error.textContent];
     const elements = {};
     let reply;
@@ -2117,7 +2081,7 @@ async function passwordMessages() {
         fetch: async url => {
             if (url.endsWith('/deneb/setup')) return reply();
             if (url.endsWith('/deneb/config')) return answer(200, {auth_enabled: true});
-            return answer(200, require('../www/locales/' + url.split('/locale/')[1] + '.json'));
+            return answer(200, catalog(url.split('/locale/')[1]));
         }
     };
     const app = loadScripts(client, 'i18n', 'api', 'ui', 'app');
@@ -2125,15 +2089,10 @@ async function passwordMessages() {
     const press = control => { app.ui.newError = false; app.ui.clearError(control); };
     const clear = () => { press(next); assert.deepEqual(shown(), []); };
     const accepted = () => answer(200, {token: 'fixture', expires: Date.now() / 1000 + 600});
-    const text = (lang, key) => require('../www/locales/' + lang + '.json')[key];
+    const text = (lang, key) => catalog(lang)[key];
     // The page templates own the elements and their live regions.
     function open(name) {
-        for (const id of Object.keys(elements)) delete elements[id];
-        for (const [tag, id] of app.ui.pages[name]().matchAll(/<[^>]* id="([^"]+)"[^>]*>/g)) {
-            elements[id] = node();
-            for (const [, attribute, value] of tag.matchAll(/ ([\w-]+)="([^"]*)"/g))
-                elements[id].setAttribute(attribute, value);
-        }
+        loadScripts.mountPage(elements, app.ui.pages[name](), loadScripts.element);
     }
     const refused = () => answer(503, {outcome: 'rejected', message: 'Access unchanged'});
     function changePassword(outcome) {

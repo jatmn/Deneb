@@ -2,8 +2,9 @@
 const assert = require('node:assert/strict');
 const { execFileSync } = require('node:child_process');
 const fs = require('node:fs');
+const {expectSettled, expectSequence} = require('./load_scripts.cjs');
 const {expectReplies, fixtureRoot, localReply, pollEvery, startService,
-    withFileSync, writeFixture} = require('./service_fixture.cjs');
+    withFileSync, writeFixture, primeRequest} = require('./service_fixture.cjs');
 const path = require('node:path');
 const { socketAddress } = require('./socket_address.cjs');
 const { setTimeout: delay } = require('node:timers/promises');
@@ -46,6 +47,7 @@ async function main() {
     const historyFile = path.join(directory, 'deneb-print-history.json');
     const fileMode = () => withFileSync(historyFile, 'r', fd => fs.fstatSync(fd).mode & 0o777);
     const socket = socketAddress(root, 'api.sock');
+    const readLegacy = bytes => primeRequest(historyFile, bytes, () => getJobs(socket));
     const start = (binary, args, mode) => startService(binary, args, root,
         {...process.env, DENEB_HISTORY_TEST_RENAME: mode}, {captureOutput: true, children});
     try {
@@ -75,8 +77,7 @@ async function main() {
             const writer = append(first, count, 0, mode);
             assert.equal((await writer.done).code, mode === 'fail' ? 1 : 0, writer.log);
         }
-        await publish(0, 20);
-        assert.equal(fileMode(), 0o664 & ~process.umask());
+        expectSettled(await publish(0, 20), fileMode, 0o664 & ~process.umask());
         const writer = append(20, 500, 2);
         let latest = 19;
         let observed = 0;
@@ -115,8 +116,7 @@ async function main() {
         const firstRetained = id(history[0]) - 1000;
         assert.ok(Buffer.byteLength('[' + records.slice(firstRetained - 1).join(',\n') + ']') > limit);
 
-        await publish(1400);
-        assert.equal(fileMode(), 0o640 & ~process.umask());
+        expectSettled(await publish(1400), fileMode, 0o640 & ~process.umask());
         contents = fs.readFileSync(historyFile, 'utf8');
         assert.ok(Buffer.byteLength(contents) <= limit);
         history = JSON.parse(contents);
@@ -125,11 +125,9 @@ async function main() {
         assert.deepEqual((await getJobs(socket)).history, history);
 
         async function failedPublish(first, original) {
-            await publish(first, 1, 'fail');
-            assert.deepEqual(fs.readFileSync(historyFile), Buffer.from(original));
+            expectSequence(await publish(first, 1, 'fail'), () => fs.readFileSync(historyFile), Buffer.from(original));
         }
-        await failedPublish(1401, contents);
-        assert.deepEqual(fs.readdirSync(directory), ['deneb-print-history.json']);
+        expectSequence(await failedPublish(1401, contents), () => fs.readdirSync(directory), ['deneb-print-history.json']);
 
         const interrupted = append(1402, 1, 0, 'hold');
         await withinDeadline('Writer did not reach the publication boundary', () =>
@@ -148,8 +146,7 @@ async function main() {
         assert.deepEqual(fs.readdirSync(directory), ['deneb-print-history.json']);
 
         const oversizedRecord = { uuid: 'job-1402', name: 'x'.repeat(limit) };
-        fs.writeFileSync(historyFile, JSON.stringify([...legacy.slice(-3), oversizedRecord]));
-        assert.deepEqual((await getJobs(socket)).history, legacy.slice(-3));
+        assert.deepEqual((await readLegacy(JSON.stringify([...legacy.slice(-3), oversizedRecord]))).history, legacy.slice(-3));
         await publish(1403);
         history = (await getJobs(socket)).history;
         assert.deepEqual(history.slice(0, -1), legacy.slice(-3));
@@ -168,8 +165,7 @@ async function main() {
             Buffer.from(divider + detail + '"},' + JSON.stringify(after) + ']'),
         ]);
         const recovered = [before, { uuid: 'job-1500', name: name + '?', detail }, after];
-        fs.writeFileSync(historyFile, legacyBytes);
-        assert.deepEqual((await getJobs(socket)).history, recovered);
+        assert.deepEqual((await readLegacy(legacyBytes)).history, recovered);
         assert.deepEqual(fs.readFileSync(historyFile), legacyBytes);
         await failedPublish(1501, legacyBytes);
         await publish(1501);
@@ -186,15 +182,13 @@ async function main() {
             '[' + records.join(',\n') + ',{"name":}]',
         ];
         for (const damaged of damagedHistories) {
-            fs.writeFileSync(historyFile, damaged);
-            assert.deepEqual((await getJobs(socket)).history, []);
+            assert.deepEqual((await readLegacy(damaged)).history, []);
             await failedPublish(1404, damaged);
             await publish(1404, 2);
             assert.deepEqual((await getJobs(socket)).history.map(id), [1404, 1405]);
         }
 
-        fs.writeFileSync(historyFile, ' [\n ]\n');
-        await publish(1406);
+        await primeRequest(historyFile, ' [\n ]\n', () => publish(1406));
         assert.deepEqual((await getJobs(socket)).history.map(id), [1406]);
     } finally {
         for (const run of children)

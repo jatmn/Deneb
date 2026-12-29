@@ -447,20 +447,7 @@ static void run_main_loop(void)
 typedef struct screenshot_screen {
     const char *slug;
     const screen_ops_t *ops;
-    const char *er_code;
-    const char *er_desc;
-    const char *er_action;
 } screenshot_screen_t;
-
-static void render_for_screenshot(void)
-{
-    lv_obj_invalidate(lv_screen_active());
-    for (int i = 0; i < 8; i++) {
-        lv_tick_inc(5);
-        lv_timer_handler();
-    }
-    lv_refr_now(NULL);
-}
 
 /* The panel is small, so each page uses its full height: at most the 8 px
  * margin stays empty at the bottom, and the 2 px below round corners or text. */
@@ -469,8 +456,15 @@ static void render_for_screenshot(void)
 static int save_current_screenshot(const char *dir, const char *slug)
 {
     char path[512];
-    snprintf(path, sizeof(path), "%s/%s.ppm", dir, slug);
-    render_for_screenshot();
+    int length = snprintf(path, sizeof(path), "%s/%s.ppm", dir, slug);
+    if (length < 0 || (size_t)length >= sizeof(path))
+        return -1;
+    lv_obj_invalidate(lv_screen_active());
+    for (int i = 0; i < 8; i++) {
+        lv_tick_inc(5);
+        lv_timer_handler();
+    }
+    lv_refr_now(NULL);
     if (fb_driver_save_ppm(path) < 0)
         return -1;
     int empty = fb_driver_empty_rows();
@@ -525,10 +519,8 @@ static void open_catalog_page(const screenshot_screen_t *screen)
     if (screen->ops == &screen_diagnostics)
         diagnostics_show_lan_button();
 #endif
-    if (screen->er_code) {
-        error_screen_show(screen->er_code, screen->er_desc,
-                          screen->er_action);
-    }
+    if (screen->ops == &screen_error_example)
+        error_screen_show("ER203  thermal_fault", "Error:BED_MAXTEMP_ERROR", "error.bed");
 }
 
 static int run_screenshot_catalog(const char *dir, const char *only_slug)
@@ -543,62 +535,61 @@ static int run_screenshot_catalog(const char *dir, const char *only_slug)
     screen_network_set_catalog_placeholder_mode(1);
 
     const screenshot_screen_t screens[] = {
-        {"home", NULL, NULL, NULL, NULL}, /* Capture the current root without navigating. */
-        {"status", &screen_status, NULL, NULL, NULL},
+        {"home", NULL}, /* Capture the current root without navigating. */
+        {"status", &screen_status},
 #ifndef DENEB_STATUS_ONLY
-        {"printing", &screen_status, NULL, NULL, NULL},
-        {"paused", &screen_status, NULL, NULL, NULL},
-        {"stop-print", &screen_stop, NULL, NULL, NULL},
-        {"job-warning", &screen_job_warning_example, NULL, NULL, NULL},
-        {"file-refused", &screen_refusal_example, NULL, NULL, NULL},
-        {"file-refused-waiting", &screen_refusal_waiting_example, NULL, NULL, NULL},
-        {"file-refused-unconfirmed", &screen_refusal_unconfirmed_example, NULL, NULL, NULL},
-        {"file-refused-failed", &screen_refusal_failed_example, NULL, NULL, NULL},
+        {"printing", &screen_status},
+        {"paused", &screen_status},
+        {"stop-print", &screen_stop},
+        {"job-warning", &screen_job_warning_example},
+        {"file-refused", &screen_refusal_example},
+        {"file-refused-waiting", &screen_refusal_waiting_example},
+        {"file-refused-unconfirmed", &screen_refusal_unconfirmed_example},
+        {"file-refused-failed", &screen_refusal_failed_example},
 #endif
 #if defined(DENEB_IMAGE_ADMIN) && !defined(DENEB_STATUS_ONLY)
-#define CATALOG_PAGE(slug, ops) {slug, &ops, NULL, NULL, NULL},
+#define CATALOG_PAGE(slug, ops) {slug, &ops},
         INSTALLED_PAGES(CATALOG_PAGE, CATALOG_PAGE)
 #undef CATALOG_PAGE
 #undef INSTALLED_PAGES
 #else
-        {"print-from-usb", &screen_print, NULL, NULL, NULL},
+        {"print-from-usb", &screen_print},
 #endif
-        {"print-review", &screen_print_review_example, NULL, NULL, NULL},
-        {"print-conflict", &screen_print_conflict_example, NULL, NULL, NULL},
-        {"print-interrupted", &screen_notice_interrupted_example, NULL, NULL, NULL},
-        {"heaters-off", &screen_notice_heat_off_example, NULL, NULL, NULL},
-        {"firmware-updated", &screen_notice_update_example, NULL, NULL, NULL},
-        {"material", &screen_material, NULL, NULL, NULL},
-        {"set-material", &screen_material_brand_example, NULL, NULL, NULL},
-        {"set-material-color", &screen_material_color_example, NULL, NULL, NULL},
-        {"maintenance", &screen_maintenance, NULL, NULL, NULL},
-        {"temperature", &screen_temp, NULL, NULL, NULL},
-        {"update-firmware", &screen_update, NULL, NULL, NULL},
-        {"manual-control", &screen_jog, NULL, NULL, NULL},
-        {"level-build-plate", &screen_level, NULL, NULL, NULL},
-        {"diagnostics", &screen_diagnostics, NULL, NULL, NULL},
+        {"print-review", &screen_print_review_example},
+        {"print-conflict", &screen_print_conflict_example},
+        {"print-interrupted", &screen_notice_interrupted_example},
+        {"heaters-off", &screen_notice_heat_off_example},
+        {"firmware-updated", &screen_notice_update_example},
+        {"material", &screen_material},
+        {"set-material", &screen_material_brand_example},
+        {"set-material-color", &screen_material_color_example},
+        {"maintenance", &screen_maintenance},
+        {"temperature", &screen_temp},
+        {"update-firmware", &screen_update},
+        {"manual-control", &screen_jog},
+        {"level-build-plate", &screen_level},
+        {"diagnostics", &screen_diagnostics},
 #if defined(DENEB_IMAGE_ADMIN) && !defined(DENEB_STATUS_ONLY)
-        {"lan-history", &screen_lan_example, NULL, NULL, NULL},
-        {"gcode-warnings-warn", &screen_warn_example, NULL, NULL, NULL},
-        {"gcode-warnings-reject", &screen_reject_example, NULL, NULL, NULL},
-        {"update-scan", &screen_scan_example, NULL, NULL, NULL},
-        {"access-storage", &screen_admin_example, NULL, NULL, NULL},
-        {"web-pairing-code", &screen_web_pair_example, NULL, NULL, NULL},
+        {"lan-history", &screen_lan_example},
+        {"gcode-warnings-warn", &screen_warn_example},
+        {"gcode-warnings-reject", &screen_reject_example},
+        {"update-scan", &screen_scan_example},
+        {"access-storage", &screen_admin_example},
+        {"web-pairing-code", &screen_web_pair_example},
 #endif
-        {"settings", &screen_settings, NULL, NULL, NULL},
-        {"language", &screen_language, NULL, NULL, NULL},
+        {"settings", &screen_settings},
+        {"language", &screen_language},
 #if defined(DENEB_IMAGE_ADMIN) && !defined(DENEB_STATUS_ONLY)
-        {"nozzle-size", &screen_nozzle_size_example, NULL, NULL, NULL},
+        {"nozzle-size", &screen_nozzle_size_example},
 #else
-        {"nozzle-size", &screen_nozzle_size, NULL, NULL, NULL},
+        {"nozzle-size", &screen_nozzle_size},
 #endif
-        {"network", &screen_network, NULL, NULL, NULL},
-        {"digital-factory", &screen_digital_factory_example, NULL, NULL, NULL},
-        {"frame-lighting", &screen_frame_example, NULL, NULL, NULL},
-        {"factory-reset", &screen_factory_reset, NULL, NULL, NULL},
-        {"about", &screen_about_example, NULL, NULL, NULL},
-        {"error", &screen_error_example, "ER203  thermal_fault",
-         "Error:BED_MAXTEMP_ERROR", "error.bed"},
+        {"network", &screen_network},
+        {"digital-factory", &screen_digital_factory_example},
+        {"frame-lighting", &screen_frame_example},
+        {"factory-reset", &screen_factory_reset},
+        {"about", &screen_about_example},
+        {"error", &screen_error_example},
     };
 
     if (only_slug && strcmp(only_slug, "all") == 0)

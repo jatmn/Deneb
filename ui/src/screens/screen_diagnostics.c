@@ -102,19 +102,17 @@ static lv_obj_t *lan_create(void)
 
 #ifdef BACKEND_COMM_STUB
 /* Render fixed examples without consulting the host's activity file. */
-static lv_obj_t *lan_example_create(void)
+static void lan_example(void)
 {
     const deneb_remote_event_t events[] = {
         {4, LAN_CLUSTER, "POST", false}, {75, LAN_JOB, "PUT", true},
         {300, LAN_CLUSTER, "DELETE", false}, {7200, LAN_SETTINGS, "PUT", true},
         {259200, LAN_PRINTER, "PUT", false}
     };
-    lv_obj_t *page = lan_create();
     show_lan(events, sizeof(events) / sizeof(events[0]));
-    return page;
 }
 
-SCREEN_EXAMPLE(lan, "lan.title", lan_example_create, NULL, true);
+SCREEN_VARIANT(lan, "lan.title", show_sample(lan_create(), lan_example), NULL, true);
 #endif
 
 static const screen_ops_t screen_lan = {
@@ -142,8 +140,7 @@ static lv_obj_t *diagnostics_screen = NULL;
 #if defined(BACKEND_COMM_STUB) && defined(DENEB_IMAGE_ADMIN) && !defined(DENEB_STATUS_ONLY)
 void diagnostics_show_lan_button(void)
 {
-    lv_obj_update_layout(diagnostics_screen);
-    lv_obj_scroll_to_y(diagnostics_screen, lv_obj_get_scroll_bottom(diagnostics_screen), LV_ANIM_OFF);
+    sample_bottom(diagnostics_screen);
 }
 #endif
 static lv_obj_t *status_label = NULL;

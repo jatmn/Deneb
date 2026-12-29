@@ -32,6 +32,20 @@ typedef struct screen_ops {
         .name = title, .create = build, .destroy = cleanup, .show_back = back \
     }
 
+/* Populate the layout before the manager reveals it. */
+static inline lv_obj_t *show_sample(lv_obj_t *page, void (*populate)(void))
+{
+    populate();
+    return page;
+}
+
+static inline lv_obj_t *sample_bottom(lv_obj_t *page)
+{
+    lv_obj_update_layout(page);
+    lv_obj_scroll_to_y(page, lv_obj_get_scroll_bottom(page), LV_ANIM_OFF);
+    return page;
+}
+
 /* Bind the sample input when a renderer supplies several catalog pages. */
 #define SCREEN_VARIANT(id, title, render, cleanup, back) \
     static lv_obj_t *create_##id##_sample(void) { return render; } \

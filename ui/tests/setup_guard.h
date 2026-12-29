@@ -18,8 +18,7 @@
 #define FORBID_SETUP(result, name, ...) \
     result SETUP_SYMBOL(name)(__VA_ARGS__) \
     { \
-        fprintf(stderr, SETUP_CONTEXT " called %s\n", #name); \
-        abort(); \
+        FAIL_FIXTURE_IF(true, SETUP_CONTEXT " called %s\n", #name); \
     }
 
 FORBID_SETUP(deneb_sd_state_t, deneb_sd_prepare, void)

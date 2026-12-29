@@ -21,12 +21,10 @@
 
 /* Optional searches can return NULL. Check required positions before
  * measuring a widget or interpreting a disabled state. */
-static inline lv_obj_t *child_at(lv_obj_t *parent, int32_t index)
-{
-    lv_obj_t *child = parent ? lv_obj_get_child(parent, index) : NULL;
-    FAIL_FIXTURE_IF(!child, "missing child %d of %p\n", (int)index, (void *)parent);
-    return child;
-}
+FIXTURE_MEASUREMENT(inline lv_obj_t *child_at(lv_obj_t *parent, int32_t index),
+    lv_obj_t *child = parent ? lv_obj_get_child(parent, index) : NULL,
+    FAIL_FIXTURE_IF(!child, "missing child %d of %p\n", (int)index, (void *)parent),
+    child)
 
 FIXTURE_PROBE(inline lv_obj_t *row_item(lv_obj_t *page, int32_t row, int32_t index),
     child_at(child_at(page, row), index))
@@ -37,6 +35,13 @@ FIXTURE_READING(inline lv_obj_t *caption_of(lv_obj_t *control),
     lv_obj_t *label = child_at(control, 0),
     FIXTURE_REPLY(lv_obj_check_type(label, &lv_label_class), label))
 
+static inline lv_obj_t *fitted_caption(lv_obj_t *button)
+{
+    lv_obj_t *caption = caption_of(button);
+    assert(lv_obj_get_width(caption) <= lv_obj_get_content_width(button));
+    return FIXTURE_REPLY(lv_obj_get_height(caption) <= lv_obj_get_content_height(button), caption);
+}
+
 /* LVGL clamps out-of-range input. Deliver the change only for the exact
  * value requested, before a handler has a chance to change the control. */
 static inline void move_slider(lv_obj_t *slider, int32_t value)
@@ -45,11 +50,9 @@ static inline void move_slider(lv_obj_t *slider, int32_t value)
     CHECK_THEN(lv_slider_get_value(slider) == value, lv_obj_send_event(slider, LV_EVENT_VALUE_CHANGED, NULL));
 }
 
-static inline lv_obj_t *laid_out(lv_obj_t *widget)
-{
-    CHECK_THEN(widget, lv_obj_update_layout(widget));
-    return widget;
-}
+FIXTURE_READING(inline lv_obj_t *laid_out(lv_obj_t *widget),
+    CHECK_THEN(widget, lv_obj_update_layout(widget)),
+    widget)
 
 static inline lv_obj_t *layout_page(void)
 {
@@ -92,11 +95,20 @@ FIXTURE_SEQUENCE(inline void close_panel(lv_display_t *display), display,
     lv_display_delete(display),
     stop_graphics())
 
-static inline lv_area_t widget_bounds(const lv_obj_t *widget)
+FIXTURE_MEASUREMENT(inline int32_t text_width(const char *text, const lv_font_t *font),
+    lv_point_t size,
+    lv_text_get_size(&size, text, font, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE),
+    FIXTURE_REPLY(size.x > 0 && size.y > 0, size.x))
+
+FIXTURE_MEASUREMENT(inline lv_area_t widget_bounds(const lv_obj_t *widget),
+    lv_area_t box,
+    lv_obj_get_coords(widget, &box),
+    box)
+
+static inline lv_area_t panel_bounds(const lv_obj_t *widget, int32_t top)
 {
-    lv_area_t box;
-    lv_obj_get_coords(widget, &box);
-    return box;
+    lv_area_t box = widget_bounds(widget);
+    return FIXTURE_REPLY(box.x1 >= 0 && box.x2 < 320 && box.y1 >= top && box.y2 < 240, box);
 }
 
 FIXTURE_PROBE(inline bool showing(const char *name), !strcmp(screen_mgr_current_name(), name))
@@ -194,10 +206,7 @@ FIXTURE_PROBE(inline lv_obj_t *active_button(const char *key), visible_button(lo
 FIXTURE_ACTION(inline void send_click(lv_obj_t *target), target,
     lv_obj_send_event(target, LV_EVENT_CLICKED, NULL))
 
-#define EXPECT_CLICK(target, effect) do { \
-    send_click(target); \
-    assert((effect) && "after clicking " #target); \
-} while (0)
+#define EXPECT_CLICK(target, effect) EXPECT_AFTER(send_click(target), effect)
 
 /* Report the injected value together with the button that consumed it. */
 #define EXPECT_CLICK_WITH(target, field, value, effect) \
@@ -237,6 +246,22 @@ FIXTURE_ACTION(inline void send_click(lv_obj_t *target), target,
 #define EXPECT_LABEL(label, text, effect) EXPECT_STRING(lv_label_get_text(label), text, effect)
 #define EXPECT_OPEN(screen, effect) EXPECT_SCREEN(screen_mgr_push(&(screen)), effect)
 #define EXPECT_LAYOUT(object, effect) EXPECT_SCREEN(lv_obj_update_layout(object), effect)
+
+/* Both mismatch pages share this comparison. Only network jobs look up
+ * the installed material on a worker. USB reviews must already know it. */
+static inline void conflict_row(const char *type, const char *loaded, const char *target, void (*poll)(void))
+{
+    lv_obj_t *line = lv_obj_get_parent(require_visible(type));
+    WIDGET_PAIR(line, left, 1, right, 2);
+    if (poll)
+        STEP_WHILE(3000, !label_reads(left, loaded),
+                   EXPECT_AFTER(poll(), lv_obj_get_parent(require_visible(type)) == line && child_at(line, 1) == left));
+    EXPECT_AFTER(lv_obj_update_layout(line), lv_obj_get_parent(require_visible(type)) == line);
+    assert(child_at(line, 1) == left && child_at(line, 2) == right);
+    EXPECT_LABEL(left, loaded, label_reads(right, target));
+    assert(lv_obj_get_x(left) == lv_obj_get_x(require_visible("Installed")));
+    assert(lv_obj_get_x(right) == lv_obj_get_x(require_visible("File requires")));
+}
 
 FIXTURE_ACTION(inline void tap_enabled(lv_obj_t *button), button && !lv_obj_is_disabled(button), send_click(button))
 

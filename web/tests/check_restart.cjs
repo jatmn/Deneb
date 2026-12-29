@@ -4,7 +4,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const {expectFields, expectJson, expectReplies, consumeText, inject} = require('./service_fixture.cjs');
+const {expectFields, expectJson, expectReplies, consumeText, inject, primeRequest} = require('./service_fixture.cjs');
 const loadScripts = require('./load_scripts.cjs');
 const {expectMatch, expectNow, expectSettled, expectSequence} = loadScripts;
 
@@ -47,13 +47,11 @@ module.exports = async function checkRestart(root, request, web, password, cycle
         return expectSettled(await prepare(), () => fs.readFileSync(clock, 'utf8'), '100900');
     };
     const current = await delayedPrepare();
-    fs.writeFileSync(clock, '115899');
-    assert.equal((await send('PUT', current)).status, 200);
+    assert.equal((await primeRequest(clock, '115899', () => send('PUT', current))).status, 200);
     consumeText(log, 'accepted\n');
     token = await login(() => cycle(true));
     const expired = await delayedPrepare();
-    fs.writeFileSync(clock, '115900');
-    await spent(expired);
+    await primeRequest(clock, '115900', () => spent(expired));
     fs.unlinkSync(clock);
     for (const [cause, status] of [['cold-busy', 409], ['cold-lost', 409], ['fail-worker-start', 503]]) {
         const offer = await prepare();
@@ -69,8 +67,7 @@ module.exports = async function checkRestart(root, request, web, password, cycle
         });
     }
     const queued = await prepare();
-    fs.writeFileSync(pending, 'corrupt');
-    assert.equal((await send('PUT', queued)).status, 409);
+    assert.equal((await primeRequest(pending, 'corrupt', () => send('PUT', queued))).status, 409);
     fs.unlinkSync(pending);
     const hidden = await prepare();
     const pages = file('www/deneb');
@@ -114,8 +111,7 @@ module.exports = async function checkRestart(root, request, web, password, cycle
         const Deneb = loadScripts(context, 'api', 'ui', 'app', 'i18n');
         Deneb.i18n.strings = require('../www/locales/en.json');
         Deneb.ui.currentPage = 'settings';
-        for (const [, id] of Deneb.ui.pages.settings().matchAll(/id="([^"]+)"/g))
-            fields[id] = {setAttribute() {}};
+        loadScripts.mountPage(fields, Deneb.ui.pages.settings(), () => ({setAttribute() {}}), id => id !== 'status-dot');
         const button = fields['restart-button'];
         expectSettled(await Deneb.loadSettings(), () => fields['restart-card'].hidden, false);
         for (const unsafe of [{connected: false}, {bed_temp_missing: true}, {nozzle_temp_set: 200},

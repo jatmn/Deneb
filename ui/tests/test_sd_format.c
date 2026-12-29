@@ -6,53 +6,17 @@
  * storage fixture in printsvc/tests/test_sd_card.c. */
 #include "maintenance_fixture.h"
 #include "../src/screens/screen_sd_format.c"
-#include "background_action.h"
+#include "../../common/tests/sd_format_fixture.h"
 
-#define LOCK "format.lock"
-
-static bool print_starts_at_lock;
-static bool supported = true;
 static uint64_t replacement_ref;
-static uint64_t next_token = 41;
-static atomic_int offers, formats, held_during_format;
-static atomic_bool hold_format, in_format, hold_offer;
-static deneb_sd_state_t format_result = DENEB_SD_READY;
-
-STUB_RESPONSE(bool, deneb_sd_format_supported, (void), supported)
+static atomic_int held_during_format;
+static atomic_bool hold_format, in_format;
 
 bool deneb_sd_replacement_matches(uint64_t replacement, uint64_t format)
 {
     assert(replacement_ref && format == next_token);
     bool matches = replacement_ref == replacement;
     DRIVE_VALUE(replacement_ref, 0, return matches);
-}
-
-uint64_t deneb_sd_format_offer(deneb_sd_layout_t *layout)
-{
-    ++offers;
-    SLEEP_WHILE(hold_offer, 1000);
-    *layout = (deneb_sd_layout_t){.log_start = 2048, .log_sectors = 2097152,
-                                  .data_start = 2099200, .data_sectors = 5713300};
-    return next_token;
-}
-
-int deneb_sd_format_lock(void)
-{
-    /* A print admitted just before the lock: the check under it refuses. */
-    SAMPLE_WHEN(print_starts_at_lock, printing, true);
-    return deneb_background_action_exclusive(LOCK);
-}
-
-/* The caller's own descriptor must hold the exclusive lock for the whole
- * call: no job, upload or card worker can take even a shared lock. */
-static bool lock_held_by(int lock)
-{
-    int probe = deneb_background_action_share(LOCK);
-    if (probe >= 0) {
-        close(probe);
-        return false;
-    }
-    return lock >= 0 && !flock(lock, LOCK_EX | LOCK_NB);
 }
 
 deneb_sd_state_t deneb_sd_format(uint64_t token, int lock)
@@ -248,6 +212,7 @@ static void check_confirm(deneb_sd_state_t result, const char *outcome)
 int main(void)
 {
     char *root = fixture_workdir("./sd-format");
+    next_token = 41;
     start_maintenance_ui();
 
     check_warning_and_disabled();

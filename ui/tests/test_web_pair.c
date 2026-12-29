@@ -79,10 +79,9 @@ static void check_layout(void)
         lv_obj_t *label = lv_obj_get_child(card, i);
         if (lv_obj_is_hidden(label))
             continue;
-        FIXTURE_RESULT(lv_area_t area, widget_bounds(label), area.x1 >= 0 && area.x2 < 320 && area.y1 >= below);
-        below = area.y2 + 1;
+        below = panel_bounds(label, below).y2 + 1;
     }
-    FIXTURE_RESULT(lv_area_t next, widget_bounds(button("pair.new")), next.y1 >= below && next.y2 < 240);
+    panel_bounds(button("pair.new"), below);
 }
 
 enum code_request { OPEN_PAIRING, NEW_CODE };

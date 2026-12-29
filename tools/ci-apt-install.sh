@@ -167,8 +167,9 @@ install_packages() {
 selftest() {
     work=$(mktemp -d)
     trap 'rm -rf "$work"' EXIT
-    mkdir -p "$work/bin" "$work/etc/sources.list.d"
     root=$work/etc
+    sources=$root/sources.list.d
+    mkdir -p "$work/bin" "$sources"
     # Stub apt-get: record each call and the sources it would read, and fail
     # update or install on request.
     cat > "$work/bin/apt-get" <<'STUB'
@@ -178,7 +179,10 @@ parts=''
 for arg do
     case "$arg" in Dir::Etc::SourceParts=*) parts=${arg#*=} ;; esac
 done
-[ -z "$parts" ] || ls "$parts" >> "$APT_LOG"
+for file in "${parts:-/dev/null}"/*; do
+    [ -e "$file" ] || [ -L "$file" ] || continue
+    printf '%s\n' "${file##*/}"
+done >> "$APT_LOG"
 case " $* " in
     *" update "*) [ -z "${FAIL_UPDATE:-}" ] || exit 100 ;;
     *" install "*) [ -z "${FAIL_INSTALL:-}" ] || exit 100 ;;
@@ -191,16 +195,15 @@ STUB
 pkg=''
 for arg do pkg=$arg; done
 case " ${INSTALLED_PKGS:-} " in
-    *" $pkg "*)
-        printf 'install ok installed\n'
-        exit 0
-        ;;
+    *" $pkg "*) printf 'install ok installed\n' ;;
+    *) exit 1 ;;
 esac
-exit 1
 STUB
     chmod +x "$work/bin/dpkg-query"
     export APT_LOG="$work/log"
 
+    archive=http://archive.ubuntu.com/ubuntu
+    vendor=https://packages.microsoft.com/ubuntu/24.04/prod
     # The runner layout: deb822 Ubuntu sources through a mirror list, plus a
     # third-party one-line source and an empty sources.list.
     printf '%s\n' 'http://azure.archive.ubuntu.com/ubuntu/	priority:1' \
@@ -208,28 +211,30 @@ STUB
     printf '%s\n' 'Types: deb' "URIs: mirror+file:$root/apt-mirrors.txt" \
         'Suites: noble noble-updates' 'Components: main universe' '' \
         'Types: deb' 'URIs: http://security.ubuntu.com/ubuntu' 'Suites: noble-security' \
-        'Components: main universe' > "$root/sources.list.d/ubuntu.sources"
-    printf '%s\n' 'deb [arch=amd64 signed-by=/k.gpg] https://packages.microsoft.com/ubuntu/24.04/prod noble main' \
-        > "$root/sources.list.d/microsoft-prod.list"
+        'Components: main universe' > "$sources/ubuntu.sources"
+    printf '%s\n' "deb [arch=amd64 signed-by=/k.gpg] $vendor noble main" \
+        > "$sources/microsoft-prod.list"
     printf '%s\n' '# Ubuntu sources moved to ubuntu.sources' > "$root/sources.list"
 
-    run() {
-        : > "$APT_LOG"
-        PATH="$work/bin:$PATH" CI_APT_ROOT="$root" CI_APT_SUDO='' "$@" > "$work/out" 2>&1
-    }
     fail() {
         cat "$work/out" "$APT_LOG" >&2
         echo "FAIL: $1" >&2
         exit 1
     }
 
-    reject_install() {
-        reason=$1
-        shift
-        if run env "$@"; then fail "$reason"; fi
+    expect_install() {
+        expected=$1
+        reason=$2
+        shift 2
+        : > "$APT_LOG"
+        status=0
+        PATH="$work/bin:$PATH" CI_APT_ROOT="$root" CI_APT_SUDO='' sh "$0" "$@" > "$work/out" 2>&1 || status=$?
+        [ "$status" = "$expected" ] && return 0
+        [ "$status" = 0 ] || [ "$expected" = 0 ] || fail "expected exit $expected, got $status"
+        fail "$reason"
     }
 
-    run env sh "$0" lighttpd unzip || fail "a clean update and install failed"
+    expect_install 0 "a clean update and install failed" lighttpd unzip
     opts="-o Acquire::Retries=3 -o Dir::Etc::SourceList=/dev/null -o Dir::Etc::SourceParts="
     index_opts="-o Acquire::Languages=none -o Acquire::IndexTargets::deb::DEP-11::DefaultEnabled=false -o Acquire::IndexTargets::deb::CNF::DefaultEnabled=false"
     grep -q "^${opts}[^ ]* ${index_opts} update --error-on=any\$" "$APT_LOG" ||
@@ -240,75 +245,68 @@ STUB
     ! grep -q 'microsoft' "$APT_LOG" || fail "a third-party source reached apt"
     echo "PASS: update and install use only Ubuntu sources, with retries and a strict update"
 
-    run env INSTALLED_PKGS="unzip" sh "$0" lighttpd unzip || fail "filtering already-installed packages failed"
+    INSTALLED_PKGS="unzip" expect_install 0 "filtering already-installed packages failed" lighttpd unzip
     grep -q "^${opts}[^ ]* install --no-install-recommends lighttpd\$" "$APT_LOG" ||
         fail "already-installed package was still passed to apt-get install"
     echo "PASS: already-installed packages are omitted from apt-get install"
 
-    run env INSTALLED_PKGS="lighttpd unzip" sh "$0" lighttpd unzip || fail "all-installed skip failed"
+    INSTALLED_PKGS="lighttpd unzip" expect_install 0 "all-installed skip failed" lighttpd unzip
     [ ! -s "$APT_LOG" ] || fail "apt-get ran when every requested package was already installed"
     echo "PASS: apt-get is skipped when all requested packages are already installed"
 
-    reject_install "a failed Ubuntu update was accepted" FAIL_UPDATE=1 sh "$0" lighttpd
+    FAIL_UPDATE=1 expect_install 100 "a failed Ubuntu update was accepted" lighttpd
     ! grep -q ' install ' "$APT_LOG" || fail "install ran after a failed update"
     echo "PASS: a failed Ubuntu update fails before installing"
 
-    reject_install "a failed install was accepted" FAIL_INSTALL=1 sh "$0" lighttpd
+    FAIL_INSTALL=1 expect_install 100 "a failed install was accepted" lighttpd
     echo "PASS: a failed install fails"
 
     # A one-line sources.list mixing Ubuntu and another host is not used.
-    printf '%s\n' 'deb http://archive.ubuntu.com/ubuntu noble main' \
+    printf '%s\n' "deb $archive noble main" \
         'deb http://evil.example/ubuntu.com/ubuntu noble main' > "$root/sources.list"
-    run env sh "$0" lighttpd || fail "the mixed sources.list case failed"
+    expect_install 0 "the mixed sources.list case failed" lighttpd
     grep -q 'Dir::Etc::SourceList=/dev/null' "$APT_LOG" || fail "a mixed sources.list was used"
     echo "PASS: a source with any non-Ubuntu URI is skipped"
 
+    deb822() {
+        printf '%s\n' 'Types: deb' "$@" 'Suites: noble' 'Components: main'
+    }
+
     # APT folds indented lines into the URIs field, past comment lines.
-    printf '%s\n' 'Types: deb' 'URIs: http://archive.ubuntu.com/ubuntu' '# folded below' \
-        ' https://packages.microsoft.com/ubuntu/24.04/prod' 'Suites: noble' 'Components: main' \
-        > "$root/sources.list.d/folded.sources"
-    printf '%s\n' 'Types: deb' 'uris: http://archive.ubuntu.com/ubuntu' \
-        '	http://security.ubuntu.com/ubuntu' 'Suites: noble' 'Components: main' \
-        > "$root/sources.list.d/folded-ubuntu.sources"
-    run env sh "$0" lighttpd || fail "the folded URIs case failed"
+    deb822 "URIs: $archive" '# folded below' " $vendor" > "$sources/folded.sources"
+    deb822 "uris: $archive" '	http://security.ubuntu.com/ubuntu' > "$sources/folded-ubuntu.sources"
+    expect_install 0 "the folded URIs case failed" lighttpd
     ! grep -qx 'folded.sources' "$APT_LOG" || fail "a folded third-party URI reached apt"
     grep -qx 'folded-ubuntu.sources' "$APT_LOG" || fail "a folded all-Ubuntu URIs field was skipped"
-    rm -f "$root/sources.list.d/folded.sources" "$root/sources.list.d/folded-ubuntu.sources"
+    rm -f "$sources/folded.sources" "$sources/folded-ubuntu.sources"
     echo "PASS: folded deb822 URIs are checked line by line"
 
     # APT also accepts a field with no space after the colon.
-    printf '%s\n' 'Types: deb' 'URIs: http://archive.ubuntu.com/ubuntu' 'Suites: noble' \
-        'Components: main' '' 'Types: deb' 'URIs:https://packages.microsoft.com/ubuntu/24.04/prod' \
-        'Suites: noble' 'Components: main' > "$root/sources.list.d/nospace.sources"
-    run env sh "$0" lighttpd || fail "the unspaced URIs case failed"
+    deb822 "URIs: $archive" 'Suites: noble' 'Components: main' '' \
+        'Types: deb' "URIs:$vendor" > "$sources/nospace.sources"
+    expect_install 0 "the unspaced URIs case failed" lighttpd
     ! grep -qx 'nospace.sources' "$APT_LOG" || fail "an unspaced third-party URIs field reached apt"
-    rm -f "$root/sources.list.d/nospace.sources"
+    rm -f "$sources/nospace.sources"
     echo "PASS: any URI in the file must be Ubuntu, however the field is written"
 
     # A one-line source ends at "#", except inside [options]. In deb822 only a
     # column-0 "#" starts a comment.
-    printf '%s\n' '# https://packages.microsoft.com/ubuntu/24.04/prod' \
-        'deb http://archive.ubuntu.com/ubuntu noble main # See https://launchpad.net/ubuntu' \
-        > "$root/sources.list.d/commented.list"
-    printf '%s\n' 'deb http://archive.ubuntu.com/ubuntu noble main' \
-        'deb [signed-by=/k#x.gpg] https://packages.microsoft.com/ubuntu/24.04/prod noble main' \
-        > "$root/sources.list.d/bracket.list"
-    printf '%s\n' 'Types: deb' 'URIs: http://archive.ubuntu.com/ubuntu # https://packages.microsoft.com/ubuntu/24.04/prod' \
-        'Suites: noble' 'Components: main' > "$root/sources.list.d/hash.sources"
-    run env sh "$0" lighttpd || fail "the comment cases failed"
+    printf '%s\n' "# $vendor" "deb $archive noble main # See https://launchpad.net/ubuntu" > "$sources/commented.list"
+    printf '%s\n' "deb $archive noble main" "deb [signed-by=/k#x.gpg] $vendor noble main" > "$sources/bracket.list"
+    deb822 "URIs: $archive # $vendor" > "$sources/hash.sources"
+    expect_install 0 "the comment cases failed" lighttpd
     grep -qx 'commented.list' "$APT_LOG" || fail "a one-line source with a commented-out URI was skipped"
     ! grep -qx 'bracket.list' "$APT_LOG" || fail "a third-party URI after a \"#\" in [options] reached apt"
     ! grep -qx 'hash.sources' "$APT_LOG" || fail "a third-party URI after a \"#\" in a deb822 field reached apt"
-    rm -f "$root/sources.list.d/commented.list" "$root/sources.list.d/bracket.list" \
-        "$root/sources.list.d/hash.sources"
+    rm -f "$sources/commented.list" "$sources/bracket.list" "$sources/hash.sources"
     echo "PASS: comments are skipped the way APT reads each format"
 
-    rm -f "$root/sources.list.d/ubuntu.sources"
-    reject_install "no Ubuntu sources was accepted" sh "$0" lighttpd
+    rm -f "$sources/ubuntu.sources"
+    expect_install 1 "no Ubuntu sources was accepted" lighttpd
     grep -q 'No Ubuntu-only apt sources' "$work/out" || fail "missing sources were not reported"
     echo "PASS: no Ubuntu sources is an error"
 
-    reject_install "no packages was accepted" sh "$0"
+    expect_install 2 "no packages was accepted"
     echo "PASS: no packages is a usage error"
     echo "CI apt install self-test: PASS"
 }

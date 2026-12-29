@@ -29,15 +29,26 @@ FIXTURE_SEQUENCE(inline void reset_job_fixture(deneb_print_service_t *svc), svc,
     EXPECT_AFTER(deneb_print_service_close(svc), svc->job_stream.fd < 0),
     deneb_print_service_init(svc))
 
+/* Hold both clocks fixed while the record worker finishes its pass. */
+static inline void settle_service(deneb_print_service_t *svc, long long now_ms, long long wall_s)
+{
+    do {
+        deneb_print_service_poll_record(svc, now_ms, wall_s);
+        usleep(200);
+    } while (svc->record.pass);
+}
+
 /* Accept the full payload. Only the terminator is outside the packet. */
 enum { FAKE_MAX_PAYLOAD = 96 };
 typedef char fake_command_t[FAKE_MAX_PAYLOAD + 1];
 
 /* A numbered controller reply has five payload bytes and two CRC digits.
  * The flow parser sees a bare packet, the serial peer terminates the line. */
-FIXTURE_ACTION(inline void format_sync_packet(char code, uint8_t seq, uint8_t space, char out[static 8]),
-    snprintf(out, 8, "%c%02X%02X", code, seq, space) == 5,
-    assert(snprintf(out + 5, 3, "%02X", deneb_crc8((const uint8_t *)out, 5)) == 2))
+static inline void format_sync_packet(char code, uint8_t seq, uint8_t space, char out[static 8])
+{
+    assert(snprintf(out, 8, "%c%02X%02X", code, seq, space) == 5);
+    assert(snprintf(out + 5, 3, "%02X", deneb_crc8((const uint8_t *)out, 5)) == 2);
+}
 
 static inline void format_sync_line(char code, uint8_t seq, uint8_t space, char out[static 9])
 {
@@ -108,11 +119,23 @@ static inline void acknowledge_inflight(deneb_flow_control_t *flow, uint8_t *res
 #define EXPECT_REFUSED(service, request, reply, effect) \
     EXPECT_SERVICE(service, IPC_REPLY(service, request, reply) < 0, effect)
 
-/* Only inspect the wire data once the serializer has emitted bytes. */
+/* Reject truncated counts and embedded NULs before treating a response
+ * as text. The status parser must see exactly as many bytes as the peer. */
+static inline int emitted_text(int written, const char *out, size_t capacity)
+{
+    assert(written > 0 && (size_t)written < capacity);
+    assert(memchr(out, 0, (size_t)written + 1) == out + written);
+    return written;
+}
+
+#define STATUS_FRAME(status, out) \
+    emitted_text(deneb_status_serialize_frame(status, TEXT_BUFFER(out)), TEXT_BUFFER(out))
+#define STATUS_PAYLOAD(status, out) \
+    emitted_text(deneb_status_serialize_payload(status, TEXT_BUFFER(out)), TEXT_BUFFER(out))
 #define EXPECT_FRAME(status, frame, effect) \
-    EXPECT_POSITIVE(deneb_status_serialize_frame((status), (frame), sizeof(frame)), (effect))
+    EXPECT_AFTER(STATUS_FRAME(status, frame), effect)
 #define EXPECT_PAYLOAD(status, payload, effect) \
-    EXPECT_POSITIVE(deneb_status_serialize_payload((status), (payload), sizeof(payload)), (effect))
+    EXPECT_AFTER(STATUS_PAYLOAD(status, payload), effect)
 
 #define EXPECT_SNAPSHOT(state, payload, retained, when, effect) \
     EXPECT_AFTER(APPLY_SNAPSHOT(state, payload, retained, when), effect)
@@ -123,7 +146,7 @@ static inline void acknowledge_inflight(deneb_flow_control_t *flow, uint8_t *res
                                           sizeof(retained), NULL, (when)) == 0)
 
 #define ROUND_TRIP_STATUS(status, payload, state, retained, when) do { \
-    assert(deneb_status_serialize_payload(&(status), (payload), sizeof(payload)) > 0); \
+    STATUS_PAYLOAD(&(status), payload); \
     APPLY_SNAPSHOT(state, payload, retained, when); \
 } while (0)
 

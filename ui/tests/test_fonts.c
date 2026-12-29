@@ -4,11 +4,9 @@
 /* Exercise the same UTF-8 decoding and English fallback as the panel. */
 #include "../src/locale.c"
 
-static bool renders(const lv_font_t *font, uint32_t cp)
+static bool renders(const lv_font_t *font, uint32_t cp, lv_font_glyph_dsc_t glyph)
 {
-    lv_font_glyph_dsc_t glyph = {0};
-    if (!lv_font_get_glyph_dsc(font, &glyph, cp, 0) || glyph.is_placeholder ||
-        !glyph.resolved_font || !glyph.adv_w)
+    if (glyph.is_placeholder || !glyph.resolved_font || !glyph.adv_w)
         return false;
     if (cp == ' ')
         return true;
@@ -33,15 +31,6 @@ static bool renders(const lv_font_t *font, uint32_t cp)
     return visible;
 }
 
-/* The fallback is a CJK face. Its Latin punctuation, such as U+2019 and
- * U+2026, fills a whole ideograph cell and leaves a gap inside a word. */
-static bool full_width(const lv_font_t *font, uint32_t cp, unsigned px)
-{
-    lv_font_glyph_dsc_t glyph = {0};
-    return cp < 0x2E80 && lv_font_get_glyph_dsc(font, &glyph, cp, 0) &&
-           glyph.resolved_font != font && glyph.adv_w >= px;
-}
-
 static bool check(const char *name, const char *key, const char *text, bool catalog)
 {
     bool ok = true;
@@ -51,12 +40,15 @@ static bool check(const char *name, const char *key, const char *text, bool cata
         if (cp == '\n' || cp == '\r')
             continue;
         for (unsigned f = 0; f < 3; ++f) {
-            if (!renders(fonts[f], cp)) {
-                fprintf(stderr, "%s %s: U+%04X missing at %u px\n", name, key, cp, 12 + 2 * f);
+            lv_font_glyph_dsc_t glyph = {0};
+            unsigned px = 12 + 2 * f;
+            if (!lv_font_get_glyph_dsc(fonts[f], &glyph, cp, 0) || !renders(fonts[f], cp, glyph)) {
+                fprintf(stderr, "%s %s: U+%04X missing at %u px\n", name, key, cp, px);
                 ok = false;
-            } else if (catalog && full_width(fonts[f], cp, 12 + 2 * f)) {
+            } else if (catalog && cp < 0x2E80 && glyph.resolved_font != fonts[f] && glyph.adv_w >= px) {
+                /* CJK punctuation such as U+2019 leaves a gap inside a Latin word. */
                 fprintf(stderr, "%s %s: U+%04X is as wide as an ideograph at %u px. Use ASCII.\n",
-                        name, key, cp, 12 + 2 * f);
+                        name, key, cp, px);
                 ok = false;
             }
         }

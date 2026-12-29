@@ -11,14 +11,11 @@ static int fragment;
 static const char *host_guid, *deneb_guid, *address;
 static int command_status;
 static uint16_t pixels[240][320];
-WRAP_HOST_CALL(ssize_t, read, int fd, void *data, size_t length)
-{
+INTERCEPT_CALL(ssize_t, read, (int fd, void *data, size_t length), (fd, data, length),
     if (fragment) {
         FAIL_SYSCALL_WHEN(++read_calls == 1, EINTR);
         SAMPLE_WHEN(length > 3, length, 3);
-    }
-    return __real_read(fd, data, length);
-}
+    })
 
 /* Keep the real shared identity selection and normalization in the test. */
 WRAP_HOST_CALL(FILE *, popen, const char *command, const char *mode)
@@ -55,7 +52,7 @@ static void check_id(const char *id, bool expect_code)
         assert(lv_obj_check_type(qr, &lv_qrcode_class) && lv_qrcode_is_render_valid(qr));
         lv_obj_scroll_to_view_recursive(frame, LV_ANIM_OFF);
         lv_refr_now(NULL);
-        FIXTURE_RESULT(lv_area_t box, widget_bounds(frame), box.x1 >= 0 && box.x2 < 320 && box.y1 >= 32 && box.y2 < 240);
+        lv_area_t box = panel_bounds(frame, 32);
         /* A white quiet zone and the first black finder square must survive
          * the indexed bitmap to RGB565 conversion on the actual display. */
         EXPECT_RANGE(int, x, 0, 16, pixels[box.y1 + 16][box.x1 + x] == 0xffff);

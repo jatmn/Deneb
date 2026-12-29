@@ -16,8 +16,6 @@ enum { HOMES = DENEB_COMMAND_HOMES_FIRST, SHORT = DENEB_COMMAND_SHORTENED, REFUS
 
 static const double end[] = {223, 220, 207};
 static const char axes[] = "XYZ";
-static fake_connect_t f;
-static deneb_print_service_t svc;
 
 WRAP_RESPONSE(int, deneb_macro_resolve, (const char *name, char *path, size_t size),
     snprintf(path, size, "%s/%s", DENEB_MACRO_SOURCE, name) < (int)size ? 0 : -1)
@@ -25,7 +23,7 @@ WRAP_RESPONSE(int, deneb_macro_resolve, (const char *name, char *path, size_t si
 static void run(int turns)
 {
     while (turns-- > 0) {
-        EXPECT_AFTER(fake_turn(&f, &svc, 20), !f.swept);
+        EXPECT_AFTER(fake_turn(20), !f.swept);
         for (int i = 0; i < 3; ++i) {
             /* Further out the controller stops with ER206. */
             assert(f.pos[i] >= -50 && f.pos[i] <= end[i] + 50);
@@ -40,7 +38,7 @@ static void run(int turns)
 /* The controller calls any place 0/0/0 when it starts. */
 static void power_on(void)
 {
-    fake_start(&f, &svc);
+    fake_start();
     f.at[0] = 100, f.at[1] = 120, f.at[2] = 147;
     run(5);
 }
@@ -59,18 +57,16 @@ static int command(const char *frame)
 static int macro(const char *lines)
 {
     char reply[256];
-    put("range.gcode", lines);
+    fixture_write_fd(open("range.gcode", O_WRONLY | O_CREAT | O_TRUNC, 0666), lines, strlen(lines));
     EXPECT_AFTER((void)deneb_gcode_control_run_file(&svc, "range.gcode", TEXT_BUFFER(reply)), !remove("range.gcode"));
     run(30);
     return reply_result(reply);
 }
 
-static int jog(char axis, float distance)
-{
-    FIXTURE_OUTPUT(deneb_gcode_jog_sequence_t seq, !deneb_gcode_build_jog_sequence(axis, distance, &seq));
-    FIXTURE_OUTPUT(char frame[160], deneb_command_format_gcode(seq.lines, 3, frame, sizeof(frame)) > 0);
-    return command(frame);
-}
+FIXTURE_MEASUREMENT(int jog(char axis, float distance),
+    FIXTURE_OUTPUT(deneb_gcode_jog_sequence_t seq, !deneb_gcode_build_jog_sequence(axis, distance, &seq)),
+    FIXTURE_OUTPUT(char frame[160], deneb_command_format_gcode(seq.lines, 3, frame, sizeof(frame)) > 0),
+    command(frame))
 
 /* What the Web service sends for a position request. */
 static int api(const char *json)
@@ -121,7 +117,7 @@ static void test_unknown_position(void)
     EXPECT_AFTER(CHECK_HOMING(jog('X', 10) == HOMES, "G28 Z", "G28 X"), at_position(10, 120, 207));
     EXPECT_AFTER(CHECK_HOMING(jog('Y', -10) == HOMES, "G28 Y"), at_position(10, 210, 207));
     CHECK_HOMING(jog('X', 1) == 0 && jog('Y', -1) == 0 && jog('Z', -1) == 0, NULL);
-    CHECK_THEN(at_position(11, 209, 206), fake_stop(&f, &svc));
+    CHECK_THEN(at_position(11, 209, 206), fake_stop());
 
     /* The buttons for the build plate, and both head axes in one move. */
     EXPECT_AFTER(power_on(), command(UP) == HOMES);
@@ -130,18 +126,18 @@ static void test_unknown_position(void)
     EXPECT_TRANSITION(command(DOWN) == 0 && command(DOWN) == SHORT, NOT_HOMED(from), at_position(100, 120, 207));
     assert(command("GCODE<[\"G90\",\"G1 X20 Y30 Z40 F9000\"]") == HOMES);
     EXPECT_AFTER(HOMED(from, "G28 X Y"), at_position(20, 30, 40));
-    fake_stop(&f, &svc);
+    fake_stop();
 
     /* A first move toward the switch ends there. */
     EXPECT_AFTER(power_on(), jog('Z', 10) == (HOMES | SHORT));
     assert(jog('X', -10) == (HOMES | SHORT));
     EXPECT_RESULT(jog('Y', 10), (HOMES | SHORT), at_position(0, 220, 207));
-    fake_stop(&f, &svc);
+    fake_stop();
 }
 
 static void test_axis_ends(void)
 {
-    EXPECT_AFTER(power_on(), command(CENTER) == 0);
+    FAKE_SESSION(EXPECT_AFTER(power_on(), command(CENTER) == 0));
     EXPECT_AFTER(HOMED(0, "G28 X Y Z"), at_position(105, 0, 207));
     /* The report: Home, then +50 mm in X three times. */
     assert(jog('X', 50) == 0 && jog('X', 50) == 0);
@@ -156,7 +152,6 @@ static void test_axis_ends(void)
     CHECK_THEN(at_position(223, 12.5, 0) && f.feed == 1200, HOMED(0, "G28 X Y Z"));
     assert(command("GCODE<[\"G1 Xnan\"]") == REFUSED && command("GCODE<[\"G1 Yinf\"]") == REFUSED);
     EXPECT_RESULT(jog('X', -1), 0, at_position(222, 12.5, 0));
-    fake_stop(&f, &svc);
 }
 
 /* A print that heats up at the front, whatever it finds in the controller. */
@@ -166,7 +161,7 @@ static void job(const char *lines)
     bool parked = false;
     EXPECT_AFTER(put("range.gcode", lines), !IPC_REPLY(&svc, "JOB<{\"file\":\"range.gcode\"}", reply));
     for (int i = 0; i < 2000 && svc.status.state != DENEB_PRINT_STATE_COMPLETE; ++i) {
-        fake_turn(&f, &svc, 20);
+        fake_turn(20);
         REQUIRE_BEFORE_IF(!strcmp(f.log[f.count - 1], "G0 X105 Y0 F9000"),
             at_position(105, 0, 207) && !f.swept, parked = true);
     }
@@ -180,7 +175,7 @@ static void test_head_homing(void)
 {
     FOR_EACH_TEXT(line, "G28", "G28 X", "G28 Y", "G28 X Y", "G28 Y0") {
         char *frame = fixture_text(64, "GCODE<[\"%s\"]", line);
-        EXPECT_AFTER(power_on(), command(frame) == HOMES);
+        FAKE_SESSION(EXPECT_AFTER(power_on(), command(frame) == HOMES));
         HOMED(0, "G28 Z", line);
         CHECK_HOMING(command(frame) == 0, line);
         assert(jog('Z', -1) == 0);
@@ -188,14 +183,12 @@ static void test_head_homing(void)
         assert(command("GCODE<[\"M84 Z\"]") == 0);
         size_t from = f.count;
         EXPECT_TRANSITION(command(frame) == HOMES, HOMED(from, "G28 Z", line), f.at[2] == 207);
-        fake_stop(&f, &svc);
     }
     /* The controller lowers the plate for these by itself. */
     FOR_EACH_TEXT(homing_line, "G28 Z", "G28 X Z", "G28 X Y Z", "G28 X0 Y0 Z0") {
         char *frame = fixture_text(64, "GCODE<[\"%s\"]", homing_line);
-        EXPECT_AFTER(power_on(), command(frame) == 0);
+        FAKE_SESSION(EXPECT_AFTER(power_on(), command(frame) == 0));
         HOMED(0, homing_line);
-        fake_stop(&f, &svc);
     }
 }
 
@@ -213,17 +206,16 @@ static void test_plate_first(void)
             HOMED(from, "G28 Z", "G28");
         else
             HOMED(from, "G28 X Y Z");
-        CHECK_THEN(at_position(request ? 0 : 105, request ? 220 : 0, 207), fake_stop(&f, &svc));
+        CHECK_THEN(at_position(request ? 0 : 105, request ? 220 : 0, 207), fake_stop());
     }
-    power_on();
+    FAKE_SESSION(power_on());
     DRIVE_VALUE(f.at[2], 5, job("G1 X10 Y10 Z5 F6000\n"));
-    fake_stop(&f, &svc);
 }
 
 /* The position request of the Web API, from its JSON text to the controller. */
 static void test_api_position(void)
 {
-    EXPECT_AFTER(power_on(), api("{\"z\":10}") == HOMES);
+    FAKE_SESSION(EXPECT_AFTER(power_on(), api("{\"z\":10}") == HOMES));
     EXPECT_AFTER(HOMED(0, "G28 Z"), at_position(100, 120, 10) && f.feed == 9000);
     assert(api("{\"x\":105.25,\"y\":12.345,\"z\":100.004,\"speed\":12.5}") == HOMES);
     assert(at_position(105.25, 12.345, 100.004) && f.feed == 750);
@@ -231,17 +223,15 @@ static void test_api_position(void)
     EXPECT_RESULT(api("{\"x\":-0.0,\"y\":219.999,\"z\":0.05}"), 0, at_position(0, 219.999, 0.05));
     assert(api("{\"x\":123.456,\"speed\":300}") == 0 && f.feed == 18000);
     CHECK_THEN(at_position(123.456, 219.999, 0.05), NOT_HOMED(from));
-    fake_stop(&f, &svc);
 }
 
 /* A home offset of one print does not move the next one. */
 static void test_offset_before_job(void)
 {
-    power_on();
+    FAKE_SESSION(power_on());
     EXPECT_AFTER(job("M206 X10 Y-5 Z-3\nG1 X10 Y10 Z5 F6000\n"), f.offset[0] == 10);
     job("G1 X10 Y10 Z5 F6000\n");
     EXPECT_RANGE(int, i, 0, 3, f.offset[i] == 0);
-    fake_stop(&f, &svc);
 }
 
 /* Everything after which the head or the plate can stand somewhere else. */
@@ -250,7 +240,7 @@ static void test_position_lost(void)
     char reply[256];
     size_t from;
 
-    EXPECT_AFTER(power_on(), command(RELEASE) == 0);
+    FAKE_SESSION(EXPECT_AFTER(power_on(), command(RELEASE) == 0));
     CHECK_HOMING(jog('Z', -50) == HOMES, "G28 Z");
     CHECK_HOMING(command("GCODE<[\"M107\"]") == 0 && jog('Z', -1) == 0, NULL);
     assert(command("GCODE<[\"M18 Z\"]") == 0 && jog('Z', -1) == HOMES);
@@ -280,7 +270,7 @@ static void test_position_lost(void)
 
     /* Stop interrupts a move somewhere on its way. */
     assert(!IPC_REPLY(&svc, "GCODE<[\"G91\",\"G1 Z-50 F300\",\"G90\"]", reply));
-    EXPECT_AFTER(fake_turn(&f, &svc, 20), !IPC_REPLY(&svc, "ABORT<{}", reply));
+    EXPECT_AFTER(fake_turn(20), !IPC_REPLY(&svc, "ABORT<{}", reply));
     EXPECT_AFTER(run(60), svc.status.manual_state == DENEB_MANUAL_CANCELLED);
     CHECK_HOMING(jog('Z', -1) == HOMES, "G28 Z");
 
@@ -309,7 +299,6 @@ static void test_position_lost(void)
     WITH_OVERRIDE(svc.status.fault, 1, 0, run(5));
     svc.status.state = DENEB_PRINT_STATE_IDLE;
     EXPECT_INPUT(svc.status.manual_state, DENEB_MANUAL_COMPLETE, run(5), jog('Z', -1) == HOMES);
-    fake_stop(&f, &svc);
 }
 
 /* A mode that one request sets counts for the next one, until it is lost. */
@@ -327,7 +316,7 @@ static void test_mode_alone(void)
         for (size_t i = 0; i < sizeof(moves) / sizeof(moves[0]); ++i) {
             char frame[64];
             long axis = strchr(axes, moves[i].move[3]) - axes;
-            EXPECT_AFTER(power_on(), command("GCODE<[\"G91\"]") == 0);
+            FAKE_SESSION(EXPECT_AFTER(power_on(), command("GCODE<[\"G91\"]") == 0));
             if (between == G90) {
                 assert(command("GCODE<[\"G90\"]") == 0);
             } else if (between == RESTART) {
@@ -345,7 +334,6 @@ static void test_mode_alone(void)
                 EXPECT_FLAG(fabs(f.at[axis] - want) < 0.001, true, svc.manual_position.at[axis] == (float)want);
                 assert(f.relative == (between == NOTHING));
             }
-            fake_stop(&f, &svc);
         }
 }
 
@@ -362,7 +350,7 @@ static void test_macros_after_mode(void)
             continue;
         read_fixture_text(fixture_format(path, "%s/%s", DENEB_MACRO_SOURCE, entry->d_name), lines, sizeof(lines) - 1);
         for (int relative = 0; relative < 2; ++relative) {
-            EXPECT_AFTER(power_on(), command("GCODE<[\"G90\",\"G1 X50 Y60 Z70 F6000\"]") == HOMES);
+            FAKE_SESSION(EXPECT_AFTER(power_on(), command("GCODE<[\"G90\",\"G1 X50 Y60 Z70 F6000\"]") == HOMES));
             assert(command(relative ? "GCODE<[\"G91\"]" : "GCODE<[\"G90\"]") == 0);
             size_t from = f.count;
             /* This one homes the head with the plate still up. */
@@ -371,30 +359,28 @@ static void test_macros_after_mode(void)
                 moves |= deneb_manual_position_needed(f.log[from]);
             assert(!moves || (!f.relative && !svc.manual_position.relative));
             memcpy(place[relative], f.at, sizeof(place[0]));
-            fake_stop(&f, &svc);
         }
         CHECK_THEN(!memcmp(place[0], place[1], sizeof(place[0])), moving += moves);
     }
     assert(!closedir(dir) && moving >= 10);
 }
 
-static void random_line(char *line, size_t size)
+static size_t random_line(char *line, size_t size)
 {
     static const char *const fixed[] = {
         "G90", "G91", "G90", "G91", "G28", "G28 X", "G28 Y", "G28 Z", "G28 X Y", "G28 X0 Z0",
         "M84", "M84 X", "M18 Y", "M84 Z", "M84 X Z", "M84 E", "M107"
     };
     size_t pick = (size_t)(fixture_sample() * 2 * sizeof(fixed) / sizeof(fixed[0]));
-    if (pick < sizeof(fixed) / sizeof(fixed[0])) {
-        snprintf(line, size, "%s", fixed[pick]);
-        return;
-    }
-    size_t len = (size_t)snprintf(line, size, fixture_sample() < 0.5 ? "G0" : "G1");
+    if (pick < sizeof(fixed) / sizeof(fixed[0]))
+        return fixture_count(snprintf(line, size, "%s", fixed[pick]), size);
+    size_t len = fixture_count(snprintf(line, size, fixture_sample() < 0.5 ? "G0" : "G1"), size);
     /* No E: a macro that moves filament is refused. */
     for (const char *axis = "XYZ"; *axis; ++axis)
         if (fixture_sample() < 0.4)
-            len += (size_t)snprintf(line + len, size - len, " %c%.2f", *axis,
-                                    fixture_sample() * 340 - 60);
+            len += fixture_count(snprintf(line + len, size - len, " %c%.2f", *axis, fixture_sample() * 340 - 60),
+                                 size - len);
+    return len;
 }
 
 /* Where the head and the plate should be, by the rules alone. */
@@ -462,13 +448,15 @@ static void test_random_requests(void)
         RUN_TABLE(i, f.homed, SAMPLE_WHEN(!f.homed[i], f.at[i], fixture_sample() * end[i]));
 
         bool relative = want.relative, ready = p->ready;
-        char lines[256] = "";
+        char lines[256];
+        size_t used = 0;
         for (int count = 1 + (int)(fixture_sample() * 4); count > 0; --count) {
-            size_t len = strlen(lines);
-            random_line(lines + len, sizeof(lines) - len - 1);
-            place_after(&want, lines + len);
-            strcat(lines, "\n");
+            size_t n = random_line(lines + used, sizeof(lines) - used - 1);
+            place_after(&want, lines + used);
+            used += n;
+            lines[used++] = '\n';
         }
+        lines[used] = 0;
         f.count = 0;
         FIXTURE_RESULT(int result, macro(lines), result >= 0);
         notes |= (unsigned)result;
@@ -483,7 +471,7 @@ static void test_random_requests(void)
         EXPECT_RESULT(p->relative, want.relative, !p->ready || (f.relative == want.relative && !f.offset[2]));
     }
     /* Both notes, many moves, and G91 before the first of them. */
-    CHECK_THEN(moved > 4000 && notes == (HOMES | SHORT) && alone > 10, fake_stop(&f, &svc));
+    CHECK_THEN(moved > 4000 && notes == (HOMES | SHORT) && alone > 10, fake_stop());
 }
 
 /* The controller starts again after so many turns of a jog, and takes the next
@@ -493,20 +481,19 @@ static void test_restart_during_move(void)
     static const char first[] = "GCODE<[\"G91\",\"G1 Z-50 F300\",\"G90\"]";
     for (int turns = 0; turns < 3; ++turns)
         for (int homed = 0; homed < 2; ++homed) {
-            power_on();
+            FAKE_SESSION(power_on());
             EXPECT_WHEN(homed, command(CENTER) == 0);
             FIXTURE_OUTPUT(char reply[256], !IPC_REPLY(&svc, first, reply));
-            RUN_STEPS(turns, fake_turn(&f, &svc, 20));
+            RUN_STEPS(turns, fake_turn(20));
             FIXTURE_RESULT(bool busy, svc.gcode_queue_active, busy || turns);
             fake_restart(&f);
             size_t from = f.count;
-            RUN_STEPS(100, fake_turn(&f, &svc, 20));
+            RUN_STEPS(100, fake_turn(20));
             NOT_HOMED(from);
             for (; from < f.count; ++from)
                 assert(strncmp(f.log[from], "G1", 2));
             assert(svc.status.state == (busy ? DENEB_PRINT_STATE_ERROR : DENEB_PRINT_STATE_IDLE));
             assert(svc.status.manual_state == (busy ? DENEB_MANUAL_ERROR : DENEB_MANUAL_COMPLETE));
-            fake_stop(&f, &svc);
         }
 }
 
@@ -516,7 +503,7 @@ static void test_lines(void)
 {
     size_t from;
 
-    EXPECT_AFTER(power_on(), command(CENTER) == 0);
+    FAKE_SESSION(EXPECT_AFTER(power_on(), command(CENTER) == 0));
     from = f.count;
     FOR_EACH_TEXT(input,
         "G92 X0", "G92 Z5", "G92", "G28 Z10", "G28 X0 Y5", "M206 Z1", "M0206 X1", "M206",
@@ -550,7 +537,6 @@ static void test_lines(void)
             assert(command("GCODE<[\"G90\",\"G1 X223 Y20 Z200\"]") == HOMES);
         }
     }
-    fake_stop(&f, &svc);
 }
 
 static uint64_t level(unsigned step, uint64_t previous)
@@ -564,7 +550,7 @@ static uint64_t level(unsigned step, uint64_t previous)
 /* The wizard homes by itself, and its first step only. */
 static void test_level(void)
 {
-    power_on();
+    FAKE_SESSION(power_on());
     FIXTURE_RESULT(uint64_t id, level(DENEB_BUILDPLATE_LEVEL_STEP_1, 0), id);
     EXPECT_AFTER(HOMED(0, "G28 Z", "G28 X Y"), at_position(122, 216, 0.1));
     EXPECT_FLAG((id = level(DENEB_BUILDPLATE_LEVEL_STEP_2, id)), true, at_position(222, 40, 0.1));
@@ -576,7 +562,6 @@ static void test_level(void)
     HOMED(from, "G28 Z", "G28 X Y");
     /* Left at the plate, the head does not cross it. */
     EXPECT_RESULT(jog('X', 10), 0, at_position(132, 216, 0.1));
-    fake_stop(&f, &svc);
 }
 
 int main(void)

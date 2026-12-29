@@ -45,8 +45,7 @@ static void find_one(const char *pattern)
     globfree(&found);
 }
 
-int __real_fstat(int fd, struct stat *st);
-int __wrap_fstat(int fd, struct stat *st)
+WRAP_HOST_CALL(int, fstat, int fd, struct stat *st)
 {
     if (fail_at_creation && fail_stage_stat && fd >= 0 &&
         (fcntl(fd, F_GETFL) & O_ACCMODE) == O_WRONLY)
@@ -149,12 +148,10 @@ static void leased_history_tests(const deneb_print_history_entry_t *entry)
 }
 
 /* Reaching the specified interleaving matters even for an expected refusal. */
-static int append_history(enum history_change action, const deneb_print_history_entry_t *entry)
-{
-    CHECK_THEN(change == NORMAL && !readers, change = action);
-    int rc = deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, entry);
-    return FIXTURE_REPLY(change == NORMAL && !readers, rc);
-}
+FIXTURE_MEASUREMENT(int append_history(enum history_change action, const deneb_print_history_entry_t *entry),
+    CHECK_THEN(change == NORMAL && !readers, change = action),
+    int rc = deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, entry),
+    FIXTURE_REPLY(change == NORMAL && !readers, rc))
 
 static void scratch_failure_tests(const deneb_print_history_entry_t *entry)
 {
@@ -163,8 +160,7 @@ static void scratch_failure_tests(const deneb_print_history_entry_t *entry)
         fail_at_creation = creation;
         for (size_t i = 0; i < sizeof(replacements) / sizeof(replacements[0]); ++i) {
             scratch_replacement = replacements[i];
-            fail_stage_stat = true;
-            saw_lookup_error = false;
+            SAMPLE_PAIR(fail_stage_stat, true, saw_lookup_error, false);
             CHECK_THEN(append_history(NORMAL, entry) < 0, failed_stage = -1);
             EXPECT_FLAG(saw_lookup_error, fail_stage_lookup, !fail_stage_stat && fixture_missing(HISTORY));
             EXPECT_AFTER_IF(scratch_replacement, check_file(changed_path, scratch_replacement), !unlink(changed_path));
@@ -512,8 +508,7 @@ int main(void)
     CHECK_THEN(!save_profile(1), catalog_response_tests());
     entry.name = "next.gcode";
     EXPECT_AFTER(removed = true, append_history(NORMAL, &entry));
-    assert(access(HISTORY ".tmp", F_OK) && save_profile(2));
-    EXPECT_AFTER(READ_HISTORY(out), !strcmp(out, "[]") && !readers);
+    EXPECT_TRANSITION(access(HISTORY ".tmp", F_OK) && save_profile(2), READ_HISTORY(out), !strcmp(out, "[]") && !readers);
     DRIVE_VALUE(removed, false, READ_HISTORY(out));
     assert(strstr(out, "first.gcode") && !strstr(out, "next.gcode"));
     assert(strstr(out, "\"started_at\":\"1970-01-01T00:00:01Z\""));

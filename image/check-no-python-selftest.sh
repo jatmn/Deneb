@@ -70,7 +70,8 @@ int main(void) { return Py_Initialize(); }
 EOF
 
 expect_fail() {
-    check_rejection "$1 ($2)" "[$2]" bash "$checker" --rootfs "$root" ${3:+--manifest "$3"}
+    local manifest=${3-$clean_manifest}
+    check_rejection "$1 ($2)" "[$2]" bash "$checker" --rootfs "$root" ${manifest:+--manifest "$manifest"}
 }
 
 clean_manifest="$tmp/clean.manifest"
@@ -101,26 +102,23 @@ check_pass "clean rootfs with opkg db" bash "$checker" --rootfs "$root" --manife
 seed_clean "$root"
 rm -rf "$root/lib/apk"
 mkdir -p "$root/usr/lib/opkg/info"
-expect_fail "rootfs with only an empty opkg/info directory" "form-1-package"
+expect_fail "rootfs with only an empty opkg/info directory" "form-1-package" ""
 
 # Fail-closed when a directory in rootfs cannot be traversed (skip only if root).
 if [ "$(id -u)" -ne 0 ]; then
     seed_clean "$root"
     mkdir -p "$root/usr/restricted"
     chmod 000 "$root/usr/restricted"
-    expect_fail "rootfs with unreadable directory" "form-2-interpreter" "$clean_manifest"
+    expect_fail "rootfs with unreadable directory" "form-2-interpreter"
     chmod 700 "$root/usr/restricted"
 fi
 
-# Form 1a: installed package whose name names Python (apk db).
-seed_clean "$root"
-printf '\nP:python3-light\nV:3.12.7-r1\nD:libc\n' >> "$root/lib/apk/db/installed"
-expect_fail "form 1a: installed package named python3-light" "form-1-package" "$clean_manifest"
-
-# Form 1b: installed package whose dependency names Python (apk db).
-seed_clean "$root"
-printf '\nP:helper-pkg\nV:1.0-r1\nD:libc libpython3\n' >> "$root/lib/apk/db/installed"
-expect_fail "form 1b: package depending on libpython3" "form-1-package" "$clean_manifest"
+# Change either the package name or its dependencies in the apk database.
+add_package() {
+    printf '\nP:%s\nV:%s\nD:%s\n' "$1" "$2" "$3" >> "$root/lib/apk/db/installed"
+}
+reject_in_clean "form 1a: installed package named python3-light" form-1-package add_package python3-light 3.12.7-r1 libc
+reject_in_clean "form 1b: package depending on libpython3" form-1-package add_package helper-pkg 1.0-r1 "libc libpython3"
 
 # Form 1c: manifest lists a Python package.
 seed_clean "$root"
@@ -129,33 +127,24 @@ cp "$clean_manifest" "$bad_manifest"
 printf 'python3-base - 3.12.7-r1\n' >> "$bad_manifest"
 expect_fail "form 1c: manifest containing python3-base" "form-1-package" "$bad_manifest"
 
-reject_binary() {
-    local label=$1 tag=$2 binary=$3 destination=$4
-    seed_clean "$root"
-    cp "$tmp/$binary" "$root/usr/$destination"
-    expect_fail "$label" "$tag" "$clean_manifest"
-}
-
 # Test the filename, runtime strings and exported symbol independently.
-reject_binary "form 2a: executable named python3" form-2-interpreter clean-bin bin/python3
-reject_binary "form 2b: stripped interpreter under another name" form-2-interpreter stripped-interp bin/not-a-snake
-reject_binary "form 2c: renamed interpreter defining Py_Main" form-2-interpreter sym-interp bin/renamed-interp
+reject_in_clean "form 2a: executable named python3" form-2-interpreter cp "$tmp/clean-bin" "$root/usr/bin/python3"
+reject_in_clean "form 2b: stripped interpreter under another name" form-2-interpreter cp "$tmp/stripped-interp" "$root/usr/bin/not-a-snake"
+reject_in_clean "form 2c: renamed interpreter defining Py_Main" form-2-interpreter cp "$tmp/sym-interp" "$root/usr/bin/renamed-interp"
 
 # The linked executable is checked without the library present.
-reject_binary "form 3a: libpython shared library" form-3-libpython libpython3.12.so.1.0 lib/libpython3.12.so.1.0
-reject_binary "form 3b: binary linked against libpython" form-3-libpython linked-to-libpython bin/embedded-tool
+reject_in_clean "form 3a: libpython shared library" form-3-libpython cp "$tmp/libpython3.12.so.1.0" "$root/usr/lib/libpython3.12.so.1.0"
+reject_in_clean "form 3b: binary linked against libpython" form-3-libpython cp "$tmp/linked-to-libpython" "$root/usr/bin/embedded-tool"
 
 # Form 4: Python library directory.
-seed_clean "$root"
-mkdir -p "$root/usr/lib/python3.12"
-expect_fail "form 4: /usr/lib/python3.12 directory" "form-4-library-dir" "$clean_manifest"
+reject_in_clean "form 4: /usr/lib/python3.12 directory" form-4-library-dir mkdir -p "$root/usr/lib/python3.12"
 
 # Form 5a, 5b, 5c: .py, .pyc, .pyo files.
 for ext in py pyc pyo; do
     seed_clean "$root"
     mkdir -p "$root/usr/share"
     printf 'data\n' > "$root/usr/share/module.$ext"
-    expect_fail "form 5: .$ext file" "form-5-py-extension" "$clean_manifest"
+    expect_fail "form 5: .$ext file" "form-5-py-extension"
 done
 
 # Form 6a, 6b, 6c: scripts whose first line names Python.
@@ -167,7 +156,7 @@ do
     seed_clean "$root"
     printf '%s\nprint("hi")\n' "$shebang" > "$root/usr/bin/tool"
     chmod 755 "$root/usr/bin/tool"
-    expect_fail "form 6: shebang ($shebang)" "form-6-shebang" "$clean_manifest"
+    expect_fail "form 6: shebang ($shebang)" "form-6-shebang"
 done
 
 printf 'PASS: check-no-python self-test passed for all six forms\n'

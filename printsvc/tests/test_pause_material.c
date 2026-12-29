@@ -9,8 +9,6 @@ static const char path[] = "change.gcode", settings[] = "change-settings";
 #define UUID "12345678-1234-4123-8123-123456789abc"
 #define HEAT "M140 S60\nM109 S210\n"
 
-static fake_connect_t f;
-static deneb_print_service_t svc;
 static char reply[256];
 static bool changing; /* since the first Set, until the change has ended */
 static bool opened;   /* from there on until Resume: it can hold anything now */
@@ -21,7 +19,7 @@ static size_t first;  /* command of this job in the log */
 static void turn(long long ms)
 {
     double fed = f.fed;
-    fake_turn(&f, &svc, ms);
+    fake_turn(ms);
     double aim = f.target[0] > 0 ? f.target[0] : 24, step = f.target[0] > 0 ? ms * 0.1 : ms * 0.002;
     if (!broken)
         f.current[0] = f.current[0] < aim ? fmin(f.current[0] + step, aim) : fmax(f.current[0] - step, aim);
@@ -77,13 +75,13 @@ FIXTURE_ACTION(void print_next(const char *job), job,
 
 static void start(const char *job)
 {
-    fake_start(&f, &svc);
+    fake_start();
     CHECK_THEN(!mkdir(settings, 0700) && deneb_plate_restore(&svc, settings), print(job));
 }
 
 static void end(void)
 {
-    fake_stop(&f, &svc);
+    fake_stop();
     (void)unlink("change-settings/plate-occupied");
     assert(!rmdir(settings) && !unlink(path));
 }
@@ -115,7 +113,8 @@ FIXTURE_ACTION(void held_back(const char *reason, int result), reason,
 /* Print until the controller has this line, then pause. */
 static void pause_after(const char *line)
 {
-    EXPECT_AFTER(RUN_UNTIL(fake_find(&f, first, line) < f.count, 20), !submit("PAUSE<{}"));
+    size_t next = first;
+    EXPECT_AFTER(RUN_UNTIL((next = fake_find(&f, next, line)) < f.count, 20), !submit("PAUSE<{}"));
     no_resume("pause/resume already pending", -1);
     EXPECT_AFTER(RUN_UNTIL(svc.status.state == DENEB_PRINT_STATE_PAUSED, 50), !f.target[0] && f.target[1] == 60);
 }
@@ -172,10 +171,8 @@ typedef struct {
 static double tip;    /* where the filament has filled the nozzle */
 static held_t before; /* as Pause left it */
 
-static held_t held(void)
-{
-    return (held_t){f.pos[FAKE_E], f.flow, f.feeder_limit, tip - f.fed, f.relative, f.relative_e};
-}
+FIXTURE_PROBE(held_t held(void),
+    ((held_t){f.pos[FAKE_E], f.flow, f.feeder_limit, tip - f.fed, f.relative, f.relative_e}))
 
 static void same(held_t a, held_t b)
 {
@@ -192,7 +189,7 @@ static void park_after(const char *line)
 }
 
 FIXTURE_READING(bool reported(const char *field),
-    FIXTURE_OUTPUT(char frame[2048], deneb_status_serialize_payload(&svc.status, frame, sizeof(frame)) > 0),
+    FIXTURE_OUTPUT(char frame[2048], STATUS_PAYLOAD(&svc.status, frame) > 0),
     strstr(frame, field))
 
 typedef enum { NO_CHANGE, RUN_OUT, WHOLE, EARLY, TWICE, ONLY_HEAT } change_t;
@@ -293,21 +290,19 @@ static deneb_backend_status_state_t seen(void)
 
 static void test_refused(void)
 {
-    static const char *const raw[] = {"M104 S215", "G28", "G1 E5 F60", "M221 S100", "M400"};
-    char frame[64];
     start(JOB);
     RUN_UNTIL(fake_find(&f, 0, "G1 X110 E10") < f.count, 20);
     EXPECT_UNSENT(action("set", 215), "busy");
     EXPECT_AFTER(pause_after("G1 X110 E10"), reported("\"changeTarget\":210") && !reported("needsLoad"));
-    assert(seen().is_paused && seen().change_target == 210 && !seen().needs_load);
+    deneb_backend_status_state_t panel = seen();
+    assert(panel.is_paused && panel.change_target == 210 && !panel.needs_load);
     EXPECT_UNSENT(action("set", 209), "target below the one of the print");
     EXPECT_UNSENT(action("load", 0), "material action unavailable");
     EXPECT_UNSENT(action("feed", 0), "material action unavailable");
     for (int hot = 0; hot < 2; ++hot) {
-        for (size_t i = 0; i < sizeof(raw) / sizeof(*raw); ++i) {
-            fixture_format(frame, "GCODE<[\"%s\"]", raw[i]);
+        FOR_EACH_TEXT(frame, "GCODE<[\"M104 S215\"]", "GCODE<[\"G28\"]", "GCODE<[\"G1 E5 F60\"]",
+                             "GCODE<[\"M221 S100\"]", "GCODE<[\"M400\"]")
             EXPECT_AFTER(EXPECT_UNSENT(submit(frame), ""), !strstr(reply, "bad command"));
-        }
         if (!hot)
             heat(210);
     }
@@ -474,10 +469,7 @@ static void test_link_lost(void)
 
         reach(moment);
         replace_fixture_fd(open("/dev/null", O_WRONLY), svc.serial.fd);
-        for (int i = 0; i < 2; ++i) {
-            AFTER_DELAY(fake_now_ms, 50, (void)deneb_print_service_poll_motion(&svc));
-            (void)deneb_print_service_poll_job(&svc);
-        }
+        RUN_STEPS(2, fake_poll(50));
         assert(svc.status.state == DENEB_PRINT_STATE_ERROR && !svc.job_active);
         CHECK_THEN(svc.status.manual_state != DENEB_MANUAL_RUNNING, end());
 
@@ -531,7 +523,7 @@ static void test_lost_command(void)
         RUN_UNTIL(idle_change() && deneb_status_material_sample_ready(&svc.status), 100);
         assert(!action("load", 230));
         EXPECT_AFTER(RUN_UNTIL(svc.status.material_phase == DENEB_MATERIAL_PHASE_FEED, 100), !action("finish", 230));
-        RUN_UNTIL(fake_find(&f, from, "M401") < f.count, 20);
+        RUN_UNTIL((from = fake_find(&f, from, "M401")) < f.count, 20);
         DRIVE_VALUE(tip, f.fed, RUN_UNTIL(idle_change(), 100));
         CHECK_THEN(!f.lost && !f.unheard && svc.status.manual_state == DENEB_MANUAL_COMPLETE, check_ended());
         complete();
@@ -661,10 +653,7 @@ static void settle_record(void)
 {
 #ifndef DENEB_IMAGE_STORAGE
     svc.record.dir = ".";
-    do {
-        deneb_print_service_poll_record(&svc, fake_now_ms, 1700000000);
-        usleep(200);
-    } while (svc.record.pass);
+    settle_service(&svc, fake_now_ms, 1700000000);
 #endif
 }
 
@@ -701,8 +690,7 @@ static void test_service_restart(void)
         bool feeding = moment == UNLOADING || moment == LOADING;
         double fed = f.fed;
         EXPECT_INPUT(f.cut, feeding ? 100 : 0, RUN_UNTIL(!svc.startup_heat_off, 50), fabs(f.fed - fed) == f.cut); /* the rest of the move is dropped */
-        f.cut = 0;
-        fed = f.fed;
+        SAMPLE_PAIR(f.cut, 0, fed, f.fed);
         assert(!f.target[0] && !f.target[1] && fake_find(&f, from, "M401") < f.count);
         assert(!svc.job_active && !svc.status.fault && svc.status.plate_id);
         EXPECT_UNSENT(submit("RESUME<{}"), "no active print");

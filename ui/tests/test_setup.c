@@ -73,15 +73,12 @@ WRAP_HOST_CALL(pid_t, waitpid, pid_t pid, int *status, int options)
     return result;
 }
 
-WRAP_HOST_CALL(int, kill, pid_t pid, int sig)
-{
+INTERCEPT_CALL(int, kill, (pid_t pid, int sig), (pid, sig),
     /* Model an outstanding commit still in kernel I/O after SIGKILL. */
     if (delay_exit && sig == SIGKILL) {
         SAMPLE_WHEN(pid > 0, delayed, pid);
         return 0;
-    }
-    return __real_kill(pid, sig);
-}
+    })
 
 WRAP_HOST_CALL(int, fsync, int fd)
 {
@@ -304,10 +301,8 @@ static void click(int index, const char *text)
     CHECK_THEN(label_reads(caption_of(button), text), send_click(button));
 }
 
-static void check_message(const char *text)
-{
-    FIXTURE_RESULT(lv_obj_t *body, caption_of(row_item(setup_page(), 1, 0)), strstr(lv_label_get_text(body), text));
-}
+FIXTURE_ACTION(void check_message(const char *text), text,
+    FIXTURE_RESULT(lv_obj_t *body, caption_of(row_item(setup_page(), 1, 0)), strstr(lv_label_get_text(body), text)))
 
 static void test_boot(void)
 {
@@ -453,8 +448,7 @@ static void test_light_recovery(void)
     /* A real commit whose exit status was lost must not be rolled back. */
     page = open_light();
     lv_slider_set_value(page.slider, 47, LV_ANIM_OFF);
-    light_calls = 0;
-    lose_status = 4; /* section, enabled, brightness, commit */
+    SAMPLE_PAIR(light_calls, 0, lose_status, 4); /* section, enabled, brightness, commit */
     EXPECT_CLICK(page.off, !lose_status && light_calls == 1 && !strcmp(light_command[0], "M142 w0"));
     check_light_warning(page, "Save unconfirmed. Choose On or Off.");
     assert(lv_slider_get_value(page.slider) == 63);

@@ -22,9 +22,6 @@ fail() {
 
 cc -O2 -DLODEPNG_NO_COMPILE_ENCODER -DLODEPNG_NO_COMPILE_DISK -DLODEPNG_NO_COMPILE_CPP \
     -I"$lodepng_dir" -o "$work_dir/png-to-ppm" "$repo_root/tools/fixtures/png-to-ppm.c" "$lodepng_dir/lodepng.c"
-cc -O2 -DLODEPNG_NO_COMPILE_DECODER -DLODEPNG_NO_COMPILE_DISK -DLODEPNG_NO_COMPILE_CPP \
-    -I"$lodepng_dir" -o "$work_dir/ppm-to-png" \
-    "$repo_root/tools/ppm-to-png.c" "$lodepng_dir/lodepng.c"
 
 # Any committed binary file serves as arbitrary pixel bytes, repeated to fill
 # a full screen.
@@ -41,8 +38,22 @@ write_ppm() {
 # 320x240 is the screen size; 37x21 is an arbitrary odd size.
 write_ppm screen 'P6\n320 240\n255\n' 230400
 write_ppm odd 'P6\n37 21\n255\n' 2331
+
+# Directory names with a space, as a Windows checkout path may have.
+ppm_dir="$work_dir/ppm dir"
+output_dir="$work_dir/output dir"
+mkdir "$ppm_dir" "$output_dir"
+cp "$work_dir/screen.ppm" "$ppm_dir/home.ppm"
+cp "$work_dir/odd.ppm" "$ppm_dir/print-menu.ppm"
+printf 'stale' > "$output_dir/home.png"
+expected_files='home.png
+print-menu.png'
+sh "$repo_root/tools/convert-ui-screenshots.sh" "$ppm_dir" "$output_dir" > "$work_dir/listing" ||
+    fail "convert-ui-screenshots.sh failed"
+
+# Exercise the same converter directly on valid and malformed input.
 for name in screen odd; do
-    "$work_dir/ppm-to-png" < "$work_dir/$name.ppm" > "$work_dir/$name.png" ||
+    "$ppm_dir/ppm-to-png" < "$work_dir/$name.ppm" > "$work_dir/$name.png" ||
         fail "converter failed on $name"
     "$work_dir/png-to-ppm" < "$work_dir/$name.png" > "$work_dir/$name.back.ppm" ||
         fail "converter wrote an unreadable PNG for $name"
@@ -58,23 +69,12 @@ write_ppm huge 'P6\n4097 1\n255\n' 12291
 write_ppm glued 'P6\n37 21\n255' 2332
 : > "$work_dir/empty.ppm"
 for name in greymap deep truncated huge glued empty; do
-    if "$work_dir/ppm-to-png" < "$work_dir/$name.ppm" > "$work_dir/$name.png" 2>/dev/null; then
+    if "$ppm_dir/ppm-to-png" < "$work_dir/$name.ppm" > "$work_dir/$name.png" 2>/dev/null; then
         fail "converter accepted $name"
     fi
     [ ! -s "$work_dir/$name.png" ] || fail "converter wrote output for rejected $name"
 done
 
-# Directory names with a space, as a Windows checkout path may have.
-ppm_dir="$work_dir/ppm dir"
-output_dir="$work_dir/output dir"
-mkdir "$ppm_dir" "$output_dir"
-cp "$work_dir/screen.ppm" "$ppm_dir/home.ppm"
-cp "$work_dir/odd.ppm" "$ppm_dir/print-menu.ppm"
-printf 'stale' > "$output_dir/home.png"
-expected_files='home.png
-print-menu.png'
-sh "$repo_root/tools/convert-ui-screenshots.sh" "$ppm_dir" "$output_dir" > "$work_dir/listing" ||
-    fail "convert-ui-screenshots.sh failed"
 [ "$(cat "$work_dir/listing")" = "$output_dir/home.png
 $output_dir/print-menu.png" ] || fail "convert-ui-screenshots.sh printed unexpected paths"
 [ "$(ls -A "$output_dir")" = "$expected_files" ] || fail "unexpected files after conversion"

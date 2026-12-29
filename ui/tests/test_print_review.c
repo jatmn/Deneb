@@ -380,6 +380,7 @@ static void check_reader(void)
 static unsigned count_images(lv_obj_t *object)
 {
     unsigned n = !lv_obj_is_hidden(object) && lv_obj_check_type(object, &lv_image_class);
+    EXPECT_WHEN(n, lv_image_get_src(object) == &picture);
     for (uint32_t i = 0, count = lv_obj_get_child_count(object); i < count; i++)
         n += count_images(lv_obj_get_child(object, i));
     return n;
@@ -432,6 +433,8 @@ FIXTURE_SEQUENCE(void press(const char *key), key,
 static void second_tap(const char *key)
 {
     lv_obj_t *target = button(key);
+    FIXTURE_RESULT(lv_anim_t *hold, target ? lv_anim_get(target, NULL) : NULL,
+                   hold && lv_anim_get_time(hold) == 1000);
     EXPECT_SCREEN(pass(900), target && button(key) == target && lv_obj_is_disabled(target));
     EXPECT_SCREEN(pass(100), button(key) == target && !lv_obj_is_disabled(target));
 }
@@ -619,12 +622,6 @@ static void wait_for_estimate(void)
 }
 
 /* Check one comparison row: its title, the installed and the file value. */
-static void check_row(const char *type, const char *loaded, const char *target)
-{
-    lv_obj_t *line = lv_obj_get_parent(require_visible(type));
-    EXPECT_LABEL(child_at(line, 1), loaded, label_reads(child_at(line, 2), target));
-}
-
 /* The mismatch page leads to Material. The file stays selected, and its next
  * review reads the material that was set there. */
 static void change_material_first(const char *file, const char *before, const char *after)
@@ -713,7 +710,7 @@ static void check_unconfirmed_material(void)
     unsigned before = sent_jobs;
     assert(shows_key("print_conflict.title") && shown("Unknown   /   0.4"));
     EXPECT_BUTTON("print.start", sent_jobs == before && showing("print_conflict.title"));
-    check_row(locale_get("menu.material"), "Unknown", label);
+    conflict_row(locale_get("menu.material"), "Unknown", label, NULL);
     assert(shows_key("print_conflict.check_loaded") && !shows_key("status.nozzle"));
     EXPECT_BUTTON("print_conflict.cancel", sent_jobs == before && !strcmp(older_material(), deneb_print_profile_material_choice(3)->guid));
     click_key("print.start");
@@ -802,27 +799,27 @@ static void check_usb_names(void)
     const char *parts_pattern = "usb/Lenses/part%02d.gcode";
     numbered_files(parts_pattern, 0, 30, 0666, "G1 X1\n", 6);
     open_print_files("Lenses");
-    unsigned listed = 0, parts = 0;
-    bool lens_ufp = false, lens_gcode = false, folder_shown = false;
+    /* Consume each name once across both pages, regardless of readdir order. */
+    char wanted[33][32] = {"move_buildplate_up.ufp", "Macro Lens Cap.ufp", "Macro Lens Cap.gcode"};
+    for (int i = 0; i < 30; ++i)
+        fixture_format(wanted[i + 3], "part%02d.gcode", i);
     for (int page = 0; page < 2; ++page) {
         assert(file_offset == (unsigned)page * MAX_FILES && more_files == !page);
         assert(file_count == (page ? 1 : MAX_FILES));
         for (int i = 0; i < file_count; ++i) {
-            const char *shown_name = file_entries[i].name;
-            EXPECT_TABLE(m, macros, file_entries[i].directory || strcmp(shown_name, macros[m]));
-            assert(strcmp(shown_name, "Hidden folder") && strcmp(shown_name, "hidden.gcode"));
-            lens_ufp |= !strcmp(shown_name, "Macro Lens Cap.ufp");
-            lens_gcode |= !strcmp(shown_name, "Macro Lens Cap.gcode");
-            folder_shown |= file_entries[i].directory &&
-                            !strcmp(shown_name, "move_buildplate_up.ufp");
-            parts += !strncmp(shown_name, "part", 4);
-            ++listed;
+            const print_file_entry_t *entry = &file_entries[i];
+            size_t row = 0;
+            while (row < 33 && strcmp(wanted[row], entry->name))
+                ++row;
+            FAIL_FIXTURE_IF(row == 33 || !wanted[row][0] || entry->directory != (row == 0),
+                            "unexpected USB page %d row %d\n", page + 1, i);
+            wanted[row][0] = '\0';
         }
-        if (!page) {
+        if (!page)
             click_and_wait_for_files(LV_SYMBOL_RIGHT);
-        }
     }
-    CHECK_AND_POP(listed == 33 && parts == 30 && lens_ufp && lens_gcode && folder_shown);
+    EXPECT_TABLE(i, wanted, !wanted[i][0]);
+    screen_mgr_pop();
 
     numbered_files(parts_pattern, 0, 30, 0, NULL, 0);
     EXPECT_TABLE(i, macros, !unlink(fixture_text(64, "usb/Lenses/%s", macros[i])));
@@ -847,11 +844,9 @@ int __wrap_fstatvfs(int fd, struct statvfs *fs)
     return 0;
 }
 
-static void write_archive(const char *model)
-{
-    put("3D/model.gcode", model);
-    assert(!system("\"" DENEB_TEST_CMAKE "\" -E tar cf usb/Parts/gear.ufp --format=zip 3D/model.gcode"));
-}
+FIXTURE_SEQUENCE(void write_archive(const char *model), model,
+    put("3D/model.gcode", model),
+    assert(!system("\"" DENEB_TEST_CMAKE "\" -E tar cf usb/Parts/gear.ufp --format=zip 3D/model.gcode")))
 
 static void begin_copy(bool pause)
 {
@@ -1372,9 +1367,9 @@ static void check_pages(const char *dir)
     open_file("mismatch.gcode");
     EXPECT_AFTER(second_tap("print.start"), shows_key("print.no_preview") && shows_key("print_conflict.title"));
     EXPECT_BUTTON("print.start", showing("print_conflict.title") && sent_jobs == 2);
-    check_row(locale_get("menu.material"), deneb_print_profile_material_choice(0)->label,
-              deneb_print_profile_material_choice(2)->label);
-    check_row(locale_get("status.nozzle"), "0.4 mm", "0.6 mm");
+    conflict_row(locale_get("menu.material"), deneb_print_profile_material_choice(0)->label,
+                 deneb_print_profile_material_choice(2)->label, NULL);
+    conflict_row(locale_get("status.nozzle"), "0.4 mm", "0.6 mm", NULL);
     EXPECT_BUTTON("print_conflict.cancel", showing("print.review") && sent_jobs == 2);
     change_material_first("usb/mismatch.gcode", pla, petg);
     click_key("print.start");
@@ -1413,7 +1408,7 @@ static void check_pages(const char *dir)
     /* A rebuilt stack, as after a language change, loses the selection.
      * The page then offers Cancel only. */
     start_file("mismatch.gcode");
-    check_row(locale_get("status.nozzle"), "0.4 mm", "0.8 mm");
+    conflict_row(locale_get("status.nozzle"), "0.4 mm", "0.8 mm", NULL);
     EXPECT_SCREEN(screen_mgr_rebuild_stack(), showing("print_conflict.title"));
     EXPECT_FLAG(shows_key("print.changed"), true, lv_obj_is_disabled(active_button("print_conflict.continue")));
     EXPECT_BUTTON("print_conflict.cancel", shows_key("print.changed") && !shows_key("print.start"));
@@ -1443,10 +1438,9 @@ static void check_pages(const char *dir)
 static lv_area_t fitted_button(lv_obj_t *page, const char *key)
 {
     FIXTURE_RESULT(lv_obj_t *target, find_button(page, locale_get(key)), target);
-    lv_area_t area = widget_bounds(target);
-    assert(area.x1 >= 0 && area.x2 < 320 && area.y1 >= UI_HEADER_H && area.y2 < 240);
+    lv_area_t area = panel_bounds(target, UI_HEADER_H);
     lv_obj_t *text = require_label(target, locale_get(key));
-    return FIXTURE_REPLY(lv_obj_get_width(text) <= lv_obj_get_content_width(target), area);
+    return FIXTURE_REPLY(fitted_caption(target) == text, area);
 }
 
 /* Delete stands apart from Start. Cancel takes its place on the next page,
@@ -1463,9 +1457,7 @@ static void check_delete_layout(void)
     lv_obj_t *unread = laid_out(render_review(false, false));
     lv_area_t alone = fitted_button(unread, "print.delete");
     assert(!memcmp(&alone, &ask, sizeof(ask)) && !find_button(unread, locale_get("print.start")));
-    lv_point_t size;
-    lv_text_get_size(&size, locale_get("print.unreadable"), &deneb_font_12, 0, 0, LV_COORD_MAX, 0);
-    CHECK_THEN(size.x <= 292, lv_obj_delete(unread));
+    CHECK_THEN(text_width(locale_get("print.unreadable"), &deneb_font_12) <= 292, lv_obj_delete(unread));
     DRIVE_VALUE(deletable, false, send_click(find_button(page, locale_get("print.delete"))));
     close_review();
     lv_obj_delete(page);
@@ -1475,8 +1467,8 @@ static void check_delete_layout(void)
     lv_obj_t *question = find_label(page, locale_get("print.delete_confirm"));
     FIXTURE_RESULT(lv_obj_t *status, find_label(page, locale_get("print.changed")), question && status);
     lv_obj_update_layout(page);
-    lv_area_t cancel = fitted_button(page, "print.cancel"), confirm = fitted_button(page, "print.delete"), area;
-    EXPECT_AFTER(lv_obj_get_coords(question, &area), area.x1 >= 0 && area.x2 < 320 && area.y2 < cancel.y1);
+    lv_area_t cancel = fitted_button(page, "print.cancel"), confirm = fitted_button(page, "print.delete");
+    assert(panel_bounds(question, 0).y2 < cancel.y1);
     assert(confirm.x2 < cancel.x1 && confirm.x2 < ask.x1 && cancel.y2 == 240 - 9);
     assert(cancel.x1 <= ask.x1 && cancel.x2 >= ask.x2 && cancel.y1 <= ask.y1 + 8);
     lv_obj_t *text_card = lv_obj_get_parent(lv_obj_get_parent(status));
@@ -1484,7 +1476,7 @@ static void check_delete_layout(void)
                           "print.delete_unknown", "print.delete_failed", "storage.changed") {
         lv_label_set_text(status, locale_get(reason));
         lv_obj_update_layout(page);
-        EXPECT_AFTER(lv_obj_get_coords(status, &area), area.x1 >= 0 && area.x2 < 320 && area.y2 < confirm.y1);
+        assert(panel_bounds(status, 0).y2 < confirm.y1);
         assert(lv_obj_get_scroll_bottom(text_card) <= 0);
     }
     lv_label_set_text(require_label(button("print.cancel"), locale_get("print.cancel")),
@@ -1505,9 +1497,8 @@ static void check_action_layout(const char *locales)
         FIXTURE_RESULT(lv_area_t save, fitted_button(page, "print.import"), start.x2 < save.x1);
         /* The advice to leave the drive in is readable at a glance. */
         lv_obj_t *hint = require_label(page, locale_get("print.keep_usb"));
-        lv_point_t size;
-        lv_text_get_size(&size, lv_label_get_text(hint), &deneb_font_12, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
-        FIXTURE_RESULT(lv_area_t line, widget_bounds(hint), size.x <= lv_obj_get_width(hint) && line.y2 < start.y1);
+        int32_t width = text_width(lv_label_get_text(hint), &deneb_font_12);
+        FIXTURE_RESULT(lv_area_t line, widget_bounds(hint), width <= lv_obj_get_width(hint) && line.y2 < start.y1);
         /* The last line of the comparison is not cut off. */
         lv_obj_t *last = require_label(page, locale_get("print_conflict.title"));
         lv_obj_get_coords(last, &line);

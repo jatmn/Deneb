@@ -107,27 +107,29 @@ async function checkConnectionFocus(page, settings) {
         assert.equal(focused, expected);
     }
 
+    async function checkFocusLoss(control, effect) {
+        await control.focus();
+        assert.ok(await control.evaluate(el => el.matches(':enabled:focus')));
+        await update(offline, 'content');
+        if (effect === 'removed') assert.equal(await control.count(), 0);
+        else assert.ok(await control.isDisabled());
+        await update(outage, 'connection-link');
+        await update(live, 'content');
+    }
+
     await page.locator('#skip-nav').press('Enter');
+    const interruption = [outage, outage, offline];
+    const recovery = [live, live];
     await update(offline, 'content');
-    await update(outage, 'connection-link');
-    await update(outage, 'connection-link');
-    await update(offline, 'connection-link');
-    await update(live, 'content');
-    await update(live, 'content');
+    for (const status of interruption) await update(status, 'connection-link');
+    for (const status of recovery) await update(status, 'content');
 
     await page.locator('nav [data-page=control]').click();
-    const home = page.locator('.motion-home');
-    await home.focus();
-    assert.ok(await home.evaluate(el => el.matches(':enabled:focus')));
-    await update(offline, 'content');
-    assert.ok(await home.isDisabled());
-    await update(outage, 'connection-link');
-    await update(live, 'content');
-
+    await checkFocusLoss(page.locator('.motion-home'), 'disabled');
     await page.locator('#motion-step-input').focus();
     await update(offline, 'motion-step-input');
     await settings.focus();
-    for (const status of [offline, outage, outage, offline, live, live])
+    for (const status of [offline, ...interruption, ...recovery])
         await update(status, 'settings');
 
     // Jobs removes the acknowledgement button when its fault is no longer live.
@@ -136,13 +138,7 @@ async function checkConnectionFocus(page, settings) {
     await update({ connected: true, status: 'error', has_error: true, native_active: false,
         is_printing: false, is_paused: false, file_refusal_id: '23',
         diagnostics: { error_detail: 'Simulated file refusal' } }, 'content');
-    const acknowledge = page.locator('#jobs-refusal button');
-    await acknowledge.focus();
-    assert.ok(await acknowledge.evaluate(el => el.matches(':enabled:focus')));
-    await update(offline, 'content');
-    assert.equal(await acknowledge.count(), 0);
-    await update(outage, 'connection-link');
-    await update(live, 'content');
+    await checkFocusLoss(page.locator('#jobs-refusal button'), 'removed');
 }
 
 // Turn on each Settings preference switch. The check answers each write and

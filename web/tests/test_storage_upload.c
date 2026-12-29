@@ -104,16 +104,10 @@ WRAP_HOST_CALL(void, api_print_job_release_upload, const api_print_upload_t *upl
 
 static void expect_status(int fd, const char *status)
 {
-    char buf[1024] = {0};
-    /* Collection already wrote the response. Read through the status
-     * line without waiting for the connection to close. */
-    size_t used = 0;
-    while (!strstr(buf, "\r\n")) {
-        FIXTURE_RESULT(ssize_t n, recv(fd, buf + used, sizeof(buf) - 1 - used, MSG_DONTWAIT), n > 0);
-        used += (size_t)n;
-    }
-    assert(!strncmp(buf, "HTTP/1.1 ", 9) && !strncmp(buf + 9, status, strlen(status)));
-    assert(strstr(buf, "\r\n") == buf + 9 + strlen(status));
+    /* Collection has already written the complete status line. */
+    FIXTURE_MESSAGE(line, 1024, n, "HTTP/1.1 %s\r\n", status);
+    char buf[sizeof(line)];
+    assert(recv(fd, buf, n, MSG_WAITALL | MSG_DONTWAIT) == n && !memcmp(buf, line, n));
     EXPECT_RESULT(close(fd), 0, !deneb_background_action_running("lock"));
 }
 
@@ -123,8 +117,7 @@ static void start(int pair[2])
         "Content-Type: multipart/form-data; boundary=fixture\r\n"
         "Content-Length: 32\r\n\r\npartial";
     EXPECT_RESULT(socketpair(AF_UNIX, SOCK_STREAM, 0, pair), 0, wait_for_http(pair[0]));
-    assert(write(pair[1], request, 7) == 7);
-    EXPECT_AFTER(handle_client(pair[0]), find_http(pair[0]) && !find_upload(pair[0]));
+    EXPECT_TRANSITION(write(pair[1], request, 7) == 7, handle_client(pair[0]), find_http(pair[0]) && !find_upload(pair[0]));
     assert(write(pair[1], request + 7, sizeof(request) - 8) == sizeof(request) - 8);
     EXPECT_AFTER(handle_client(pair[0]), !find_http(pair[0]));
 }
@@ -178,6 +171,17 @@ WRAP_RESPONSE(deneb_ufp_model_result_t, deneb_print_job_file_extract_ufp_model_g
     (const char *path STUB_UNUSED, const char *output STUB_UNUSED, size_t bytes, const atomic_bool *cancelled),
     FIXTURE_REPLY(!atomic_load(cancelled) && bytes == 4097, (++extracts, DENEB_UFP_MODEL_EXTRACT_FAILED)))
 
+/* Both the UFP space check and crash recovery use the worker's staging path. */
+static void receive(api_print_upload_t *upload, const char *path, int expected_error)
+{
+    *upload = (api_print_upload_t){ .volume_fd = storage_fd, .spool_fd = -1 };
+    atomic_bool cancelled = false;
+    FIXTURE_INIT(http_response_t, resp, api_http_response_init);
+    int rc = api_print_job_prepare_upload("body", path, upload, &resp, &cancelled);
+    assert(expected_error ? rc < 0 && resp.status_code == expected_error : rc == 0);
+    free(resp.body);
+}
+
 static void check_ufp_space(unsigned blocks, bool enough)
 {
     /* Synthetic ZIP directory only. Its compressed body fits in one
@@ -190,14 +194,10 @@ static void check_ufp_space(unsigned blocks, bool enough)
     assert(fwrite(end, 1, sizeof(end), file) == sizeof(end));
     EXPECT_AFTER(fputs("\r\n--body--\r\n", file), !fclose(file));
     CHECK_THEN(!mkdir("card", 0700), storage_fd = checked_fd(open("card", O_RDONLY | O_DIRECTORY | O_CLOEXEC)));
-    api_print_upload_t upload = { .volume_fd = storage_fd, .spool_fd = -1 };
-    free_blocks = blocks;
-    extracts = 0;
-    atomic_bool cancelled = false;
-    FIXTURE_INIT(http_response_t, resp, api_http_response_init);
-    assert(api_print_job_prepare_upload("body", "multipart", &upload, &resp, &cancelled) < 0);
-    EXPECT_RESULT(extracts, (enough ? 1u : 0u), resp.status_code == (enough ? 400 : 507));
-    free(resp.body);
+    api_print_upload_t upload;
+    SAMPLE_PAIR(free_blocks, blocks, extracts, 0);
+    receive(&upload, "multipart", enough ? 400 : 507);
+    assert(extracts == (enough ? 1u : 0u));
     EXPECT_AFTER(api_upload_spool_release(&upload), !close(storage_fd) && !unlink("multipart"));
     assert(!rmdir(DENEB_PRINT_JOB_SPOOL_DIR) && !rmdir("card"));
 }
@@ -363,27 +363,8 @@ static void check_failed_restore(bool during_publish)
     EXPECT_FLAG(during_publish ? !unlink(JOB) : !rmdir(JOB), true, !rmdir(DENEB_PRINT_JOB_SPOOL_DIR) && !rmdir("card"));
 }
 
-/* The worker's own path from a received body to a staged, synced file. */
-static int receive(api_print_upload_t *upload, const char *name, const char *gcode)
-{
-    char *body = fixture_text(256, "--body\r\nContent-Disposition: form-data; name=\"file\"; "
-                                   "filename=\"%s\"\r\n\r\n%s\r\n--body--\r\n", name, gcode);
-    /* stdio stays clear of the wrapped write. */
-    FIXTURE_RESULT(FILE *file, fopen("multipart", "wb"), file && fputs(body, file) >= 0 && !fclose(file));
-    *upload = (api_print_upload_t){ .volume_fd = storage_fd, .spool_fd = -1 };
-    atomic_bool cancelled = false;
-    FIXTURE_INIT(http_response_t, resp, api_http_response_init);
-    int rc = api_print_job_prepare_upload("body", "multipart", upload, &resp, &cancelled);
-    int status = rc ? resp.status_code : 0;
-    free(resp.body);
-    return FIXTURE_REPLY(!unlink("multipart"), status);
-}
-
-static void open_card(void)
-{
-    assert(!mkdir("card", 0700) && !mkdir(DENEB_PRINT_JOB_SPOOL_DIR, 0755));
-    storage_fd = checked_fd(open("card", O_RDONLY | O_DIRECTORY | O_CLOEXEC));
-}
+FIXTURE_ACTION(void open_card(void), !mkdir("card", 0700) && !mkdir(DENEB_PRINT_JOB_SPOOL_DIR, 0755),
+    storage_fd = checked_fd(open("card", O_RDONLY | O_DIRECTORY | O_CLOEXEC)))
 
 #define OLD_JOB "; old\n"
 #define NEW_JOB "; replacement\n"
@@ -393,7 +374,8 @@ static void next_upload(void)
 {
     api_print_upload_t upload;
     /* The card has room only once no leftover file is on it. */
-    EXPECT_AFTER(leftovers_fill_card = true, !receive(&upload, "next.gcode", "; next\n"));
+    leftovers_fill_card = true;
+    receive(&upload, "next", 0);
     EXPECT_AFTER(leftovers_fill_card = false, api_upload_spool_publish(&upload) == UPLOAD_PUBLISHED);
     api_upload_spool_release(&upload);
     EXPECT_AFTER(expect_file(NEXT, "; next\n"), !unlink(NEXT));
@@ -409,14 +391,14 @@ static void check_interrupted(enum crash step, bool existing)
     FIXTURE_CHILD(api) {
         api_print_upload_t upload;
         crash = step;
-        if (receive(&upload, "job.gcode", NEW_JOB)) _exit(1);
+        receive(&upload, "replacement", 0);
         crash_at(STAGED);
         if (api_upload_spool_publish(&upload) || api_upload_spool_rollback(&upload)) _exit(1);
         crash_at(ROLLED_BACK);
         _exit(1);
     }
     expect_child_exit(api, 0);
-    if (step < STAGED) assert(!unlink("multipart"));
+    assert(!access("replacement", F_OK));
     const char *saved = step == PUBLISHED ? NEW_JOB : existing ? OLD_JOB : NULL;
     assert(hidden_uploads(false) == (step != BEFORE_FOLDER));
     assert(hidden_uploads(true) == ((step >= PARTIAL_FILE && step <= STAGED) ||
@@ -593,8 +575,7 @@ int main(void)
     DRIVE_VALUE(free_blocks, RESERVE_BLOCKS + 1, stage(pair));
     fixture_format(partial, "%s", preparation.upload->request->upload_path);
     EXPECT_AFTER(close_client(pair[0]), preparation.upload->client_fd == -1 && atomic_load(&preparation.cancelled));
-    assert(deneb_background_action_running("lock") && !access(partial, F_OK));
-    EXPECT_AFTER(collect(), fixture_missing(partial));
+    EXPECT_TRANSITION(deneb_background_action_running("lock") && !access(partial, F_OK), collect(), fixture_missing(partial));
     /* Closing the spool descriptor alone makes the /proc path disappear.
      * Removing the empty spool also proves the staged tree is gone. */
     assert(!rmdir(DENEB_PRINT_JOB_SPOOL_DIR));
@@ -614,8 +595,14 @@ int main(void)
     for (int swap = 0; swap < 3; swap++)
         RUN_TABLE(i, both, check_spool(swap, both[i]));
     RUN_TABLE(i, both, check_failed_restore(both[i]));
+    /* G-code is read in place. UFP normalization above needs fresh input. */
+    const char *form = "--body\r\nContent-Disposition: form-data; name=\"file\"; "
+                       "filename=\"%s\"\r\n\r\n%s\r\n--body--\r\n";
+    put("replacement", fixture_text(256, form, "job.gcode", NEW_JOB));
+    put("next", fixture_text(256, form, "next.gcode", "; next\n"));
     for (enum crash step = BEFORE_FOLDER; step < CRASHES; ++step)
         RUN_TABLE(i, both, check_interrupted(step, both[i]));
+    assert(!unlink("replacement") && !unlink("next"));
     check_foreign_kept();
     return finish_workdir("..", tmp, "lock");
 }

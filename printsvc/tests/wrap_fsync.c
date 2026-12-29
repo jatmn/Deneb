@@ -2,8 +2,6 @@
 #define _GNU_SOURCE
 #include "../../common/tests/fixture_fd.h"
 
-int __real_fsync(int fd);
-
 #ifdef DENEB_CONTROLLER_REPAIR
 /* The power goes at one step of the receipt's publication. */
 static void cut_power(const char *step)
@@ -16,8 +14,8 @@ static void cut_power(const char *step)
 WRAP_HOST_CALL(ssize_t, write, int fd, const void *data, size_t size)
 {
     struct stat st;
-    /* The staging file is the only regular file the verifier writes to. */
-    if (fstat(fd, &st) == 0 && S_ISREG(st.st_mode)) {
+    /* The peer's UART is always stdin. Only a regular file can be the stage. */
+    if (fd != STDIN_FILENO && fstat(fd, &st) == 0 && S_ISREG(st.st_mode)) {
         cut_power("cut-created");
         const char *fault = getenv("DENEB_TEST_FAIL_DIR_FSYNC");
         if (fault && !strcmp(fault, "cut-partial"))
@@ -39,7 +37,7 @@ WRAP_HOST_CALL(int, renameat2, int from, const char *old, int to, const char *na
 }
 #endif
 
-int __wrap_fsync(int fd)
+WRAP_HOST_CALL(int, fsync, int fd)
 {
     const char *fault = getenv("DENEB_TEST_FAIL_DIR_FSYNC");
     if (fault) {

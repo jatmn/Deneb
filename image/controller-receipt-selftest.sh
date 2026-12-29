@@ -28,9 +28,13 @@ root="$tmp/root"
 export DENEB_TEST_ROOT="$root"
 boot_root="\${DENEB_TEST_ROOT:?}"
 
-boot_shells() {
-    shells=(sh)
-    if command -v busybox > /dev/null && busybox sh -c : 2> /dev/null; then shells+=('busybox sh'); fi
+shells=(sh)
+if command -v busybox > /dev/null && busybox sh -c : 2> /dev/null; then shells+=('busybox sh'); fi
+
+# Each case can remove files, change modes or leave an interrupted write.
+reset_boot_root() {
+    rm -rf -- "$root"
+    cp -a "$tmp/fresh" "$root"
 }
 
 boot_log() {
@@ -89,8 +93,7 @@ echo 'PASS: only boot acts, and it runs before the print service'
 # 3. Run "boot" against a stand-in verifier in a private directory.
 copy="$tmp/hook"
 # By default verification succeeds without any diagnostic.
-make_root() {
-    rm -rf -- "$root"
+prepare_verifier() {
     mkdir -p "$root/etc/deneb" "$root/share" "$root/sbin" "$root/dev" "$root/gpio"
     echo ':00000001FF' > "$root/share/firmware.hex"
     ln -s /dev/null "$root/dev/uart"
@@ -101,7 +104,7 @@ make_root() {
     ln -s 1 "$root/state"
     cat > "$root/sbin/mount_root" <<'STANDIN'
 #!/bin/sh
-root=$(cd "$(dirname "$0")/.." && pwd)
+root=${DENEB_TEST_ROOT:?}
 echo "mount_root $*" >> "$root/steps"
 echo 'noise'
 if [ -f "$root/answer.mounts" ]; then cat "$root/answer.mounts" > "$root/mounts"; fi
@@ -114,7 +117,7 @@ STANDIN
     cat > "$root/sbin/verify" <<'STANDIN'
 #!/bin/sh
 # Record the call and the three descriptors, then answer as told.
-root=$(cd "$(dirname "$0")/.." && pwd)
+root=${DENEB_TEST_ROOT:?}
 echo "$1 with the panel showing $(head -c 20 "$root/dev/panel" | tr -d '\0')" >> "$root/steps"
 if [ "$1" = --repair-installed ]; then
     if [ -f "$root/repair.err" ]; then cat "$root/repair.err" >&2; fi
@@ -144,9 +147,15 @@ if [ -f "$root/answer.err" ]; then cat "$root/answer.err" >&2; fi
 exit "$(cat "$root/answer.status")"
 STANDIN
     chmod +x "$root/sbin/verify"
+    : > "$root/log"
+    mv "$root" "$tmp/fresh"
+}
+prepare_verifier
+
+make_root() {
+    reset_boot_root
     echo "${1:-0}" > "$root/answer.status"
     if [[ $# == 2 ]]; then printf '%s\n' "$2" > "$root/answer.err"; fi
-    : > "$root/log"
 }
 
 # Point the eleven paths at the private directory. Each must be replaced once.
@@ -170,11 +179,9 @@ fi
 # The verifier names its staging file after the receipt.
 unfinished=.receipt.new
 
-boot_shells
-
-# usage: run_boot  (sets boot_status; the script's own output must be empty)
+# Each operation must receive exactly these three descriptors, in order.
 run_boot() {
-    boot_status=0
+    local boot_status=0
     # A function stands in for logger. A program on PATH would not do:
     # some BusyBox builds run their own logger first.
     # Run in an empty private directory: nothing may be written beside the script.
@@ -187,24 +194,23 @@ run_boot() {
     [[ -z $(ls -A "$tmp/cwd") ]] || fail "$shell: $1: boot left files in its directory: $(ls -A "$tmp/cwd")"
     [[ $boot_status == 0 ]] || fail "$shell: $1: boot returned $boot_status"
     [[ ! -s $tmp/out ]] || fail "$shell: $1: boot printed: $(< "$tmp/out")"
+    if (( $# == 1 )); then
+        [[ ! -e $root/calls ]] || fail "$shell: $1: the verifier ran"
+    else
+        printf 'args=--%s-installed\nfd0=dev/uart:both\nfd3=share/firmware.hex:read\nfd4=gpio/value:write\n' "${@:2}" |
+            cmp -s "$root/calls" - || fail "$shell: $1: wrong call: $(< "$root/calls")"
+    fi
 }
 # Each blocked boot starts with one fresh tree and one deliberate fault.
 expect_not_run() {
     make_root
     "${@:3}"
     run_boot "$1"
-    [[ ! -e $root/calls ]] || fail "$shell: $1: the verifier ran"
     boot_log "$shell: $1" "${2-}" log
     [[ -z ${2-} ]] || grep -Fq -- '-p daemon.err' "$root/log" || fail "$shell: $1: not logged as an error"
 }
 expect_run() {
-    run_boot "$1"
-    cmp -s "$root/calls" - <<'CALL' || fail "$shell: $1: wrong call: $(< "$root/calls")"
-args=--verify-installed
-fd0=dev/uart:both
-fd3=share/firmware.hex:read
-fd4=gpio/value:write
-CALL
+    run_boot "$1" verify
     [[ $(wc -l < "$root/log") == 1 ]] || fail "$shell: $1: expected one log line"
     boot_log "$shell: $1" "$2" log
     grep -Fq -- "-t deneb-controller-receipt -p daemon.$3 " "$root/log" ||
@@ -220,15 +226,12 @@ repair_root() {
 expect_repair() {
     repair_root "$4"
     if [[ $# == 5 ]]; then printf '%s\n' "$5" > "$root/repair.err"; fi
-    run_boot "$1"
+    run_boot "$1" verify repair
     cmp -s "$root/steps" - <<'STEPS' || fail "$shell: $1: wrong steps: $(< "$root/steps")"
 --verify-installed with the panel showing splash
 mount_root done
 --repair-installed with the panel showing notice
 STEPS
-    [[ $(grep -c '^args=--repair-installed$' "$root/calls") == 1 &&
-       $(tail -n 3 "$root/calls") == $'fd0=dev/uart:both\nfd3=share/firmware.hex:read\nfd4=gpio/value:write' ]] ||
-        fail "$shell: $1: wrong repair call: $(< "$root/calls")"
     [[ $(wc -l < "$root/log") == 3 ]] || fail "$shell: $1: expected three log lines"
     grep -Fq -- '-p daemon.warn the controller holds other firmware (Flash mismatch at byte 0x00ca7)' "$root/log" ||
         fail "$shell: $1: the mismatch is not logged"
@@ -237,7 +240,7 @@ STEPS
 expect_no_repair() {
     repair_root
     "${@:3}"
-    run_boot "$1"
+    run_boot "$1" verify
     if grep -Fq -- --repair-installed "$root/steps"; then fail "$shell: $1: the repair ran"; fi
     [[ $(< "$root/dev/panel") == splash ]] || fail "$shell: $1: the notice was shown"
     [[ $(tail -n 1 "$root/log") == *'-p daemon.err '*"$2"* ]] || fail "$shell: $1: log lacks: $2"
@@ -296,7 +299,7 @@ for shell in "${shells[@]}"; do
     echo 0 > "$root/answer.status"
     used_up
     echo hash > "$root/etc/deneb/$unfinished"
-    run_boot "unfinished receipt after the last attempt"
+    run_boot "unfinished receipt after the last attempt" verify
     [[ $(< "$root/steps") == '--verify-installed with the panel showing splash' ]] ||
         fail "$shell: unfinished receipt after the last attempt led to: $(< "$root/steps")"
     grep -Fq 'receipt created' "$root/log" || fail "$shell: unfinished receipt after the last attempt: not logged"
@@ -345,7 +348,7 @@ for shell in "${shells[@]}"; do
     for status in 0 5 6 9 16; do
         repair_root
         echo "$status" > "$root/answer.status"
-        run_boot "check status $status with the notice"
+        run_boot "check status $status with the notice" verify
         [[ $(< "$root/steps") == '--verify-installed with the panel showing splash' ]] ||
             fail "$shell: check status $status led to: $(< "$root/steps")"
     done
@@ -366,7 +369,7 @@ for shell in "${shells[@]}"; do
         repair_root
         rm -- "$root/dev/panel"
         if [[ $panel == 'panel error' ]]; then ln -s /dev/full "$root/dev/panel"; fi
-        run_boot "$panel"
+        run_boot "$panel" verify
         grep -Fq 'the panel cannot show the notice; nothing was written' "$root/log" || fail "$shell: $panel: not logged"
         if grep -Fq -- --repair-installed "$root/steps"; then fail "$shell: $panel: the repair ran"; fi
         [[ $panel != 'no panel' || ! -e $root/dev/panel ]] || fail "$shell: a panel file was created"

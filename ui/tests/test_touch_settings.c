@@ -23,12 +23,6 @@ WRAP_HOST_CALL(bool, deneb_touch_sound_set, bool enabled)
     return ok;
 }
 
-static void visible(lv_obj_t *obj)
-{
-    lv_area_t rect = widget_bounds(obj);
-    assert(rect.x1 >= 0 && rect.x2 < 320 && rect.y1 >= UI_HEADER_H && rect.y2 < 240);
-}
-
 static void wait_readback(int expected, bool warning)
 {
     bool jobs = showing("settings.job_warnings");
@@ -36,8 +30,8 @@ static void wait_readback(int expected, bool warning)
     lv_obj_t *on = active_button(jobs ? "job_warnings.reject" : "diagnostics.on");
     STEP_WHILE(1000, lv_obj_is_disabled(on), tick_after_worker(1000, 101));
     CHECK_THEN(!lv_obj_is_disabled(on) && !lv_obj_is_disabled(off), lv_obj_update_layout(on));
-    visible(off);
-    EXPECT_AFTER(visible(on), lv_obj_is_checked(off) == (expected == 0));
+    panel_bounds(off, UI_HEADER_H);
+    EXPECT_AFTER(panel_bounds(on, UI_HEADER_H), lv_obj_is_checked(off) == (expected == 0));
     EXPECT_FLAG(lv_obj_is_checked(on), (expected == 1), (find_label(off, LV_SYMBOL_OK) != NULL) == (expected == 0));
     assert((find_label(on, LV_SYMBOL_OK) != NULL) == (expected == 1));
     if (expected >= 0) {
@@ -48,7 +42,7 @@ static void wait_readback(int expected, bool warning)
     }
     FIXTURE_RESULT(lv_obj_t *message, active_label("settings.save_unconfirmed"), (message != NULL) == warning);
     if (message)
-        visible(message);
+        panel_bounds(message, UI_HEADER_H);
     EXPECT_WHEN(expected == -1 && !warning, active_label("diagnostics.unknown"));
     /* The page reads the setting by itself, and its text needs no scrolling. */
     assert(!active_label("admin.refresh"));
@@ -69,7 +63,7 @@ static void open_page(const char *key)
         lv_obj_get_scroll_top(lv_obj_get_parent(row)) > 0 || lv_obj_get_scroll_bottom(lv_obj_get_parent(row)) > 0);
     lv_obj_scroll_to_view(row, LV_ANIM_OFF);
     lv_obj_update_layout(row);
-    visible(row);
+    panel_bounds(row, UI_HEADER_H);
     assert(find_label(row, !strcmp(key, "settings.touch_sound") ? LV_SYMBOL_VOLUME_MID :
                            !strcmp(key, "settings.startup_sound") ? LV_SYMBOL_AUDIO : LV_SYMBOL_WARNING));
     EXPECT_SCREEN(tap_enabled(row), showing(key));
@@ -104,7 +98,7 @@ static void check_preference(const char *key, const char *hint, const char *lock
     const char *on = other_sound_enabled ? "diagnostics.on" : "job_warnings.reject";
     const char *off = other_sound_enabled ? "diagnostics.off" : "job_warnings.warn";
     open_and_check(key, 0);
-    visible(active_label(hint));
+    panel_bounds(active_label(hint), UI_HEADER_H);
     int held = checked_fd(deneb_background_action_exclusive(lock));
     choose_and_check(on, 0, true);
     AFTER_OK(close(held), choose_and_check(on, 1, false));

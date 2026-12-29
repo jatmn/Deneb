@@ -37,12 +37,13 @@ static struct {
     bool relative, e_relative, released;
     long long drain_ms, busy_until; /* how long each M400 takes */
     float nozzle, nozzle_target, bed, bed_target;
-    trace_t job[LINES];
+    trace_t *job;
     int job_lines;
     bool paused; /* set by the test while no job line may arrive */
     int received; /* commands since the pause began */
     fake_command_t moves[32];
     int move_count, stop_count;
+    size_t logged;
     char log[8192]; /* all commands outside a pause, but not the status polls */
     int shutdown; /* how much of the shutdown after a fault has arrived */
     /* Trouble, counted in commands since the pause began, from 1 */
@@ -56,7 +57,9 @@ static struct {
 
 static deneb_print_service_t svc;
 static int wire[2];
-static char path[] = "/tmp/deneb-pause-XXXXXX.gcode";
+static trace_t paused[LINES], reference[LINES];
+static const char pattern[] = "/tmp/deneb-pause-XXXXXX.gcode";
+static char path[sizeof(pattern)];
 
 static void machine(float out[4])
 {
@@ -129,22 +132,19 @@ static void accept_position(void)
     }
 }
 
-FIXTURE_PROBE(bool listed(const char *codes, const char *line),
-    strstr(codes, fixture_text(16, " %.*s ", (int)strcspn(line, " "), line)))
-
 /* The whole job arrives outside the pauses. During one, only what Pause, the
  * way back, Stop and the status polls write may arrive. */
 static void check_owner(const char *line)
 {
-    if (listed(" M105 M114 M115 ", line) || svc.finish_cleanup_pending)
+    const char *code = fixture_text(16, " %.*s ", (int)strcspn(line, " "), line);
+    if (strstr(" M105 M114 M115 ", code) || svc.finish_cleanup_pending)
         return;
     if (c.paused) {
-        assert(c.stop_count ||
-               listed(" G0 G1 G90 G91 G92 M82 M83 M104 M140 M400 M401 ", line));
+        assert(c.stop_count || strstr(" G0 G1 G90 G91 G92 M82 M83 M104 M140 M400 M401 ", code));
         return;
     }
-    FIXTURE_RESULT(size_t used, strlen(c.log), used + strlen(line) + 2 < sizeof(c.log));
-    sprintf(c.log + used, "%s\n", line);
+    size_t room = sizeof(c.log) - c.logged - 1;
+    c.logged += fixture_count(snprintf(c.log + c.logged, room, "%s\n", line), room);
 }
 
 static void execute(const char *line, char *reply, size_t size)
@@ -190,15 +190,15 @@ static void execute(const char *line, char *reply, size_t size)
     } else if (!strncmp(line, "M140", 4)) {
         assert(word(line, 'S', &c.bed_target));
     } else if (!strcmp(line, "M105")) {
-        snprintf(reply, size, "T0:%.1f/%.1f@0 B%.1f/%.1f@0\n", c.nozzle, c.nozzle_target,
+        checked_text(reply, size, "T0:%.1f/%.1f@0 B%.1f/%.1f@0\n", c.nozzle, c.nozzle_target,
                  c.bed, c.bed_target);
     } else if (!strcmp(line, "M114")) {
         bool shift = c.shift_position < 0 || (c.shift_position && c.received == c.shift_position);
         SAMPLE_WHEN(c.shift_position < 0, c.shift_position, 0);
         if (c.garble_position && c.received == c.garble_position)
-            snprintf(reply, size, "X:%.2f Y:abc\n", c.logical[X]);
+            checked_text(reply, size, "X:%.2f Y:abc\n", c.logical[X]);
         else
-            snprintf(reply, size, "X:%.2f Y:%.2f Z:%.2f E:%.2f R0:0.000 count X:%.2fY:%.2fZ:%.2f\n",
+            checked_text(reply, size, "X:%.2f Y:%.2f Z:%.2f E:%.2f R0:0.000 count X:%.2fY:%.2fZ:%.2f\n",
                      c.logical[X], c.logical[Y], c.logical[Z] + (shift ? 0.1f : 0), c.logical[E],
                      c.planned[X], c.planned[Y], c.planned[Z]);
     } else if (!strcmp(line, "M84")) {
@@ -280,12 +280,20 @@ static void controller_run(void)
 FIXTURE_PROBE(float toward(float from, float to, float up, float down),
     from < to ? fminf(from + up, to) : fmaxf(from - down, to))
 
-static void step(void)
+/* During a transition only the nozzle changes temperature. A job line can
+ * arrive in the very turn that motion returns to printing. */
+enum turn_kind { NORMAL, RESUMING, EXPECT_TROUBLE };
+static void step(enum turn_kind kind)
 {
     now_ms += 50;
     c.nozzle = toward(c.nozzle, c.nozzle_target > 0 ? c.nozzle_target : 20, 10, 2);
-    c.bed = toward(c.bed, c.bed_target > 0 ? c.bed_target : 20, 5, 1);
+    if (kind == NORMAL)
+        c.bed = toward(c.bed, c.bed_target > 0 ? c.bed_target : 20, 5, 1);
     (void)deneb_print_service_poll_motion(&svc);
+    if (kind != NORMAL) {
+        assert(kind == EXPECT_TROUBLE || svc.status.state != DENEB_PRINT_STATE_ERROR);
+        SAMPLE_WHEN(svc.status.state == DENEB_PRINT_STATE_PRINTING, c.paused, false);
+    }
     (void)deneb_print_service_poll_job(&svc);
     controller_run();
 }
@@ -293,11 +301,16 @@ static void step(void)
 FIXTURE_PROBE(int request(const char *verb, char *reply, size_t size),
     deneb_printsvc_ipc_handle_frame(&svc, fixture_text(96, "%s<{}", verb), reply, size))
 
+/* Keep the reference file through all its replays. Each submission opens
+ * the file afresh. A different input gets its own private file. */
 static void send_job(const char *targets, const char *job)
 {
     char frame[256], reply[256];
-    int fd = mkstemps(path, 6);
-    assert(fd >= 0 && write(fd, job, strlen(job)) == (ssize_t)strlen(job) && !close(fd));
+    if (job) {
+        EXPECT_WHEN(*path, !unlink(path));
+        memcpy(path, pattern, sizeof(path));
+        fixture_write_fd(mkstemps(path, 6), job, strlen(job));
+    }
     fixture_format(frame, "JOB<{\"file\":\"%s\",\"uuid\":\"" UUID "\"%s}", path, targets);
     assert(!IPC_REPLY(&svc, frame, reply));
 }
@@ -305,32 +318,26 @@ static void send_job(const char *targets, const char *job)
 static void start_service(void)
 {
     memset(&c, 0, sizeof(c));
+    c.job = paused;
     c.nozzle = c.bed = 20;
     SAMPLE_FIELDS(c, flow, 1, released, true);
     AFTER_OK(socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0, wire), c.fd = wire[1]);
     init_with_controller(&svc, wire[0]);
 }
 
-FIXTURE_SEQUENCE(void start(const char *job), job,
+FIXTURE_SEQUENCE(void replay(void), *path,
     start_service(),
-    send_job("", job))
-
-static void remove_job(void)
-{
-    unlink(path);
-    memcpy(strrchr(path, '.') - 6, "XXXXXX", 6);
-}
+    send_job("", NULL))
 
 static void end(void)
 {
     deneb_print_service_close(&svc);
     if (c.fd >= 0)
         close(c.fd);
-    remove_job();
 }
 
 #define RUN_UNTIL(condition) \
-    POLL_UNTIL(20000, condition, step(), \
+    POLL_UNTIL(20000, condition, step(NORMAL), \
         fprintf(stderr, "line %d waiting for %s: state %d, %d job lines, error %s\n", \
                 __LINE__, #condition, (int)svc.status.state, c.job_lines, svc.status.error.detail))
 
@@ -360,22 +367,10 @@ static void resume_job(void)
     c.received = 0;
 }
 
-/* A job line can arrive in the same turn that motion returns to printing. */
-static void transition(int turn, bool allow_fault)
-{
-    CHECK_THEN(turn < 20000, now_ms += 50);
-    c.nozzle = toward(c.nozzle, c.nozzle_target > 0 ? c.nozzle_target : 20, 10, 2);
-    (void)deneb_print_service_poll_motion(&svc);
-    assert(allow_fault || svc.status.state != DENEB_PRINT_STATE_ERROR);
-    SAMPLE_WHEN(svc.status.state == DENEB_PRINT_STATE_PRINTING, c.paused, false);
-    (void)deneb_print_service_poll_job(&svc);
-    controller_run();
-}
-
 static void wait_resumed(void)
 {
     for (int i = 0; svc.status.state != DENEB_PRINT_STATE_PRINTING; i++)
-        transition(i, false);
+        CHECK_THEN(i < 20000, step(RESUMING));
 }
 
 static void resume_and_wait(void)
@@ -384,33 +379,27 @@ static void resume_and_wait(void)
     wait_resumed();
 }
 
-static void print_rest(void)
-{
-    RUN_UNTIL(svc.finish_cleanup_pending);
-}
-
-static trace_t reference[LINES];
 static char reference_log[sizeof(c.log)];
 static int reference_lines;
 
 static void print_reference(const char *job)
 {
-    start(job);
-    print_rest();
-    memcpy(reference, c.job, sizeof(reference));
-    memcpy(reference_log, c.log, sizeof(reference_log));
+    start_service();
+    c.job = reference;
+    send_job("", job);
+    RUN_UNTIL(svc.finish_cleanup_pending);
+    memcpy(reference_log, c.log, c.logged + 1);
     reference_lines = c.job_lines;
     end();
 }
 
-static void start_with_reference(const char *job)
-{
-    print_reference(job);
-    start(job);
-}
+FIXTURE_SEQUENCE(void start_with_reference(const char *job), job,
+    print_reference(job),
+    replay())
 
-static void check_print(void)
+static void finish_and_compare(void)
 {
+    RUN_UNTIL(svc.finish_cleanup_pending);
     assert(c.job_lines == reference_lines && !strcmp(c.log, reference_log));
     for (int i = 0; i < reference_lines; i++) {
         const trace_t *a = &reference[i], *b = &c.job[i];
@@ -419,12 +408,6 @@ static void check_print(void)
             EXPECT_FLAG(fabsf(a->from[axis] - b->from[axis]) < 0.001f, true, fabsf(a->to[axis] - b->to[axis]) < 0.001f);
         }
     }
-}
-
-static void finish_and_compare(void)
-{
-    print_rest();
-    check_print();
     end();
 }
 
@@ -450,7 +433,15 @@ static void check_pause(float lift_to, float pulled_back)
     EXPECT_FLAG(c.lowest_travel >= lift_to - 0.001f, true, c.lowest_travel >= fminf(c.printed + 10, 205) - 0.001f);
 }
 
+static void finish_parked(float height, float retraction)
+{
+    check_pause(height, retraction);
+    resume_and_wait();
+    finish_and_compare();
+}
+
 #define HEAT "M140 S60\nM109 S210\n"
+#define FIRST_MOVE "G0 X100 Y100 Z5 F9000\nG1 X110 Y100 E1 F1500\n"
 /* Travel, extrusion, retracts, a changed origin for E and both arc forms. */
 static const char absolute[] = HEAT "M82\nG92 E0\nM107\n;LAYER:0\n"
     "G0 F9000 X90.125 Y90 Z0.2\nG1 F1500 E0.5\nG1 F2400 X130 Y90 E2.50001\nM106 S255\n"
@@ -479,14 +470,14 @@ static void test_every_line(const char *job, int first)
     for (int line = 1; line + 2 <= reference_lines; line++) {
         const trace_t *at = &reference[line + 1];
         SAMPLE_WHEN(at->to[Z] > top && at->to[E] > at->from[E], top, at->to[Z]);
-        start(job);
+        replay();
         print_lines(line);
         PAUSE_AND_WAIT();
         float z = c.job[c.job_lines - 1].to[Z];
         check_pause(line < first ? 0 : fmaxf(z, top) + 10, 16.5f);
         /* Cool down completely. The head does not move while it stands. */
         int moves = c.move_count;
-        EXPECT_AFTER(RUN_STEPS(200, step()), c.move_count == moves && c.nozzle < 25);
+        EXPECT_AFTER(RUN_STEPS(200, step(NORMAL)), c.move_count == moves && c.nozzle < 25);
         resume_job();
         EXPECT_INPUT(c.most_filament, c.job[c.job_lines - 1].to[E], wait_resumed(), c.nozzle >= 200);
         finish_and_compare();
@@ -498,7 +489,8 @@ static void test_prime(void)
 {
     for (size_t i = 0; i < deneb_print_profile_nozzle_choice_count(); i++) {
         nozzle_ratio = strtof(deneb_print_profile_nozzle_choice(i)->size, NULL) / 0.4f;
-        EXPECT_AFTER(test_every_line(PRIMED(""), 1), !strcmp(reference[11].command, "G0 F9000 X90 Y90 Z0.2"));
+        EXPECT_AFTER(test_every_line(PRIMED(""), 1), reference_lines > 11 &&
+                     !strcmp(reference[11].command, "G0 F9000 X90 Y90 Z0.2"));
         assert(reference[3].to[E] == 7.65f && reference[4].to[E] == 8.5f);
         assert(reference[4].to[Z] == 6 && reference[8].to[Y] == 10);
         assert(reference[8].feedrate == 1200 && reference[9].feedrate == 1200);
@@ -566,16 +558,14 @@ static void test_lift(void)
 /* Too cold to move filament: still park, but leave the extruder alone. */
 static void test_cold_nozzle(void)
 {
-    static const char job[] = HEAT "G0 X100 Y100 Z5 F9000\nG1 X110 Y100 E1 F1500\nM104 S150\n"
+    static const char job[] = HEAT FIRST_MOVE "M104 S150\n"
         "G0 X90\nG0 X100\nG0 X90\nG0 X100\nG0 X90\n";
     start_with_reference(job);
     print_lines(3);
     for (int i = 0; i < 60; i++) /* let it cool behind an unanswered poll */
         c.nozzle = toward(c.nozzle, 150, 0, 2);
     PAUSE_AND_WAIT();
-    check_pause(15, 0);
-    resume_and_wait();
-    finish_and_compare();
+    finish_parked(15, 0);
 }
 
 /* A flow percentage scales the way back as much as the way out, and like the
@@ -593,7 +583,7 @@ static void test_flow(void)
         {"M221 S1\nG1 Y110 E2\nG1 E1\nM221 S100\n", 0},
         {"M221 S50\nG1 Y110 E2\n", 0.5f}, {"M221 S120\nG1 Y110 E2\nG1 E1\n", 1.2f},
     ) {
-        fixture_format(job, HEAT "G0 X100 Y100 Z5 F9000\nG1 X110 Y100 E1 F1500\n%s"
+        fixture_format(job, HEAT FIRST_MOVE "%s"
                             "G0 Y120\nG1 Y130 E3\nG1 Y140 E4\nG1 Y150 E5\n", jobs[i].lines);
         start_with_reference(job);
         for (int again = 0; again < 2; again++) {
@@ -613,13 +603,14 @@ static void test_flow(void)
 static void test_no_target(void)
 {
     char reply[256];
-    start(HEAT "G0 X100 Y100 Z5 F9000\nG1 X110 Y100 E1 F1500\nM104 S0\nG0 X90\nG0 X100\nG0 X90\n");
+    start_service();
+    send_job("", HEAT FIRST_MOVE "M104 S0\nG0 X90\nG0 X100\nG0 X90\n");
     print_lines(3);
     PAUSE_AND_WAIT();
     EXPECT_AFTER(check_pause(15, 0), svc.status.resume_needs_stop);
     int moves = c.move_count;
     assert(request("RESUME", TEXT_BUFFER(reply)) < 0 && strstr(reply, "Use Stop"));
-    EXPECT_AFTER(RUN_STEPS(20, step()), c.move_count == moves && svc.status.state == DENEB_PRINT_STATE_PAUSED);
+    EXPECT_AFTER(RUN_STEPS(20, step(NORMAL)), c.move_count == moves && svc.status.state == DENEB_PRINT_STATE_PAUSED);
     CHECK_THEN(!request("ABORT", TEXT_BUFFER(reply)), RUN_UNTIL(svc.status.state == DENEB_PRINT_STATE_IDLE));
     CHECK_THEN(c.move_count == moves && c.stop_count && c.bed_target == 0 && c.released, end());
 }
@@ -650,8 +641,8 @@ static void test_skipped_arc(void)
         {"G3 X110.04 Y100 I10 E5", "G3 X110 Y120 J10 E1\nG0 Y110 Z5", 2, "G0 Z50\n", 60},
     ) {
         start_with_reference(fixture_text(512,
-            "%sG0 X100 Y100 Z5 F9000\nG1 X110 Y100 E1 F1500\n%s%s\n"
-            "%s\nG1 Y120 E3\nG1 Y130 E4\n", HEAT, jobs[i].before ? jobs[i].before : "",
+            HEAT FIRST_MOVE "%s%s\n"
+            "%s\nG1 Y120 E3\nG1 Y130 E4\n", jobs[i].before ? jobs[i].before : "",
             jobs[i].arc, jobs[i].then));
         print_lines(reference_lines - 4 - jobs[i].moves);
         EXPECT_AFTER(PAUSE_AND_WAIT(), !strcmp(c.job[c.job_lines - 1].command, jobs[i].arc));
@@ -659,9 +650,7 @@ static void test_skipped_arc(void)
         EXPECT_AFTER(resume_and_wait(), !c.move_count);
         print_lines(reference_lines - 4);
         PAUSE_AND_WAIT();
-        check_pause(jobs[i].z > 0 ? jobs[i].z : 15, 16.5f);
-        resume_and_wait();
-        finish_and_compare();
+        finish_parked(jobs[i].z > 0 ? jobs[i].z : 15, 16.5f);
     }
 }
 
@@ -673,8 +662,8 @@ static void test_hold(void)
         "G0 X9E1", "G0 X90 X90", "g0 x90", "G5 X90", "M12000 X1", "T1"
     ) {
         /* Pause after the uncertain line and one more move. */
-        start_with_reference(fixture_text(512, "%sG0 X100 Y100 Z5 F9000\nG1 X110 Y100 E1 F1500\n%s\n"
-            "G1 Y110 E2\nG1 Y120 E3\nG1 Y130 E4\n", HEAT, uncertain_move));
+        start_with_reference(fixture_text(512, HEAT FIRST_MOVE "%s\n"
+            "G1 Y110 E2\nG1 Y120 E3\nG1 Y130 E4\n", uncertain_move));
         print_lines(reference_lines - 4);
         PAUSE_AND_WAIT();
         check_held(60);
@@ -689,7 +678,7 @@ static void test_hold(void)
     PAUSE_AND_WAIT();
     check_held(0);
     end();
-    start(heating);
+    replay();
     RUN_UNTIL(c.job_lines == 4 && svc.heater_wait.active && svc.heater_wait.head_target == 230);
     PAUSE_AND_WAIT();
     check_held(60);
@@ -701,8 +690,7 @@ static void test_hold(void)
  * would lie outside the machine. The preparation of each job clears it. */
 static void test_home_offset(void)
 {
-#define HOP "\nG0 X100 Y100 Z5 F9000\nG1 X110 Y100 E1 F1500\nG1 Y110 E2\nG1 Y120 E3\n" \
-    "G1 Y130 E4\n"
+#define HOP "\n" FIRST_MOVE "G1 Y110 E2\nG1 Y120 E3\nG1 Y130 E4\n"
     static const char prepare[] = "G90\nM220 S100\nM221 S100\nM203 E45\nM206 X0 Y0 Z0\nG28 X Y Z\n"
         "G0 X105 Y0 F9000\n";
     FOR_FIXTURE_ROWS(i, jobs, (static const struct {
@@ -739,8 +727,6 @@ static void test_home_offset(void)
                       !svc.finish_cleanup_pending && !deneb_flow_inflight(&svc.flow));
             if (jobs[i].starts)
                 end();
-            else
-                remove_job();
         }
         if (jobs[i].starts) {
             start_service();
@@ -751,26 +737,25 @@ static void test_home_offset(void)
             EXPECT_AFTER(fixture_format(frame, "GCODE<[\"%s\"]", jobs[i].manual), !IPC_REPLY(&svc, frame, reply));
             RUN_UNTIL(!svc.gcode_queue_active && !deneb_flow_inflight(&svc.flow));
         }
-        c.job_lines = 0;
+        c.job_lines = c.logged = 0;
         DRIVE_VALUE(*c.log, 0, send_job("", job));
         c.lose_line = jobs[i].lost;
         EXPECT_INPUT(svc.job_prepare_index, (size_t)jobs[i].without, print_lines(3), !c.lose_line);
         CHECK_THEN(jobs[i].without || !strncmp(c.log, prepare, strlen(prepare)), PAUSE_AND_WAIT());
         check_pause(jobs[i].parks ? 15 : 0, 16.5f);
         resume_and_wait();
-        print_rest();
+        RUN_UNTIL(svc.finish_cleanup_pending);
     }
     end();
 }
 
-#define FAULT_JOB HEAT "M83\nG0 X100 Y100 Z5 F9000\nG1 X110 Y100 E1 F1500\nG1 Y110 E1\n" \
-    "G1 Y120 E1\nG1 Y130 E1\n"
+#define FAULT_JOB HEAT "M83\n" FIRST_MOVE "G1 Y110 E1\nG1 Y120 E1\nG1 Y130 E1\n"
 
 typedef enum { LOSE_REPLY, LOSE_COMMAND, CORRUPT, GARBLE, SHIFT, CLOSE, STOP } trouble_t;
 
 static void begin_fault_pause(void)
 {
-    start(FAULT_JOB);
+    replay();
     print_lines(3);
     pause_job();
 }
@@ -782,7 +767,7 @@ static void check_fault(int job_lines)
         /* The stop goes out even if the open command never got a reply. */
         int moves = c.move_count;
         c.lose_reply = c.lose_command = 0;
-        EXPECT_AFTER(RUN_STEPS(20, step()), c.shutdown == 3 && c.move_count == moves);
+        EXPECT_AFTER(RUN_STEPS(20, step(NORMAL)), c.shutdown == 3 && c.move_count == moves);
         assert(c.stop_count == 1 && c.nozzle_target == 0 && c.bed_target == 0);
     }
     assert(c.job_lines == job_lines);
@@ -799,7 +784,7 @@ static bool trouble_at(trouble_t what, bool resuming, int n)
     if (resuming) {
         RUN_UNTIL(svc.status.state == DENEB_PRINT_STATE_PAUSED);
         while (deneb_flow_inflight(&svc.flow))
-            step();
+            step(NORMAL);
         resume_job();
     }
     SAMPLE_FIELDS(c, lose_reply, what == LOSE_REPLY ? n : 0, lose_command, what == LOSE_COMMAND ? n : 0);
@@ -808,7 +793,7 @@ static bool trouble_at(trouble_t what, bool resuming, int n)
     deneb_print_state_t done = resuming ? DENEB_PRINT_STATE_PRINTING : DENEB_PRINT_STATE_PAUSED;
     for (int i = 0; svc.status.state != DENEB_PRINT_STATE_ERROR &&
                     svc.status.state != done; i++) {
-        transition(i, true);
+        CHECK_THEN(i < 20000, step(EXPECT_TROUBLE));
         if (hit || c.received < n || svc.status.state == done)
             continue; /* what follows a finished step is an ordinary status poll */
         hit = true;
@@ -842,8 +827,8 @@ static bool trouble_at(trouble_t what, bool resuming, int n)
             c.garble_position = c.shift_position = 0;
             wait_resumed();
         }
-        print_rest();
-        check_print();
+        finish_and_compare();
+        return true;
     }
     end();
     return hit;
@@ -897,7 +882,7 @@ static void test_parked(void)
             "GCODE<[\"M104 S200\"]", "GCODE<[\"M140 S0\"]", "GCODE<[\"G28\"]",
             "GCODE<[\"G0 X50\"]", "GCODE<[\"M221 S50\"]"
         );
-        EXPECT_AFTER(RUN_STEPS(40, step()), c.job_lines == lines && c.move_count == moves);
+        EXPECT_AFTER(RUN_STEPS(40, step(NORMAL)), c.job_lines == lines && c.move_count == moves);
         check_pause(15, 16.5f);
         if (i == 0) {
             c.logical[X] += 0.1f;
@@ -918,12 +903,10 @@ static void test_parked(void)
 /* A lost line goes out again before the next one, so Pause still knows the place. */
 static void test_lost_line(void)
 {
-    start(FAULT_JOB);
+    replay();
     EXPECT_INPUT(c.lose_line, "G1 X110 Y100 E1 F1500", print_lines(2), !c.lose_line);
     PAUSE_AND_WAIT();
-    check_pause(15, 16.5f);
-    resume_and_wait();
-    finish_and_compare();
+    finish_parked(15, 16.5f);
 }
 
 int main(void)
@@ -946,5 +929,6 @@ int main(void)
     test_deadlines();
     test_parked();
     test_lost_line();
+    assert(!unlink(path));
     return 0;
 }

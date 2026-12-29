@@ -79,8 +79,7 @@ static void already_printing(void)
         log_status_transition(&printing);
         EXPECT_AFTER(log_status_transition(&printing), !pins);
         EXPECT_AFTER(log_status_transition(&idle), !pins && !writes && !history_queue_pending());
-        assert(history_queue_approval_dropped() == 1);
-        EXPECT_AFTER(backend_zmq_deinit(), !history_queue_approval_dropped());
+        EXPECT_TRANSITION(history_queue_approval_dropped() == 1, backend_zmq_deinit(), !history_queue_approval_dropped());
     }
     /* Only a subsequently observed start can pin the current approval. */
     EXPECT_AFTER(log_status_transition(&idle), !pins);

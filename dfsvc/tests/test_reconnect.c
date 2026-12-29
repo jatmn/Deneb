@@ -136,8 +136,7 @@ int main(void)
     {
         g_stop = 0;
         g_stop_ptr = &g_stop;
-        g_long_poll_calls = 0;
-        g_last_poll_timeout = -1;
+        SAMPLE_PAIR(g_long_poll_calls, 0, g_last_poll_timeout, -1);
         DRIVE_VALUE(start, monotonic_ms(), wait_for_retry(input, input, 30, &want_connect, &connect_requested));
         int64_t elapsed = monotonic_ms() - start;
         g_stop_ptr = NULL;

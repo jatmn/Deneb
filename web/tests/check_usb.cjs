@@ -132,8 +132,7 @@ module.exports = async function checkUsb(root, request, session, until) {
     // The event loop must still serve status while a save is stuck.
     fs.unlinkSync(calls);
     supply(0, JSON.stringify(saved));
-    fs.writeFileSync(file('usb-partial'), '');
-    await stalled(copy, () => list('0\n'));
+    await inject(root, 'usb-partial', () => stalled(copy, () => list('0\n')));
     assert.equal(fs.existsSync(file('usb-partial')), false);
     assert.equal(fs.readFileSync(calls, 'utf8'), '--web-usb-save\n' + selection + '\n');
     for (const name of ['usb-timeout', 'usb-ignore']) fs.writeFileSync(file(name), '');

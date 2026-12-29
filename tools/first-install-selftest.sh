@@ -25,13 +25,6 @@ put_le64() {
     for shift in 0 8 16 24 32 40 48 56; do octets+=$(printf '\\%03o' "$(($3 >> shift & 255))"); done
     printf '%b' "$octets" | dd of="$1" bs=1 seek="$2" conv=notrunc status=none
 }
-# Bring the image header up to date with the packed kernel.
-seal_kernel() {
-    be32 "$(stat -c %s kernel)" | dd of=header bs=1 seek=12 conv=notrunc status=none
-    be32 "0x$(crc32 kernel)" | dd of=header bs=1 seek=24 conv=notrunc status=none
-    head -c4 /dev/zero | dd of=header bs=1 seek=4 conv=notrunc status=none
-    be32 "0x$(crc32 header)" | dd of=header bs=1 seek=4 conv=notrunc status=none
-}
 # Put a board behind the kernel. xz leaves the unpacked size in the LZMA
 # header unknown, OpenWrt's lzma states it.
 use_board() {
@@ -42,20 +35,16 @@ use_board() {
     seal_kernel
 }
 use_board install
-stage_controller root
-mkdir -p root/{usr/bin,usr/sbin,usr/libexec,etc/init.d,etc/config,etc/deneb,lib/preinit}
-for member in usr/bin/deneb-{printsvc,storage-status,ui,api,mdns,dfsvc} usr/sbin/deneb-motion-firmware-verify \
-              etc/init.d/deneb-{printsvc,ui,api,web,mdns,dfsvc} usr/libexec/deneb-web-certificate; do
-    printf 'fixture %s\n' "$member" > "root/$member"
-    chmod 755 "root/$member"
-done
+stage_controller root root/{usr/bin,usr/sbin,usr/libexec,etc/init.d,etc/rc.d,etc/config,etc/deneb,lib/preinit}
+executables=(usr/bin/deneb-{printsvc,storage-status,ui,api,mdns,dfsvc} usr/sbin/deneb-motion-firmware-verify
+             etc/init.d/deneb-{printsvc,ui,api,web,mdns,dfsvc} usr/libexec/deneb-web-certificate)
 defaults=(etc/config/{network,wireless,dropbear,deneb} etc/deneb/lighttpd.conf
           lib/preinit/{00_preinit.conf,10_indicate_preinit,30_failsafe_wait,40_run_failsafe_hook})
-for member in "${defaults[@]}"; do
+for member in "${executables[@]}" "${defaults[@]}"; do
     printf 'fixture %s\n' "$member" > "root/$member"
 done
+chmod 755 "${executables[@]/#/root/}"
 echo 1.2.3 > root/etc/deneb/version
-mkdir root/etc/rc.d
 for link in S94deneb-printsvc S96deneb-ui S98deneb-web S99deneb-mdns; do
     ln -s "../init.d/${link:3}" "root/etc/rc.d/$link"
 done
@@ -72,11 +61,14 @@ finish_candidate() {
     cat info >> image
     seal
 }
-pack_candidate() {
+frame_candidate() {
     if (( $# )); then use_board "$1"; fi
-    mksquashfs root fs -noappend -nopad -no-progress -processors 1 >/dev/null
     cat header kernel fs > image
     finish_candidate
+}
+pack_candidate() {
+    mksquashfs root fs -noappend -nopad -no-progress -processors 1 >/dev/null
+    frame_candidate
 }
 candidate() { bash "$here/check-install-candidate.sh" "$@"; }
 reject_payload() { reject "$1" candidate image raw tree root; }
@@ -135,8 +127,8 @@ reject_payload 'no JFFS2 end marker at'
 filler=1
 for _ in 1 2 3; do
     head -c "$filler" /dev/zero | tr '\0' x > root/filler
-    mksquashfs root fs -noappend -nopad -noI -noId -noD -noF -no-progress -processors 1 >/dev/null
-    cat header kernel fs > image
+    mksquashfs root boundary-fs -noappend -nopad -noI -noId -noD -noF -no-progress -processors 1 >/dev/null
+    cat header kernel boundary-fs > image
     size=$(stat -c %s image)
     if (( (size & 0xffff) == 0 )); then break; fi
     filler=$((filler + (-size & 0xffff)))
@@ -151,11 +143,12 @@ mv boundary image
 truncate -s +64K image
 finish_candidate
 reject_payload 'no JFFS2 end marker at'
+# Reuse the audited filesystem while only the kernel or board changes.
 # The bootloader needs the unpacked size, and room below its own copy.
 for stated in -1 "$(($(stat -c %s unpacked) - 1))" "$(($(stat -c %s unpacked) + 1))"; do
     put_le64 kernel 5 "$stated"
     seal_kernel
-    pack_candidate
+    frame_candidate
     if [[ $stated == -1 ]]; then
         reject_payload 'the LZMA header states 18446744073709551615 unpacked bytes'
     else
@@ -164,14 +157,14 @@ for stated in -1 "$(($(stat -c %s unpacked) - 1))" "$(($(stat -c %s unpacked) + 
 done
 cp raw saved
 truncate -s "$((0xc00000 - $(stat -c %s tree)))" raw
-pack_candidate install
+frame_candidate install
 reject_payload "kernel and DTB unpack to $((0xc00000)) bytes"
 truncate -s -1 raw
-pack_candidate install
+frame_candidate install
 candidate image raw tree >log
 grep -Fq "unpack to $((0xc00000 - 1)) of less than $((0xc00000)) bytes" log
 mv saved raw
-pack_candidate install
+frame_candidate install
 # The claim is checked only where the install archive is built.
 reject 'usage:' candidate --installable image raw tree
 candidate --installable image raw tree root >log
@@ -186,7 +179,7 @@ grep -Eq '^PASS: install archive \([0-9]+ bytes\) matches the audited image[.] H
 # whose own device tree leaves the firmware partition writable.
 reject_payload 'built an install archive for an image that was not declared installable'
 [[ -z $(find scratch -mindepth 1 -print -quit) ]] || fail 'left packaging files after an undeclared image'
-pack_candidate installed
+frame_candidate installed
 candidate image raw tree root >log
 grep -Fq 'verification-only archive matches rebuild' log
 grep -Fxq 'PASS: no install archive: the firmware partition of this image is read-only' log
@@ -196,7 +189,7 @@ reject '(firmware) is read-only in an installable image' candidate --installable
 # A compiler that is missing is another reason, and passes for neither case.
 DENEB_DTC=$PWD/missing-dtc reject_payload 'refused this image for another reason'
 cp image read-only-image
-pack_candidate install
+frame_candidate install
 
 # A correctly framed raw image can fit with too little space for the
 # signed update metadata. Exercise a late failure after key generation.
@@ -337,12 +330,14 @@ reject_output() {
     grep -Fq "$reason" log || { cat log >&2; fail "expected $reason"; }
     [[ ! -s "$output" ]] || fail "published $mode output on rejection"
 }
-reject_handoff() { reject_output --handoff members "$@"; }
-reject_handoff 'usage:' copy.img "$sig" public
-reject_handoff 'separate files' copy.img "$sig" signed/test.deneb alias.img
-reject_handoff "$invalid" copy.img bad.sig signed/test.deneb public
-reject_handoff 'invalid signature' copy.img "$sig" image public
-reject_handoff "$differs" copy.img "$sig" newer/test.deneb public
+reject_signed_inputs() {
+    reject_output "$1" "$2" "$invalid" copy.img bad.sig signed/test.deneb public "${@:3}"
+    reject_output "$1" "$2" 'invalid signature' copy.img "$sig" image public "${@:3}"
+    reject_output "$1" "$2" "$differs" copy.img "$sig" newer/test.deneb public "${@:3}"
+}
+reject_output --handoff members 'usage:' copy.img "$sig" public
+reject_output --handoff members 'separate files' copy.img "$sig" signed/test.deneb alias.img
+reject_signed_inputs --handoff members
 if compare --handoff copy.img "$sig" signed/test.deneb public >/dev/full 2>log; then
     fail 'handoff succeeded with a full output device'
 fi
@@ -367,9 +362,7 @@ inputs=(copy.img "$sig" signed/test.deneb public)
 reject_staged() { reject_output --staged result "$@"; }
 reject_staged 'usage:' "${inputs[@]}"
 reject_staged 'usage:' "${inputs[@]}" ''
-reject_staged "$invalid" copy.img bad.sig signed/test.deneb public "$staged"
-reject_staged 'invalid signature' copy.img "$sig" image public "$staged"
-reject_staged "$differs" copy.img "$sig" newer/test.deneb public "$staged"
+reject_signed_inputs --staged result "$staged"
 reject_staged 'expected a staging directory' "${inputs[@]}" copy.img
 ln -s "$staged" linked
 ln -s verify linked-parent
@@ -541,13 +534,14 @@ PINS
 grep '^check /' "$script" | diff -u pins -
 grep -Fxq 'unset FAILSAFE REQUIRE_IMAGE_METADATA IPKG_INSTROOT DEBUG LD_PRELOAD LD_LIBRARY_PATH' "$script"
 while read -r _ file pin; do
-    mkdir -p "mock$(dirname "$file")"
+    mkdir -p "mock${file%/*}"
     case "$file" in
         /rom/*) cp "root/$controller_path" "mock$file" ;;
         /sbin/sysupgrade) ;; # Recorder above
         *) printf 'fixture %s\n' "$file" > "mock$file" ;;
     esac
-    printf 's/%s/%s/g\n' "$pin" "$(sha256sum < "mock$file" | cut -c1-64)" >> fixture.sed
+    digest=$(sha256sum < "mock$file")
+    printf 's/%s/%s/g\n' "$pin" "${digest%% *}" >> fixture.sed
 done < pins
 # Redirect every check and the invocation itself. Keep the actual kernel
 # comparison and supply a fixture value in place of the host's uname.
@@ -620,34 +614,33 @@ if grep -Eq "$unmocked" exercise-install; then fail 'unmocked install path'; fi
 
 # Each run moves the image out of the package directory. Start every run
 # from a fresh copy and with no staging directory left from the last one.
+shopt -s nullglob
 stage() {
     rm -rf mock/tmp/update mock/tmp/deneb-install.*
     cp -R "$package" mock/tmp/update
-}
-begin() {
     : > mock/calls
     : > mock/tries
     rm -f mock/written
 }
-left() { find mock/tmp -maxdepth 1 -name 'deneb-install.*' | wc -l; }
+no_write() {
+    local images=(mock/tmp/deneb-install.*)
+    [[ -f mock/calls && $(<mock/calls) == "${2:-}" ]] || fail "unexpected calls: $1"
+    [[ ${#images[@]} == 0 && ! -e mock/written && ! -L mock/written ]] || fail "asked for a write or left an image: $1"
+}
 refuse() {
-    begin
     reject "$1" "${shell[@]}" "$exercise"
-    [[ $(cat mock/calls) == "${2:-}" ]] || fail "unexpected calls after refusing: $1"
-    [[ $(left) == 0 ]] || fail "left a staged image after refusing: $1"
+    no_write "$@"
     stage
 }
 # Standard output that is closed, or that accepts nothing.
 refuse_unreadable_output() {
     local output
     for output in closed full; do
-        begin
         if case $output in
             closed) "${shell[@]}" "$exercise" >&- 2>log ;;
             full) "${shell[@]}" "$exercise" >/dev/full 2>log ;;
         esac; then fail "$exercise succeeded on $output output"; fi
-        [[ $(cat mock/calls) == test && $(left) == 0 && ! -e mock/written ]] ||
-            fail "$exercise asked for a write or left an image on $output output"
+        no_write "$exercise on $output output" test
         stage
     done
 }
@@ -665,17 +658,15 @@ mkfifo pipe
 verify_runs() {
     package=verify/extracted exercise=exercise-verify
     stage
-    begin
     "${shell[@]}" "$exercise" >log
     grep -Fxq 'Deneb: stock image check passed' log
-    [[ $(cat mock/calls) == test ]]
     # One copy in RAM: the image left the package directory and was removed.
-    [[ ! -e mock/tmp/update/firmware.bin && $(left) == 0 ]] || fail 'kept a copy of the image'
+    no_write "$exercise" test
+    [[ ! -e mock/tmp/update/firmware.bin ]] || fail 'kept a copy of the image'
     "${shell[@]}" "$exercise" >log 2>&1 && fail 'ran twice on one extraction'
     grep -Fq 'firmware.bin must be a regular file' log
     stage
     refuse_unreadable_output
-    begin
     if "${shell[@]}" "$exercise" extra >log 2>&1; then fail 'accepted an argument'; fi
     grep -Fq 'unexpected arguments' log
     [[ ! -s mock/calls && -e mock/tmp/update/firmware.bin ]] || fail 'acted on an argument'
@@ -718,16 +709,17 @@ verify_runs() {
 }
 # The staged image as the write request left it.
 staged_image() {
-    [[ $(left) == 1 ]] || fail "expected one staged image after: $1"
-    [[ $(cat mock/written) == "$(find "$tmp/mock/tmp" -maxdepth 1 -name 'deneb-install.*')/firmware.bin" ]]
-    cmp "$(cat mock/written)" legacy || fail "staged image changed or removed after: $1"
+    local images=("$tmp"/mock/tmp/deneb-install.*)
+    [[ ${#images[@]} == 1 ]] || fail "expected one staged image after: $1"
+    [[ $(<mock/written) == "${images[0]}/firmware.bin" ]]
+    cmp "${images[0]}/firmware.bin" legacy || fail "staged image changed or removed after: $1"
 }
 printf -v waits 'sleep\n%.0s' {1..36}
 # The updater returned and nothing took over: the script waits out the full
 # time, keeps the image and never reports success.
 waited_out() {
     [[ $status == 1 ]] || fail "expected failure when the write does not start ($1), got $status"
-    [[ $(cat mock/calls) == $'test\nwrite\n'"${waits%$'\n'}" ]] || fail "unexpected calls ($1)"
+    [[ $(<mock/calls) == $'test\nwrite\n'"${waits%$'\n'}" ]] || fail "unexpected calls ($1)"
     staged_image "$1"
 }
 install_runs() {
@@ -744,20 +736,18 @@ install_runs() {
     # So does output that cannot show the warning not to switch off.
     refuse_unreadable_output
     # Output that nobody reads any more ends the script before the request.
-    begin
     "${shell[@]}" "$exercise" >pipe 2>log &
     exec 3<pipe
     exec 3<&-
     status=0
     wait "$!" || status=$?
-    [[ $status != 0 && $(cat mock/calls) == test && ! -e mock/written ]] ||
+    [[ $status != 0 && $(<mock/calls) == test && ! -e mock/written ]] ||
         fail "asked for a write on abandoned output, status $status"
     stage
 
     # Init takes over by signal or the updater returns. Each condition starts
     # with a clean log and a fresh staged package.
     for outcome in takeover takeover-waiting write-error returned sleep-fails; do
-        begin
         if [[ $outcome != returned ]]; then touch "mock/$outcome"; fi
         status=0
         if [[ $outcome == takeover* ]]; then
@@ -771,7 +761,7 @@ install_runs() {
             [[ $status == 143 ]] || { cat log >&2; fail "expected the script to end by SIGTERM ($outcome), got $status"; }
             expected=$'test\nwrite'
             if [[ $outcome == takeover-waiting ]]; then expected+=$'\nsleep\nsleep'; fi
-            [[ $(cat mock/calls) == "$expected" ]] || fail "unexpected calls ($outcome)"
+            [[ $(<mock/calls) == "$expected" ]] || fail "unexpected calls ($outcome)"
             grep -Fxq 'Deneb: writing the image. Do not switch the printer off.' log
             if grep -Fq 'did not start' log; then fail "reported a failed start after the $outcome"; fi
             staged_image "$outcome"
@@ -787,13 +777,11 @@ install_runs() {
     done
     # After the request, messages that cannot be written end nothing: full
     # error output, and output whose reader went away during the request.
-    begin
     touch mock/write-error
     status=0
     "${shell[@]}" "$exercise" >log 2>/dev/full || status=$?
     waited_out 'full error output'
     stage
-    begin
     cat pipe > log &
     echo "$!" > mock/hangup
     # The write request ends this reader. Its end is not worth a report.

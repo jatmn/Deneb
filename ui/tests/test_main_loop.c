@@ -61,12 +61,10 @@ static bool logged(const char *expected)
 
 /* What OpenWrt logd stores as the message: after the priority it drops a
  * 16-byte timestamp when the 16th byte is a space. */
-static const char *logd_message(const char *line)
-{
-    FIXTURE_RESULT(const char *p, strchr(line, '>'), p);
-    p++;
-    return strlen(p) > 16 && p[15] == ' ' ? p + 16 : p;
-}
+FIXTURE_MEASUREMENT(const char *logd_message(const char *line),
+    FIXTURE_RESULT(const char *p, strchr(line, '>'), p),
+    p++,
+    strlen(p) > 16 && p[15] == ' ' ? p + 16 : p)
 
 /* A four-digit PID put the space after "deneb-ui[1234]:" exactly where
  * logd looks for the end of a timestamp, so the tag itself was dropped. */
@@ -292,8 +290,7 @@ static void reset_fixture(uint64_t start, uint32_t duration,
     status_polls = conflict_checks = conflict_prompts = sleeps = iterations = 0;
     notice_checks = notice_prompts = 0;
     fault_checks = plate_checks = 0;
-    notice_waiting = false;
-    prompt_evaluated = false;
+    SAMPLE_PAIR(notice_waiting, false, prompt_evaluated, false);
 }
 
 #define EXPECT_LOOP(effect) do { \
@@ -424,8 +421,7 @@ int main(void)
         assert(!panel.is_printing && backend_print_start_allowed());
         assert(notice_prompts == (i == 0 || i == 5) && conflict_prompts == (i == 1));
     }
-    test_zmq_fd = -1;
-    test_touch_fd = -1; /* Its number may be reused for the log. */
+    SAMPLE_PAIR(test_zmq_fd, -1, test_touch_fd, -1); /* Its number may be reused for the log. */
 
     close_fixture_pair(pfd);
 

@@ -23,14 +23,11 @@ static off_t pread_truncate_to = -1;
 INTERCEPT_CALL(ssize_t, pread, (int fd, void *buf, size_t count, off_t offset), (fd, buf, count, offset),
     REQUIRE_BEFORE_IF(pread_truncate_to >= 0, ftruncate(fd, pread_truncate_to) == 0, pread_truncate_to = -1))
 
-WRAP_HOST_CALL(ssize_t, pwrite, int fd, const void *buf, size_t count, off_t offset)
-{
+INTERCEPT_CALL(ssize_t, pwrite, (int fd, const void *buf, size_t count, off_t offset), (fd, buf, count, offset),
     if (pwrite_fail_at > 0 && ++pwrite_calls == pwrite_fail_at) {
         EXPECT_WHEN(pwrite_fail_truncate_to >= 0, ftruncate(fd, pwrite_fail_truncate_to) == 0);
         return fail_syscall(ENOSPC);
-    }
-    return __real_pwrite(fd, buf, count, offset);
-}
+    })
 
 WRAP_RESPONSE(int, clock_gettime, (clockid_t clock_id, struct timespec *time),
     FIXTURE_REPLY(clock_id == CLOCK_MONOTONIC, (*time = (struct timespec){.tv_sec = fixture_seconds}, 0)))

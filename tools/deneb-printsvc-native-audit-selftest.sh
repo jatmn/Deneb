@@ -5,32 +5,73 @@
 
 set -eu
 
+# Integration runs in the source tree and sources this driver. The native
+# self-test also runs on its own, without a source tree or the .sh suffix.
+case ${0##*/} in
+    deneb-printsvc-integration-audit-selftest.sh|deneb-printsvc-integration-audit-selftest)
+        suite=integration ;;
+    *) suite=native ;;
+esac
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-TMP_DIR="${TMPDIR:-/tmp}/deneb-native-audit-selftest.$$"
-AUDIT="${SCRIPT_DIR}/deneb-printsvc-native-audit.sh"
+TMP_DIR="${TMPDIR:-/tmp}/deneb-$suite-audit-selftest.$$"
+case "$TMP_DIR" in /*) ;; *) TMP_DIR="$PWD/$TMP_DIR" ;; esac
+AUDIT="$SCRIPT_DIR/deneb-printsvc-$suite-audit"
+if [ -f "$AUDIT.sh" ]; then AUDIT="$AUDIT.sh"; fi
+
+# Never adopt or remove an existing directory when a PID is reused.
+mkdir -m 700 "$TMP_DIR"
+trap 'rm -rf "$TMP_DIR"' EXIT HUP INT TERM
+
+accept_fixture() {
+    sh "$AUDIT" "$2" "$3" > "$TMP_DIR/${4:-$1-valid}.log"
+    echo "PASS: valid $1 fixture accepted"
+}
+
+expect_failure() {
+    if sh "$AUDIT" "$2" "$3" > "$TMP_DIR/$1.out" 2>&1 || ! grep -q '^FAIL: ' "$TMP_DIR/$1.out"; then
+        cat "$TMP_DIR/$1.out"
+        echo "FAIL: expected $suite audit failure: $1" >&2
+        exit 1
+    fi
+    echo "PASS: expected $suite audit failure: $1"
+}
+
+# Give each rejection its own copy. Only the edit runs inside it, so an
+# edit failure stops the test before the audit can see a partial fixture.
+# reject_copy MODE TEMPLATE LABEL_PREFIX CASE COMMAND [ARG ...]
+reject_copy() {
+    template=$2
+    label=$3$4
+    fixture="$TMP_DIR/$label"
+    cp -R "$template" "$fixture"
+    (
+        cd "$fixture"
+        shift 4
+        "$@"
+    )
+    expect_failure "$label" "$1" "$fixture"
+}
+
+# Read the unmodified copy once, including when several patterns must go.
+# Each additional pattern has its own -e, even for text starting with '-'.
+omit_lines() {
+    file=$1
+    shift
+    grep -v -e "$@" "$template/$file" > "$file"
+}
+
+append_lines() {
+    file=$1
+    shift
+    printf '%s\n' "$@" >> "$file"
+}
+
+if [ "$suite" = integration ]; then return; fi
+
 RUNTIME_INVENTORY="${SCRIPT_DIR}/deneb-python-runtime-inventory.sh"
-
-if [ ! -f "$AUDIT" ]; then
-    AUDIT="${SCRIPT_DIR}/deneb-printsvc-native-audit"
-fi
-
 if [ ! -f "$RUNTIME_INVENTORY" ]; then
     RUNTIME_INVENTORY="${SCRIPT_DIR}/deneb-runtime-inventory"
 fi
-
-trap 'rm -rf "$TMP_DIR"' EXIT HUP INT TERM
-mkdir -p "$TMP_DIR"
-
-expect_failure() {
-    label="$1"
-    shift
-    if sh "$@" > "$TMP_DIR/$label.out" 2>&1 || ! grep -q '^FAIL: ' "$TMP_DIR/$label.out"; then
-        cat "$TMP_DIR/$label.out"
-        echo "FAIL: expected native audit failure: $label" >&2
-        exit 1
-    fi
-    echo "PASS: expected native audit failure: $label"
-}
 
 # Only the executable stand-ins run. Source and package excerpts stay data.
 write_script() {
@@ -251,53 +292,18 @@ EOF
 
 VALID="$TMP_DIR/valid"
 write_valid_package "$VALID"
-sh "$AUDIT" --package-dir "$VALID" >"$TMP_DIR/valid.log"
-echo "PASS: valid package fixture accepted"
+accept_fixture package --package-dir "$VALID" valid
 
 VALID_SOURCE="$TMP_DIR/source-valid"
 write_valid_source "$VALID_SOURCE"
-sh "$AUDIT" --source "$VALID_SOURCE" >"$TMP_DIR/source-valid.log"
-echo "PASS: valid source fixture accepted"
-
-# Give each rejection a private copy of the accepted tree. Run just the
-# fixture edit inside it, then call the real audit from the original directory.
-# reject_copy LABEL MODE TEMPLATE COMMAND [ARG ...]
-reject_copy() {
-    fixture="$TMP_DIR/$1"
-    cp -R "$3" "$fixture"
-    (
-        cd "$fixture"
-        shift 3
-        "$@"
-    )
-    expect_failure "$1" "$AUDIT" "$2" "$fixture"
-}
+accept_fixture source --source "$VALID_SOURCE"
 
 reject_source() {
-    label="rejects_source_$1"
-    shift
-    reject_copy "$label" --source "$VALID_SOURCE" "$@"
+    reject_copy --source "$VALID_SOURCE" rejects_source_ "$@"
 }
 
 reject_package() {
-    label="rejects_$1"
-    shift
-    reject_copy "$label" --package-dir "$VALID" "$@"
-}
-
-omit_lines() {
-    file=$1
-    shift
-    for pattern; do
-        grep -v -e "$pattern" "$file" > "$file.tmp"
-        mv "$file.tmp" "$file"
-    done
-}
-
-append_lines() {
-    file=$1
-    shift
-    printf '%s\n' "$@" >> "$file"
+    reject_copy --package-dir "$VALID" rejects_ "$@"
 }
 
 add_python_bridge() {
@@ -332,9 +338,8 @@ reject_source installer_web_enable_gate append_lines ui/installer/update.sh "uci
 
 move_release_step_last() {
     file=tools/build-update-release.sh
-    grep -v -e "$1" "$file" > "$file.tmp"
-    grep -e "$1" "$file" >> "$file.tmp"
-    mv "$file.tmp" "$file"
+    omit_lines "$file" "$1"
+    grep -e "$1" "$template/$file" >> "$file"
 }
 
 # Change one release rule at a time so an earlier refusal cannot mask it.
@@ -356,7 +361,7 @@ reject_source baseline_without_ack omit_lines tools/deneb-printsvc-stock-baselin
 reject_source baseline_without_restore omit_lines tools/deneb-printsvc-stock-baseline.sh 'restore_native'
 reject_source missing_installer_selftest omit_lines ui/installer/update.sh 'deneb-printsvc-native-audit-selftest'
 reject_source missing_installer_web_restart omit_lines ui/installer/update.sh \
-    '/etc/init.d/deneb-api restart' '/etc/init.d/deneb-web restart'
+    '/etc/init.d/deneb-api restart' -e '/etc/init.d/deneb-web restart'
 reject_source missing_runtime_inventory rm -f tools/deneb-python-runtime-inventory.sh
 reject_source runtime_inventory_no_shim omit_lines tools/deneb-python-runtime-inventory.sh 'DENEB_COORDINATOR_DISABLED'
 
@@ -368,13 +373,13 @@ reject_package missing_baseline_helper rm -f deneb-printsvc-stock-baseline
 reject_package baseline_without_ack omit_lines deneb-printsvc-stock-baseline 'DENEB_PRINTSVC_STOCK_BASELINE_OK'
 reject_package missing_physical_gate omit_lines deneb-printsvc-smoke 'physical-safety-gate'
 reject_package missing_physical_bundle_gate omit_lines deneb-printsvc-smoke 'physical-bundle-safety-gate'
-reject_package missing_prehome_gate omit_lines deneb-printsvc-smoke 'guarded_prehome' 'pre_physical_home'
+reject_package missing_prehome_gate omit_lines deneb-printsvc-smoke 'guarded_prehome' -e 'pre_physical_home'
 reject_package missing_physical_plan omit_lines deneb-printsvc-smoke 'physical_safety_plan' \
-    'axes=\$axes required_home=\$required_home travel=\$travel stop_conditions=\$stop_conditions'
+    -e 'axes=\$axes required_home=\$required_home travel=\$travel stop_conditions=\$stop_conditions'
 reject_package missing_safe_fixtures omit_lines deneb-printsvc-smoke \
-    'write_active_fixture' 'write_preheat_abort_fixture' 'write_representative_fixture'
+    'write_active_fixture' -e 'write_preheat_abort_fixture' -e 'write_representative_fixture'
 reject_package missing_abort_wait omit_lines deneb-printsvc-smoke \
-    'wait_for_abort_idle' 'DENEB_PRINTSVC_SMOKE_ABORT_SETTLE_TIMEOUT'
+    'wait_for_abort_idle' -e 'DENEB_PRINTSVC_SMOKE_ABORT_SETTLE_TIMEOUT'
 reject_package missing_cli_selftest rm -f deneb-printsvc-cli-selftest
 reject_package missing_init_selftest rm -f deneb-printsvc-init-selftest
 reject_package host_validation_script touch deneb-stock-menu-prune-selftest
@@ -390,7 +395,7 @@ ARCHIVE_DIR="$TMP_DIR/archive-bad"
 cp -R "$VALID" "$ARCHIVE_DIR"
 touch "$ARCHIVE_DIR/stock_driver.py"
 (cd "$ARCHIVE_DIR" && tar cf "$TMP_DIR/archive-bad.deneb" .)
-expect_failure rejects_archive_driver_artifact "$AUDIT" --archive "$TMP_DIR/archive-bad.deneb"
+expect_failure rejects_archive_driver_artifact --archive "$TMP_DIR/archive-bad.deneb"
 
 # Coordinator dependency negative fixtures
 reject_source coord_port append_lines web/src/native_client.c 'const char *bad_port = "tcp://127.0.0.1:5565";'

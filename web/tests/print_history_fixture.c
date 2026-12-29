@@ -30,10 +30,8 @@ int main(int argc, char **argv)
     const struct timespec delay = { .tv_nsec = atol(argv[3]) * 1000000L };
 
     for (int i = first; i < first + count; i++) {
-        char name[32];
-        char uuid[32];
-        snprintf(name, sizeof(name), "part-%05d.gcode", i);
-        snprintf(uuid, sizeof(uuid), "job-%05d", i);
+        FIXTURE_LINE(name, 32, "part-%05d.gcode", i);
+        FIXTURE_LINE(uuid, 32, "job-%05d", i);
         const deneb_print_history_entry_t entry = {
             .name = name, .uuid = uuid, .source = "USB", .state = "completed",
             .time_total = 120, .time_elapsed = 120, .progress = 100.0f,

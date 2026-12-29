@@ -168,6 +168,8 @@ static enum image_install_verdict judge(const char *name, int usign_status, cons
     return verdict;
 }
 
+#define FIXTURE_BUILD "0.0.0-test+319359d207d3"
+
 static void check_versions(void)
 {
     EXPECT_EACH_TEXT(arg, install_file_version_compare("1.2.0", arg) == 1, "1.2.1", "1.10.0");
@@ -175,7 +177,7 @@ static void check_versions(void)
     assert(install_file_version_compare("1.2.0", "1.2.0") == 0);
     assert(install_file_version_compare("1.10.0", "1.9.0") == -1);
     assert(install_file_version_compare("2.0.0", "1.999999.999999") == -1);
-    FOR_EACH_TEXT(rejected, "abcdef012345", "0.0.0-test+319359d207d3", "0.0.0-test+319359d207d3.dirty",
+    FOR_EACH_TEXT(rejected, "abcdef012345", FIXTURE_BUILD, FIXTURE_BUILD ".dirty",
                             "1.2", "1.02.0", "1.2.3-rc", "", "1000000.0.0") {
         assert(install_file_version_compare(rejected, "1.2.0") == INSTALL_FILE_VERSION_INVALID);
         assert(install_file_version_compare("1.2.0", rejected) == INSTALL_FILE_VERSION_INVALID);
@@ -184,8 +186,8 @@ static void check_versions(void)
     /* image/version.sh: a release is valid and not 0.0.0; a test build is
      * 0.0.0-test+ and 12 lowercase hex digits, then .dirty or nothing. */
     assert(install_file_version_release("1.2.0") && install_file_version_release("0.0.1"));
-    assert(!install_file_version_release("0.0.0") && !install_file_version_release("0.0.0-test+319359d207d3"));
-    EXPECT_EACH_TEXT(arg, install_file_version_test(arg), "0.0.0-test+319359d207d3", "0.0.0-test+319359d207d3.dirty");
+    assert(!install_file_version_release("0.0.0") && !install_file_version_release(FIXTURE_BUILD));
+    EXPECT_EACH_TEXT(arg, install_file_version_test(arg), FIXTURE_BUILD, FIXTURE_BUILD ".dirty");
     FOR_EACH_TEXT(other_version, "0.0.0-test+319359d207d", "0.0.0-test+319359d207d3a", "0.0.0-test+319359D207D3",
                                  "0.0.0-test+319359d207d3-dirty", "0.0.0-test+319359d207d3.dirty.dirty",
                                  "1.2.3-test+319359d207d3", "0.0.0-test+", "1.2.0")
@@ -193,7 +195,7 @@ static void check_versions(void)
     /* The version file: one version and a newline, as image/version.sh
      * writes and reads it. */
     char version[INSTALL_FILE_VERSION_SIZE];
-    FOR_EACH_TEXT(file_entry, "1.2.0\n", "0.0.0-test+319359d207d3\n", "0.0.0-test+319359d207d3.dirty\n") {
+    FOR_EACH_TEXT(file_entry, "1.2.0\n", FIXTURE_BUILD "\n", FIXTURE_BUILD ".dirty\n") {
         EXPECT_AFTER(write_text("version", file_entry), install_file_read_version("version", version));
         assert(strlen(version) + 1 == strlen(file_entry) && !strncmp(version, file_entry, strlen(version)));
     }
@@ -224,7 +226,7 @@ static void check_web_versions(void)
                       "\"newer\":1,\"same\":1,\"older\":1,\"unordered\":1}");
     const char *unordered = "{\"signed\":4,\"bad_signature\":0,\"wrong_board\":1,\"stock\":0,\"raw\":0,\"legacy\":0,"
                             "\"newer\":0,\"same\":0,\"older\":0,\"unordered\":4}";
-    FOR_EACH_TEXT(version, "0.0.0-test+319359d207d3.dirty\n", "1.02.0\n") {
+    FOR_EACH_TEXT(version, FIXTURE_BUILD ".dirty\n", "1.02.0\n") {
         write_text("version", version);
         web_scan(true, KEEP_USIGN, 0, unordered);
     }
@@ -303,21 +305,19 @@ static void check_verdicts(void)
     assert(judge("usb/update.deneb", 0, "1.10.0", "2022.4.5") == IMAGE_INSTALL_CONTROLLER);
     assert(judge("usb/update.deneb", 1, "1.10.0", "2022.4.4") == IMAGE_INSTALL_BAD_SIGNATURE);
 #else
-    assert(judge("usb/update.deneb", 0, "1.3.0", "2022.4.4") == IMAGE_INSTALL_NOT_NEWER);
-    assert(judge("usb/update.deneb", 0, "1.10.0", "2022.4.4") == IMAGE_INSTALL_NOT_NEWER);
+    EXPECT_EACH_TEXT(os, judge("usb/update.deneb", 0, os, "2022.4.4") == IMAGE_INSTALL_NOT_NEWER, "1.3.0", "1.10.0");
 #endif
     /* A test build, named 0.0.0-test+COMMIT by image/version.sh, has no
      * release version to order. */
-    FOR_EACH_TEXT(unversioned_text, "0.0.0-test+319359d207d3", "0.0.0-test+319359d207d3.dirty",
+    FOR_EACH_TEXT(unversioned_text, FIXTURE_BUILD, FIXTURE_BUILD ".dirty",
                                     "abcdef012345", "0.0.0", "", NULL)
         assert(judge("usb/update.deneb", 0, unversioned_text, "2022.4.4") == IMAGE_INSTALL_NO_VERSION);
     /* Newer controller firmware: the image cannot program it yet. */
-    assert(judge("usb/update.deneb", 0, "1.2.0", "2022.4.3") == IMAGE_INSTALL_CONTROLLER);
-    assert(judge("usb/update.deneb", 0, "1.2.0", "2022.4.5") == IMAGE_INSTALL_CONTROLLER);
+    EXPECT_EACH_TEXT(fw, judge("usb/update.deneb", 0, "1.2.0", fw) == IMAGE_INSTALL_CONTROLLER, "2022.4.3", "2022.4.5");
     /* A test image signs as 0.0.0, older than every release. */
     write_update("usb/test-build.deneb", printer_profile, "0.0.0");
     assert(judge("usb/test-build.deneb", 0, "0.0.1", "2022.4.4") == IMAGE_INSTALL_NOT_NEWER);
-    assert(judge("usb/test-build.deneb", 0, "0.0.0-test+319359d207d3", "2022.4.4") == IMAGE_INSTALL_NO_VERSION);
+    assert(judge("usb/test-build.deneb", 0, FIXTURE_BUILD, "2022.4.4") == IMAGE_INSTALL_NO_VERSION);
     AFTER_OK(unlink("usb/test-build.deneb"), write_update("usb/other.deneb", "ultimaker_other", "1.3.0"));
     EXPECT_EACH_TEXT(arg, judge("usb/other.deneb", 0, arg, "2022.4.4") == IMAGE_INSTALL_WRONG_BOARD, "1.2.0", "1.10.0");
     write_raw_openwrt("usb/openwrt.bin");
@@ -521,7 +521,7 @@ static void check_installed_version(void)
     write_text("version", "1.10.0\n");
     expect_refused_update(IMAGE_INSTALL_NOT_NEWER, NULL);
 #endif
-    FOR_EACH_TEXT(version, "0.0.0-test+319359d207d3\n", "0.0.0-test+319359d207d3.dirty\n", "0.0.0\n",
+    FOR_EACH_TEXT(version, FIXTURE_BUILD "\n", FIXTURE_BUILD ".dirty\n", "0.0.0\n",
                   "1.2.0", "1.2.0\n\n", "v1.2.0\n", "", NULL) {
         if (version)
             write_text("version", version);
@@ -676,8 +676,7 @@ static void check_recovery_install(void)
         "Erases settings and passwords");
     assert(lv_color_eq(lv_obj_get_style_text_color(ui.text, 0), lv_color_hex(UI_COLOR_DANGER)));
     EXPECT_LABEL(ui.confirm_label, "Erase & revert", lv_obj_get_y2(ui.text) < lv_obj_get_y(ui.confirm));
-    assert(lv_obj_get_width(ui.confirm_label) <= lv_obj_get_content_width(ui.confirm));
-    assert(lv_obj_get_height(ui.confirm_label) <= lv_obj_get_content_height(ui.confirm));
+    assert(fitted_caption(ui.confirm) == ui.confirm_label);
     assert(!lv_obj_is_disabled(ui.confirm));
     assert(image_install_write(ui.fd, &ui.plan) == IMAGE_INSTALL_WRITE_NOT_STARTED);
     EXPECT_SCREEN(leave_installer(), sysupgrade_calls() == 0);
@@ -805,13 +804,6 @@ static void check_disabled(void)
 }
 #endif
 
-static void check_caption(lv_obj_t *button)
-{
-    lv_obj_t *caption = caption_of(button);
-    assert(lv_obj_get_width(caption) <= lv_obj_get_content_width(button));
-    assert(lv_obj_get_height(caption) <= lv_obj_get_content_height(button));
-}
-
 static void check_confirmation(enum image_install_verdict verdict, const char *button,
                                const char *first, const char *second)
 {
@@ -825,7 +817,7 @@ static void check_confirmation(enum image_install_verdict verdict, const char *b
         assert(!strcmp(text, locale_get("install.stock_warning")));
     }
     assert(lv_obj_get_y2(ui.text) < lv_obj_get_y(executor ? ui.confirm : ui.notice));
-    CHECK_THEN(label_reads(ui.confirm_label, locale_get(button)), check_caption(ui.confirm));
+    CHECK_THEN(label_reads(ui.confirm_label, locale_get(button)), fitted_caption(ui.confirm));
 }
 
 /* Exercise the largest scan and offer without starting a scan, copy or write. */
@@ -859,8 +851,8 @@ static void check_install_locales(void)
             kinds |= stock << INSTALL_FILE_STOCK_ULTIMAKER;
             show_found(UPDATE_LIMIT | (kinds << KIND_SHIFT));
             lv_refr_now(NULL);
-            check_caption(scan_button);
-            EXPECT_AFTER(check_caption(install_button), strstr(lv_label_get_text(label), locale_get("update.legacy")));
+            fitted_caption(scan_button);
+            EXPECT_AFTER(fitted_caption(install_button), strstr(lv_label_get_text(label), locale_get("update.legacy")));
             assert(lv_obj_get_y2(label) < lv_obj_get_y(notice));
             assert(!lv_obj_get_scroll_bottom(lv_obj_get_parent(lv_obj_get_parent(notice))));
         }

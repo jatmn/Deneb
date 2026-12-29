@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 'use strict';
 const assert = require('node:assert/strict');
+const {expectSettled} = require('./load_scripts.cjs');
 const fs = require('node:fs');
 const http = require('node:http');
 const {fixtureRoot, countDescriptors, expectFields, previewCertificate,
@@ -82,8 +83,7 @@ async function dashboard(owner, lighttpd, openssl) {
         first.setTimeout(3000, () => first.destroy(new Error('TLS handshake deadline exceeded')));
         let proxyBase;
         try {
-            await once(first, 'secureConnect');
-            assert.equal(first.getProtocol(), 'TLSv1.3');
+            expectSettled(await once(first, 'secureConnect'), () => first.getProtocol(), 'TLSv1.3');
             proxyBase = countDescriptors(proxy.pid) - 1;
         } finally {
             first.destroy();
@@ -105,10 +105,8 @@ async function dashboard(owner, lighttpd, openssl) {
                 createConnection: () => tls.connect({host: '127.0.0.1', port, servername: 'deneb.local', ca: cert})
             }), 'response');
             reply.resume();
-            await once(reply, 'end');
-            assert.equal(reply.statusCode, 200);
-            assert.equal(reply.headers['content-type'], 'text/plain; charset=utf-8');
-            assert.equal(reply.headers['x-content-type-options'], 'nosniff');
+            expectSettled(await once(reply, 'end'), () => reply.statusCode, 200);
+            expectFields(reply.headers, {'content-type': 'text/plain; charset=utf-8', 'x-content-type-options': 'nosniff'});
             return;
         }
         assert.fail(`Preview connections did not drain to idle. API had ${apiCount} descriptors, expected ${apiBase}. ` +
@@ -175,8 +173,7 @@ esac
             assert.equal(await request(method, '/api/v1/deneb/admin/' + name, headers, body), 405);
         }
         async function refusePreference(name) {
-            await refuse('PUT', name, 'on');
-            assert.equal(fs.existsSync(path.join(cwd, 'etc/deneb', name)), false);
+            expectSettled(await refuse('PUT', name, 'on'), () => fs.existsSync(path.join(cwd, 'etc/deneb', name)), false);
         }
         await refusePreference('reject-job-warnings');
         for (const method of ['PUT', 'DELETE', 'POST'])

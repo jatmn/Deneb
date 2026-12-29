@@ -160,13 +160,11 @@ const screen_ops_t screen_web_pair = {
 
 #ifdef BACKEND_COMM_STUB
 /* A made-up code for the screen catalog. No code is created. */
-static lv_obj_t *example(void)
+static void pairing_example(void)
 {
-    lv_obj_t *page = layout();
     show("0123456789abcdef");
     show_time(292);
-    return page;
 }
 
-SCREEN_EXAMPLE(web_pair, "admin.pair", example, leave, true);
+SCREEN_VARIANT(web_pair, "admin.pair", show_sample(layout(), pairing_example), leave, true);
 #endif

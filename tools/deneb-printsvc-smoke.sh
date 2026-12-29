@@ -563,6 +563,12 @@ sanitize_summary_value() {
     printf '%s' "$1" | tr -d '\r\n"' | sed 's/[^A-Za-z0-9_.:-]/_/g'
 }
 
+# A summary uses the last field on the first matching line. Stop there
+# even if the value is empty or a later record has a different status.
+first_value() {
+    printf '%s' "$1" | sed -n "/.*$2.*/ { s//\\1/p; q; }"
+}
+
 extract_json_field() {
     case "$3" in
         string) pattern='"\([^"]*\)"' ;;
@@ -570,42 +576,29 @@ extract_json_field() {
         bool) pattern='\(true\|false\)' ;;
         *) return 1 ;;
     esac
-    value="$(printf '%s' "$1" |
-        sed -n "s/.*\"$2\"[[:space:]]*:[[:space:]]*$pattern.*/\\1/p" |
-        head -n 1)"
+    value="$(first_value "$1" "\"$2\"[[:space:]]*:[[:space:]]*$pattern")"
     sanitize_summary_value "$value"
 }
 
 extract_json_position_z() {
-    raw="$1"
-
-    value="$(printf '%s' "$raw" |
-        sed -n 's/.*"position"[[:space:]]*:{[^}]*"z"[[:space:]]*:[[:space:]]*\(-\{0,1\}[0-9][0-9.]*\).*/\1/p' |
-        head -n 1)"
+    value="$(first_value "$1" '"position"[[:space:]]*:{[^}]*"z"[[:space:]]*:[[:space:]]*\(-\{0,1\}[0-9][0-9.]*\)')"
     sanitize_summary_value "$value"
 }
 
 positive_number_value() {
-    value="$1"
-    awk -v value="$value" 'BEGIN { exit !(value + 0 > 0) }' 2>/dev/null
+    awk -v value="$1" 'BEGIN { exit !(value + 0 > 0) }' 2>/dev/null
 }
 
 number_at_least_value() {
-    value="$1"
-    minimum="$2"
-    awk -v value="$value" -v minimum="$minimum" \
+    awk -v value="$1" -v minimum="$2" \
         'BEGIN { exit !(value + 0 >= minimum + 0) }' 2>/dev/null
 }
 
 extract_status_value() {
     raw="$1"
-    value="$(printf '%s' "$raw" |
-        sed -n 's/.*"status"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' |
-        head -n 1)"
+    value="$(first_value "$raw" '"status"[[:space:]]*:[[:space:]]*"\([^"]*\)"')"
     if [ -z "$value" ]; then
-        value="$(printf '%s' "$raw" |
-            sed -n 's/.*status[[:space:]]*:[[:space:]]*\([A-Za-z_][A-Za-z0-9_-]*\).*/\1/p' |
-            head -n 1)"
+        value="$(first_value "$raw" 'status[[:space:]]*:[[:space:]]*\([A-Za-z_][A-Za-z0-9_-]*\)')"
     fi
     if [ -z "$value" ]; then
         value="$(printf '%s' "$raw" | tr -d '\r\n" ' |
@@ -731,11 +724,15 @@ poll_printer() {
     printer_body="$(sanitize_summary_value "$printer_raw")"
 }
 
+poll_delay() {
+    sleep "$1"
+    elapsed=$((elapsed + $1))
+}
+
 wait_for_prehome_idle() {
     label="$1"
     timeout="${2:-45}"
     elapsed=0
-    interval=2
     status_file="/tmp/deneb-printsvc-smoke-prehome-status.$$"
     printer_file="/tmp/deneb-printsvc-smoke-prehome-printer.$$"
 
@@ -760,8 +757,7 @@ wait_for_prehome_idle() {
                 prehome_z="$(extract_json_position_z "$printer_raw")"
                 if ! number_at_least_value "$prehome_z" 200; then
                     rm -f "$status_file" "$printer_file"
-                    sleep "$interval"
-                    elapsed=$((elapsed + interval))
+                    poll_delay 2
                     continue
                 fi
                 summary "phase=${label}-position-ready z=${prehome_z} rc=0"
@@ -780,8 +776,7 @@ wait_for_prehome_idle() {
         fi
 
         rm -f "$status_file" "$printer_file"
-        sleep "$interval"
-        elapsed=$((elapsed + interval))
+        poll_delay 2
     done
 
     summary "phase=${label}-ready elapsed=$elapsed status=${status_value:-unknown} status_rc=${status_rc:-unknown} status_body=${status_body:-unknown} printer_rc=${printer_rc:-unknown} printer_body=${printer_body:-unknown} rc=1 reason=prehome_timeout"
@@ -821,17 +816,21 @@ read_response() {
 api_get_step() {
     label="$1"
     body_file="/tmp/deneb-printsvc-smoke-$3.$$"
-    say "$label: GET $2"
-    http_get_capture "$2" "$body_file"
+    say "$label: GET ${4-}$2"
+    http_get_capture_base "${4-$API_BASE}" "$2" "$body_file"
     rc=$?
     read_response "$body_file"
-    if [ "$2" = /printer/status ]; then
+    if [ "$3" = status ]; then
         status_value="$(extract_status_value "$raw_body")"
         say "$label rc=$rc status=${status_value:-unknown}"
         summary "phase=$label kind=api method=GET path=$2 rc=$rc status=${status_value:-unknown} body=${body_value:-unknown}"
     else
         say "$label rc=$rc body=${body_value:-unknown}"
-        summary "phase=$label kind=api method=GET path=$2 rc=$rc body=${body_value:-unknown}"
+        case "$3:${5-}" in
+            client:optional) summary "optional_phase=$label kind=client-get method=GET path=$2 optional_rc=$rc body=${body_value:-unknown}" ;;
+            client:*) summary "phase=$label kind=client-get method=GET path=$2 rc=$rc body=${body_value:-unknown}" ;;
+            *) summary "phase=$label kind=api method=GET path=$2 rc=$rc body=${body_value:-unknown}" ;;
+        esac
     fi
     return "$rc"
 }
@@ -846,26 +845,6 @@ printer_root_step() {
 
 route_step() {
     api_get_step "$1" /deneb/print_backend route
-}
-
-client_get_step() {
-    label="$1"
-    base="$2"
-    path="$3"
-    required="${4:-required}"
-    body_file="/tmp/deneb-printsvc-smoke-client.$$"
-
-    say "$label: GET ${base}${path}"
-    http_get_capture_base "$base" "$path" "$body_file"
-    rc=$?
-    read_response "$body_file"
-    say "$label rc=$rc body=${body_value:-unknown}"
-    if [ "$required" = "optional" ]; then
-        summary "optional_phase=$label kind=client-get method=GET path=$path optional_rc=$rc body=${body_value:-unknown}"
-    else
-        summary "phase=$label kind=client-get method=GET path=$path rc=$rc body=${body_value:-unknown}"
-    fi
-    return "$rc"
 }
 
 digital_factory_status_step() {
@@ -888,21 +867,22 @@ digital_factory_status_step() {
 }
 
 client_proof() {
-    rc=0
+    # Each step sets rc. A later success must not hide a required failure.
+    client_rc=0
 
     say "===== client proof ====="
     summary "snapshot=client-proof"
-    route_step "client-deneb-route" || rc=1
-    status_step "client-um-status" || rc=1
-    printer_root_step "client-um-printer" || rc=1
-    client_get_step "client-um-print-job" "$API_BASE" /print_job optional || true
-    client_get_step "client-um-system" "$API_BASE" /system || rc=1
-    client_get_step "client-cura-printers" "$CLUSTER_API_BASE" /printers || rc=1
-    client_get_step "client-cura-print-jobs" "$CLUSTER_API_BASE" /print_jobs || rc=1
-    client_get_step "client-cura-materials" "$CLUSTER_API_BASE" /materials || rc=1
-    digital_factory_status_step "client-digital-factory-status" || rc=1
-    summary "phase=client-proof-complete rc=$rc"
-    return "$rc"
+    route_step "client-deneb-route" || client_rc=1
+    status_step "client-um-status" || client_rc=1
+    printer_root_step "client-um-printer" || client_rc=1
+    api_get_step "client-um-print-job" /print_job client "$API_BASE" optional || true
+    api_get_step "client-um-system" /system client "$API_BASE" || client_rc=1
+    api_get_step "client-cura-printers" /printers client "$CLUSTER_API_BASE" || client_rc=1
+    api_get_step "client-cura-print-jobs" /print_jobs client "$CLUSTER_API_BASE" || client_rc=1
+    api_get_step "client-cura-materials" /materials client "$CLUSTER_API_BASE" || client_rc=1
+    digital_factory_status_step "client-digital-factory-status" || client_rc=1
+    summary "phase=client-proof-complete rc=$client_rc"
+    return "$client_rc"
 }
 
 firmware_proof() {
@@ -916,7 +896,6 @@ firmware_proof() {
     summary "snapshot=firmware-proof"
 
     elapsed=0
-    interval=2
     while [ "$elapsed" -le "$FIRMWARE_PROOF_READY_TIMEOUT" ]; do
         http_get_capture /printer "$root_file"
         root_rc=$?
@@ -944,8 +923,7 @@ firmware_proof() {
            positive_number_value "$topcap_current"; then
             break
         fi
-        sleep "$interval"
-        elapsed=$((elapsed + interval))
+        poll_delay 2
     done
 
     for response in "$root_file" "$bed_file" "$nozzle_file" "$air_file"; do
@@ -1013,7 +991,6 @@ restart_step() {
 wait_for_job_inactive() {
     timeout="$1"
     elapsed=0
-    interval=1
     status_file="/tmp/deneb-printsvc-smoke-complete-status.$$"
     printer_file="/tmp/deneb-printsvc-smoke-complete-printer.$$"
 
@@ -1033,8 +1010,7 @@ wait_for_job_inactive() {
                 return 1
                 ;;
         esac
-        sleep "$interval"
-        elapsed=$((elapsed + interval))
+        poll_delay 1
     done
 
     poll_printer
@@ -1051,7 +1027,6 @@ printer_native_idle_flow_step() {
     label="$1"
     timeout="$2"
     elapsed=0
-    interval=1
     body_file="/tmp/deneb-printsvc-smoke-native-flow.$$"
 
     while [ "$elapsed" -le "$timeout" ]; do
@@ -1078,8 +1053,7 @@ printer_native_idle_flow_step() {
             return 0
         fi
 
-        sleep "$interval"
-        elapsed=$((elapsed + interval))
+        poll_delay 1
     done
 
     say "$label rc=${rc:-unknown} body=${body_value:-unknown}"
@@ -1114,7 +1088,6 @@ wait_for_idle() {
     label="$1"
     timeout="$2"
     elapsed=0
-    interval=2
     status_file="/tmp/deneb-printsvc-smoke-$3-status.$$"
     printer_file="/tmp/deneb-printsvc-smoke-$3-printer.$$"
 
@@ -1132,8 +1105,7 @@ wait_for_idle() {
             return 0
         fi
 
-        sleep "$interval"
-        elapsed=$((elapsed + interval))
+        poll_delay 2
     done
 
     status_body="$(sanitize_summary_value "$status_raw")"
@@ -1167,7 +1139,6 @@ completion_fixture_has_progress_command() {
 wait_for_boot_sync() {
     timeout="$1"
     elapsed=0
-    interval=2
     start_uptime="$(monotonic_seconds)"
 
     while [ "$elapsed" -le "$timeout" ]; do
@@ -1197,8 +1168,7 @@ wait_for_boot_sync() {
             return 0
         fi
 
-        sleep "$interval"
-        elapsed=$((elapsed + interval))
+        poll_delay 2
     done
 
     summary "phase=boot-sync-ready elapsed_seconds=$elapsed uptime_delta_seconds=0 route_body=${route_value:-unknown} status=${status_value:-unknown} status_body=${status_body_value:-unknown} rc=1"
@@ -1293,16 +1263,19 @@ snapshot() {
     printer_root_step "printer-$snapshot_label" || true
 }
 
+delayed_snapshot() {
+    sleep "$1"
+    snapshot "$2"
+}
+
 run_pause_resume() {
     # A fixed sampling delay alone cannot confirm a completed Pause.
     status_step job-before-pause && [ "$status_value" = printing ] || return 1
     api_step "job-pause" PUT /print_job/state '{"action":"pause"}' || return 1
-    sleep 10
-    snapshot "job-paused"
+    delayed_snapshot 10 "job-paused"
     status_step job-before-resume && [ "$status_value" = paused ] || return 1
     api_step "job-resume" PUT /print_job/state '{"action":"resume"}' || return 1
-    sleep 10
-    snapshot "job-resumed"
+    delayed_snapshot 10 "job-resumed"
     status_step job-after-resume && [ "$status_value" = printing ]
 }
 
@@ -1398,8 +1371,7 @@ if [ "$RUN_HEAT" = "1" ]; then
     physical_safety_plan "heat" "none" "none" "bed_to_40C_nozzle_to_50C_then_cooldown" "temperature_sensor_fault_or_runaway"
     api_step "bed-low-heat" PUT /printer/bed/temperature '{"target":40}'
     api_step "nozzle-low-heat" PUT /printer/heads/0/extruders/0/hotend/temperature '{"target":50}'
-    sleep 10
-    snapshot "heating"
+    delayed_snapshot 10 "heating"
     api_step "bed-cooldown" PUT /printer/bed/temperature '{"target":0}' || true
     api_step "nozzle-cooldown" PUT /printer/heads/0/extruders/0/hotend/temperature '{"target":0}' || true
     wait_for_idle_after_cooldown "cooldown" "$HEAT_COOLDOWN_TIMEOUT" || exit $?
@@ -1409,16 +1381,14 @@ fi
 if [ "$RUN_MOTION" = "1" ]; then
     physical_safety_plan "motion" "Z" "Z" "z_home_to_max_only" "z_endstop_or_unexpected_direction"
     api_step "z-home" POST /printer/heads/0/position '{"action":"z_home"}'
-    sleep 5
-    snapshot "motion"
+    delayed_snapshot 5 "motion"
 fi
 
 if [ "$RUN_MACRO" = "1" ]; then
     macro_safety_plan
     guarded_prehome "macro-prehome" || exit $?
     api_step "macro-${MACRO_ACTION}" POST /printer/heads/0/position "{\"action\":\"$MACRO_ACTION\"}"
-    sleep 5
-    snapshot "macro"
+    delayed_snapshot 5 "macro"
 fi
 
 if [ "$RUN_RESTART" = "1" ]; then
@@ -1427,8 +1397,7 @@ if [ "$RUN_RESTART" = "1" ]; then
         exit 2
     fi
     restart_step "service-restart"
-    sleep 5
-    snapshot "service-restarted"
+    delayed_snapshot 5 "service-restarted"
 fi
 
 if [ "$RUN_LOCAL_JOB" = "1" ]; then
@@ -1486,8 +1455,7 @@ start_job_upload() {
 
 capture_abort() {
     api_snapshot "$1-abort-requested"
-    sleep 2
-    snapshot "$1-abort-draining"
+    delayed_snapshot 2 "$1-abort-draining"
     abort_wait_rc=0
     wait_for_abort_idle "$1-aborted" "$ABORT_SETTLE_TIMEOUT" || abort_wait_rc=$?
     snapshot "$1-aborted"
@@ -1515,8 +1483,7 @@ if [ "$RUN_JOB" = "1" ]; then
     fi
     guarded_prehome "job-prehome" || exit $?
     start_job_upload job "$JOB_PATH" "Deneb smoke"
-    sleep 20
-    snapshot "job-running"
+    delayed_snapshot 20 "job-running"
     pause_rc=0
     if [ "$RUN_PAUSE_RESUME" = "1" ]; then
         run_pause_resume || pause_rc=$?
@@ -1530,8 +1497,7 @@ if [ "$RUN_PREHEAT_ABORT" = "1" ]; then
     physical_safety_plan "preheat-abort" "job_defined" "$PREHOME_ACTION" "preheat_until_abort" "temperature_sensor_fault_or_unexpected_motion"
     guarded_prehome "preheat-abort-prehome" || exit $?
     start_job_upload preheat-abort "$PREHEAT_ABORT_PATH" "Deneb smoke preheat abort"
-    sleep 5
-    snapshot "preheat-abort-active"
+    delayed_snapshot 5 "preheat-abort-active"
     abort_uploaded_job preheat
 fi
 
@@ -1543,8 +1509,7 @@ if [ "$RUN_ACTIVE_ABORT" = "1" ]; then
     fi
     guarded_prehome "active-abort-prehome" || exit $?
     start_job_upload active-abort "$ACTIVE_ABORT_PATH" "Deneb smoke active abort"
-    sleep "$ACTIVE_ABORT_DELAY"
-    snapshot "active-abort-printing"
+    delayed_snapshot "$ACTIVE_ABORT_DELAY" "active-abort-printing"
     abort_uploaded_job active
 fi
 
@@ -1562,8 +1527,7 @@ if [ "$RUN_CURA_JOB" = "1" ]; then
     say "cura-job-start rc=$rc"
     summary "phase=cura-job-start kind=cluster-multipart path=$CURA_JOB_PATH rc=$rc"
     [ "$rc" = "0" ] || exit "$rc"
-    sleep 20
-    snapshot "cura-job-running"
+    delayed_snapshot 20 "cura-job-running"
     say "cura-job-abort: cluster DELETE /print_jobs/current"
     if command -v curl >/dev/null 2>&1; then
         curl -fsS -X DELETE "${CLUSTER_API_BASE}/print_jobs/current" >>"$LOG" 2>&1
@@ -1598,8 +1562,7 @@ if [ "$RUN_COMPLETE_JOB" = "1" ]; then
     complete_job_bytes="${complete_job_bytes:-0}"
     complete_job_start="$(monotonic_seconds)"
     start_job_upload complete-job "$COMPLETE_JOB_PATH" "Deneb smoke completion"
-    sleep 20
-    snapshot "complete-job-running"
+    delayed_snapshot 20 "complete-job-running"
     running_printer_file="/tmp/deneb-printsvc-complete-running-printer.$$"
     http_get_capture /printer "$running_printer_file" || true
     complete_job_running_z="$(extract_json_position_z "$(cat "$running_printer_file" 2>/dev/null || true)")"

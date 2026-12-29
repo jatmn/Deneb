@@ -140,16 +140,14 @@ unsigned long long usb_media_id(int fd)
 {
     COUNT_EVENT(live_checks, assert(fd >= 0));
     struct stat st;
-    if (fd >= 0) {
-        if (fstat(fd, &st))
-            return 0;
-        if (S_ISREG(st.st_mode) && !access("hold-file", F_OK)) {
-            AFTER_OK(close(open("reading-file", O_CREAT | O_WRONLY, 0600)), sleep(20));
-        }
-        if (!access(S_ISDIR(st.st_mode) ? "wrong-directory" : "wrong-file", F_OK) ||
-            (live_checks == 2 && !access("swap-during-scan", F_OK)))
-            return atomic_load(&mount_id) + 1;
+    if (fstat(fd, &st))
+        return 0;
+    if (S_ISREG(st.st_mode) && !access("hold-file", F_OK)) {
+        AFTER_OK(close(open("reading-file", O_CREAT | O_WRONLY, 0600)), sleep(20));
     }
+    if (!access(S_ISDIR(st.st_mode) ? "wrong-directory" : "wrong-file", F_OK) ||
+        (live_checks == 2 && !access("swap-during-scan", F_OK)))
+        return atomic_load(&mount_id) + 1;
     return usb_present ? atomic_load(&mount_id) : 0;
 }
 static deneb_sd_state_t media = DENEB_SD_MISSING;
@@ -216,20 +214,20 @@ static const char *setup_text(void)
     return lv_label_get_text(caption_of(child_at(card, 0)));
 }
 
-static void step(const char *message, int button)
-{
-    EXPECT_FLAG(deneb_setup_active(), true, strstr(setup_text(), message));
-    send_click(child_at(page_child(-1), button));
-}
+FIXTURE_SEQUENCE(void step(const char *message, int button), message,
+    EXPECT_FLAG(deneb_setup_active(), true, strstr(setup_text(), message)),
+    send_click(child_at(page_child(-1), button)))
 
 static int locale_dir = -1, work_dir = -1;
 static const char *const translations[] = {"nl", "de", "fr", "zh-Hans", "en-pirate", "en-1337"};
 
 /* LOCALE_DIR is the working directory. Load a catalog from the source tree,
  * then return to the fixture directory. */
-FIXTURE_ACTION(void language(const char *code),
-    code && !fchdir(locale_dir) && !locale_set(code) && !fchdir(work_dir),
-    assert(!strcmp(code, "en") || strcmp(locale_get("menu.status"), "Home")))
+static void language(const char *code)
+{
+    assert(code && !fchdir(locale_dir) && !locale_set(code) && !fchdir(work_dir));
+    assert(!strcmp(code, "en") || strcmp(locale_get("menu.status"), "Home"));
+}
 
 /* The preview's own setup text follows the language and fits. */
 static void check_setup_text(const char *key)
@@ -243,25 +241,15 @@ static void check_setup_text(const char *key)
     screen_mgr_rebuild_stack();
 }
 
-static void select_row(unsigned rows, int row, const char *name)
-{
-    FIXTURE_RESULT(lv_obj_t *content, layout_page(), lv_obj_get_child_count(content) == rows);
-    EXPECT_CLICK(child_at(content, row), showing(name));
-}
+FIXTURE_SEQUENCE(void select_row(unsigned rows, int row, const char *name), name,
+    FIXTURE_RESULT(lv_obj_t *content, layout_page(), lv_obj_get_child_count(content) == rows),
+    EXPECT_CLICK(child_at(content, row), showing(name)))
 
 /* A title label directly followed by its value in the same column. */
-static bool has_pair(lv_obj_t *obj, const char *title, const char *value)
-{
-    for (unsigned i = 0; i < lv_obj_get_child_count(obj); ++i) {
-        lv_obj_t *child = lv_obj_get_child(obj, i), *next = lv_obj_get_child(obj, i + 1);
-        if (lv_obj_check_type(child, &lv_label_class) && label_reads(child, title) &&
-            next && lv_obj_check_type(next, &lv_label_class) && label_reads(next, value))
-            return true;
-        if (has_pair(child, title, value))
-            return true;
-    }
-    return false;
-}
+FIXTURE_MEASUREMENT(bool page_pair(const char *title, const char *value),
+    lv_obj_t *heading = find_widget(layout_page(), &lv_label_class, title, false),
+    lv_obj_t *next = heading ? lv_obj_get_sibling(heading, 1) : NULL,
+    next && lv_obj_check_type(next, &lv_label_class) && label_reads(next, value))
 
 /* Only the picker fixture has access to an approved catalog. */
 static bool catalog_present, catalog_busy, fail_growth;
@@ -380,10 +368,10 @@ static void check_certificate_card(const char *title)
 {
     AFTER_OK(mkdir("tls", 0700), put("tls/server.pem", tls_fixture));
     screen_mgr_pop();
-    EXPECT_SCREEN(select_row(9, 2, "settings.network"), has_pair(layout_page(), title, tls_fixture_display));
+    EXPECT_SCREEN(select_row(9, 2, "settings.network"), page_pair(title, tls_fixture_display));
     put("tls/server.pem", "-----BEGIN CERTIFICATE-----\nnot base64\n-----END CERTIFICATE-----\n");
     screen_mgr_pop();
-    EXPECT_SCREEN(select_row(9, 2, "settings.network"), has_pair(layout_page(), title, locale_get("network.web_cert_invalid")));
+    EXPECT_SCREEN(select_row(9, 2, "settings.network"), page_pair(title, locale_get("network.web_cert_invalid")));
     EXPECT_FLAG(page_text(tls_fixture_display), false, !unlink("tls/server.pem") && !rmdir("tls"));
 }
 
@@ -423,20 +411,16 @@ static void wait_step(long long deadline, const screen_ops_t *screen)
         screen->refresh();
 }
 
-/* The real clock still runs while a child is held by the fixture. */
-#define WAIT_FOR_READER(pending, retry_error) do { \
-    const long long deadline = test_ms() + 5000; \
-    while (pending) { \
-        assert((errno == (retry_error) || errno == EINTR) && #pending); \
-        wait_step(deadline, NULL); \
-    } \
-} while (0)
-
 #define POLL_SCREEN(timeout, screen, pending) do { \
     const long long deadline = test_ms() + (timeout); \
     while (pending) \
         wait_step(deadline, screen); \
 } while (0)
+
+/* The real clock still runs while a child is held by the fixture. */
+#define WAIT_FOR_READER(pending, retry_error) \
+    POLL_SCREEN(5000, NULL, (pending) && \
+                FIXTURE_REPLY((errno == (retry_error) || errno == EINTR) && #pending, true))
 
 #define RELEASE_READER(pending) \
     INPUT_STEP(delay_reap, false, POLL_SCREEN(5000, &screen_print, pending))
@@ -478,7 +462,7 @@ FIXTURE_ACTION(void scan_with_held_reader(lv_obj_t *button), button,
 } while (0)
 
 FIXTURE_ACTION(void expect_test_listing(lv_obj_t *list), list,
-    EXPECT_SCREEN(finish_scan(), showing("menu.print") && has_text(list, "test.gcode")))
+    EXPECT_SCREEN(finish_scan(), showing("menu.print") && child_at(front_page(), 1) == list && find_label(list, "test.gcode")))
 
 /* A late lookup queues the review. An ordinary tap starts its child. */
 static void select_for_review(lv_obj_t *list, int row, lv_obj_t *review, bool late)
@@ -747,13 +731,13 @@ static void check_usb_review(void)
     EXPECT_REFRESH(USB_LOOKUP_READY, scanning && !retry_listing && !page_message("update.incomplete"));
     WITH_OVERRIDE(second_drive, 999, 0,
         EXPECT_SCREEN(screen_print.refresh(), kept_drive == mount_id && listed_drive == mount_id));
-    EXPECT_SCREEN(finish_scan(), has_text(list, "test.gcode") && !page_message("update.incomplete"));
+    EXPECT_AFTER(expect_test_listing(list), !page_message("update.incomplete"));
     /* The same for a Refresh whose own lookup fails. A second Refresh
      * during the next late lookup says that it is scanning again. */
     EXPECT_USB_TAP(LOST, refresh, retry_listing && !scanning && !has_text(list, "test.gcode"));
     CHECK_THEN(incomplete_notice(), EXPECT_USB_TAP(LATE, refresh, retry_listing && scanning_notice()));
     EXPECT_REFRESH(USB_LOOKUP_READY, scanning);
-    EXPECT_SCREEN(finish_scan(), has_text(list, "test.gcode") && !page_message("update.incomplete"));
+    EXPECT_AFTER(expect_test_listing(list), !page_message("update.incomplete"));
     /* A second drive does not disturb a scan. Another Refresh that stops the
      * scan finds it, whether the lookup answers at once or late. */
     for (int late = 0; late < 2; ++late) {
@@ -775,7 +759,7 @@ static void check_usb_review(void)
     /* The operator asked for no other drive, so a second one is no answer. */
     EXPECT_SCREEN(INPUT_STEP(second_drive, 999, refresh_print_with(USB_LOOKUP_READY)), kept_drive == mount_id);
     assert(scanning_notice());
-    EXPECT_SCREEN(finish_scan(), has_text(list, "test.gcode") && !page_message("update.incomplete"));
+    EXPECT_AFTER(expect_test_listing(list), !page_message("update.incomplete"));
     /* Review during a late lookup is kept too. A lookup that fails drops
      * it, with the rows that can no longer be trusted, and says so. */
     EXPECT_SCREEN(select_for_review(list, 0, review, true), retry_review && !scanning && selected_idx == 0);
@@ -818,8 +802,8 @@ static void check_usb_review(void)
     POLL_SCREEN(5000, NULL, !atomic_load(&scan.done));
     EXPECT_REFRESH(LATE, scanning && showing("menu.print"));
     EXPECT_SCREEN(INPUT_STEP(identity, USB_LOOKUP_READY, finish_scan()), showing("print.review"));
-    EXPECT_FLAG(page_message("print.requirements"), true, has_pair(layout_page(), "Installed", "Generic PETG   /   0.6"));
-    assert(has_pair(layout_page(), "File requires", "Unknown   /   0.4"));
+    EXPECT_FLAG(page_message("print.requirements"), true, page_pair("Installed", "Generic PETG   /   0.6"));
+    assert(page_pair("File requires", "Unknown   /   0.4"));
     /* The fixture has no preview, so the review shows the fallback frame. */
     EXPECT_FLAG(!picture.data && page_message("print.no_preview"), true, page_message("print_conflict.title"));
     EXPECT_FLAG(page_message("preview.read_only"), true, !page_message("print.start"));
@@ -845,7 +829,7 @@ static void check_usb_review(void)
     EXPECT_SCREEN(INPUT_STEP(lose_once, true, screen_review.refresh()), !lose_once && showing("menu.print"));
     EXPECT_FLAG(!page_text("test.gcode") && retry_listing && !scanning, true, page_message("update.incomplete"));
     EXPECT_SCREEN(screen_print.refresh(), scanning && !page_message("update.incomplete"));
-    EXPECT_SCREEN(finish_scan(), has_text(list, "test.gcode") && !page_message("update.incomplete"));
+    EXPECT_AFTER(expect_test_listing(list), !page_message("update.incomplete"));
     EXPECT_SCREEN(select_for_review(list, 0, review, false), showing("print.review"));
     EXPECT_SCREEN(INPUT_STEP(usb_present, false, screen_review.refresh()), showing("menu.print"));
     assert(!page_text("test.gcode"));
@@ -969,11 +953,9 @@ static void check_thumbnail_exit(void)
     assert(!close(pair[0]) && !close(pair[1]));
 }
 
-static void expect_update_result(lv_obj_t *scan, const char *expected)
-{
-    POLL_SCREEN(5000, &screen_update, lv_obj_is_disabled(scan));
-    EXPECT_FLAG(page_text(expected), true, page_message("update.disabled"));
-}
+FIXTURE_SEQUENCE(void expect_update_result(lv_obj_t *scan, const char *expected), scan && expected,
+    POLL_SCREEN(5000, &screen_update, lv_obj_is_disabled(scan)),
+    EXPECT_FLAG(page_text(expected), true, page_message("update.disabled")))
 
 FIXTURE_SEQUENCE(void check_update_scan(lv_obj_t *scan, const char *expected), scan && expected,
     send_click(scan),
@@ -1109,8 +1091,8 @@ static void check_admin_text(void)
             lv_label_set_text(ssh_line, locale_get(on ? "preview.ssh_check" : "preview.ssh_off"));
             lv_label_set_text_fmt(web_line, "%s    %s", locale_get("admin.web_ui"),
                                   locale_get(on ? "admin.on" : "admin.off"));
-            EXPECT_AFTER(lv_obj_update_layout(page), lv_obj_get_width(ssh_line) <= lv_obj_get_content_width(ssh));
-            assert(lv_obj_get_width(web_line) <= lv_obj_get_content_width(web));
+            EXPECT_AFTER(lv_obj_update_layout(page), fitted_caption(ssh) == ssh_line);
+            assert(fitted_caption(web) == web_line);
         }
     }
     language("en");
@@ -1177,7 +1159,7 @@ int main(int argc, char **argv)
     select_row(9, 2, "settings.network");
     assert(page_text("Connecting to Fixture...") && page_text("not connected"));
     const char *cert_title = locale_get("network.web_cert_label");
-    assert(has_pair(layout_page(), cert_title, "Not created yet"));
+    assert(page_pair(cert_title, "Not created yet"));
     DRIVE_VALUE(link_up, true, select_row(8, 2, "settings.network"));
     assert(page_text("Connected to Fixture (radio)") && page_text("192.0.2.42 (static)"));
     EXPECT_SCREEN(INPUT_STEP(wired_dhcp, true, select_row(8, 2, "settings.network")), page_text("192.0.2.42 (DHCP)"));

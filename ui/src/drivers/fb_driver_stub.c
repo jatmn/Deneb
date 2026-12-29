@@ -78,16 +78,16 @@ int fb_driver_save_ppm(const char *path)
     FILE *f = fopen(path, "wb");
     if (!f) return -1;
 
-    fprintf(f, "P6\n%d %d\n255\n", FB_WIDTH, FB_HEIGHT);
-    for (size_t i = 0; i < FB_WIDTH * FB_HEIGHT; i++) {
-        uint16_t c = frame[i];
-        unsigned char rgb[3] = {
-            (unsigned char)(((c >> 11) & 0x1f) * 255 / 31),
-            (unsigned char)(((c >> 5) & 0x3f) * 255 / 63),
-            (unsigned char)((c & 0x1f) * 255 / 31),
-        };
-        fwrite(rgb, 1, sizeof(rgb), f);
+    int ok = fprintf(f, "P6\n%d %d\n255\n", FB_WIDTH, FB_HEIGHT) > 0;
+    for (int y = 0; ok && y < FB_HEIGHT; y++) {
+        unsigned char row[FB_WIDTH][3];
+        for (int x = 0; x < FB_WIDTH; x++) {
+            uint16_t c = frame[y * FB_WIDTH + x];
+            row[x][0] = ((c >> 11) & 0x1f) * 255 / 31;
+            row[x][1] = ((c >> 5) & 0x3f) * 255 / 63;
+            row[x][2] = (c & 0x1f) * 255 / 31;
+        }
+        ok = fwrite(row, 1, sizeof(row), f) == sizeof(row);
     }
-
-    return fclose(f) == 0 ? 0 : -1;
+    return fclose(f) == 0 && ok ? 0 : -1;
 }

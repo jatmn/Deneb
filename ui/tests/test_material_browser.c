@@ -72,21 +72,23 @@ static unsigned find_brand(const material_browser_t *b, const char *brand)
     return FIXTURE_REPLY(i < b->count, i);
 }
 
+FIXTURE_PROBE(int store_xml(deneb_material_record_t *saved),
+    deneb_material_catalog_store_file("fixture.xml", "profiles", TEXT_BUFFER(saved->guid), &saved->version))
+
 static void add_material(const char *color)
 {
     put_format("fixture.xml", "w", "<GUID>%s</GUID><version>1</version><name><brand>Sample</brand>"
                "<material>PLA</material><color>%s</color></name>", id, color);
-    char guid[64];
-    int version;
+    deneb_material_record_t saved;
     if (!card_ready) {
-        assert(deneb_material_catalog_store_file("fixture.xml", "profiles", guid, sizeof(guid), &version) < 0);
+        assert(store_xml(&saved) < 0);
         CHECK_THEN(!leases && fixture_missing("profiles"), card_ready = true);
         /* A card change before publication leaves neither record nor staging file. */
-        assert(deneb_material_catalog_store_file("fixture.xml", "profiles", guid, sizeof(guid), &version) < 0);
+        assert(store_xml(&saved) < 0);
         CHECK_THEN(!leases && !rmdir("profiles"), card_current = true);
     }
-    assert(!deneb_material_catalog_store_file("fixture.xml", "profiles", guid, sizeof(guid), &version));
-    assert(!leases && !strcmp(guid, id) && version == 1);
+    assert(!store_xml(&saved));
+    assert(!leases && !strcmp(saved.guid, id) && saved.version == 1);
 }
 
 static void catalog_row(const char *guid, int version, const char *brand)
@@ -220,10 +222,8 @@ static void test_newer_builtin(void)
                 usb ? upper : black, choice->version + 1, thin ? "1.75" : "2.85") > 0);
             assert(!fflush(file) && !fseek(file, 0, SEEK_SET));
             deneb_material_record_t record;
-            char guid[64];
-            int version;
             if (!usb)
-                assert(!deneb_material_catalog_store_file("fixture.xml", "profiles", guid, sizeof(guid), &version));
+                assert(!store_xml(&record));
             else if (thin)
                 assert(deneb_material_catalog_parse_record_fd(fileno(file), &record));
             else
@@ -443,10 +443,10 @@ static void test_material_save(const material_browser_t *b, const deneb_material
     use_path(false);
 }
 
-/* Browser fixtures: GUID n carries the given names, or identity only. */
-FIXTURE_ACTION(void label_row(unsigned n, const char *brand, const char *type, const char *color),
-    !brand || (type && color),
-    write_profile("w", fixture_text(64, "%08x-0000-0000-0000-00000000000b", n), 1, brand, type, color))
+static void label_row(unsigned n, const char *brand, const char *type, const char *color)
+{
+    write_profile("w", fixture_text(64, "%08x-0000-0000-0000-00000000000b", n), 1, brand, type, color);
+}
 
 /* Every row at the current level, across all pages. A row is never blank,
  * a page never exceeds its bound and rows keep the catalog order. */
@@ -608,10 +608,9 @@ static void test_incomplete_names(void)
         "<brand>Acme</brand><material></material><color>Blue</color>",
     ) {
         write_incomplete(i, 'c', fixtures[i]);
-        char guid[64];
-        int version;
-        assert(!deneb_material_catalog_store_file("fixture.xml", "profiles", guid, sizeof(guid), &version));
-        check_identity_record(guid);
+        deneb_material_record_t saved;
+        assert(!store_xml(&saved));
+        check_identity_record(saved.guid);
         /* The installed USB import parses in a child and stores the record. */
         write_incomplete(i, 'd', fixtures[i]);
         int fd = open("fixture.xml", O_RDONLY);

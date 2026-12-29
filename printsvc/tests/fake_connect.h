@@ -223,7 +223,7 @@ static void fake_run(fake_connect_t *f, const char *line, char *report, size_t s
         for (int i = FAKE_X; i <= FAKE_Z; ++i)
             SAMPLE_WHEN(!strpbrk(line + 1, "XYZE") || strchr(line + 1, "XYZ"[i]), f->homed[i], false);
     } else if (letter == 'M' && code == 105) {
-        snprintf(report, size, "T0:%.1f/%.1f@%d B%.1f/%.1f@%d\n", f->current[0],
+        checked_text(report, size, "T0:%.1f/%.1f@%d B%.1f/%.1f@%d\n", f->current[0],
                  f->target[0], f->target[0] > 0, f->current[1], f->target[1],
                  f->target[1] > 0);
     } else if (letter == 'M' && code == 114 && !f->hide_position) {
@@ -231,15 +231,15 @@ static void fake_run(fake_connect_t *f, const char *line, char *report, size_t s
         if (this >= f->lose_report && this - f->lose_report < f->lose_reports)
             return;
         bool wrong = f->bad_report && (this == f->bad_report || this == f->bad_report + 2);
-        int n = snprintf(report, size, "X:%.2fY:%.2fZ:%.2fE:%.2f", f->pos[0], f->pos[1],
-                         f->pos[2], f->pos[3]);
+        char count[128] = "";
         if (!f->no_count)
-            n += snprintf(report + n, size - (size_t)n, " count X:%.2fY:%.2fZ:%.2f",
-                          f->damaged == 'X' ? NAN : f->steps[0] + (wrong ? 10 : 0),
-                          f->damaged == 'Y' ? NAN : f->steps[1],
-                          f->damaged == 'Z' ? NAN : f->steps[2]);
-        SAMPLE_WHEN(f->cut_report && f->cut_report < (size_t)n, n, (int)f->cut_report);
-        snprintf(report + n, size - (size_t)n, "\n");
+            fixture_format(count, " count X:%.2fY:%.2fZ:%.2f",
+                           f->damaged == 'X' ? NAN : f->steps[0] + (wrong ? 10 : 0),
+                           f->damaged == 'Y' ? NAN : f->steps[1],
+                           f->damaged == 'Z' ? NAN : f->steps[2]);
+        checked_text(report, size, "X:%.2fY:%.2fZ:%.2fE:%.2f%s\n", f->pos[0], f->pos[1], f->pos[2], f->pos[3], count);
+        if (f->cut_report && f->cut_report < strlen(report) - 1)
+            memcpy(report + f->cut_report, "\n", 2);
     }
 }
 
@@ -289,8 +289,8 @@ static void fake_answer(fake_connect_t *f, const char *report, char code, unsign
 /* It refuses a packet as soon as it can, and with it all that has arrived. */
 static void fake_refuse(fake_connect_t *f, const char *reason, unsigned a, unsigned b)
 {
-    char report[128], *end = report + snprintf(report, sizeof(report), "\nProtoError:%s%u", reason, a);
-    snprintf(end, sizeof(report) - (size_t)(end - report), b < 256 ? ",%u\n" : "\n", b);
+    char report[128];
+    fixture_format(report, "\nProtoError:%s%u%s\n", reason, a, b < 256 ? fixture_text(5, ",%u", b) : "");
     if (f->garbled) {
         f->garbled--;
         *strchr(report, ':') = '?';
@@ -445,20 +445,6 @@ static void fake_serve(fake_connect_t *f)
         fake_watch(f);
 }
 
-static void fake_start(fake_connect_t *f, deneb_print_service_t *svc)
-{
-    int wire[2];
-    *f = (fake_connect_t){.current = {24, 24}, .feed = 1500, .feeder_limit = 45, .flushed = 127,
-                          .heard_ms = fake_now_ms};
-    deneb_print_service_init(svc);
-    AFTER_OK(socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0, wire), attach_controller(svc, wire[0]));
-    f->fd = wire[1];
-}
-
-FIXTURE_ACTION(void fake_stop(fake_connect_t *f, deneb_print_service_t *svc),
-    f && svc && f->fd >= 0 && f->fd != svc->serial.fd,
-    EXPECT_AFTER(deneb_print_service_close(svc), !close(f->fd)))
-
 /* It starts again, which it reports, and calls the place where it stands 0. What
  * was on its way is gone, and the numbers begin again. */
 static void fake_restart(fake_connect_t *f)
@@ -480,14 +466,6 @@ static void fake_restart(fake_connect_t *f)
     fake_write(f, started);
 }
 
-/* One turn of the main loop, then the controller's answers. */
-static void fake_turn(fake_connect_t *f, deneb_print_service_t *svc, long long ms)
-{
-    AFTER_DELAY(fake_now_ms, ms, (void)deneb_print_service_poll_motion(svc));
-    (void)deneb_print_service_poll_job(svc);
-    fake_serve(f);
-}
-
 /* Heaters that work: the readings reach their targets at once. */
 static void fake_heat(fake_connect_t *f)
 {
@@ -505,17 +483,15 @@ static size_t fake_find(const fake_connect_t *f, size_t from, const char *comman
 FIXTURE_PROBE(bool fake_sent(const fake_connect_t *f, const char *command),
     fake_find(f, 0, command) < f->count)
 
-static void fake_send_ok(deneb_print_service_t *svc, const char *frame)
-{
-    assert(!send_ipc_frame(svc, frame));
-}
+FIXTURE_ACTION(void fake_send_ok(deneb_print_service_t *svc, const char *frame), svc && frame,
+    assert(!send_ipc_frame(svc, frame)))
 
 /* Use the same payload and transition code that the touchscreen reads. */
 static void fake_observe(const deneb_print_service_t *svc, deneb_backend_status_state_t *state,
                          deneb_status_transition_t *change)
 {
     deneb_backend_status_state_t before = *state;
-    FIXTURE_OUTPUT(char frame[2048], deneb_status_serialize_payload(&svc->status, frame, sizeof(frame)) > 0);
+    FIXTURE_OUTPUT(char frame[2048], STATUS_PAYLOAD(&svc->status, frame) > 0);
     assert(!deneb_status_state_apply_json(state, &before, frame, NULL, 0, NULL, 1));
     EXPECT_WHEN(change, !deneb_status_state_transition_from_pair(change, &before, state));
 }
@@ -531,14 +507,51 @@ static void fake_settings(const char *older)
     assert(!chmod("uci", 0700));
 }
 
+/* A single service and peer own the link for each scenario. Never replace
+ * a running pair, even when a simulated fault interrupted the last turn. */
+static fake_connect_t f = {.fd = -1};
+static deneb_print_service_t svc;
+
+static void fake_start(void)
+{
+    assert(f.fd == -1);
+    f = (fake_connect_t){.current = {24, 24}, .feed = 1500, .feeder_limit = 45,
+                         .flushed = 127, .heard_ms = fake_now_ms};
+    deneb_print_service_init(&svc);
+    FIXTURE_SOCKET_PAIR(wire, SOCK_STREAM | SOCK_NONBLOCK);
+    attach_controller(&svc, wire[0]);
+    f.fd = wire[1];
+}
+
+FIXTURE_PROBE(bool fake_link_open(void), f.fd >= 0 && f.fd != svc.serial.fd)
+
+/* A restart or a broken wire can interrupt a turn between the service
+ * polls and the controller reading the next packet. */
+FIXTURE_SEQUENCE(void fake_poll(long long ms), ms >= 0,
+    AFTER_DELAY(fake_now_ms, ms, (void)deneb_print_service_poll_motion(&svc)),
+    (void)deneb_print_service_poll_job(&svc))
+
+FIXTURE_SEQUENCE(void fake_turn(long long ms), fake_link_open(),
+    fake_poll(ms),
+    fake_serve(&f))
+
+FIXTURE_SEQUENCE(void fake_stop(void), fake_link_open(),
+    EXPECT_AFTER(deneb_print_service_close(&svc), svc.serial.fd < 0 && !svc.serial_ready && svc.job_stream.fd < 0),
+    AFTER_OK(close(f.fd), f.fd = -1))
+
+/* A replay owns one service and peer until its block ends, including on
+ * continue. Keep explicit stops when switching peers within one replay. */
+FIXTURE_ACTION(inline void release_fake_peer(const int *peer), *peer == f.fd, fake_stop())
+
+#define FAKE_SESSION(setup) \
+    setup; \
+    const int fake_peer __attribute__((cleanup(release_fake_peer))) = FIXTURE_REPLY(fake_link_open(), f.fd)
+
 #ifdef FAKE_WORK_FILE
 /* Packet loss and silent stops interrupt the same job controls. Each test
  * supplies its own requests, fault boundary, turn and UNTIL policy. */
 #include <setjmp.h>
-static const char path[] = FAKE_WORK_FILE;
 static const char *job;
-static fake_connect_t f;
-static deneb_print_service_t svc;
 static jmp_buf ended; /* where the work goes on after a fault */
 
 static void turn(void);
@@ -547,23 +560,20 @@ static void stop_at_fault(void);
 static void fail(const char *file, int line, const char *what);
 #define CHECK(condition) do { if (!(condition)) fail(__FILE__, __LINE__, #condition); } while (0)
 
-static void start_print(void)
-{
-    put(path, job);
-    request(fixture_text(64, "JOB<{\"file\":\"%s\"}", path));
-}
+/* Keep the installed job for every replay and for failure reports. */
+FIXTURE_SEQUENCE(void install_job(const char *text), text && *text,
+    put(FAKE_WORK_FILE, text),
+    job = text)
 
-static void print(void)
-{
-    start_print();
-    UNTIL(svc.status.state == DENEB_PRINT_STATE_COMPLETE);
-}
+FIXTURE_ACTION(void start_print(void), job, request(fixture_text(64, "JOB<{\"file\":\"%s\"}", FAKE_WORK_FILE)))
 
-static void print_to_move(void)
-{
-    start_print();
-    UNTIL(fake_sent(&f, "G1 X40 Y40 E2"));
-}
+FIXTURE_SEQUENCE(void print(void), fake_link_open(),
+    start_print(),
+    UNTIL(svc.status.state == DENEB_PRINT_STATE_COMPLETE))
+
+FIXTURE_SEQUENCE(void print_to_move(void), fake_link_open(),
+    start_print(),
+    UNTIL(fake_sent(&f, "G1 X40 Y40 E2")))
 
 static void pause_at_move(bool stop_before_park)
 {
@@ -574,11 +584,9 @@ static void pause_at_move(bool stop_before_park)
     UNTIL(svc.status.state == DENEB_PRINT_STATE_PAUSED);
 }
 
-static void resume_print(void)
-{
-    request("RESUME<{}");
-    UNTIL(svc.status.state == DENEB_PRINT_STATE_COMPLETE);
-}
+FIXTURE_SEQUENCE(void resume_print(void), fake_link_open(),
+    request("RESUME<{}"),
+    UNTIL(svc.status.state == DENEB_PRINT_STATE_COMPLETE))
 #endif
 
 #ifdef FAKE_EMPTY_QUEUE

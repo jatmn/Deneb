@@ -94,39 +94,27 @@ fail() {
     failures=$((failures + 1))
 }
 
-# Return the first matching field, even when several samples or phases
-# with the same name occur in the supplied evidence.
+# Use the first field for scalar readings. For driver RSS, add every
+# matching field from every process in the requested sample.
 evidence_value() {
-    awk -v record="$2 " -v key="$3" '
+    awk -v record="$2 " -v key="$3=" -v driver="${4-}" '
         index($0, record) {
+            if (driver != "" && (!index($0, " pid=") || $0 !~ driver))
+                next;
             for (i = 1; i <= NF; i++) {
-                if (index($i, key "=") == 1) {
-                    sub("^[^=]*=", "", $i);
-                    gsub("\r", "", $i);
-                    print $i;
+                if (index($i, key) != 1)
+                    continue;
+                value = substr($i, length(key) + 1);
+                if (driver == "") {
+                    gsub("\r", "", value);
+                    print value;
                     exit;
                 }
-            }
-        }
-    ' "$1"
-}
-
-last_driver_rss_total() {
-    file="$1"
-    label="$2"
-    pattern="$3"
-    awk -v label="$label" -v pattern="$pattern" '
-        index($0, "sample=" label " ") && index($0, " pid=") && $0 ~ pattern {
-            n = split($0, fields, " ");
-            for (i = 1; i <= n; i++) {
-                if (index(fields[i], "vmrss_kb=") == 1) {
-                    sub("^[^=]*=", "", fields[i]);
-                    total += fields[i] + 0;
-                }
+                total += value + 0;
             }
         }
         END { if (total != "") print total; }
-    ' "$file"
+    ' "$1"
 }
 
 require_number() {
@@ -135,20 +123,15 @@ require_number() {
     esac
 }
 
-require_positive_integer() {
+require_positive() {
     require_number "$1" "$2" || return 1
-    if [ "$1" -le 0 ]; then
-        fail "$2 must be positive"
-        return 1
+    if [ "$3" = integer ]; then
+        [ "$1" -le 0 ] || return 0
+    elif awk -v value="$1" 'BEGIN { exit ((value + 0) <= 0) }'; then
+        return 0
     fi
-}
-
-require_positive_number() {
-    require_number "$1" "$2" || return 1
-    if ! awk -v value="$1" 'BEGIN { exit ((value + 0) <= 0) }'; then
-        fail "$2 must be positive"
-        return 1
-    fi
+    fail "$2 must be positive"
+    return 1
 }
 
 # Compare the stock and native readings using the metric's release rule.
@@ -160,25 +143,20 @@ require_reduction() {
     require_number "$after" "$label native" || return 1
     case "$4" in
         lower)
-            if [ "$after" -ge "$before" ]; then
-                fail "$label did not improve: stock=$before native=$after"
-                return 1
-            fi
+            [ "$after" -ge "$before" ] || return 0
+            fail "$label did not improve: stock=$before native=$after"
             ;;
         no_increase)
-            if [ "$after" -gt "$before" ]; then
-                fail "$label regressed: stock=$before native=$after"
-                return 1
-            fi
+            [ "$after" -gt "$before" ] || return 0
+            fail "$label regressed: stock=$before native=$after"
             ;;
         percent_floor)
-            if [ $((after * 100)) -lt $((before * $5)) ]; then
-                fail "$label regressed beyond tolerance: stock=$before native=$after minimum_percent=$5"
-                return 1
-            fi
+            [ $((after * 100)) -lt $((before * $5)) ] || return 0
+            fail "$label regressed beyond tolerance: stock=$before native=$after minimum_percent=$5"
             ;;
-        *) fail "unknown release rule for $label"; return 1 ;;
+        *) fail "unknown release rule for $label" ;;
     esac
+    return 1
 }
 
 require_pattern() {
@@ -298,10 +276,10 @@ compare_firmware_proof() {
 
     require_firmware_proof "$STOCK" stock
     require_firmware_proof "$NATIVE_RESOURCE" native
-    require_positive_number "$stock_bed" "stock bed current temperature"
-    require_positive_number "$native_bed" "native bed current temperature"
-    require_positive_number "$stock_nozzle" "stock nozzle current temperature"
-    require_positive_number "$native_nozzle" "native nozzle current temperature"
+    require_positive "$stock_bed" "stock bed current temperature" decimal
+    require_positive "$native_bed" "native bed current temperature" decimal
+    require_positive "$stock_nozzle" "stock nozzle current temperature" decimal
+    require_positive "$native_nozzle" "native nozzle current temperature" decimal
 
     if [ "$stock_firmware" != "none" ] &&
        [ "$stock_firmware" != "$native_firmware" ]; then
@@ -333,26 +311,20 @@ delta_line() {
     after="$3"
     unit="$4"
 
-    if ! require_number "$before" "$name before"; then
-        return
-    fi
-    if ! require_number "$after" "$name after"; then
-        return
-    fi
+    require_number "$before" "$name before" || return 0
+    require_number "$after" "$name after" || return 0
     delta=$((after - before))
     printf 'compare=%s before=%s after=%s delta=%s unit=%s\n' \
         "$name" "$before" "$after" "$delta" "$unit"
 }
 
-if [ ! -s "$STOCK" ]; then
-    fail "stock summary missing or empty: $STOCK"
-fi
-if [ ! -s "$NATIVE_RESOURCE" ]; then
-    fail "native resource summary missing or empty: $NATIVE_RESOURCE"
-fi
-if [ ! -s "$NATIVE" ]; then
-    fail "native evidence summary missing or empty: $NATIVE_DISPLAY"
-fi
+require_summary() {
+    [ -s "$2" ] || fail "$1 summary missing or empty: ${3:-$2}"
+}
+
+require_summary stock "$STOCK"
+require_summary "native resource" "$NATIVE_RESOURCE"
+require_summary "native evidence" "$NATIVE" "$NATIVE_DISPLAY"
 [ "$failures" -eq 0 ] || exit 1
 
 require_native native-driver-process 'deneb_printsvc=1 .*print_service_py=0 .*rc=0' 'deneb-printsvc process ownership'
@@ -417,10 +389,10 @@ stock_initial_mem="$(evidence_value "$STOCK" sample=initial mem_used_kb)"
 native_initial_mem="$(evidence_value "$NATIVE_RESOURCE" sample=initial mem_used_kb)"
 stock_final_mem="$(evidence_value "$STOCK" sample=final mem_used_kb)"
 native_final_mem="$(evidence_value "$NATIVE_RESOURCE" sample=final mem_used_kb)"
-stock_initial_rss="$(last_driver_rss_total "$STOCK" initial 'print_service[.]py')"
-native_initial_rss="$(last_driver_rss_total "$NATIVE_RESOURCE" initial 'deneb-printsvc')"
-stock_final_rss="$(last_driver_rss_total "$STOCK" final 'print_service[.]py')"
-native_final_rss="$(last_driver_rss_total "$NATIVE_RESOURCE" final 'deneb-printsvc')"
+stock_initial_rss="$(evidence_value "$STOCK" sample=initial vmrss_kb 'print_service[.]py')"
+native_initial_rss="$(evidence_value "$NATIVE_RESOURCE" sample=initial vmrss_kb 'deneb-printsvc')"
+stock_final_rss="$(evidence_value "$STOCK" sample=final vmrss_kb 'print_service[.]py')"
+native_final_rss="$(evidence_value "$NATIVE_RESOURCE" sample=final vmrss_kb 'deneb-printsvc')"
 stock_initial_cpu="$(evidence_value "$STOCK" sample=initial cpu_total_jiffies)"
 native_initial_cpu="$(evidence_value "$NATIVE_RESOURCE" sample=initial cpu_total_jiffies)"
 stock_final_cpu="$(evidence_value "$STOCK" sample=final cpu_total_jiffies)"
@@ -430,19 +402,19 @@ native_cpu_interval=""
 if require_number "$stock_initial_cpu" "stock CPU initial" &&
    require_number "$stock_final_cpu" "stock CPU final"; then
     stock_cpu_interval=$((stock_final_cpu - stock_initial_cpu))
-    require_positive_integer "$stock_cpu_interval" "stock CPU interval"
+    require_positive "$stock_cpu_interval" "stock CPU interval" integer
 fi
 if require_number "$native_initial_cpu" "native CPU initial" &&
    require_number "$native_final_cpu" "native CPU final"; then
     native_cpu_interval=$((native_final_cpu - native_initial_cpu))
-    require_positive_integer "$native_cpu_interval" "native CPU interval"
+    require_positive "$native_cpu_interval" "native CPU interval" integer
 fi
 stock_boot="$(evidence_value "$STOCK" phase=boot-sync-ready elapsed_seconds)"
 native_boot="$(evidence_value "$NATIVE_RESOURCE" phase=boot-sync-ready elapsed_seconds)"
 stock_bps="$(evidence_value "$STOCK" phase=job-throughput bytes_per_second)"
 native_bps="$(evidence_value "$NATIVE_RESOURCE" phase=job-throughput bytes_per_second)"
-require_positive_integer "$stock_bps" "stock print throughput"
-require_positive_integer "$native_bps" "native print throughput"
+require_positive "$stock_bps" "stock print throughput" integer
+require_positive "$native_bps" "native print throughput" integer
 
 delta_line mem_used_initial "$stock_initial_mem" "$native_initial_mem" kb
 delta_line mem_used_final "$stock_final_mem" "$native_final_mem" kb

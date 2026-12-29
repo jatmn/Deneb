@@ -140,8 +140,7 @@ static void check_late_wake(int64_t delay, int64_t rise, int pulses)
     const int64_t start = 999999990, period = 370370, on = period / 10;
     const int released = closed;
     SAMPLE_PAIR(edges, waits = 0, lag, delay);
-    lag_wait = 2;
-    logging = true;
+    SAMPLE_PAIR(lag_wait, 2, logging, true);
     DRIVE_VALUE(now, start, play(SOUND_SLIDER));
     SAMPLE_PAIR(logging, false, lag_wait, 0);
     assert(edges == 2 * pulses && !high && closed == released + 1 && releases == closed);
@@ -220,8 +219,7 @@ int main(void)
     EXPECT_AFTER(touch_sound_start(), running && closed == 5);
     EXPECT_AFTER(touch_sound_submit(SOUND_TAP), !sem_wait(&entered));
     for (int i = 0; i < 100; ++i) touch_sound_submit(SOUND_SWIPE);
-    assert(!sem_post(&resume));
-    EXPECT_AFTER(touch_sound_stop(), !running && closed == 6 && second - first == 416667);
+    EXPECT_TRANSITION(!sem_post(&resume), touch_sound_stop(), !running && closed == 6 && second - first == 416667);
     /* Stop during the first pulse. The line must go low and be released. */
     SAMPLE_PAIR(pause_worker, false, pause_on_high, true);
     DRIVE_VALUE(highs, 0, touch_sound_start());
