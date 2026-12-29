@@ -112,8 +112,8 @@ int backend_send_reviewed_job(const char *path, const char *token)
     assert(!strcmp(path, review_path()));
     /* The print service takes the queue lock when it admits a saved start. */
     FIXTURE_RESULT(int queue, deneb_pending_job_file_lock(DENEB_PENDING_JOB_PATH), queue >= 0 && !close(queue));
-    snprintf(sent_path, sizeof(sent_path), "%s", path);
-    snprintf(sent_token, sizeof(sent_token), "%s", token);
+    fixture_format(sent_path, "%s", path);
+    fixture_format(sent_token, "%s", token);
     COUNT_EVENT(sent_jobs, return send_result);
 }
 
@@ -515,8 +515,8 @@ static void select_during_pause(void)
 
 static void open_file(const char *name)
 {
-    snprintf(selected_name, sizeof(selected_name), "%s", name);
-    snprintf(selected_path, sizeof(selected_path), "usb/%s", name);
+    fixture_format(selected_name, "%s", name);
+    fixture_format(selected_path, "usb/%s", name);
     EXPECT_SCREEN(click_key("print.review"), showing("print.review"));
 }
 
@@ -723,8 +723,8 @@ static void check_drive_of_start(void)
     observed.is_printing = true;
     DRIVE_TEXT(observed.current_req, DENEB_PRINT_REQ_PREPARE, EXPECT_SCREEN(refresh_page(), showing("menu.status")));
     EXPECT_AFTER(RUN_STEPS(40, refresh_page()), detached == before);
-    strcpy(observed.current_req, DENEB_PRINT_REQ_PRINTING);
-    EXPECT_SCREEN(refresh_page(), detached == before + 1 && !hold_timer);
+    DRIVE_TEXT(observed.current_req, DENEB_PRINT_REQ_PRINTING,
+               EXPECT_SCREEN(refresh_page(), detached == before + 1 && !hold_timer));
     observed = idle;
 
     /* The user leaves first, and no report of the job arrives. */
@@ -912,8 +912,7 @@ static void begin_copy(bool pause)
     second_tap("print.import");
     EXPECT_SCREEN(click_key("print.import"), copying && shows_key("print.importing"));
     if (!archive)
-        assert(lv_obj_has_state(lv_obj_get_parent(find_label(lv_screen_active(),
-                                locale_get("print.start"))), LV_STATE_DISABLED));
+        assert(lv_obj_has_state(active_button("print.start"), LV_STATE_DISABLED));
     if (pause)
         EXPECT_AFTER(STEP_WHILE(5000, !atomic_load(&copy_waiting) && !atomic_load(&copy.done), usleep(1000)),
                      atomic_load(&copy_waiting));
@@ -1195,7 +1194,7 @@ static void expect_deleted(const char *name)
     char message[128];
     STEP_WHILE(5000, strcmp(screen_mgr_current_name(), "menu.print"), run_timers());
     wait_for_files();
-    snprintf(message, sizeof(message), locale_get("print.deleted_fmt"), name);
+    fixture_format(message, locale_get("print.deleted_fmt"), name);
     assert(shown(message) && !shown(name) && !*selected_path);
 }
 
@@ -1477,9 +1476,7 @@ static void check_pages(const char *dir)
     check_row(locale_get("status.nozzle"), "0.4 mm", "0.8 mm");
     EXPECT_SCREEN(screen_mgr_rebuild_stack(), showing("print_conflict.title"));
     assert(shows_key("print.changed"));
-    lv_obj_t *proceed = lv_obj_get_parent(find_label(lv_screen_active(),
-                                                     locale_get("print_conflict.continue")));
-    assert(lv_obj_is_disabled(proceed));
+    assert(lv_obj_is_disabled(active_button("print_conflict.continue")));
     EXPECT_BUTTON("print_conflict.cancel", shows_key("print.changed") && !shows_key("print.start"));
     EXPECT_SCREEN(click(LV_SYMBOL_LEFT), showing("menu.print") && sent_jobs == 3);
 
@@ -1492,9 +1489,8 @@ static void check_pages(const char *dir)
     check_import();
     EXPECT_AFTER(check_plain_copy(), forbidden == 0);
     free(red.data);
-    FOR_EACH_TEXT(entry_name, "usb/match.gcode", "usb/mismatch.gcode", "usb/nozzle.gcode",
-                               "usb/broken.gcode", "uci", "material", "nozzle", "older", "maintenance.lock")
-        assert(!unlink(entry_name));
+    EXPECT_EACH_TEXT(entry_name, !unlink(entry_name), "usb/match.gcode", "usb/mismatch.gcode", "usb/nozzle.gcode",
+                               "usb/broken.gcode", "uci", "material", "nozzle", "older", "maintenance.lock");
     assert(!rmdir("usb"));
 }
 

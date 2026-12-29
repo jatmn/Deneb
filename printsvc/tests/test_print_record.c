@@ -493,8 +493,7 @@ static void test_slow_card(void)
         } else {
             deneb_print_record_tracker_poll(&t, &status, 1000, 1700001000);
         }
-        assert(t.pass);
-        EXPECT_AFTER(wait_for_card(), t.notice == (event == 1) && t.moved == (event == 1));
+        EXPECT_TRANSITION(t.pass, wait_for_card(), t.notice == (event == 1) && t.moved == (event == 1));
         if (event)
             assert(deneb_print_record_tracker_dismiss(&t) == 0);
         else
@@ -697,8 +696,7 @@ static void test_service_sends_nothing(bool reviewed)
     /* Even with an unverified controller, only the dismissal is accepted. */
     svc.status.state = DENEB_PRINT_STATE_ERROR;
     svc.status.error = deneb_error_make(DENEB_ERROR_FIRMWARE_UNVERIFIED, "unverified");
-    assert(IPC_REPLY(&svc, "GCODE<[\"G28\"]", reply) != 0);
-    assert(IPC_REPLY(&svc, "DISMISS_NOTICE<{\"x\":1}", reply) != 0);
+    EXPECT_EACH_TEXT(arg, IPC_REPLY(&svc, arg, reply) != 0, "GCODE<[\"G28\"]", "DISMISS_NOTICE<{\"x\":1}");
     assert(IPC_REPLY(&svc, "DISMISS_NOTICE<{\"review\":\"\"}", reply) != 0);
     char id[65];
     deneb_print_record_review(&svc.record.interrupted, id);

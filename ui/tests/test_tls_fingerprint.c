@@ -69,8 +69,7 @@ static tls_fingerprint_result_t from_text(const char *pem, uint8_t digest[32])
 
 static void write_file(const char *path, const char *data, size_t len)
 {
-    int fd = checked_fd(open(path, O_WRONLY | O_CREAT | O_TRUNC, 0600));
-    EXPECT_RESULT(write(fd, data, len), (ssize_t)len, close(fd) == 0);
+    fixture_write_fd(open(path, O_WRONLY | O_CREAT | O_TRUNC, 0600), data, len);
 }
 
 /* Replace the first occurrence of from with to in the tls_fixture. */
@@ -318,8 +317,7 @@ static void test_read(void)
     EXPECT_AFTER(watch_reads(100, EIO, 0), tls_fingerprint_read("tls", "server.pem", digest) == TLS_FINGERPRINT_INVALID);
     CHECK_THEN(closed_seen && closed_wiped && watched_len == 100, watch = false);
 
-    assert(tls_fingerprint_read("tls", "", digest) == TLS_FINGERPRINT_INVALID);
-    assert(tls_fingerprint_read("tls", "../tls/server.pem", digest) == TLS_FINGERPRINT_INVALID);
+    EXPECT_EACH_TEXT(arg, tls_fingerprint_read("tls", arg, digest) == TLS_FINGERPRINT_INVALID, "", "../tls/server.pem");
     assert(tls_fingerprint_read(NULL, "server.pem", digest) == TLS_FINGERPRINT_INVALID);
 
     /* Links: the file and the directory. */

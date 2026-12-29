@@ -845,9 +845,8 @@ static void check_text_import(void)
     assert(usb_import_text("../secret", text, sizeof(text), &length) == USB_IMPORT_INVALID);
     EXPECT_RESULT(usb_import_text("wifi.txt", text, USB_IMPORT_TEXT_MAX, &length), USB_IMPORT_FAILED, open_fds() == fds);
 
-    FOR_EACH_TEXT(file_entry, "wifi.txt", "eth.txt", "limit.txt", "large.txt", "../secret",
-                              "outside.txt", "inside.txt", "fifo.txt")
-        assert(!unlink(file_entry));
+    EXPECT_EACH_TEXT(file_entry, !unlink(file_entry), "wifi.txt", "eth.txt", "limit.txt", "large.txt", "../secret",
+                              "outside.txt", "inside.txt", "fifo.txt");
     CHECK_THEN(!rmdir("folder.txt") && !close(usb_file) && !chdir("..") && !rmdir(dir), import_tree = false);
 }
 
@@ -1123,8 +1122,7 @@ int main(int argc, char **argv)
         EXPECT_AFTER(mount_table = table, !usb_media_root("100", path, sizeof(path)));
     EXPECT_AFTER(mount_table = ROOT, !usb_media_root("101", path, sizeof(path)));
     EXPECT_AFTER(substitute_fd = fileno(other), !usb_media_root("100", path, sizeof(path)) && substitute_fd < 0);
-    assert(source_fd == -1);
-    EXPECT_AFTER(sequence = 101, !usb_media_root("100", path, sizeof(path)) && source_fd == -1);
+    EXPECT_TRANSITION(source_fd == -1, sequence = 101, !usb_media_root("100", path, sizeof(path)) && source_fd == -1);
     sequence = 100;
     EXPECT_OVERRIDE(fail_create, true, false, !usb_media_root("100", path, sizeof(path)));
     EXPECT_OVERRIDE(swap_disk, true, false, !usb_media_root("100", path, sizeof(path)));

@@ -318,8 +318,7 @@ static void check_message(const char *text)
 
 static void test_boot(void)
 {
-    assert(!setup_complete());
-    EXPECT_AFTER(screen_mgr_init(), deneb_setup_begin() && deneb_setup_active());
+    EXPECT_TRANSITION(!setup_complete(), screen_mgr_init(), deneb_setup_begin() && deneb_setup_active());
     assert(flush_count > 0 && screen_mgr_depth() == 1);
 }
 
@@ -386,8 +385,7 @@ static void check_restored_settings(const char *nozzle_size, const char *command
                                     int brightness, const char *status)
 {
     EXPECT_FLAG(!deneb_setup_active() && screen_mgr_depth() == 2, true, showing("status"));
-    assert(!light_calls);
-    EXPECT_AFTER(advance_light_startup(), light_calls == 1 && !strcmp(light_command[0], command));
+    EXPECT_TRANSITION(!light_calls, advance_light_startup(), light_calls == 1 && !strcmp(light_command[0], command));
 
     screen_mgr_push(&screen_nozzle_size);
     lv_obj_t *nozzle = lv_obj_get_child(lv_screen_active(), -1);

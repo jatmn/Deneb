@@ -1079,8 +1079,7 @@ static void check_mount(void)
     put(SD_DEVICE, "DENEBSD1");
     check_split_unavailable();
     WITH_OVERRIDE(logs, makedev(8, 1), 0, check_split_unavailable());
-    assert(!unlink(SD_RECEIPT));
-    EXPECT_AFTER(check_split_unavailable(), access(SD_RECEIPT, F_OK) < 0);
+    EXPECT_TRANSITION(!unlink(SD_RECEIPT), check_split_unavailable(), access(SD_RECEIPT, F_OK) < 0);
     mounted = makedev(179, 1);
     check_split_unavailable();
 
@@ -1702,9 +1701,8 @@ int main(void)
 {
     char tmp[] = "./storage-XXXXXX";
     EXPECT_AFTER(umask(077), mkdtemp(tmp) && !chdir(tmp));
-    FOR_EACH_TEXT(dir, "sys", "sys/class", "sys/class/block", "dev", "etc",
-                       "tmp", "home", SD_DATA)
-        assert(!mkdir(dir, 0700));
+    EXPECT_EACH_TEXT(dir, !mkdir(dir, 0700), "sys", "sys/class", "sys/class/block", "dev", "etc",
+                       "tmp", "home", SD_DATA);
     marker_gate = mmap(NULL, 2 * sizeof(*marker_gate), PROT_READ | PROT_WRITE,
                        MAP_SHARED | MAP_ANONYMOUS, -1, 0);
     CHECK_THEN(marker_gate != MAP_FAILED, atomic_init(marker_gate, 0));

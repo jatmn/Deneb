@@ -139,8 +139,8 @@ static void test_material_identity(void)
     assert(!strcmp(details.brand, "Generic") && !strcmp(details.type, "PLA"));
     /* The question after a load has to tell two profiles of one type apart. */
     char name[DENEB_PRINT_PROFILE_FULL_NAME];
-    EXPECT_RESULT(deneb_print_profile_material_full_name(upper, name, sizeof(name)), 0, !strcmp(name, "Sample PETG Blue"));
-    EXPECT_RESULT(deneb_print_profile_material_full_name(builtin, name, sizeof(name)), 0, !strcmp(name, "Generic PLA"));
+    EXPECT_TEXT_FROM(name, 0, "Sample PETG Blue", deneb_print_profile_material_full_name, upper);
+    EXPECT_TEXT_FROM(name, 0, "Generic PLA", deneb_print_profile_material_full_name, builtin);
     assert(deneb_print_profile_material_full_name(id, name, sizeof(name)) < 0 && !*name);
     /* Pending jobs name a material by type, never by its internal ID. */
     EXPECT_AFTER(deneb_print_profile_material_name_from_guid(upper, name, sizeof(name)), !strcmp(name, "PETG") && !leases);
@@ -339,7 +339,7 @@ static void test_catalog_guid_limit(void)
     catalog_row(guid + 1, 1, "Fits");
     char *response, expected[100];
     FIXTURE_OUTPUT(size_t size, !deneb_material_catalog_build_response(NULL, 0, "profiles", &response, &size));
-    snprintf(expected, sizeof(expected), "[{\"guid\":\"%s\",\"version\":1}]", guid + 1);
+    fixture_format(expected, "[{\"guid\":\"%s\",\"version\":1}]", guid + 1);
     CHECK_THEN(size == strlen(expected) && !strcmp(response, expected), free(response));
     catalog_row(guid, 0, NULL);
     EXPECT_AFTER(catalog_row(guid + 1, 0, NULL), !rmdir("profiles"));
@@ -411,13 +411,13 @@ static void test_material_save(const material_browser_t *b, const deneb_material
     EXPECT_AFTER(put("long-show", ""), browser_save(b, entry, selected, false) == -1 && !leases && !unlink("long-show"));
     alarm(0);
     /* The page still shows another selection than the stored one. */
-    snprintf(selected, sizeof(selected), "%s", deneb_print_profile_material_choice(3)->guid);
+    fixture_format(selected, "%s", deneb_print_profile_material_choice(3)->guid);
     EXPECT_FLAG(browser_save(b, entry, selected, false) == MATERIAL_STALE && !leases, true, fixture_missing("uci.log"));
     DRIVE_TEXT(selected, DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID, create_flag("lose-card"));
     assert(browser_save(b, entry, selected, false) == MATERIAL_SAVED_CARD_LOST && !leases);
     assert(!strcmp(selected, entry->guid));
     assert(!unlink("lose-card") && !unlink("card-lost") && !unlink("last_dir") && !unlink("uci.log"));
-    snprintf(selected, sizeof(selected), "%s", DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID);
+    fixture_format(selected, "%s", DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID);
     FOR_FIXTURE_ROWS(i, writes, (static const struct { const char *fault; int result; bool commit; }),
         {"fail-set", -1, false}, {"stall-set", -1, false}, {"fail-commit", -1, true},
         {"stall-commit", DENEB_SAVE_UNCONFIRMED, true}, {NULL, 0, true},
@@ -589,8 +589,7 @@ static void test_grouping_and_order(void)
     assert(!strcmp(b.entries[builtin].guid, deneb_print_profile_material_choice(3)->guid));
     save_choice(&b, builtin, selected, false, b.entries[second].guid);
     put("held", b.entries[second].guid);
-    snprintf(selected, sizeof(selected), "%s", deneb_print_profile_material_choice(0)->guid);
-    save_choice(&b, builtin, selected, false, NULL);
+    DRIVE_TEXT(selected, deneb_print_profile_material_choice(0)->guid, save_choice(&b, builtin, selected, false, NULL));
     save_choice(&b, first, selected, false, NULL);
 
     /* Keep the hotter built-in until the operator confirms a load. */
@@ -745,8 +744,7 @@ int main(void)
     EXPECT_AFTER(b.filter[b.depth++] = last, !browser_row(&b, 0) && !strcmp(browser_row(&b, last), "PLA"));
     b.filter[b.depth++] = last;
     EXPECT_FLAG(!browser_row(&b, 0) && !strcmp(browser_row(&b, last), "Blue"), true, browser_current(&b.entries[last]));
-    char command[256];
-    assert(deneb_print_profile_material_assignment("bad'guid", command, sizeof(command)) < 0);
+    FIXTURE_OUTPUT(char command[256], deneb_print_profile_material_assignment("bad'guid", TEXT_BUFFER(command)) < 0);
     assert(!deneb_print_profile_format_set_nozzle_command("0.4", command, sizeof(command)));
     assert(strstr(command, "deneb.system.nozzle_size"));
     char *response;

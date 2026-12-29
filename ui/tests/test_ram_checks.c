@@ -252,14 +252,12 @@ static void failures(void)
     struct input_event e = {.type = EV_SYN, .code = SYN_DROPPED};
     assert(ram_check_touch(&c, &e));
     e = (struct input_event){.type = EV_ABS, .code = ABS_MT_TRACKING_ID, .value = 1};
-    assert(!ram_check_touch(&c, &e));
-    EXPECT_AFTER(e.value++, ram_check_touch(&c, &e));
+    EXPECT_TRANSITION(!ram_check_touch(&c, &e), e.value++, ram_check_touch(&c, &e));
 
     printer_state_t s = observed;
     c = (ram_checks_t){.ack = s.flow_ack, .started = UINT32_MAX - 100, .last_ack_at = UINT32_MAX - 100};
     EXPECT_AFTER(s.last_update_ms = 0, !ram_check_status(&c, &s, 10));
-    assert(ram_check_status(&c, &s, 4900));
-    EXPECT_AFTER(c.last_ack_at = 5000, ram_check_status(&c, &s, 5000));
+    EXPECT_TRANSITION(ram_check_status(&c, &s, 4900), c.last_ack_at = 5000, ram_check_status(&c, &s, 5000));
     EXPECT_AFTER(s.last_update_ms = 5000, !ram_check_status(&c, &s, 5000));
     EXPECT_AFTER(s.manual_state = DENEB_MANUAL_RUNNING, ram_check_status(&c, &s, 5000));
     EXPECT_AFTER(s.manual_state = DENEB_MANUAL_CANCELLING, ram_check_status(&c, &s, 5000));

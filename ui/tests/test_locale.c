@@ -314,8 +314,7 @@ int main(int argc, char **argv)
         if (!strncmp(languages[i].code, "en-", 3)) {
             /* Keep critical advice readable even in the novelty locales. */
             assert(strstr(locale_get("error.power"), "24 V"));
-            assert(strstr(locale_get("error.z"), "Do not move or home"));
-            assert(strstr(locale_get("error.xy"), "Do not move or home"));
+            EXPECT_EACH_TEXT(arg, strstr(locale_get(arg), "Do not move or home"), "error.z", "error.xy");
         }
     }
 

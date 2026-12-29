@@ -55,8 +55,7 @@ WRAP_HOST_CALL(int, deneb_print_job_file_extract_ufp_thumbnail_fd, int source, i
     assert(!stat("sample.ufp", &job) && !fstat(source, &input));
     assert(job.st_dev == input.st_dev && job.st_ino == input.st_ino);
     ssize_t n = readlink(fixture_text(48, "/proc/self/fd/%d", output), staged, sizeof(staged));
-    assert(n > 0 && (size_t)n < sizeof(staged));
-    EXPECT_AFTER(staged[n] = 0, strcmp(staged, DENEB_ACTIVE_THUMB_PATH));
+    EXPECT_TRANSITION(n > 0 && (size_t)n < sizeof(staged), staged[n] = 0, strcmp(staged, DENEB_ACTIVE_THUMB_PATH));
     if (no_thumbnail)
         return __real_deneb_print_job_file_extract_ufp_thumbnail_fd(source, output);
     assert(write(output, "pixels", 6) == 6);

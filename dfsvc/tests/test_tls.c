@@ -388,8 +388,7 @@ static void disconnect_with_buffered_response(ws_client_t *client)
     bool want = true, requested = false;
     publish_request(bridge, source, DISCONNECT_SERVICE "@execute|D1");
     assert(ws_wait_readable_or_command(client, service, service, 5000, &want, &requested) == 0);
-    assert(!want && !requested);
-    EXPECT_AFTER(expect_reply(bridge, source), mbedtls_ssl_check_pending(&client->ssl));
+    EXPECT_TRANSITION(!want && !requested, expect_reply(bridge, source), mbedtls_ssl_check_pending(&client->ssl));
     ws_send_close(client);
 
     publish_request(bridge, source, CONNECT_SERVICE "@execute|D1");

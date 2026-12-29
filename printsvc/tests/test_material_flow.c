@@ -184,8 +184,7 @@ static void check_park(const char *dir)
     EXPECT_RANGE(int, i, 0, 4, !deneb_gcode_control_poll(&svc));
     const char *sent = sent_lines();
     assert(strstr(sent, "G28 Z") && !strstr(sent, "G28 X") && !strstr(sent, "M104"));
-    assert(panel_phase() == DENEB_MATERIAL_PHASE_PARK);
-    EXPECT_AFTER(cancel(true), !panel_phase());
+    EXPECT_TRANSITION(panel_phase() == DENEB_MATERIAL_PHASE_PARK, cancel(true), !panel_phase());
     EXPECT_AFTER(sent = sent_lines(), strstr(sent, "M401") && strstr(sent, "M104 S0") && !strstr(sent, "M104 S210"));
     assert(!strstr(sent, "G28 X"));
 
@@ -196,8 +195,7 @@ static void check_park(const char *dir)
     assert(svc.status.head_t_set == 210 && svc.status.state == DENEB_PRINT_STATE_MANUAL_HEATING);
 
     /* The head stays in front, so another target needs no second homing. */
-    assert(!action("set", 220, 210));
-    EXPECT_AFTER(drain(), !strstr(sent_lines(), "G28") && svc.status.head_t_set == 220);
+    EXPECT_TRANSITION(!action("set", 220, 210), drain(), !strstr(sent_lines(), "G28") && svc.status.head_t_set == 220);
     heat();
     sent_lines();
 
@@ -211,8 +209,7 @@ static void check_park(const char *dir)
     in_order(strstr(sent, "G0 X105"), fed);
 
     /* The same after switching off, also when the Web UI heats the nozzle. */
-    assert(!action("set", 0, 210));
-    EXPECT_AFTER(ack(), !send_ipc_frame(&svc, "GCODE<[\"M104 S210\"]"));
+    EXPECT_TRANSITION(!action("set", 0, 210), ack(), !send_ipc_frame(&svc, "GCODE<[\"M104 S210\"]"));
     ack();
     for (int late = 0; late < 3; ++late) {
         measured("T0:210/210\n");
@@ -302,8 +299,7 @@ static void check_occupied_plate(void)
         }
         assert(!svc.gcode_queue_active && !*sent_lines() && svc.status.head_t_set == 210);
     }
-    assert(!action("set", 0, 210));
-    EXPECT_AFTER(ack(), strstr(sent_lines(), "M104 S0") && !svc.status.head_t_set);
+    EXPECT_TRANSITION(!action("set", 0, 210), ack(), strstr(sent_lines(), "M104 S0") && !svc.status.head_t_set);
     CHECK_THEN(action("set", 210, 0) < 0 && !*sent_lines(), svc.plate_restore_failed = false);
 }
 
@@ -375,8 +371,7 @@ int main(int argc, char **argv)
     }
     assert(send_ipc_frame(&svc,
         "MACRO<{\"macro\":\"deneb_material\",\"action\":\"set\",\"target\":210,\"previous\":0}x") < 0);
-    assert(action("load", 0, 0) < 0);
-    EXPECT_AFTER(svc.job_active = 1, action("set", 210, 0) < 0);
+    EXPECT_TRANSITION(action("load", 0, 0) < 0, svc.job_active = 1, action("set", 210, 0) < 0);
     EXPECT_AFTER(svc.job_active = 0, send_ipc_frame(&svc, last_frame) < 0 && !svc.status.head_t_set);
     check_installed_macros(argv[1]);
     check_park(tools);

@@ -914,11 +914,10 @@ static void test_parked(void)
         CHECK_THEN(request("RESUME", TEXT_BUFFER(reply)) < 0, RUN_UNTIL(svc.status.state == DENEB_PRINT_STATE_PAUSED));
         int lines = c.job_lines, moves = c.move_count;
         assert(!request("PAUSE", TEXT_BUFFER(reply)));
-        FOR_EACH_TEXT(refused_input,
+        EXPECT_EACH_TEXT(refused_input, IPC_REPLY(&svc, refused_input, reply) < 0,
             "GCODE<[\"M104 S200\"]", "GCODE<[\"M140 S0\"]", "GCODE<[\"G28\"]",
             "GCODE<[\"G0 X50\"]", "GCODE<[\"M221 S50\"]"
-        )
-            assert(IPC_REPLY(&svc, refused_input, reply) < 0);
+        );
         EXPECT_AFTER(RUN_STEPS(40, step()), c.job_lines == lines && c.move_count == moves);
         check_pause(15, 16.5f);
         if (i == 0) {

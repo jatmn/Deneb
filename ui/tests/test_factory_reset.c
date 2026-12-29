@@ -56,12 +56,11 @@ static const char *const owner_files[] = {
 
 static void card_fixture(void)
 {
-    FOR_EACH_TEXT(path,
+    EXPECT_EACH_TEXT(path, !mkdir(path, 0700),
         "sys", "sys/class", "sys/class/block", "sys/class/block/mmcblk0", "home", HOME,
         HOME "deneb-uploads", HOME "deneb-uploads/nested", HOME "deneb-materials",
         HOME "deneb-logs", HOME "notes", HOME "deneb-uploads-old", HOME ".deneb-usb-import",
-        HOME ".deneb-usb-import/sub")
-        assert(!mkdir(path, 0700));
+        HOME ".deneb-usb-import/sub");
     put("sys/class/block/mmcblk0/diskseq", "7\n");
     RUN_TABLE(i, deneb_files, put(deneb_files[i], "deneb"));
     RUN_TABLE(i, owner_files, put(owner_files[i], "owner"));
@@ -79,12 +78,11 @@ static const struct { const char *file, *text; } overlay[] = {
 
 static void linux_fixture(void)
 {
-    FOR_EACH_TEXT(path,
+    EXPECT_EACH_TEXT(path, !mkdir(path, 0700),
         "tmp", "etc", "etc/init.d", "sbin", "proc", "proc/self", "overlay", "overlay/upper",
         "overlay/upper/etc", "overlay/upper/etc/config", "overlay/upper/etc/deneb",
         "overlay/upper/www", "overlay/upper/root", "overlay/upper/root/.ssh",
-        "rom", "rom/etc", "rom/etc/deneb", "rom/www")
-        assert(!mkdir(path, 0700));
+        "rom", "rom/etc", "rom/etc/deneb", "rom/www");
     script("etc/init.d/dropbear",
            "case $1 in\n"
            "stop) rm -f ssh-running ;;\n"

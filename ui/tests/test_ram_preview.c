@@ -395,8 +395,8 @@ static void check_material_pages(void)
     assert(lv_obj_get_child_count(list) == 2 && has_text(list, "Generic") && has_text(list, "Ultimaker"));
     EXPECT_FLAG(has_text(summary, selection), false, page_message("material.current_unknown"));
     deneb_material_guid_t saved;
-    deneb_print_profile_read_loaded_material_guid(saved, sizeof(saved));
-    assert(!strcmp(saved, "00000020-0000-0000-0000-000000000001"));
+    EXPECT_AFTER(deneb_print_profile_read_loaded_material_guid(TEXT_BUFFER(saved)),
+                 memchr(saved, 0, sizeof(saved)) && !strcmp(saved, "00000020-0000-0000-0000-000000000001"));
     catalog_present = catalog_busy = true;
     send_click(reload);
     const char *warning = locale_get("storage.unavailable");
@@ -1044,10 +1044,9 @@ static void check_update_info(void)
 {
     assert(!mkdir("usb", 0700));
     static const char usign[] = "#!/bin/sh\nexit 1\n";
-    static const char key[] = "untrusted comment: test key\n"
-                              "RWQxMjM0NTY3OGtra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tr\n";
     fixture_write_fd(open("usign", O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0700), usign, sizeof(usign) - 1);
-    fixture_write_fd(open("update-key.pub", O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600), key, sizeof(key) - 1);
+    fixture_write_fd(open("update-key.pub", O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600),
+                     trusted_key, sizeof(trusted_key) - 1);
     char image[100] = "preview";
     memcpy(image + sizeof(image) - 72, "DENEB002", 8);
     fixture_write_fd(open("usb/test.bin", O_WRONLY | O_CREAT | O_EXCL, 0600), image, sizeof(image));

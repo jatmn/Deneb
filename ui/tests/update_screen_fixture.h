@@ -28,12 +28,6 @@ static lv_obj_t *visible(void)
     return screen;
 }
 
-/* These screens and test_install_file.c use stand-ins for usign.
- * tools/check-image-update-selftest.sh verifies signatures with OpenSSL
- * and compares with real usign when DENEB_USIGN names its executable. */
-static const char trusted_key[] = "untrusted comment: test key\n"
-                                  "RWQxMjM0NTY3OGtra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tr\n";
-
 static void usign_exits(int status)
 {
     script("usign", fixture_text(64, "cat > /dev/null\nexit %d\n", status));

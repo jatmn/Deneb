@@ -22,7 +22,7 @@ static void refused(const char *reply, size_t length)
 {
     char stable[DENEB_RELEASE_SIZE];
     FAIL_FIXTURE_IF(parse(reply, length, "1.0.0", stable) != DENEB_RELEASE_FAILED || stable[0],
-                    "accepted reply of %zu bytes: %.*s\n", length, (int)length, reply);
+                    "accepted reply of %zu bytes: %.*s\n", length, (int)length, reply ? reply : "(null)");
 }
 
 static void valid_replies(void)
@@ -32,12 +32,12 @@ static void valid_replies(void)
     assert(parse_text("none\n\n200", "1.0.0", stable) == DENEB_RELEASE_NONE && !stable[0]);
     /* "none" needs no installed version. */
     assert(parse_text("none\n200", NULL, stable) == DENEB_RELEASE_NONE);
-    EXPECT_RESULT(parse_text("1.2.3\n200", "1.0.0", stable), DENEB_RELEASE_NEWER, !strcmp(stable, "1.2.3"));
-    EXPECT_RESULT(parse_text("1.2.3\n\n200", "1.0.0", stable), DENEB_RELEASE_NEWER, !strcmp(stable, "1.2.3"));
-    EXPECT_RESULT(parse_text("0.0.1\n200", "0.0.1", stable), DENEB_RELEASE_CURRENT, !strcmp(stable, "0.0.1"));
+    EXPECT_TEXT_RESULT(stable, DENEB_RELEASE_NEWER, "1.2.3", parse_text("1.2.3\n200", "1.0.0", stable));
+    EXPECT_TEXT_RESULT(stable, DENEB_RELEASE_NEWER, "1.2.3", parse_text("1.2.3\n\n200", "1.0.0", stable));
+    EXPECT_TEXT_RESULT(stable, DENEB_RELEASE_CURRENT, "0.0.1", parse_text("0.0.1\n200", "0.0.1", stable));
     /* The longest valid version fills the buffer with its terminator. */
-    assert(parse_text("999999.999999.999999\n\n200", "0.0.1", stable) == DENEB_RELEASE_NEWER);
-    assert(!strcmp(stable, "999999.999999.999999"));
+    EXPECT_TEXT_RESULT(stable, DENEB_RELEASE_NEWER, "999999.999999.999999",
+                       parse_text("999999.999999.999999\n\n200", "0.0.1", stable));
 }
 
 static void hostile_replies(void)
@@ -79,16 +79,13 @@ static void hostile_replies(void)
         refused(release_text, strlen(release_text));
 
     /* Embedded NUL bytes, before, inside and after the version. */
-    static const char nul_first[] = "\0" "1.2.3\n200";
-    static const char nul_inside[] = "1.2\0" ".3\n200";
-    static const char nul_after[] = "1.2.3\0\n200";
-    static const char nul_none[] = "none\0\n200";
-    static const char nul_status[] = "1.2.3\n2\0" "00";
-    refused(nul_first, sizeof(nul_first) - 1);
-    refused(nul_inside, sizeof(nul_inside) - 1);
-    refused(nul_after, sizeof(nul_after) - 1);
-    refused(nul_none, sizeof(nul_none) - 1);
-    refused(nul_status, sizeof(nul_status) - 1);
+#define REFUSE_BYTES(literal) refused(literal, sizeof("" literal) - 1)
+    REFUSE_BYTES("\0" "1.2.3\n200");
+    REFUSE_BYTES("1.2\0" ".3\n200");
+    REFUSE_BYTES("1.2.3\0\n200");
+    REFUSE_BYTES("none\0\n200");
+    REFUSE_BYTES("1.2.3\n2\0" "00");
+#undef REFUSE_BYTES
 
     /* The length decides, not a terminator: a valid prefix is not enough. */
     refused("1.2.3\n200", 8);
@@ -109,7 +106,7 @@ static void expect_comparison(const char *version, const char *installed, deneb_
     char reply[40], stable[DENEB_RELEASE_SIZE];
     int n = fixture_length(reply, "%s\n200", version);
     deneb_release_result_t result = parse(reply, (size_t)n, installed, stable);
-    FAIL_FIXTURE_IF(result != expected || strcmp(stable, version),
+    FAIL_FIXTURE_IF(result != expected || !memchr(stable, 0, sizeof(stable)) || strcmp(stable, version),
                     "stable %s installed %s: %d\n", version, installed, (int)result);
 }
 
@@ -156,7 +153,7 @@ static void comparisons(void)
         expect_comparison("1.2.3", installed, DENEB_RELEASE_DEVELOPMENT);
     expect_comparison("0.0.1", "unknown", DENEB_RELEASE_DEVELOPMENT);
     char stable[DENEB_RELEASE_SIZE];
-    EXPECT_RESULT(parse_text("1.2.3\n200", NULL, stable), DENEB_RELEASE_DEVELOPMENT, !strcmp(stable, "1.2.3"));
+    EXPECT_TEXT_RESULT(stable, DENEB_RELEASE_DEVELOPMENT, "1.2.3", parse_text("1.2.3\n200", NULL, stable));
 }
 
 int main(void)

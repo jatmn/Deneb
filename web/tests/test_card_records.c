@@ -233,8 +233,7 @@ static void history_tests(const deneb_print_history_entry_t *entry)
     EXPECT_AFTER(check_file(changed_path, "unrelated"), !unlink(changed_path));
     EXPECT_AFTER(READ_HISTORY(out), strstr(out, entry->name));
 
-    assert(!truncate(HISTORY, DENEB_PRINT_HISTORY_MAX_BYTES + 1));
-    EXPECT_AFTER(READ_HISTORY(out), !strcmp(out, "[]"));
+    EXPECT_TRANSITION(!truncate(HISTORY, DENEB_PRINT_HISTORY_MAX_BYTES + 1), READ_HISTORY(out), !strcmp(out, "[]"));
     /* Exchange the oversized source just before the quarantine check. */
     EXPECT_AFTER(change = SWAP_FILE, deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, entry) < 0);
     assert(change == NORMAL && !readers);
@@ -516,8 +515,7 @@ int main(void)
     deneb_print_history_entry_t entry = {.name = "first.gcode", .state = "finished",
         .started_at = 1, .finished_at = 61};
     assert(deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, &entry));
-    assert(save_profile(1));
-    EXPECT_AFTER(READ_HISTORY(out), !strcmp(out, "[]") && !readers);
+    EXPECT_TRANSITION(save_profile(1), READ_HISTORY(out), !strcmp(out, "[]") && !readers);
     EXPECT_AFTER(ready = true, deneb_print_history_append_entry("other", &entry));
     leased_history_tests(&entry);
     assert(!deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, &entry));

@@ -126,8 +126,7 @@ static void stalled_writer(deneb_print_history_entry_t *job)
     EXPECT_AFTER(history_queue_retry(400), history_queue_pending() == 1);
     assert(!pthread_mutex_unlock(&card_gate));
     EXPECT_AFTER(wait_writer(), writes == before + 1 && !held && fcntl(pin, F_GETFD) < 0);
-    assert(!history_queue_unconfirmed());
-    EXPECT_AFTER(result = 0, history_queue_pending() == 1);
+    EXPECT_TRANSITION(!history_queue_unconfirmed(), result = 0, history_queue_pending() == 1);
     history_queue_retry(405);
     EXPECT_AFTER(wait_writer(), writes == before + 2 && !held && !history_queue_pending());
     history_queue_close();
@@ -154,8 +153,7 @@ static void replacement_retry(deneb_print_history_entry_t job)
     CHECK_THEN(fcntl(original, F_GETFD) < 0 && fcntl(replacement, F_GETFD) >= 0, history_queue_retry(505));
     EXPECT_AFTER(wait_writer(), writes == before + 1 && !history_queue_pending());
     assert(history_queue_approval_dropped() == 1 && !history_queue_unconfirmed());
-    assert(fcntl(replacement, F_GETFD) < 0);
-    EXPECT_AFTER(history_queue_close(), !history_queue_approval_dropped());
+    EXPECT_TRANSITION(fcntl(replacement, F_GETFD) < 0, history_queue_close(), !history_queue_approval_dropped());
 
     AFTER_OK(pthread_mutex_lock(&card_gate), history_queue_begin());
     replace_receipt();

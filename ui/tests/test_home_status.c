@@ -100,8 +100,7 @@ int main(void)
     screen_mgr_replace(&screen_setup_ready_example);
     EXPECT_SCREEN(frame(), has_text(lv_screen_active(), locale_get("setup.card")));
     assert(has_text(lv_screen_active(), locale_get("setup.card_ready")));
-    assert(!has_text(lv_screen_active(), locale_get("storage.use")));
-    assert(!has_text(lv_screen_active(), locale_get("admin.format")));
+    EXPECT_EACH_TEXT(arg, !has_text(lv_screen_active(), locale_get(arg)), "storage.use", "admin.format");
     FOR_FIXTURE_ROWS(i, setup, (const screen_ops_t *),
         &screen_setup_welcome_example, &screen_setup_card_example,
         &screen_replace_card_example, &screen_setup_network_example,

@@ -88,8 +88,7 @@ static void wait_off(long long limit)
     long long began = fake_now_ms;
     while (svc.startup_heat_off) {
         EXPECT_AFTER(check_refused(), !svc.status.fault && svc.status.state != DENEB_PRINT_STATE_ERROR);
-        assert(fake_now_ms - began < limit);
-        EXPECT_AFTER(fake_turn(&f, &svc, 10), looks_ready() == !svc.startup_heat_off);
+        EXPECT_TRANSITION(fake_now_ms - began < limit, fake_turn(&f, &svc, 10), looks_ready() == !svc.startup_heat_off);
     }
     assert(!f.target[FAKE_NOZZLE] && !f.target[FAKE_BED]);
     assert(!svc.status.head_t_set && !svc.status.bed_t_set && !svc.status.heat_off_id);

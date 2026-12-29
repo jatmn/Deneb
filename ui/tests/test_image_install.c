@@ -121,30 +121,19 @@ static void web_scan(bool versions, int usign_status, int code, const char *expe
 {
     if (usign_status != KEEP_USIGN)
         usign_exits(usign_status);
-    int channel[2], saved = dup(STDOUT_FILENO);
-    EXPECT_FLAG(saved >= 0 && !pipe(channel), true, dup2(channel[1], STDOUT_FILENO) >= 0 && !close(channel[1]));
+    int saved = checked_fd(dup(STDOUT_FILENO));
+    FIXTURE_PIPE(channel);
+    replace_fixture_fd(channel[1], STDOUT_FILENO);
     assert(usb_web_updates_child(versions) == code && held_root == -1);
-    assert(dup2(saved, STDOUT_FILENO) >= 0 && !close(saved));
+    replace_fixture_fd(saved, STDOUT_FILENO);
     FIXTURE_OUTPUT(char reply[256], read(channel[0], reply, sizeof(reply)) == (ssize_t)strlen(expected));
-    assert(!memcmp(reply, expected, strlen(expected)) && !close(channel[0]));
+    FINISH_HANDLE(channel[0], !memcmp(reply, expected, strlen(expected)));
 }
 #endif
 
 static void stock_payload(void)
 {
     store_sparse("usb/omega2.bin", STOCK_PAYLOAD_SIZE, "\x27\x05\x19\x56", 4, NULL, 0, 0);
-}
-
-static bool same_bytes(const char *name, const void *bytes, size_t length)
-{
-    int fd = open(name, O_RDONLY | O_CLOEXEC);
-    if (fd < 0)
-        return false;
-    unsigned char *copy = fixture_alloc(length + 1);
-    bool same = read(fd, copy, length + 1) == (ssize_t)length && !memcmp(copy, bytes, length);
-    free(copy);
-    close(fd);
-    return same;
 }
 
 static off_t file_size(const char *name)
@@ -190,8 +179,7 @@ static enum image_install_verdict judge(const char *name, int usign_status, cons
 
 static void check_versions(void)
 {
-    assert(install_file_version_compare("1.2.0", "1.2.1") == 1);
-    assert(install_file_version_compare("1.2.0", "1.10.0") == 1);
+    EXPECT_EACH_TEXT(arg, install_file_version_compare("1.2.0", arg) == 1, "1.2.1", "1.10.0");
     assert(install_file_version_compare("1.9.999999", "2.0.0") == 1);
     assert(install_file_version_compare("1.2.0", "1.2.0") == 0);
     assert(install_file_version_compare("1.10.0", "1.9.0") == -1);
@@ -206,8 +194,7 @@ static void check_versions(void)
      * 0.0.0-test+ and 12 lowercase hex digits, then .dirty or nothing. */
     assert(install_file_version_release("1.2.0") && install_file_version_release("0.0.1"));
     assert(!install_file_version_release("0.0.0") && !install_file_version_release("0.0.0-test+319359d207d3"));
-    assert(install_file_version_test("0.0.0-test+319359d207d3"));
-    assert(install_file_version_test("0.0.0-test+319359d207d3.dirty"));
+    EXPECT_EACH_TEXT(arg, install_file_version_test(arg), "0.0.0-test+319359d207d3", "0.0.0-test+319359d207d3.dirty");
     FOR_EACH_TEXT(other_version, "0.0.0-test+319359d207d", "0.0.0-test+319359d207d3a", "0.0.0-test+319359D207D3",
                                  "0.0.0-test+319359d207d3-dirty", "0.0.0-test+319359d207d3.dirty.dirty",
                                  "1.2.3-test+319359d207d3", "0.0.0-test+", "1.2.0")
@@ -343,8 +330,7 @@ static void check_verdicts(void)
     assert(judge("usb/test-build.deneb", 0, "0.0.1", "2022.4.4") == IMAGE_INSTALL_NOT_NEWER);
     assert(judge("usb/test-build.deneb", 0, "0.0.0-test+319359d207d3", "2022.4.4") == IMAGE_INSTALL_NO_VERSION);
     AFTER_OK(unlink("usb/test-build.deneb"), write_update("usb/other.deneb", "ultimaker_other", "1.3.0"));
-    assert(judge("usb/other.deneb", 0, "1.2.0", "2022.4.4") == IMAGE_INSTALL_WRONG_BOARD);
-    assert(judge("usb/other.deneb", 0, "1.10.0", "2022.4.4") == IMAGE_INSTALL_WRONG_BOARD);
+    EXPECT_EACH_TEXT(arg, judge("usb/other.deneb", 0, arg, "2022.4.4") == IMAGE_INSTALL_WRONG_BOARD, "1.2.0", "1.10.0");
     write_raw_openwrt("usb/openwrt.bin");
     assert(judge("usb/openwrt.bin", 0, "1.2.0", "2022.4.4") == IMAGE_INSTALL_RAW_OPENWRT);
     EXPECT_AFTER(stock_payload(), judge("usb/omega2.bin", 0, "1.2.0", "2022.4.4") == IMAGE_INSTALL_STOCK);

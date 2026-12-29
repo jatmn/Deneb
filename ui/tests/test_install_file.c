@@ -219,10 +219,10 @@ static void check_deneb(void)
             blob.data[blob.size - 12] ^= 1;
         if (damage[i].header) {
             memset(blob.data + 4, 0, 4);
-            set_be32(4, crc32_ieee(blob.data, 64));
+            store_be32(blob.data + 4, crc32_ieee(blob.data, 64));
         }
         if (damage[i].fwtool)
-            set_be32(blob.size - 12, crc32_ieee(blob.data, blob.size - 16) ^ 0xffffffffU);
+            store_be32(blob.data + blob.size - 12, crc32_ieee(blob.data, blob.size - 16) ^ 0xffffffffU);
         envelope_with(metadata_for(printer_board, "1.10.0", "2022.4.4"), NULL);
         store_and_expect("layout.deneb", INSTALL_FILE_DENEB_UNVERIFIED, INSTALL_FILE_WRONG_BOARD_OR_LAYOUT);
     }
@@ -433,8 +433,7 @@ static void check_unknown(void)
         reset();
         append_bytes(&blob, text, strlen(text));
         store("file.gcode");
-        int fd = checked_fd(open("file.gcode", O_RDONLY | O_CLOEXEC));
-        FINISH_HANDLE(fd, install_file_classify(fd, &trusted, NULL) == INSTALL_FILE_UNKNOWN);
+        assert(classify_named("file.gcode", &trusted, NULL) == INSTALL_FILE_UNKNOWN);
     }
     assert(install_file_classify(-1, &trusted, NULL) == INSTALL_FILE_UNKNOWN);
     int dir = open(".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
@@ -455,19 +454,8 @@ static void check_change(void)
     signed_printer_update();
     grow_fd = write_file("changing.deneb", blob.data, blob.size);
     const struct install_file_verifier changing = {verify_then_grow, (void *)key};
-    int fd = checked_fd(open("changing.deneb", O_RDONLY | O_CLOEXEC));
-    assert(install_file_classify(fd, &changing, NULL) == INSTALL_FILE_UNKNOWN);
-    assert(!close(fd) && !close(grow_fd));
-}
-
-static char *slurp(const char *name, size_t *length)
-{
-    int fd = open(name, O_RDONLY | O_CLOEXEC);
-    FIXTURE_OUTPUT(struct stat st, fd >= 0 && !fstat(fd, &st));
-    char *text = malloc((size_t)st.st_size + 1);
-    CHECK_THEN(text && read(fd, text, (size_t)st.st_size) == st.st_size && !close(fd), text[st.st_size] = '\0');
-    SAMPLE_WHEN(length, *length, (size_t)st.st_size);
-    return text;
+    assert(classify_named("changing.deneb", &changing, NULL) == INSTALL_FILE_UNKNOWN);
+    assert(!close(grow_fd));
 }
 
 static void write_text(const char *name, const char *text)
@@ -500,8 +488,7 @@ static void check_usign(void)
                         "[ \"$status\" = signal ] && kill -9 $$\n"
                         "exit \"$status\"\n");
     assert(!chmod("usign", 0700));
-    write_text("usign.pub", "untrusted comment: test key\n"
-                            "RWQxMjM0NTY3OGtra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tr\n");
+    write_text("usign.pub", trusted_key);
     /* 100000 signed bytes and 64 bytes after them that usign never sees. */
     reset();
     for (int i = 0; i < 100064; ++i) {
@@ -513,21 +500,16 @@ static void check_usign(void)
     memset(signature, 'r', 32);
     memset(signature + 32, 1, 32);
     FIXTURE_OUTPUT(bool error, usign_run("0", signature, &error) && !error);
-    size_t length;
-    char *text = slurp("usign-args", NULL);
-    CHECK_THEN(!strcmp(text, "-V\n-q\n-p\nusign.pub\n-x\n/proc/self/fd/3\n-m\n-\n"), free(text));
-    text = slurp("usign-signature", NULL);
-    assert(!strcmp(text, "untrusted comment: deneb\n"
-                         "RWQxMjM0NTY3OHJycnJycnJycnJycnJycnJycnJycnJycnJycnJycnJyAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=\n"));
-    free(text);
-    EXPECT_AFTER(text = slurp("usign-message", &length), length == 100000 && !memcmp(text, blob.data, length));
-    free(text);
+    static const char args[] = "-V\n-q\n-p\nusign.pub\n-x\n/proc/self/fd/3\n-m\n-\n";
+    static const char armor[] = "untrusted comment: deneb\n"
+        "RWQxMjM0NTY3OHJycnJycnJycnJycnJycnJycnJycnJycnJycnJycnJyAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=\n";
+    assert(same_bytes("usign-args", args, sizeof(args) - 1));
+    assert(same_bytes("usign-signature", armor, sizeof(armor) - 1));
+    assert(same_bytes("usign-message", blob.data, 100000));
     /* usign's refusal, before or after reading the message, is a verdict. */
-    assert(!usign_run("1", signature, &error) && !error);
-    assert(!usign_run("early", signature, &error) && !error);
+    EXPECT_EACH_TEXT(arg, !usign_run(arg, signature, &error) && !error, "1", "early");
     /* Anything else means the check did not run. */
-    assert(!usign_run("2", signature, &error) && error);
-    assert(!usign_run("signal", signature, &error) && error);
+    EXPECT_EACH_TEXT(arg, !usign_run(arg, signature, &error) && error, "2", "signal");
     /* S at or above the group order is refused before usign starts. */
     uint8_t high[64];
     memcpy(high, signature, 64);
@@ -570,8 +552,7 @@ static void check_usign(void)
     const struct install_file_verifier verifier = {install_file_usign_verify, &through};
     write_text("usign-status", "0");
     assert(classify_named("usign.deneb", &verifier, NULL) == INSTALL_FILE_DENEB_SIGNED_VALID && !through.error);
-    EXPECT_AFTER(text = slurp("usign-message", &length), length == blob.size - 64 && !memcmp(text, blob.data, length));
-    free(text);
+    assert(same_bytes("usign-message", blob.data, blob.size - 64));
     write_text("usign-status", "1");
     assert(classify_named("usign.deneb", &verifier, NULL) == INSTALL_FILE_DENEB_BAD_SIGNATURE && !through.error);
     write_text("usign-status", "2");

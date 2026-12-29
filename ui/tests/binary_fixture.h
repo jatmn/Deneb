@@ -4,6 +4,13 @@
 
 #include "../../common/tests/fixture_host.h"
 #include <stddef.h>
+#include <arpa/inet.h>
+
+/* The update screens and the classifier use stand-ins for usign.
+ * tools/check-image-update-selftest.sh verifies signatures with OpenSSL
+ * and compares with real usign when DENEB_USIGN names its executable. */
+static const char trusted_key[] = "untrusted comment: test key\n"
+                                  "RWQxMjM0NTY3OGtra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tr\n";
 
 /* PNG chunks and firmware records are built independently of the readers.
  * Reallocation must preserve earlier bytes referenced by offset. */
@@ -25,10 +32,16 @@ static inline void append_bytes(fixture_buffer_t *b, const void *p, size_t n)
     b->size += n;
 }
 
-static inline void append_be32(fixture_buffer_t *b, uint32_t v)
+static inline void store_be32(unsigned char *out, uint32_t value)
 {
-    unsigned char p[4] = { v >> 24, v >> 16, v >> 8, v };
-    append_bytes(b, p, 4);
+    uint32_t encoded = htonl(value);
+    memcpy(out, &encoded, sizeof(encoded));
+}
+
+static inline void append_be32(fixture_buffer_t *b, uint32_t value)
+{
+    uint32_t encoded = htonl(value);
+    append_bytes(b, &encoded, sizeof(encoded));
 }
 
 /* Fill [first, limit) with identical jobs or update candidates. Use the

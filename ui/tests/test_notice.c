@@ -39,7 +39,7 @@ static void expect_booted(int dir, const char *version)
 {
     char text[DENEB_RECORD_FILE_MAX + 1], value[64];
     assert(deneb_record_file_read(dir, DENEB_BOOTED_VERSION_NAME, text, sizeof(text)) > 0);
-    EXPECT_RESULT(deneb_record_file_field(text, "version", value, sizeof(value)), 0, !strcmp(value, version));
+    EXPECT_TEXT_FROM(value, 0, version, deneb_record_file_field, text, "version");
 }
 
 /* The image's version file, as image/build.sh writes it. */
@@ -92,15 +92,15 @@ static void test_update_records(int dir)
     expect_booted(dir, "1.2.0");
 
     /* A torn or corrupt version record is replaced without a notice. */
-    put_at(dir, DENEB_BOOTED_VERSION_NAME, "deneb-booted-version 1\nversion=0.9.0\n");
-    expect_update(dir, "1.2.0", &n, NULL);
-    expect_booted(dir, "1.2.0");
-    put_at(dir, DENEB_BOOTED_VERSION_NAME, "garbage\nversion=0.9.0\nend=1\n");
-    expect_update(dir, "1.2.0", &n, NULL);
-    put_at(dir, DENEB_BOOTED_VERSION_NAME, "deneb-booted-version 1\nversion=\nend=1\n");
-    expect_update(dir, "1.2.0", &n, NULL);
-    put_at(dir, DENEB_BOOTED_VERSION_NAME, "deneb-booted-version 1\nversion=0.9");
-    expect_update(dir, "1.2.0", &n, NULL);
+    FOR_FIXTURE_ROWS(i, broken, (const char *const),
+        "deneb-booted-version 1\nversion=0.9.0\n", "garbage\nversion=0.9.0\nend=1\n",
+        "deneb-booted-version 1\nversion=\nend=1\n", "deneb-booted-version 1\nversion=0.9"
+    ) {
+        put_at(dir, DENEB_BOOTED_VERSION_NAME, broken[i]);
+        expect_update(dir, "1.2.0", &n, NULL);
+        if (!i)
+            expect_booted(dir, "1.2.0");
+    }
     EXPECT_AFTER(expect_booted(dir, "1.2.0"), !exists(dir, DENEB_UPDATE_NOTICE_NAME));
 
     /* Staging files are never read, and removed. */
@@ -191,8 +191,7 @@ static void test_interrupted_screen(void)
     send_reply(dismiss_button(page), 0, 2, 1);
     destroy_page(&screen_notice, page);
     /* The next status frame can trail the reply: do not reopen meanwhile. */
-    assert(!notice_screen_pending());
-    EXPECT_AFTER(state.print_interrupted = false, !notice_screen_pending());
+    EXPECT_TRANSITION(!notice_screen_pending(), state.print_interrupted = false, !notice_screen_pending());
     /* A later notice opens again. */
     EXPECT_AFTER(state.print_interrupted = true, notice_screen_pending());
 

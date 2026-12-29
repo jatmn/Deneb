@@ -53,8 +53,7 @@ static void check_release_button(void)
     char stable[DENEB_RELEASE_SIZE];
     release_reply("1.10.0\n\n200");
     EXPECT_RESULT(deneb_check_release("1.9.999999", stable), DENEB_RELEASE_NEWER, !strcmp(stable, "1.10.0"));
-    assert(deneb_check_release("1.10.0", stable) == DENEB_RELEASE_CURRENT);
-    assert(deneb_check_release("2.0.0", stable) == DENEB_RELEASE_CURRENT);
+    EXPECT_EACH_TEXT(arg, deneb_check_release(arg, stable) == DENEB_RELEASE_CURRENT, "1.10.0", "2.0.0");
     EXPECT_RESULT(deneb_check_release("abcdef012345", stable), DENEB_RELEASE_DEVELOPMENT, !strcmp(stable, "1.10.0"));
     release_reply("999999.999999.999999\n200");
     assert(deneb_check_release("0.0.1", stable) == DENEB_RELEASE_NEWER);
@@ -173,9 +172,7 @@ static void check_usb_kinds(void)
     store_sparse("usb/firmware.img", STOCK_ARCHIVE_SIZE, gzip, sizeof(gzip), NULL, 0, 0);
 
     unsigned char openwrt[96] = {0x27, 0x05, 0x19, 0x56};
-    uint32_t crc = crc32_ieee(openwrt, 64);
-    for (int i = 0; i < 4; ++i)
-        openwrt[4 + i] = (unsigned char)(crc >> (24 - 8 * i));
+    store_be32(openwrt + 4, crc32_ieee(openwrt, 64));
     memcpy(openwrt + 80, "FWx0\0\0\0\0\1\0\0\0\0\0\0\020", 16);
     write_fixture("usb/openwrt.bin", openwrt, sizeof(openwrt));
 
@@ -227,8 +224,7 @@ static void check_usb_kinds(void)
     assert(label_reads(notice, locale_get("update.disabled")));
     CHECK_AND_POP(lv_color_eq(lv_obj_get_style_text_color(notice, 0), lv_color_hex(UI_COLOR_WARN)));
     const char *names[] = {"update.deneb", "huge.bin", "firmware.img", "openwrt.bin", "Deneb.deneb", "notes.txt"};
-    char path[32];
-    RUN_TABLE(i, names, EXPECT_AFTER(snprintf(path, sizeof(path), "usb/%s", names[i]), !unlink(path)));
+    EXPECT_TABLE(i, names, !unlink(fixture_text(32, "usb/%s", names[i])));
     assert(!rmdir("usb"));
 }
 

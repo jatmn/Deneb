@@ -242,6 +242,13 @@ static inline int reply_clock_ms(struct timespec *out, int64_t ms)
              ((value = *fixture_cursor), true); \
          ++fixture_cursor)
 
+/* Name the failing input, including NULL, when several strings exercise
+ * the same predicate. Only report fixture literals, never a reply buffer. */
+#define EXPECT_EACH_TEXT(item, check, ...) do { \
+    FOR_EACH_TEXT(item, __VA_ARGS__) \
+        FAIL_FIXTURE_IF(!(check), "%s on %s: %s\n", #check, #item, (item) ? (item) : "(null)"); \
+} while (0)
+
 /* Host callbacks keep the full interface even when the stub needs only part. */
 #define STUB_UNUSED __attribute__((unused))
 
@@ -318,6 +325,13 @@ static inline int reply_clock_ms(struct timespec *out, int64_t ms)
         fprintf(stderr, "%s:%d: %s: after %s, expected %s\n", \
                 __FILE__, __LINE__, __func__, #action, #effect); \
     assert(fixture_effect); \
+} while (0)
+
+/* A state change has two independent failure points. An unexpected
+ * starting state must prevent the event from reaching the fixture. */
+#define EXPECT_TRANSITION(before, event, after) do { \
+    CHECK_FIXTURE((before), "before " #event, #before); \
+    EXPECT_AFTER(event, after); \
 } while (0)
 
 /* A positive byte count and a negative refusal have different contracts

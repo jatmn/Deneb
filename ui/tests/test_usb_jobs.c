@@ -141,10 +141,9 @@ static void check_list(void)
     request(LIST, "0\nlink", 4);
     request(LIST, "0\nParts", 0);
     assert(!strcmp(reply, "{\"files\":[{\"name\":\"青\",\"folder\":true}],\"more\":false}"));
-    FOR_EACH_TEXT(file, "usb/wifi.json","usb/notes.txt","usb/.private.gcode","usb/x\377.ufp",
+    EXPECT_EACH_TEXT(file, !unlink(file), "usb/wifi.json","usb/notes.txt","usb/.private.gcode","usb/x\377.ufp",
         "usb/home_and_center_head.gcode","usb/MOVE_BUILDPLATE_DOWN.ufp",
-        "usb/no.gcode.bak","usb/empty.gcode","usb/link","usb/link.gcode","usb/pipe.gcode")
-        assert(!unlink(file));
+        "usb/no.gcode.bak","usb/empty.gcode","usb/link","usb/link.gcode","usb/pipe.gcode");
 
     /* The touchscreen list agrees: a .ufp counts by its saved .gcode
      * name. One folder and seven ordinary names fill exactly one page. */

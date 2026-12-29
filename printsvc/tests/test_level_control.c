@@ -202,8 +202,7 @@ int main(void)
     assert(send_ipc_frame(&svc, "MACRO<{\"macro\":\"buildplate_level_step2.gcode\"}") < 0);
     for (int i = 1; i <= DENEB_BUILDPLATE_LEVEL_STEP_FINISH; ++i)
         run_level_step(&svc, i, svc.status.manual_id, false);
-    assert(!svc.next_level_step);
-    EXPECT_AFTER(svc.status.head_t_set = 100, step(&svc, 0, 0) < 0);
+    EXPECT_TRANSITION(!svc.next_level_step, svc.status.head_t_set = 100, step(&svc, 0, 0) < 0);
     AFTER_OK(close(fd[0]), deneb_print_service_close(&svc));
     return 0;
 }

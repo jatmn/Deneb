@@ -81,8 +81,7 @@ int main(void)
     FOR_FIXTURE_ROWS(i, busy, (bool *), &blocked, &stopping, &status.has_error, &status.is_paused,
                     &status.is_printing, &status.native_active, &status.native_stop_allowed,
                     &status.nozzle_temp_missing, &status.bed_temp_missing) {
-        assert(advance(60000) == first);
-        EXPECT_AFTER(*busy[i] = true, advance(250) == 0xffff);
+        EXPECT_TRANSITION(advance(60000) == first, *busy[i] = true, advance(250) == 0xffff);
         CHECK_THEN(advance(180000) == 0xffff, *busy[i] = false);
     }
     assert(advance(60000) == first);
@@ -102,8 +101,7 @@ int main(void)
         EXPECT_AFTER(status.nozzle_temp_cur = 50, advance(180000) == 0xffff);
         EXPECT_AFTER(status.nozzle_temp_cur = 23, advance(59750) == 0xffff);
         EXPECT_FLAG(advance(250) == first, true, advance(60000) == second);
-        assert(advance(60000) == third);
-        EXPECT_AFTER(status.bed_temp_cur = 50, advance(250) == 0xffff);
+        EXPECT_TRANSITION(advance(60000) == third, status.bed_temp_cur = 50, advance(250) == 0xffff);
         status.bed_temp_cur = 23;
         EXPECT_OVERRIDE(status.nozzle_temp_missing, true, false, advance(180000) == 0xffff);
     }

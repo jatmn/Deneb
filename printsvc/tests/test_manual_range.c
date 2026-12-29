@@ -132,8 +132,7 @@ static void test_unknown_position(void)
     EXPECT_AFTER(power_on(), command(UP) == HOMES);
     EXPECT_AFTER(HOMED(0, "G28 Z"), at_position(100, 120, 206));
     size_t from = f.count;
-    assert(command(DOWN) == 0 && command(DOWN) == SHORT);
-    EXPECT_AFTER(NOT_HOMED(from), at_position(100, 120, 207));
+    EXPECT_TRANSITION(command(DOWN) == 0 && command(DOWN) == SHORT, NOT_HOMED(from), at_position(100, 120, 207));
     assert(command("GCODE<[\"G90\",\"G1 X20 Y30 Z40 F9000\"]") == HOMES);
     EXPECT_AFTER(HOMED(from, "G28 X Y"), at_position(20, 30, 40));
     fake_stop(&f, &svc);
@@ -194,8 +193,7 @@ static void test_head_homing(void)
         CHECK_HOMING(command(frame) == HOMES, "G28 Z", line);
         assert(command("GCODE<[\"M84 Z\"]") == 0);
         size_t from = f.count;
-        assert(command(frame) == HOMES);
-        EXPECT_AFTER(HOMED(from, "G28 Z", line), f.at[2] == 207);
+        EXPECT_TRANSITION(command(frame) == HOMES, HOMED(from, "G28 Z", line), f.at[2] == 207);
         fake_stop(&f, &svc);
     }
     /* The controller lowers the plate for these by itself. */

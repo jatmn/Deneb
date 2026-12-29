@@ -106,11 +106,9 @@ int main(void)
     EXPECT_OVERRIDE(svc.serial_ready, 0, 1, !ready());
     /* A hangup must invalidate the sample even if the descriptor is
      * usable again by the next request. */
-    assert(ready());
-    EXPECT_AFTER(close(wire[1]), !ready());
+    EXPECT_TRANSITION(ready(), close(wire[1]), !ready());
     assert(!close(wire[0]));
-    assert(!socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0, wire));
-    EXPECT_AFTER(svc.serial.fd = wire[0], !ready());
+    EXPECT_TRANSITION(!socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0, wire), svc.serial.fd = wire[0], !ready());
     /* A numbered reply to a probe from before a read error is too old. */
     start_probe();
     EXPECT_RESULT(write(wire[1], "\0\n", 2), 2, deneb_print_service_poll_motion(&svc) < 0);

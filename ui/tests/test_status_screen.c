@@ -280,9 +280,9 @@ static void fault_kind(const char *key, const char *category)
 
 static void report(const char *key, const char *category, const char *detail, uint64_t refusal)
 {
-    observed.has_error = true;
-    DRIVE_VALUE(observed.file_refusal_id, refusal, fault_kind(key, category));
-    strcpy(observed.error_detail, detail);
+    SAMPLE_FIELDS(observed, has_error, true, file_refusal_id, refusal);
+    fault_kind(key, category);
+    fixture_format(observed.error_detail, "%s", detail);
 }
 
 
@@ -330,8 +330,8 @@ static void check_refusal(lv_display_t *display)
     send_click(ack);
     screen_mgr_pop();
     EXPECT_AFTER(ack = open_refusal(), lv_obj_is_disabled(ack) && acknowledgements == 1);
-    observed.last_update_ms++;
-    EXPECT_AND_POP(tick(display), lv_obj_is_disabled(ack) && acknowledgements == 1);
+    AFTER_DELAY(observed.last_update_ms, 1,
+                EXPECT_AND_POP(tick(display), lv_obj_is_disabled(ack) && acknowledgements == 1));
     ack = acknowledge_refusal(DENEB_COMMAND_STALE);
     assert_label(refusal_line(ack, 1), "refusal.failed");
     AFTER_DELAY(observed.last_update_ms, 1, screen_mgr_pop());
@@ -476,7 +476,7 @@ static void check_fault_poll(lv_display_t *display)
 static void check_job_details(lv_display_t *display)
 {
     observed.time_total = 2147483647;
-    strcpy(observed.job_material, "PETG");
+    fixture_format(observed.job_material, "PETG");
     for (size_t i = 0; i < sizeof(languages) / sizeof(*languages); ++i) {
         show_language(display, i);
         lv_obj_t *values[] = {material_label, time_total_label, time_left_label};
@@ -586,12 +586,11 @@ static void check_fault_updates(lv_display_t *display)
         assert_label(er_desc_label, reports[i].detail);
         assert_label(er_action_label, reports[i].advice);
     }
-    observed.connected = false;
-    EXPECT_TICK_LABEL(display, er_code_label, "status.lost");
+    DRIVE_VALUE(observed.connected, false, EXPECT_TICK_LABEL(display, er_code_label, "status.lost"));
     assert_label(er_desc_label, "");
     assert_label(er_action_label, "error.lost");
-    observed.connected = true;
-    DRIVE_VALUE(observed.has_error, false, EXPECT_TICK_LABEL(display, er_code_label, "error.cleared"));
+    SAMPLE_FIELDS(observed, connected, true, has_error, false);
+    EXPECT_TICK_LABEL(display, er_code_label, "error.cleared");
     assert_label(er_action_label, "error.recheck");
     DRIVE_VALUE(observed.has_error, true, fault_kind("endstop_fault", "motion"));
     EXPECT_TICK_LABEL(display, er_action_label, "error.motion");
@@ -637,14 +636,12 @@ int main(void)
     DRIVE_VALUE(observed.nozzle_temp_cur, 21.4f, assert_steady(display));
 
     /* The service can be connected before it has opened the controller. */
-    observed.has_error = true;
-    strcpy(observed.error_key, "controller_unverified");
+    DRIVE_VALUE(observed.has_error, true, fixture_format(observed.error_key, "controller_unverified"));
     const char *missing = "-- / --";
     FOR_FIXTURE_ROWS(i, gaps, (static const struct { bool nozzle, bed; }),
         {true, true}, {true, false}, {false, true}, {false, false},
     ) {
-        observed.nozzle_temp_missing = gaps[i].nozzle;
-        observed.bed_temp_missing = gaps[i].bed;
+        SAMPLE_FIELDS(observed, nozzle_temp_missing, gaps[i].nozzle, bed_temp_missing, gaps[i].bed);
         if (!gaps[i].nozzle && !gaps[i].bed) {
             SAMPLE_FIELDS(observed, has_error, false, error_key[0], 0);
         }
@@ -656,11 +653,11 @@ int main(void)
 
 #ifdef DENEB_STATUS_ONLY
     observed.has_error = true;
-    strcpy(observed.error_key, "controller_unavailable");
-    expect_readings(display, "status.offline", NULL, "-- / --", "-- / --");
+    DRIVE_TEXT(observed.error_key, "controller_unavailable",
+               expect_readings(display, "status.offline", NULL, "-- / --", "-- / --"));
     strcpy(observed.error_key, "thermal_fault");
-    observed.bed_temp_cur = 19.2f;
-    expect_readings(display, "status.error", "preview.last_temps", "21 / 0 \u00b0C", "19 / 0 \u00b0C");
+    DRIVE_VALUE(observed.bed_temp_cur, 19.2f,
+        expect_readings(display, "status.error", "preview.last_temps", "21 / 0 \u00b0C", "19 / 0 \u00b0C"));
     assert_steady(display);
     SAMPLE_FIELDS(observed, has_error, false, error_key[0], 0);
     expect_readings(display, "status.idle", "status.no_file", "21 / 0 \u00b0C", NULL);
@@ -683,11 +680,11 @@ int main(void)
     check_notice(display);
 #endif
     observed.time_total = 7200;
-    strcpy(observed.job_material, "Extra long imported material profile");
-    EXPECT_SCREEN(tick(display), strstr(lv_label_get_text(material_label), "..."));
+    DRIVE_TEXT(observed.job_material, "Extra long imported material profile",
+        EXPECT_SCREEN(tick(display), strstr(lv_label_get_text(material_label), "...")));
     assert_label(time_total_label, "2:00:00");
-    observed.progress = 42.9f;
-    DRIVE_VALUE(observed.nozzle_temp_cur, 197.4f, assert_steady(display));
+    SAMPLE_FIELDS(observed, progress, 42.9f, nozzle_temp_cur, 197.4f);
+    assert_steady(display);
 
     SAMPLE_FIELDS(observed, progress, 43.0f, nozzle_temp_cur, 197.6f);
     observed.time_left--;
@@ -697,8 +694,7 @@ int main(void)
 
 #ifndef DENEB_STATUS_ONLY
     assert(lv_obj_is_hidden(cloud_badge));
-    strcpy(observed.cloud_job_id, "fixture");
-    EXPECT_SCREEN(tick(display), !lv_obj_is_hidden(cloud_badge));
+    DRIVE_TEXT(observed.cloud_job_id, "fixture", EXPECT_SCREEN(tick(display), !lv_obj_is_hidden(cloud_badge)));
     assert(lv_obj_is_hidden(warning_btn));
     strcpy(observed.job_warning, "M204 on line 12: acceleration kept after the job; "
                                  "2 lines outside the reviewed command set");
@@ -710,8 +706,7 @@ int main(void)
     assert_label(warning_text, observed.job_warning);
     EXPECT_SCREEN(screen_mgr_pop(), !pauses && !resumes && !stops && !lv_obj_is_hidden(warning_btn));
     send_click(warning_btn);
-    observed.has_error = true;
-    fault_kind("thermal_fault", "thermal");
+    DRIVE_VALUE(observed.has_error, true, fault_kind("thermal_fault", "thermal"));
     memset(observed.error_detail, 'W', sizeof(observed.error_detail) - 1);
     EXPECT_SCREEN(tick(display), screen_mgr_depth() == 1 && lv_obj_is_hidden(warning_btn));
     assert_no_job_details();
@@ -741,16 +736,13 @@ int main(void)
     assert_label(state_label, "status.lost");
     assert_label(file_label, "status.unknown_job");
     EXPECT_FLAG(lv_obj_is_hidden(cloud_badge), true, lv_obj_is_hidden(warning_btn));
-    observed.connected = true;
-    observed.is_printing = false;
-    observed.progress = 0;
-    expect_status(display, "status.idle", "status.unknown_job");
+    SAMPLE_FIELDS(observed, connected, true, is_printing, false);
+    DRIVE_VALUE(observed.progress, 0, expect_status(display, "status.idle", "status.unknown_job"));
     EXPECT_FLAG(lv_obj_is_hidden(cloud_badge), true, lv_obj_is_hidden(warning_btn));
     observed.job_warning[0] = 0;
     lv_tick_inc(10000);
     tick(display);
-    observed.is_printing = true;
-    observed.progress = 43.0f;
+    SAMPLE_FIELDS(observed, is_printing, true, progress, 43.0f);
     observed.cloud_job_id[0] = 0;
 #endif
     assert_label(file_label, "status.no_file");
@@ -774,52 +766,42 @@ int main(void)
     expect_status(display, "status.lost", NULL);
     EXPECT_CLICK(stop_btn, !stops);
     observed.connected = true;
-    observed.last_update_ms++;
-    expect_status(display, NULL, "print.pause - print.unconfirmed");
+    AFTER_DELAY(observed.last_update_ms, 1, expect_status(display, NULL, "print.pause - print.unconfirmed"));
     CHECK_THEN(!lv_obj_is_disabled(pause_resume_btn), tap_with_reply(pause_resume_btn, -1));
     expect_status(display, NULL, "print.pause - print.failed");
-    strcpy(observed.uuid, "replacement");
-    EXPECT_CLICK(stop_btn, !stops);
+    DRIVE_TEXT(observed.uuid, "replacement", EXPECT_CLICK(stop_btn, !stops));
     EXPECT_SCREEN(tick(display), strstr(lv_label_get_text(file_label), "..."));
 
     tap_with_reply(pause_resume_btn, 0);
-    observed.last_update_ms++;
-    expect_status(display, "print.pausing", NULL);
+    AFTER_DELAY(observed.last_update_ms, 1, expect_status(display, "print.pausing", NULL));
     EXPECT_CLICK(pause_resume_btn, pauses == 3 && !lv_obj_is_disabled(stop_btn));
-    observed.last_update_ms += DENEB_STATUS_STALE_MS;
-    expect_status(display, NULL, "print.pause - print.unconfirmed");
+    AFTER_DELAY(observed.last_update_ms, DENEB_STATUS_STALE_MS,
+                expect_status(display, NULL, "print.pause - print.unconfirmed"));
     assert(!lv_obj_is_disabled(pause_resume_btn));
-    strcpy(observed.current_req, "Pausing");
-    expect_status(display, "status.pausing", NULL);
+    DRIVE_TEXT(observed.current_req, "Pausing", expect_status(display, "status.pausing", NULL));
     assert(lv_obj_is_disabled(pause_resume_btn));
     strcpy(observed.current_req, "Paused");
-    observed.is_printing = false;
-    observed.is_paused = true;
-    observed.nozzle_temp_set = 0;
-    expect_status(display, "status.paused", NULL);
+    SAMPLE_FIELDS(observed, is_printing, false, is_paused, true);
+    DRIVE_VALUE(observed.nozzle_temp_set, 0, expect_status(display, "status.paused", NULL));
     assert_label(pause_resume_label, "print.resume");
-    observed.resume_needs_stop = true;
-    send_click(pause_resume_btn);
+    DRIVE_VALUE(observed.resume_needs_stop, true, send_click(pause_resume_btn));
     EXPECT_SCREEN(tick(display), !resumes && lv_obj_is_disabled(pause_resume_btn));
     assert(!lv_obj_is_disabled(stop_btn));
     assert_label(file_label, "print.resume_blocked");
     EXPECT_TICK_WITH(display, resume_needs_stop, false, !lv_obj_is_disabled(pause_resume_btn));
     tap_with_reply(pause_resume_btn, -1);
-    observed.last_update_ms++;
-    expect_status(display, NULL, "print.resume - print.failed");
+    AFTER_DELAY(observed.last_update_ms, 1, expect_status(display, NULL, "print.resume - print.failed"));
     assert(!lv_obj_is_disabled(stop_btn));
     tap_with_reply(pause_resume_btn, 0);
     EXPECT_SCREEN(tick(display), resumes == 2);
     assert_label(state_label, "print.resuming");
     strcpy(observed.current_req, "Prepare");
-    observed.is_printing = true;
-    observed.is_paused = false;
+    SAMPLE_FIELDS(observed, is_printing, true, is_paused, false);
     /* A tap on the old Resume button must not become Pause. */
     EXPECT_CLICK(pause_resume_btn, pauses == 3 && resumes == 2);
     tick(display);
     /* Nothing to resume to yet. Pause waits, Stop does not. */
-    observed.pause_unavailable = true;
-    EXPECT_TICK_LABEL(display, pause_resume_label, "print.pause");
+    DRIVE_VALUE(observed.pause_unavailable, true, EXPECT_TICK_LABEL(display, pause_resume_label, "print.pause"));
     EXPECT_FLAG(lv_obj_is_disabled(pause_resume_btn), true, !lv_obj_is_disabled(stop_btn));
     EXPECT_CLICK(pause_resume_btn, pauses == 3);
     EXPECT_TICK_WITH(display, pause_unavailable, false, !lv_obj_is_disabled(pause_resume_btn));
@@ -827,8 +809,7 @@ int main(void)
     EXPECT_SCREEN_WITH(reply, DENEB_COMMAND_UNCONFIRMED, answer("print.stop"), !asking() && stops == 1);
     expect_status(display, "status.printing", "print.stop - print.unconfirmed");
     EXPECT_CLICK(stop_btn, stops == 1);
-    observed.last_update_ms++;
-    EXPECT_SCREEN(tick(display), !lv_obj_is_disabled(stop_btn));
+    AFTER_DELAY(observed.last_update_ms, 1, EXPECT_SCREEN(tick(display), !lv_obj_is_disabled(stop_btn)));
     /* The answer was given. Another try does not ask again. */
     EXPECT_CLICK_WITH(stop_btn, reply, BACKEND_STOP_QUEUE_UNCLEARED, stops == 2 && lv_obj_is_disabled(stop_btn));
     assert_label(state_label, "print.stopping");
@@ -856,8 +837,7 @@ int main(void)
     EXPECT_SCREEN(tick(display), stops == 3);
     assert_label(file_label, "print.queue_uncleared");
     observed.is_printing = true;
-    strcpy(observed.filename, "new.gcode");
-    expect_status(display, NULL, "new.gcode");
+    DRIVE_TEXT(observed.filename, "new.gcode", expect_status(display, NULL, "new.gcode"));
 
     /* No question while a fault is reported or for manual heating. */
     observed.has_error = true;
@@ -865,8 +845,7 @@ int main(void)
     tick(display);
     EXPECT_CLICK(stop_btn, !asking() && stops == 4);
     observed = (printer_state_t){.connected = true};
-    heating = true;
-    tick(display);
+    DRIVE_VALUE(heating, true, tick(display));
     EXPECT_CLICK(stop_btn, !asking() && stops == 5);
     /* The print service has just started and still reports a target. It has
      * nothing to stop, so no status confirms this Stop. That is no failure,

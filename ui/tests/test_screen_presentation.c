@@ -662,10 +662,10 @@ static void check_temperature_actions(void)
 
     EXPECT_OVERRIDE(observed.manual_state, DENEB_MANUAL_RUNNING, DENEB_MANUAL_COMPLETE,
         !heater_tap(nozzle, "") && !heater_tap(bed, "") && !heater_tap(cooldown, ""));
-    snprintf(observed.current_req, sizeof(observed.current_req), "Printing");
+    fixture_format(observed.current_req, "Printing");
     observed.is_printing = true;
     assert(!heater_tap(nozzle, "") && !heater_tap(bed, "") && !heater_tap(cooldown, ""));
-    snprintf(observed.current_req, sizeof(observed.current_req), DENEB_PRINT_REQ_IDLE);
+    fixture_format(observed.current_req, "%s", DENEB_PRINT_REQ_IDLE);
     observed.is_printing = false;
     /* A visit to Status while the queue already reports zero must not
      * erase a choice or make it look like an acknowledged command. */
@@ -1024,13 +1024,12 @@ static void test_print_conflict(void)
 
 static void publish_material_sample(void)
 {
-    observed.material_sample_ms = lv_tick_get();
-    tick_count(1);
+    DRIVE_VALUE(observed.material_sample_ms, lv_tick_get(), tick_count(1));
 }
 
 static void set_and_park(int target)
 {
-    observed.nozzle_temp_cur = (float)target;
+    CHECK_SAMPLE(observed.nozzle_temp_cur, (float)target, "before parking");
     CHECK_THEN(lv_obj_is_disabled(active_button("material.load_short")), head_in_front(target));
     tick_count(1);
 }
@@ -1044,8 +1043,7 @@ static void heat_nozzle(int target)
     DRIVE_VALUE(observed.current_req[0], 0, expect_proposal(target));
     expect_move("set", target, 0);
     head_in_front(target);
-    observed.nozzle_temp_cur = (float)target;
-    tick_count(1);
+    DRIVE_VALUE(observed.nozzle_temp_cur, (float)target, tick_count(1));
     publish_material_sample();
 }
 
@@ -1719,8 +1717,8 @@ int main(int argc, char **argv)
     screen_mgr_push(&screen_language);
     observed.manual_state = DENEB_MANUAL_CANCELLED;
     SAMPLE_FIELDS(observed, nozzle_temp_cur, 100.0f, nozzle_temp_set, 0);
-    observed.material_sample_ms = 0;
-    DRIVE_VALUE(observed.current_req[0], 0, tick_count(1));
+    SAMPLE_FIELDS(observed, material_sample_ms, 0, current_req[0], 0);
+    tick_count(1);
     EXPECT_SCREEN(click(LV_SYMBOL_LEFT), active_label("material.set_target"));
     CHECK_THEN(cancel_requests == 1, click(LV_SYMBOL_LEFT));
 
