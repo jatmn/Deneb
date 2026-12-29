@@ -26,10 +26,8 @@ int api_print_job_prepare_upload(const char *boundary, const char *upload_path,
                                  api_print_upload_t *upload STUB_UNUSED, http_response_t *resp STUB_UNUSED,
                                  const atomic_bool *cancelled)
 {
-    assert(strcmp(boundary, "status-fixture") == 0);
-    assert(strcmp(upload_path, UPLOAD_FD_PREFIX "17") == 0);
-    assert(!atomic_load(cancelled));
-    return 0;
+    EXPECT_STRING(boundary, "status-fixture", strcmp(upload_path, UPLOAD_FD_PREFIX "17") == 0);
+    return FIXTURE_REPLY(!atomic_load(cancelled), 0);
 }
 
 upload_result_t api_print_job_commit_upload(api_print_upload_t *upload STUB_UNUSED, http_response_t *resp)

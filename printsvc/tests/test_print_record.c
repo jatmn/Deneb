@@ -398,8 +398,7 @@ static void test_interrupted_name(void)
     assert(count(DENEB_PRINT_RECORD_ACTIVE, "/home/3D/deneb-uploads/part.gcode") == 1);
 
     EXPECT_AFTER(start_idle(&t, &status, 1700001000), t.notice && !strcmp(t.interrupted.file, "part.gcode"));
-    assert(count(DENEB_HISTORY_NAME, "\"name\":\"part.gcode\"") == 1);
-    assert(!count(DENEB_HISTORY_NAME, "deneb-uploads"));
+    EXPECT_RESULT(count(DENEB_HISTORY_NAME, "\"name\":\"part.gcode\""), 1, !count(DENEB_HISTORY_NAME, "deneb-uploads"));
 }
 
 static void wait_for_card(void)
@@ -713,8 +712,7 @@ static void test_service_sends_nothing(bool reviewed)
     svc.record.interrupted.history_saved = !svc.record.interrupted.history_saved;
     const char *dismiss = reviewed ? frame : "DISMISS_NOTICE<{}";
     EXPECT_ACCEPTED(&svc, dismiss, reply, strstr(reply, "ok") && !svc.status.print_interrupted);
-    assert(!svc.status.notice_sample_ms);
-    assert(IPC_REPLY(&svc, frame, reply) != 0);
+    EXPECT_FLAG(svc.status.notice_sample_ms, false, IPC_REPLY(&svc, frame, reply) != 0);
     EXPECT_AFTER(settle_service(&svc, 17000, 1700001016), !exists(DENEB_PRINT_RECORD_INTERRUPTED));
     assert(IPC_REPLY(&svc, "DISMISS_NOTICE<{}", reply) != 0);
     EXPECT_FRAME(&svc.status, frame, strstr(frame, "\"printInterrupted\":false,"));

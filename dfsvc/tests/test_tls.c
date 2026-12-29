@@ -668,8 +668,7 @@ int main(int argc, char **argv)
     const char text[] = {'o', 'k', '\r', '\n'};
     const char bytes[] = {'o', 'k', '\0', 'x'};
     assert(ws_upgrade_header_is_text(text, sizeof(text)));
-    assert(ws_upgrade_header_is_text(bytes, 2));
-    assert(!ws_upgrade_header_is_text(bytes, sizeof(bytes)));
+    EXPECT_FLAG(ws_upgrade_header_is_text(bytes, 2), true, !ws_upgrade_header_is_text(bytes, sizeof(bytes)));
     assert(psa_crypto_init() == PSA_SUCCESS);
     FIXTURE_OUTPUT(char accept[32], ws_expected_accept("dGhlIHNhbXBsZSBub25jZQ==", accept) == 0);
     assert(strcmp(accept, "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=") == 0);

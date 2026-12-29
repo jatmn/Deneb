@@ -202,8 +202,7 @@ static const char *checked_event(uint64_t *previous, bool require_new, const cha
         fprintf(stderr, "%s: expected a new status after revision %llu\n", scenario,
                 (unsigned long long)*previous);
     assert(event && (!require_new || revision > *previous));
-    assert(len >= 3 && len < STATUS_EVENT_CAP && len == strlen(event));
-    assert(!strcmp(event + len - 3, "}\n\n"));
+    EXPECT_FLAG(len >= 3 && len < STATUS_EVENT_CAP && len == strlen(event), true, !strcmp(event + len - 3, "}\n\n"));
     if (previous)
         *previous = revision;
     return event;
@@ -215,8 +214,7 @@ static size_t read_rest(char rest[static DENEB_PRINTER_ROOT_CAP])
 {
     READ_STATUS_SNAPSHOT(response);
     int n = deneb_printer_status_response_format_um_root(&response, rest, DENEB_PRINTER_ROOT_CAP);
-    assert(n > 0 && (size_t)n == strlen(rest));
-    return (size_t)n;
+    return FIXTURE_REPLY(n > 0 && (size_t)n == strlen(rest), (size_t)n);
 }
 
 static void test_frame_light(void *pub, uint64_t *previous)
@@ -339,8 +337,7 @@ static char *get_jobs_body(void)
 {
     http_response_t response = {.status_code = 200};
     api_deneb_print_jobs_get(&(http_request_t){0}, &response);
-    assert(response.status_code == 200 && response.body);
-    return response.body;
+    return FIXTURE_REPLY(response.status_code == 200 && response.body, response.body);
 }
 
 static void test_jobs_after_error(void *pub)
@@ -901,8 +898,7 @@ static void test_policy_retry(void *pub, uint64_t *previous)
             "\"denebErrorKey\":\"%s_fault\",\"denebErrorCategory\":\"%s\","
             "\"denebErrorDetail\":\"job policy refused G28 on line 3\",%s,\"denebActive\":%s}",
             category, category, cases[i].fields, cases[i].active ? "true" : "false");
-        assert(backend_zmq_print_start_allowed() == cases[i].allowed);
-        assert(!backend_zmq_manual_action_allowed());
+        EXPECT_RESULT(backend_zmq_print_start_allowed(), cases[i].allowed, !backend_zmq_manual_action_allowed());
         EXPECT_WHEN(cases[i].allowed, !backend_zmq_has_active_job());
         read_rest(rest);
         const char *event = next_event(previous, __func__);
@@ -941,8 +937,7 @@ static void check_fault_help(const char *er, const char *advice)
     assert(serialize_status_event(event));
     assert(deneb_printer_status_response_format_um_root(&response, rest, sizeof(rest)) > 0);
     FOR_EACH_TEXT(view, event + strlen("data: "), rest) {
-        assert(!strstr(view, "\"error_advice\":") == !advice);
-        assert(!strstr(view, "\"error_code\":") == !er);
+        EXPECT_FLAG(!strstr(view, "\"error_advice\":"), !advice, !strstr(view, "\"error_code\":") == !er);
         if (advice)
             expect_string(view, "error_advice", 32, advice);
         if (er)
@@ -1294,8 +1289,7 @@ static void test_pending_recovery(void)
     FIXTURE_OUTPUT(pthread_t thread, !pthread_create(&thread, NULL, serve_cancel, peer));
     assert(send_pending(&shown, DENEB_COMMAND_VERB_ABORT) == DENEB_COMMAND_STALE);
     assert(send_pending(&shown, DENEB_PRINT_REQ_PREPARE) == DENEB_COMMAND_UNCONFIRMED);
-    assert(send_pending(&shown, DENEB_COMMAND_VERB_ABORT) == 0);
-    assert(fixture_missing(DENEB_PENDING_JOB_PATH));
+    EXPECT_RESULT(send_pending(&shown, DENEB_COMMAND_VERB_ABORT), 0, fixture_missing(DENEB_PENDING_JOB_PATH));
 #ifndef TEST_WEB_BACKEND
     /* An upload, a USB job, a fault during that job, then manual heating. */
     for (int i = 0; i < 4; ++i) {

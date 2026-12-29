@@ -128,8 +128,7 @@ static void test_continuous_rotation(const char *path, const char *archive)
         emit_fault(i, "continuous fault");
         struct stat active = log_stat(path);
         struct stat previous = log_stat(archive);
-        assert(active.st_size > 0 && active.st_size <= LIMIT / 2);
-        assert(previous.st_size <= LIMIT / 2);
+        EXPECT_FLAG(active.st_size > 0 && active.st_size <= LIMIT / 2, true, previous.st_size <= LIMIT / 2);
         FIXTURE_RESULT(off_t total, active.st_size + previous.st_size, total <= LIMIT);
         if (total > high_water)
             high_water = total;
@@ -252,8 +251,7 @@ static void test_clip_failure(void)
         WITH_OVERRIDE(pwrite_fail_at, cases[i].fail_at, 0,
             EXPECT_AFTER(pwrite_fail_truncate_to = cases[i].truncate_to, deneb_diagnostics_log_open(NULL) == 0));
         pwrite_fail_truncate_to = -1;
-        assert(pwrite_calls >= cases[i].fail_at);
-        assert(log_stat(cases[i].path).st_size <= LIMIT / 2);
+        EXPECT_FLAG(pwrite_calls >= cases[i].fail_at, true, log_stat(cases[i].path).st_size <= LIMIT / 2);
         assert(log_stat(PRIMARY).st_size + log_stat(PRIMARY PREVIOUS).st_size <= LIMIT);
         assert(!log_stat(FALLBACK).st_ino);
         (void)first_record(cases[i].path);
@@ -288,8 +286,7 @@ static void test_oversize_in_place(void)
     /* An existing writable file can be compacted without a directory entry. */
     assert(chmod("primary", 0500) == 0);
     EXPECT_RESULT(deneb_diagnostics_log_open(NULL), 0, log_stat(PRIMARY).st_ino == before.st_ino);
-    assert(log_stat(PRIMARY).st_size <= LIMIT / 2);
-    assert(log_contains(PRIMARY, "most recent complete fault"));
+    EXPECT_FLAG(log_stat(PRIMARY).st_size <= LIMIT / 2, true, log_contains(PRIMARY, "most recent complete fault"));
     assert(!log_contains(PRIMARY, "interrupted legacy record"));
     deneb_diagnostics_log_close();
     assert(chmod("primary", 0700) == 0);
@@ -314,8 +311,7 @@ static void test_write_failure(void)
     off_t original_size = log_stat(PRIMARY).st_size;
     struct rlimit saved = limit_writes((rlim_t)original_size + 8);
     emit_fault(9, "fault sent to fallback after a partial write");
-    assert(log_stat(PRIMARY).st_size == original_size);
-    assert(log_contains(PRIMARY, "native.jobLine=8 "));
+    EXPECT_RESULT(log_stat(PRIMARY).st_size, original_size, log_contains(PRIMARY, "native.jobLine=8 "));
     assert(log_contains(FALLBACK, "fault sent to fallback after a partial write"));
 
     limit_writes((rlim_t)log_stat(FALLBACK).st_size);
@@ -344,8 +340,7 @@ static void test_copytruncate_and_short_write(void)
     /* Leave the monotonic clock unchanged so the byte counter is stale. */
     emit_fault(5, "fault during short write");
     assert(setrlimit(RLIMIT_FSIZE, &saved) == 0);
-    assert(log_stat(PRIMARY).st_size == boundary);
-    assert(log_contains(PRIMARY, "last complete line after truncation"));
+    EXPECT_RESULT(log_stat(PRIMARY).st_size, boundary, log_contains(PRIMARY, "last complete line after truncation"));
 
     /* A stopped process may have left part of an event on an earlier run. */
     EXPECT_AFTER(put_text(PRIMARY, "a", "interrupted diagnostic"), deneb_diagnostics_log_open(NULL) == 0);

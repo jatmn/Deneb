@@ -74,6 +74,17 @@ require_host_tools() {
     done
 }
 
+# Invalid combinations must fail before any build, even with an empty cache.
+reject_build() {
+    local failure=$1 expected=$2
+    shift 2
+    if [[ ${!#} == --build-cache ]]; then
+        set -- "$@" "$tmp/tree"
+    fi
+    bash "$script_dir/build.sh" "$@" --jobs 0 >"$tmp/log" 2>&1 && fail_policy_check "$failure"
+    grep -Fq -- "$expected" "$tmp/log"
+}
+
 if [[ ${BASH_SOURCE[0]:-$0} != "$0" ]]; then
     return
 fi
@@ -173,13 +184,6 @@ check_output_guards "$tmp/unguarded.yml" > "$tmp/log" 2>&1 &&
 grep -q 'installed build could run .*GITHUB_STEP_SUMMARY' "$tmp/log"
 echo 'PASS: scheduled layout skips development summaries, inventory, uploads and cache saves'
 
-# Invalid combinations must fail before any build, even with an empty cache.
-reject_build() {
-    local failure=$1 expected=$2
-    shift 2
-    bash "$script_dir/build.sh" "$@" --jobs 0 >"$tmp/log" 2>&1 && fail_policy_check "$failure"
-    grep -Fq -- "$expected" "$tmp/log"
-}
 for profile in '' --interactive-ram --ethernet-ram --install-candidate --avr-probe --avr-program --installed-rootfs --installed-layout --install-image; do
     for option in --release-check --controller-repair; do
         if [[ $profile == --installed-* || $profile == --install-image ]]; then
@@ -197,9 +201,7 @@ grep -rFq -e --controller-repair -e DENEB_CONTROLLER_REPAIR "$script_dir/../.git
     fail_policy_check 'a workflow names the controller repair'
 for profile in --installed-rootfs --installed-layout --install-image --interactive-ram --ethernet-ram --install-candidate; do
     for mode in --incremental --build-cache --stock-ram-verifier; do
-        args=("$mode")
-        if [[ $mode == --build-cache ]]; then args+=("$tmp/tree"); fi
-        reject_build "accepted $mode with $profile" "$profile needs a full build" "$profile" "${args[@]}"
+        reject_build "accepted $mode with $profile" "$profile needs a full build" "$profile" "$mode"
     done
 done
 for mode in --installed-rootfs --installed-layout --install-image --interactive-ram --install-candidate; do
@@ -211,11 +213,9 @@ for mode in --installed-rootfs --installed-layout --install-candidate; do
 done
 
 for mode in --incremental --build-cache --stock-ram-verifier --interactive-ram --ethernet-ram --installed-rootfs --installed-layout --install-image --avr-probe; do
-    args=("$mode")
-    if [[ $mode == --build-cache ]]; then args+=("$tmp/tree"); fi
-    reject_build "accepted $mode with the AVR programmer" '--avr-program needs a full build' --avr-program "${args[@]}"
+    reject_build "accepted $mode with the AVR programmer" '--avr-program needs a full build' --avr-program "$mode"
     if [[ $mode == --avr-probe ]]; then continue; fi
-    reject_build "accepted $mode with the AVR probe" '--avr-probe needs a full build' --avr-probe "${args[@]}"
+    reject_build "accepted $mode with the AVR probe" '--avr-probe needs a full build' --avr-probe "$mode"
 done
 
 # Evaluate the package metadata with an empty OpenWrt make harness.

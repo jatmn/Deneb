@@ -127,8 +127,7 @@ static void stalled_writer(deneb_print_history_entry_t *job)
         history_queue_retry(200 + i * 5);
         queue_job(job);
     }
-    assert(history_queue_pending() == 16 && history_queue_overflow_dropped() == 1);
-    assert(fcntl(pin, F_GETFD) >= 0);
+    EXPECT_FLAG(history_queue_pending() == 16 && history_queue_overflow_dropped() == 1, true, fcntl(pin, F_GETFD) >= 0);
     EXPECT_AFTER(history_queue_close(), !history_queue_pending() && history_queue_flushing());
     assert(fcntl(last_pin, F_GETFD) < 0 && fcntl(pin, F_GETFD) >= 0);
     /* A restarted subscriber cannot displace a stalled writer. */

@@ -86,8 +86,7 @@ static void write_live_report(void)
 static void expect_status(uint32_t at, bool can_connect, bool can_disconnect,
                           const char *label, off_t lookup_calls)
 {
-    tick = at;
-    EXPECT_AFTER(refresh_status(), lv_obj_is_disabled(connect_button) == !can_connect);
+    EXPECT_AFTER(INPUT_STEP(tick, at, refresh_status()), lv_obj_is_disabled(connect_button) == !can_connect);
     EXPECT_FLAG(lv_obj_is_disabled(disconnect_button), !can_disconnect, label_reads(status_label, label));
     EXPECT_PATH_INFO("uci-calls", calls, calls.st_size == lookup_calls);
 }
@@ -167,8 +166,7 @@ static void check_stale_connected_report(void)
     release_live_report();
     expect_status(tick, true, true, connected, lookups + 2);
     EXPECT_CLICK(connect_button, manual_commands == commands + 1 && bridge_is_busy());
-    assert(access("binding", F_OK) == 0);
-    assert(label_reads(status_label, locale_get("digital_factory.requesting_pin")));
+    EXPECT_RESULT(access("binding", F_OK), 0, label_reads(status_label, locale_get("digital_factory.requesting_pin")));
     assert(!rmdir(DF_LOCK_DIR) && !unlink("binding"));
 }
 #endif

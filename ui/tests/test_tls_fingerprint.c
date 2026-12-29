@@ -71,8 +71,7 @@ static tls_fingerprint_result_t from_text(const char *pem, uint8_t digest[32])
 static void write_file(const char *path, const char *data, size_t len)
 {
     int fd = checked_fd(open(path, O_WRONLY | O_CREAT | O_TRUNC, 0600));
-    assert(write(fd, data, len) == (ssize_t)len);
-    assert(close(fd) == 0);
+    EXPECT_RESULT(write(fd, data, len), (ssize_t)len, close(fd) == 0);
 }
 
 /* Replace the first occurrence of from with to in the tls_fixture. */

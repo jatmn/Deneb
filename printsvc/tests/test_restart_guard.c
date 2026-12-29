@@ -27,8 +27,7 @@ static bool ready(void)
 {
     unsigned before = svc.flow.sent_count;
     int rc = send_frame("CHECK_COLD<{}", NULL);
-    assert(svc.flow.sent_count == before);
-    return !rc;
+    return FIXTURE_REPLY(svc.flow.sent_count == before, !rc);
 }
 
 static void start_probe(void)

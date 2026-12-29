@@ -26,16 +26,14 @@ WRAP_HOST_CALL(int, open, const char *path, int flags, ...)
     }
     assert(flags == (O_RDONLY | O_CLOEXEC));
     if (!strcmp(path, "/sys/class/gpio/deneb-reset/value")) return dup(fileno(button));
-    assert(!strcmp(path, "/sys/class/gpio/deneb-backlight/value"));
-    return dup(fileno(light));
+    return FIXTURE_REPLY(!strcmp(path, "/sys/class/gpio/deneb-backlight/value"), dup(fileno(light)));
 }
 
 int __wrap_open64(const char *path, int flags, ...) { return __wrap_open(path, flags); }
 
 int __wrap_ioctl(int fd, unsigned long request, ...)
 {
-    assert(fd == event_reader);
-    assert(request == EVIOCGABS(ABS_X) || request == EVIOCGABS(ABS_Y));
+    EXPECT_RESULT(fd, event_reader, request == EVIOCGABS(ABS_X) || request == EVIOCGABS(ABS_Y));
     va_list args;
     va_start(args, request);
     struct input_absinfo *axis = va_arg(args, struct input_absinfo *);
@@ -233,8 +231,7 @@ static void translated(void)
     assert(dup2(saved, STDERR_FILENO) >= 0 && !close(saved));
     char line[256] = "";
     EXPECT_AFTER(rewind(log), fgets(line, sizeof(line), log));
-    assert(!fclose(log));
-    assert(strstr(line, "ram-check result=Check backlight released=0 "));
+    EXPECT_RESULT(fclose(log), 0, strstr(line, "ram-check result=Check backlight released=0 "));
     assert(!view.timer && label_reads(view.stage, "PRÜFUNG GESTOPPT"));
     assert(label_reads(view.prompt, "Hintergrundlicht prüfen"));
     assert(label_reads(view.detail, "Vor neuem Versuch zurück zum Status"));

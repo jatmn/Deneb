@@ -456,8 +456,7 @@ static void check_print(void)
         const trace_t *a = &reference[i], *b = &c.job[i];
         assert(!strcmp(a->command, b->command) && a->feedrate == b->feedrate);
         for (int axis = X; axis <= E; axis++) {
-            assert(fabsf(a->from[axis] - b->from[axis]) < 0.001f);
-            assert(fabsf(a->to[axis] - b->to[axis]) < 0.001f);
+            EXPECT_FLAG(fabsf(a->from[axis] - b->from[axis]) < 0.001f, true, fabsf(a->to[axis] - b->to[axis]) < 0.001f);
         }
     }
 }
@@ -879,8 +878,7 @@ static bool trouble_at(trouble_t what, bool resuming, int n)
             assert(!request("ABORT", reply, sizeof(reply)));
             RUN_UNTIL(svc.status.state == DENEB_PRINT_STATE_IDLE);
             assert(!svc.status.fault && c.stop_count == 1 && c.released);
-            assert(c.nozzle_target == 0 && c.bed_target == 0);
-            assert(c.job_lines == lines && c.move_count == moves);
+            EXPECT_FLAG(c.nozzle_target == 0 && c.bed_target == 0, true, c.job_lines == lines && c.move_count == moves);
             end();
             return true;
         }

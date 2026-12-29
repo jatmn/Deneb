@@ -81,8 +81,7 @@ int deneb_sd_acquire_ready(deneb_sd_lease_t *lease)
 /* It can wait for a second, so never on the panel. */
 int deneb_sd_acquire_action(deneb_sd_lease_t *lease, bool enroll)
 {
-    assert(!enroll && syscall(SYS_gettid) != getpid());
-    return deneb_sd_acquire_ready(lease);
+    return FIXTURE_REPLY(!enroll && syscall(SYS_gettid) != getpid(), deneb_sd_acquire_ready(lease));
 }
 int deneb_sd_pin_approval(void) { return open("receipt", O_RDONLY); }
 bool deneb_sd_approval_current(int pin)
@@ -233,8 +232,7 @@ static void check_and_free_thumbnail(fixture_buffer_t job, int color, bool lette
 {
     FIXTURE_RESULT(unsigned char *pixels, read_preview(&job), !!pixels == (color >= 0));
     if (pixels) {
-        assert(pixel(pixels, 58, 58) == color);
-        assert(pixel(pixels, 58, 0) == (letterbox ? BACKDROP565 : color));
+        EXPECT_RESULT(pixel(pixels, 58, 58), color, pixel(pixels, 58, 0) == (letterbox ? BACKDROP565 : color));
         EXPECT_WHEN(!letterbox, pixel(pixels, 0, 0) == color);
     }
     free(pixels);
@@ -425,7 +423,7 @@ static unsigned count_images(lv_obj_t *object)
 
 static bool shown(const char *text)
 {
-    return find_label(lv_screen_active(), text) != NULL;
+    return visible_label(text) != NULL;
 }
 
 static void pass(uint32_t ms)
@@ -619,8 +617,7 @@ static void check_ended_start(void)
         } else if (report == PAUSED_JOB) {
             observed.is_paused = true;
         } else {
-            observed.connected = report != LINK_LOST;
-            EXPECT_SCREEN(refresh_until_stale(500), names_start());
+            EXPECT_SCREEN(INPUT_STEP(observed.connected, report != LINK_LOST, refresh_until_stale(500)), names_start());
         }
         refresh_page();
         return_to_print(false);
@@ -1274,7 +1271,7 @@ static void expect_deleted(const char *name)
 static void open_second_page(void)
 {
     click_and_wait_for_files(LV_SYMBOL_REFRESH);
-    FIXTURE_RESULT(lv_obj_t *number, find_label(lv_screen_active(), "Page 1"), number && more_files);
+    FIXTURE_RESULT(lv_obj_t *number, visible_label("Page 1"), number && more_files);
     send_click(lv_obj_get_child(lv_obj_get_parent(number), 2));
     EXPECT_SCREEN(wait_for_files(), file_offset == MAX_FILES && file_count == 1);
 }
@@ -1372,8 +1369,7 @@ static void check_delete(void)
     EXPECT_SCREEN(run_timers(), atomic_load(&sync_waiting) && shown(locale_get("print.deleting")));
     assert(!button(LV_SYMBOL_LEFT) && card_lock(LOCK_SH) < 0);
     assert(deneb_pending_job_file_lock_empty_default() < 0);
-    assert(lv_obj_is_disabled(button("print.cancel")));
-    assert(lv_obj_is_disabled(button("print.delete")));
+    EXPECT_FLAG(lv_obj_is_disabled(button("print.cancel")), true, lv_obj_is_disabled(button("print.delete")));
     send_click(button("print.cancel"));
     EXPECT_CLICK(button("print.delete"), showing("print.delete"));
     atomic_store(&hold_sync, false);
@@ -1515,8 +1511,8 @@ static void check_pages(const char *dir)
     EXPECT_SCREEN(open_file("broken.gcode"), !picture.data && count_images(lv_screen_active()) == 0);
     assert(shown(locale_get("print.no_preview")));
     EXPECT_SCREEN(wait_for_estimate(), shown("~0:04:01") && shown("broken.gcode") && sent_jobs == 1);
-    lv_area_t name = widget_bounds(find_label(lv_screen_active(), "broken.gcode"));
-    lv_area_t time = widget_bounds(find_label(lv_screen_active(), "~0:04:01"));
+    lv_area_t name = widget_bounds(visible_label("broken.gcode"));
+    lv_area_t time = widget_bounds(visible_label("~0:04:01"));
     assert(name.x1 >= 0 && name.x2 < time.x1 && time.x2 < 320);
     EXPECT_SCREEN(click(locale_get("print.start")), sent_jobs == 2);
 
@@ -1598,8 +1594,7 @@ static lv_area_t fitted_button(lv_obj_t *page, const char *key)
     lv_area_t area = widget_bounds(target);
     assert(area.x1 >= 0 && area.x2 < 320 && area.y1 >= UI_HEADER_H && area.y2 < 240);
     lv_obj_t *text = find_label(target, locale_get(key));
-    assert(lv_obj_get_width(text) <= lv_obj_get_content_width(target));
-    return area;
+    return FIXTURE_REPLY(lv_obj_get_width(text) <= lv_obj_get_content_width(target), area);
 }
 
 /* Delete stands apart from Start. Cancel takes its place on the next page,
@@ -1656,8 +1651,7 @@ static void check_action_layout(const char *locales)
     FIXTURE_RESULT(int cwd, open(".", O_RDONLY | O_DIRECTORY), cwd >= 0 && !chdir(locales));
     review.mismatch = true;
     FOR_FIXTURE_ROWS(i, languages, (const char *), "en", "de", "fr", "nl", "zh-Hans", "en-pirate", "en-1337") {
-        assert(!locale_set(languages[i]));
-        assert((!strcmp(locale_get("print.import"), "Save G-code")) == (i == 0));
+        EXPECT_RESULT(locale_set(languages[i]), 0, (!strcmp(locale_get("print.import"), "Save G-code")) == (i == 0));
         lv_obj_t *page = render_review(true, false);
         lv_obj_update_layout(page);
         lv_area_t start = fitted_button(page, "print.start");

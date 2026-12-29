@@ -374,8 +374,7 @@ static const char *startup_hex = "controller.hex";
 static bool dry_run;
 WRAP_HOST_CALL(bool, deneb_plate_restore, deneb_print_service_t *svc, const char *directory)
 {
-    assert(!strcmp(directory, "/etc/deneb"));
-    return __real_deneb_plate_restore(svc, "settings");
+    return FIXTURE_REPLY(!strcmp(directory, "/etc/deneb"), __real_deneb_plate_restore(svc, "settings"));
 }
 
 WRAP_HOST_CALL(deneb_motion_fw_result_t, deneb_motion_firmware_check_cache,
@@ -734,8 +733,7 @@ static void recover_first_record(void)
     assert(!contains(CURRENT, "event=storage_probe") && open_fds() == before);
     assert(!rename(CURRENT, path));
 #endif
-    assert(attempt() && contains(CURRENT, "recovered=yes"));
-    assert(fixture_missing(path));
+    EXPECT_FLAG(attempt() && contains(CURRENT, "recovered=yes"), true, fixture_missing(path));
     assert(!unlink(CURRENT));
     /* Without a complete record, preserve all 16 slots. Freeing just one
      * must allow the next attempt to publish without touching the rest. */

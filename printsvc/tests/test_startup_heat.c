@@ -80,11 +80,9 @@ static bool looks_ready(void)
     assert(s.native_stop_allowed == hot && (hot || s.plate_id == 7));
     s.plate_id = 0; /* it alone would hold back the next print */
     bool ready = deneb_status_state_print_start_allowed(&s);
-    assert(ready == !deneb_status_state_manual_busy(&s));
-    assert(ready == deneb_status_state_heater_allowed(&s));
+    EXPECT_FLAG(ready, !deneb_status_state_manual_busy(&s), ready == deneb_status_state_heater_allowed(&s));
     assert(ready == !strcmp(label, "idle") && ready == !strcmp(cura, "idle"));
-    assert(ready == (panel == DENEB_PRINT_DISPLAY_STATE_IDLE));
-    return ready;
+    return FIXTURE_REPLY(ready == (panel == DENEB_PRINT_DISPLAY_STATE_IDLE), ready);
 }
 
 /* The heaters are off, and the service has said so, within this time. The
@@ -120,8 +118,7 @@ static void check_ready_and_stop(void)
     assert(svc.status.state == DENEB_PRINT_STATE_MANUAL_HEATING && !svc.status.fault);
     /* Stop ends the heating, but not in place of another print. */
     EXPECT_REFUSED(&svc, stops[1], reply, reply_result(reply) == DENEB_COMMAND_STALE);
-    assert(!IPC_REPLY(&svc, stops[0], reply) && svc.abort_cleanup_pending);
-    assert(!reply_result(reply));
+    EXPECT_FLAG(!IPC_REPLY(&svc, stops[0], reply) && svc.abort_cleanup_pending, true, !reply_result(reply));
     fake_stop(&f, &svc);
 }
 
@@ -234,8 +231,7 @@ static void test_fault(void)
     EXPECT_AFTER(RUN_STEPS(100, fake_turn(&f, &svc, 10)), svc.status.fault && svc.startup_heat_off);
     assert(!f.target[FAKE_NOZZLE] && !f.target[FAKE_BED]);
     FIXTURE_OUTPUT(char reply[256], IPC_REPLY(&svc, "GCODE<[\"M104 S200\"]", reply) < 0);
-    assert(!IPC_REPLY(&svc, "ABORT<{}", reply));
-    assert(strstr(reply, "controller recovery required"));
+    EXPECT_RESULT(IPC_REPLY(&svc, "ABORT<{}", reply), 0, strstr(reply, "controller recovery required"));
     fake_stop(&f, &svc);
 }
 

@@ -428,8 +428,7 @@ static void check_steps(void)
     EXPECT_AFTER(hidden_web(), !deneb_factory_reset_step(DENEB_RESET_WEB_DEFAULTS, 7));
     EXPECT_AFTER(visible_web(), deneb_factory_reset_step(DENEB_RESET_WEB_DEFAULTS, 7));
     assert(deneb_factory_reset_step(DENEB_RESET_REQUIRE_SETUP, 7));
-    assert(!exists("rebooted") && deneb_factory_reset_step(DENEB_RESET_RESTART, 7));
-    assert(exists("rebooted"));
+    EXPECT_FLAG(!exists("rebooted") && deneb_factory_reset_step(DENEB_RESET_RESTART, 7), true, exists("rebooted"));
     assert_card(false);
     assert(!close(lock));
 }
@@ -439,8 +438,7 @@ static void check_full_reset(void)
 {
     open_reset(7);
     EXPECT_CLICK(dialog.confirm, label_reads(dialog.status, locale_get("reset.restarting")));
-    assert(controller_applied == 1 && exists("rebooted"));
-    assert(!exists("ssh-running") && !exists("ssh-enabled"));
+    EXPECT_FLAG(controller_applied == 1 && exists("rebooted"), true, !exists("ssh-running") && !exists("ssh-enabled"));
     assert_card(false);
     assert(!rmdir("overlay/upper") && !mkdir("overlay/upper", 0700));
     screen_mgr_pop();

@@ -167,8 +167,7 @@ void lv_obj_add_state(lv_obj_t *obj, lv_state_t state) { (void)obj; (void)state;
 void lv_obj_remove_state(lv_obj_t *obj, lv_state_t state) { (void)obj; (void)state; }
 bool lv_obj_has_state(const lv_obj_t *obj, lv_state_t state)
 {
-    assert(obj == wifi_switch && state == LV_STATE_CHECKED);
-    return false;
+    return FIXTURE_REPLY(obj == wifi_switch && state == LV_STATE_CHECKED, false);
 }
 
 void lv_label_set_text(lv_obj_t *obj, const char *text)

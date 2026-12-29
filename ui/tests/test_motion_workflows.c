@@ -63,8 +63,7 @@ int backend_send_command(const char *verb, const char *payload)
             fixture_format(expected,
                 "{\"macro\":\"buildplate_level_step1.gcode\",\"request\":\"%" PRIu64 "\"}",
                 current_request);
-        assert(!strcmp(expected, payload));
-        return macro_rc;
+        return FIXTURE_REPLY(!strcmp(expected, payload), macro_rc);
     }
     ++material_actions;
     /* A print has to ask what is loaded before the filament changes. A short
@@ -270,8 +269,7 @@ static void test_level_restart(void)
             active_timer(NULL);
             ++before;
         }
-        assert(level_sends == before);
-        assert(cancel_requested == (attempt < 2 || attempt == 5 ? admitted_operation : 0));
+        EXPECT_RESULT(level_sends, before, cancel_requested == (attempt < 2 || attempt == 5 ? admitted_operation : 0));
         assert(level_workflow.state == DENEB_BUILDPLATE_LEVEL_STATE_CANCELLED);
         assert(!level_workflow.step_count && !level_previous_id && !active_timer);
         assert(level_workflow.current_step == DENEB_BUILDPLATE_LEVEL_STEP_1);
@@ -836,8 +834,7 @@ static void test_material_status_outage(uint64_t operation, bool complete, bool 
         report_motion(DENEB_MANUAL_COMPLETE);
     else
         workflow_update();
-    assert(workflow_state.moving == !complete);
-    assert(workflow_state.target_sent && sent_gcode[0] == '\0');
+    EXPECT_FLAG(workflow_state.moving, !complete, workflow_state.target_sent && sent_gcode[0] == '\0');
     EXPECT_MOTION(stop_or_leave(leave), cancel_requested == (complete ? 0 : admitted_operation));
     if (complete) {
         expect_cooldown();

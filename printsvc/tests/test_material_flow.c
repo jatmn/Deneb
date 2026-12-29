@@ -34,8 +34,7 @@ static int action(const char *action, int target, int previous)
 static void sample(const char *line)
 {
     FIXTURE_OUTPUT(deneb_motion_runtime_t runtime, !deneb_service_context_motion_runtime(&svc, &runtime));
-    assert(write(wire[1], line, strlen(line)) == (ssize_t)strlen(line));
-    assert(deneb_motion_runtime_poll(&runtime) > 0);
+    EXPECT_RESULT(write(wire[1], line, strlen(line)), (ssize_t)strlen(line), deneb_motion_runtime_poll(&runtime) > 0);
 }
 
 static void ack(void)
@@ -64,8 +63,7 @@ static int panel_read(deneb_backend_status_state_t *panel, size_t capacity)
     FIXTURE_OUTPUT(char frame[PANEL_FRAME_SIZE], capacity <= sizeof(frame));
     FIXTURE_RESULT(int n, deneb_status_serialize_frame(&svc.status, frame, capacity), n > 6 && (size_t)n < capacity);
     assert(!strncmp(frame, "10001<", 6) && frame[n - 1] == '}');
-    assert(!deneb_status_state_apply_json_span(panel, NULL, frame + 6, n - 6, NULL, 0, NULL, 0));
-    return n;
+    return FIXTURE_REPLY(!deneb_status_state_apply_json_span(panel, NULL, frame + 6, n - 6, NULL, 0, NULL, 0), n);
 }
 
 static void check_panel_sample(bool ready)
@@ -87,8 +85,7 @@ static int panel_phase(void)
 {
     deneb_backend_status_state_t panel = {0};
     panel_read(&panel, PANEL_FRAME_SIZE);
-    assert(!panel.material_phase || panel.manual_state == DENEB_MANUAL_RUNNING);
-    return panel.material_phase;
+    return FIXTURE_REPLY(!panel.material_phase || panel.manual_state == DENEB_MANUAL_RUNNING, panel.material_phase);
 }
 
 /* What the controller has received since the last call */

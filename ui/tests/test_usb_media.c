@@ -83,8 +83,7 @@ static FILE *mock_info(const char *path, const char *mode)
     else {
         FIXTURE_OUTPUT(char letter, sscanf(path, "/sys/block/sd%c/diskseq", &letter) == 1 && strstr(path, "/diskseq"));
         if (letter != disk) {
-            assert(letter == second_disk);
-            return fmemopen("7\n", 2, "r");
+            return FIXTURE_REPLY(letter == second_disk, fmemopen("7\n", 2, "r"));
         }
         ++sequence_reads;
         if (identity_fixture) {
@@ -179,8 +178,7 @@ static long mock_syscall(long call, ...)
     va_start(args, call);
     int rc = 0;
     if (call == SYS_fsopen) {
-        assert(!strcmp(va_arg(args, const char *), "vfat"));
-        assert(va_arg(args, int) == FSOPEN_CLOEXEC);
+        EXPECT_STRING(va_arg(args, const char *), "vfat", va_arg(args, int) == FSOPEN_CLOEXEC);
         source_set = readonly = 0;
         utf8_set = mask_set = false;
         EXPECT_AFTER(source_fd = partition_fd, source_fd >= 0 && fcntl(source_fd, F_GETFD) >= 0);
@@ -203,8 +201,7 @@ static long mock_syscall(long call, ...)
                 assert(!strcmp(va_arg(args, const char *), expected));
                 source_set = 1;
             } else if (!strcmp(key, "utf8")) {
-                assert(op == FSCONFIG_SET_STRING && !utf8_set);
-                assert(!strcmp(va_arg(args, const char *), "1"));
+                EXPECT_FLAG(op == FSCONFIG_SET_STRING && !utf8_set, true, !strcmp(va_arg(args, const char *), "1"));
                 utf8_set = true;
             } else {
                 assert(op == FSCONFIG_SET_STRING && !strcmp(key, "umask") && !mask_set);
@@ -237,8 +234,7 @@ static long mock_syscall(long call, ...)
     } else if (call == SYS_move_mount) {
         FIXTURE_RESULT(int fd, va_arg(args, int), publishing && readonly && fd == volume_fd && on_usb(fd));
         assert(!*va_arg(args, const char *) && va_arg(args, int) == AT_FDCWD);
-        assert(!strcmp(va_arg(args, const char *), "/mnt/sda1"));
-        assert(va_arg(args, unsigned) == MOVE_MOUNT_F_EMPTY_PATH);
+        EXPECT_STRING(va_arg(args, const char *), "/mnt/sda1", va_arg(args, unsigned) == MOVE_MOUNT_F_EMPTY_PATH);
         ++moves;
         rc = fail_move ? -1 : 0;
     } else {
@@ -713,8 +709,7 @@ static void check_publish(void)
     publishing = false;
 
     /* Detaching never waits for the drive and always replaces the old name. */
-    detaches = 0;
-    EXPECT_AFTER(usb_media_unpublish(), detaches == 1);
+    EXPECT_AFTER(INPUT_STEP(detaches, 0, usb_media_unpublish()), detaches == 1);
     atomic_bool cancel = false;
     usb_print_mount_t receipt;
     EXPECT_FLAG(usb_media_publish(&cancel, &receipt), true, usb_media_print_current(&receipt, usb_file));

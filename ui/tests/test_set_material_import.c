@@ -229,8 +229,7 @@ int main(void)
     /* A card that cannot be leased saves nothing. */
     reply.status = USB_IMPORT_OK;
     WITH_OVERRIDE(lease_fails, true, false, import_once(&reply));
-    assert(!strcmp(shown(), locale_get("storage.failed")));
-    assert(!saved("10000000-0000-0000-0000-000000000001"));
+    EXPECT_STRING(shown(), locale_get("storage.failed"), !saved("10000000-0000-0000-0000-000000000001"));
 
     /* Two records saved. */
     reply.count = 2;

@@ -324,8 +324,7 @@ static lv_obj_t *open_refusal(void)
     lv_obj_t *ack = lv_obj_get_child(page, -1);
     assert_label(refusal_line(ack, 0), observed.error_detail);
     assert_label(lv_obj_get_child(ack, 0), "refusal.ack");
-    assert(lv_obj_get_y(ack) + lv_obj_get_height(ack) <= lv_obj_get_content_height(page));
-    return ack;
+    return FIXTURE_REPLY(lv_obj_get_y(ack) + lv_obj_get_height(ack) <= lv_obj_get_content_height(page), ack);
 }
 
 static lv_obj_t *acknowledge_refusal(int result)
@@ -535,8 +534,7 @@ static void check_job_details(lv_display_t *display)
             lv_area_t value = widget_bounds(values[j]);
             assert(lv_obj_is_visible(values[j]) && lv_obj_is_visible(caption));
             assert(key.x1 >= card.x1 && key.x2 < value.x1 && value.x2 <= card.x2);
-            assert(previous.y2 < key.y1 && previous.y2 < value.y1);
-            assert(key.y2 <= card.y2 && value.y2 <= card.y2);
+            EXPECT_FLAG(previous.y2 < key.y1 && previous.y2 < value.y1, true, key.y2 <= card.y2 && value.y2 <= card.y2);
             previous = value;
         }
         assert_label(material_label, "PETG");

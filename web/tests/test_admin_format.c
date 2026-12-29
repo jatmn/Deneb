@@ -23,8 +23,7 @@ int backend_zmq_has_active_job(void) { return printing; }
 int backend_zmq_send_command(const char *cmd, const char *args)
 {
     assert(!strcmp(cmd, DENEB_COMMAND_VERB_CHECK_IDLE) && !strcmp(args, "{\"format\":true}"));
-    assert(format.lock >= 0 && deneb_background_action_share(LOCK) < 0);
-    return idle_reply;
+    return FIXTURE_REPLY(format.lock >= 0 && deneb_background_action_share(LOCK) < 0, idle_reply);
 }
 int deneb_status_state_has_abort_context(const deneb_backend_status_state_t *s STUB_UNUSED, int inflight STUB_UNUSED)
 {

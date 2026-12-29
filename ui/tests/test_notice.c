@@ -159,8 +159,7 @@ static void test_update_records(int dir)
 
 static void send_reply(lv_obj_t *button, int rc, unsigned commands, unsigned closed)
 {
-    send_rc = rc;
-    EXPECT_CLICK(button, sends == commands && pops == closed);
+    EXPECT_CLICK_WITH(button, send_rc, rc, sends == commands && pops == closed);
 }
 
 static lv_obj_t *dismiss_button(lv_obj_t *page)
@@ -289,8 +288,7 @@ static void test_update_screen(int dir)
     EXPECT_AFTER(page = screen_notice.create(), !notice_screen_close_if_cleared());
     EXPECT_RESULT(rename(DENEB_UPDATE_NOTICE_DIR, "offline"), 0, !notice_screen_close_if_cleared());
     EXPECT_RESULT(rename("offline", DENEB_UPDATE_NOTICE_DIR), 0, !deneb_update_notice_dismiss(dir)); /* Same operation as the API. */
-    assert(notice_screen_close_if_cleared() && !notice_screen_pending());
-    assert(pops == 2 && sends == 0);
+    EXPECT_FLAG(notice_screen_close_if_cleared() && !notice_screen_pending(), true, pops == 2 && sends == 0);
     destroy_page(&screen_notice, page);
 }
 
@@ -351,8 +349,7 @@ static void test_plate(void)
     assert(label_reads(msg, locale_get("status.wait")));
     EXPECT_CLICK(btn, !sends && !plate_screen_poll("plate.title") && pops == 1);
     state.connected = true;
-    state.last_update_ms = lv_tick_get();
-    EXPECT_AFTER(screen_plate.refresh(), !lv_obj_is_disabled(btn));
+    EXPECT_AFTER(INPUT_STEP(state.last_update_ms, lv_tick_get(), screen_plate.refresh()), !lv_obj_is_disabled(btn));
     expected_cmd = "PLATE_CLEAR";
     expected_args = "{\"id\":\"18446744073709551614\"}";
     send_reply(btn, -1, 1, 1);

@@ -267,8 +267,7 @@ static int fixture_SYS_fsconfig(int fd, int cmd, const char *key, const char *va
 {
     assert(fd >= 0 && aux == 0);
     if (cmd == FSCONFIG_CMD_CREATE) {
-        assert(!key && !value && masked == fat && dirs_masked == fat);
-        return 0;
+        return FIXTURE_REPLY(!key && !value && masked == fat && dirs_masked == fat, 0);
     }
     if (cmd == FSCONFIG_SET_STRING && !strcmp(key, "fmask")) {
         assert(fat && !masked && !strcmp(value, "0177"));
@@ -416,8 +415,7 @@ static void check_marker_exit(void)
     assert(waitpid(reader, &status, 0) == reader && WIFEXITED(status));
     if (last != reader)
         waitpid(last, NULL, 0);
-    assert(last == reader);
-    assert(waitpid(-1, NULL, WNOHANG) == -1 && errno == ECHILD);
+    EXPECT_RESULT(last, reader, waitpid(-1, NULL, WNOHANG) == -1 && errno == ECHILD);
 
     /* Once the original child exits, the next command reads the card. */
     pid_t recovered = fixture_fork();
@@ -497,8 +495,7 @@ static void check_mkfs_wait(void)
         child = fixture_fork();
         if (!child)
             _exit(result);
-        assert(finish_mkfs(child) == !result);
-        assert(format_io_idle());
+        EXPECT_RESULT(finish_mkfs(child), !result, format_io_idle());
     }
     alarm(0);
 }
@@ -593,8 +590,7 @@ static void check_acceptance(void)
     /* Naming the state is not the acceptance: nothing is enrolled. */
     assert(deneb_sd_report() == DENEB_SD_FIRST_USE);
     assert(deneb_sd_acquire_ready(&background) == DENEB_SD_LEASE_UNAVAILABLE);
-    assert(background.volume == -1 && background.lock == -1);
-    assert(access(SD_RECEIPT, F_OK) < 0);
+    EXPECT_FLAG(background.volume == -1 && background.lock == -1, true, access(SD_RECEIPT, F_OK) < 0);
     swap_during_write = 1;
     EXPECT_RESULT(deneb_sd_prepare(), DENEB_SD_UNKNOWN, access(SD_RECEIPT, F_OK) < 0);
     identity(CID, 'a');
@@ -671,8 +667,7 @@ static void stop_during_read(deneb_print_service_t *svc, const deneb_command_t *
     atomic_store(&stall_size, read_size);
     CHECK_DURING_WAIT(deneb_job_control_accept(svc, cmd, reply, sizeof(reply)), 1000,
                       strstr(reply, "previous file check still stopping"));
-    assert(svc->job_check);
-    assert(read(read_ready[0], &ready, 1) == 1 && deneb_background_action_running(SD_LOCK));
+    EXPECT_FLAG(svc->job_check, true, read(read_ready[0], &ready, 1) == 1 && deneb_background_action_running(SD_LOCK));
     assert(!deneb_job_control_abort(svc, reply, sizeof(reply)));
     /* No data or EOF arrives before cancellation releases the card. */
     SLEEP_WHILE(deneb_background_action_running(SD_LOCK), 1000);
@@ -693,8 +688,7 @@ static void check_job(void)
     EXPECT_FLAG(strstr(reply, "failed to read print job file"), true, svc.status.error.code == DENEB_ERROR_STORAGE);
     assert(!svc.job_active && !svc.job_prepare_stage && !svc.heater_wait.active);
     assert(svc.status.state == DENEB_PRINT_STATE_IDLE && svc.job_stream.fd == -1);
-    assert(svc.storage.lock == -1 && svc.storage.volume == -1);
-    assert(!deneb_background_action_running(SD_LOCK));
+    EXPECT_FLAG(svc.storage.lock == -1 && svc.storage.volume == -1, true, !deneb_background_action_running(SD_LOCK));
     assert(!rmdir(cmd.file));
 
     /* Admission refusal and Stop during a longer scan both release the
@@ -1613,8 +1607,7 @@ static void check_first_setup(void)
     EXPECT_AFTER(atomic_store(&io_test->hold_scan, true), deneb_sd_prepare() == DENEB_SD_PREPARING);
     STEP_WHILE(3000, !atomic_load(&io_test->scanning), usleep(1000));
     assert(atomic_load(&io_test->scanning) && deneb_sd_prepare() == DENEB_SD_PREPARING);
-    assert(deneb_background_action_share(SD_LOCK) < 0);
-    assert(!deneb_sd_format_offer(&(deneb_sd_layout_t){0}));
+    EXPECT_NEGATIVE(deneb_background_action_share(SD_LOCK), !deneb_sd_format_offer(&(deneb_sd_layout_t){0}));
     atomic_store(&io_test->hold_scan, false);
     EXPECT_AFTER(await_setup(), io_test->refreshes == 1 && !model.calls && deneb_sd_prepare() == DENEB_SD_NO_VOLUME);
     assert(!truncate(SD_DEVICE, 1023));
@@ -1672,8 +1665,7 @@ static void check_first_setup(void)
     io_test->refreshes = io_test->formatted = 0;
     EXPECT_AFTER(model.calls = 0, prepare_with_field(SD_SYS "/diskseq", "12") == DENEB_SD_PREPARING);
     EXPECT_AFTER(await_setup(), io_test->refreshes == 3 && model.calls == SD_MOUNT_BOTH + 1);
-    assert(io_test->formatted == (1 << 1 | 1 << 2));
-    assert(!receipt_field(saved) && saved[0] == 'a');
+    EXPECT_RESULT(io_test->formatted, (1 << 1 | 1 << 2), !receipt_field(saved) && saved[0] == 'a');
     assert(deneb_sd_prepare() == DENEB_SD_READY && io_test->refreshes == 3);
     assert(!munmap(io_test, sizeof(*io_test)));
     fake_disk = previous_disk;

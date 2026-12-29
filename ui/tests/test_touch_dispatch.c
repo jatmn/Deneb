@@ -87,8 +87,7 @@ static void settle(void)
  * what the release submitted. Nothing may be submitted while the finger is down. */
 static unsigned gesture(lv_point_t from, lv_point_t to, int steps, touch_sound_t *sound)
 {
-    submitted = 0;
-    EXPECT_AFTER(report(from, true, true), submitted == 0);
+    EXPECT_AFTER(INPUT_STEP(submitted, 0, report(from, true, true)), submitted == 0);
     for (int i = 1; i <= steps; i++) {
         lv_point_t at = {from.x + (to.x - from.x) * i / steps, from.y + (to.y - from.y) * i / steps};
         EXPECT_AFTER(report(at, true, false), submitted == 0);

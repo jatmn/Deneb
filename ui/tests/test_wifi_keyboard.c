@@ -40,8 +40,7 @@ static lv_obj_t *open_editor(lv_obj_t *parent, bool password)
     editor = lv_obj_get_user_data(panel);
     field = lv_obj_get_child(panel, -1);
     masked = password;
-    assert(editor && !*lv_label_get_text(field));
-    return panel;
+    return FIXTURE_REPLY(editor && !*lv_label_get_text(field), panel);
 }
 
 static lv_obj_t *find(lv_obj_t *panel, const char *text)

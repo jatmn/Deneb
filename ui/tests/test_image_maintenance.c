@@ -405,8 +405,7 @@ static void check_interrupted_reset(int step)
 
     /* Only steps strictly before the failed operation took effect. */
     assert(ssh == (step <= SSH_OFF) && controller == (step > PRINTER_DEFAULTS));
-    assert(defaults == (step > LINUX_DEFAULTS));
-    assert(default_password == (step > SSH_DEFAULT_PASSWORD));
+    EXPECT_FLAG(defaults, (step > LINUX_DEFAULTS), default_password == (step > SSH_DEFAULT_PASSWORD));
     assert(web_enabled == (step > WEB_DEFAULTS));
     for (int i = PRINT_FILES; i <= DENEB_LOGS; ++i)
         expect_presence(names[i], i >= step);

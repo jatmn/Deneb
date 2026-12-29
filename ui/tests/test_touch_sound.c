@@ -150,8 +150,7 @@ static void check(touch_sound_t gesture, int period, int duty)
 {
     highs = 0;
     EXPECT_AFTER(INPUT_STEP(now, 999999990, play(gesture)), second - first == period && pulse == period / duty);
-    assert(now - first <= 80000000 && now - first > 79000000);
-    assert(releases == closed && !high);
+    EXPECT_FLAG(now - first <= 80000000 && now - first > 79000000, true, releases == closed && !high);
 }
 
 /* A slider cycle whose second rising edge wakes delay ns late. The first

@@ -208,8 +208,7 @@ static void check_ack_reply(uint64_t id, int expected)
 {
     char request[64], reply[128];
     snprintf(request, sizeof(request), "ACK_FILE_REJECT<%llu", (unsigned long long)id);
-    assert((IPC_REPLY(&svc, request, reply) == 0) == (expected == 0));
-    assert(reply_result(reply) == expected);
+    EXPECT_FLAG((IPC_REPLY(&svc, request, reply) == 0), (expected == 0), reply_result(reply) == expected);
 }
 
 static void acknowledge(uint64_t id, int expected)
@@ -319,8 +318,7 @@ static int dispatch_upload(const deneb_pending_job_t *upload, deneb_start_attemp
     int rc = IPC_REPLY(&svc, frame, reply);
     if (error) {
         assert(rc < 0 && strstr(reply, error) && !svc.job_check && !svc.job_active);
-        assert(!svc.upload.attempt.high);
-        return rc;
+        return FIXTURE_REPLY(!svc.upload.attempt.high, rc);
     }
     assert(svc.upload.attempt.high == attempt.high && svc.upload.attempt.low == attempt.low);
     assert(svc.upload.tracker == upload->tracker);
@@ -370,8 +368,7 @@ static deneb_start_attempt_t start_upload(deneb_pending_job_t *upload)
     int fd;
     FIXTURE_OUTPUT(deneb_start_attempt_t attempt, !deneb_pending_job_publish_start(upload, &fd, &attempt));
     assert(!submit_upload(upload, attempt) && !close(fd));
-    assert(!finish_check() && svc.job_active);
-    return attempt;
+    return FIXTURE_REPLY(!finish_check() && svc.job_active, attempt);
 }
 
 static int claim_continue(deneb_pending_job_t *upload, deneb_pending_job_file_t *current,
@@ -382,8 +379,7 @@ static int claim_continue(deneb_pending_job_t *upload, deneb_pending_job_file_t 
     int fd = deneb_pending_job_file_lock(DENEB_PENDING_JOB_PATH);
     assert(fd >= 0 && !deneb_pending_job_file_load_conflict_default(current));
     assert(!deneb_pending_job_file_plan_action(current, DENEB_PRINT_REQ_PREPARE, plan));
-    assert(!deneb_pending_job_file_claim(fd, plan));
-    return fd;
+    return FIXTURE_REPLY(!deneb_pending_job_file_claim(fd, plan), fd);
 }
 
 static void check_queued_upload(void)
@@ -643,8 +639,7 @@ static void check_thumbnails(void)
 
     restart(job);
     assert(!close(stalled[0]) && !close(stalled[1]));
-    assert(fixture_missing(cancelled));
-    assert(svc.job_check && fixture_missing(active));
+    EXPECT_FLAG(fixture_missing(cancelled), true, svc.job_check && fixture_missing(active));
     assert(!finish_check() && svc.job_active && extracts == 2);
     assert(fixture_missing(staged));
     FILE *f = fopen(active, "rb");
@@ -870,8 +865,7 @@ static void check_admission(void)
     long_fixture("G11");
     EXPECT_ACCEPTED(&svc, job, reply, svc.job_active && !svc.flow.sent_count);
     assert(!svc.heater_wait.active && !svc.status.bed_t_set && !svc.status.head_t_set);
-    assert(IPC_REPLY(&svc, "PAUSE<{}", reply) < 0);
-    assert(IPC_REPLY(&svc, "GCODE<[\"M104 S100\"]", reply) < 0);
+    EXPECT_NEGATIVE(IPC_REPLY(&svc, "PAUSE<{}", reply), IPC_REPLY(&svc, "GCODE<[\"M104 S100\"]", reply) < 0);
     EXPECT_NEGATIVE(finish_check(), !svc.job_active && svc.job_stream.fd < 0 && !svc.flow.sent_count);
     assert(!svc.status.fault && svc.status.state == DENEB_PRINT_STATE_IDLE);
     assert(!svc.heater_wait.active && !svc.job_prepare_stage);
@@ -882,8 +876,7 @@ static void check_admission(void)
     EXPECT_AFTER(refuse(job), !svc.flow.sent_count && !close(writer));
     assert(!pipe(stalled));
     pthread_mutex_lock(&lock);
-    block_read = 1;
-    EXPECT_AFTER(pthread_mutex_unlock(&lock), !IPC_REPLY(&svc, job, reply));
+    EXPECT_AFTER(INPUT_STEP(block_read, 1, pthread_mutex_unlock(&lock)), !IPC_REPLY(&svc, job, reply));
     pthread_mutex_lock(&lock);
     while (!entered)
         pthread_cond_wait(&gate, &lock);

@@ -640,8 +640,7 @@ static void simulate_bootloader(int fd, sim_mode_t mode, int reset_read_fd,
         uint8_t body[10 + 256];
         size_t got_len = 0;
         EXPECT_AFTER(read_request_frame(fd, &got_seq, body, &got_len), got_seq == seq);
-        assert(got_len == 10 + 256);
-        assert(body[0] == 0x13 && body[1] == 0x01 && body[2] == 0x00);
+        EXPECT_RESULT(got_len, 10 + 256, body[0] == 0x13 && body[1] == 0x01 && body[2] == 0x00);
         assert(body[3] == 0xc1 && body[5] == 0x40 && body[6] == 0x4c && body[7] == 0x20);
         assert(byte_addr + 256u <= sizeof(flash));
         if (page == 0 && !stock) {
@@ -873,14 +872,12 @@ typedef struct {
 static socket_fds_t open_socket_fds(enum reset_source reset_mode)
 {
     socket_fds_t fds = {.reset_mode = reset_mode};
-    assert(socketpair(AF_UNIX, SOCK_STREAM, 0, fds.peer) == 0);
-    assert(pipe(fds.output) == 0);
+    EXPECT_RESULT(socketpair(AF_UNIX, SOCK_STREAM, 0, fds.peer), 0, pipe(fds.output) == 0);
     if (reset_mode == RESET_LINE)
         open_reset_line(fds.reset);
     else EXPECT_WHEN(reset_mode != NO_RESET, pipe(fds.reset) == 0);
     /* Moving the image onto fd 3 must not consume either end of the reset line. */
-    assert(reset_mode == NO_RESET || (fds.reset[0] > image_input && fds.reset[1] > image_input));
-    return fds;
+    return FIXTURE_REPLY(reset_mode == NO_RESET || (fds.reset[0] > image_input && fds.reset[1] > image_input), fds);
 }
 
 /* The caller can prefill the reset pipe before the fork and retain its
@@ -1192,8 +1189,7 @@ static void check_verifier_lock(const char *binary, const char *image_path, cons
         int check_fd = checked_fd(open(reset_file, O_RDONLY));
         char reset_buf[4] = { 0 };
         assert(read(check_fd, reset_buf, sizeof(reset_buf)) == 1 && reset_buf[0] == '1');
-        assert(close(check_fd) == 0);
-        assert(unlink(reset_file) == 0);
+        EXPECT_RESULT(close(check_fd), 0, unlink(reset_file) == 0);
 
         /* After programmer exits, deneb_serial_open must succeed again. */
         FIXTURE_OUTPUT(deneb_serial_transport_t reopened, deneb_serial_open(&reopened, slave_name, 250000) == 0);
@@ -1425,8 +1421,7 @@ static void installed_repair_tests(const char *writer, const char *plain,
     ) {
         memcpy(flash, other, sizeof(flash));
         run_repair(binary, write, hex, dir, NULL, cuts[i].fault, "", POWER_CUT);
-        assert(fixture_missing(receipt));
-        assert(count_marks(root) == 1);
+        EXPECT_FLAG(fixture_missing(receipt), true, count_marks(root) == 1);
         if (cuts[i].differs) {
             run_repair(binary, verify, hex, dir, NULL, none, cuts[i].differs, 10);
             assert(repair.leaves == 0 && count_marks(root) == 1);
@@ -1489,8 +1484,7 @@ static void installed_repair_tests(const char *writer, const char *plain,
                "Controller flash programming failed\n", 13);
     assert(repair.programs == 7 && repair.leaves == 0 && count_marks(root) == 3);
     run_repair(binary, write, hex, dir, NULL, none, "All controller write attempts are used up\n", 20);
-    assert(repair.resets == 0 && count_marks(root) == 3);
-    assert(fixture_missing(receipt));
+    EXPECT_FLAG(repair.resets == 0 && count_marks(root) == 3, true, fixture_missing(receipt));
 
     /* A controller that turns out right still gets its receipt, which ends
      * the count. */

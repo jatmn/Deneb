@@ -57,8 +57,7 @@ static int command(const char *frame)
     int result = reply_result(reply);
     EXPECT_AFTER(run(30), result >= 0 || f.count == from);
     assert(!svc.status.fault && svc.status.state != DENEB_PRINT_STATE_ERROR);
-    assert(result < 0 || svc.status.manual_state == DENEB_MANUAL_COMPLETE);
-    return result;
+    return FIXTURE_REPLY(result < 0 || svc.status.manual_state == DENEB_MANUAL_COMPLETE, result);
 }
 
 static int macro(const char *lines)
@@ -313,8 +312,7 @@ static void test_position_lost(void)
     f.next = 99;
     run(500);
     NOT_HOMED(from);
-    assert(jog('Z', -1) == HOMES);
-    assert(jog('Z', -1) == 0);
+    EXPECT_RESULT(jog('Z', -1), HOMES, jog('Z', -1) == 0);
     fake_restart(&f);
     EXPECT_AFTER(run(5), jog('Z', -1) == HOMES);
 
@@ -322,8 +320,7 @@ static void test_position_lost(void)
     job("G28\nG1 X10 Y10 Z5 F6000\n");
     from = f.count;
     svc.status.plate_id = 42; /* the finished part is still on the plate */
-    assert(jog('Z', -1) == REFUSED && jog('X', 1) == REFUSED);
-    assert(f.count == from);
+    EXPECT_FLAG(jog('Z', -1) == REFUSED && jog('X', 1) == REFUSED, true, f.count == from);
     EXPECT_AFTER(svc.status.plate_id = 0, jog('Z', -1) == HOMES);
     HOMED(from, "G28 Z");
 
@@ -371,8 +368,7 @@ static void test_mode_alone(void)
             for (int n = 0; n < 2; ++n) {
                 double want = between == NOTHING ? moves[i].relative[n] : moves[i].absolute;
                 assert(command(frame) >= 0);
-                assert(fabs(f.at[axis] - want) < 0.001);
-                assert(svc.manual_position.at[axis] == (float)want);
+                EXPECT_FLAG(fabs(f.at[axis] - want) < 0.001, true, svc.manual_position.at[axis] == (float)want);
                 assert(f.relative == (between == NOTHING));
             }
             fake_stop(&f, &svc);

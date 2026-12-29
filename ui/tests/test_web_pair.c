@@ -49,7 +49,7 @@ static void tick(void)
     advance_ui(251);
 }
 
-static bool says(const char *key) { return find_label(lv_screen_active(), locale_get(key)) != NULL; }
+static bool says(const char *key) { return active_label(key) != NULL; }
 
 /* The code on the display, visible or not. An empty string if none is left. */
 static bool find_code(lv_obj_t *parent, char code[17])
@@ -121,9 +121,8 @@ static void request_code(enum code_request request, char code[17])
 static void switch_pages(const char *shown, bool works)
 {
     char *text = fixture_text(64, "%s    %s", locale_get("admin.web_ui"), locale_get(shown));
-    lv_obj_t *web = lv_obj_get_parent(find_label(lv_screen_active(), text));
-    switch_fails = !works;
-    EXPECT_CLICK(web, lv_obj_is_disabled(button("admin.pair")));
+    lv_obj_t *web = lv_obj_get_parent(visible_label(text));
+    EXPECT_CLICK_WITH(web, switch_fails, !works, lv_obj_is_disabled(button("admin.pair")));
     STEP_WHILE(2000, lv_obj_is_disabled(web), tick());
     EXPECT_FLAG(lv_obj_is_disabled(web), false, lv_obj_is_disabled(button("admin.pair")) == !pages);
 }
@@ -131,7 +130,7 @@ static void switch_pages(const char *shown, bool works)
 static bool valid_for(const char *time)
 {
     FIXTURE_OUTPUT(char text[96], !locale_format_s(text, sizeof(text), "pair.valid_fmt", time));
-    return find_label(lv_screen_active(), text) != NULL;
+    return visible_label(text) != NULL;
 }
 
 static void check_ended(void)

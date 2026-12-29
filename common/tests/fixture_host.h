@@ -210,6 +210,11 @@ static inline double fixture_sample(void)
 #define CHECK_FIXTURE(condition, source, expected) \
     FAIL_FIXTURE_IF(!(condition), "%s, expected %s\n", source, expected)
 
+/* Validate the request before evaluating a fixture's reply. In particular,
+ * a failed check must not advance a scripted peer or open a descriptor. */
+#define FIXTURE_REPLY(check, reply) \
+    (assert((check) && "before returning " #reply), (reply))
+
 /* Keep a checked result in the calling block for later steps. The same
  * predicate can guard many different calls, so identify its producer on
  * failure. A check may consume the handle. Never inspect it afterwards. */

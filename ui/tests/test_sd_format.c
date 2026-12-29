@@ -216,14 +216,12 @@ static void check_busy(void)
         lv_obj_t *card = lv_obj_get_parent(lv_obj_get_parent(dialog.plan));
         EXPECT_LAYOUT(card, !lv_obj_get_scroll_bottom(card) && lv_obj_get_y2(card) < lv_obj_get_y(dialog.status));
         assert(lv_obj_get_y2(dialog.warning) < lv_obj_get_y(dialog.plan));
-        *busy_states[i] = false;
-        EXPECT_CLICK(dialog.confirm, !formats);
+        EXPECT_CLICK_WITH(dialog.confirm, *busy_states[i], false, !formats);
         close_prompt_screen();
     }
 
     open_offer();
-    print_starts_at_lock = true;
-    EXPECT_CLICK(dialog.confirm, status_is("format.unavailable") && !formats);
+    EXPECT_CLICK_WITH(dialog.confirm, print_starts_at_lock, true, status_is("format.unavailable") && !formats);
     assert(!deneb_background_action_running(LOCK));
     print_starts_at_lock = printing = false;
     close_prompt_screen();

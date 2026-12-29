@@ -44,8 +44,7 @@ FILE *test_fopen(const char *path, const char *mode)
 
 long test_sysconf(int key)
 {
-    assert(key == _SC_PAGESIZE);
-    return 4096;
+    return FIXTURE_REPLY(key == _SC_PAGESIZE, 4096);
 }
 
 /* syslog() waits for its lock and for room in the log socket. */
@@ -101,8 +100,7 @@ static bool queue_other_line(void)
     ssize_t n = sendto(fd, "x", 1, 0, (const struct sockaddr *)&addr, sizeof(addr));
     int error = errno;
     close(fd);
-    assert(n == 1 || error == EAGAIN || error == EWOULDBLOCK);
-    return n == 1;
+    return FIXTURE_REPLY(n == 1 || error == EAGAIN || error == EWOULDBLOCK, n == 1);
 }
 
 static double real_ms(void)
@@ -207,8 +205,7 @@ bool fault_screen_poll(const char *current)
 }
 bool plate_screen_poll(const char *current STUB_UNUSED)
 {
-    assert(!fault_open && ++plate_checks == fault_checks);
-    return false;
+    return FIXTURE_REPLY(!fault_open && ++plate_checks == fault_checks, false);
 }
 static unsigned stop_checks;
 bool stop_screen_close_if_over(void)
@@ -343,15 +340,13 @@ const char *screen_mgr_current_name(void)
 int print_conflict_has_pending(void)
 {
     if (conflict_checks++ == 0) {
-        assert(now_ms - start_ms == first_frame_ms + first_poll_cost_ms);
-        return 0;
+        return FIXTURE_REPLY(now_ms - start_ms == first_frame_ms + first_poll_cost_ms, 0);
     }
     if (test_zmq_fd >= 0) {
         assert(now_ms - start_ms == 50 * (status_polls - 1)); /* 50 ms per report */
         return conflict_waiting;
     }
-    assert(now_ms - start_ms == first_poll_cost_ms + 1000);
-    return 1;
+    return FIXTURE_REPLY(now_ms - start_ms == first_poll_cost_ms + 1000, 1);
 }
 
 void screen_mgr_push(const screen_ops_t *ops)

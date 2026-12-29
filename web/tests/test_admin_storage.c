@@ -24,8 +24,7 @@ int deneb_sd_acquire_action(deneb_sd_lease_t *lease, bool enroll)
     volume = checked_fd(open(".", O_RDONLY | O_DIRECTORY | O_CLOEXEC));
     lease->volume = volume;
     lease->lock = open(".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-    assert(lease->lock >= 0 && !flock(lease->lock, LOCK_SH | LOCK_NB));
-    return 0;
+    return FIXTURE_REPLY(lease->lock >= 0 && !flock(lease->lock, LOCK_SH | LOCK_NB), 0);
 }
 /* The material catalog only. */
 int deneb_sd_acquire_ready(deneb_sd_lease_t *lease) { return deneb_sd_acquire_action(lease, false); }
@@ -33,8 +32,7 @@ int deneb_sd_acquire_ready(deneb_sd_lease_t *lease) { return deneb_sd_acquire_ac
 /* Asked only for a refused lease or a failed reading, after its release. */
 deneb_sd_state_t deneb_sd_report(void)
 {
-    assert(acquisitions == 1 && volume < 0);
-    return card;
+    return FIXTURE_REPLY(acquisitions == 1 && volume < 0, card);
 }
 
 void deneb_sd_release(deneb_sd_lease_t *lease)
@@ -48,8 +46,7 @@ void deneb_sd_release(deneb_sd_lease_t *lease)
 static bool approved = true;
 deneb_sd_state_t deneb_sd_inspect(deneb_sd_info_t *out, bool deep)
 {
-    assert(!out && !deep);
-    return DENEB_SD_READY;
+    return FIXTURE_REPLY(!out && !deep, DENEB_SD_READY);
 }
 int deneb_sd_pin_approval(void) { return open("receipt", O_RDONLY | O_CLOEXEC); }
 bool deneb_sd_approval_current(int pin) { return pin >= 0 && approved; }
@@ -96,8 +93,7 @@ static void select_file(http_response_t *resp)
 static void check_files(void)
 {
     char *root = fixture_workdir("files");
-    assert(!mkdir(DENEB_PRINT_JOB_SPOOL_NAME, 0700));
-    assert(!close(open("receipt", O_CREAT | O_WRONLY, 0600)));
+    EXPECT_RESULT(mkdir(DENEB_PRINT_JOB_SPOOL_NAME, 0700), 0, !close(open("receipt", O_CREAT | O_WRONLY, 0600)));
     int file = open(path, O_CREAT | O_WRONLY, 0600);
     assert(file >= 0 && write(file, ";test", 5) == 5 && !close(file));
     FIXTURE_INIT(http_response_t, resp, api_http_response_init);
@@ -182,8 +178,7 @@ static void check_storage(unsigned blocks, const char *expected)
     acquisitions = readings = 0;
     EXPECT_AFTER(api_admin_storage_get(&req, &resp), resp.admin_action == ADMIN_STORAGE && !acquisitions);
     EXPECT_AFTER(read_storage(&resp), acquisitions == 1 && readings == !lease_result);
-    assert(volume < 0);
-    assert(resp.body);
+    EXPECT_FLAG(volume < 0, true, resp.body);
     EXPECT_BRANCH(expected,
         resp.status_code == 200 && !strcmp(resp.body, expected),
         resp.status_code == 503 && !strstr(resp.body, "free_bytes"));

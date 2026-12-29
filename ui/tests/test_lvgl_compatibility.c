@@ -52,13 +52,11 @@ static void test_measured_string_copy(void)
     char dest[8];
 
     EXPECT_AFTER(memset(dest, 0x5a, sizeof(dest)), lv_strcpy(dest, "Deneb") == dest);
-    assert(memcmp(dest, "Deneb", sizeof("Deneb")) == 0);
-    assert(dest[6] == 0x5a);
+    EXPECT_RESULT(memcmp(dest, "Deneb", sizeof("Deneb")), 0, dest[6] == 0x5a);
     assert(dest[7] == 0x5a);
 
     assert(lv_strcat(dest, "!") == dest);
-    assert(memcmp(dest, "Deneb!", sizeof("Deneb!")) == 0);
-    assert(dest[7] == 0x5a);
+    EXPECT_RESULT(memcmp(dest, "Deneb!", sizeof("Deneb!")), 0, dest[7] == 0x5a);
 
     EXPECT_AFTER(memset(dest, 0x5a, sizeof(dest)), lv_strcpy(dest, "") == dest);
     assert(dest[0] == '\0');

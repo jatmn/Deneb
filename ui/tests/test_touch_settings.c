@@ -48,8 +48,7 @@ static void wait_readback(int expected, bool warning)
     lv_obj_update_layout(on);
     visible(off);
     EXPECT_AFTER(visible(on), lv_obj_is_checked(off) == (expected == 0));
-    assert(lv_obj_is_checked(on) == (expected == 1));
-    assert((find_label(off, LV_SYMBOL_OK) != NULL) == (expected == 0));
+    EXPECT_FLAG(lv_obj_is_checked(on), (expected == 1), (find_label(off, LV_SYMBOL_OK) != NULL) == (expected == 0));
     assert((find_label(on, LV_SYMBOL_OK) != NULL) == (expected == 1));
     if (expected >= 0) {
         lv_obj_t *chosen = expected ? on : off;
@@ -57,13 +56,13 @@ static void wait_readback(int expected, bool warning)
         lv_area_t text = widget_bounds(lv_obj_get_child(chosen, 0));
         FIXTURE_RESULT(lv_area_t bounds, widget_bounds(chosen), mark.x2 < text.x1 && text.x2 < bounds.x2);
     }
-    lv_obj_t *message = find_label(lv_screen_active(), locale_get("settings.save_unconfirmed"));
+    lv_obj_t *message = active_label("settings.save_unconfirmed");
     assert((message != NULL) == warning);
     if (message)
         visible(message);
-    EXPECT_WHEN(expected == -1 && !warning, find_label(lv_screen_active(), locale_get("diagnostics.unknown")));
+    EXPECT_WHEN(expected == -1 && !warning, active_label("diagnostics.unknown"));
     /* The page reads the setting by itself, and its text needs no scrolling. */
-    assert(!find_label(lv_screen_active(), locale_get("admin.refresh")));
+    assert(!active_label("admin.refresh"));
     lv_obj_t *page = lv_obj_get_parent(lv_obj_get_parent(on));
     assert(!lv_obj_get_scroll_bottom(lv_obj_get_child(page, 0)));
     bool melody = showing("settings.startup_sound");
@@ -121,7 +120,7 @@ static void check_preference(const char *key, const char *hint, const char *lock
     const char *on = other_sound_enabled ? "diagnostics.on" : "job_warnings.reject";
     const char *off = other_sound_enabled ? "diagnostics.off" : "job_warnings.warn";
     open_and_check(key, 0);
-    visible(find_label(lv_screen_active(), locale_get(hint)));
+    visible(active_label(hint));
     int held = checked_fd(deneb_background_action_exclusive(lock));
     choose_and_check(on, 0, true);
     assert(!close(held));

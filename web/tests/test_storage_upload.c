@@ -109,8 +109,7 @@ void deneb_sd_release(deneb_sd_lease_t *lease)
 
 deneb_sd_state_t deneb_sd_inspect(deneb_sd_info_t *out, bool deep)
 {
-    assert(!out && !deep);
-    return storage;
+    return FIXTURE_REPLY(!out && !deep, storage);
 }
 
 bool backend_zmq_poll(void) { return false; }
@@ -323,8 +322,7 @@ static api_print_upload_t stage_job(void)
         .spool_fd = -1,
         .storage = { .filename = "job.gcode", .dest_path = JOB }
     };
-    assert(upload.volume_fd >= 0 && !api_upload_spool_stage(&upload));
-    return upload;
+    return FIXTURE_REPLY(upload.volume_fd >= 0 && !api_upload_spool_stage(&upload), upload);
 }
 
 static void check_spool(int swap, bool existing)

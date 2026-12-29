@@ -52,8 +52,7 @@ void sd_format_replacement(uint64_t replacement, const screen_ops_t *origin)
 
 deneb_sd_state_t deneb_sd_inspect(deneb_sd_info_t *info, bool check_empty)
 {
-    assert(!info && !check_empty);
-    return card;
+    return FIXTURE_REPLY(!info && !check_empty, card);
 }
 deneb_sd_state_t deneb_sd_prepare(void) { return card; }
 uint64_t deneb_sd_offer_replacement(void) { return card_token; }
@@ -331,11 +330,6 @@ static const screen_ops_t reading_screen = {
     .show_back = true,
 };
 
-static lv_obj_t *active_label(const char *key)
-{
-    return find_label(lv_screen_active(), locale_get(key));
-}
-
 static void click(const char *text)
 {
     tap_enabled(visible_button(text));
@@ -351,8 +345,7 @@ static lv_obj_t *material_slider(void)
 {
     lv_obj_t *panel = lv_obj_get_parent(visible_button(locale_get("temp.set")));
     lv_obj_t *slider = lv_obj_get_child_by_type(panel, 0, &lv_slider_class);
-    assert(slider && lv_obj_is_visible(slider));
-    return slider;
+    return FIXTURE_REPLY(slider && lv_obj_is_visible(slider), slider);
 }
 
 static int proposal(void)
@@ -377,7 +370,7 @@ static void expect_proposal(int degrees)
 /* The service has brought the head to the front and set the target. */
 static void head_in_front(int target)
 {
-    EXPECT_AFTER(click(locale_get("temp.set")), find_label(lv_screen_active(), locale_get("material.parking")));
+    EXPECT_AFTER(click(locale_get("temp.set")), active_label("material.parking"));
     assert(!lv_obj_is_disabled(visible_button(locale_get("material.stop"))));
     observed.nozzle_temp_set = (float)target;
     observed.manual_state = DENEB_MANUAL_COMPLETE;
@@ -400,12 +393,12 @@ static void show_steps(bool load)
     lv_obj_update_layout(button);
     int32_t x = lv_obj_get_x(button);
     for (int round = 0; round < 2; ++round) {
-        assert(!find_label(lv_screen_active(), steps));
+        assert(!visible_label(steps));
         click(name);
         /* A person can change the filament now, and then leave. */
         assert(*nozzle_guid);
-        lv_obj_t *text = find_label(lv_screen_active(), steps);
-        assert(text && !find_label(lv_screen_active(), locale_get("temp.set")));
+        lv_obj_t *text = visible_label(steps);
+        assert(text && !active_label("temp.set"));
         lv_obj_t *back = visible_button(locale_get("setup.back"));
         EXPECT_AFTER(lv_obj_update_layout(back), lv_obj_get_x(back) == x && lv_obj_get_x(visible_button(name)) != x);
         assert(lv_obj_get_height(text) <= lv_obj_get_content_height(lv_obj_get_parent(text)));
@@ -455,23 +448,23 @@ static void check_diagnostics_usb_export(void)
 {
     screen_mgr_push(&screen_diagnostics);
     unlink(DENEB_ACTIVITY_PATH);
-    EXPECT_SCREEN(click(locale_get("lan.title")), find_label(lv_screen_active(), locale_get("lan.empty")));
+    EXPECT_SCREEN(click(locale_get("lan.title")), active_label("lan.empty"));
     deneb_remote_attempt("/cluster-api/v1/print_jobs/", "DELETE", false);
     deneb_remote_attempt("/api/v1/print_job", "POST", true);
-    EXPECT_SCREEN(tick_count(3), find_label(lv_screen_active(), "Cura API DELETE"));
-    assert(find_label(lv_screen_active(), "Job POST"));
-    assert(find_label(lv_screen_active(), locale_get("lan.denied")));
-    assert(find_label(lv_screen_active(), locale_get("lan.routed")));
+    EXPECT_SCREEN(tick_count(3), visible_label("Cura API DELETE"));
+    assert(visible_label("Job POST"));
+    assert(active_label("lan.denied"));
+    assert(active_label("lan.routed"));
     assert(!unlink(DENEB_ACTIVITY_PATH));
-    EXPECT_SCREEN(tick_count(3), !find_label(lv_screen_active(), "Job POST"));
+    EXPECT_SCREEN(tick_count(3), !visible_label("Job POST"));
     check_lan_heights();
-    EXPECT_SCREEN(screen_mgr_pop(), find_label(lv_screen_active(), locale_get("diagnostics.message")));
-    assert(!find_label(lv_screen_active(), locale_get("diagnostics.web_only")));
+    EXPECT_SCREEN(screen_mgr_pop(), active_label("diagnostics.message"));
+    assert(!active_label("diagnostics.web_only"));
     lv_obj_t *button = visible_button(locale_get("diagnostics.export_logs"));
     assert(!lv_obj_is_disabled(button));
     send_click(button);
-    STEP_WHILE(200, !find_label(lv_screen_active(), locale_get("diagnostics.usb_required")), wait_for_panel_worker(2));
-    assert(find_label(lv_screen_active(), locale_get("diagnostics.usb_required")));
+    STEP_WHILE(200, !active_label("diagnostics.usb_required"), wait_for_panel_worker(2));
+    assert(active_label("diagnostics.usb_required"));
     assert(!lv_obj_is_disabled(button));
     screen_mgr_pop();
 }
@@ -526,7 +519,7 @@ static void check_stale_mount(void)
     pthread_mutex_unlock(&mount_lock);
     screen_mgr_push(&screen_print);
     const char *warning = locale_get("update.incomplete");
-    STEP_WHILE(400, !find_label(lv_screen_active(), warning), wait_for_panel_worker(1));
+    STEP_WHILE(400, !visible_label(warning), wait_for_panel_worker(1));
     lv_obj_t *notice = require_label(lv_screen_active(), warning);
     /* Only the warning and the explicit source switch, never stale rows. */
     lv_obj_t *list = lv_obj_get_parent(notice);
@@ -581,11 +574,11 @@ static void check_temperature_readings(void)
 {
     observed = (printer_state_t){.connected = true, .nozzle_temp_cur = 23, .bed_temp_cur = 18};
     screen_mgr_push(&screen_temp);
-    lv_obj_t *nozzle = find_label(lv_screen_active(), "23\u00b0C");
-    FIXTURE_RESULT(lv_obj_t *bed, find_label(lv_screen_active(), "18\u00b0C"), nozzle && bed);
+    lv_obj_t *nozzle = visible_label("23\u00b0C");
+    FIXTURE_RESULT(lv_obj_t *bed, visible_label("18\u00b0C"), nozzle && bed);
     lv_obj_t *target = lv_obj_get_child(lv_obj_get_parent(nozzle), -1);
     assert(target != nozzle && label_reads(target, "0\u00b0C"));
-    FIXTURE_RESULT(lv_obj_t *limit, find_label(lv_screen_active(), locale_get("temp.auto_off")), limit);
+    FIXTURE_RESULT(lv_obj_t *limit, active_label("temp.auto_off"), limit);
     lv_obj_update_layout(limit);
     FIXTURE_RESULT(lv_area_t area, widget_bounds(limit), area.x1 >= 8 && area.x2 <= 311 && area.y2 <= 235);
 
@@ -615,8 +608,8 @@ static bool heater_tap(lv_obj_t *button, const char *lines)
 static lv_obj_t *open_heater_cards(const char *nozzle, const char *bed)
 {
     screen_mgr_push(&screen_temp);
-    lv_obj_t *target = find_label(lv_screen_active(), nozzle);
-    assert(target && (!bed || find_label(lv_screen_active(), bed)));
+    lv_obj_t *target = visible_label(nozzle);
+    assert(target && (!bed || visible_label(bed)));
     return lv_obj_get_parent(lv_obj_get_parent(lv_obj_get_parent(target)));
 }
 
@@ -632,7 +625,7 @@ static void check_temperature_actions(void)
     const char *off = "M104 S0|M140 S0|M106 S0";
 
     /* Opened offline: Set must not send the 0 of a slider that was never moved. */
-    assert(!heater_tap(nozzle, "") && !find_label(lv_screen_active(), "160\u00b0C"));
+    assert(!heater_tap(nozzle, "") && !visible_label("160\u00b0C"));
     lv_obj_t *slider = lv_obj_get_child(lv_obj_get_child(cards, 1), -2);
     lv_slider_set_value(slider, 55, LV_ANIM_OFF);
     lv_obj_send_event(slider, LV_EVENT_VALUE_CHANGED, NULL);
@@ -698,7 +691,7 @@ static void check_temperature_actions(void)
     observed.connected = true;
 
     assert(heater_tap(cooldown, off));
-    EXPECT_READING(manual_id, cooldown_id, !find_label(lv_screen_active(), "160\u00b0C"));
+    EXPECT_READING(manual_id, cooldown_id, !visible_label("160\u00b0C"));
     assert(find_label(cards, locale_get("temp.nozzle")));
     assert(!strstr(lv_label_get_text(caption), locale_get("print.unconfirmed")));
 
@@ -797,8 +790,8 @@ static void check_row(const char *type, const char *loaded, const char *target)
     STEP_WHILE(3000, left && strcmp(lv_label_get_text(left), loaded), pump_timers());
     EXPECT_AFTER(lv_obj_update_layout(line), left && label_reads(left, loaded));
     assert(right && label_reads(right, target));
-    assert(lv_obj_get_x(left) == lv_obj_get_x(find_label(lv_screen_active(), "Installed")));
-    assert(lv_obj_get_x(right) == lv_obj_get_x(find_label(lv_screen_active(), "File requires")));
+    assert(lv_obj_get_x(left) == lv_obj_get_x(visible_label("Installed")));
+    assert(lv_obj_get_x(right) == lv_obj_get_x(visible_label("File requires")));
 }
 
 static void open_conflict(const char *type, const char *loaded, const char *target)
@@ -843,10 +836,10 @@ static void check_unconfirmed_conflict(void)
     for (unsigned i = 0; i < sizeof(panel_languages) / sizeof(*panel_languages); ++i) {
         assert(!locale_set(panel_languages[i]));
         screen_mgr_push(&screen_print_conflict);
-        lv_obj_t *hint = find_label(lv_screen_active(), locale_get("print_conflict.check_loaded"));
+        lv_obj_t *hint = active_label("print_conflict.check_loaded");
         lv_obj_t *button = visible_button(locale_get("print_conflict.continue"));
-        lv_obj_t *last = lv_obj_get_parent(find_label(lv_screen_active(), locale_get("status.nozzle")));
-        assert(hint && button && find_label(lv_screen_active(), locale_get("material.current_unknown")));
+        lv_obj_t *last = lv_obj_get_parent(active_label("status.nozzle"));
+        assert(hint && button && active_label("material.current_unknown"));
         lv_obj_update_layout(hint);
         lv_area_t text = widget_bounds(hint);
         lv_area_t above = widget_bounds(last);
@@ -885,7 +878,7 @@ static void check_unconfirmed_conflict(void)
             material->guid, material->label);
         queue_with_material(material->guid, "", 5, nozzle, named);
         open_conflict("Material", material->label, "Imported");
-        lv_obj_t *name = find_label(lv_screen_active(), material->label);
+        lv_obj_t *name = visible_label(material->label);
         EXPECT_AFTER(lv_obj_update_layout(name), lv_label_get_long_mode(name) == LV_LABEL_LONG_MODE_WRAP);
         assert(lv_obj_get_height(name) <= lv_obj_get_height(lv_obj_get_parent(name)));
         screen_mgr_pop();
@@ -896,10 +889,10 @@ static void check_unconfirmed_conflict(void)
         "{\"type_of_change\":\"material_change\",\"index\":0,\"origin_id\":\"\","
         "\"origin_name\":\"Unknown\",\"target_id\":\"x\",\"target_name\":\"%s\"}", longest);
     queue_with_material(imported_guid, "", 5, nozzle, named);
-    EXPECT_OPEN(screen_print_conflict, find_label(lv_screen_active(), "Unknown"));
+    EXPECT_OPEN(screen_print_conflict, visible_label("Unknown"));
     check_row("Material", imported_name, longest);
     for (int side = 0; side < 2; ++side) {
-        lv_obj_t *moving = find_label(lv_screen_active(), side ? longest : imported_name);
+        lv_obj_t *moving = visible_label(side ? longest : imported_name);
         assert(lv_label_get_long_mode(moving) == LV_LABEL_LONG_MODE_SCROLL_CIRCULAR);
         assert(lv_obj_get_height(moving) == lv_font_get_line_height(&deneb_font_12));
     }
@@ -934,7 +927,7 @@ static void check_invalid_conflict(void)
     open_conflict("Nozzle", "Unknown", "Unknown");
     check_row("Material", "Unknown", "Unknown");
     FIXTURE_RESULT(lv_obj_t *button, visible_button("Continue Anyway"), lv_obj_is_disabled(button));
-    EXPECT_CLICK(button, find_label(lv_screen_active(), "Invalid job details. Cancel only."));
+    EXPECT_CLICK(button, visible_label("Invalid job details. Cancel only."));
     EXPECT_RESULT(print_conflict_close_if_answered(), 0, starts == previous_starts && aborts == previous_aborts);
     EXPECT_AFTER(click("Cancel"), aborts == previous_aborts + 1 && !deneb_pending_job_file_has_pending_default());
     assert(screen_mgr_depth() == 1);
@@ -976,7 +969,7 @@ static void check_answered_elsewhere(void)
             assert(!deneb_pending_job_file_clear_default());
             click("Continue Anyway");
         }
-        assert(find_label(lv_screen_active(), "Job changed. Close to refresh."));
+        assert(visible_label("Job changed. Close to refresh."));
         assert(print_conflict_close_if_answered() && screen_mgr_depth() == 1);
     }
     /* The record of the job that prints could not be cleared. */
@@ -991,7 +984,7 @@ static void check_answered_elsewhere(void)
     /* What became of the person's own answer stays. */
     screen_mgr_push(&screen_print_conflict);
     EXPECT_AFTER(WITH_OVERRIDE(fail_cleanup, true, false, click("Cancel")), !deneb_pending_job_file_clear_default());
-    EXPECT_RESULT(print_conflict_close_if_answered(), 0, find_label(lv_screen_active(), "Sent. Check job status."));
+    EXPECT_RESULT(print_conflict_close_if_answered(), 0, visible_label("Sent. Check job status."));
     click("Close");
     aborts = previous_aborts;
 }
@@ -1000,16 +993,16 @@ static void test_print_conflict(void)
 {
     EXPECT_RESULT(deneb_pending_job_file_clear_default(), 0, screen_print_conflict.destroy);
     queue_with_material(pla_guid, "", 1, nozzle, NULL);
-    EXPECT_SCREEN(open_conflict("Nozzle", "0.4 mm", "0.6 mm"), !find_label(lv_screen_active(), "Material"));
-    EXPECT_TAP("Continue Anyway", !starts && find_label(lv_screen_active(), "Unable to update print. Try again."));
+    EXPECT_SCREEN(open_conflict("Nozzle", "0.4 mm", "0.6 mm"), !visible_label("Material"));
+    EXPECT_TAP("Continue Anyway", !starts && visible_label("Unable to update print. Try again."));
     EXPECT_ANSWER(allow_start, true, "Continue Anyway", starts == 1 && !deneb_pending_job_file_has_conflict_default());
     assert(!*confirmed_guid); /* only the nozzle was in question */
     check_unconfirmed_conflict();
     check_answered_elsewhere();
 
     queue_with_material(pla_guid, "", 1, material, NULL);
-    EXPECT_AFTER(open_conflict("Material", "Generic PLA", "PETG"), !find_label(lv_screen_active(), "Nozzle"));
-    assert(!find_label(lv_screen_active(), locale_get("print_conflict.check_loaded")));
+    EXPECT_AFTER(open_conflict("Material", "Generic PLA", "PETG"), !visible_label("Nozzle"));
+    assert(!active_label("print_conflict.check_loaded"));
     queue_fixture(2, material, NULL);
     EXPECT_SCREEN(click("Cancel"), !aborts && lv_obj_is_disabled(visible_button("Continue Anyway")));
     click("Close");
@@ -1017,11 +1010,11 @@ static void test_print_conflict(void)
     queue_fixture(2, nozzle, material);
     open_conflict("Material", "Generic PLA", "PETG");
     check_row("Nozzle", "0.4 mm", "0.6 mm");
-    assert(find_label(lv_screen_active(), "Test.gcode"));
+    assert(visible_label("Test.gcode"));
     lv_area_t bounds = widget_bounds(visible_button("Continue Anyway"));
     assert(bounds.y2 < 240 && bounds.x2 < 320 && bounds.y1 > 160);
     queue_fixture(2, material, NULL);
-    EXPECT_TAP("Continue Anyway", starts == 1 && find_label(lv_screen_active(), "Job changed. Close to refresh."));
+    EXPECT_TAP("Continue Anyway", starts == 1 && visible_label("Job changed. Close to refresh."));
     click("Close");
 
     screen_mgr_push(&screen_print_conflict);
@@ -1031,14 +1024,14 @@ static void test_print_conflict(void)
 
     queue_fixture(4, material, NULL);
     screen_mgr_push(&screen_print_conflict);
-    EXPECT_ANSWER(fail_cleanup, true, "Cancel", aborts == 3 && find_label(lv_screen_active(), "Sent. Check job status."));
+    EXPECT_ANSWER(fail_cleanup, true, "Cancel", aborts == 3 && visible_label("Sent. Check job status."));
     assert(deneb_pending_job_file_has_conflict_default());
     fail_cleanup = false;
     click("Close");
     for (int cancel = 0; cancel <= 1; ++cancel) {
         screen_mgr_push(&screen_print_conflict);
         EXPECT_SCREEN(click(cancel ? "Cancel" : "Continue Anyway"), starts == 1 && aborts == 3);
-        assert(find_label(lv_screen_active(), "Unconfirmed. Check job status."));
+        assert(visible_label("Unconfirmed. Check job status."));
         click("Close");
     }
     assert(deneb_pending_job_file_clear_default() == 0);
@@ -1069,7 +1062,7 @@ static void test_print_conflict(void)
                   "\"origin_name\":\"print_core_change\",\"target_name\":\"\"}", NULL);
     FIXTURE_OUTPUT(deneb_pending_job_file_t job, !deneb_pending_job_file_load_conflict_default(&job));
     assert(!strcmp(job.material.loaded, "print_core_change") && !job.nozzle.required);
-    EXPECT_AFTER(open_conflict("Material", "Generic PLA", "Unknown"), !find_label(lv_screen_active(), "Nozzle"));
+    EXPECT_AFTER(open_conflict("Material", "Generic PLA", "Unknown"), !visible_label("Nozzle"));
     assert(unlink(DENEB_PENDING_JOB_PATH) == 0);
     EXPECT_SCREEN(click("Continue Anyway"), starts == 1 && aborts == cancelled);
     click("Close");
@@ -1078,7 +1071,7 @@ static void test_print_conflict(void)
     lose_start_reply = true;
     for (int attempt = 0; attempt < 2; ++attempt) {
         screen_mgr_push(&screen_print_conflict);
-        EXPECT_TAP("Continue Anyway", starts == 2 && find_label(lv_screen_active(), "Unconfirmed. Check job status."));
+        EXPECT_TAP("Continue Anyway", starts == 2 && visible_label("Unconfirmed. Check job status."));
         assert(lv_obj_is_disabled(visible_button("Continue Anyway")));
         click("Close");
         lose_start_reply = false;
@@ -1135,8 +1128,7 @@ static void start_load(int target)
     lv_obj_t *done = visible_button(locale_get("material.done"));
     assert(lv_obj_is_disabled(done));
     EXPECT_READING(material_phase, DENEB_MATERIAL_PHASE_PARK, lv_obj_is_disabled(done));
-    assert(active_label("material.parking"));
-    assert(!active_label("material.load_running"));
+    EXPECT_FLAG(active_label("material.parking"), true, !active_label("material.load_running"));
     unsigned sent = material_requests;
     EXPECT_CLICK(done, material_requests == sent);
     EXPECT_READING(material_phase, DENEB_MATERIAL_PHASE_FEED, !lv_obj_is_disabled(done));
@@ -1196,8 +1188,7 @@ static void propose_for(const char *selected, const char *older, int degrees, co
     if (unreadable)
         atomic_store(&settings_unreadable, true);
     click(locale_get("material.load_change"));
-    expect_proposal(degrees);
-    assert(active_label(message));
+    EXPECT_SCREEN(expect_proposal(degrees), active_label(message));
 }
 
 static void adjust_material_target(int degrees)
@@ -1245,8 +1236,7 @@ static void check_material_change(void)
     EXPECT_READING(plate_id, 7, active_label("level.plate"));
     assert(lv_obj_is_disabled(visible_button(locale_get("temp.set"))));
     observed.plate_id = 0;
-    expect_proposal(210);
-    assert(active_label("material.choose_first"));
+    EXPECT_SCREEN(expect_proposal(210), active_label("material.choose_first"));
     click(LV_SYMBOL_LEFT);
     open_material_action(pla_guid, abs_guid, "material.load_change");
 
@@ -1318,7 +1308,7 @@ static void check_material_change(void)
         open_material_action(imported ? imported_guid : longest->guid, "", "material.load_change");
         complete_load(imported ? imported_temp : longest->print_temp_c);
         EXPECT_SCREEN(look_up_again(), asks_for(name));
-        lv_obj_t *label = find_label(lv_screen_active(), name);
+        lv_obj_t *label = visible_label(name);
         assert(lv_label_get_long_mode(label) == LV_LABEL_LONG_MODE_SCROLL_CIRCULAR);
         assert(lv_obj_get_height(label) == lv_font_get_line_height(&deneb_font_12));
         assert(imported || width <= lv_obj_get_content_width(label));
@@ -1641,8 +1631,7 @@ static void check_change_before_start(void)
     EXPECT_AFTER(queue_fixture(7, unconfirmed_pla, NULL), print_conflict_has_pending());
     screen_mgr_push(&screen_print_conflict);
     EXPECT_TAP(locale_get("material.change"), showing(screen_material_workflow.name) && screen_mgr_depth() == 3);
-    assert(!print_conflict_has_pending());
-    assert(active_label("material.ready_to_move"));
+    EXPECT_FLAG(print_conflict_has_pending(), false, active_label("material.ready_to_move"));
     expect_move("set", 0, 250);
     click(LV_SYMBOL_LEFT); /* also ends the heating */
     assert(!expected_count && !print_conflict_has_pending());
@@ -1703,8 +1692,7 @@ static void check_unload_without_save(void)
         nozzle_save_result = failures[i].result;
         for (int load = 0; load < 2; ++load) {
             click(locale_get(load ? "material.load_short" : "material.unload_short"));
-            assert(material_requests == sent && !*nozzle_guid);
-            assert(active_label(failures[i].text));
+            EXPECT_FLAG(material_requests == sent && !*nozzle_guid, true, active_label(failures[i].text));
             EXPECT_SCREEN(tick_count(1), active_label(failures[i].text));
             assert(lv_obj_is_visible(material_slider()));
         }
@@ -1729,17 +1717,16 @@ int main(int argc, char **argv)
     EXPECT_SCREEN(advance_ui(250), state_reads == reads_on_reveal);
     EXPECT_SCREEN(advance_ui(250), state_reads == reads_on_reveal + 1 && root_refreshes == 2);
     unsigned visible = tick_count(8);
-    assert(find_label(lv_screen_active(), "23 seconds"));
+    assert(visible_label("23 seconds"));
 
     screen_mgr_push(&screen_material);
     observed.time_left = 24;
     unsigned covered = tick_count(8);
     observed.time_left = 25;
     click(LV_SYMBOL_LEFT);
-    bool immediate = find_label(lv_screen_active(), "25 seconds") != NULL;
+    bool immediate = visible_label("25 seconds") != NULL;
     if (!measure_only) {
-        assert(visible == 8 && covered == 0 && immediate);
-        assert(tick_count(1) == 1);
+        EXPECT_FLAG(visible == 8 && covered == 0 && immediate, true, tick_count(1) == 1);
     }
 
     screen_mgr_push(&screen_language);
@@ -1751,10 +1738,10 @@ int main(int argc, char **argv)
     unsigned rebuilt_covered = tick_count(8);
     observed.time_left = 27;
     click(LV_SYMBOL_LEFT);
-    bool rebuilt_immediate = find_label(lv_screen_active(), "27 seconds") != NULL;
+    bool rebuilt_immediate = visible_label("27 seconds") != NULL;
     if (!measure_only) {
         assert(rebuild == 0 && rebuilt_covered == 0 && rebuilt_immediate);
-        EXPECT_FLAG(find_label(lv_screen_active(), locale_get(reading_screen.name)), true, tick_count(1) == 1);
+        EXPECT_FLAG(active_label(reading_screen.name), true, tick_count(1) == 1);
     }
     printf("State reads in 4 simulated seconds: visible=%u covered=%u rebuilt_covered=%u; "
            "rebuild_reads=%u immediate=%d rebuilt_immediate=%d\n",
@@ -1764,8 +1751,8 @@ int main(int argc, char **argv)
     card = DENEB_SD_CHANGED;
     card_token = 123;
     compatible = false;
-    EXPECT_OPEN(screen_print, !find_label(lv_screen_active(), locale_get("storage.use")));
-    assert(find_label(lv_screen_active(), locale_get("storage.reformat")));
+    EXPECT_OPEN(screen_print, !active_label("storage.use"));
+    assert(active_label("storage.reformat"));
     EXPECT_SCREEN(INPUT_STEP(compatible, true, click(locale_get("admin.format"))), warnings == 1 && !card_accepts);
     EXPECT_SCREEN(click(locale_get("admin.format")), warnings == 2 && !card_accepts);
     lv_obj_t *use = visible_button(locale_get("storage.use"));
@@ -1779,12 +1766,12 @@ int main(int argc, char **argv)
     assert(lv_obj_get_width(lv_obj_get_child(format, 0)) <= lv_obj_get_width(format));
     card_token++;
     EXPECT_SCREEN(click(locale_get("storage.use")), card_accepts == 1 && card == DENEB_SD_CHANGED);
-    assert(find_label(lv_screen_active(), locale_get("storage.failed")));
-    assert(!find_label(lv_screen_active(), locale_get("admin.format")));
-    assert(!find_label(lv_screen_active(), locale_get("storage.use")));
+    assert(active_label("storage.failed"));
+    assert(!active_label("admin.format"));
+    assert(!active_label("storage.use"));
     click(LV_SYMBOL_REFRESH);
     EXPECT_SCREEN(click(locale_get("storage.use")), card_accepts == 2 && card == DENEB_SD_READY);
-    assert(!find_label(lv_screen_active(), locale_get("storage.use")));
+    assert(!active_label("storage.use"));
 
     display_thread = pthread_self();
     observed.nozzle_temp_cur = 100.0f;
@@ -1811,7 +1798,7 @@ int main(int argc, char **argv)
     assert(lv_obj_is_disabled(load));
     assert(lv_obj_is_disabled(visible_button(locale_get("material.unload_short"))));
     assert(!lv_obj_is_disabled(visible_button(locale_get("material.stop"))));
-    assert(find_label(lv_screen_active(), locale_get("status.wait")));
+    assert(active_label("status.wait"));
     publish_material_sample();
     show_steps(false);
     EXPECT_SCREEN(click(locale_get("material.unload_short")), lv_obj_is_disabled(load));
@@ -1832,7 +1819,7 @@ int main(int argc, char **argv)
     observed.material_sample_ms = 0;
     observed.current_req[0] = 0;
     tick_count(1);
-    EXPECT_SCREEN(click(LV_SYMBOL_LEFT), find_label(lv_screen_active(), locale_get("material.set_target")));
+    EXPECT_SCREEN(click(LV_SYMBOL_LEFT), active_label("material.set_target"));
     assert(cancel_requests == 1);
     click(LV_SYMBOL_LEFT);
 
@@ -1851,7 +1838,7 @@ int main(int argc, char **argv)
     EXPECT_SCREEN(click(locale_get("material.feed")), lv_obj_is_disabled(feed));
     assert(lv_obj_is_disabled(retract));
     observed.manual_state = DENEB_MANUAL_COMPLETE;
-    EXPECT_AFTER(publish_material_sample(), find_label(lv_screen_active(), locale_get("material.step_ready")));
+    EXPECT_AFTER(publish_material_sample(), active_label("material.step_ready"));
     click(locale_get("material.retract"));
     observed.manual_state = DENEB_MANUAL_COMPLETE;
     tick_count(1);
@@ -1892,7 +1879,7 @@ int main(int argc, char **argv)
         click(locale_get("material.load_change"));
         expect_proposal(imported[i].shown);
         assert(atomic_load(&card_reads) == imported[i].reads && material_requests == 7);
-        assert(!find_label(lv_screen_active(), locale_get("material.old_hotter")) ==
+        assert(!active_label("material.old_hotter") ==
                (imported[i].in_nozzle == NULL || !*imported[i].in_nozzle || imported[i].shown == 210));
         click(LV_SYMBOL_LEFT);
     }
@@ -1915,7 +1902,7 @@ int main(int argc, char **argv)
     assert(label_reads(lv_obj_get_child(load, 0), locale_get("material.done")));
     EXPECT_SCREEN(tick_count(1), lv_obj_is_disabled(load));
     assert(label_reads(lv_obj_get_child(load, 0), locale_get("material.load_short")));
-    EXPECT_AFTER(click(LV_SYMBOL_LEFT), find_label(lv_screen_active(), locale_get("material.move_unconfirmed")));
+    EXPECT_AFTER(click(LV_SYMBOL_LEFT), active_label("material.move_unconfirmed"));
     assert(cancel_requests == 1);
     puts("Covered Material workflow: completion, timeout and cancellation verified");
 

@@ -81,8 +81,7 @@ WRAP_HOST_CALL(pid_t, waitpid, pid_t pid, int *status, int options)
     if (lose_status && result > 0 && !--lose_status) {
         /* Only a normal reply carries a status. A save that reaps without
          * one has timed out and killed the child it was meant to lose. */
-        assert(status && WIFEXITED(*status) && !WEXITSTATUS(*status));
-        return fail_syscall(ECHILD);
+        return FIXTURE_REPLY(status && WIFEXITED(*status) && !WEXITSTATUS(*status), fail_syscall(ECHILD));
     }
     return result;
 }
@@ -323,8 +322,7 @@ static lv_obj_t *setup_page(void)
     lv_obj_t *left = lv_obj_get_child(buttons, 0);
     FIXTURE_RESULT(lv_obj_t *right, lv_obj_get_child(buttons, 1), lv_obj_get_x2(left) < lv_obj_get_x(right));
     assert(lv_obj_get_width(lv_obj_get_child(left, 0)) <= lv_obj_get_width(left));
-    assert(lv_obj_get_width(lv_obj_get_child(right, 0)) <= lv_obj_get_width(right));
-    return root;
+    return FIXTURE_REPLY(lv_obj_get_width(lv_obj_get_child(right, 0)) <= lv_obj_get_width(right), root);
 }
 
 /* -2 and -1 are the lower buttons, -3 is the storage choice. */
@@ -482,8 +480,7 @@ static void test_lost_light_command(void)
             assert(saved.enabled && saved.brightness == 63);
             lv_slider_set_value(page.slider, 63, LV_ANIM_OFF);
         }
-        lost_light_call = 0;
-        EXPECT_CLICK(page.on, light_calls == 2 && !strcmp(light_command[1], "M142 w161"));
+        EXPECT_CLICK_WITH(page.on, lost_light_call, 0, light_calls == 2 && !strcmp(light_command[1], "M142 w161"));
         assert(lv_color_eq(lv_obj_get_style_bg_color(page.on, 0), lv_color_hex(UI_COLOR_PRIMARY)));
     }
     screen_mgr_pop();
@@ -502,14 +499,12 @@ static void test_light_recovery(void)
     assert(label_reads(lv_obj_get_child(lv_obj_get_parent(page.slider), 0), "Brightness: 63%"));
     assert(label_reads(page.label, "Save failed"));
     light_calls = 0;
-    reject_light_call = 2;
-    EXPECT_CLICK(page.off, light_calls == 2 && !strcmp(light_command[0], "M142 w0"));
+    EXPECT_CLICK_WITH(page.off, reject_light_call, 2, light_calls == 2 && !strcmp(light_command[0], "M142 w0"));
     assert(!strcmp(light_command[1], "M142 w161"));
     check_light_warning(page, "Light unknown. Choose On or Off.");
     reject_light_call = 0;
     assert(!unlink("fail-commit"));
-    light_calls = 0;
-    EXPECT_CLICK(page.on, light_calls == 1 && !strcmp(light_command[0], "M142 w161"));
+    EXPECT_CLICK_WITH(page.on, light_calls, 0, light_calls == 1 && !strcmp(light_command[0], "M142 w161"));
     assert(label_reads(page.label, "Saved: on at 63%"));
     screen_mgr_pop();
 
@@ -551,8 +546,7 @@ static void review_nozzle(lv_obj_t *button, bool confirm, const char *expected)
     EXPECT_CLICK(button, showing("confirm.title"));
     lv_obj_t *page = lv_obj_get_child(lv_screen_active(), -1);
     lv_obj_t *details = lv_obj_get_child(lv_obj_get_child(page, 1), 0);
-    assert(label_reads(details, "0.6 mm"));
-    assert(fixture_missing("deneb.system.nozzle_size"));
+    EXPECT_LABEL(details, "0.6 mm", fixture_missing("deneb.system.nozzle_size"));
     EXPECT_CLICK(lv_obj_get_child(page, confirm ? -1 : -2), showing("settings.nozzle_size"));
     page = lv_obj_get_child(lv_screen_active(), -1);
     assert(label_reads(lv_obj_get_child(lv_obj_get_child(page, -1), 0), expected));
@@ -587,8 +581,7 @@ static void test_setup(void)
         alarm(6);
         send_click(lv_obj_get_child(languages, 1));
         alarm(0);
-        assert(!strcmp(locale_current(), "en"));
-        assert(label_reads(lv_obj_get_child(languages, -1), failures[i].message));
+        EXPECT_STRING(locale_current(), "en", label_reads(lv_obj_get_child(languages, -1), failures[i].message));
         assert(waitpid(-1, NULL, WNOHANG) < 0 && errno == ECHILD);
         expect_presence("deneb.system.language", failures[i].committed);
         assert(!unlink(failures[i].flag));

@@ -157,8 +157,7 @@ static void test_command_parse(void)
     EXPECT_TEMPERATURES(cmd.bed_target, 60.0f, cmd.head_target, 210.0f);
 
     EXPECT_RESULT(deneb_command_parse("BOGUS<{}", &cmd), 0, cmd.type == DENEB_COMMAND_UNKNOWN);
-    assert(strcmp(cmd.verb, "BOGUS") == 0);
-    assert(deneb_command_parse("BOGUS", &cmd) < 0);
+    EXPECT_STRING(cmd.verb, "BOGUS", deneb_command_parse("BOGUS", &cmd) < 0);
 }
 
 /* The JSON and IPC formatters return the payload length, excluding the NUL. */
@@ -1215,8 +1214,7 @@ static void test_job_streamer_policy(void)
     assert(svc.flow.sent_count == sent_before_unplug);
     assert(!svc.status.fault && svc.status.state != DENEB_PRINT_STATE_ERROR);
     assert(svc.status.error.code == DENEB_ERROR_JOB_UNREADABLE);
-    assert(!strcmp(svc.status.error.detail, "job stream read failed"));
-    assert(deneb_job_streamer_poll(&streamer) == -2);
+    EXPECT_STRING(svc.status.error.detail, "job stream read failed", deneb_job_streamer_poll(&streamer) == -2);
     assert(!svc.job_active && svc.job_stream.fd < 0 && !svc.heater_wait.active);
 
     EXPECT_AFTER(write_text_fixture(path, ""), open_test_stream(&svc, path) == 0);
@@ -1478,8 +1476,7 @@ static int macro_runner_fake_abort(void *ctx)
 static int macro_runner_fake_wait(void *ctx, long long timeout_ms)
 {
     macro_runner_fake_t *fake = (macro_runner_fake_t *)ctx;
-    assert(timeout_ms == DENEB_MACRO_RUNNER_WINDOW_TIMEOUT_MS);
-    return fake->fail_wait ? -1 : 0;
+    return FIXTURE_REPLY(timeout_ms == DENEB_MACRO_RUNNER_WINDOW_TIMEOUT_MS, fake->fail_wait ? -1 : 0);
 }
 
 static int macro_runner_fake_send(void *ctx, const char *line)
@@ -1894,8 +1891,7 @@ static void expect_print_dispatch(const deneb_print_action_plan_t *plan,
     assert(fake.pause.calls == (kind == DENEB_PRINT_ACTION_PLAN_PAUSE));
     assert(fake.resume.calls == (kind == DENEB_PRINT_ACTION_PLAN_RESUME));
     assert(fake.abort.calls == (kind == DENEB_PRINT_ACTION_PLAN_ABORT));
-    assert(fake.stop.calls == (kind == DENEB_PRINT_ACTION_PLAN_STOP));
-    assert(fake.clear_pending.calls == clear_pending);
+    EXPECT_RESULT(fake.stop.calls, (kind == DENEB_PRINT_ACTION_PLAN_STOP), fake.clear_pending.calls == clear_pending);
 
     if (kind != DENEB_PRINT_ACTION_PLAN_STOP)
         return;
@@ -1962,8 +1958,7 @@ static void test_print_action_plans(void)
 static void expect_context_flags(deneb_print_context_flags_t flags,
                                  bool active, bool preparing, bool stoppable)
 {
-    assert(!!flags.has_active_context == active);
-    assert(!!flags.has_preparing_context == preparing);
+    EXPECT_FLAG(flags.has_active_context, active, !!flags.has_preparing_context == preparing);
     assert(!!flags.has_stoppable_context == stoppable);
 }
 
@@ -3312,8 +3307,7 @@ static void test_status_payload_helpers(void)
                           "\"denebActive\":true";
     size_t json_len = sizeof(frames) - sizeof("\"denebActive\":true");
     assert(deneb_status_payload_parse_span(frames, json_len, &payload) == 0);
-    assert(strcmp(payload.file, "cube\"one.gcode") == 0);
-    assert(payload.pos_x == 2.5f);
+    EXPECT_STRING(payload.file, "cube\"one.gcode", payload.pos_x == 2.5f);
     assert(payload.time_total == 200 && payload.time_left == 0);
     assert(!payload.has_native_active && !payload.has_error);
 
@@ -3375,8 +3369,7 @@ static void test_status_state_helpers(void)
 } while (0)
 
     NEXT_REPORT(2234, &stop_guard, HOME_REPORT("210") ",\"denebActive\":true,\"denebStopAllowed\":true}");
-    assert(strcmp(state.filename, "cube.gcode") == 0);
-    assert(strcmp(retained, "cube.gcode") == 0);
+    EXPECT_STRING(state.filename, "cube.gcode", strcmp(retained, "cube.gcode") == 0);
     assert(stop_guard.in_flight);
 
     NEXT_REPORT(3234, &stop_guard,
@@ -4227,8 +4220,7 @@ static void test_pending_job_registration_policy(void)
     write_text_fixture(plain_path, "G28\n");
 
     EXPECT_REGISTRATION(plain_path, 123, registration, registration.job.tracker == 123);
-    assert(registration.change_count == 0);
-    assert(registration.should_start_immediately);
+    EXPECT_RESULT(registration.change_count, 0, registration.should_start_immediately);
     int start_lock = -1;
     EXPECT_RESULT(deneb_pending_job_registration_write_default(&registration, &start_lock), 0, start_lock >= 0);
     assert(deneb_pending_job_file_lock(DENEB_PENDING_JOB_PATH) < 0);
@@ -4269,8 +4261,7 @@ static void test_pending_job_registration_policy(void)
     EXPECT_STRING(registration.job.nozzle_id, "0.8 mm", strcmp(registration.job.source, "Digital Factory") == 0);
     EXPECT_STRING(registration.job.uuid, "01234567-89ab-cdef-0123-456789abcdef",
         strcmp(registration.job.cloud_job_id, "cloud-job-456") == 0);
-    assert(registration.change_count >= 1);
-    assert(!registration.should_start_immediately);
+    EXPECT_FLAG(registration.change_count >= 1, true, !registration.should_start_immediately);
     EXPECT_RESULT(deneb_pending_job_registration_write_default(&registration, &start_lock), 0, start_lock == -1);
     int queue_fd = checked_fd(deneb_pending_job_file_lock(DENEB_PENDING_JOB_PATH));
     deneb_pending_job_action_plan_t start = {
@@ -4525,8 +4516,7 @@ static void test_material_catalog_helpers(void)
     int version = -1;
 
     assert(strcmp(DENEB_MATERIAL_CATALOG_DIR, "/home/3D/deneb-materials") == 0);
-    assert(strcmp(DENEB_MATERIAL_IMPORT_USB_ROOT, "/mnt/sda1") == 0);
-    assert(DENEB_MATERIAL_IMPORT_MAX_DEPTH == 4);
+    EXPECT_STRING(DENEB_MATERIAL_IMPORT_USB_ROOT, "/mnt/sda1", DENEB_MATERIAL_IMPORT_MAX_DEPTH == 4);
     assert(deneb_material_catalog_file_is_candidate("profile.xml"));
     assert(deneb_material_catalog_file_is_candidate("profile.fdm_material"));
     assert(deneb_material_catalog_file_is_candidate("profile.material"));
@@ -4837,8 +4827,7 @@ static int start_service_job(deneb_print_service_t *svc, job_request_t *request,
     int parsed = deneb_command_parse(request->frame, &request->cmd);
     if (parsed)
         fprintf(stderr, "Invalid test frame %s\n", request->frame);
-    assert(parsed == 0);
-    return send_job_request(svc, request);
+    return FIXTURE_REPLY(parsed == 0, send_job_request(svc, request));
 }
 
 static void test_abort_clears_status(void)
@@ -5613,8 +5602,7 @@ static int start_faulted_fixture(deneb_print_service_t *svc, uint8_t shutdown[3]
     poll_faulted(svc);
     for (size_t i = 0; i < 3; ++i)
         shutdown[i] = expect_controller_command(peer, shutdown_commands[i]);
-    assert(controller_quiet(peer));
-    return peer;
+    return FIXTURE_REPLY(controller_quiet(peer), peer);
 }
 
 static void check_cooling(deneb_print_service_t *svc, int peer, uint8_t seq,
@@ -6086,8 +6074,7 @@ static void test_pause_rejects_periodic_position_report(void)
     assert(answer_command(&svc, peer, "M400", NULL) > 0);
     assert(answer_command(&svc, peer, "M104 S0", NULL) > 0);
     EXPECT_SERVICE(&svc, answer_command(&svc, peer, "M114", NULL) > 0, svc.pause_position_probe_pending);
-    assert(!svc.paused_position_valid);
-    assert(controller_quiet(peer));
+    EXPECT_FLAG(svc.paused_position_valid, false, controller_quiet(peer));
 
     /* Temperature polling continues, but cannot send another position request. */
     assert(poll_motion_at(&svc, 1080) == 0);
@@ -6404,8 +6391,7 @@ static void test_home_distance_parser(void)
     FIXTURE_STATUS(status);
     assert(deneb_status_parse_marlin_line(&status, "G28 home-distance X:0.12 Y:-0.25 Z:1.50") == DENEB_PARSE_HOME_DISTANCE);
     EXPECT_FLAG(status.home_distance_valid, true, status.home_x > 0.11f && status.home_x < 0.13f);
-    assert(status.home_y < -0.24f && status.home_y > -0.26f);
-    assert(status.home_z > 1.49f && status.home_z < 1.51f);
+    EXPECT_FLAG(status.home_y < -0.24f && status.home_y > -0.26f, true, status.home_z > 1.49f && status.home_z < 1.51f);
     EXPECT_FRAME(&status, frame, strstr(frame, "\"homeDistanceValid\":true") != NULL);
 }
 
@@ -6454,8 +6440,7 @@ static void test_flow_control(void)
     assert(flow.handling_resend);
     EXPECT_AFTER(seq = resend, deneb_flow_handle_response(&flow, sync, &resend) == 0);
     EXPECT_RESULT(deneb_flow_get_resend_packet(&flow, seq, packet, sizeof(packet), &written), 0, written == 13);
-    assert(packet[0] == 0xff);
-    assert(packet[1] == 0xff);
+    EXPECT_RESULT(packet[0], 0xff, packet[1] == 0xff);
     assert(packet[2] == initial + 1);
     EXPECT_RESULT(packet[3], 7, memcmp(packet + 4, "G28 X Y", 7) == 0);
     EXPECT_RESULT(feed_sync(&flow, sync, &resend, 'o', initial + 1, 5), 1, !flow.handling_resend);
@@ -6576,8 +6561,7 @@ static void test_service_startup_status_probe(void)
     /* Cancelling a queued job does not need the adjustment to drain. */
     assert(IPC_REPLY(&svc, "CHECK_IDLE<{}", reply) == 0);
     EXPECT_REFUSED(&svc, format_idle, reply, reply_result(reply) == DENEB_COMMAND_STALE);
-    assert(poll_after_ack(&svc, peer, light, NULL) > 0);
-    assert(IPC_REPLY(&svc, format_idle, reply) == 0);
+    EXPECT_POSITIVE(poll_after_ack(&svc, peer, light, NULL), IPC_REPLY(&svc, format_idle, reply) == 0);
     assert(IPC_REPLY(&svc, "CHECK_IDLE<{}", reply) == 0);
 
     close_controller_fixture(&svc, peer);
@@ -6769,8 +6753,7 @@ static void test_service_status_probe_waits_for_busy_flow(void)
 {
     FIXTURE_CONTROLLER(svc, peer, start_active_controller_fixture(&svc));
 
-    assert(poll_motion_at(&svc, 0) == 0);
-    assert(deneb_motion_sender_send_gcode(&svc.flow, &svc.serial, 1, "G1 X32") == 0);
+    EXPECT_RESULT(poll_motion_at(&svc, 0), 0, deneb_motion_sender_send_gcode(&svc.flow, &svc.serial, 1, "G1 X32") == 0);
     uint8_t move = expect_controller_command(peer, "G1 X32");
     assert(poll_motion_at(&svc, 2000) == 0);
     EXPECT_FLAG(controller_quiet(peer), true, deneb_flow_inflight(&svc.flow) == 1);
@@ -7617,8 +7600,7 @@ static void test_scoped_manual_cancel(void)
     assert(send_ipc_frame(&svc, cancel) == 0);
     EXPECT_AFTER(drain_manual_abort(&svc), svc.status.manual_state == DENEB_MANUAL_CANCELLED);
 
-    assert(send_ipc_frame(&svc, "GCODE<[\"G1 X20\"]") == 0);
-    assert(send_ipc_frame(&svc, cancel) < 0);
+    EXPECT_RESULT(send_ipc_frame(&svc, "GCODE<[\"G1 X20\"]"), 0, send_ipc_frame(&svc, cancel) < 0);
     assert(svc.gcode_queue_active && svc.status.manual_state == DENEB_MANUAL_RUNNING);
     assert(deneb_job_control_abort(&svc, reply, sizeof(reply)) == 0);
     drain_manual_abort(&svc);

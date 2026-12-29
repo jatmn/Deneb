@@ -211,8 +211,7 @@ static int send_request(const char *head, const char *content)
         "Content-Type: multipart/form-data; boundary=fixture\r\n" : "", content);
     int fd = checked_fd(socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0));
     SLEEP_WHILE(connect(fd, (struct sockaddr *)&addr, sizeof(addr)), 1000);
-    assert(send(fd, text, (size_t)len, 0) == len);
-    return fd;
+    return FIXTURE_REPLY(send(fd, text, (size_t)len, 0) == len, fd);
 }
 
 /* Status and Cancel get their answers while that read waits for the card. */

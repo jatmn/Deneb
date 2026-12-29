@@ -80,8 +80,7 @@ static unsigned find_brand(const material_browser_t *b, const char *brand)
     unsigned i = 0;
     while (i < b->count && strcmp(b->entries[i].brand, brand))
         ++i;
-    assert(i < b->count);
-    return i;
+    return FIXTURE_REPLY(i < b->count, i);
 }
 
 static void add_material(const char *color)
@@ -444,8 +443,7 @@ static void test_material_save(const material_browser_t *b, const deneb_material
     alarm(0);
     /* The page still shows another selection than the stored one. */
     snprintf(selected, sizeof(selected), "%s", deneb_print_profile_material_choice(3)->guid);
-    assert(browser_save(b, entry, selected, false) == MATERIAL_STALE && !leases);
-    assert(fixture_missing("uci.log"));
+    EXPECT_FLAG(browser_save(b, entry, selected, false) == MATERIAL_STALE && !leases, true, fixture_missing("uci.log"));
     snprintf(selected, sizeof(selected), "%s", DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID);
     create_flag("lose-card");
     assert(browser_save(b, entry, selected, false) == MATERIAL_SAVED_CARD_LOST && !leases);
@@ -738,8 +736,7 @@ static void test_many_profiles(void)
     material_browser_t b = {0};
     EXPECT_AFTER(browser_load(&b), !b.limited && b.count == deneb_print_profile_material_choice_count() + 120);
     FIXTURE_RESULT(material_page_t page, browser_page(&b), page.pages == 3 && page.count == MATERIAL_PAGE_SIZE);
-    b.page[0] = 2;
-    EXPECT_AFTER(page = browser_page(&b), page.count == 42 - 2 * MATERIAL_PAGE_SIZE);
+    EXPECT_AFTER(INPUT_STEP(b.page[0], 2, page = browser_page(&b)), page.count == 42 - 2 * MATERIAL_PAGE_SIZE);
     assert(!strcmp(browser_row(&b, page.rows[page.count - 1]), "Ultimaker"));
     const char *text[MAX_ROWS];
     FIXTURE_OUTPUT(unsigned index[MAX_ROWS], list_rows(&b, text, index) == 42);

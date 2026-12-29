@@ -61,8 +61,7 @@ static void run_level_step(deneb_print_service_t *svc, unsigned index, uint64_t 
     assert(!step(svc, index, previous));
     size_t i = 0;
     if (expect_reset) {
-        assert(!strcmp(svc->gcode_queue[i++], "G90"));
-        assert(!strcmp(svc->gcode_queue[i++], "M206 X0 Y0 Z0"));
+        EXPECT_STRING(svc->gcode_queue[i++], "G90", !strcmp(svc->gcode_queue[i++], "M206 X0 Y0 Z0"));
     }
     assert(!strcmp(svc->gcode_queue[i++], "G90"));
     if (first || finish) {
@@ -77,8 +76,7 @@ static void run_level_step(deneb_print_service_t *svc, unsigned index, uint64_t 
     assert(!strcmp(svc->gcode_queue[i++], "M400"));
     EXPECT_WHEN(finish, !strcmp(svc->gcode_queue[i++], "M18"));
     /* The service adds a final drain after the macro's own stop. */
-    assert(!strcmp(svc->gcode_queue[i++], "M400"));
-    assert(i == svc->gcode_queue_count);
+    EXPECT_STRING(svc->gcode_queue[i++], "M400", i == svc->gcode_queue_count);
     drain(svc);
 }
 
