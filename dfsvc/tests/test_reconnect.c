@@ -64,14 +64,12 @@ static void *delayed_disconnect(void *output)
 
 /* Count writes independently from the file contents. A failed close
  * leaves an empty file and cannot satisfy a later cache hit. */
-static void check_status_write(int state, const char *expected)
-{
-    static int cached = -1;
+FIXTURE_SEQUENCE(void check_status_write(int state, const char *expected), expected,
+    static int cached = -1,
     int before = g_status_close_count;
     EXPECT_AFTER(write_status_file(state, ""), g_status_close_count == before + (state != cached));
     EXPECT_FILE_TEXT(g_test_status_file, 128, expected);
-    cached = *expected ? state : -1;
-}
+    cached = *expected ? state : -1)
 
 static void connect_report(bool fail_first)
 {
@@ -79,9 +77,8 @@ static void connect_report(bool fail_first)
     check_status_write(DF_STATE_CONNECTED, "state=connected\n");
 }
 
-static void reconnect_cycles(void *input, void *output)
-{
-    unsigned baseline = count_fd_entries(false);
+FIXTURE_SEQUENCE(void reconnect_cycles(void *input, void *output), input && output,
+    unsigned baseline = count_fd_entries(false),
     bool want = false, requested = false;
     for (int i = 0; i < 256; ++i) {
         char *cycle_bridge = fixture_text(48, "deneb/df-bridge/%d", 1000 + i);
@@ -97,8 +94,7 @@ static void reconnect_cycles(void *input, void *output)
         expect_reply(output, cycle_bridge);
         check_status_write(DF_STATE_DISCONNECTED, "state=disconnected\n");
         assert(count_fd_entries(false) == baseline);
-    }
-}
+    })
 
 int main(void)
 {

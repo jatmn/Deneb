@@ -12,15 +12,8 @@ if [ "$#" -ne 0 ]; then
     exit 2
 fi
 
-repo_root=$(cd "$(dirname "$0")/.." && pwd)
-lodepng_dir=$repo_root/common/lodepng
-work_dir=$(mktemp -d)
-trap 'rm -rf "$work_dir"' EXIT
-
-fail() {
-    echo "png-to-rgb565 self-test: $*" >&2
-    exit 1
-}
+# shellcheck source=tools/fixture-pixels.sh
+. "$(dirname "$0")/fixture-pixels.sh"
 
 cat > "$work_dir/fixture.c" <<'EOF'
 #include <stdio.h>
@@ -112,12 +105,8 @@ EOF
 cc -O2 -DLODEPNG_NO_COMPILE_DECODER -DLODEPNG_NO_COMPILE_DISK -DLODEPNG_NO_COMPILE_CPP \
     -I"$lodepng_dir" -o "$work_dir/fixture" "$work_dir/fixture.c" "$lodepng_dir/lodepng.c"
 # Compile the decoder once for the boot and Home converters.
-decoder_cc() {
-    cc -O2 -DLODEPNG_NO_COMPILE_ENCODER -DLODEPNG_NO_COMPILE_DISK -DLODEPNG_NO_COMPILE_CPP \
-        -I"$lodepng_dir" "$@"
-}
-decoder_cc -c "$lodepng_dir/lodepng.c" -o "$work_dir/decoder.o"
-decoder_cc -o "$work_dir/png-to-rgb565" "$repo_root/tools/png-to-rgb565.c" "$work_dir/decoder.o"
+decoder_cc -DLODEPNG_NO_COMPILE_DISK -c "$lodepng_dir/lodepng.c" -o "$work_dir/decoder.o"
+decoder_cc -DLODEPNG_NO_COMPILE_DISK -o "$work_dir/png-to-rgb565" "$repo_root/tools/png-to-rgb565.c" "$work_dir/decoder.o"
 
 accepted='rgb-0 rgb-1 rgb-2 rgb-3 rgb-4 rgb-mixed rgba-0 rgba-1 rgba-2 rgba-3 rgba-4 rgba-mixed'
 rejected='depth16 grey interlaced small home badcrc truncated empty'
@@ -128,26 +117,16 @@ head -c 2000 "$work_dir/rgba-mixed.png" > "$work_dir/truncated.png"
 : > "$work_dir/empty.png"
 
 for name in $accepted; do
-    output=$work_dir/$name.rgb565
-    "$work_dir/png-to-rgb565" < "$work_dir/$name.png" > "$output" ||
-        fail "converter failed on $name"
-    cmp -s "$output" "$work_dir/expected.rgb565" ||
-        fail "converter produced wrong pixels for $name"
+    check_pixels "$work_dir/png-to-rgb565" "$work_dir/$name.png" "$work_dir/$name.rgb565" "$work_dir/expected.rgb565"
 done
 for name in $rejected; do
-    if "$work_dir/png-to-rgb565" < "$work_dir/$name.png" \
-        > "$work_dir/$name.rgb565" 2>/dev/null; then
-        fail "converter accepted $name"
-    fi
+    reject_conversion "$work_dir/png-to-rgb565" "$name" < "$work_dir/$name.png" > "$work_dir/$name.rgb565"
 done
 # The smaller fixture encodes the first 116*116 pixels of the same buffer.
-decoder_cc -DDENEB_HOME_MARK -o "$work_dir/home-convert" "$repo_root/tools/png-to-rgb565.c" "$work_dir/decoder.o"
-"$work_dir/home-convert" < "$work_dir/home.png" > "$work_dir/home.rgb565"
+decoder_cc -DLODEPNG_NO_COMPILE_DISK -DDENEB_HOME_MARK -o "$work_dir/home-convert" "$repo_root/tools/png-to-rgb565.c" "$work_dir/decoder.o"
 head -c 26912 "$work_dir/expected.rgb565" > "$work_dir/home-expected.rgb565"
-cmp "$work_dir/home-expected.rgb565" "$work_dir/home.rgb565" || fail "wrong Home pixels"
-if "$work_dir/home-convert" < "$work_dir/rgb-mixed.png" > /dev/null 2>&1; then
-    fail "Home converter accepted a splash"
-fi
+check_pixels "$work_dir/home-convert" "$work_dir/home.png" "$work_dir/home.rgb565" "$work_dir/home-expected.rgb565"
+reject_conversion "$work_dir/home-convert" "a splash" < "$work_dir/rgb-mixed.png" > /dev/null
 
 # Exercise export rollback without needing librsvg or touching the checkout.
 (

@@ -24,7 +24,8 @@ FIXTURE_ACTION(inline void put_text(const char *path, const char *mode, const ch
 
 FIXTURE_ACTION(inline void put(const char *path, const char *text), path && text, put_text(path, "w", text))
 
-static inline void __attribute__((format(printf, 3, 4)))
+/* Return the byte count for tests of exact record lengths. */
+static inline int __attribute__((format(printf, 3, 4)))
 put_format(const char *path, const char *mode, const char *format, ...)
 {
     FILE *f = fixture_stream(path, mode);
@@ -32,7 +33,8 @@ put_format(const char *path, const char *mode, const char *format, ...)
     va_start(args, format);
     int written = vfprintf(f, format, args);
     va_end(args);
-    FINISH_HANDLE(f, written > 0);
+    FINISH_HANDLE(f, written > 0 && !ferror(f));
+    return written;
 }
 
 /* Inspect one complete log per observation, including after a hit. */

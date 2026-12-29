@@ -46,19 +46,16 @@ FIXTURE_PROBE(bool arrived(const double end[3]),
     fabs(f.steps[0] - end[0]) < 0.6 && fabs(f.steps[1] - end[1]) < 0.6 &&
     fabs(f.steps[2] - end[2]) < 0.6)
 
-static void turn(void)
-{
+FIXTURE_SEQUENCE(void turn(void), turn_ms > 0 && fake_link_open(),
     /* After its own stop it still heats when a command asks for it. */
     for (int i = 0; i < 2; ++i)
-        SAMPLE_WHEN(f.target[i] > 0, f.current[i], f.target[i]);
-    if (++turns == stop_turn)
-        fake_halt(&f);
+        SAMPLE_WHEN(f.target[i] > 0, f.current[i], f.target[i]),
+    COUNT_EVENT(turns, STEP_WHEN(turns == stop_turn, fake_halt(&f)));
     SAMPLE_WHEN(alone && fake_sent(&f, alone), svc.last_status_probe_ms, fake_now_ms);
     SAMPLE_WHEN(changes && fake_sent(&f, changes), f.slack, 5);
     fake_turn(svc.material_drain_ms ? 1000 : turn_ms); /* a load takes minutes */
     said_done |= svc.status.manual_state == DENEB_MANUAL_COMPLETE;
-    hot_turns += differs() && (f.target[FAKE_NOZZLE] > 0 || f.target[FAKE_BED] > 0);
-}
+    hot_turns += differs() && (f.target[FAKE_NOZZLE] > 0 || f.target[FAKE_BED] > 0))
 
 static void stop_at_fault(void)
 {
@@ -74,10 +71,8 @@ FIXTURE_SEQUENCE(void request(const char *frame), frame && *frame,
     })
 
 FIXTURE_SEQUENCE(void material(const char *action, int target), action && fake_link_open(),
-    char payload[160],
-    assert(!deneb_material_payload(TEXT_BUFFER(payload), action, target,
-                                   (int)svc.status.head_t_set, deneb_manual_request_now()));
-    request(fixture_text(176, "MACRO<%s", payload));
+    char frame[176] = {0},
+    request(material_frame(frame, action, target, (int)svc.status.head_t_set));
     UNTIL(svc.status.manual_state != DENEB_MANUAL_RUNNING && !svc.pause_position_probe_pending);
     RUN_STEPS(100, turn())) /* a fresh temperature */
 

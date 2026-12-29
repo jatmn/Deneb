@@ -136,6 +136,8 @@ lv_timer_t *lv_timer_create(lv_timer_cb_t cb, uint32_t period STUB_UNUSED, void 
 }
 STUB_CALLBACK(lv_timer_delete, (lv_timer_t *timer), timer == (lv_timer_t *)&timer_handle, active_timer = NULL)
 
+FIXTURE_PROBE(bool message_is(const char *key), FIXTURE_REPLY(shown_status && key, !strcmp(shown_status, key)))
+
 /* Record the simulated clock and the operation visible to the workflow.
  * A failure may follow a delayed callback for a different operation. */
 #define EXPECT_MOTION(action, effect) do { \
@@ -153,15 +155,13 @@ FIXTURE_SEQUENCE(void finish_first_point(uint64_t operation), operation,
     CHECK_THEN(!level_sent_previous, observe_operation(admitted_operation, DENEB_MANUAL_COMPLETE));
     EXPECT_MOTION(active_timer(NULL), level_workflow.step_count == 1))
 
-static void test_level_plate(void)
-{
-    observed.plate_id = 71;
+FIXTURE_SEQUENCE(void test_level_plate(void), !active_timer && !level_sends,
+    observed.plate_id = 71,
     EXPECT_AFTER(level_next_cb(NULL), !level_sends && !active_timer && !strcmp(level_status_text(), "level.plate"));
     EXPECT_MOTION(INPUT_STEP(observed.plate_id, 0, finish_first_point(90)), level_sends == 1);
-    observed.plate_id = 72;
-    EXPECT_MOTION(level_next_cb(NULL), level_sends == 1 && !level_previous_id && !level_workflow.step_count);
-    CHECK_THEN(!strcmp(level_status_text(), "level.plate"), observed.plate_id = 0);
-}
+    EXPECT_MOTION(INPUT_STEP(observed.plate_id, 72, level_next_cb(NULL)),
+                  level_sends == 1 && !level_previous_id && !level_workflow.step_count);
+    CHECK_THEN(!strcmp(level_status_text(), "level.plate"), observed.plate_id = 0))
 
 /* Every point must name its own wheel, and none may be named before the
  * nozzle stands there. */
@@ -182,6 +182,9 @@ static void test_level_instructions(void)
     level_workflow = (deneb_buildplate_level_workflow_t){0};
 }
 
+FIXTURE_ACTION(void cancel_level(bool leaving_screen), level_previous_id || level_operation_id,
+    leaving_screen ? level_destroy() : level_cancel_cb(NULL))
+
 static void test_level_restart(void)
 {
     for (unsigned attempt = 0; attempt < 8; ++attempt) {
@@ -189,25 +192,22 @@ static void test_level_restart(void)
         finish_first_point(start);
         cancel_requested = 0;
         unsigned before = level_sends;
-        if (attempt == 0)
-            level_cancel_cb(NULL);
-        else if (attempt == 1)
-            level_destroy();
-        else if (attempt == 2) {
+        if (attempt < 2) {
+            cancel_level(attempt == 1);
+        } else if (attempt == 2) {
             COUNT_EVENT(observed.manual_id, level_next_cb(NULL));
         } else if (attempt == 3) {
             WITH_OVERRIDE(observed.connected, false, true, level_update());
         } else if (attempt == 5) {
             admitted_operation++;
             EXPECT_AFTER(level_next_cb(NULL), active_timer && level_sent_step == DENEB_BUILDPLATE_LEVEL_STEP_2);
-            CHECK_THEN(level_sent_previous == observed.manual_id, level_cancel_cb(NULL));
+            CHECK_THEN(level_sent_previous == observed.manual_id, cancel_level(false));
             observe_operation(admitted_operation, DENEB_MANUAL_CANCELLED);
             active_timer(NULL);
             ++before;
         } else {
             /* Expiry of this point must not turn a tap on Next into Home. */
-            observed.manual_state = DENEB_MANUAL_CANCELLED;
-            ADVANCE_WHEN(attempt == 7, observed.manual_id, 1);
+            DRIVE_VALUE(observed.manual_state, DENEB_MANUAL_CANCELLED, ADVANCE_WHEN(attempt == 7, observed.manual_id, 1));
             EXPECT_MOTION(attempt == 4 ? level_next_cb(NULL) : level_update(),
                           !strcmp(level_status_text(), attempt == 7 ? "level.failed" : "level.cancelled"));
         }
@@ -233,11 +233,7 @@ static void test_level_failed_abort(bool leaving_screen)
     CHECK_THEN(level_workflow.moving && active_timer, macro_rc = 0);
 
     SAMPLE_PAIR(observed.manual_state, DENEB_MANUAL_RUNNING, abort_rc, -1);
-    cancel_requested = 0;
-    if (leaving_screen)
-        level_destroy();
-    else
-        level_cancel_cb(NULL);
+    DRIVE_VALUE(cancel_requested, 0, cancel_level(leaving_screen));
     /* A failed Cancel RPC is not evidence that the move ended. */
     EXPECT_RESULT(cancel_requested, admitted_operation, level_workflow.state == DENEB_BUILDPLATE_LEVEL_STATE_MOVING);
     assert(level_operation_id == admitted_operation && active_timer);
@@ -247,7 +243,7 @@ static void test_level_failed_abort(bool leaving_screen)
     if (!leaving_screen) {
         /* The same token is still RUNNING: a scoped retry is available. */
         abort_rc = 0;
-        EXPECT_MOTION(INPUT_STEP(cancel_requested, 0, level_cancel_cb(NULL)), cancel_requested == admitted_operation);
+        EXPECT_MOTION(INPUT_STEP(cancel_requested, 0, cancel_level(false)), cancel_requested == admitted_operation);
         AFTER_OK(strcmp(level_status_text(), "level.cancelling"), observed.manual_state = DENEB_MANUAL_CANCELLED);
     } else {
         /* The move finished after the lost Cancel; it must not advance. */
@@ -264,17 +260,15 @@ static void material_start(bool heated)
     expected_material = "load";
     SAMPLE_FIELDS(observed, connected, true, nozzle_temp_set, heated ? 190 : 0);
     SAMPLE_FIELDS(observed, nozzle_temp_cur, 190, material_sample_ms, lv_tick_get());
-    observed.manual_state = DENEB_MANUAL_NONE;
-    strcpy(observed.current_req, heated ? DENEB_PRINT_REQ_MANUAL_HEATING : "");
+    DRIVE_VALUE(observed.manual_state, DENEB_MANUAL_NONE,
+        fixture_format(observed.current_req, "%s", heated ? DENEB_PRINT_REQ_MANUAL_HEATING : ""));
     workflow_move_unconfirmed = workflow_stop_unconfirmed = 0;
     workflow_heat_unconfirmed = workflow_cancelling = 0;
     last_move = hand_steps = DENEB_MATERIAL_WORKFLOW_OP_NONE;
     workflow_status_label = (lv_obj_t *)&workflow_status_label;
     deneb_material_workflow_init(&workflow_state);
-    FIXTURE_RESULT(int result, deneb_material_workflow_prepare(&workflow_state, DENEB_MATERIAL_WORKFLOW_OP_CHANGE),
-                   result == 0);
-    if (heated)
-        deneb_material_workflow_set_target(&workflow_state, 190, 1);
+    CHECK_RETURN(deneb_material_workflow_prepare(&workflow_state, DENEB_MATERIAL_WORKFLOW_OP_CHANGE), ==, 0);
+    STEP_WHEN(heated, deneb_material_workflow_set_target(&workflow_state, 190, 1));
 }
 
 typedef struct {
@@ -296,8 +290,7 @@ static void start_move(material_tap_t move, uint64_t operation, int first_save)
         /* No unload without a record, even on a second tap. A retry can proceed. */
         DRIVE_VALUE(record_rc, first_save, RUN_STEPS(2, move.tap(NULL)));
         assert(material_actions == before && !workflow_state.moving && !workflow_move_unconfirmed);
-        assert(!hand_steps && !strcmp(shown_status, "settings.save_failed"));
-        record_rc = 0;
+        CHECK_THEN(!hand_steps && message_is("settings.save_failed"), record_rc = 0);
     }
     change_recorded = false;
     EXPECT_MOTION(move.tap(NULL), !workflow_state.moving && hand_steps == move.steps && material_actions == before);
@@ -322,6 +315,10 @@ FIXTURE_SEQUENCE(void expect_response(lv_event_cb_t tap, const char *message), t
 #define EXPECT_RESPONSE_WITH(field, value, tap, message) \
     INPUT_STEP(field, value, expect_response(tap, message))
 
+FIXTURE_ACTION(void try_load_while_parking(void), workflow_state.moving,
+    WITH_OVERRIDE(observed.material_phase, DENEB_MATERIAL_PHASE_PARK, DENEB_MATERIAL_PHASE_NONE,
+                  expect_response(workflow_load_cb, "material.parking")))
+
 FIXTURE_ACTION(void request_heat(uint64_t operation), operation,
     INPUT_STEP(expected_material, "heat", DRIVE_VALUE(admitted_operation, operation, workflow_set_temp_cb(NULL))))
 
@@ -335,35 +332,33 @@ static void test_material_heat(void)
     WITH_OVERRIDE(observed.is_paused, true, false, workflow_set_temp_cb(NULL));
     assert(!material_actions);
     EXPECT_MOTION(INPUT_STEP(material_rc, -1, workflow_set_temp_cb(NULL)),
-                  !workflow_state.target_sent && !strcmp(shown_status, "material.heat_unconfirmed"));
+                  !workflow_state.target_sent && message_is("material.heat_unconfirmed"));
     /* With a part on the plate the head must not move to the front. */
     EXPECT_MOTION(INPUT_STEP(observed.plate_id, 7, workflow_set_temp_cb(NULL)), material_actions == 1);
-    EXPECT_MOTION(INPUT_STEP(workflow_heat_unconfirmed, 0, workflow_update()), !strcmp(shown_status, "level.plate"));
+    EXPECT_MOTION(INPUT_STEP(workflow_heat_unconfirmed, 0, workflow_update()), message_is("level.plate"));
     observed.plate_id = 0;
     /* A lost request leaves the nozzle cold and nothing to switch off. */
     material_rc = DENEB_COMMAND_UNCONFIRMED;
-    EXPECT_AFTER(request_heat(88), workflow_state.moving && workflow_state.target_sent && material_actions == 2);
-    assert(!strcmp(shown_status, "material.parking"));
+    EXPECT_MOTION(request_heat(88), workflow_state.moving && workflow_state.target_sent &&
+                  material_actions == 2 && message_is("material.parking"));
     EXPECT_MOTION(report_operation(88, DENEB_MANUAL_ERROR), !workflow_state.moving && !workflow_state.target_sent);
-    assert(!strcmp(shown_status, "material.heat_unconfirmed"));
+    assert(message_is("material.heat_unconfirmed"));
     /* Stop during the homing: the nozzle never gets a target. */
     material_rc = abort_rc = 0;
     DRIVE_VALUE(observed.manual_state, DENEB_MANUAL_NONE, deneb_material_workflow_edit_target(&workflow_state, 190));
     request_heat(89);
     observe_operation(89, DENEB_MANUAL_RUNNING);
-    EXPECT_AFTER(workflow_stop_cb(NULL), cancel_requested == 89 && !strcmp(shown_status, "material.cancelling"));
-    report_motion(DENEB_MANUAL_CANCELLED);
-    assert(!workflow_state.moving && !workflow_state.target_sent && material_actions == 3);
+    EXPECT_AFTER(workflow_stop_cb(NULL), cancel_requested == 89 && message_is("material.cancelling"));
+    EXPECT_MOTION(report_motion(DENEB_MANUAL_CANCELLED),
+                  !workflow_state.moving && !workflow_state.target_sent && material_actions == 3);
     /* The head goes to the front first, then the nozzle heats. */
     deneb_material_workflow_edit_target(&workflow_state, 190);
     EXPECT_MOTION(request_heat(90), workflow_state.target_sent && material_actions == 4);
     observe_operation(90, DENEB_MANUAL_RUNNING);
     expect_response(workflow_load_cb, "material.parking");
-    observed.nozzle_temp_set = 190;
-    EXPECT_AFTER(expect_response(workflow_load_cb, "material.heating"), workflow_state.moving);
+    EXPECT_INPUT(observed.nozzle_temp_set, 190, expect_response(workflow_load_cb, "material.heating"), workflow_state.moving);
     /* With an earlier target still on, the head moves first all the same. */
-    EXPECT_RESPONSE_WITH(observed.material_phase, DENEB_MATERIAL_PHASE_PARK, workflow_load_cb, "material.parking");
-    observed.material_phase = DENEB_MATERIAL_PHASE_NONE;
+    try_load_while_parking();
     /* the service has not reported this one yet */
     EXPECT_RESPONSE_WITH(observed.manual_id, 89, workflow_load_cb, "material.parking");
     EXPECT_MOTION(report_operation(90, DENEB_MANUAL_COMPLETE), !workflow_state.moving && workflow_state.target_sent);
@@ -391,20 +386,18 @@ static void test_material_heat(void)
     start_move(unload_filament, 91, -1);
     workflow_set_temp_cb(NULL);
     EXPECT_MOTION(workflow_load_cb(NULL), material_actions == 5);
-    EXPECT_MOTION(report_operation(91, DENEB_MANUAL_COMPLETE), !strcmp(shown_status, "material.replace"));
+    EXPECT_MOTION(report_operation(91, DENEB_MANUAL_COMPLETE), message_is("material.replace"));
     expected_material = "cool";
     material_rc = -1;
-    EXPECT_MOTION(workflow_stop_cb(NULL), workflow_state.target_sent && !strcmp(shown_status, "material.stop_unconfirmed"));
+    EXPECT_MOTION(workflow_stop_cb(NULL), workflow_state.target_sent && message_is("material.stop_unconfirmed"));
     EXPECT_MOTION(INPUT_STEP(material_rc, 0, workflow_stop_cb(NULL)), !workflow_state.target_sent);
 }
 
 /* A fresh sample one second after the head reaches the front. */
-static void publish_hot_nozzle(void)
-{
-    SAMPLE_FIELDS(observed, nozzle_temp_set, 190, nozzle_temp_cur, 190);
+FIXTURE_SEQUENCE(void publish_hot_nozzle(void), workflow_status_label,
+    SAMPLE_FIELDS(observed, nozzle_temp_set, 190, nozzle_temp_cur, 190),
     ADVANCE_THEN(tick, 1000, observed.material_sample_ms = lv_tick_get());
-    EXPECT_MOTION(workflow_update(), workflow_state.target_sent && !workflow_state.moving);
-}
+    EXPECT_MOTION(workflow_update(), workflow_state.target_sent && !workflow_state.moving))
 
 /* The service turned the unused nozzle off. The page must not wait for its
  * old target, and an ID that was there before Set says nothing about it. */
@@ -426,13 +419,13 @@ static void test_material_heat_off(void)
         if (stage == MOVE_REFUSED) {
             expected_material = "load";
             WITH_OVERRIDE(material_rc, -1, 0, workflow_load_cb(NULL));
-            assert(!strcmp(shown_status, "material.move_unconfirmed"));
+            assert(message_is("material.move_unconfirmed"));
         }
 
         observed.heat_off_id = 2000 + stage;
         SAMPLE_FIELDS(observed, nozzle_temp_set, 0, current_req[0], 0);
         EXPECT_AFTER(workflow_update(), !workflow_state.target_sent && !hand_steps && !workflow_move_unconfirmed);
-        assert(!strcmp(shown_status, stage ? "material.old_hotter" : "material.choose_first"));
+        assert(message_is(stage ? "material.old_hotter" : "material.choose_first"));
         /* No load was confirmed, so the old material still counts. */
         assert(nozzle_holds_other == (stage != HEATING) && !material_loads);
         DRIVE_VALUE(material_actions, 0, workflow_stop_cb(NULL));
@@ -453,33 +446,29 @@ static void test_material_load_end(bool early, bool stop_too_late)
     /* A phase that belongs to an earlier operation starts nothing here. */
     observe_operation(operation - 1, DENEB_MANUAL_RUNNING);
     EXPECT_RESPONSE_WITH(observed.material_phase, DENEB_MATERIAL_PHASE_FEED, workflow_load_cb, "material.moving");
-    observed.manual_id = operation;
-    EXPECT_RESPONSE_WITH(observed.material_phase, DENEB_MATERIAL_PHASE_PARK, workflow_load_cb, "material.parking");
-    observed.material_phase = DENEB_MATERIAL_PHASE_NONE;
+    DRIVE_VALUE(observed.manual_id, operation, try_load_while_parking());
     EXPECT_AFTER(expect_response(workflow_load_cb, "material.moving"), material_actions == before);
     observed.material_phase = DENEB_MATERIAL_PHASE_FEED;
-    EXPECT_MOTION(workflow_update(), !strcmp(shown_status, "material.load_running"));
+    EXPECT_MOTION(workflow_update(), message_is("material.load_running"));
     if (early) {
         expected_material = "finish";
         /* refused: may be tried again */
         EXPECT_RESPONSE_WITH(material_rc, -1, workflow_load_cb, "material.load_running");
         DRIVE_VALUE(material_rc, 0, workflow_load_cb(NULL));
-        EXPECT_AFTER(workflow_load_cb(NULL), material_actions == before + 2 && !strcmp(shown_status, "material.moving"));
+        EXPECT_AFTER(workflow_load_cb(NULL), material_actions == before + 2 && message_is("material.moving"));
         assert(workflow_operation_id == operation);
     }
     SAMPLE_FIELDS(observed, manual_state, DENEB_MANUAL_COMPLETE, material_phase, DENEB_MATERIAL_PHASE_NONE);
     SAMPLE_FIELDS(observed, nozzle_temp_set, 0, current_req[0], 0);
-    if (stop_too_late) {
-        WITH_OVERRIDE(abort_rc, -1, 0, workflow_stop_cb(NULL));
-    }
+    STEP_WHEN(stop_too_late, WITH_OVERRIDE(abort_rc, -1, 0, workflow_stop_cb(NULL)));
     before = material_actions;
     EXPECT_AFTER(workflow_update(), !workflow_state.moving && !workflow_state.target_sent && !workflow_stop_unconfirmed);
     if (!early) {
         /* Nobody has seen the new material yet, so the old one counts. */
-        assert(!strcmp(shown_status, "material.loaded_check") && workflow_state.target_temp_c == 190);
+        assert(message_is("material.loaded_check") && workflow_state.target_temp_c == 190);
         CHECK_THEN(!material_loads && nozzle_holds_other && hotter_target == 190, workflow_load_cb(NULL));
     }
-    assert(!strcmp(shown_status, "material.loaded") && material_loads == 1);
+    assert(message_is("material.loaded") && material_loads == 1);
     assert(!nozzle_holds_other && !hotter_target && !load_unconfirmed);
     EXPECT_MOTION(poll_material_temperature(), !proposal_open && workflow_state.target_temp_c == 205);
     workflow_stop_cb(NULL);
@@ -500,24 +489,20 @@ static void pause_print(void)
     SAMPLE_PAIR(material_actions, 0, cancel_requested, 0);
 }
 
-static void end_pause(void)
-{
-    observed.is_paused = observed.native_active = false;
+FIXTURE_SEQUENCE(void end_pause(void), observed.plate_id == 7,
+    observed.is_paused = observed.native_active = false,
     DRIVE_VALUE(observed.plate_id, 0, SAMPLE_FIELDS(observed, bed_temp_set, 0, change_target, 0));
     observed.manual_state = DENEB_MANUAL_NONE;
-    workflow_slider = NULL;
-}
+    workflow_slider = NULL)
 
 /* Set, until the service reports the end of the way to the front. */
-static void heat_in_pause(uint64_t operation)
-{
-    EXPECT_MOTION(request_heat(operation), workflow_state.moving);
+FIXTURE_SEQUENCE(void heat_in_pause(uint64_t operation), operation && observed.is_paused,
+    EXPECT_MOTION(request_heat(operation), workflow_state.moving),
     observe_operation(operation, DENEB_MANUAL_RUNNING);
-    observed.material_phase = DENEB_MATERIAL_PHASE_PARK;
-    EXPECT_MOTION(workflow_update(), !strcmp(shown_status, "material.parking"));
+    EXPECT_MOTION(INPUT_STEP(observed.material_phase, DENEB_MATERIAL_PHASE_PARK, workflow_update()),
+                  message_is("material.parking"));
     SAMPLE_FIELDS(observed, material_phase, DENEB_MATERIAL_PHASE_NONE, manual_state, DENEB_MANUAL_COMPLETE);
-    EXPECT_AFTER(publish_hot_nozzle(), !strcmp(shown_status, "material.ready_to_move"));
-}
+    EXPECT_AFTER(publish_hot_nozzle(), message_is("material.ready_to_move")))
 
 static void test_material_paused(void)
 {
@@ -527,20 +512,20 @@ static void test_material_paused(void)
     /* the service refuses 1 mm moves */
     EXPECT_RESPONSE_WITH(single_step, true, workflow_set_temp_cb, "material.busy");
     SAMPLE_PAIR(single_step, false, observed.change_target, 0);
-    EXPECT_MOTION(workflow_set_temp_cb(NULL), !strcmp(shown_status, "material.not_parked") && !slider_least);
+    EXPECT_MOTION(workflow_set_temp_cb(NULL), message_is("material.not_parked") && !slider_least);
     EXPECT_RESPONSE_WITH(observed.resume_needs_stop, true, workflow_set_temp_cb, "print.resume_blocked");
     SAMPLE_FIELDS(observed, resume_needs_stop, false, change_target, 190);
     assert(!material_actions);
 
     EXPECT_MOTION(heat_in_pause(100), material_actions == 1);
     EXPECT_MOTION(start_move(unload_filament, 101, -1), material_actions == 2);
-    EXPECT_MOTION(INPUT_STEP(observed.manual_id, 101, workflow_update()), !strcmp(shown_status, "material.replace"));
+    EXPECT_MOTION(INPUT_STEP(observed.manual_id, 101, workflow_update()), message_is("material.replace"));
     start_move(load_filament, 102, 0);
     SAMPLE_FIELDS(observed, manual_id, 102, nozzle_temp_set, 0);
     SAMPLE_PAIR(material_loads, 0, nozzle_holds_other, true);
-    EXPECT_AFTER(workflow_update(), !strcmp(shown_status, "material.loaded_check") && !workflow_state.target_sent);
-    workflow_load_cb(NULL); /* Done: only now the new material counts */
-    assert(material_loads == 1 && !nozzle_holds_other && !load_unconfirmed);
+    EXPECT_AFTER(workflow_update(), message_is("material.loaded_check") && !workflow_state.target_sent);
+    /* Done: only now the new material counts */
+    EXPECT_MOTION(workflow_load_cb(NULL), material_loads == 1 && !nozzle_holds_other && !load_unconfirmed);
     EXPECT_MOTION(material_workflow_destroy(), material_actions == 3 && !cancel_requested);
     end_pause();
 }
@@ -559,9 +544,7 @@ static void test_material_paused_suggestion(void)
         EXPECT_MOTION(workflow_update(), !proposal_open && workflow_state.target_temp_c == cases[i].expected);
         CHECK_THEN(slider_least == cases[i].print && slider_shown == cases[i].expected, material_workflow_destroy());
     }
-    old_temp = 0;
-    old_guid[0] = '\0';
-    end_pause();
+    DRIVE_PAIR(old_temp, 0, old_guid[0], '\0', end_pause());
 }
 
 /* Leaving always ends the change. The print stays paused. */
@@ -592,7 +575,7 @@ static void test_material_pause_ended(void)
     load_in_pause(120, 121);
     observe_operation(121, DENEB_MANUAL_ERROR); /* the nozzle got too cold */
     observed.nozzle_temp_set = 0;
-    EXPECT_AFTER(workflow_update(), !workflow_state.target_sent && !strcmp(shown_status, "material.heat_unconfirmed"));
+    EXPECT_AFTER(workflow_update(), !workflow_state.target_sent && message_is("material.heat_unconfirmed"));
     heat_in_pause(122); /* and Set starts again */
 
     /* Stop from the Web ended the print, first with the nozzle on, then during a load. */
@@ -603,7 +586,7 @@ static void test_material_pause_ended(void)
         }
         observed.is_paused = observed.native_active = false;
         SAMPLE_FIELDS(observed, change_target, 0, nozzle_temp_set, 0);
-        EXPECT_MOTION(workflow_update(), !workflow_state.target_sent && !strcmp(shown_status, "level.plate"));
+        EXPECT_MOTION(workflow_update(), !workflow_state.target_sent && message_is("level.plate"));
         assert(!slider_least && slider_shown == workflow_state.target_temp_c);
     }
     unsigned before = material_actions;
@@ -611,14 +594,12 @@ static void test_material_pause_ended(void)
     end_pause();
 }
 
-static void start_running_unload(uint64_t operation)
-{
-    material_start(true);
+FIXTURE_SEQUENCE(void start_running_unload(uint64_t operation), operation,
+    material_start(true),
     start_move(unload_filament, operation, 0); /* a load ends with the nozzle off */
     EXPECT_MOTION(report_operation(admitted_operation, DENEB_MANUAL_RUNNING), workflow_state.moving);
     expected_material = "cool";
-    sent_gcode[0] = '\0';
-}
+    sent_gcode[0] = '\0')
 
 static void test_material_ack_requires_token(void)
 {
@@ -656,13 +637,8 @@ static void test_material_ack_requires_token(void)
     single_step = false;
 }
 
-static void stop_or_leave(bool leave)
-{
-    if (leave)
-        material_workflow_destroy();
-    else
-        workflow_stop_cb(NULL);
-}
+FIXTURE_ACTION(void stop_or_leave(bool leave), workflow_status_label,
+    leave ? material_workflow_destroy() : workflow_stop_cb(NULL))
 
 FIXTURE_ACTION(void expect_cooldown(void), !strcmp(expected_material, "cool"),
     EXPECT_STRING(sent_gcode, "M104 S0", !workflow_state.target_sent))
@@ -696,11 +672,7 @@ static void test_material_status_outage(uint64_t operation, bool complete, bool 
     EXPECT_MOTION(workflow_update(), workflow_state.moving && workflow_operation_id == admitted_operation);
     assert(workflow_state.target_sent && workflow_state.accepted_target_temp_c == 190);
 
-    observed.connected = true;
-    if (complete)
-        report_motion(DENEB_MANUAL_COMPLETE);
-    else
-        workflow_update();
+    DRIVE_VALUE(observed.connected, true, complete ? report_motion(DENEB_MANUAL_COMPLETE) : workflow_update());
     EXPECT_FLAG(workflow_state.moving, !complete, workflow_state.target_sent && sent_gcode[0] == '\0');
     EXPECT_MOTION(stop_or_leave(leave), cancel_requested == (complete ? 0 : admitted_operation));
     if (complete) {
@@ -713,16 +685,15 @@ static void test_material_status_outage(uint64_t operation, bool complete, bool 
 }
 
 /* A tap may send exactly one named macro and must write its own feedback. */
-static void expect_jog_macro(lv_event_cb_t tap, const char *file, int reply, const char *message)
-{
-    expected_macro = file;
+FIXTURE_SEQUENCE(void expect_jog_macro(lv_event_cb_t tap, const char *file, int reply, const char *message),
+    tap && file,
+    expected_macro = file,
     macro_rc = reply;
     if (reply > 0) {
         DRIVE_VALUE(shown_format[0], '\0', EXPECT_MOTION(tap(NULL), !strcmp(shown_format, message)));
     } else
         expect_response(tap, message);
-    assert(!expected_macro);
-}
+    assert(!expected_macro))
 
 static void test_jog_rejection_feedback(void)
 {

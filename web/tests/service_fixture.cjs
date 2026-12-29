@@ -141,14 +141,43 @@ async function expectReplies(status, send, inputs, describe) {
         expectStatus(await send(input), status, describe ? describe(input) : 'case ' + (index + 1));
 }
 
+const parseJson = reply => JSON.parse(reply.data);
+
 function expectJson(reply, status, message) {
-    return JSON.parse(expectStatus(reply, status, message).data);
+    return parseJson(expectStatus(reply, status, message));
+}
+
+function expectOutcome(reply, status, outcome, message) {
+    assert.equal(expectJson(reply, status, message).outcome, outcome);
+}
+
+function expectBody(reply, status, body, message) {
+    assert.deepEqual(expectJson(reply, status, message), body);
 }
 
 function privateResult(reply, status, message) {
     expectStatus(reply, status, message);
     assert.match(reply.headers['cache-control'], /no-store/);
-    return JSON.parse(reply.data);
+    return parseJson(reply);
+}
+
+function materialCheck(root, guid) {
+    const profile = path.join(root, 'catalog', guid + '.json');
+    return (reply, status, version, message, detail) => {
+        expectStatus(reply, status, detail);
+        if (message) assert.equal(parseJson(reply).message, message);
+        assert.deepEqual(JSON.parse(fs.readFileSync(profile)), {guid, version});
+    };
+}
+
+// Keep the framing identical for single-file forms and split binary uploads.
+// Some clients omit the file's Content-Type entirely.
+function multipart(boundary) {
+    const type = 'multipart/form-data; boundary=' + boundary;
+    const header = (name, mime) => '--' + boundary + '\r\nContent-Disposition: form-data; name="file"; filename="' +
+        name + '"\r\n' + (mime ? 'Content-Type: ' + mime + '\r\n' : '') + '\r\n';
+    const end = '\r\n--' + boundary + '--\r\n';
+    return {type, header, end, file: (name, text, mime) => header(name, mime) + text + end};
 }
 
 // Raw replies for the local API, UTF-8 for the tracked proxy. A split
@@ -206,7 +235,8 @@ function runChecks(first, ...rest) {
 }
 
 module.exports = {
-    reportFailure, runChecks, expectFields, expectJson, expectReplies, expectStatus, privateResult,
+    reportFailure, runChecks, expectFields, expectJson, expectReplies, expectStatus, expectOutcome, expectBody, privateResult,
+    parseJson, multipart, materialCheck,
     fixtureRoot, consumeText, writeFixture, primeRequest, afterUnlink, inject, countDescriptors, listenLocal, unusedPort, withFileSync, pollEvery,
     signalExit, startService, stopService, startReply, localReply, previewCertificate
 };

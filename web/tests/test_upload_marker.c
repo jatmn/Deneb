@@ -61,14 +61,12 @@ FIXTURE_MEASUREMENT(int card_fstatat(int fd, const char *name, struct stat *st, 
 #define SYS "./sys/class/block/mmcblk0"
 #define JOB DENEB_PRINT_JOB_SPOOL_DIR "/job.gcode"
 
-static int published_start_allowed(const deneb_status_t *status)
-{
-    char json[1536], name[128] = "";
-    FIXTURE_BACKEND_STATE(state);
-    assert(deneb_status_serialize_payload(status, TEXT_BUFFER(json)) > 0);
-    APPLY_SNAPSHOT(state, json, name, 1);
-    return deneb_status_state_print_start_allowed(&state);
-}
+FIXTURE_MEASUREMENT(int published_start_allowed(const deneb_status_t *status),
+    char json[1536];
+    char name[128] = "";
+    FIXTURE_BACKEND_STATE(state),
+    CHECK_THEN(deneb_status_serialize_payload(status, TEXT_BUFFER(json)) > 0, APPLY_SNAPSHOT(state, json, name, 1)),
+    deneb_status_state_print_start_allowed(&state))
 
 /* The print service: its command handler and its poll, up to the decision
  * about the job. The first preparation step would need a controller. */
@@ -143,19 +141,16 @@ FIXTURE_SEQUENCE(void expect_reply(int fd, const char *status), fd >= 0,
     FINISH_HANDLE(fd, !status || !strncmp(reply + 9, status, strlen(status))))
 
 /* Let the card answer at once, and wait until no read is left in it. */
-static void settle_card(void)
-{
-    atomic_store(&shared->delay_ms, 0);
-    int lock = open(SD_MARKER_LOCK, O_RDONLY | O_CLOEXEC);
-    assert(lock >= 0 && !flock(lock, LOCK_EX) && !close(lock));
-}
+FIXTURE_SEQUENCE(void settle_card(void), shared,
+    atomic_store(&shared->delay_ms, 0),
+    int lock = checked_fd(open(SD_MARKER_LOCK, O_RDONLY | O_CLOEXEC));
+    FINISH_HANDLE(lock, !flock(lock, LOCK_EX)))
 
 /* Send one job and return the print service's decision, 0 if it was not
  * asked. The card's first answer comes late or never, and it gives the API
  * no further one after that. The request loop itself reads nothing. */
-static int upload(bool answers, const char *status, const char *next_card)
-{
-    FIXTURE_OUTPUT(int pair[2], !socketpair(AF_UNIX, SOCK_STREAM, 0, pair) && !watch_fd(pair[0]));
+FIXTURE_MEASUREMENT(int upload(bool answers, const char *status, const char *next_card),
+    FIXTURE_OUTPUT(int pair[2], !socketpair(AF_UNIX, SOCK_STREAM, 0, pair) && !watch_fd(pair[0])),
     atomic_store(&shared->job, 0);
     atomic_store(&shared->first_ms, answers ? LATE_MS : 0);
     atomic_store(&shared->delay_ms, STUCK_MS);
@@ -169,9 +164,8 @@ static int upload(bool answers, const char *status, const char *next_card)
 
     expect_reply(pair[1], status);
     SLEEP_WHILE(prepared && !next_card && !atomic_load(&shared->job), 1000);
-    CHECK_THEN(!deneb_background_action_running(SD_LOCK), settle_card());
-    return atomic_load(&shared->job);
-}
+    CHECK_THEN(!deneb_background_action_running(SD_LOCK), settle_card()),
+    atomic_load(&shared->job))
 
 static int send_request(const char *head, const char *content)
 {
@@ -185,15 +179,13 @@ static int send_request(const char *head, const char *content)
 }
 
 /* Status and Cancel get their answers while that read waits for the card. */
-static void expect_no_wait(int read)
-{
-    SLEEP_WHILE(atomic_load(&shared->reads) < read, 1000);
+FIXTURE_SEQUENCE(void expect_no_wait(int read), shared && read > 0,
+    SLEEP_WHILE(atomic_load(&shared->reads) < read, 1000),
     uint64_t start = monotonic_ms();
     int status = send_request("GET /api/v1/printer/status", "");
     int cancel = send_request("PUT /api/v1/print_job/state", "\"abort\"");
     expect_reply(status, "200");
-    EXPECT_AFTER(expect_reply(cancel, "200"), monotonic_ms() - start < 100);
-}
+    EXPECT_AFTER(expect_reply(cancel, "200"), monotonic_ms() - start < 100))
 
 static void *run_api(void *unused)
 {
@@ -223,8 +215,7 @@ static void check_other_requests(void)
 
 static void forget_job(void)
 {
-    assert(!unlink(DENEB_PENDING_JOB_PATH) || errno == ENOENT);
-    assert(!unlink(JOB) || errno == ENOENT);
+    EXPECT_EACH_TEXT(path, !unlink(path) || errno == ENOENT, DENEB_PENDING_JOB_PATH, JOB);
 }
 
 int main(void)

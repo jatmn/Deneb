@@ -12,10 +12,12 @@
 #include "remote_activity.h"
 #include "sd_card.h"
 #include "sd_card_prompt.h"
+#include "storage_prompt.h"
 #include "settings_store.h"
 #include "usb_import.h"
 #include "usb_media.h"
 #include "lvgl_fixture.h"
+#include "settings_fixture.h"
 
 extern const screen_ops_t screen_print;
 extern const screen_ops_t screen_print_conflict;
@@ -42,22 +44,13 @@ bool deneb_sd_format_supported(void) { return true; }
 OUTPUT_RESPONSE(uint64_t, deneb_sd_replacement_choices, (uint64_t *reformat),
     *reformat, card_token, compatible ? card_token : 0)
 
-void sd_format_replacement(uint64_t replacement, const screen_ops_t *origin)
-{
-    CHECK_THEN(replacement == card_token && origin == &screen_print, COUNT_EVENT(warnings, screen_mgr_replace(origin))); /* Cancel returns to a newly checked browser. */
-}
+/* Cancel returns to a newly checked browser. */
+STUB_CALLBACK(sd_format_replacement, (uint64_t replacement, const screen_ops_t *origin),
+    replacement == card_token && origin == &screen_print, COUNT_EVENT(warnings, screen_mgr_replace(origin)))
 
 STUB_RESPONSE(deneb_sd_state_t, deneb_sd_inspect, (deneb_sd_info_t *info, bool check_empty),
     FIXTURE_REPLY(!info && !check_empty, card))
-deneb_sd_state_t deneb_sd_prepare(void) { return card; }
-uint64_t deneb_sd_offer_replacement(void) { return card_token; }
-deneb_sd_state_t deneb_sd_accept_replacement(uint64_t token)
-{
-    ++card_accepts;
-    if (token != card_token)
-        return DENEB_SD_UNKNOWN;
-    DRIVE_VALUE(card, DENEB_SD_READY, return card);
-}
+REPLACEMENT_CARD(card, card_token, card_accepts, false)
 
 COUNTED_RESPONSE(const printer_state_t *, backend_get_state, (void), state_reads, &observed)
 int backend_has_active_print_context(void) { return observed.is_printing || observed.is_paused; }
@@ -92,12 +85,10 @@ CHECKED_RESPONSE(int, backend_send_tracked_gcodes, (const char *const *gcodes, s
  * run, except the ones with an argument, which no test has to wait for. */
 static atomic_uint workers;
 
-static void *run_worker(void *start)
-{
-    void *result = ((void *(*)(void *))start)(NULL);
-    atomic_fetch_sub(&workers, 1);
-    return result;
-}
+FIXTURE_MEASUREMENT(void *run_worker(void *start),
+    void *result = ((void *(*)(void *))start)(NULL),
+    atomic_fetch_sub(&workers, 1),
+    result)
 
 WRAP_HOST_CALL(int, pthread_create, pthread_t *thread, const pthread_attr_t *attr,
                void *(*start)(void *), void *arg)
@@ -129,10 +120,8 @@ FIXTURE_ACTION(void release_selection(void),
     assert(atomic_exchange(&hold_selection, WORK_FREE) == WORK_PAUSED))
 
 /* However long the machine takes. A held lookup ends only with its hold. */
-static void finish_lookups(void)
-{
-    SLEEP_WHILE(atomic_load(&workers) && !atomic_load(&hold_selection), 500);
-}
+FIXTURE_ACTION(void finish_lookups(void), pthread_equal(display_thread, pthread_self()),
+    SLEEP_WHILE(atomic_load(&workers) && !atomic_load(&hold_selection), 500))
 
 /* What the settings hold. Every page reads it again, also after a restart. */
 static char selected_guid[40], nozzle_guid[40];
@@ -162,21 +151,15 @@ WRAP_HOST_CALL(int, deneb_print_profile_read_materials, deneb_print_profile_mate
 
 static int nozzle_save_result;
 static unsigned nozzle_saves;
-int deneb_settings_confirm_load(void)
-{
-    if (!*nozzle_guid)
-        return 0;
-    COUNT_EVENT(nozzle_saves, SAMPLE_WHEN(!nozzle_save_result, *nozzle_guid, '\0'));
-    return nozzle_save_result;
-}
+GUARDED_STUB(int, deneb_settings_confirm_load, (void),
+    STEP_WHEN(!*nozzle_guid, return 0),
+    COUNT_EVENT(nozzle_saves, SAMPLE_WHEN(!nozzle_save_result, *nozzle_guid, '\0')),
+    return nozzle_save_result)
 
-int deneb_settings_unconfirm_material(void)
-{
-    assert(!strcmp(observed.current_req, DENEB_PRINT_REQ_MANUAL_HEATING));
-    if (!nozzle_save_result && !*nozzle_guid)
-        fixture_format(nozzle_guid, "%s", selected_guid);
-    return nozzle_save_result;
-}
+CHECKED_RESPONSE(int, deneb_settings_unconfirm_material, (void),
+    !strcmp(observed.current_req, DENEB_PRINT_REQ_MANUAL_HEATING),
+    STEP_WHEN(!nozzle_save_result && !*nozzle_guid, fixture_format(nozzle_guid, "%s", selected_guid)),
+    nozzle_save_result)
 
 int deneb_settings_save_planned(deneb_settings_plan_t plan, void *context, char *const assignments[])
 {
@@ -291,11 +274,13 @@ static const screen_ops_t reading_screen = {
 
 FIXTURE_ACTION(void click(const char *text), text, tap_enabled(visible_button(text)))
 
+FIXTURE_ACTION(void go_back(void), screen_mgr_depth() > 1, click(LV_SYMBOL_LEFT))
+
 #define EXPECT_TAP(text, effect) EXPECT_SCREEN(click(text), effect)
 
 /* One report, followed by the first frame that can consume it. */
 #define EXPECT_READING(field, value, effect) \
-    EXPECT_SCREEN(INPUT_STEP(observed.field, value, tick_count(1)), effect)
+    EXPECT_SCREEN_WITH(observed.field, value, tick_count(1), effect)
 
 FIXTURE_MEASUREMENT(lv_obj_t *material_slider(void),
     FIXTURE_RESULT(lv_obj_t *panel, lv_obj_get_parent(active_button("temp.set")), panel),
@@ -319,13 +304,11 @@ FIXTURE_ACTION(void expect_proposal(int degrees), degrees > 0,
     EXPECT_RESULT(proposal(), degrees, !pending_move.action))
 
 /* The service has brought the head to the front and set the target. */
-static void head_in_front(int target)
-{
-    EXPECT_AFTER(tap_key("temp.set"), active_label("material.parking"));
+FIXTURE_SEQUENCE(void head_in_front(int target), target > 0,
+    EXPECT_AFTER(tap_key("temp.set"), active_label("material.parking")),
     assert(!key_disabled("material.stop"));
     SAMPLE_FIELDS(observed, nozzle_temp_set, (float)target, manual_state, DENEB_MANUAL_COMPLETE);
-    strcpy(observed.current_req, DENEB_PRINT_REQ_MANUAL_HEATING);
-}
+    strcpy(observed.current_req, DENEB_PRINT_REQ_MANUAL_HEATING))
 
 /* The steps to do by hand come before the feeder moves, and a double tap
  * on the button must land on Back instead of starting it. */
@@ -394,8 +377,7 @@ static void check_diagnostics_usb_export(void)
     CHECK_AND_UNLINK(DENEB_ACTIVITY_PATH, active_label("lan.routed"));
     EXPECT_SCREEN(tick_count(3), !visible_label("Job POST"));
     check_lan_heights();
-    EXPECT_SCREEN(screen_mgr_pop(), active_label("diagnostics.message"));
-    assert(!active_label("diagnostics.web_only"));
+    EXPECT_SCREEN(screen_mgr_pop(), active_label("diagnostics.message") && !active_label("diagnostics.web_only"));
     lv_obj_t *button = active_button("diagnostics.export_logs");
     tap_enabled(button);
     STEP_WHILE(200, !active_label("diagnostics.usb_required"), tick_after_worker(5000, 2, 500));
@@ -455,11 +437,7 @@ static void check_print_mount_on_close(void)
 
     CHECK_THEN(!pthread_mutex_lock(&mount_lock), hold_publish = true);
     SNAPSHOT_BEFORE(before, publishes, AFTER_OK(pthread_mutex_unlock(&mount_lock), screen_mgr_push(&screen_print)));
-    for (int i = 0; i < 400 && !busy; i++) {
-        assert(!mount_state(&busy));
-        if (!busy)
-            tick_after_worker(5000, 1, 500);
-    }
+    STEP_WHILE(400, !busy, CHECK_THEN(!mount_state(&busy), STEP_WHEN(!busy, tick_after_worker(5000, 1, 500))));
     assert(busy && publishes == before + 1);
     EXPECT_SCREEN(screen_mgr_pop(), atomic_load(publish_cancel));
 
@@ -494,20 +472,17 @@ static void check_temperature_readings(void)
     WITH_OVERRIDE(observed.bed_temp_missing, false, true, check_readings(nozzle, bed, "--", "0\u00b0C"));
     DRIVE_VALUE(observed.nozzle_temp_missing, false, check_readings(nozzle, bed, "0\u00b0C", "--"));
     observed.has_error = observed.bed_temp_missing = false;
-    EXPECT_READING(bed_temp_cur, 20, label_reads(bed, "20\u00b0C"));
-    screen_mgr_pop();
+    EXPECT_AND_POP(INPUT_STEP(observed.bed_temp_cur, 20, tick_count(1)), label_reads(bed, "20\u00b0C"));
 }
 
 FIXTURE_PROBE(bool mentions(lv_obj_t *label, const char *key), strstr(lv_label_get_text(label), locale_get(key)))
 
-static bool heater_tap(lv_obj_t *button, const char *lines)
-{
-    tick_count(1);
+FIXTURE_MEASUREMENT(bool heater_tap(lv_obj_t *button, const char *lines),
+    tick_count(1),
     bool enabled = !lv_obj_is_disabled(button);
     CHECK_THEN(!expected_heat && lines && enabled == !!*lines, expected_heat = enabled ? lines : NULL);
-    EXPECT_CLICK(button, !expected_heat);
-    return enabled;
-}
+    EXPECT_CLICK(button, !expected_heat),
+    enabled)
 
 FIXTURE_MEASUREMENT(lv_obj_t *open_heater_cards(const char *nozzle, const char *bed),
     screen_mgr_push(&screen_temp),
@@ -555,8 +530,7 @@ static void check_temperature_actions(void)
         }
         EXPECT_FLAG(strstr(lv_label_get_text(caption), message), true, fitted_caption(cooldown) == caption);
     }
-    EXPECT_AFTER(heater_result = 0, heater_tap(bed, "M140 S40"));
-    assert(find_label(cards, locale_get("temp.bed")));
+    EXPECT_AFTER(heater_result = 0, heater_tap(bed, "M140 S40") && find_label(cards, locale_get("temp.bed")));
     assert(mentions(titles[0], "print.unconfirmed"));
     assert(mentions(caption, "print.unconfirmed"));
     /* The queue publishes zero targets before sending any command. */
@@ -577,8 +551,7 @@ static void check_temperature_actions(void)
         SAMPLE_FIELDS(observed, manual_state, DENEB_MANUAL_COMPLETE, connected, !offline);
         if (offline)
             lv_tick_inc(DENEB_MANUAL_TIMEOUT_MS + 10000);
-        tick_count(offline ? 1 : DENEB_STATUS_STALE_MS / 500 + 1);
-        assert(mentions(caption, "print.unconfirmed"));
+        EXPECT_SCREEN(tick_count(offline ? 1 : DENEB_STATUS_STALE_MS / 500 + 1), mentions(caption, "print.unconfirmed"));
         assert(find_label(cards, "160\u00b0C"));
     }
     observed.connected = true;
@@ -597,8 +570,7 @@ static void check_temperature_actions(void)
     /* A visit to Status while the queue already reports zero must not
      * erase a choice or make it look like an acknowledged command. */
     const int choices[] = {175, 45};
-    for (int i = 0; i < 2; ++i)
-        move_slider(row_item(cards, i, -2), choices[i]);
+    RUN_SLICE(int, i, choices, 0, 2, move_slider(row_item(cards, i, -2), choices[i]));
     CHECK_AND_POP(heater_tap(cooldown, off));
     SAMPLE_FIELDS(observed, manual_id, cooldown_id, manual_state, DENEB_MANUAL_RUNNING);
     EXPECT_AND_POP(cards = open_heater_cards("175\u00b0C", "45\u00b0C"), !heater_tap(child_at(cards, 3), ""));
@@ -637,13 +609,10 @@ WRAP_RESPONSE(int, deneb_pending_job_file_finish_locked,
     (const char *path, const deneb_pending_job_file_t *job, const deneb_pending_job_action_plan_t *plan),
     fail_cleanup ? -1 : __real_deneb_pending_job_file_finish_locked(path, job, plan))
 
-static int record_abort(void *ctx STUB_UNUSED)
-{
-    aborts++;
-    if (replace_during_abort)
-        queue_fixture(3, nozzle, NULL);
-    return 0;
-}
+FIXTURE_MEASUREMENT(int record_abort(void *ctx STUB_UNUSED),
+    ++aborts,
+    STEP_WHEN(replace_during_abort, queue_fixture(3, nozzle, NULL)),
+    0)
 
 static const deneb_pending_job_dispatch_ops_t dispatch = {NULL, permit_start, record_abort, record_start};
 
@@ -738,8 +707,7 @@ static void check_unconfirmed_conflict(void)
     queue_with_material(imported_guid, "", 5, nozzle, named);
     EXPECT_OPEN(screen_print_conflict, visible_label("Unknown"));
     conflict_row("Material", imported_name, longest, pump_timers);
-    lv_obj_t *installed = scrolling_material(imported_name);
-    CHECK_THEN(installed != scrolling_material(longest), screen_mgr_pop());
+    SNAPSHOT_BEFORE(installed, scrolling_material(imported_name), CHECK_AND_POP(installed != scrolling_material(longest)));
     queue_with_material(pla_guid, pla_guid, 5, unconfirmed_pla, NULL);
     SNAPSHOT_BEFORE(previous, starts, open_conflict("Material", "Unknown", "Generic PLA"));
     EXPECT_SCREEN_WITH(allow_start, false, click("Continue Anyway"), starts == previous && !*confirmed_guid);
@@ -818,8 +786,8 @@ static void check_answered_elsewhere(void)
     printer_state_t idle = observed;
     fixture_format(observed.uuid, "%s", "22222222-2222-4333-8aaa-bbbbbbbbbbbb");
     EXPECT_AFTER(observed.is_printing = true, !print_conflict_close_if_answered() && print_conflict_has_pending());
-    fixture_format(observed.uuid, "%s", uuid);
-    assert(print_conflict_close_if_answered() && screen_mgr_depth() == 1 && !print_conflict_has_pending());
+    DRIVE_TEXT(observed.uuid, uuid,
+        assert(print_conflict_close_if_answered() && screen_mgr_depth() == 1 && !print_conflict_has_pending()));
     EXPECT_AFTER(observed = idle, print_conflict_has_pending());
     /* What became of the person's own answer stays. */
     screen_mgr_push(&screen_print_conflict);
@@ -843,7 +811,7 @@ static void test_print_conflict(void)
     queue_with_material(pla_guid, "", 1, material, NULL);
     EXPECT_AFTER(open_conflict("Material", "Generic PLA", "PETG"), !visible_label("Nozzle"));
     CHECK_THEN(!active_label("print_conflict.check_loaded"), queue_fixture(2, material, NULL));
-    EXPECT_SCREEN(click("Cancel"), !aborts && lv_obj_is_disabled(visible_button("Continue Anyway")));
+    EXPECT_TAP("Cancel", !aborts && lv_obj_is_disabled(visible_button("Continue Anyway")));
     click("Close");
 
     queue_fixture(2, nozzle, material);
@@ -897,7 +865,7 @@ static void test_print_conflict(void)
     assert(!strcmp(job.material.loaded, "print_core_change") && !job.nozzle.required);
     EXPECT_AFTER(open_conflict("Material", "Generic PLA", "Unknown"), !visible_label("Nozzle"));
     assert(unlink(DENEB_PENDING_JOB_PATH) == 0);
-    EXPECT_SCREEN(click("Continue Anyway"), starts == 1 && aborts == cancelled);
+    EXPECT_TAP("Continue Anyway", starts == 1 && aborts == cancelled);
     click("Close");
 
     queue_fixture(9, material, NULL);
@@ -932,13 +900,11 @@ static void heat_nozzle(int target)
 }
 
 /* Changing filament must be recorded before the first move. */
-static void start_feeder(bool load, int target)
-{
-    SNAPSHOT_BEFORE(before, material_requests, EXPECT_AFTER(show_steps(load), active_label("material.ready_to_move")));
+FIXTURE_SEQUENCE(void start_feeder(bool load, int target), target > 0 && !pending_move.action,
+    SNAPSHOT_BEFORE(before, material_requests, EXPECT_AFTER(show_steps(load), active_label("material.ready_to_move"))),
     expect_move(load ? "load" : "unload", target, target);
     tap_key(load ? "material.load_short" : "material.unload_short");
-    assert(material_requests == before + 1 && *nozzle_guid);
-}
+    assert(material_requests == before + 1 && *nozzle_guid))
 
 /* Heats and starts a load, up to the moving feeder. */
 static void start_load(int target)
@@ -954,23 +920,20 @@ static void start_load(int target)
     EXPECT_FLAG(active_label("material.load_running"), true, key_disabled("material.unload_short"));
 }
 
-static void finish_load(deneb_manual_state_t state)
-{
-    SAMPLE_FIELDS(observed, manual_state, state, material_phase, DENEB_MATERIAL_PHASE_NONE);
-    SAMPLE_FIELDS(observed, nozzle_temp_set, 0, current_req[0], 0);
-    EXPECT_AFTER(tick_count(1), key_disabled("material.stop"));
-}
+FIXTURE_SEQUENCE(void finish_move(deneb_manual_state_t state, int target), target >= 0,
+    SAMPLE_FIELDS(observed, manual_state, state, material_phase, DENEB_MATERIAL_PHASE_NONE),
+    CHECK_SAMPLE(observed.nozzle_temp_set, target, "after feeder move");
+    SAMPLE_WHEN(!target, observed.current_req[0], 0);
+    EXPECT_AFTER(tick_count(1), target || key_disabled("material.stop")))
 
 FIXTURE_SEQUENCE(void complete_load(int target), target > 0 && !pending_move.action,
     start_load(target),
-    finish_load(DENEB_MANUAL_COMPLETE))
+    finish_move(DENEB_MANUAL_COMPLETE, 0))
 
-static void look_up_again(void)
-{
-    tick_count(1);
+FIXTURE_SEQUENCE(void look_up_again(void), lv_display_get_default(),
+    tick_count(1),
     finish_lookups();
-    tick_count(1);
-}
+    tick_count(1))
 
 static bool question_names(const char *name)
 {
@@ -989,22 +952,19 @@ FIXTURE_PROBE(bool asks_for(const char *name), question_names(name) && !key_disa
 
 /* A new material after another one: hot enough for both until the person has
  * seen it come out, and the end of the load switches the nozzle off. */
-static void propose_for(const char *selected, const char *older, int degrees, const char *message, bool unreadable)
-{
-    settings_hold(selected, older);
-    if (unreadable)
-        atomic_store(&settings_unreadable, true);
+FIXTURE_SEQUENCE(void propose_for(const char *selected, const char *older, int degrees,
+                                  const char *message, bool unreadable),
+    selected && older && message && degrees > 0,
+    settings_hold(selected, older),
+    STEP_WHEN(unreadable, atomic_store(&settings_unreadable, true));
     tap_key("material.load_change");
-    EXPECT_SCREEN(expect_proposal(degrees), active_label(message));
-}
+    EXPECT_SCREEN(expect_proposal(degrees), active_label(message)))
 
 /* Confirming a finished load returns to the selected material's suggestion. */
-static void confirm_loaded_pla(unsigned saves)
-{
-    EXPECT_SCREEN(tap_key("material.done"), nozzle_saves == saves && !*nozzle_guid);
+FIXTURE_SEQUENCE(void confirm_loaded_pla(unsigned saves), saves > 0,
+    EXPECT_SCREEN(tap_key("material.done"), nozzle_saves == saves && !*nozzle_guid),
     EXPECT_FLAG(active_label("material.loaded"), true, key_disabled("material.load_short"));
-    expect_proposal(210);
-}
+    expect_proposal(210))
 
 static void check_material_change(void)
 {
@@ -1018,7 +978,7 @@ static void check_material_change(void)
 
     /* So does the page while nothing else has been selected. */
     propose_for(pla_guid, "", 210, "material.choose_first", false);
-    click(LV_SYMBOL_LEFT);
+    go_back();
     /* The temperature of an imported profile is not known. The page starts
      * from what it knows, and says that this can be too low. */
     static const char imported[] = "00000007-0000-0000-0000-00000000000b";
@@ -1028,11 +988,11 @@ static void check_material_change(void)
     ) {
         propose_for(unknown[i].selected, unknown[i].older, unknown[i].target, "material.temp_unknown", false);
         EXPECT_AFTER(move_slider(material_slider(), 260), active_label("material.temp_unknown"));
-        click(LV_SYMBOL_LEFT);
+        go_back();
     }
     /* From a cooler to a hotter material, and the other way round */
     propose_for(abs_guid, pla_guid, 250, "material.set_target", false);
-    click(LV_SYMBOL_LEFT);
+    go_back();
     propose_for(pla_guid, abs_guid, 250, "material.old_hotter", false);
     EXPECT_AFTER(move_slider(material_slider(), 230), active_label("material.set_target"));
     move_slider(material_slider(), 250);
@@ -1043,7 +1003,7 @@ static void check_material_change(void)
     DRIVE_VALUE(observed.is_printing, false, EXPECT_READING(plate_id, 7, active_label("level.plate")));
     assert(key_disabled("temp.set"));
     EXPECT_SCREEN_WITH(observed.plate_id, 0, expect_proposal(210), active_label("material.choose_first"));
-    click(LV_SYMBOL_LEFT);
+    go_back();
     open_material_action(pla_guid, abs_guid, "material.load_change");
 
     /* Done says that the new material has come out. */
@@ -1051,10 +1011,10 @@ static void check_material_change(void)
     tap_key("material.done");
     lv_obj_t *done = active_button("material.done");
     assert(lv_obj_is_disabled(done) && material_requests == 13 && !nozzle_saves);
-    EXPECT_SCREEN(finish_load(DENEB_MANUAL_COMPLETE), nozzle_saves == 1 && !*nozzle_guid);
+    EXPECT_SCREEN(finish_move(DENEB_MANUAL_COMPLETE, 0), nozzle_saves == 1 && !*nozzle_guid);
     assert(active_label("material.loaded"));
     CHECK_THEN(key_disabled("material.load_short"), expect_proposal(210)); /* the next one needs the new material's value only */
-    CHECK_THEN(active_label("material.loaded"), click(LV_SYMBOL_LEFT));
+    CHECK_THEN(active_label("material.loaded"), go_back());
 
     /* The end of the planned time does not. Each retry stays hot enough. */
     settings_hold(pla_guid, abs_guid);
@@ -1063,7 +1023,7 @@ static void check_material_change(void)
         EXPECT_SCREEN(complete_load(250), nozzle_saves == 1 && active_label("material.loaded_check"));
         EXPECT_AFTER(expect_proposal(250), !key_disabled("material.done"));
         if (!retry)
-            click(LV_SYMBOL_LEFT);
+            go_back();
     }
     /* The person can still confirm it then, also after a failed save. */
     nozzle_save_result = -1;
@@ -1076,15 +1036,14 @@ static void check_material_change(void)
      * the material. */
     start_load(210);
     tap_key("material.done");
-    finish_load(DENEB_MANUAL_COMPLETE);
+    finish_move(DENEB_MANUAL_COMPLETE, 0);
     FOR_EACH_TEXT(language, "en", "de", "fr", "zh-Hans", "en-pirate", "en-1337", "nl") {
         CHECK_THEN(!locale_set(language), EXPECT_SCREEN(tick_count(1), question_names("Generic PLA")));
     }
-    assert(nozzle_saves == 3 && *nozzle_guid && asks_for("Generic PLA"));
-    confirm_loaded_pla(4);
+    CHECK_THEN(nozzle_saves == 3 && *nozzle_guid && asks_for("Generic PLA"), confirm_loaded_pla(4));
     /* The person leaves to select what it was. */
     EXPECT_SCREEN(complete_load(210), asks_for("Generic PLA"));
-    EXPECT_SCREEN(click(LV_SYMBOL_LEFT), material_requests == 22 && nozzle_saves == 4 && *nozzle_guid);
+    EXPECT_SCREEN(go_back(), material_requests == 22 && nozzle_saves == 4 && *nozzle_guid);
 
     /* The longest name of a built-in material fits above the question, too.
      * A longer one moves there. */
@@ -1105,7 +1064,7 @@ static void check_material_change(void)
         complete_load(imported ? imported_temp : longest->print_temp_c);
         EXPECT_SCREEN(look_up_again(), asks_for(name));
         lv_obj_t *label = scrolling_material(name);
-        CHECK_THEN(imported || width <= lv_obj_get_content_width(label), click(LV_SYMBOL_LEFT));
+        CHECK_THEN(imported || width <= lv_obj_get_content_width(label), go_back());
     }
     assert(material_requests == 26 && nozzle_saves == 4);
 
@@ -1125,9 +1084,9 @@ static void check_material_change(void)
         WITH_OVERRIDE(nozzle_save_result, -1, 0,
             EXPECT_TAP(locale_get("material.done"), active_label("settings.save_failed")));
         confirm_loaded_pla(6U + 2 * another);
-        click(LV_SYMBOL_LEFT);
+        go_back();
     }
-    EXPECT_SCREEN(click(LV_SYMBOL_LEFT), material_requests == 32 && screen_mgr_depth() == 1);
+    EXPECT_SCREEN(go_back(), material_requests == 32 && screen_mgr_depth() == 1);
 }
 
 /* Through the pages, from the brand to Confirm */
@@ -1142,17 +1101,15 @@ static void select_material(const char *type, bool in_nozzle)
         lv_obj_add_state(answer, LV_STATE_CHECKED);
     lv_obj_t *confirm = child_at(lv_obj_get_parent(row), -1);
     CHECK_THEN(find_label(confirm, locale_get("confirm.title")), EXPECT_CLICK(confirm, showing("material.set")));
-    click(LV_SYMBOL_LEFT);
+    go_back();
 }
 
-static void unload(int target, bool leave)
-{
-    start_feeder(false, target);
+FIXTURE_SEQUENCE(void unload(int target, bool leave), target > 0,
+    start_feeder(false, target),
     EXPECT_READING(manual_state, DENEB_MANUAL_COMPLETE, active_label("material.replace"));
     expect_move("set", 0, target);
     click(leave ? LV_SYMBOL_LEFT : locale_get("material.stop"));
-    SAMPLE_FIELDS(observed, nozzle_temp_set, 0, current_req[0], 0);
-}
+    SAMPLE_FIELDS(observed, nozzle_temp_set, 0, current_req[0], 0))
 
 /* One visit to Load / Change Material */
 static void change_material(char action, int target)
@@ -1166,20 +1123,20 @@ static void change_material(char action, int target)
         start_load(target);
         if (action == 'X') {
             tap_key("material.stop");
-            finish_load(DENEB_MANUAL_CANCELLED);
+            finish_move(DENEB_MANUAL_CANCELLED, 0);
         } else {
             if (action == 'D') {
                 expect_move("finish", target, target);
                 tap_key("material.done");
             }
-            finish_load(DENEB_MANUAL_COMPLETE);
+            finish_move(DENEB_MANUAL_COMPLETE, 0);
             if (action == 't' || (action == 'D' && !chosen))
                 tap_key("material.done");
             /* Done leaves nothing that a later print has to ask about. */
             assert(action == 'T' || !*nozzle_guid);
         }
     }
-    EXPECT_SCREEN(click(LV_SYMBOL_LEFT), !pending_move.action);
+    EXPECT_SCREEN(go_back(), !pending_move.action);
 }
 
 /* Resume waits for somebody to say what a change has loaded. It opens the
@@ -1204,42 +1161,32 @@ static void check_resume_question(void)
             EXPECT_TAP(locale_get("material.done"), !*nozzle_guid && active_label("material.loaded"));
             EXPECT_SCREEN(look_up_again(), active_label("material.loaded"));
         }
-        EXPECT_SCREEN(click(LV_SYMBOL_LEFT), screen_mgr_depth() == 1);
+        EXPECT_SCREEN(go_back(), screen_mgr_depth() == 1);
     }
     /* From the menu the same page begins a new change. Nothing is loaded yet. */
     screen_mgr_push(&screen_material_workflow);
     EXPECT_SCREEN(look_up_again(), !active_label("material.loaded_check"));
-    EXPECT_SCREEN(click(LV_SYMBOL_LEFT), material_requests == sent);
+    EXPECT_SCREEN(go_back(), material_requests == sent);
     resume_result = -1;
     observed = before;
 }
 
 /* The touchscreen has just started, and a print waits with an open change. */
-static void open_change(deneb_manual_state_t state, deneb_material_phase_t phase, int target)
-{
-    observed.is_paused = true;
+FIXTURE_SEQUENCE(void open_change(deneb_manual_state_t state, deneb_material_phase_t phase, int target), target >= 0,
+    observed.is_paused = true,
     COUNT_EVENT(observed.manual_id, SAMPLE_FIELDS(observed, manual_state, state, material_phase, phase));
     observed.nozzle_temp_set = observed.nozzle_temp_cur = (float)target;
     screen_mgr_push(&screen_material_workflow);
-    look_up_again();
-}
-
-static void end_move(void)
-{
-    SAMPLE_FIELDS(observed, manual_state, DENEB_MANUAL_COMPLETE, material_phase, DENEB_MATERIAL_PHASE_NONE);
-    DRIVE_VALUE(observed.nozzle_temp_set, 230, tick_count(1));
-}
+    look_up_again())
 
 /* The page owns the hot nozzle, so leaving it turns the nozzle off. */
-static void leave_hot(void)
-{
-    DRIVE_VALUE(observed.nozzle_temp_cur, 230, tick_count(1));
+FIXTURE_SEQUENCE(void leave_hot(void), showing(screen_material_workflow.name),
+    DRIVE_VALUE(observed.nozzle_temp_cur, 230, tick_count(1)),
     EXPECT_AFTER(publish_material_sample(), active_label("material.ready_to_move"));
     assert(lv_slider_get_value(material_slider()) == 230);
     EXPECT_SCREEN(look_up_again(), lv_slider_get_value(material_slider()) == 230);
     expect_move("set", 0, 230);
-    EXPECT_SCREEN(click(LV_SYMBOL_LEFT), !pending_move.action && screen_mgr_depth() == 1);
-}
+    EXPECT_SCREEN(go_back(), !pending_move.action && screen_mgr_depth() == 1))
 
 /* Nothing else could end a change that a restart of the touchscreen has left. */
 static void check_change_taken_over(void)
@@ -1255,41 +1202,41 @@ static void check_change_taken_over(void)
      * the same phase as for a load, but there is nothing to end with Done. */
     EXPECT_SCREEN(open_change(DENEB_MANUAL_RUNNING, DENEB_MATERIAL_PHASE_FEED, 230), active_label("material.moving"));
     assert(key_disabled("material.load_short"));
-    EXPECT_AFTER(end_move(), cancel_requests == cancelled && material_requests == sent);
+    EXPECT_AFTER(finish_move(DENEB_MANUAL_COMPLETE, 230), cancel_requests == cancelled && material_requests == sent);
     leave_hot();
     open_change(DENEB_MANUAL_RUNNING, DENEB_MATERIAL_PHASE_FEED, 230);
-    EXPECT_TAP(LV_SYMBOL_LEFT, cancel_requests == ++cancelled && screen_mgr_depth() == 1);
+    EXPECT_SCREEN(go_back(), cancel_requests == ++cancelled && screen_mgr_depth() == 1);
     open_change(DENEB_MANUAL_RUNNING, DENEB_MATERIAL_PHASE_FEED, 230);
     EXPECT_TAP(locale_get("material.stop"), cancel_requests == ++cancelled);
     CHECK_THEN(active_label("material.cancelling"), observed.manual_state = DENEB_MANUAL_CANCELLED);
     EXPECT_READING(nozzle_temp_set, 0, !key_disabled("temp.set"));
-    click(LV_SYMBOL_LEFT);
+    go_back();
 
     /* The way to the front, where the nozzle has no target yet */
     EXPECT_SCREEN(open_change(DENEB_MANUAL_RUNNING, DENEB_MATERIAL_PHASE_PARK, 0), active_label("material.parking"));
-    end_move();
+    finish_move(DENEB_MANUAL_COMPLETE, 230);
     leave_hot();
     open_change(DENEB_MANUAL_RUNNING, DENEB_MATERIAL_PHASE_PARK, 0);
     observed.manual_state = DENEB_MANUAL_ERROR; /* it never got there, so Set can try again */
     EXPECT_SCREEN(tick_count(1), active_label("material.heat_unconfirmed"));
-    CHECK_THEN(!key_disabled("temp.set"), click(LV_SYMBOL_LEFT));
+    CHECK_THEN(!key_disabled("temp.set"), go_back());
     open_change(DENEB_MANUAL_RUNNING, DENEB_MATERIAL_PHASE_PARK, 0);
-    EXPECT_TAP(LV_SYMBOL_LEFT, cancel_requests == ++cancelled);
+    EXPECT_SCREEN(go_back(), cancel_requests == ++cancelled);
 
     /* A load turns the nozzle off at its end, and so does a cancelled move. */
     sent = material_requests;
     open_change(DENEB_MANUAL_RUNNING, DENEB_MATERIAL_PHASE_FEED, 230);
-    EXPECT_SCREEN(finish_load(DENEB_MANUAL_COMPLETE), !key_disabled("temp.set"));
-    click(LV_SYMBOL_LEFT);
+    EXPECT_SCREEN(finish_move(DENEB_MANUAL_COMPLETE, 0), !key_disabled("temp.set"));
+    go_back();
     open_change(DENEB_MANUAL_CANCELLING, DENEB_MATERIAL_PHASE_NONE, 230);
-    EXPECT_SCREEN(click(LV_SYMBOL_LEFT), material_requests == sent && cancel_requests == cancelled);
+    EXPECT_SCREEN(go_back(), material_requests == sent && cancel_requests == cancelled);
 
     /* The page was open before the first status, and the settings answer late. */
     SAMPLE_FIELDS(observed, is_paused, false, manual_state, DENEB_MANUAL_NONE);
     hold_next_selection();
     screen_mgr_push(&screen_material_workflow);
     await_selection();
-    DRIVE_VALUE(observed.is_paused, true, end_move());
+    DRIVE_VALUE(observed.is_paused, true, finish_move(DENEB_MANUAL_COMPLETE, 230));
     release_selection();
     finish_lookups();
     leave_hot();
@@ -1362,7 +1309,7 @@ static void check_material_orders(void)
             }
             observed.manual_state = DENEB_MANUAL_NONE;
             if (leave) {
-                EXPECT_SCREEN(click(LV_SYMBOL_LEFT), screen_mgr_depth() == 1);
+                EXPECT_SCREEN(go_back(), screen_mgr_depth() == 1);
                 lv_tick_inc(15 * 60 * 1000);
                 screen_mgr_push(&screen_material);
             }
@@ -1370,19 +1317,17 @@ static void check_material_orders(void)
             int expected = orders[i / 2].suggested[n], shown = proposal();
             FAIL_FIXTURE_IF(shown != expected,
                             "%s: %d instead of %d after \"%.*s\"\n", orders[i / 2].name, shown, expected, n + 1, steps);
-            click(LV_SYMBOL_LEFT);
+            go_back();
         }
-        click(LV_SYMBOL_LEFT);
+        go_back();
     }
 }
 
-static void open_heated_change(const char *older, int target)
-{
-    settings_hold(pla_guid, older);
+FIXTURE_SEQUENCE(void open_heated_change(const char *older, int target), older && target > 0,
+    settings_hold(pla_guid, older),
     screen_mgr_push(&screen_material);
     EXPECT_SCREEN(tap_key("material.load_change"), showing(screen_material_workflow.name));
-    heat_nozzle(target);
-}
+    heat_nozzle(target))
 
 /* A job from Cura or the Web UI waits because nobody has confirmed its
  * material. The person changes the filament first and starts it after that. */
@@ -1396,7 +1341,7 @@ static void check_change_before_start(void)
     EXPECT_TAP(locale_get("material.change"), showing(screen_material.name) && screen_mgr_depth() == 2);
     CHECK_THEN(!print_conflict_has_pending(), change_material('D', 250));
     assert(!print_conflict_has_pending() && deneb_pending_job_file_has_conflict_default());
-    EXPECT_SCREEN(click(LV_SYMBOL_LEFT), screen_mgr_depth() == 1 && starts == started && print_conflict_has_pending());
+    EXPECT_SCREEN(go_back(), screen_mgr_depth() == 1 && starts == started && print_conflict_has_pending());
     EXPECT_SCREEN(open_conflict("Material", "Generic PLA", "Generic PLA"), !active_label("print_conflict.check_loaded"));
     tap_key("print_conflict.continue");
     assert(starts == started + 1 && aborts == stopped && !print_conflict_has_pending());
@@ -1408,15 +1353,14 @@ static void check_change_before_start(void)
     EXPECT_TAP(locale_get("material.change"), showing(screen_material_workflow.name) && screen_mgr_depth() == 3);
     EXPECT_FLAG(print_conflict_has_pending(), false, active_label("material.ready_to_move"));
     expect_move("set", 0, 250);
-    click(LV_SYMBOL_LEFT); /* also ends the heating */
+    go_back(); /* also ends the heating */
     CHECK_THEN(!pending_move.action && !print_conflict_has_pending(), observed.nozzle_temp_set = 0);
-    EXPECT_SCREEN(INPUT_STEP(observed.current_req[0], 0, click(LV_SYMBOL_LEFT)), print_conflict_has_pending());
+    EXPECT_SCREEN_WITH(observed.current_req[0], 0, go_back(), print_conflict_has_pending());
     /* Nothing was loaded, so the question is the same. */
     EXPECT_SCREEN(open_conflict("Material", "Unknown", "Generic PLA"), active_label("print_conflict.check_loaded"));
     /* A job that ended meanwhile offers nothing but Close. */
     queue_fixture(8, unconfirmed_pla, NULL);
-    tap_key("print_conflict.cancel");
-    assert(aborts == stopped && key_disabled("material.change"));
+    EXPECT_SCREEN(tap_key("print_conflict.cancel"), aborts == stopped && key_disabled("material.change"));
     tap_key("print_conflict.close");
     assert(deneb_pending_job_file_clear_default() == 0 && !print_conflict_has_pending());
 
@@ -1433,7 +1377,7 @@ static void check_change_before_start(void)
     EXPECT_SCREEN(conflict_row("Material", "Unknown", "Generic PLA", pump_timers), active_label("print_conflict.check_loaded"));
     EXPECT_AFTER(tap_key("material.change"), showing(screen_material.name));
     settings_hold(abs_guid, "");
-    EXPECT_SCREEN(click(LV_SYMBOL_LEFT), print_conflict_has_pending());
+    EXPECT_SCREEN(go_back(), print_conflict_has_pending());
     screen_mgr_push(&screen_print_conflict);
     RUN_STEPS(5, pump_timers());
     conflict_row("Material", "Unknown", "Generic PLA", pump_timers);
@@ -1446,7 +1390,7 @@ static void check_change_before_start(void)
     screen_mgr_push(&screen_material);
     EXPECT_AFTER(queue_fixture(9, unconfirmed_pla, NULL), print_conflict_has_pending());
     assert(deneb_pending_job_file_clear_default() == 0);
-    EXPECT_SCREEN(click(LV_SYMBOL_LEFT), screen_mgr_depth() == 1);
+    EXPECT_SCREEN(go_back(), screen_mgr_depth() == 1);
     SAMPLE_PAIR(starts, started, allow_start, false);
     *confirmed_guid = '\0';
 }
@@ -1464,12 +1408,11 @@ static void check_unload_without_save(void)
         for (int load = 0; load < 2; ++load) {
             tap_key(load ? "material.load_short" : "material.unload_short");
             EXPECT_FLAG(material_requests == sent && !*nozzle_guid, true, active_label(failures[i].text));
-            EXPECT_SCREEN(tick_count(1), active_label(failures[i].text));
-            assert(lv_obj_is_visible(material_slider()));
+            EXPECT_SCREEN(tick_count(1), active_label(failures[i].text) && lv_obj_is_visible(material_slider()));
         }
     }
     EXPECT_AFTER(INPUT_STEP(nozzle_save_result, 0, unload(210, true)), material_requests == sent + 2);
-    EXPECT_SCREEN(click(LV_SYMBOL_LEFT), !pending_move.action && screen_mgr_depth() == 1);
+    EXPECT_SCREEN(go_back(), !pending_move.action && screen_mgr_depth() == 1);
 }
 
 int main(int argc, char **argv)
@@ -1484,13 +1427,12 @@ int main(int argc, char **argv)
     DRIVE_PAIR(observed.connected, true, observed.time_left, 23, screen_mgr_push(&reading_screen));
     SNAPSHOT_BEFORE(reads_on_reveal, state_reads, EXPECT_SCREEN(advance_ui(250), state_reads == reads_on_reveal));
     EXPECT_SCREEN(advance_ui(250), state_reads == reads_on_reveal + 1 && root_refreshes == 2);
-    unsigned visible = tick_count(8);
-    assert(visible_label("23 seconds"));
+    FIXTURE_RESULT(unsigned visible, tick_count(8), visible_label("23 seconds"));
 
     screen_mgr_push(&screen_material);
     observed.time_left = 24;
     unsigned covered = tick_count(8);
-    DRIVE_VALUE(observed.time_left, 25, click(LV_SYMBOL_LEFT));
+    DRIVE_VALUE(observed.time_left, 25, go_back());
     bool immediate = visible_label("25 seconds") != NULL;
     if (!measure_only) {
         EXPECT_FLAG(visible == 8 && covered == 0 && immediate, true, tick_count(1) == 1);
@@ -1502,7 +1444,7 @@ int main(int argc, char **argv)
     assert(saved_languages == 1 && strcmp(locale_current(), "nl") == 0);
     observed.time_left = 26;
     unsigned rebuilt_covered = tick_count(8);
-    DRIVE_VALUE(observed.time_left, 27, click(LV_SYMBOL_LEFT));
+    DRIVE_VALUE(observed.time_left, 27, go_back());
     bool rebuilt_immediate = visible_label("27 seconds") != NULL;
     if (!measure_only) {
         assert(rebuild == 0 && rebuilt_covered == 0 && rebuilt_immediate);
@@ -1516,7 +1458,7 @@ int main(int argc, char **argv)
     SAMPLE_PAIR(card, DENEB_SD_CHANGED, card_token, 123);
     DRIVE_VALUE(compatible, false, EXPECT_OPEN(screen_print, !active_label("storage.use")));
     assert(active_label("storage.reformat"));
-    EXPECT_SCREEN(INPUT_STEP(compatible, true, tap_key("admin.format")), warnings == 1 && !card_accepts);
+    EXPECT_SCREEN_WITH(compatible, true, tap_key("admin.format"), warnings == 1 && !card_accepts);
     EXPECT_SCREEN(tap_key("admin.format"), warnings == 2 && !card_accepts);
     lv_obj_t *use = laid_out(active_button("storage.use"));
     lv_obj_t *row = lv_obj_get_parent(use);
@@ -1529,8 +1471,7 @@ int main(int argc, char **argv)
     COUNT_EVENT(card_token, EXPECT_SCREEN(tap_key("storage.use"), card_accepts == 1 && card == DENEB_SD_CHANGED));
     EXPECT_FLAG(active_label("storage.failed"), true, !active_label("admin.format"));
     CHECK_THEN(!active_label("storage.use"), click(LV_SYMBOL_REFRESH));
-    EXPECT_SCREEN(tap_key("storage.use"), card_accepts == 2 && card == DENEB_SD_READY);
-    assert(!active_label("storage.use"));
+    EXPECT_SCREEN(tap_key("storage.use"), card_accepts == 2 && card == DENEB_SD_READY && !active_label("storage.use"));
 
     display_thread = pthread_self();
     DRIVE_VALUE(observed.nozzle_temp_cur, 100.0f, screen_mgr_push(&screen_material));
@@ -1546,7 +1487,7 @@ int main(int argc, char **argv)
     move_slider(material_slider(), 205);
     tick_count(1);
     expect_proposal(205);
-    click(LV_SYMBOL_LEFT);
+    go_back();
     open_material_action("1CBFAEB3-1906-4B26-B2E7-6F777A8C197A", "", "material.load_change");
     release_selection();
     EXPECT_AFTER(expect_proposal(245), atomic_load(&selections) == 2 && !material_requests);
@@ -1562,7 +1503,7 @@ int main(int argc, char **argv)
     DRIVE_VALUE(observed.manual_state, DENEB_MANUAL_COMPLETE, lv_tick_inc(DENEB_STATUS_STALE_MS));
     EXPECT_SCREEN(tick_count(1), lv_obj_is_disabled(load));
     EXPECT_SCREEN(publish_material_sample(), !lv_obj_is_disabled(load));
-    click(LV_SYMBOL_LEFT);
+    go_back();
 
     show_steps(true);
     tap_key("material.load_short");
@@ -1572,8 +1513,8 @@ int main(int argc, char **argv)
     SAMPLE_FIELDS(observed, nozzle_temp_cur, 100.0f, nozzle_temp_set, 0);
     SAMPLE_FIELDS(observed, material_sample_ms, 0, current_req[0], 0);
     tick_count(1);
-    EXPECT_SCREEN(click(LV_SYMBOL_LEFT), active_label("material.set_target"));
-    CHECK_THEN(cancel_requests == 1, click(LV_SYMBOL_LEFT));
+    EXPECT_SCREEN(go_back(), active_label("material.set_target"));
+    CHECK_THEN(cancel_requests == 1, go_back());
 
     /* The short-move page shares the heater and operation guards. */
     open_material_action("98c05714-bf4e-4455-ba27-57d74fe331e4", "", "material.move");
@@ -1591,7 +1532,7 @@ int main(int argc, char **argv)
     EXPECT_AFTER(publish_material_sample(), active_label("material.step_ready"));
     tap_key("material.retract");
     DRIVE_VALUE(observed.manual_state, DENEB_MANUAL_COMPLETE, tick_count(1));
-    EXPECT_SCREEN(click(LV_SYMBOL_LEFT), material_requests == 7); /* Includes exit cooldown. */
+    EXPECT_SCREEN(go_back(), material_requests == 7); /* Includes exit cooldown. */
     SAMPLE_FIELDS(observed, nozzle_temp_set, 0, material_sample_ms, 0);
     observed.current_req[0] = 0;
     /* A stalled settings read must eventually leave the original
@@ -1604,7 +1545,7 @@ int main(int argc, char **argv)
     release_selection();
     tick_count(1);
     EXPECT_AFTER(expect_proposal(210), material_requests == 7);
-    click(LV_SYMBOL_LEFT);
+    go_back();
 
     /* An imported material has its own temperature, within what this page can
      * heat to. While Cura saves a profile, the card is only briefly in use. */
@@ -1627,7 +1568,7 @@ int main(int argc, char **argv)
         assert(atomic_load(&card_reads) == imported[i].reads && material_requests == 7);
         assert(!active_label("material.old_hotter") ==
                (imported[i].in_nozzle == NULL || !*imported[i].in_nozzle || imported[i].shown == 210));
-        click(LV_SYMBOL_LEFT);
+        go_back();
     }
 
     /* Neither a missing selection, a free-form type nor an imported
@@ -1636,7 +1577,7 @@ int main(int argc, char **argv)
         open_material_action(unknown[i], "", "material.load_change");
         EXPECT_AFTER(expect_proposal(210), material_requests == 7);
         if (i + 1 < sizeof(unknown) / sizeof(unknown[0]))
-            click(LV_SYMBOL_LEFT);
+            go_back();
     }
     set_and_park(210);
     publish_material_sample();
@@ -1646,13 +1587,11 @@ int main(int argc, char **argv)
     screen_mgr_push(&screen_language);
     EXPECT_AFTER(advance_ui(DENEB_MANUAL_TIMEOUT_MS + 9500U), label_reads(caption_of(load), locale_get("material.done")));
     EXPECT_SCREEN(tick_count(1), lv_obj_is_disabled(load));
-    assert(label_reads(caption_of(load), locale_get("material.load_short")));
-    EXPECT_AFTER(click(LV_SYMBOL_LEFT), active_label("material.move_unconfirmed"));
-    assert(cancel_requests == 1);
+    assert_label(caption_of(load), locale_get("material.load_short"));
+    EXPECT_AFTER(go_back(), active_label("material.move_unconfirmed") && cancel_requests == 1);
     puts("Covered Material workflow: completion, timeout and cancellation verified");
 
-    EXPECT_SCREEN(RUN_STEPS(3, screen_mgr_pop()), screen_mgr_depth() == 1);
-    assert(material_requests == 10);
+    EXPECT_SCREEN(RUN_STEPS(3, screen_mgr_pop()), screen_mgr_depth() == 1 && material_requests == 10);
     CHECK_FD_CASES(check_material_change, check_material_orders, check_resume_question, check_change_taken_over);
     AFTER_OK(locale_set("en"), check_change_before_start());
     CHECK_FD_CASES(check_unload_without_save, test_print_conflict, check_temperature_readings);

@@ -32,8 +32,7 @@ STUB_CALLBACK(deneb_sd_release, (deneb_sd_lease_t *lease), !close(lease->volume)
 
 STUB_RESPONSE(int, usb_media_hidden, (int fd), fat_hidden(fd))
 
-int __wrap_fstatvfs(int fd, struct statvfs *fs)
-{
+WRAP_VOLUME_SPACE(4096, no_space ? 256 : 4096,
     static int calls;
     /* A touchscreen saved print cannot start while the copy runs. */
     assert(deneb_pending_job_file_lock_empty_default() < 0);
@@ -44,10 +43,8 @@ int __wrap_fstatvfs(int fd, struct statvfs *fs)
             raise(SIGKILL);
         ADVANCE_WHEN(swap_drive, disk, 1);
         EXPECT_WHEN(swap_card, !rename("receipt", "old"));
-    }
-    *fs = (struct statvfs){.f_frsize = 4096, .f_bavail = no_space ? 256 : 4096};
-    return 0;
-}
+    },
+    (void)0)
 
 INTERCEPT_CALL(ssize_t, write, (int fd, const void *buf, size_t n), (fd, buf, n),
     if (fd == STDOUT_FILENO)
@@ -95,27 +92,23 @@ static void request(char *cmd, const char *arg, int code)
     DRIVE_VALUE(reply[n], 0, FINISH_HANDLE(channel[0], !read(channel[0], reply, 1)));
 }
 
-static const char *listed_id(const char *escaped_name)
-{
-    const char *prefix = fixture_text(192, "{\"files\":[{\"name\":\"%s\",\"bytes\":", escaped_name);
+FIXTURE_MEASUREMENT(const char *listed_id(const char *escaped_name),
+    const char *prefix = fixture_text(192, "{\"files\":[{\"name\":\"%s\",\"bytes\":", escaped_name),
     assert(!strncmp(reply, prefix, strlen(prefix)));
     FIXTURE_RESULT(const char *id, strstr(reply, "\"id\":\""), id);
-    id += 6;
-    return FIXTURE_REPLY(strspn(id, "0123456789abcdef") == 64 && id[64] == '"', id);
-}
+    id += 6,
+    FIXTURE_REPLY(strspn(id, "0123456789abcdef") == 64 && id[64] == '"', id))
 
 FIXTURE_SEQUENCE(void select_job(char arg[194], const char *name), arg && name,
     request(LIST, "0\nParts/青", 0),
     checked_text(arg, 194, "%.64s\nParts/青/%s", listed_id(name), name))
 
-static void expect_full_page(const char *field, bool more)
-{
-    request(LIST, "0\n", 0);
+FIXTURE_SEQUENCE(void expect_full_page(const char *field, bool more), field && *field,
+    request(LIST, "0\n", 0),
     int count = 0;
     for (char *p = reply; (p = strstr(p, field)); ++p)
         ++count;
-    EXPECT_RESULT(count, 8, strstr(reply, more ? "],\"more\":true}" : "],\"more\":false}"));
-}
+    EXPECT_RESULT(count, 8, strstr(reply, more ? "],\"more\":true}" : "],\"more\":false}")))
 
 static void check_list(void)
 {
@@ -202,8 +195,7 @@ static void check_save(void)
         DRIVE_VALUE(hidden_folder, inode(folder), request(LIST, "0\nParts/青", 4));
         request(SAVE, arg, 4);
     }
-    hidden_folder = 0;
-    DRIVE_VALUE(unreadable, inode("usb/Parts/青/gear.GCODE"), request(LIST, "0\nParts/青", 4));
+    DRIVE_PAIR(hidden_folder, 0, unreadable, inode("usb/Parts/青/gear.GCODE"), request(LIST, "0\nParts/青", 4));
     request(SAVE, arg, 4);
     DRIVE_VALUE(unreadable, 0, assert(fixture_missing(saved)));
     char original = arg[0];

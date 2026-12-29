@@ -20,8 +20,7 @@ static void test_memory_paths(void)
     }
 
     path = (lv_fs_path_ex_t){.path = "A:123"};
-    EXPECT_RESULT(lv_fs_get_buffer_from_path(&path, &buffer, &size), LV_RESULT_INVALID, buffer == NULL);
-    assert(size == 0);
+    EXPECT_RESULT(lv_fs_get_buffer_from_path(&path, &buffer, &size), LV_RESULT_INVALID, buffer == NULL && size == 0);
 }
 
 static void test_array_copy_and_growth(void)
@@ -50,16 +49,14 @@ static void test_measured_string_copy(void)
     char dest[8];
 
     EXPECT_AFTER(memset(dest, 0x5a, sizeof(dest)), lv_strcpy(dest, "Deneb") == dest);
-    EXPECT_RESULT(memcmp(dest, "Deneb", sizeof("Deneb")), 0, dest[6] == 0x5a);
-    assert(dest[7] == 0x5a);
+    EXPECT_RESULT(memcmp(dest, "Deneb", sizeof("Deneb")), 0, dest[6] == 0x5a && dest[7] == 0x5a);
 
     assert(lv_strcat(dest, "!") == dest);
     EXPECT_RESULT(memcmp(dest, "Deneb!", sizeof("Deneb!")), 0, dest[7] == 0x5a);
 
     EXPECT_AFTER(memset(dest, 0x5a, sizeof(dest)), lv_strcpy(dest, "") == dest);
     EXPECT_FLAG(dest[0] == '\0', true, dest[1] == 0x5a);
-    EXPECT_FLAG(lv_strcat(dest, "") == dest, true, dest[0] == '\0');
-    assert(dest[1] == 0x5a);
+    EXPECT_FLAG(lv_strcat(dest, "") == dest, true, dest[0] == '\0' && dest[1] == 0x5a);
 }
 
 static void test_text_prefix_kerning(void)

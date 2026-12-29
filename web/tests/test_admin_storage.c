@@ -2,13 +2,13 @@
 /* The HTTPS fixture measures its working directory. Exercise the image
  * worker here with a simulated card and the real upload reserve. */
 #include "../src/api_admin.c"
+#include "../../common/tests/fixture_fd.h"
 #include "diagnostics_log_extract.h"
 #include "../../common/tests/fixture_file.h"
 #include <sys/statvfs.h>
 
 static int lease_result, acquisitions, readings;
 static deneb_sd_state_t card = DENEB_SD_READY;
-static const char *reason;
 static int volume = -1;
 static unsigned free_blocks;
 static bool stat_error;
@@ -30,13 +30,10 @@ int deneb_sd_acquire_ready(deneb_sd_lease_t *lease) { return deneb_sd_acquire_ac
 /* Asked only for a refused lease or a failed reading, after its release. */
 STUB_RESPONSE(deneb_sd_state_t, deneb_sd_report, (void), FIXTURE_REPLY(acquisitions == 1 && volume < 0, card))
 
-void deneb_sd_release(deneb_sd_lease_t *lease)
-{
-    assert(lease->volume == volume);
-    if (volume >= 0) assert(!close(volume));
-    if (lease->lock >= 0) assert(!close(lease->lock));
-    volume = lease->volume = -1;
-}
+STUB_CALLBACK(deneb_sd_release, (deneb_sd_lease_t *lease), lease && lease->volume == volume,
+    EXPECT_WHEN(volume >= 0, !close(volume));
+    EXPECT_WHEN(lease->lock >= 0, !close(lease->lock));
+    volume = lease->volume = -1)
 
 static bool approved = true;
 STUB_RESPONSE(deneb_sd_state_t, deneb_sd_inspect, (deneb_sd_info_t *out, bool deep),
@@ -47,20 +44,16 @@ bool deneb_sd_lease_current(const deneb_sd_lease_t *lease) { return lease->volum
 
 static const char *path = DENEB_PRINT_JOB_SPOOL_NAME "/part.gcode";
 static enum { NORMAL, READ_ERROR, LOST_APPROVAL, SPOOL_REPLACED, FILE_CHANGED } during_read;
-WRAP_HOST_CALL(int, deneb_print_job_file_metadata_fd, int fd, deneb_print_job_file_metadata_t *meta)
-{
+OBSERVE_IO(int, deneb_print_job_file_metadata_fd, (int fd, deneb_print_job_file_metadata_t *meta), (fd, meta), rc,
     assert((fcntl(fd, F_GETFL) & O_ACCMODE) == O_RDONLY);
-    if (during_read == READ_ERROR) return -1;
-    int rc = __real_deneb_print_job_file_metadata_fd(fd, meta);
+    RETURN_ERROR_IF(during_read == READ_ERROR, -1),
     if (during_read == LOST_APPROVAL) approved = false;
     if (during_read == SPOOL_REPLACED) {
         EXPECT_RESULT(rename(DENEB_PRINT_JOB_SPOOL_NAME, "old-spool"), 0, !mkdir(DENEB_PRINT_JOB_SPOOL_NAME, 0700));
     }
     if (during_read == FILE_CHANGED) {
         fixture_write_fd(open(path, O_WRONLY | O_APPEND), "\n", 1);
-    }
-    return rc;
-}
+    })
 
 static void inspect(const char *selection, int expected)
 {
@@ -134,17 +127,13 @@ static void check_files(void)
 }
 
 #define LEFTOVER DENEB_PRINT_JOB_SPOOL_NAME "/.upload-abc123"
-int __wrap_fstatvfs(int fd, struct statvfs *fs)
-{
+/* An interrupted upload uses the last free blocks. */
+WRAP_VOLUME_SPACE(4096, fixture_missing(LEFTOVER "/job") ? free_blocks : 0,
     CHECK_THEN(volume >= 0 && fd == volume, ++readings);
-    if (stat_error) return -1;
-    /* An interrupted upload uses the last free blocks. */
-    unsigned available = fixture_missing(LEFTOVER "/job") ? free_blocks : 0;
-    *fs = (struct statvfs){ .f_frsize = 4096, .f_bavail = available };
-    return 0;
-}
+    RETURN_ERROR_IF(stat_error, -1),
+    (void)0)
 
-static void check_storage(unsigned blocks, const char *expected)
+static void check_storage(unsigned blocks, const char *expected, const char *reason)
 {
     http_request_t req = { .method = "GET", .image_https = 1 };
     FIXTURE_INIT(http_response_t, resp, api_http_response_init);
@@ -191,22 +180,22 @@ int main(void)
     check_files();
     check_diagnostics();
     /* 256 blocks are reserved for metadata. */
-    check_storage(255, "{\"free_bytes\":0}");
-    check_storage(256, "{\"free_bytes\":0}");
-    check_storage(258, "{\"free_bytes\":8192}");
+    check_storage(255, "{\"free_bytes\":0}", NULL);
+    check_storage(256, "{\"free_bytes\":0}", NULL);
+    check_storage(258, "{\"free_bytes\":8192}", NULL);
     /* The browser refuses a file above this reading and sends nothing, so
      * the reading itself must clear a leftover, but never a held upload. */
     char *root = fixture_workdir("space");
     assert(!mkdir(DENEB_PRINT_JOB_SPOOL_NAME, 0755) && !mkdir(LEFTOVER, 0700));
     assert(!close(open(LEFTOVER "/job", O_CREAT | O_WRONLY, 0600)));
     int upload = hold_exclusive(open(DENEB_PRINT_JOB_SPOOL_NAME, O_RDONLY | O_DIRECTORY));
-    EXPECT_AFTER(check_storage(258, "{\"free_bytes\":0}"), !access(LEFTOVER "/job", F_OK) && !close(upload));
-    check_storage(258, "{\"free_bytes\":8192}");
+    EXPECT_AFTER(check_storage(258, "{\"free_bytes\":0}", NULL), !access(LEFTOVER "/job", F_OK) && !close(upload));
+    check_storage(258, "{\"free_bytes\":8192}", NULL);
     CHECK_THEN(fixture_missing(LEFTOVER) && !rmdir(DENEB_PRINT_JOB_SPOOL_NAME), finish_workdir("..", root, NULL));
-    WITH_OVERRIDE(stat_error, true, false, check_storage(258, NULL));
+    WITH_OVERRIDE(stat_error, true, false, check_storage(258, NULL, NULL));
     FOR_FIXTURE_ROWS(i, refusals, (const int),
         DENEB_SD_LEASE_ABSENT, DENEB_SD_LEASE_UNAVAILABLE, DENEB_SD_LEASE_READ_ONLY)
-        INPUT_STEP(lease_result, refusals[i], check_storage(258, NULL));
+        INPUT_STEP(lease_result, refusals[i], check_storage(258, NULL, NULL));
     /* A refused reading names the card's state for the browser, but not a
      * first card, which the upload itself still accepts. */
     FOR_FIXTURE_ROWS(i, cards, (static const struct { deneb_sd_state_t state; const char *reason; }),
@@ -215,9 +204,6 @@ int main(void)
         {DENEB_SD_READ_ONLY, "read_only"}, {DENEB_SD_NO_VOLUME, "no_volume"},
         {DENEB_SD_EMPTY, "unavailable"}, {DENEB_SD_PREPARING, "unavailable"},
         {DENEB_SD_FIRST_USE, NULL}, {DENEB_SD_READY, NULL},
-    ) {
-        card = cards[i].state;
-        reason = cards[i].reason;
-        check_storage(258, NULL);
-    }
+    )
+        DRIVE_VALUE(card, cards[i].state, check_storage(258, NULL, cards[i].reason));
 }

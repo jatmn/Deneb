@@ -59,12 +59,11 @@ FIXTURE_SEQUENCE(void choose_and_check(const char *option, int expected, bool wa
 
 static void open_page(const char *key)
 {
-    lv_obj_t *row = active_button(key);
-    EXPECT_AFTER(lv_obj_update_layout(row),
-        lv_obj_get_scroll_top(lv_obj_get_parent(row)) > 0 || lv_obj_get_scroll_bottom(lv_obj_get_parent(row)) > 0);
-    lv_obj_scroll_to_view(row, LV_ANIM_OFF);
-    lv_obj_update_layout(row);
-    panel_bounds(row, UI_HEADER_H);
+    lv_obj_t *row = laid_out(active_button(key));
+    lv_obj_t *list = lv_obj_get_parent(row);
+    CHECK_THEN(lv_obj_get_scroll_top(list) > 0 || lv_obj_get_scroll_bottom(list) > 0,
+               lv_obj_scroll_to_view(row, LV_ANIM_OFF));
+    panel_bounds(laid_out(row), UI_HEADER_H);
     assert(find_label(row, !strcmp(key, "settings.touch_sound") ? LV_SYMBOL_VOLUME_MID :
                            !strcmp(key, "settings.startup_sound") ? LV_SYMBOL_AUDIO : LV_SYMBOL_WARNING));
     EXPECT_SCREEN(tap_enabled(row), showing(key));
@@ -74,22 +73,23 @@ FIXTURE_SEQUENCE(void open_and_check(const char *key, int expected), key,
     open_page(key),
     wait_readback(expected, false))
 
-static void reopen_page(int expected)
-{
-    const char *key = screen_mgr_current_name();
-    screen_mgr_pop();
-    open_and_check(key, expected);
-}
+FIXTURE_SEQUENCE(void reopen_page(int expected), screen_mgr_depth() > 1,
+    const char *key = screen_mgr_current_name(),
+    EXPECT_SCREEN(screen_mgr_pop(), showing("menu.settings"));
+    open_and_check(key, expected))
 
-static void check_record(int expected)
-{
-    int fd = open(WARNINGS, O_RDONLY | O_NOFOLLOW);
+FIXTURE_SEQUENCE(void check_record(int expected), expected == 0 || expected == 1,
+    int fd = open(WARNINGS, O_RDONLY | O_NOFOLLOW),
     char text[3];
     FIXTURE_OUTPUT(struct stat st, fd >= 0 && !fstat(fd, &st));
     assert(S_ISREG(st.st_mode) && st.st_nlink == 1 && st.st_uid == geteuid() && (st.st_mode & 0777) == 0600);
     assert(read(fd, text, sizeof(text)) == 2 && text[0] == '0' + expected && text[1] == '\n');
-    assert(!close(fd) && access("etc/deneb/.reject-job-warnings.tmp", F_OK));
-}
+    assert(!close(fd) && access("etc/deneb/.reject-job-warnings.tmp", F_OK)))
+
+FIXTURE_SEQUENCE(void check_blocked_choice(const char *lock, const char *choice, int unchanged), lock && choice,
+    int held = checked_fd(deneb_background_action_exclusive(lock)),
+    choose_and_check(choice, unchanged, true);
+    CHECK_RETURN(close(held), ==, 0))
 
 /* Each persisted choice must reject a competing action, then save both
  * values. A sound never changes its sibling. Warnings also check the file. */
@@ -100,9 +100,8 @@ static void check_preference(const char *key, const char *hint, const char *lock
     const char *off = other_sound_enabled ? "diagnostics.off" : "job_warnings.warn";
     open_and_check(key, 0);
     panel_bounds(active_label(hint), UI_HEADER_H);
-    int held = checked_fd(deneb_background_action_exclusive(lock));
-    choose_and_check(on, 0, true);
-    AFTER_OK(close(held), choose_and_check(on, 1, false));
+    check_blocked_choice(lock, on, 0);
+    choose_and_check(on, 1, false);
     if (other_sound_enabled)
         assert(other_sound_enabled() == 0);
     else
@@ -134,8 +133,7 @@ int main(int argc, char **argv)
     open_page("settings.touch_sound");
     EXPECT_SCREEN(INPUT_STEP(hold, WORK_FREE, wait_readback(1, false)), writes == 1);
 
-    int lock = checked_fd(deneb_background_action_exclusive("tmp/deneb-maintenance.lock"));
-    EXPECT_AFTER(choose_and_check("diagnostics.off", 1, true), !close(lock));
+    check_blocked_choice("tmp/deneb-maintenance.lock", "diagnostics.off", 1);
     external_change = true;
     EXPECT_SCREEN(choose_and_check("diagnostics.off", 1, true), __real_deneb_touch_sound_set(false));
     reopen_page(0);
@@ -151,10 +149,8 @@ int main(int argc, char **argv)
     CHECK_AND_POP(!unlink(STARTUP) && deneb_touch_sound_enabled() == 0);
 
     open_and_check("settings.job_warnings", 1);
-    lock = checked_fd(deneb_background_action_exclusive("tmp/deneb-maintenance.lock"));
-    choose_and_check("job_warnings.warn", 1, true);
-    EXPECT_RESULT(close(lock), 0, deneb_set_reject_job_warnings(false));
-    reopen_page(0);
+    check_blocked_choice("tmp/deneb-maintenance.lock", "job_warnings.warn", 1);
+    CHECK_THEN(deneb_set_reject_job_warnings(false), reopen_page(0));
     check_record(0);
     FOR_EACH_TEXT(rejected, "", "1", "0\nx", "2\n", "invalid") {
         put(WARNINGS, rejected);

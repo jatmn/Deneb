@@ -439,54 +439,50 @@ test('clipboard writes are serialized so newer configs commit last and edits can
   };
   const { eth: f, harness: h } = networkForms(['eth'], { clipboard });
 
-  // First copy starts immediately with ip=192.168.1.100.
-  f.copyBtn.click();
-  assert.equal(copies.length, 1);
+  function requestCopy(started) {
+    f.copyBtn.click();
+    assert.equal(copies.length, started);
+  }
+
+  // Allow two microtasks for rejection, one here and one when the caller resumes.
+  async function rejectCopy(start) {
+    start();
+    await Promise.resolve();
+  }
+
+  requestCopy(1);
   assert.equal(copies[0].text.includes('ip=192.168.1.100'), true);
 
-  // Edit field while copy #1 is still in flight -> cancels copy #1.
+  // An edit cancels the first copy. The second must wait for it to settle.
   f.edit('ip', '192.168.1.101');
-
-  // Start copy #2 with ip=192.168.1.101 -> queued until copy #1 settles (never concurrent).
-  f.copyBtn.click();
-  assert.equal(copies.length, 1);
-
-  // Settle copy #1 with rejection -> must NOT run execCommand fallback for stale text; dispatches copy #2 instead.
-  copies[0].reject(new Error('denied'));
-  await Promise.resolve();
-  await Promise.resolve();
+  requestCopy(1);
+  await rejectCopy(() => copies[0].reject(new Error('denied')));
   assert.equal(h.execCalls.length, 0);
   assert.equal(copies.length, 2);
   assert.equal(copies[1].text.includes('ip=192.168.1.101'), true);
 
-  // Resolve copy #2 -> feedback shows Copied ✓ and resets after timer.
   copies[1].resolve();
   await Promise.resolve();
   assert.equal(f.copyBtn.textContent, 'Copied ✓');
 
-  // Editing while feedback is shown resets button immediately; timer no longer clobbers later state.
+  // Editing resets feedback immediately and the old timer leaves it alone.
   f.edit('ip', '192.168.1.102');
   assert.equal(f.copyBtn.textContent, 'Copy');
   h.flushTimers();
   assert.equal(f.copyBtn.textContent, 'Copy');
 
-  // Verify field edit during a pending copy suppresses fallback AND feedback when the stale write rejects.
-  f.copyBtn.click();
-  assert.equal(copies.length, 3);
+  // A preset change suppresses fallback and feedback for the pending copy.
+  requestCopy(3);
   f.presets.full.click();
-  copies[2].reject(new Error('denied'));
-  await Promise.resolve();
-  await Promise.resolve();
+  await rejectCopy(() => copies[2].reject(new Error('denied')));
   assert.equal(h.execCalls.length, 0);
   assert.equal(f.copyBtn.textContent, 'Copy');
 
-  // Verify non-overlapping Clipboard API rejection uses the execCommand fallback.
+  // Without an intervening edit, rejection uses the execCommand fallback.
   const { eth: f2, harness: h2 } = networkForms(['eth'], {
     clipboard: { writeText: () => Promise.reject(new Error('denied')) },
   });
-  f2.copyBtn.click();
-  await Promise.resolve();
-  await Promise.resolve();
+  await rejectCopy(() => f2.copyBtn.click());
   assert.deepEqual(h2.execCalls, ['copy']);
   assert.equal(f2.copyBtn.textContent, 'Copied ✓');
 });

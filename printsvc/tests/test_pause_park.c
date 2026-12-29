@@ -75,9 +75,9 @@ FIXTURE_SEQUENCE(void plan_line(const float end[4], bool arc STUB_UNUSED, const 
     memcpy(c.planned, end, sizeof(c.planned));
     SAMPLE_FIELDS_WHEN(c.filament > c.fed + 0.001f, c, fed, c.filament, printed, fmaxf(c.printed, z)))
 
-static void move(const char *line)
-{
-    float from[4], to[4];
+FIXTURE_SEQUENCE(void move(const char *line), line && c.job,
+    float from[4],
+    float to[4];
     connect_move_t next = read_move(line, c.logical, c.relative, c.e_relative);
     SAMPLE_WHEN(next.feed > 0, c.feedrate, next.feed);
     machine(from);
@@ -96,8 +96,7 @@ static void move(const char *line)
     c.move_count++;
     SAMPLE_WHEN((from[X] != to[X] || from[Y] != to[Y]) && to[Z] < c.lowest_travel, c.lowest_travel, to[Z]);
     assert(from[Z] == to[Z] || (from[X] == to[X] && from[Y] == to[Y]));
-    assert(c.filament <= c.most_filament + 0.001f);
-}
+    assert(c.filament <= c.most_filament + 0.001f))
 
 /* G28 and G92 for X, Y or Z: the reported position counts from now on. */
 FIXTURE_SEQUENCE(void accept_position(void), c.fd >= 0,
@@ -118,9 +117,8 @@ FIXTURE_SEQUENCE(void check_owner(const char *line), line,
     size_t room = sizeof(c.log) - c.logged - 1;
     c.logged += fixture_count(snprintf(c.log + c.logged, room, "%s\n", line), room))
 
-static void execute(const char *line, char *reply, size_t size)
-{
-    float value = 0;
+FIXTURE_SEQUENCE(void execute(const char *line, char *reply, size_t size), line && *line && reply && size,
+    float value = 0,
     int code = atoi(line + 1);
     *reply = 0;
     EXPECT_AFTER(check_owner(line), !strchr(line, 'e')); /* only "%g" writes one, for an exponent */
@@ -148,8 +146,7 @@ static void execute(const char *line, char *reply, size_t size)
                 c.planned[E] = c.logical[E];
         }
     } else if (!strncmp(line, "M206", 4)) {
-        for (int i = X; i <= Z; i++)
-            (void)word(line, "XYZ"[i], &c.home_offset[i]);
+        RUN_SLICE(int, i, c.home_offset, X, Z + 1, (void)word(line, "XYZ"[i], &c.home_offset[i]));
     } else if (!strncmp(line, "M221", 4)) {
         SAMPLE_WHEN(word(line, 'S', &value), c.flow, (float)(int)value / 100);
     } else if (!strcmp(line, "M82") || !strcmp(line, "M83")) {
@@ -172,8 +169,7 @@ static void execute(const char *line, char *reply, size_t size)
                      c.planned[X], c.planned[Y], c.planned[Z]);
     } else if (!strcmp(line, "M84")) {
         c.released = true;
-    } else ADVANCE_WHEN(!strcmp(line, "M401"), c.stop_count, 1);
-}
+    } else ADVANCE_WHEN(!strcmp(line, "M401"), c.stop_count, 1))
 
 FIXTURE_SEQUENCE(void answer(char code, uint8_t sequence), c.fd >= 0,
     char packet[9],
@@ -190,9 +186,8 @@ FIXTURE_ACTION(void check_shutdown(const char *line), line && c.shutdown >= 0 &&
     if (svc.status.state == DENEB_PRINT_STATE_ERROR && (c.shutdown || !strcmp(line, shutdown_commands[0])))
         CHECK_THEN(!strcmp(line, shutdown_commands[c.shutdown]), c.shutdown += c.shutdown < 3))
 
-static void controller_run(void)
-{
-    size_t n;
+FIXTURE_SEQUENCE(void controller_run(void), c.rx_len <= sizeof(c.rx),
+    size_t n,
     while (c.fd >= 0 && c.rx_len < sizeof(c.rx) &&
            (n = controller_read(c.fd, c.rx + c.rx_len, sizeof(c.rx) - c.rx_len)))
         c.rx_len += n;
@@ -242,8 +237,7 @@ static void controller_run(void)
             answer('o', sequence);
     }
     if (c.rx_len && frame != c.rx)
-        memmove(c.rx, frame, c.rx_len);
-}
+        memmove(c.rx, frame, c.rx_len))
 
 FIXTURE_PROBE(float toward(float from, float to, float up, float down),
     from < to ? fminf(from + up, to) : fmaxf(from - down, to))
@@ -251,9 +245,8 @@ FIXTURE_PROBE(float toward(float from, float to, float up, float down),
 /* During a transition only the nozzle changes temperature. A job line can
  * arrive in the very turn that motion returns to printing. */
 enum turn_kind { NORMAL, RESUMING, EXPECT_TROUBLE };
-static void step(enum turn_kind kind)
-{
-    ADVANCE_THEN(now_ms, 50, c.nozzle = toward(c.nozzle, c.nozzle_target > 0 ? c.nozzle_target : 20, 10, 2));
+FIXTURE_SEQUENCE(void step(enum turn_kind kind), kind >= NORMAL && kind <= EXPECT_TROUBLE,
+    ADVANCE_THEN(now_ms, 50, c.nozzle = toward(c.nozzle, c.nozzle_target > 0 ? c.nozzle_target : 20, 10, 2)),
     SAMPLE_WHEN(kind == NORMAL, c.bed, toward(c.bed, c.bed_target > 0 ? c.bed_target : 20, 5, 1));
     (void)deneb_print_service_poll_motion(&svc);
     if (kind != NORMAL) {
@@ -261,25 +254,23 @@ static void step(enum turn_kind kind)
         SAMPLE_WHEN(svc.status.state == DENEB_PRINT_STATE_PRINTING, c.paused, false);
     }
     (void)deneb_print_service_poll_job(&svc);
-    controller_run();
-}
+    controller_run())
 
 FIXTURE_PROBE(int request(const char *verb, char *reply, size_t size),
     deneb_printsvc_ipc_handle_frame(&svc, fixture_text(96, "%s<{}", verb), reply, size))
 
 /* Keep the reference file through all its replays. Each submission opens
  * the file afresh. A different input gets its own private file. */
-static void send_job(const char *targets, const char *job)
-{
-    char frame[256], reply[256];
+FIXTURE_SEQUENCE(void send_job(const char *targets, const char *job), targets && (job || *path),
+    char frame[256],
+    char reply[256];
     if (job) {
         EXPECT_WHEN(*path, !unlink(path));
         memcpy(path, pattern, sizeof(path));
         fixture_write_fd(mkstemps(path, 6), job, strlen(job));
     }
     fixture_format(frame, "JOB<{\"file\":\"%s\",\"uuid\":\"" UUID "\"%s}", path, targets);
-    assert(!IPC_REPLY(&svc, frame, reply));
-}
+    assert(!IPC_REPLY(&svc, frame, reply)))
 
 static void start_service(void)
 {
@@ -348,9 +339,8 @@ FIXTURE_SEQUENCE(void start_with_reference(const char *job), job,
     print_reference(job),
     replay())
 
-static void finish_and_compare(void)
-{
-    RUN_UNTIL(svc.finish_cleanup_pending);
+FIXTURE_SEQUENCE(void finish_and_compare(void), c.job && reference_lines >= 0 && reference_lines <= LINES,
+    RUN_UNTIL(svc.finish_cleanup_pending),
     assert(c.job_lines == reference_lines && !strcmp(c.log, reference_log));
     for (int i = 0; i < reference_lines; i++) {
         const trace_t *a = &reference[i], *b = &c.job[i];
@@ -359,15 +349,13 @@ static void finish_and_compare(void)
             EXPECT_FLAG(fabsf(a->from[axis] - b->from[axis]) < 0.001f, true, fabsf(a->to[axis] - b->to[axis]) < 0.001f);
         }
     }
-    end();
-}
+    end())
 
 FIXTURE_ACTION(void check_held(float bed), svc.status.state == DENEB_PRINT_STATE_PAUSED && !svc.status.fault,
     assert(!c.move_count && c.nozzle_target == 0 && c.bed_target == bed))
 
 /* A zero lift means the head must hold in place. */
-static void check_pause(float lift_to, float pulled_back)
-{
+FIXTURE_ACTION(void check_pause(float lift_to, float pulled_back), isfinite(lift_to) && isfinite(pulled_back),
     if (!lift_to) {
         check_held(60);
         return;
@@ -378,8 +366,7 @@ static void check_pause(float lift_to, float pulled_back)
     assert(fabsf(c.most_filament - at[E] - pulled_back) < 0.001f);
     assert(c.nozzle_target == 0 && svc.status.head_t_set == 0 && c.bed_target == 60);
     assert(svc.status.bed_t_set == 60 && !c.released && !c.stop_count);
-    EXPECT_FLAG(c.lowest_travel >= lift_to - 0.001f, true, c.lowest_travel >= fminf(c.printed + 10, 205) - 0.001f);
-}
+    EXPECT_FLAG(c.lowest_travel >= lift_to - 0.001f, true, c.lowest_travel >= fminf(c.printed + 10, 205) - 0.001f))
 
 FIXTURE_SEQUENCE(void finish_parked(float height, float retraction), isfinite(height) && isfinite(retraction),
     check_pause(height, retraction),
@@ -409,9 +396,8 @@ static const char relative_all[] = HEAT "G0 F9000 X90 Y90 Z0.2\nG91\nG1 F2400 X1
     "G1 F1500 X120 E5\n"
 
 /* Pause parks after every line from the given one on, and holds before it. */
-static void test_every_line(const char *job, int first)
-{
-    print_reference(job);
+FIXTURE_SEQUENCE(void test_every_line(const char *job, int first), job && *job && first > 0 && first < LINES,
+    print_reference(job),
     float top = 0;
     for (int line = 1; line + 2 <= reference_lines; line++) {
         const trace_t *at = &reference[line + 1];
@@ -427,8 +413,7 @@ static void test_every_line(const char *job, int first)
         resume_job();
         EXPECT_INPUT(c.most_filament, c.job[c.job_lines - 1].to[E], WAIT_RESUMED(), c.nozzle >= 200);
         finish_and_compare();
-    }
-}
+    })
 
 /* Pause during and after a prime, for each nozzle that can be set. */
 static void test_prime(void)

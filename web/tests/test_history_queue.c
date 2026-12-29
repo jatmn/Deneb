@@ -2,7 +2,7 @@
 #include "history_queue.h"
 #include "sd_card.h"
 
-#include "../../common/tests/fixture_host.h"
+#include "../../common/tests/fixture_fd.h"
 
 #ifdef TEST_HISTORY_STATUS
 #include "../src/backend_zmq.c"
@@ -27,11 +27,8 @@ static void wait_writer(void)
 }
 
 /* Replacing the receipt leaves old pins open on the previous inode. */
-static void replace_receipt(void)
-{
-    EXPECT_WHEN(receipt, !fclose(receipt));
-    receipt = fixture_scratch();
-}
+FIXTURE_ACTION(void replace_receipt(void), !receipt || !fclose(receipt),
+    receipt = fixture_scratch())
 
 CHECKED_RESPONSE(int, deneb_sd_pin_approval, (void), receipt,
     COUNT_EVENT(pins, last_pin = checked_fd(dup(fileno(receipt)))), last_pin)
@@ -45,12 +42,10 @@ bool deneb_sd_approval_current(int pin)
     EXPECT_RESULT(pthread_mutex_lock(&card_gate), 0, !pthread_mutex_unlock(&card_gate));
     return false;
 }
-int deneb_sd_acquire_ready(deneb_sd_lease_t *lease)
-{
+STUB_VOLUME_LEASE(deneb_sd_acquire_ready,
     CHECK_THEN(!held && lease, RETURN_ERROR_IF(!present, -1));
-    held = lease;
-    DRIVE_VALUE(lease->volume, checked_fd(open(".", O_RDONLY | O_DIRECTORY)), return 0);
-}
+    held = lease,
+    checked_fd(open(".", O_RDONLY | O_DIRECTORY)), return 0)
 STUB_CALLBACK(deneb_sd_release, (deneb_sd_lease_t *lease), held == lease && lease && !close(lease->volume),
     INPUT_STEP(held, NULL, approved_volume = -1))
 int deneb_print_history_append_leased(const deneb_sd_lease_t *lease,

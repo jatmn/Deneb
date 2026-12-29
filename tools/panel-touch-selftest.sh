@@ -15,16 +15,10 @@
 
 set -euo pipefail
 
-repo_root=$(cd "$(dirname "$0")/.." && pwd)
+# shellcheck source=tools/fixture-pixels.sh
+. "$(dirname "$0")/fixture-pixels.sh"
+
 helper=$repo_root/tools/panel-touch.sh
-work_dir=$(mktemp -d)
-trap 'rm -rf -- "$work_dir"' EXIT
-
-fail() {
-    echo "panel-touch self-test: $*" >&2
-    exit 1
-}
-
 shells=(dash)
 if command -v busybox >/dev/null 2>&1 && busybox ash -c : 2>/dev/null; then
     shells+=("busybox ash")
@@ -221,10 +215,8 @@ for reason in "capture 002: not a complete gzip stream" "capture 003: a line is 
 done
 
 # Decode the PNG and compare every pixel with the expected image.
-cc -O2 -DLODEPNG_NO_COMPILE_ENCODER -DLODEPNG_NO_COMPILE_CPP -I"$repo_root/common/lodepng" \
-    -o "$work_dir/png-to-ppm" "$repo_root/tools/fixtures/png-to-ppm.c" "$repo_root/common/lodepng/lodepng.c"
-"$work_dir/png-to-ppm" < "$work_dir/out/capture-001.png" > "$work_dir/decoded.ppm"
-cmp -s "$work_dir/decoded.ppm" "$work_dir/expected.ppm" || fail "the PNG differs from the framebuffer"
+build_ppm_reader -o "$work_dir/png-to-ppm"
+check_pixels "$work_dir/png-to-ppm" "$work_dir/out/capture-001.png" "$work_dir/decoded.ppm" "$work_dir/expected.ppm"
 
 # A log without a capture is an error, and the log is never executed.
 echo 'PANEL_CAPTURE_END; touch '"$work_dir"'/ran' > "$work_dir/empty.log"

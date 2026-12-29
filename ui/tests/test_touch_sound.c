@@ -94,12 +94,10 @@ static int fake_ioctl(int fd, unsigned long op, void *data)
     DRIVE_VALUE(high, v->bits, return 0);
 }
 
-static int fake_clock(clockid_t clock, struct timespec *ts)
-{
-    assert(clock == CLOCK_MONOTONIC);
-    *ts = (struct timespec){now / 1000000000, now % 1000000000};
-    return 0;
-}
+FIXTURE_MEASUREMENT(int fake_clock(clockid_t clock, struct timespec *ts),
+    assert(clock == CLOCK_MONOTONIC),
+    *ts = ((struct timespec){now / 1000000000, now % 1000000000}),
+    0)
 
 static int fake_wait(clockid_t clock, int flags, const struct timespec *ts, struct timespec *left)
 {

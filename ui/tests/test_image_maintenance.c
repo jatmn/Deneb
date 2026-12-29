@@ -72,15 +72,13 @@ static void check_release_button(void)
 
 /* The version, the result and the notice share one card, above the buttons.
  * They need no scrolling. */
-static void check_update_text(void)
-{
-    lv_obj_t *page = layout_page(), *text = child_at(page, 0);
+FIXTURE_SEQUENCE(void check_update_text(void), label && notice,
+    WITH_WIDGET(page, layout_page(), text, 0),
     EXPECT_AFTER(lv_obj_update_layout(page), lv_obj_get_child_count(page) == 2 && !lv_obj_get_scroll_bottom(text));
     assert(lv_obj_get_y2(text) < lv_obj_get_y(child_at(page, 1)));
     EXPECT_AFTER(text = child_at(text, 0), strstr(lv_label_get_text(child_at(text, 0)), "Version"));
     assert(child_at(text, 1) == label && child_at(text, 2) == notice);
-    assert(lv_obj_get_y2(label) < lv_obj_get_y(notice));
-}
+    assert(lv_obj_get_y2(label) < lv_obj_get_y(notice)))
 
 static void check_usb(void)
 {
@@ -133,8 +131,7 @@ static void check_usb(void)
     CHECK_THEN(!unlink("usb/old.deneb") && !unlink("usb/link.deneb") && !unlink("usb/pipe.deneb"), screen_mgr_pop());
     EXPECT_AFTER(numbered_files("usb/%d", 0, 128, 0600, "", 0), count_candidates() == 0);
     EXPECT_AFTER(numbered_files("usb/%d", 128, 129, 0600, "", 0), count_candidates() == -1);
-    numbered_files("usb/%d", 0, 129, 0, NULL, 0);
-    assert(!rmdir("usb"));
+    EXPECT_AFTER(numbered_files("usb/%d", 0, 129, 0, NULL, 0), !rmdir("usb"));
 }
 
 /* The stick stops answering while a stock-sized file is hashed, after the
@@ -150,8 +147,7 @@ INTERCEPT_CALL(ssize_t, pread, (int fd, void *buffer, size_t length, off_t offse
  * classifier itself has its own fixtures in test_install_file.c. */
 static void check_usb_kinds(void)
 {
-    assert(!mkdir("usb", 0700));
-    store_sparse("usb/update.deneb", 100, "test", 4, "DENEB002", 8, 100 - 72);
+    AFTER_OK(mkdir("usb", 0700), store_sparse("usb/update.deneb", 100, "test", 4, "DENEB002", 8, 100 - 72));
     store_sparse("usb/huge.bin", 0x1f30000 + 1, "x", 1, "DENEB002", 8, 0x1f30000 + 1 - 72);
     static const unsigned char gzip[] = {0x1f, 0x8b, 0x08};
     /* This target swaps in a synthetic UltiMaker identity: the size and
@@ -175,8 +171,7 @@ static void check_usb_kinds(void)
     EXPECT_FLAG(strstr(text, "USB install files  5"), true, strstr(text, locale_get("update.refused")));
     const char *keys[] = {"update.bad_signature", "update.wrong_board", "update.openwrt", "update.legacy"};
     EXPECT_TABLE(i, keys, strstr(text, locale_get(keys[i])));
-    assert(label_reads(notice, locale_get("update.stock_warning")));
-    assert(lv_color_eq(lv_obj_get_style_text_color(notice, 0), lv_color_hex(UI_COLOR_DANGER)));
+    EXPECT_LABEL(notice, locale_get("update.stock_warning"), warning_color(notice, UI_COLOR_DANGER));
     EXPECT_AFTER(check_update_text(), !strstr(text, locale_get("update.signed")));
     /* A valid signature is named on its own line, above every refused
      * kind, and the text still fits above the button. */
@@ -206,8 +201,8 @@ static void check_usb_kinds(void)
     assert(changed >= 0 && pwrite(changed, "x", 1, 100) == 1 && !close(changed));
     scan_and_wait(scan, 1000, ALLOW_INTERRUPTED);
     EXPECT_AFTER(text = lv_label_get_text(found), strstr(text, "USB install files  4"));
-    assert(label_reads(notice, locale_get("update.disabled")));
-    CHECK_AND_POP(lv_color_eq(lv_obj_get_style_text_color(notice, 0), lv_color_hex(UI_COLOR_WARN)));
+    assert_label(notice, locale_get("update.disabled"));
+    CHECK_AND_POP(warning_color(notice, UI_COLOR_WARN));
     const char *names[] = {"update.deneb", "huge.bin", "firmware.img", "openwrt.bin", "Deneb.deneb", "notes.txt"};
     EXPECT_TABLE(i, names, !unlink(fixture_text(32, "usb/%s", names[i])));
     assert(!rmdir("usb"));
@@ -278,7 +273,7 @@ static void check_refusals(void)
     const char *scope = lv_label_get_text(warning);
     EXPECT_FRAGMENTS(scope, "settings", "passwords", "SD card", "print files", "print history",
         "material catalog", "logs");
-    assert(lv_color_eq(lv_obj_get_style_text_color(warning, 0), lv_color_hex(UI_COLOR_DANGER)));
+    assert(warning_color(warning, UI_COLOR_DANGER));
     EXPECT_LAYOUT(card, !lv_obj_get_scroll_bottom(card) && lv_obj_get_y2(card) < lv_obj_get_y(dialog.status));
     assert(lv_obj_get_y2(dialog.status) < lv_obj_get_y(lv_obj_get_parent(dialog.confirm)));
     CHECK_THEN(lv_obj_is_disabled(dialog.confirm), attempt_refused());
@@ -322,14 +317,12 @@ static void check_reset_locked(const char *message)
     assert(deneb_background_action_exclusive(DENEB_SETUP_LOCK) < 0 && errno == EWOULDBLOCK);
 }
 
-static void simulate_power_cycle(void)
-{
-    EXPECT_AFTER(screen_mgr_pop(), deneb_background_action_share(DENEB_SETUP_LOCK) < 0 && errno == EWOULDBLOCK);
+FIXTURE_SEQUENCE(void simulate_power_cycle(void), dialog.lock >= 0,
+    EXPECT_AFTER(screen_mgr_pop(), deneb_background_action_share(DENEB_SETUP_LOCK) < 0 && errno == EWOULDBLOCK),
     AFTER_OK(close(dialog.lock), dialog.lock = -1);
     /* Losing the process is insufficient. Only a fresh /tmp admits work. */
     assert(deneb_background_action_share(DENEB_SETUP_LOCK) < 0 && errno == EBUSY);
-    EXPECT_RESULT(unlink(DENEB_SETUP_LOCK), 0, !deneb_background_action_running(DENEB_SETUP_LOCK));
-}
+    EXPECT_RESULT(unlink(DENEB_SETUP_LOCK), 0, !deneb_background_action_running(DENEB_SETUP_LOCK)))
 
 static void check_interrupted_reset(int step)
 {
@@ -347,8 +340,7 @@ static void check_interrupted_reset(int step)
     assert(ssh == (step <= SSH_OFF) && controller == (step > PRINTER_DEFAULTS));
     EXPECT_FLAG(defaults, (step > LINUX_DEFAULTS), default_password == (step > SSH_DEFAULT_PASSWORD));
     assert(web_enabled == (step > WEB_DEFAULTS));
-    for (int i = PRINT_FILES; i <= DENEB_LOGS; ++i)
-        expect_presence(names[i], i >= step);
+    RUN_SLICE(int, i, names, PRINT_FILES, DENEB_LOGS + 1, expect_presence(names[i], i >= step));
     expect_presence(DENEB_SETUP_DIR "/setup-v1.complete", step <= REQUIRE_SETUP);
     simulate_power_cycle();
 
@@ -367,24 +359,20 @@ void test_image_maintenance(void)
     check_release_button();
     write_fixture("update-key.pub", trusted_key, sizeof(trusted_key) - 1);
     check_usb();
-    check_usb_kinds();
-    assert(!unlink("usign") && !unlink("update-key.pub"));
+    EXPECT_AFTER(check_usb_kinds(), !unlink("usign") && !unlink("update-key.pub"));
     write_fixture(DENEB_SETUP_DIR "/setup-v1.complete", "", 0);
     check_refusals();
     AFTER_OK(mkdir("card", 0700), write_fixture("card/owner", "user", 4));
-    for (int i = PRINT_FILES; i <= DENEB_LOGS; i++)
-        write_fixture(names[i], "test", 4);
+    RUN_SLICE(int, i, names, PRINT_FILES, DENEB_LOGS + 1, write_fixture(names[i], "test", 4));
 
     for (int step = SSH_OFF; step <= RESTART; ++step)
         check_interrupted_reset(step);
 
-    fail_at = -1;
-    EXPECT_SCREEN(hold_and_release(6050), dialog.card && !next_step && !access(names[PRINT_FILES], F_OK));
+    EXPECT_SCREEN_WITH(fail_at, -1, hold_and_release(6050), dialog.card && !next_step && !access(names[PRINT_FILES], F_OK));
     send_click(dialog.confirm);
     check_reset_locked("reset.restarting");
     EXPECT_AFTER(simulate_power_cycle(), next_step == RESTART + 1);
-    for (int i = PRINT_FILES; i <= DENEB_LOGS; i++)
-        assert(fixture_missing(names[i]));
+    RUN_SLICE(int, i, names, PRINT_FILES, DENEB_LOGS + 1, assert(fixture_missing(names[i])));
     int owner = open("card/owner", O_RDONLY);
     FIXTURE_OUTPUT(char data[4], owner >= 0 && read(owner, data, 4) == 4 && !memcmp(data, "user", 4) && !close(owner));
     CHECK_THEN(!unlink("card/owner") && !rmdir("card") && !unlink(DENEB_RESET_INPUT), executor = NULL);

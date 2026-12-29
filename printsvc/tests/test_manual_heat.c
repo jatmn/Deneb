@@ -47,10 +47,8 @@ FIXTURE_SEQUENCE(void start(unsigned heaters), !fake_link_open(),
         set("M140 S60"))
 
 FIXTURE_SEQUENCE(void material(const char *action, int target, int previous), action && fake_link_open(),
-    char payload[160],
-    assert(!deneb_material_payload(TEXT_BUFFER(payload), action, target, previous,
-                                   deneb_manual_request_now()));
-    fake_send_ok(&svc, fixture_text(176, "MACRO<%s", payload));
+    char frame[176] = {0},
+    fake_send_ok(&svc, material_frame(frame, action, target, previous));
     run(STEP))
 
 /* The last use was this long ago. The heaters stay on until 30 minutes after

@@ -27,23 +27,20 @@ OUTPUT_RESPONSE(upload_result_t, api_print_job_commit_upload,
     (api_print_upload_t *upload STUB_UNUSED, http_response_t *resp),
     resp->status_code, 200, UPLOAD_ALREADY_QUEUED)
 
-void api_print_job_release_upload(const api_print_upload_t *upload STUB_UNUSED)
-{
-}
+STUB_CALLBACK(api_print_job_release_upload, (const api_print_upload_t *upload),
+    upload == &preparation.files, assert(preparation.upload))
 
 STUB_RESPONSE(int, api_http_serialize_headers, (const http_response_t *resp, char *dest, size_t size),
     FIXTURE_REPLY(resp->status_code == 200, snprintf(dest, size, "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n")))
 
-static void queued_result(int client, bool prepared)
-{
-    uploads[0] = (upload_t){ .client_fd = client, .temp_fd = -1,
+FIXTURE_SEQUENCE(void queued_result(int client, bool prepared), !preparation.upload,
+    upload_t *slot = &uploads[0],
+    *slot = (upload_t){ .client_fd = client, .temp_fd = -1,
                              .request = calloc(1, sizeof(upload_request_t)) };
-    CHECK_THEN(uploads[0].request, preparation.upload = &uploads[0]);
-    preparation.prepared = prepared;
-}
+    CHECK_THEN(slot->request, preparation.upload = slot);
+    preparation.prepared = prepared)
 
-static void test_upload_status_pending(void)
-{
+FIXTURE_ACTION(void test_upload_status_pending(void), !status_polls && !preparation.upload,
     for (int ready = 0; ready < 2; ready++) {
         FIXTURE_SOCKET_PAIR(peer, SOCK_STREAM);
         queued_result(peer[0], true);
@@ -53,12 +50,10 @@ static void test_upload_status_pending(void)
     assert(status_polls == 2);
 
     EXPECT_AFTER(queued_result(-1, false), collect_print_upload(true));
-    assert(!preparation.upload && status_polls == 2);
-}
+    assert(!preparation.upload && status_polls == 2))
 
-static void test_event_wait(void)
-{
-    FIXTURE_RESULT(const uint64_t now, (uint64_t)UINT32_MAX + 1, next_wait_ms(now, -1) == -1);
+FIXTURE_SEQUENCE(void test_event_wait(void), epoll_fd >= 0 && !preparation.upload,
+    FIXTURE_RESULT(const uint64_t now, (uint64_t)UINT32_MAX + 1, next_wait_ms(now, -1) == -1),
 
     SAMPLE_FIELDS(printer_state, connected, true, last_update_ms, (uint32_t)(now - 100));
     assert(next_wait_ms(now, 1) == DENEB_STATUS_STALE_MS - 100);
@@ -82,12 +77,10 @@ static void test_event_wait(void)
     preparation.upload = NULL;
     uploads[0] = (upload_t){0};
     printer_state = (printer_state_t){0};
-    sse_last_push_ms = 0;
-}
+    sse_last_push_ms = 0)
 
-static void test_http_wait(void)
-{
-    int peers[MAX_PENDING_HTTP][2];
+FIXTURE_SEQUENCE(void test_http_wait(void), epoll_fd >= 0 && !waiting_count,
+    int peers[MAX_PENDING_HTTP][2],
     const uint64_t now = (uint64_t)UINT32_MAX + 1;
     for (int i = 0; i < MAX_PENDING_HTTP; ++i) {
         assert(socketpair(AF_UNIX, SOCK_STREAM, 0, peers[i]) == 0);
@@ -114,16 +107,12 @@ static void test_http_wait(void)
     EXPECT_AFTER(expire_http(now + 50), waiting_count == MAX_PENDING_HTTP / 2);
     assert(next_wait_ms(now + 50, -1) == 50);
     EXPECT_AFTER(expire_http(now + 100), !waiting_count && next_wait_ms(now + 100, -1) == -1);
-    RUN_TABLE(i, peers, FINISH_HANDLE(peers[i][1], fcntl(peers[i][0], F_GETFD) == -1 && errno == EBADF));
-}
+    RUN_TABLE(i, peers, FINISH_HANDLE(peers[i][1], fcntl(peers[i][0], F_GETFD) == -1 && errno == EBADF)))
 
-const char *backend_zmq_get_status_event(size_t *len, uint64_t *revision)
-{
-    snapshot_requests++;
-    if (!status_event[0]) return NULL;
-    SAMPLE_PAIR(*len, strlen(status_event), *revision, status_revision);
-    return status_event;
-}
+CHECKED_RESPONSE(const char *, backend_zmq_get_status_event, (size_t *len, uint64_t *revision), len && revision,
+    COUNT_EVENT(snapshot_requests, STEP_WHEN(!status_event[0], return NULL));
+    SAMPLE_PAIR(*len, strlen(status_event), *revision, status_revision),
+    status_event)
 
 FIXTURE_SEQUENCE(void assert_event(int fd, const char *expected), fd >= 0 && expected,
     char received[sizeof(status_event)],

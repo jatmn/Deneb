@@ -8,20 +8,10 @@
 
 set -eu
 
-repo_root=$(cd "$(dirname "$0")/.." && pwd)
-lodepng_dir=$repo_root/common/lodepng
-work_dir=$(mktemp -d)
-trap 'rm -rf "$work_dir"' EXIT
+# shellcheck source=tools/fixture-pixels.sh
+. "$(dirname "$0")/fixture-pixels.sh"
 
-fail() {
-    echo "ppm-to-png self-test: $*" >&2
-    exit 1
-}
-
-# Decode a PNG on stdin back to the PPM form deneb-ui writes.
-
-cc -O2 -DLODEPNG_NO_COMPILE_ENCODER -DLODEPNG_NO_COMPILE_DISK -DLODEPNG_NO_COMPILE_CPP \
-    -I"$lodepng_dir" -o "$work_dir/png-to-ppm" "$repo_root/tools/fixtures/png-to-ppm.c" "$lodepng_dir/lodepng.c"
+build_ppm_reader -DLODEPNG_NO_COMPILE_DISK -o "$work_dir/png-to-ppm"
 
 # Any committed binary file serves as arbitrary pixel bytes, repeated to fill
 # a full screen.
@@ -55,10 +45,7 @@ sh "$repo_root/tools/convert-ui-screenshots.sh" "$ppm_dir" "$output_dir" > "$wor
 for name in screen odd; do
     "$ppm_dir/ppm-to-png" < "$work_dir/$name.ppm" > "$work_dir/$name.png" ||
         fail "converter failed on $name"
-    "$work_dir/png-to-ppm" < "$work_dir/$name.png" > "$work_dir/$name.back.ppm" ||
-        fail "converter wrote an unreadable PNG for $name"
-    cmp -s "$work_dir/$name.ppm" "$work_dir/$name.back.ppm" ||
-        fail "converter changed pixels for $name"
+    check_pixels "$work_dir/png-to-ppm" "$work_dir/$name.png" "$work_dir/$name.back.ppm" "$work_dir/$name.ppm"
 done
 
 write_ppm greymap 'P5\n37 21\n255\n' 2331
@@ -69,19 +56,15 @@ write_ppm huge 'P6\n4097 1\n255\n' 12291
 write_ppm glued 'P6\n37 21\n255' 2332
 : > "$work_dir/empty.ppm"
 for name in greymap deep truncated huge glued empty; do
-    if "$ppm_dir/ppm-to-png" < "$work_dir/$name.ppm" > "$work_dir/$name.png" 2>/dev/null; then
-        fail "converter accepted $name"
-    fi
+    reject_conversion "$ppm_dir/ppm-to-png" "$name" < "$work_dir/$name.ppm" > "$work_dir/$name.png"
     [ ! -s "$work_dir/$name.png" ] || fail "converter wrote output for rejected $name"
 done
 
 [ "$(cat "$work_dir/listing")" = "$output_dir/home.png
 $output_dir/print-menu.png" ] || fail "convert-ui-screenshots.sh printed unexpected paths"
 [ "$(ls -A "$output_dir")" = "$expected_files" ] || fail "unexpected files after conversion"
-"$work_dir/png-to-ppm" < "$output_dir/home.png" | cmp -s - "$work_dir/screen.ppm" ||
-    fail "home.png does not hold the home screenshot"
-"$work_dir/png-to-ppm" < "$output_dir/print-menu.png" | cmp -s - "$work_dir/odd.ppm" ||
-    fail "print-menu.png does not hold the print-menu screenshot"
+check_pixels "$work_dir/png-to-ppm" "$output_dir/home.png" "$work_dir/home.ppm" "$work_dir/screen.ppm"
+check_pixels "$work_dir/png-to-ppm" "$output_dir/print-menu.png" "$work_dir/print-menu.ppm" "$work_dir/odd.ppm"
 
 cp "$work_dir/truncated.ppm" "$ppm_dir/home.ppm"
 cp "$output_dir/home.png" "$work_dir/home.before.png"

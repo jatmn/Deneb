@@ -15,16 +15,11 @@ int backend_is_stop_print_inflight(void) { return stopping; }
 int backend_has_stoppable_print_context(void) { return status.is_printing || status.is_paused; }
 const char *screen_mgr_current_name(void) { return page; }
 
-static void tap(lv_event_t *e STUB_UNUSED)
-{
-    taps++;
-}
+FIXTURE_ACTION(void tap(lv_event_t *event), event, ++taps)
 
-static void read_point(lv_indev_t *device STUB_UNUSED, lv_indev_data_t *data)
-{
-    data->point = (lv_point_t){20, 20};
-    data->state = pressed ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
-}
+FIXTURE_SEQUENCE(void read_point(lv_indev_t *device, lv_indev_data_t *data), device && data,
+    SAMPLE_FIELDS(data->point, x, 20, y, 20),
+    data->state = pressed ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED)
 
 FIXTURE_ACTION(void flush(lv_display_t *display, const lv_area_t *area, uint8_t *pixels), display && area && pixels,
     if (!area->x1 && !area->y1) {
@@ -79,8 +74,7 @@ int main(void)
     EXPECT_OVERRIDE(status.connected, false, true, advance(250) == 0xffff);
     EXPECT_OVERRIDE(status.nozzle_temp_set, 190, 0, advance(180000) == 0xffff);
     EXPECT_AFTER(status.bed_temp_cur = 60, advance(180000) == 0xffff);
-    status.bed_temp_cur = 23;
-    EXPECT_AFTER(page = "app.name", advance(60000) == first);
+    DRIVE_VALUE(status.bed_temp_cur, 23, EXPECT_AFTER(page = "app.name", advance(60000) == first));
     EXPECT_AFTER(page = "notice.title", advance(250) == 0xffff);
     DRIVE_TEXT(status.current_req, "Prepare", EXPECT_AFTER(page = "menu.status", advance(180000) == 0xffff && taps == 1));
 

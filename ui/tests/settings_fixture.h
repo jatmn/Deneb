@@ -10,14 +10,21 @@ FIXTURE_ACTION(inline void create_flag(const char *name), name, put_text(name, "
 FIXTURE_ACTION(inline void install_uci(const char *script), script,
     EXPECT_AFTER(put_text("uci", "wx", script), !chmod("uci", 0700)))
 
+/* Track each acceptance attempt against the token visible when tapped.
+ * Setup rejects a missing token even when there is no inserted card. */
+#define REPLACEMENT_CARD(state, offered, attempts, require_token) \
+    STUB_RESPONSE(deneb_sd_state_t, deneb_sd_prepare, (void), state) \
+    STUB_RESPONSE(uint64_t, deneb_sd_offer_replacement, (void), offered) \
+    GUARDED_STUB(deneb_sd_state_t, deneb_sd_accept_replacement, (uint64_t token), \
+        COUNT_EVENT(attempts, STEP_WHEN(((require_token) && !token) || token != (offered), return DENEB_SD_UNKNOWN)), \
+        CHECK_SAMPLE(state, DENEB_SD_READY, "accept card"), return (state))
+
 /* The browser rewrites rows. The preview must never replace an existing profile. */
-static inline void write_profile(const char *mode, const char *guid, int version,
-                                 const char *brand, const char *type, const char *color)
-{
-    char *path = fixture_text(100, "profiles/%s.json", guid);
-    assert(brand && type && color);
+FIXTURE_SEQUENCE(inline void write_profile(const char *mode, const char *guid, int version,
+                                 const char *brand, const char *type, const char *color),
+    mode && guid && brand && type && color,
+    char *path = fixture_text(100, "profiles/%s.json", guid),
     put_format(path, mode, "{\"guid\":\"%s\",\"version\":%d,\"brand\":\"%s\","
-               "\"type\":\"%s\",\"color\":\"%s\"}", guid, version, brand, type, color);
-}
+               "\"type\":\"%s\",\"color\":\"%s\"}", guid, version, brand, type, color))
 
 #endif

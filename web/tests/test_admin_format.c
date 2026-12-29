@@ -27,9 +27,8 @@ deneb_sd_state_t deneb_sd_format(uint64_t token, int lock)
 }
 
 /* One request through the handler and, as main.c does, its worker. */
-static int send(bool https, const char *method, const char *body)
-{
-    data[0] = 0;
+FIXTURE_MEASUREMENT(int send(bool https, const char *method, const char *body),
+    data[0] = 0,
     route_handler_t handle = !strcmp(method, "POST") ? api_admin_format_post : api_admin_format_put;
     http_response_t resp = admin_action(handle, https, ADMIN_NONE, method, body);
     if (resp.admin_action == ADMIN_FORMAT_OFFER) {
@@ -39,22 +38,19 @@ static int send(bool https, const char *method, const char *body)
         CHECK_THEN(deneb_background_action_share(LOCK) < 0 && format.lock >= 0, format_card(&resp));
     } else {
         assert(resp.admin_action == ADMIN_NONE);
-    }
-    return resp.status_code;
-}
+    },
+    resp.status_code)
 
 FIXTURE_PROBE(bool refused_format(const char *confirm, const char *expected),
     send(true, "PUT", confirm) == 409 &&
     strstr(data, fixture_text(48, "\"outcome\":\"%s\"", expected)) != NULL)
 
-static void prepare(char confirm[33])
-{
-    assert(send(true, "POST", "prepare") == 200);
+FIXTURE_SEQUENCE(void prepare(char confirm[33]), confirm,
+    CHECK_RETURN(send(true, "POST", "prepare"), ==, 200),
     unsigned long long mib, logs;
     FIXTURE_OUTPUT(int expires, sscanf(data, "{\"confirm\":\"%32[0-9a-f]\",\"data_mib\":%llu,\"logs_mib\":%llu,"
                   "\"expires\":%d}", confirm, &mib, &logs, &expires) == 4);
-    assert(strlen(confirm) == 32 && mib == 2789 && logs == 1024 && expires == 60);
-}
+    assert(strlen(confirm) == 32 && mib == 2789 && logs == 1024 && expires == 60))
 
 int main(void)
 {
@@ -127,7 +123,7 @@ int main(void)
     assert(refused_format(confirm, "expired") && formats == 1);
 
     /* A failed format reports failure, not success. */
-    format_result = DENEB_SD_NO_VOLUME;
-    EXPECT_AFTER(prepare(confirm), send(true, "PUT", confirm) == 503 && formats == 2 && held == 2);
+    DRIVE_VALUE(format_result, DENEB_SD_NO_VOLUME, prepare(confirm));
+    EXPECT_RESULT(send(true, "PUT", confirm), 503, formats == 2 && held == 2);
     return finish_workdir("..", root, LOCK);
 }

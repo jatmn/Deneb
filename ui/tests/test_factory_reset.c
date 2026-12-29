@@ -140,10 +140,8 @@ bool deneb_reset_controller_fixture(bool apply)
     COUNT_EVENT(controller_applied, return controller_works);
 }
 
-static void open_reset(uint64_t token)
-{
-    EXPECT_OPEN(screen_factory_reset, dialog.card == token && dialog.lock < 0);
-}
+FIXTURE_ACTION(void open_reset(uint64_t token), screen_factory_reset.create,
+    EXPECT_OPEN(screen_factory_reset, dialog.card == token && dialog.lock < 0))
 
 /* Every refusal path leaves the card, SSH, overlay and setup untouched. */
 static void check_no_erase_before_confirmation(void)
@@ -227,14 +225,12 @@ static void visible_web(void)
 static void image_marker(void) { put("rom/etc/deneb/setup-v1.complete", ""); }
 static void no_image_marker(void) { assert(!unlink("rom/etc/deneb/setup-v1.complete")); }
 
-static void check_preflight(void)
-{
-    refused(no_controller, controller);
+FIXTURE_SEQUENCE(void check_preflight(void), controller_available,
+    refused(no_controller, controller),
     refused(ram_root, overlay_root);
     refused(no_password, password);
     refused(hidden_web, visible_web);
-    refused(image_marker, no_image_marker);
-}
+    refused(image_marker, no_image_marker))
 
 /* If the boot guard cannot be written, no reset step may start. */
 static void check_guard_failure(void)
@@ -278,8 +274,7 @@ static void check_failed_controller_step(void)
 {
     DRIVE_VALUE(controller_works, false, screen_mgr_push(&screen_factory_reset));
     EXPECT_CLICK(dialog.confirm, dialog.lock >= 0 && controller_applied == 1);
-    assert(label_reads(dialog.status, locale_get("reset.incomplete")));
-    assert(!exists("ssh-running") && !exists("ssh-enabled"));
+    EXPECT_LABEL(dialog.status, locale_get("reset.incomplete"), !exists("ssh-running") && !exists("ssh-enabled"));
     CHECK_THEN(same("uci-calls", "set dropbear.main.enable=0\ncommit dropbear\n"), assert_card(true));
     EXPECT_AFTER(assert_overlay_intact(), !exists("rebooted"));
     /* Nothing new can take a card lease until the restart. */
@@ -303,8 +298,7 @@ static void check_steps(void)
     EXPECT_AFTER(controller_works = true, deneb_factory_reset_step(DENEB_RESET_PRINTER_DEFAULTS, 7));
     DRIVE_VALUE(controller_applied, 0, assert_card(true));
 
-    for (int step = DENEB_RESET_PRINT_FILES; step <= DENEB_RESET_LOGS; ++step)
-        assert(deneb_factory_reset_step(step, 7));
+    EXPECT_RANGE(int, step, DENEB_RESET_PRINT_FILES, DENEB_RESET_LOGS + 1, deneb_factory_reset_step(step, 7));
     EXPECT_AFTER(assert_card(false), !exists(HOME "deneb-uploads/link.gcode") && !exists(HOME "deneb-uploads/nested"));
     FIXTURE_OUTPUT(struct stat st, !stat(HOME "deneb-uploads", &st) && S_ISDIR(st.st_mode));
     assert(!stat(HOME "deneb-logs", &st) && S_ISDIR(st.st_mode));
@@ -362,15 +356,13 @@ static void check_steps(void)
 }
 
 /* Confirm in a fresh root runs every step and requests the restart. */
-static void check_full_reset(void)
-{
-    open_reset(7);
+FIXTURE_SEQUENCE(void check_full_reset(void), !controller_applied,
+    open_reset(7),
     EXPECT_CLICK(dialog.confirm, label_reads(dialog.status, locale_get("reset.restarting")));
     EXPECT_FLAG(controller_applied == 1 && exists("rebooted"), true, !exists("ssh-running") && !exists("ssh-enabled"));
     assert_card(false);
     CHECK_THEN(!rmdir("overlay/upper") && !mkdir("overlay/upper", 0700), screen_mgr_pop());
-    AFTER_OK(close(dialog.lock), dialog.lock = -1);
-}
+    AFTER_OK(close(dialog.lock), dialog.lock = -1))
 #endif
 
 static char root[] = "./factory-reset-XXXXXX";

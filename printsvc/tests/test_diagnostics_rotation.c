@@ -52,17 +52,15 @@ FIXTURE_SEQUENCE(void close_primary(const char *other), other,
     remove_log(other))
 
 /* Numbered records of `width` bytes, including the newline. */
-static void write_records(const char *path, unsigned int count, size_t width)
-{
-    FIXTURE_OUTPUT(char line[1024], width > 8 && width <= sizeof(line));
+FIXTURE_SEQUENCE(void write_records(const char *path, unsigned int count, size_t width), path && *path,
+    FIXTURE_OUTPUT(char line[1024], width > 8 && width <= sizeof(line)),
     FILE *file = fixture_stream(path, "w");
     FILL_RECORD(line, 'x', width - 1, '\n');
     for (unsigned int i = 0; i < count; i++) {
         FIXTURE_RESULT(int n, snprintf(line, width, "L%05u ", i), n > 0 && (size_t)n < width);
         EXPECT_AFTER(line[n] = 'x', fwrite(line, 1, width, file) == width);
     }
-    assert(fclose(file) == 0);
-}
+    assert(fclose(file) == 0))
 
 /* Return the first record; every line must be complete and records ordered. */
 static int first_record(const char *path)
@@ -86,9 +84,9 @@ static int first_record(const char *path)
     return first;
 }
 
-static void test_continuous_rotation(const char *path, const char *archive)
-{
-    AFTER_OK(deneb_diagnostics_log_open(NULL), emit_fault(0, "original fault"));
+FIXTURE_SEQUENCE(void test_continuous_rotation(const char *path, const char *archive),
+    path && archive && strcmp(path, archive),
+    AFTER_OK(deneb_diagnostics_log_open(NULL), emit_fault(0, "original fault")),
     ino_t previous_inode = 0;
     unsigned int rotations = 0;
     off_t high_water = 0;
@@ -115,8 +113,7 @@ static void test_continuous_rotation(const char *path, const char *archive)
     printf("%s: rotations=%u peak_managed_bytes=%lld\n",
            path, rotations, (long long)high_water);
     remove_log(path);
-    remove_log(archive);
-}
+    remove_log(archive))
 
 FIXTURE_ACTION(void expect_recovery(const char *path, unsigned line, const char *detail), path && detail,
     AFTER_DELAY(fixture_seconds, 61, EXPECT_AFTER(emit_fault(line, detail), log_contains(path, detail))))
@@ -192,9 +189,9 @@ static void test_clip_boundaries(void)
     close_primary(PRIMARY PREVIOUS);
 }
 
-static void fail_clip_write(const char *path, unsigned records, int fail_at, off_t truncate_to)
-{
-    write_records(path, records, 1000);
+FIXTURE_SEQUENCE(void fail_clip_write(const char *path, unsigned records, int fail_at, off_t truncate_to),
+    path && records && fail_at > 0,
+    write_records(path, records, 1000),
     pwrite_calls = 0;
     WITH_OVERRIDE(pwrite_fail_at, fail_at, 0,
         EXPECT_AFTER(pwrite_fail_truncate_to = truncate_to, deneb_diagnostics_log_open(NULL) == 0));
@@ -206,8 +203,7 @@ static void fail_clip_write(const char *path, unsigned records, int fail_at, off
     EXPECT_AFTER(deneb_diagnostics_log_close(), deneb_diagnostics_log_open(NULL) == 0);
     (void)first_record(PRIMARY);
     close_primary(PRIMARY PREVIOUS);
-    remove_log(FALLBACK);
-}
+    remove_log(FALLBACK))
 
 static void test_clip_failure(void)
 {
@@ -244,12 +240,10 @@ static void test_oversize_in_place(void)
     AFTER_OK(chmod("primary", 0700), remove_log(PRIMARY));
 }
 
-static struct rlimit limit_writes(rlim_t size)
-{
-    FIXTURE_OUTPUT(struct rlimit saved, getrlimit(RLIMIT_FSIZE, &saved) == 0);
-    struct rlimit limit = { .rlim_cur = size, .rlim_max = saved.rlim_max };
-    return FIXTURE_REPLY(setrlimit(RLIMIT_FSIZE, &limit) == 0, saved);
-}
+FIXTURE_MEASUREMENT(struct rlimit limit_writes(rlim_t size),
+    FIXTURE_OUTPUT(struct rlimit saved, getrlimit(RLIMIT_FSIZE, &saved) == 0),
+    struct rlimit limit = ((struct rlimit){ .rlim_cur = size, .rlim_max = saved.rlim_max }),
+    FIXTURE_REPLY(setrlimit(RLIMIT_FSIZE, &limit) == 0, saved))
 
 static void test_write_failure(void)
 {
@@ -263,7 +257,7 @@ static void test_write_failure(void)
     EXPECT_RESULT(log_stat(PRIMARY).st_size, original_size, log_contains(PRIMARY, "native.jobLine=8 "));
     assert(log_contains(FALLBACK, "fault sent to fallback after a partial write"));
 
-    limit_writes((rlim_t)log_stat(FALLBACK).st_size);
+    assert(limit_writes((rlim_t)log_stat(FALLBACK).st_size).rlim_cur == (rlim_t)original_size + 8);
     emit_fault(10, "fault while fallback cannot write");
     AFTER_OK(setrlimit(RLIMIT_FSIZE, &saved), expect_recovery(PRIMARY, 11, "fault after storage recovers"));
     CHECK_THEN(LOG_RECORDS(FALLBACK, {"fault after storage recovers", .absent = true},

@@ -43,52 +43,40 @@ static inline lv_obj_t *fitted_caption(lv_obj_t *button)
 
 /* LVGL clamps out-of-range input. Deliver the change only for the exact
  * value requested, before a handler has a chance to change the control. */
-static inline void move_slider(lv_obj_t *slider, int32_t value)
-{
-    CHECK_THEN(slider && lv_obj_check_type(slider, &lv_slider_class), lv_slider_set_value(slider, value, LV_ANIM_OFF));
-    CHECK_THEN(lv_slider_get_value(slider) == value, lv_obj_send_event(slider, LV_EVENT_VALUE_CHANGED, NULL));
-}
+FIXTURE_SEQUENCE(inline void move_slider(lv_obj_t *slider, int32_t value),
+    slider && lv_obj_check_type(slider, &lv_slider_class),
+    lv_slider_set_value(slider, value, LV_ANIM_OFF),
+    CHECK_THEN(lv_slider_get_value(slider) == value, lv_obj_send_event(slider, LV_EVENT_VALUE_CHANGED, NULL)))
 
 FIXTURE_READING(inline lv_obj_t *laid_out(lv_obj_t *widget),
     CHECK_THEN(widget, lv_obj_update_layout(widget)),
     widget)
 
-static inline lv_obj_t *layout_page(void)
-{
-    return laid_out(front_page());
-}
+FIXTURE_PROBE(inline lv_obj_t *layout_page(void), laid_out(front_page()))
 
-static inline void init_graphics(void)
-{
-    lv_init();
-    deneb_fonts_init();
-}
+FIXTURE_SEQUENCE(inline void init_graphics(void), !lv_is_initialized(),
+    lv_init(),
+    deneb_fonts_init())
 
 FIXTURE_READING(inline lv_display_t *create_panel(void), init_graphics(), lv_display_create(320, 240))
 
-static inline void start_framebuffer(void)
-{
-    EXPECT_AFTER(init_graphics(), !fb_driver_init());
-}
+FIXTURE_ACTION(inline void start_framebuffer(void), !lv_is_initialized(),
+    EXPECT_AFTER(init_graphics(), !fb_driver_init()))
 
 FIXTURE_PROBE(inline lv_obj_t *empty_page(void), lv_obj_create(lv_screen_active()))
 
-static inline void open_test_screen(const screen_ops_t *root)
-{
-    screen_mgr_init();
-    screen_mgr_push(root);
-}
+FIXTURE_SEQUENCE(inline void open_test_screen(const screen_ops_t *root), root,
+    screen_mgr_init(),
+    screen_mgr_push(root))
 
 FIXTURE_SEQUENCE(inline void destroy_page(const screen_ops_t *screen, lv_obj_t *page),
     screen && screen->destroy && page,
     screen->destroy(),
     lv_obj_delete(page))
 
-static inline void stop_graphics(void)
-{
-    locale_deinit();
-    lv_deinit();
-}
+FIXTURE_SEQUENCE(inline void stop_graphics(void), lv_is_initialized(),
+    locale_deinit(),
+    lv_deinit())
 
 FIXTURE_SEQUENCE(inline void close_panel(lv_display_t *display), display,
     lv_display_delete(display),
@@ -115,32 +103,26 @@ FIXTURE_PROBE(inline bool showing(const char *name), !strcmp(screen_mgr_current_
 FIXTURE_PROBE(inline bool label_reads(lv_obj_t *label, const char *text),
     !strcmp(lv_label_get_text(label), text))
 
-static inline void assert_label(lv_obj_t *label, const char *text)
-{
-    const char *actual = lv_label_get_text(label);
-    FAIL_FIXTURE_IF(strcmp(actual, text), "Expected %s, got %s\n", text, actual);
-}
+FIXTURE_SEQUENCE(inline void assert_label(lv_obj_t *label, const char *text), label && text,
+    const char *actual = lv_label_get_text(label),
+    FAIL_FIXTURE_IF(strcmp(actual, text), "Expected %s, got %s\n", text, actual))
 
 FIXTURE_ACTION(inline void finish_frame(lv_display_t *display, const lv_area_t *area, uint8_t *pixels), display,
     CHECK_THEN(area && pixels, lv_display_flush_ready(display)))
 
-static inline void advance_ui(uint32_t ms)
-{
-    lv_tick_inc(ms);
-    lv_timer_handler();
-}
+FIXTURE_SEQUENCE(inline void advance_ui(uint32_t ms), lv_display_get_default(),
+    lv_tick_inc(ms),
+    lv_timer_handler())
 
 /* A held worker must reach the intended operation before the panel acts.
  * A second worker cannot satisfy the same request or pass it unnoticed. */
 enum { WORK_FREE, WORK_REQUESTED, WORK_PAUSED };
-static inline void pause_if_requested(atomic_int *state)
-{
-    int expected = WORK_REQUESTED;
+FIXTURE_SEQUENCE(inline void pause_if_requested(atomic_int *state), state,
+    int expected = WORK_REQUESTED,
     if (atomic_compare_exchange_strong(state, &expected, WORK_PAUSED))
         SLEEP_WHILE(*state == WORK_PAUSED, 1000);
     else
-        assert(expected == WORK_FREE);
-}
+        assert(expected == WORK_FREE))
 
 /* Poll a screen owner after giving its worker a millisecond to run. */
 FIXTURE_SEQUENCE(inline void poll_screen_worker(void (*refresh)(void)), refresh,
@@ -148,11 +130,9 @@ FIXTURE_SEQUENCE(inline void poll_screen_worker(void (*refresh)(void)), refresh,
     refresh())
 
 /* On timer-driven pages, worker scheduling and the LVGL clock are independent. */
-static inline void tick_after_worker(unsigned delay_us, int frames, uint32_t elapsed_ms)
-{
-    usleep(delay_us);
-    RUN_STEPS(frames, advance_ui(elapsed_ms));
-}
+FIXTURE_SEQUENCE(inline void tick_after_worker(unsigned delay_us, int frames, uint32_t elapsed_ms), frames > 0,
+    usleep(delay_us),
+    RUN_STEPS(frames, advance_ui(elapsed_ms)))
 
 /* One 320 x 240 display per fixture. Its buffer must survive the last refresh. */
 static inline lv_display_t *setup_test_display(lv_display_t *display, lv_display_flush_cb_t flush)

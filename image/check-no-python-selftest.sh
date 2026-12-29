@@ -113,8 +113,8 @@ fi
 add_package() {
     printf '\nP:%s\nV:%s\nD:%s\n' "$1" "$2" "$3" >> "$root/lib/apk/db/installed"
 }
-reject_in_clean "form 1a: installed package named python3-light" form-1-package add_package python3-light 3.12.7-r1 libc
-reject_in_clean "form 1b: package depending on libpython3" form-1-package add_package helper-pkg 1.0-r1 "libc libpython3"
+reject_in_clean form-1-package add_package python3-light 3.12.7-r1 libc
+reject_in_clean form-1-package add_package helper-pkg 1.0-r1 "libc libpython3"
 
 # Form 1c: manifest lists a Python package.
 seed_clean "$root"
@@ -124,20 +124,20 @@ printf 'python3-base - 3.12.7-r1\n' >> "$bad_manifest"
 expect_fail "form 1c: manifest containing python3-base" "form-1-package" "$bad_manifest"
 
 # Test the filename, runtime strings and exported symbol independently.
-reject_in_clean "form 2a: executable named python3" form-2-interpreter cp "$tmp/clean-bin" "$root/usr/bin/python3"
-reject_in_clean "form 2b: stripped interpreter under another name" form-2-interpreter cp "$tmp/stripped-interp" "$root/usr/bin/not-a-snake"
-reject_in_clean "form 2c: renamed interpreter defining Py_Main" form-2-interpreter cp "$tmp/sym-interp" "$root/usr/bin/renamed-interp"
+reject_in_clean form-2-interpreter cp "$tmp/clean-bin" "$root/usr/bin/python3"
+reject_in_clean form-2-interpreter cp "$tmp/stripped-interp" "$root/usr/bin/not-a-snake"
+reject_in_clean form-2-interpreter cp "$tmp/sym-interp" "$root/usr/bin/renamed-interp"
 
 # The linked executable is checked without the library present.
-reject_in_clean "form 3a: libpython shared library" form-3-libpython cp "$tmp/libpython3.12.so.1.0" "$root/usr/lib/libpython3.12.so.1.0"
-reject_in_clean "form 3b: binary linked against libpython" form-3-libpython cp "$tmp/linked-to-libpython" "$root/usr/bin/embedded-tool"
+reject_in_clean form-3-libpython cp "$tmp/libpython3.12.so.1.0" "$root/usr/lib/libpython3.12.so.1.0"
+reject_in_clean form-3-libpython cp "$tmp/linked-to-libpython" "$root/usr/bin/embedded-tool"
 
 # Form 4: Python library directory.
-reject_in_clean "form 4: /usr/lib/python3.12 directory" form-4-library-dir mkdir -p "$root/usr/lib/python3.12"
+reject_in_clean form-4-library-dir mkdir -p "$root/usr/lib/python3.12"
 
 # Form 5a, 5b, 5c: .py, .pyc, .pyo files.
 for ext in py pyc pyo; do
-    reject_in_clean "form 5: .$ext file" form-5-py-extension write_line data "$root/usr/share/module.$ext"
+    reject_in_clean form-5-py-extension write_line data "$root/usr/share/module.$ext"
 done
 
 # Form 6a, 6b, 6c: scripts whose first line names Python.

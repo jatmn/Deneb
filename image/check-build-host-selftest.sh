@@ -72,11 +72,10 @@ expect_pass 'clean root filesystem' "$root" "${paths[@]}"
 expect_pass 'clean root filesystem, trailing slash' "$root/" "${paths[@]}"
 
 reject_mode() {
-    local name=$1 path=$2 mode=$3
-    reject_in_clean "$name" "FAIL [mode]: $path is writable by its group or by everyone (mode $mode)" \
-        chmod "$mode" "$root$path"
+    local path=$1 mode=$2
+    reject_in_clean "FAIL [mode]: $path is writable by its group or by everyone (mode $mode)" chmod "$mode" "$root$path"
 }
-reject_mode 'group-writable file' /etc/banner 664
+reject_mode /etc/banner 664
 grep -Fq 'Build again with --clean' "$tmp/err" || fail 'no advice for a mode finding' "$tmp/err"
 
 # A package may ship a directory everyone may write, with the sticky bit.
@@ -89,10 +88,10 @@ expect_fail 'directory everyone may write, no sticky bit' 'FAIL [mode]: /tmp is 
 chmod 1775 "$root/tmp"
 expect_pass 'sticky directory its group may write' "$root" "${paths[@]}"
 
-reject_mode 'sticky file its group may write' /etc/banner 1664
-reject_mode 'world-writable file' /etc/banner 646
-reject_mode 'group-writable directory' /etc/init.d 775
-reject_mode 'group-writable top directory' / 775
+reject_mode /etc/banner 1664
+reject_mode /etc/banner 646
+reject_mode /etc/init.d 775
+reject_mode / 775
 
 # More findings than the script lists one by one are still all counted.
 seed_clean "$root"
@@ -113,8 +112,7 @@ write_banner() {
 }
 
 # The second path counts as much as the first.
-reject_in_clean 'second build path in a text file' 'FAIL [build-path]: /etc/banner holds the path of a build directory' \
-    write_banner "built in $build_b\n"
+reject_in_clean 'FAIL [build-path]: /etc/banner holds the path of a build directory' write_banner "built in $build_b\n"
 expect_pass 'that file with only the first path given' "$root" --build-path "$build_a"
 
 # A path counts as whole components. The text after it decides.
@@ -157,15 +155,14 @@ expect_fail 'build path in the second extra file' "FAIL [build-path]: $tmp/vdso.
 expect_fail 'missing extra file' 'file to search does not exist' "${paths[@]}" --file "$tmp/no-such-file"
 
 # Both kinds are reported in one run.
-reject_in_clean 'mode and build path together' 'FAIL [build-path]: /etc/banner holds the path of a build directory' \
-    write_banner "built in $build_a\n" 664
+reject_in_clean 'FAIL [build-path]: /etc/banner holds the path of a build directory' write_banner "built in $build_a\n" 664
 grep -Fq 'FAIL [mode]: /etc/banner' "$tmp/err" || fail 'mode finding missing next to a build path' "$tmp/err"
 grep -Fq 'FAIL: 2 trace(s) of the build machine' "$tmp/err" || fail 'wrong count for two findings' "$tmp/err"
 
 # A file the check cannot read must not pass. Root reads every file, so
 # this case needs an ordinary user.
 if [ "$(id -u)" -ne 0 ]; then
-    reject_in_clean 'unreadable file' 'could not read every file' chmod 000 "$root/etc/banner"
+    reject_in_clean 'could not read every file' chmod 000 "$root/etc/banner"
 fi
 
 seed_clean "$root"

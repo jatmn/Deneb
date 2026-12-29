@@ -22,11 +22,9 @@ bool deneb_sd_replacement_matches(uint64_t replacement, uint64_t format)
 deneb_sd_state_t deneb_sd_format(uint64_t token, int lock)
 {
     CHECK_THEN(token == next_token, ++formats);
-    if (lock_held_by(lock))
-        ++held_during_format;
+    STEP_WHEN(lock_held_by(lock), ++held_during_format);
     pause_if_requested(&hold_format);
-    if (lock_held_by(lock))
-        ++held_during_format;
+    STEP_WHEN(lock_held_by(lock), ++held_during_format);
     return format_result;
 }
 
@@ -39,22 +37,21 @@ FIXTURE_PROBE(bool confirm_enabled(void),
     !lv_obj_is_disabled(dialog.confirm) &&
     !lv_obj_is_hidden(dialog.confirm))
 
-static void open_offer(void)
-{
-    int depth = screen_mgr_depth();
+FIXTURE_PROBE(bool offer_unavailable(void), status_is("format.unavailable") && !confirm_enabled())
+
+FIXTURE_SEQUENCE(void open_offer(void), !dialog.token && !dialog.awaiting_offer,
+    int depth = screen_mgr_depth(),
     EXPECT_OPEN(screen_sd_format, screen_mgr_depth() == depth + 1);
     assert(status_is("format.after") || (status_is("format.checking") && !confirm_enabled()));
     EXPECT_SCREEN(settle("format.after"), dialog.token == next_token && confirm_enabled());
-    assert(strstr(lv_label_get_text(dialog.plan), "2789 MiB  /  1024 MiB"));
-}
+    assert(strstr(lv_label_get_text(dialog.plan), "2789 MiB  /  1024 MiB")))
 
 FIXTURE_SEQUENCE(void close_prompt_screen(void), dialog.cancel,
     int depth = screen_mgr_depth(),
     EXPECT_CLICK(dialog.cancel, screen_mgr_depth() == depth - 1))
 
-static void check_replacement(const screen_ops_t *origin)
-{
-    int depth = screen_mgr_depth();
+FIXTURE_SEQUENCE(void check_replacement(const screen_ops_t *origin), origin && origin->name,
+    int depth = screen_mgr_depth(),
     DRIVE_VALUE(replacement_ref, 71, sd_format_replacement(70, origin));
     settle("format.unavailable");
     EXPECT_CLICK(dialog.confirm, !confirm_enabled() && !formats && !replacement_ref);
@@ -65,30 +62,25 @@ static void check_replacement(const screen_ops_t *origin)
     send_click(dialog.confirm);
     settle("format.done");
     EXPECT_AFTER(EXPECT_CLICK(dialog.cancel, formats == 1 && screen_mgr_depth() == depth), showing(origin->name));
-    formats = 0;
-}
+    formats = 0)
 
 /* The warning is red, names what is lost, and no build without a
  * backend can offer Confirm. */
-static void check_warning_and_disabled(void)
-{
-    DRIVE_VALUE(supported, false, screen_mgr_push(&screen_sd_format));
+FIXTURE_SEQUENCE(void check_warning_and_disabled(void), !offers && !formats,
+    DRIVE_VALUE(supported, false, screen_mgr_push(&screen_sd_format)),
     lv_color_t red = lv_obj_get_style_text_color(dialog.warning, LV_PART_MAIN);
     assert(lv_color_to_u32(red) == lv_color_to_u32(lv_color_hex(UI_COLOR_DANGER)));
     FIXTURE_RESULT(const char *scope, lv_label_get_text(dialog.warning), !strcmp(scope, locale_get("format.scope")));
     EXPECT_FRAGMENTS(scope, "Print files", "print history", "material catalog", "logs", "other files");
     CHECK_THEN(status_is("format.disabled") && !confirm_enabled() && !offers, EXPECT_CLICK(dialog.confirm, !formats));
     close_prompt_screen();
-    supported = true;
-}
+    supported = true)
 
 /* Cancel before or after the offer erases nothing. */
-static void check_cancel(void)
-{
-    open_offer();
+FIXTURE_SEQUENCE(void check_cancel(void), !formats,
+    open_offer(),
     EXPECT_SCREEN(close_prompt_screen(), !formats && !dialog.token);
-    assert(!deneb_background_action_running(LOCK));
-}
+    assert(!deneb_background_action_running(LOCK)))
 
 /* Let a worker finish without running the display refresh callback. */
 static void finish_offer(void)
@@ -107,7 +99,7 @@ static void check_late_offer(void)
 {
     EXPECT_SCREEN(INPUT_STEP(hold_offer, true, screen_mgr_push(&screen_sd_format)), !confirm_enabled());
     EXPECT_SCREEN(close_prompt_screen(), !dialog.awaiting_offer);
-    EXPECT_OPEN(screen_sd_format, status_is("format.unavailable") && !confirm_enabled());
+    EXPECT_OPEN(screen_sd_format, offer_unavailable());
     finish_offer();
     EXPECT_SCREEN(refresh(), !confirm_enabled() && !dialog.token && status_is("format.unavailable"));
     close_prompt_screen();
@@ -116,8 +108,7 @@ static void check_late_offer(void)
     DRIVE_VALUE(hold_offer, true, EXPECT_OPEN(screen_sd_format, dialog.awaiting_offer && !confirm_enabled()));
     close_prompt_screen();
     finish_offer();
-    int before = offers;
-    COUNT_EVENT(next_token, EXPECT_AFTER(open_offer(), offers == before + 1 && !formats));
+    SNAPSHOT_BEFORE(before, offers, COUNT_EVENT(next_token, EXPECT_AFTER(open_offer(), offers == before + 1 && !formats)));
     close_prompt_screen();
 
     /* A click queued before the details were displayed cannot confirm. */
@@ -134,12 +125,11 @@ static void check_busy(void)
 {
     for (size_t i = 0; i < sizeof(busy_states) / sizeof(busy_states[0]); ++i) {
         SNAPSHOT_BEFORE(before, offers, *busy_states[i] = true);
-        EXPECT_OPEN(screen_sd_format, status_is("format.unavailable") && !confirm_enabled() && offers == before);
+        EXPECT_OPEN(screen_sd_format, offer_unavailable() && offers == before);
         close_prompt_screen();
 
         DRIVE_VALUE(*busy_states[i], false, open_offer());
-        *busy_states[i] = true;
-        EXPECT_CLICK(dialog.confirm, status_is("format.unavailable") && !confirm_enabled() && !formats);
+        EXPECT_CLICK_WITH(dialog.confirm, *busy_states[i], true, offer_unavailable() && !formats);
         /* The capacity preview stays visible when a busy printer invalidates the offer. */
         lv_obj_t *card = lv_obj_get_parent(lv_obj_get_parent(dialog.plan));
         EXPECT_LAYOUT(card, !lv_obj_get_scroll_bottom(card) && lv_obj_get_y2(card) < lv_obj_get_y(dialog.status));

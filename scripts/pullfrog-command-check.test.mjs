@@ -111,27 +111,32 @@ function review(trigger = 'pull_request_opened', fields = {}) {
   };
 }
 
+async function checkReview(t, payload, reply, expected, attempts = 1) {
+  const fetch = t.mock.method(globalThis, 'fetch', async (url, { headers, signal }) => {
+    assert.equal(url, 'https://api.github.test/repos/jatmn/JiStats/pulls/7');
+    assert.equal(headers.Authorization, 'Bearer fixture-token');
+    assert.ok(signal instanceof AbortSignal);
+    return reply(signal);
+  });
+  try {
+    const decision = isAuthorizedReview(payload, api);
+    if (typeof expected === 'boolean') assert.equal(await decision, expected, payload.event.trigger);
+    else await assert.rejects(decision, expected);
+    assert.equal(fetch.mock.callCount(), attempts);
+  } finally {
+    fetch.mock.restore();
+  }
+}
+
 test('accepts opening a PR, marking it ready, and pushing to it, including drafts', async (t) => {
-  const cases = [
+  for (const [trigger, draft] of [
     ['pull_request_opened', false],
     ['pull_request_opened', true],
     ['pull_request_ready_for_review', false],
     ['pull_request_synchronize', false],
     ['pull_request_synchronize', true],
-  ];
-  for (const [trigger, draft] of cases) {
-    const fetch = t.mock.method(globalThis, 'fetch', async (url, { headers, signal }) => {
-      assert.equal(url, 'https://api.github.test/repos/jatmn/JiStats/pulls/7');
-      assert.equal(headers.Authorization, 'Bearer fixture-token');
-      assert.ok(signal instanceof AbortSignal);
-      return Response.json({ user: reviewOwner, draft });
-    });
-    try {
-      assert.equal(await isAuthorizedReview(review(trigger), api), true, trigger);
-      assert.equal(fetch.mock.callCount(), 1);
-    } finally {
-      fetch.mock.restore();
-    }
+  ]) {
+    await checkReview(t, review(trigger), () => Response.json({ user: reviewOwner, draft }), true);
   }
 });
 
@@ -150,11 +155,9 @@ test('rejects invalid and unrelated dispatches before calling GitHub', async (t)
 });
 
 test('requires both author identifiers, even when the owner pushes', async (t) => {
-  const authors = [null, { ...reviewOwner, id: 1 }, { ...reviewOwner, login: 'another-author' }];
-  t.mock.method(globalThis, 'fetch', async () => Response.json({ user: authors.shift() }));
   const payload = { ...review('pull_request_synchronize'), triggerer: reviewOwner.login };
-  for (let i = 0; i < 3; i++) {
-    assert.equal(await isAuthorizedReview(payload, api), false);
+  for (const user of [null, { ...reviewOwner, id: 1 }, { ...reviewOwner, login: 'another-author' }]) {
+    await checkReview(t, payload, () => Response.json({ user }), false);
   }
 });
 
@@ -165,18 +168,14 @@ test('retries a timed-out response body and an upstream failure', async (t) => {
     async () => new Response(null, { status: 503 }),
     async () => Response.json({ user: reviewOwner }),
   ];
-  const fetch = t.mock.method(globalThis, 'fetch', async (_url, { signal }) => responses.shift()(signal));
-  assert.equal(await isAuthorizedReview(review(), api), true);
-  assert.equal(fetch.mock.callCount(), 3);
+  await checkReview(t, review(), signal => responses.shift()(signal), true, 3);
   assert.deepEqual(timeout.mock.calls.map((call) => call.arguments), [[10_000], [10_000], [10_000]]);
 });
 
 test('fails after three transient errors', async (t) => {
-  const fetch = t.mock.method(globalThis, 'fetch', async () => {
+  await checkReview(t, review(), () => {
     throw new TypeError('fetch failed');
-  });
-  await assert.rejects(isAuthorizedReview(review(), api), /Could not verify PR #7 author/);
-  assert.equal(fetch.mock.callCount(), 3);
+  }, /Could not verify PR #7 author/, 3);
 });
 
 test('fails immediately for access errors and rate limits', async (t) => {

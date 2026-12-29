@@ -20,11 +20,9 @@ static psa_status_t fixture_generate_random(uint8_t *out, size_t len);
 #ifdef DENEB_IMAGE_STORAGE
 #include "sd_card.h"
 static bool approved = true;
-int deneb_sd_acquire_ready(deneb_sd_lease_t *lease)
-{
-    RETURN_ERROR_IF(!approved, -1);
-    DRIVE_VALUE(lease->volume, open(".", O_RDONLY | O_DIRECTORY | O_CLOEXEC), return lease->volume < 0 ? -1 : 0);
-}
+STUB_VOLUME_LEASE(deneb_sd_acquire_ready,
+    RETURN_ERROR_IF(!approved, -1),
+    open(".", O_RDONLY | O_DIRECTORY | O_CLOEXEC), return lease->volume < 0 ? -1 : 0)
 STUB_RESPONSE(bool, deneb_sd_lease_current, (const deneb_sd_lease_t *lease), approved && lease->volume >= 0)
 STUB_CALLBACK(deneb_sd_release, (deneb_sd_lease_t *lease), !close(lease->volume), lease->volume = -1)
 #endif
@@ -34,6 +32,10 @@ STUB_CALLBACK(deneb_sd_release, (deneb_sd_lease_t *lease), !close(lease->volume)
 #define STATUS "/api/v1/printer/status"
 #define JOB_UUID "11111111-2222-4333-8aaa-bbbbbbbbbbbb"
 #define ACTION "/cluster-api/v1/print_jobs/" JOB_UUID "/action"
+
+#define CLUSTER_LISTS(printers, jobs) \
+    {"GET", PRINTERS, 200, printers, 0, false}, \
+    {"GET", JOBS, 200, jobs, 0, false}
 
 typedef struct {
     const char *method;
@@ -94,20 +96,24 @@ static pid_t serve_replies(const local_reply_t *replies, size_t count)
     AFTER_OK(close(server), _exit(0));
 }
 
+/* The API peer must consume the entire script, including fallbacks. */
+#define SERVE_REPLIES(pid, script, ...) \
+    const local_reply_t script[] = {__VA_ARGS__}; \
+    pid_t pid = serve_replies(script, sizeof(script) / sizeof(*script))
+
 FIXTURE_ACTION(void finish_replies(pid_t pid), pid > 0,
     EXPECT_AFTER(expect_child_exit(pid, 0), unlink(API_SOCKET_PATH) == 0))
 
 static void test_local_http(void)
 {
-    const local_reply_t replies[] = {
+    SERVE_REPLIES(pid, replies,
         {"GET", STATUS, 200, "\"idle\"", 0, false},
         {"PUT", ACTION, 409, "conflict", 0, false},
         {"GET", STATUS, 204, "", 0, false},
         {"GET", STATUS, 200, "1234567", 0, true},
         {"GET", STATUS, 200, "12345678", 0, true},
         {"GET", STATUS, 200, "idle", 8, false}
-    };
-    pid_t pid = serve_replies(replies, sizeof(replies) / sizeof(replies[0]));
+    );
     char out[64];
     EXPECT_TEXT_FROM(out, 200, "\"idle\"", local_api_request, "GET", STATUS, NULL);
     EXPECT_TEXT_FROM(out, 409, "conflict", local_api_request, "PUT", ACTION, "resume");
@@ -159,26 +165,21 @@ static void test_status_and_plate_removal(void)
      * but before any job request on printer overflow. Then test cleanup. */
     const char *printing = "[{\"status\":\"printing\"}]";
     const char *cleanup = "[{\"status\":\"wait_cleanup\",\"uuid\":\"" JOB_UUID "\"}]";
-    const local_reply_t replies[] = {
-        {"GET", PRINTERS, 200, " \t[1]", 0, false},
-        {"GET", JOBS, 200, "null", 0, false},
-        {"GET", PRINTERS, 200, printers, 0, false},
-        {"GET", JOBS, 200, jobs, 0, false},
-        {"GET", PRINTERS, 200, printers, 0, false},
-        {"GET", JOBS, 200, over_jobs, 0, false},
+    SERVE_REPLIES(pid, replies,
+        CLUSTER_LISTS(" \t[1]", "null"),
+        CLUSTER_LISTS(printers, jobs),
+        CLUSTER_LISTS(printers, over_jobs),
         {"GET", STATUS, 200, "paused", 0, false},
         {"GET", PRINTERS, 200, over_printers, 0, false},
         {"GET", STATUS, 503, "unavailable", 0, false},
-        {"GET", PRINTERS, 200, printing, 0, false},
-        {"GET", JOBS, 200, cleanup, 0, false},
+        CLUSTER_LISTS(printing, cleanup),
         {"GET", PRINTERS, 503, "", 0, false},
         {"GET", STATUS, 200, "\"printing\"", 0, false},
         {"GET", STATUS, 200, "\"printing\"", 0, false},
         {"GET", STATUS, 200, "\"idle\" junk", 0, false},
         {"GET", STATUS, 200, "\"idle\"\r\n", 0, false},
         {"GET", STATUS, 200, "idle", 0, false},
-    };
-    pid_t pid = serve_replies(replies, sizeof(replies) / sizeof(replies[0]));
+    );
     const char *body = status_body(TEXT_BUFFER(out));
     EXPECT_POSITIVE(snprintf(expected, sizeof(expected), format, "[]", "[1]"), strcmp(body, expected) == 0);
     body = status_body(TEXT_BUFFER(out));
@@ -283,9 +284,14 @@ FIXTURE_SEQUENCE(void expect_response(const char *type, const char *identity, co
     EXPECT_WHEN(!strcmp(type, "print"), n < 126);
     expect_frame(expected, n))
 
+#define PRINT_REQUEST(name) \
+    "{\"job_id\":\"fixture\",\"job_name\":\"" name "\"," \
+    "\"job_instance_uuid\":\"" JOB_UUID "\",\"download_url\":\"https://fixture.invalid/private\"}"
+
 static void test_transfer(void)
 {
-    const local_reply_t replies[] = {
+    ws_client_t ws = {0};
+    SERVE_REPLIES(pid, replies,
         {"GET", STATUS, 200, "printing", 0, false},
         {"GET", STATUS, 200, "idle", 0, false},
         {"GET", STATUS, 200, "idle", 0, false},
@@ -293,17 +299,14 @@ static void test_transfer(void)
         {"GET", STATUS, 200, "idle", 0, false},
         {"POST", JOBS, 201, "{}", 0, false},
         {"GET", STATUS, 200, "idle", 0, false}
-    };
-    ws_client_t ws = {0};
-    pid_t pid = serve_replies(replies, sizeof(replies) / sizeof(*replies));
+    );
     install_command("wget", "#!/bin/sh\n>downloaded\ntest -z \"$FAIL_DOWNLOAD\" || exit 1\necho ';TIME:1'\n");
     FOR_FIXTURE_ROWS(i, expected, (const deneb_df_transfer_t),
         DENEB_DF_TRANSFER_NONE, DENEB_DF_TRANSFER_FAILED,
         DENEB_DF_TRANSFER_UNCONFIRMED, DENEB_DF_TRANSFER_NONE
     ) {
         CHECK_THEN(!setenv("FAIL_DOWNLOAD", i == 1 ? "1" : "", 1), capture_size = 0);
-        handle_print_request(&ws, "{\"job_id\":\"fixture\",\"job_name\":\"private.gcode\","
-            "\"job_instance_uuid\":\"" JOB_UUID "\",\"download_url\":\"https://fixture.invalid/private\"}");
+        handle_print_request(&ws, PRINT_REQUEST("private.gcode"));
         expect_response("print", "\"job_id\":\"fixture\"", i == 3 ? "queued" : "failed");
 #ifdef DENEB_IMAGE_STORAGE
         assert(deneb_df_transfer_read() == expected[i]);
@@ -312,12 +315,8 @@ static void test_transfer(void)
 #endif
     }
     /* A name that does not fit could have lost its .ufp, so nothing is downloaded. */
-    char message[JOB_NAME_SIZE + 512];
     assert(!unlink("downloaded"));
-    fixture_format(message,
-        "{\"job_id\":\"fixture\",\"job_name\":\"%0*d.ufp\","
-        "\"job_instance_uuid\":\"" JOB_UUID "\",\"download_url\":\"https://fixture.invalid/private\"}",
-        JOB_NAME_SIZE - 4, 0);
+    FIXTURE_LINE(message, JOB_NAME_SIZE + 512, PRINT_REQUEST("%0*d.ufp"), JOB_NAME_SIZE - 4, 0);
     EXPECT_INPUT(capture_size, 0, handle_print_request(&ws, message), fixture_missing("downloaded"));
     expect_response("print", "\"job_id\":\"fixture\"", "failed");
     CHECK_THEN(!setenv("PATH", "/nonexistent", 1) && !unlink("wget"), finish_replies(pid));
@@ -366,12 +365,11 @@ static void test_firmware_action(void)
     char connection[2048];
     build_connection_request(connection, sizeof(connection));
     EXPECT_FRAGMENTS(connection, "\"rename\"", "\"print_job_action\"");
-    const local_reply_t replies[] = {
+    SERVE_REPLIES(pid, replies,
         {"GET", STATUS, 200, "\"idle\"", 0, false},
         {"GET", STATUS, 200, "\"idle\"", 0, false},
         {"GET", STATUS, 200, "\"printing\"", 0, false}
-    };
-    pid_t pid = serve_replies(replies, 3);
+    );
     void *ctx = zmq_ctx_new();
     void *pub = zmq_socket(ctx, ZMQ_PAIR), *peer = zmq_socket(ctx, ZMQ_PAIR);
     EXPECT_FLAG(pub && peer && !zmq_bind(pub, "inproc://update"), true, !zmq_connect(peer, "inproc://update"));
@@ -400,21 +398,19 @@ static void test_firmware_action(void)
 
 static void test_action_confirmation(void)
 {
-    const local_reply_t replies[] = {
+    ws_client_t ws = {0};
+    SERVE_REPLIES(pid, replies,
         {"PUT", ACTION, 200, "{\"message\":\"OK\"}", 0, false},
         {"PUT", ACTION, 200, "{\"message\":\"Command accepted. Check job status. Do not retry.\"}", 0, false},
         {"PUT", ACTION, 200, "{\"message\":\"Command unconfirmed. Check job status. Do not retry.\"}", 0, false},
         {"PUT", ACTION, 204, "", 0, false},
         {"PUT", ACTION, 409, "{\"message\":\"Confirm print removal on the touchscreen\"}", 0, false}
-    };
-    ws_client_t ws = {0};
-    size_t count = sizeof(replies) / sizeof(replies[0]);
-    pid_t pid = serve_replies(replies, count);
-    for (size_t i = 0; i < count; ++i) {
+    );
+    RUN_TABLE(i, replies, {
         capture_size = 0;
         handle_print_job_action_request(&ws, "{\"cluster_job_id\":\"" JOB_UUID "\",\"action\":\"resume\"}");
         expect_response("print_job_action", "\"cluster_job_id\":\"" JOB_UUID "\"", i ? "failed" : "success");
-    }
+    });
     finish_replies(pid);
 }
 
@@ -473,30 +469,28 @@ static void test_printer_rename(void)
 static void test_job_filename(void)
 {
     /* The API refuses a job that its saved file list would not show. */
-    static const char *const names[][2] = {
+    FOR_FIXTURE_ROWS(i, names, (static const struct { const char *name, *expected; }),
         {"part.gcode", "part.gcode"}, {"My part.UFP", "My_part.UFP"},
         {"part.ufp!", "part.ufp"}, {"part.gco", "part.gco.gcode"},
         {"..hidden.gcode", "__hidden.gcode"},
         {"...", "___.gcode"}, {"", "digital_factory.gcode"},
         {".gcode", "digital_factory.gcode"},
         {"\xe6\xa8\xa1\xe5\x9e\x8b.ufp", "digital_factory.ufp"}
-    };
-    for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
+    ) {
         char out[JOB_NAME_SIZE];
-        EXPECT_AFTER(sanitize_filename(names[i][0], out, sizeof(out)), !strcmp(out, names[i][1]));
+        EXPECT_TEXT_AFTER(out, names[i].expected, sanitize_filename, names[i].name);
     }
     /* It keeps 127 characters. */
-    static const char *const endings[][2] = {
+    FOR_FIXTURE_ROWS(i, endings, (static const struct { const char *name, *expected; }),
         {".gcode", ".gcode"}, {".gco", ".gcode"}, {".ufp", ".ufp"}, {"", ".gcode"}
-    };
-    for (size_t i = 0; i < sizeof(endings) / sizeof(endings[0]); i++) {
+    ) {
         for (int length = 116; length < 300; length++) {
             char in[JOB_NAME_SIZE], out[JOB_NAME_SIZE], kept[JOB_NAME_SIZE];
-            sanitize_filename(fixture_format(in, "%0*d%s", length, 0, endings[i][0]), out, sizeof(out));
+            sanitize_filename(fixture_format(in, "%0*d%s", length, 0, endings[i].name), out, sizeof(out));
             replace_file_extension(out, ".gcode", kept, sizeof(kept));
             assert(strlen(kept) <= 127 && deneb_print_job_file_listed(kept));
-            assert(filename_ends_with_ci(out, endings[i][1]));
-            assert(strlen(out) - strlen(endings[i][1]) >= (length < 121 ? (size_t)length : 121));
+            assert(filename_ends_with_ci(out, endings[i].expected));
+            assert(strlen(out) - strlen(endings[i].expected) >= (length < 121 ? (size_t)length : 121));
         }
     }
 }

@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #include "../../common/tests/fixture_fd.h"
 #include "../../common/tests/fixture_file.h"
-#include "service_fixture.h"
+#include "manual_fixture.h"
 #include "service_context.h"
 
 #include <math.h>
@@ -9,51 +9,37 @@
 static deneb_print_service_t svc;
 static int wire[2];
 
-static char last_frame[160];
+#define ack() acknowledge_move(&svc)
+#define drain() drain_manual(&svc, true)
 
-static int action(const char *action, int target, int previous)
-{
-    char payload[128];
+FIXTURE_MEASUREMENT(int action(const char *action, int target, int previous),
+    char payload[128],
     uint64_t request = deneb_manual_request_now();
     assert(!deneb_material_payload(TEXT_BUFFER(payload), action, target, previous, request));
-    assert(deneb_command_format_raw(DENEB_COMMAND_VERB_MACRO, payload, TEXT_BUFFER(last_frame)) > 0);
-    int result = send_ipc_frame(&svc, last_frame);
+    int result = submit_macro(&svc, payload);
     /* Switching off and ending a load early are no operations of their own. */
-    EXPECT_WHEN(!result && target && strcmp(action, "finish"), svc.status.manual_id == request);
-    return result;
-}
+    EXPECT_WHEN(!result && target && strcmp(action, "finish"), svc.status.manual_id == request),
+    result)
 
-static void sample(const char *line)
-{
-    FIXTURE_OUTPUT(deneb_motion_runtime_t runtime, !deneb_service_context_motion_runtime(&svc, &runtime));
-    EXPECT_AFTER(controller_report(wire[1], line), deneb_motion_runtime_poll(&runtime) > 0);
-}
+FIXTURE_SEQUENCE(void sample(const char *line), line && *line,
+    FIXTURE_OUTPUT(deneb_motion_runtime_t runtime, !deneb_service_context_motion_runtime(&svc, &runtime)),
+    EXPECT_AFTER(controller_report(wire[1], line), deneb_motion_runtime_poll(&runtime) > 0))
 
-static void ack(void)
-{
-    acknowledge_inflight(&svc.flow, NULL);
-    svc.flow.moves_made = svc.move_check.waiting; /* so its report says */
-}
-
-static void measured(const char *line)
-{
-    EXPECT_AFTER(svc.last_status_probe_ms = 0, deneb_print_service_poll_motion(&svc) >= 0);
+FIXTURE_SEQUENCE(void measured(const char *line), line && *line,
+    EXPECT_AFTER(svc.last_status_probe_ms = 0, deneb_print_service_poll_motion(&svc) >= 0),
     assert(svc.status.material_probe_ms > 0);
     char response[96], packet[10];
     format_sync_line('o', svc.status.material_probe_sequence, 0x20, packet);
     sample(fixture_format(response, "%s%s", line, packet));
-    ack();
-}
+    ack())
 
 enum { PANEL_FRAME_SIZE = 1536 };
 
-static int panel_read(deneb_backend_status_state_t *panel, size_t capacity)
-{
-    FIXTURE_OUTPUT(char frame[PANEL_FRAME_SIZE], capacity <= sizeof(frame));
+FIXTURE_MEASUREMENT(int panel_read(deneb_backend_status_state_t *panel, size_t capacity),
+    FIXTURE_OUTPUT(char frame[PANEL_FRAME_SIZE], capacity <= sizeof(frame)),
     FIXTURE_RESULT(int n, deneb_status_serialize_frame(&svc.status, frame, capacity), n > 6 && (size_t)n < capacity);
-    assert(!strncmp(frame, "10001<", 6) && frame[n - 1] == '}');
-    return FIXTURE_REPLY(!deneb_status_state_apply_json_span(panel, NULL, frame + 6, n - 6, NULL, 0, NULL, 0), n);
-}
+    assert(!strncmp(frame, "10001<", 6) && frame[n - 1] == '}'),
+    FIXTURE_REPLY(!deneb_status_state_apply_json_span(panel, NULL, frame + 6, n - 6, NULL, 0, NULL, 0), n))
 
 static void check_panel_sample(bool ready)
 {
@@ -72,7 +58,7 @@ static void check_panel_sample(bool ready)
 /* What the panel is told that the running operation does */
 FIXTURE_MEASUREMENT(int panel_phase(void),
     deneb_backend_status_state_t panel = {0},
-    panel_read(&panel, PANEL_FRAME_SIZE),
+    assert(panel_read(&panel, PANEL_FRAME_SIZE) > 6),
     FIXTURE_REPLY(!panel.material_phase || panel.manual_state == DENEB_MANUAL_RUNNING, panel.material_phase))
 
 /* What the controller has received since the last call */
@@ -86,9 +72,8 @@ static const char *sent_lines(void)
 }
 
 /* M400 holds the controller until the move ends, and Stop behind it. */
-static void hold(void)
-{
-    sent_lines();
+FIXTURE_SEQUENCE(void hold(void), svc.gcode_queue_active,
+    sent_lines(),
     RUN_STEPS(6, AFTER_OK(deneb_gcode_control_poll(&svc), ack()));
     const char *sent = sent_lines();
     /* The planned time counts only with the limits that a print may change. */
@@ -98,18 +83,7 @@ static void hold(void)
     EXPECT_FLAG(strstr(sent, "M400"), false, svc.gcode_queue_active && svc.status.manual_state == DENEB_MANUAL_RUNNING);
     /* The controller still answers, so the shown temperature stays live. */
     assert(deneb_print_service_poll_motion(&svc) >= 0); /* the queue had its turn */
-    EXPECT_AFTER(measured("T0:211/210\n"), svc.status.head_t_cur == 211 && svc.status.material_sample_ms);
-}
-
-static void drain(void)
-{
-    for (int i = 0; i < 16 && svc.gcode_queue_active; ++i) {
-        assert(deneb_gcode_control_poll(&svc) >= 0);
-        EXPECT_WHEN(deneb_flow_inflight(&svc.flow), svc.status.manual_state == DENEB_MANUAL_RUNNING);
-        ack();
-    }
-    assert(!svc.gcode_queue_active && svc.status.manual_state == DENEB_MANUAL_COMPLETE);
-}
+    EXPECT_AFTER(measured("T0:211/210\n"), svc.status.head_t_cur == 211 && svc.status.material_sample_ms))
 
 /* The settings with this nozzle, and with a material that may still be in it.
  * They answer only a read with a time limit. */
@@ -133,15 +107,15 @@ FIXTURE_ACTION(void in_order(const char *sent, const char *const *lines), sent &
 
 static const char *const park[] = {"G90", "G28 Z", "G28 X Y", "G0 X105 Y0 F9000", "M400", NULL};
 
-static void heat(void)
-{
-    AFTER_OK(action("set", 210, (int)svc.status.head_t_set), drain());
-    measured("T0:210/210\n");
-}
+FIXTURE_SEQUENCE(void finish_at_target(void), svc.gcode_queue_active,
+    drain(),
+    measured("T0:210/210\n"))
 
-static void cancel(bool in_flight)
-{
-    FIXTURE_OUTPUT(char reply[128], !deneb_job_control_cancel_manual(&svc, svc.status.manual_id, TEXT_BUFFER(reply)));
+FIXTURE_ACTION(void heat(void), svc.serial_ready,
+    AFTER_OK(action("set", 210, (int)svc.status.head_t_set), finish_at_target()))
+
+FIXTURE_SEQUENCE(void cancel(bool in_flight), svc.status.manual_id,
+    FIXTURE_OUTPUT(char reply[128], !deneb_job_control_cancel_manual(&svc, svc.status.manual_id, TEXT_BUFFER(reply))),
     if (in_flight)
         ack(); /* what the controller was busy with */
     for (int i = 0; i < 16 && svc.abort_cleanup_pending; i++) {
@@ -149,8 +123,7 @@ static void cancel(bool in_flight)
         EXPECT_WHEN(!in_flight && !i, strstr(sent_lines(), "M401"));
         ack();
     }
-    assert(svc.status.manual_state == DENEB_MANUAL_CANCELLED && !svc.status.head_t_set);
-}
+    assert(svc.status.manual_state == DENEB_MANUAL_CANCELLED && !svc.status.head_t_set))
 
 /* A material action brings the head to the front of an empty plate before
  * anything gets hot or moves the filament. */
@@ -183,8 +156,7 @@ static void check_park(const char *dir)
     sent_lines();
 
     /* Another motion ends that. The next action homes again. */
-    AFTER_OK(send_ipc_frame(&svc, "GCODE<[\"G91\",\"G1 X1 F300\",\"G90\"]"), drain());
-    measured("T0:210/210\n");
+    AFTER_OK(send_ipc_frame(&svc, "GCODE<[\"G91\",\"G1 X1 F300\",\"G90\"]"), finish_at_target());
     sent_lines();
     AFTER_OK(action("feed", 210, 210), drain()); /* the report from before the homing is still fresh here */
     sent = sent_lines();
@@ -232,9 +204,8 @@ static void check_park(const char *dir)
 }
 
 /* Every macro that ships still runs, up to its last line. */
-static void check_installed_macros(const char *dir)
-{
-    FIXTURE_RESULT(DIR *macros, opendir(dir), macros);
+FIXTURE_SEQUENCE(void check_installed_macros(const char *dir), dir && *dir,
+    FIXTURE_RESULT(DIR *macros, opendir(dir), macros),
     int count = 0, resets = 0;
     for (const char *name; (name = next_fixture_name(macros));) {
         const char *end = strrchr(name, '.');
@@ -260,8 +231,7 @@ static void check_installed_macros(const char *dir)
         assert(svc.status.manual_state == DENEB_MANUAL_COMPLETE && strstr(sent, last));
         ADVANCE_THEN(resets, strstr(sent, "G92 E0") != NULL, count++);
     }
-    assert(!closedir(macros) && count >= 13 && resets == 1);
-}
+    assert(!closedir(macros) && count >= 13 && resets == 1))
 
 /* With a part on the plate the head would run into it, and the filament would
  * land on it. Only switching off is left. */
@@ -424,24 +394,20 @@ int main(int argc, char **argv)
     cancel(false);
     check_panel_sample(false);
     EXPECT_AFTER(heat(), !action("feed", 210, 210)); /* does not wait for the stopped load */
-    drain();
-    measured("T0:210/210\n");
-    static const char *const sizes[][3] = {
+    finish_at_target();
+    FOR_FIXTURE_ROWS(i, sizes, (static const struct { const char *nozzle, *load, *feed; }),
         {"0.25", "G1 E112.5 F37.5", "G1 E1 F37.5"}, {"0.6", "G1 E270 F90", "G1 E1 F90"},
         {"0.80", "G1 E360 F120", "G1 E1 F120"}, {"1.2", "G1 E180 F60", "G1 E1 F60"}
-    };
-    for (size_t i = 0; i < sizeof(sizes) / sizeof(sizes[0]); i++) {
-        set_nozzle(tools, sizes[i][0]);
-        EXPECT_RESULT(action("load", 210, 210), 0, !strcmp(svc.gcode_queue[3], sizes[i][1]));
+    ) {
+        set_nozzle(tools, sizes[i].nozzle);
+        EXPECT_RESULT(action("load", 210, 210), 0, !strcmp(svc.gcode_queue[3], sizes[i].load));
         hold();
         DRIVE_VALUE(svc.material_drain_ms, 1, drain());
-        EXPECT_AFTER(heat(), !action("feed", 210, 210) && !strcmp(svc.gcode_queue[3], sizes[i][2]));
-        drain();
-        measured("T0:210/210\n");
+        EXPECT_AFTER(heat(), !action("feed", 210, 210) && !strcmp(svc.gcode_queue[3], sizes[i].feed));
+        finish_at_target();
         /* Unloading does not press filament through the nozzle. */
         CHECK_THEN(!action("unload", 210, 210) && !strcmp(svc.gcode_queue[3], "G1 E-360 F300"), hold());
-        DRIVE_VALUE(svc.material_drain_ms, 1, drain());
-        measured("T0:210/210\n");
+        DRIVE_VALUE(svc.material_drain_ms, 1, finish_at_target());
     }
     CHECK_THEN(!action("load", 210, 210), svc.status.material_sample_ms -= DENEB_STATUS_STALE_MS);
     assert(deneb_gcode_control_poll(&svc) < 0 && !deneb_flow_inflight(&svc.flow));

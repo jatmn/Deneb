@@ -55,33 +55,21 @@ if [ "$#" -lt 2 ]; then
 fi
 
 STOCK="$1"
-shift
-NATIVE_RESOURCE="$1"
-shift
+NATIVE_RESOURCE="$2"
+shift 2
 NATIVE="$NATIVE_RESOURCE"
 NATIVE_DISPLAY="$NATIVE_RESOURCE"
 TMP_NATIVE_EVIDENCE=""
-
-cleanup() {
-    if [ -n "$TMP_NATIVE_EVIDENCE" ]; then
-        rm -f "$TMP_NATIVE_EVIDENCE"
-    fi
-}
-trap cleanup EXIT HUP INT TERM
-
 if [ "$#" -gt 0 ]; then
     TMP_NATIVE_EVIDENCE="${TMPDIR:-/tmp}/deneb-printsvc-native-evidence.$$"
+    trap 'rm -f "$TMP_NATIVE_EVIDENCE"' EXIT HUP INT TERM
     : > "$TMP_NATIVE_EVIDENCE" || exit 1
     for file in "$NATIVE_RESOURCE" "$@"; do
         if [ ! -s "$file" ]; then
             echo "FAIL: native evidence summary missing or empty: $file" >&2
             exit 1
         fi
-        {
-            printf '# summary_file=%s\n' "$file" &&
-                cat < "$file" &&
-                printf '\n'
-        } >> "$TMP_NATIVE_EVIDENCE" || exit 1
+        { cat < "$file" && printf '\n'; } >> "$TMP_NATIVE_EVIDENCE" || exit 1
     done
     NATIVE="$TMP_NATIVE_EVIDENCE"
     NATIVE_DISPLAY="$NATIVE_RESOURCE +$# evidence"
@@ -105,26 +93,30 @@ read_summary() {
         }
         # The recorder quotes the final command. Arguments inside those quotes
         # are not samples. Reject duplicate counters and ambiguous trailing fields.
-        function driver_rss(line,    fields, n, i, value) {
+        function driver_rss(line,    fields, n, i, value, pid, samples) {
             sub(/[[:space:]]command="[^"]*"[[:space:]]*$/, "", line)
             if (line ~ /(^|[[:space:]])command=("|.*[[:space:]]vmrss_kb=)/) return 0
             n = split(line, fields)
             for (i = 1; i <= n; i++) {
+                if (fields[i] ~ /^sample=/ && samples++) return 0
+                if (fields[i] ~ /^pid=/ && (pid++ || fields[i] !~ /^pid=[0-9]+$/)) return 0
                 if (fields[i] !~ /^vmrss_kb=/) continue
                 if (value) return 0
                 value = substr(fields[i], length("vmrss_kb=") + 1)
                 if (value !~ /^[0-9]+$/ || value + 0 <= 0) return 0
             }
-            return value + 0
+            return pid && samples ? value + 0 : 0
         }
         function scalar(key,    i, value) {
             for (i = 1; i <= NF; i++) {
+                if ($i ~ /^command="/) break
                 if (index($i, key "=") != 1) continue
+                if (value != "") invalid("duplicate " key)
                 value = substr($i, length(key) + 2)
-                if (value != "") return value
-                break
+                if (value == "") break
             }
-            invalid("missing " key)
+            if (value == "") invalid("missing " key)
+            return value
         }
         function temperature(key,    v) {
             v = scalar(key)
@@ -132,33 +124,52 @@ read_summary() {
             return v
         }
         { sub(/\r$/, "") }
-        / phase=firmware-proof / {
+        function proof_record(line) {
+            sub(/[[:space:]]command="[^"]*"[[:space:]]*$/, "", line)
+            return line ~ /(^|[[:space:]])phase=firmware-proof([[:space:]]|$)/
+        }
+        proof_record($0) {
             if ($0 !~ / phase=firmware-proof (.* )?rc=0 .*firmware=[A-Za-z0-9_.:-]+/) invalid("firmware-proof metadata")
-            if ($0 !~ / phase=firmware-proof .*machine_type=[A-Za-z0-9_.:-]+/) invalid("firmware-proof machine type")
+            if (scalar("phase") != "firmware-proof" || scalar("rc") != "0") invalid("firmware-proof result")
+            firmware = scalar("firmware")
+            machine = scalar("machine_type")
+            if (firmware !~ /^[A-Za-z0-9_.:-]+$/ || machine !~ /^[A-Za-z0-9_.:-]+$/)
+                invalid("firmware-proof identity")
             positive = "([1-9][0-9]*([.][0-9]+)?|0[.][1-9][0-9]*)"
-            if ($0 !~ (" phase=firmware-proof .*bed_current=" positive " .*nozzle_current=" positive))
+            if ($0 !~ (" phase=firmware-proof .*bed_current=" positive " .*nozzle_current=" positive "([[:space:]]|$)"))
                 invalid("ambient temperature proof")
+            if (scalar("status") !~ /^(idle|printing|paused|aborting|error|offline|finished)$/)
+                invalid("firmware-proof status")
+            nonnegative = "^[0-9]+([.][0-9]+)?$"
+            if (scalar("bed_target") !~ nonnegative || scalar("nozzle_target") !~ nonnegative ||
+                scalar("topcap_present") !~ /^(true|false|unknown)$/ ||
+                scalar("topcap_current") !~ /^([0-9]+([.][0-9]+)?|unknown)$/)
+                invalid("firmware-proof telemetry")
             pcb = scalar("pcb_id")
             valid = scalar("pcb_id_valid")
             if (valid !~ /^(true|false|unknown)$/ || pcb !~ /^([0-9]+|unknown)$/ ||
-                (valid == "true" && pcb == "unknown") ||
-                /(^|[[:space:]])pcb_id=.*[[:space:]]pcb_id=/ || /(^|[[:space:]])pcb_id_valid=.*[[:space:]]pcb_id_valid=/)
+                (valid == "true" && pcb == "unknown"))
                 invalid("firmware-proof PCB metadata")
-            current = scalar("firmware") OFS scalar("machine_type") OFS pcb OFS valid
+            current = firmware OFS machine OFS pcb OFS valid
             if (proof && current != identity) invalid("conflicting firmware-proof identity")
             identity = current
-            if (!proof) proof = identity OFS temperature("bed_current") OFS temperature("nozzle_current")
+            readings = temperature("bed_current") OFS temperature("nozzle_current")
+            if (!proof && NR == FNR) proof = identity OFS readings
         }
-        / phase=boot-sync-ready / && !boot++ { elapsed = scalar("elapsed_seconds") }
-        / phase=job-throughput / && !job++ { throughput = scalar("bytes_per_second") }
-        /(^| )sample=(initial|final) / {
-            sample = scalar("sample")
-            if (!(sample in mem) && / mem_used_kb=/) mem[sample] = scalar("mem_used_kb")
-            if (!(sample in cpu) && / cpu_total_jiffies=/) cpu[sample] = scalar("cpu_total_jiffies")
-            if ($0 !~ / pid=/ || $0 !~ driver) next
+        # Validate the additional workflow evidence without borrowing
+        # a sample or summing a second run into the primary measurements.
+        NR == FNR && / phase=boot-sync-ready / && !boot++ { elapsed = scalar("elapsed_seconds") }
+        NR == FNR && / phase=job-throughput / && !job++ { throughput = scalar("bytes_per_second") }
+        /(^|[[:space:]])sample=(initial|final)[[:space:]]/ {
+            if (NR == FNR) {
+                sample = scalar("sample")
+                if (!(sample in mem) && / mem_used_kb=/) mem[sample] = scalar("mem_used_kb")
+                if (!(sample in cpu) && / cpu_total_jiffies=/) cpu[sample] = scalar("cpu_total_jiffies")
+            }
+            if ($0 !~ /[[:space:]](pid|command)=/ || $0 !~ driver) next
             value = driver_rss($0)
             if (!value) invalid("driver RSS")
-            rss[sample] += value
+            if (NR == FNR) rss[sample] += value
         }
         END {
             if (failed) exit 1
@@ -171,7 +182,7 @@ read_summary() {
             printf "%s %s %.0f %.0f %s %s %s %s\n", mem["initial"], mem["final"], rss["initial"], rss["final"],
                    cpu["initial"], cpu["final"], elapsed, throughput
         }
-    ' "$1"
+    ' "$1" ${3:+"$3"}
 }
 
 # Resource samples and reduction rules operate on whole, non-negative
@@ -201,7 +212,7 @@ require_native() {
 }
 
 require_safety_plan() {
-    require_native "$1-safety" "kind=physical .*$2 .*rc=0" "$3 physical safety"
+    require_native "$1-safety" "kind=physical .*$2 .*rc=0" "${3:-$1} physical safety"
 }
 
 has_status() {
@@ -222,13 +233,11 @@ require_printer_stop_phase() {
 }
 
 compare_firmware_proof() {
-    if [ "$stock_firmware" != "none" ] &&
-       [ "$stock_firmware" != "$native_firmware" ]; then
+    if [ "$stock_firmware" != none ] && [ "$stock_firmware" != "$native_firmware" ]; then
         fail "native firmware metadata does not match stock: stock=$stock_firmware native=$native_firmware"
-    fi
-    if [ "$native_firmware" = "none" ] &&
-       [ "$stock_firmware" != "none" ]; then
-        fail "native firmware metadata fell back to none while stock reported $stock_firmware"
+        if [ "$native_firmware" = none ]; then
+            fail "native firmware metadata fell back to none while stock reported $stock_firmware"
+        fi
     fi
     if [ "$stock_machine" != "none" ] &&
        [ "$stock_machine" != "unknown" ] &&
@@ -287,15 +296,15 @@ require_native boot-sync-ready 'rc=0' 'successful boot-sync'
 require_native boot-sync-ready 'route_body=[^ ]*native_only_route:true' 'native-only boot-sync route'
 require_native boot-sync-ready 'status=(idle|printing|paused|error|offline|finished) ' 'scalar boot-sync status'
 
-require_safety_plan heat 'axes=none .*required_home=none .*travel=bed_to_40C_nozzle_to_50C_then_cooldown' heat
-require_safety_plan motion 'axes=Z .*required_home=Z .*travel=z_home_to_max_only' motion
-require_safety_plan macro 'axes=(XYZ|Z) .*required_home=(XYZ|Z)' macro
+require_safety_plan heat 'axes=none .*required_home=none .*travel=bed_to_40C_nozzle_to_50C_then_cooldown'
+require_safety_plan motion 'axes=Z .*required_home=Z .*travel=z_home_to_max_only'
+require_safety_plan macro 'axes=(XYZ|Z) .*required_home=(XYZ|Z)'
 require_safety_plan local-job 'axes=job_defined .*required_home=(z_home|home)' 'local/USB job'
 require_safety_plan job 'axes=XYZ .*required_home=home' 'all-axis pause/resume job'
 job_plan='axes=(job_defined|XYZ) .*required_home=(z_home|home)'
 require_safety_plan cura-job "$job_plan" 'Cura job'
-require_safety_plan preheat-abort "$job_plan" preheat-abort
-require_safety_plan active-abort "$job_plan" active-abort
+require_safety_plan preheat-abort "$job_plan"
+require_safety_plan active-abort "$job_plan"
 z_plan='axes=Z .*required_home=(z_home|home) .*travel=bounded_relative_Z_negative_max_96mm'
 xyz_plan='axes=XYZ .*required_home=home .*travel=bounded_cura_style_xyz_no_heat_no_extrusion_to_completion'
 require_safety_plan complete-job "(($z_plan)|($xyz_plan))" completion
@@ -369,7 +378,7 @@ done
 # Only split validated rows. An absent counter must not shift the next
 # metric into its place.
 stock=$(read_summary "$STOCK" 'print_service[.]py') || { fail "invalid stock summary: $stock"; exit 1; }
-native=$(read_summary "$NATIVE_RESOURCE" deneb-printsvc) || { fail "invalid native summary: $native"; exit 1; }
+native=$(read_summary "$NATIVE_RESOURCE" deneb-printsvc "$TMP_NATIVE_EVIDENCE") || { fail "invalid native summary: $native"; exit 1; }
 {
     read -r stock_firmware stock_machine stock_pcb stock_pcb_valid stock_bed stock_nozzle
     read -r stock_mem stock_final_mem stock_rss stock_final_rss stock_initial_cpu stock_final_cpu stock_boot stock_rate

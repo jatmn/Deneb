@@ -129,13 +129,10 @@ void lv_obj_remove_state(lv_obj_t *obj, lv_state_t state) { (void)obj; (void)sta
 STUB_RESPONSE(bool, lv_obj_has_state, (const lv_obj_t *obj, lv_state_t state),
     FIXTURE_REPLY(obj == wifi_switch && state == LV_STATE_CHECKED, false))
 
-void lv_label_set_text(lv_obj_t *obj, const char *text)
-{
-    assert(pthread_equal(pthread_self(), ui_thread) && obj && text);
-    if (obj == hostname_label)
-        DRIVE_TEXT(shown_hostname, text, return);
-    CHECK_THEN(obj == status_label, fixture_format(shown, "%s", text));
-}
+STUB_CALLBACK(lv_label_set_text, (lv_obj_t *obj, const char *text),
+    pthread_equal(pthread_self(), ui_thread) && obj && text,
+    STEP_WHEN(obj == hostname_label, DRIVE_TEXT(shown_hostname, text, return));
+    CHECK_THEN(obj == status_label, fixture_format(shown, "%s", text)))
 
 /* Only an open page reads its labels again. */
 char *lv_label_get_text(const lv_obj_t *obj) { (void)obj; abort(); }
@@ -158,9 +155,8 @@ static void read_calls(void)
 
 /* Every call logged by an import that saves and uses a new name. The
  * network restart sends that name to DHCP, so it comes last. */
-static void expect_rename(const char *name, const char *interface)
-{
-    const char *log = calls;
+FIXTURE_SEQUENCE(void expect_rename(const char *name, const char *interface), name && interface && calls,
+    const char *log = calls,
     FOR_EACH_TEXT(command,
         fixture_text(256, "sethostname %s\n", name),
         fixture_text(256, "3|set|ultimaker.option.printer_name=%s\n", name),
@@ -172,29 +168,24 @@ static void expect_rename(const char *name, const char *interface)
         FAIL_FIXTURE_IF(!found, "Missing or out-of-order rename command %s\n", command);
         log = strchr(found, '\n') + 1;
     }
-    assert(!strcmp(running_name, name) && !strcmp(shown_hostname, name));
-}
+    assert(!strcmp(running_name, name) && !strcmp(shown_hostname, name)))
 
-static void start(void (*event)(lv_event_t *))
-{
-    WITH_FIXTURE_LOCK(worker_lock, SAMPLE_PAIR(worker_waiting, false, worker_released, false));
+FIXTURE_SEQUENCE(void start(void (*event)(lv_event_t *)), event && !network_busy() && !active_callback,
+    WITH_FIXTURE_LOCK(worker_lock, SAMPLE_PAIR(worker_waiting, false, worker_released, false)),
 
     EXPECT_AFTER(event(NULL), active_callback && network_busy());
     WITH_FIXTURE_LOCK(worker_lock, WAIT_WHILE_LOCKED(worker_lock, worker_cond, !worker_waiting));
-    EXPECT_AFTER(active_callback((lv_timer_t *)&timer_token), active_callback && network_busy());
-}
+    EXPECT_AFTER(active_callback((lv_timer_t *)&timer_token), active_callback && network_busy()))
 
-static void finish(const char *expected)
-{
-    WITH_FIXTURE_LOCK(worker_lock, EXPECT_AFTER(worker_released = true, !pthread_cond_signal(&worker_cond)));
+FIXTURE_SEQUENCE(void finish(const char *expected), expected && active_callback,
+    WITH_FIXTURE_LOCK(worker_lock, EXPECT_AFTER(worker_released = true, !pthread_cond_signal(&worker_cond))),
 
     STEP_WHILE(2000, atomic_load(&job_running), usleep(1000));
     assert(!atomic_load(&job_running) && network_busy() && active_callback);
     /* Only writes from this completion can satisfy its postconditions. */
     SAMPLE_PAIR(shown[0], 0, shown_hostname[0], 0);
     EXPECT_AFTER(active_callback((lv_timer_t *)&timer_token), !active_callback && !network_busy());
-    CHECK_THEN(strcmp(shown, expected) == 0, read_calls());
-}
+    CHECK_THEN(strcmp(shown, expected) == 0, read_calls()))
 
 FIXTURE_SEQUENCE(void run_action(void (*event)(lv_event_t *), const char *message), event && message,
     start(event),
@@ -302,6 +293,9 @@ static void check_parsers(void)
 #ifndef NET_USB_IMPORT_CHILD
 /* Builds without the USB owner read an already mounted file with the same
  * limits. They never follow a link or open a FIFO. */
+FIXTURE_ACTION(void check_read_error(net_usb_config_result_t error, const char *expected), expected,
+    EXPECT_TEXT_EQ(net_usb_config_error(error, "missing", "invalid"), expected))
+
 static void check_file_reads(void)
 {
     char text[NET_CONFIG_MAX_FILE + 1], big[NET_CONFIG_MAX_FILE + 2];
@@ -320,11 +314,11 @@ static void check_file_reads(void)
     assert(!unlink("limit.txt") && !unlink("large.txt") && !unlink("link.txt") && !unlink("fifo.txt"));
 
     /* Each failed read names its own message. */
-    assert(!strcmp(net_usb_config_error(NET_USB_CONFIG_NO_USB, "missing", "invalid"), NET_NO_USB_KEY));
-    assert(!strcmp(net_usb_config_error(NET_USB_CONFIG_NO_FILE, "missing", "invalid"), "missing"));
-    assert(!strcmp(net_usb_config_error(NET_USB_CONFIG_INVALID, "missing", "invalid"), "invalid"));
-    assert(!strcmp(net_usb_config_error(NET_USB_CONFIG_BUSY, "missing", "invalid"), "usb.busy"));
-    assert(!strcmp(net_usb_config_error(NET_USB_CONFIG_FAILED, "missing", "invalid"), "usb.read_failed"));
+    check_read_error(NET_USB_CONFIG_NO_USB, NET_NO_USB_KEY);
+    check_read_error(NET_USB_CONFIG_NO_FILE, "missing");
+    check_read_error(NET_USB_CONFIG_INVALID, "invalid");
+    check_read_error(NET_USB_CONFIG_BUSY, "usb.busy");
+    check_read_error(NET_USB_CONFIG_FAILED, "usb.read_failed");
 }
 #endif
 
@@ -532,8 +526,7 @@ int main(void)
         {NET_USB_CONFIG_INVALID, "network.eth_parse_error"},
         {NET_USB_CONFIG_FAILED, "usb.read_failed"},
     ) {
-        worker_usb_result = failures[i].result;
-        run_action(import_eth_cb, locale_get(failures[i].key));
+        DRIVE_VALUE(worker_usb_result, failures[i].result, run_action(import_eth_cb, locale_get(failures[i].key)));
     }
     WITH_OVERRIDE(worker_usb_result, NET_USB_CONFIG_INVALID, NET_USB_CONFIG_FOUND,
                   run_action(import_wifi_cb, locale_get("network.wifi_parse_error")));
