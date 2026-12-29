@@ -217,8 +217,7 @@ static void check_pause_buttons(lv_display_t *display)
         EXPECT_SCREEN(tick(display), lv_obj_is_disabled(pause_resume_btn));
         assert(!strncmp(lv_label_get_text(file_label), locale_get("print.resume"),
                         strlen(locale_get("print.resume"))));
-        observed.last_update_ms += 250;
-        EXPECT_SCREEN(tick(display), !lv_obj_is_disabled(pause_resume_btn));
+        AFTER_DELAY(observed.last_update_ms, 250, EXPECT_SCREEN(tick(display), !lv_obj_is_disabled(pause_resume_btn)));
         assert_label(file_label, observed.filename);
     }
     /* Now the service asks what was loaded. That is no failure, and Resume stays. */

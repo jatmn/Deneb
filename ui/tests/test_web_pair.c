@@ -212,6 +212,5 @@ int main(int argc, char **argv)
         screen_mgr_pop();
     }
     close_panel(display);
-    assert(!unlink("locales") && !chdir("..") && !rmdir(dir));
-    return 0;
+    return finish_workdir("..", dir, "locales");
 }

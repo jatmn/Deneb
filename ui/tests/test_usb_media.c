@@ -106,8 +106,7 @@ static char *mock_path(const char *path, char *out)
 {
     FIXTURE_OUTPUT(int number, sscanf(path, "/sys/dev/block/8:%d", &number) == 1 && number % 16 == 1);
     FIXTURE_RESULT(char letter, 'a' + number / 16, letter == disk || letter == second_disk);
-    assert(snprintf(out, PATH_MAX, "%s/block/sd%c/sd%c1", sys_path, letter, letter) < PATH_MAX);
-    return out;
+    return FIXTURE_REPLY(snprintf(out, PATH_MAX, "%s/block/sd%c/sd%c1", sys_path, letter, letter) < PATH_MAX, out);
 }
 static bool no_partition;
 static int mock_stat(const char *path, struct stat *st)
@@ -428,8 +427,7 @@ static void check_identity_timeout(void)
     pause_lookup();
     set_replacement(true);
     resume_identity_reader(pid);
-    clock_skew_ms += USB_LOOKUP_FRESH_MS + 1000;
-    expect_same_reader(pid, 101);
+    AFTER_DELAY(clock_skew_ms, USB_LOOKUP_FRESH_MS + 1000, expect_same_reader(pid, 101));
 
     /* So is an answer to a screen that has closed, however recent. */
     pause_lookup();
@@ -944,8 +942,7 @@ static void check_material_import(void)
            !unlink("bad.xml") && !unlink("late.xml") && !unlink("sub/thin.xml"));
     assert(usb_import_materials(&reply) == USB_IMPORT_OK && reply.count == 3 && !reply.refused);
     assert(!material_pending && open_fds() == fds);
-    for (unsigned i = 0; i < reply.count; ++i)
-        assert(!deneb_material_catalog_store_record(&reply.records[i], "../catalog"));
+    EXPECT_RANGE(unsigned, i, 0, reply.count, !deneb_material_catalog_store_record(&reply.records[i], "../catalog"));
     deneb_material_record_t record;
     int catalog = checked_fd(open("../catalog", O_RDONLY | O_DIRECTORY));
     /* The newer alias wins, with its own spelling. */

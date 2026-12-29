@@ -250,8 +250,7 @@ static void test_packets(size_t work, unsigned packets)
 static void test_long_commands(void)
 {
     SAMPLE_INPUTS(step, 50, trouble.takes, 25000);
-    for (size_t work = 0; work < WORKS; ++work)
-        test_packets(work, learn(work));
+    RUN_TABLE(work, works, test_packets(work, learn(work)));
     /* For 20 minutes its receive buffer cannot even hold the requests. Only a
      * print waits that long. */
     SAMPLE_INPUTS(step, 250, trouble.takes, 1200000);
@@ -564,8 +563,7 @@ static void lose_count(void)
 static int waiting;
 static void restart(void)
 {
-    fake_now_ms += step;
-    (void)deneb_print_service_poll_motion(&svc);
+    AFTER_DELAY(fake_now_ms, step, (void)deneb_print_service_poll_motion(&svc));
     (void)deneb_print_service_poll_job(&svc);
     waiting = deneb_flow_inflight(&svc.flow) ? (svc.flow.next_sequence + 254) % 255 : -1;
     fake_restart(&f);

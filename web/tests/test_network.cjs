@@ -376,19 +376,16 @@ async function run() {
             assert.equal(read(), undefined);
             assert.equal(result.textContent, 'web.' + id + '.reading');
             response.resolve(data);
-            await task;
-            assert(!button.disabled);
+            expectSettled(await task, () => !button.disabled);
             return result.textContent;
         }
         async function checkLate(sample, fresh) {
             const timeout = read();
-            advance(10000);
-            assert(signal.aborted);
+            expectNow(() => advance(10000), () => signal.aborted);
             response.resolve(sample);
             expectSettled(await timeout, () => result.textContent, 'web.' + id + '.failed');
             const stale = read(), late = response.resolve;
-            client.show(false);
-            assert(signal.aborted && field(id + '-card').hidden && !button.disabled);
+            expectNow(() => client.show(false), () => signal.aborted && field(id + '-card').hidden && !button.disabled);
             assert.equal(read(), undefined);
             assert.equal(result.textContent, '');
             client.show(true);
@@ -661,13 +658,11 @@ async function run() {
     const firstResult = inspection.resolve;
     assert.equal(inspect['aria-expanded'], 'true');
     assert.equal(info.textContent, 'web.files.busy');
-    inspect.onclick();
-    assert(readingSignal.aborted && info.hidden);
+    expectNow(() => inspect.onclick(), () => readingSignal.aborted && info.hidden);
     async function inspectFile(reply) {
         const task = inspect.onclick();
         inspection.resolve(reply);
-        await task;
-        assert(!info.hidden);
+        expectSettled(await task, () => !info.hidden);
         const output = info.textContent;
         expectNow(() => inspect.onclick(), () => info.textContent, '');
         return output;
@@ -703,8 +698,7 @@ async function run() {
         assert.equal(await inspectFile({...sampleFile, ...bad}), 'web.files.inspect_failed');
     }
     const stalledRead = inspect.onclick();
-    advance(10000);
-    assert(readingSignal.aborted);
+    expectNow(() => advance(10000), () => readingSignal.aborted);
     inspection.resolve(sampleFile);
     expectSettled(await stalledRead, () => info.textContent, 'web.files.inspect_failed');
     inspect.onclick();

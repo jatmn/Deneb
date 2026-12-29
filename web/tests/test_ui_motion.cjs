@@ -1737,8 +1737,7 @@ async function language() {
         assert.equal(row.firstChild.firstChild.textContent, name);
         assert.equal(row.childNodes[1].textContent, state);
     }
-    jobLabel(failed, 'Unknown', 'Error');
-    assert.ok(details().startsWith(date('fr') + ' '));
+    expectNow(() => jobLabel(failed, 'Unknown', 'Error'), () => details().startsWith(date('fr') + ' '));
     expectSettled(await decision.childNodes[1].onclick(), () => notice.textContent, 'web.jobs.decided');
     expectSettled(await i18n.load('de'), () => notice.textContent, german['web.jobs.decided']);
     assert.ok(date('de') !== date('fr') && details().startsWith(date('de') + ' '));

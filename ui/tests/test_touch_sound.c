@@ -251,8 +251,7 @@ int main(void)
     highs = 0;
     touch_sound_start();
     EXPECT_AFTER(touch_sound_submit(SOUND_STARTUP), !sem_wait(&entered));
-    atomic_store(&stopping, 1);
-    sem_post(&resume);
+    DRIVE_ATOMIC(&stopping, 1, sem_post(&resume));
     EXPECT_AFTER(touch_sound_stop(), !running && !high && highs == 1 && closed == 7 && releases == closed);
     sem_destroy(&entered);
     sem_destroy(&resume);

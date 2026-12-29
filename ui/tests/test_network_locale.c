@@ -170,8 +170,7 @@ static bool uci_log_contains(const char *text, bool exact)
         if (exact ? !strcmp(line, text) : strstr(line, text) != NULL)
             found = true;
     }
-    assert(!ferror(file) && !fclose(file));
-    return found;
+    return FIXTURE_REPLY(!ferror(file) && !fclose(file), found);
 }
 
 static void expect_uci_call(const char *line)

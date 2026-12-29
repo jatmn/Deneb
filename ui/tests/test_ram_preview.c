@@ -523,8 +523,7 @@ static void refresh_print_with(usb_lookup_t lookup)
 
 static void scan_with_held_reader(lv_obj_t *button)
 {
-    atomic_store(&delay_reap, true);
-    tap_and_finish_scan(button);
+    DRIVE_ATOMIC(&delay_reap, true, tap_and_finish_scan(button));
 }
 
 #define EXPECT_SCAN(button, effect) EXPECT_SCREEN(tap_and_finish_scan(button), effect)
@@ -629,8 +628,7 @@ static void check_usb_review(void)
     assert(!unlink("hold-scan") && !unlink("reading"));
     /* Keep waitpid pending past the worker's cleanup budget. No tap
      * should be needed to clear the waiting notice after the child exits. */
-    atomic_store(&delay_reap, true);
-    send_click(refresh);
+    DRIVE_ATOMIC(&delay_reap, true, send_click(refresh));
     finish_delayed_scan();
     EXPECT_SCREEN(scan_with_held_reader(refresh), page_message("usb.waiting"));
     EXPECT_CLICK(refresh, page_message("usb.waiting"));
@@ -653,8 +651,7 @@ static void check_usb_review(void)
     screen_print.refresh();
     EXPECT_CLICK(refresh, !scanning && retry_listing && page_message("usb.waiting"));
     assert(retired_reader == first_reader && scan.pending == second_reader);
-    atomic_store(&stalled_pid, second_reader);
-    RELEASE_READER(!page_text("test.gcode"));
+    DRIVE_ATOMIC(&stalled_pid, second_reader, RELEASE_READER(!page_text("test.gcode")));
     assert(retired_reader == second_reader && !scan.pending && !retry_listing);
     CHECK_THEN(__real_waitpid(first_reader, NULL, WNOHANG) < 0 && errno == ECHILD, atomic_store(&stalled_pid, 0));
     POLL_SCREEN(5000, &screen_print, retired_reader);
@@ -786,11 +783,9 @@ static void check_usb_review(void)
         send_click(lv_obj_get_child(list, 0));
     }
     add_entry("hold-file");
-    atomic_store(&freeze_deadline, true);
-    send_click(review);
+    DRIVE_ATOMIC(&freeze_deadline, true, send_click(review));
     EXPECT_AFTER(WAIT_FOR_READER(access("reading-file", F_OK), ENOENT), page_message("update.scanning"));
-    atomic_store(&freeze_deadline, false);
-    EXPECT_SCAN(refresh, showing("menu.print") && page_text("test.gcode"));
+    DRIVE_ATOMIC(&freeze_deadline, false, EXPECT_SCAN(refresh, showing("menu.print") && page_text("test.gcode")));
     assert(!unlink("hold-file") && !unlink("reading-file"));
     assert(!sem_destroy(&scan_reaped));
     send_click(lv_obj_get_child(list, 0));
@@ -818,9 +813,7 @@ static void check_usb_review(void)
     /* The failure notice persists until the next answer. */
     refresh_print_with(LOST);
     identity = LATE;
-    for (int i = 0; i < 2; ++i) {
-        CHECK_THEN(retry_listing && !scanning && incomplete_notice(), screen_print.refresh());
-    }
+    RUN_STEPS(2, CHECK_THEN(retry_listing && !scanning && incomplete_notice(), screen_print.refresh()));
     /* The first reply pins the same drive again without a tap. */
     EXPECT_REFRESH(USB_LOOKUP_READY, scanning && !retry_listing && !page_message("update.incomplete"));
     WITH_OVERRIDE(second_drive, 999, 0,
@@ -1018,8 +1011,7 @@ static void thumbnail_published(void)
 
 static void *receive_thumbnail(void *arg)
 {
-    assert(read_result(*(int *)arg));
-    return NULL;
+    return FIXTURE_REPLY(read_result(*(int *)arg), NULL);
 }
 
 static void check_thumbnail_exit(void)

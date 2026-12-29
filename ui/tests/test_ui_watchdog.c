@@ -20,8 +20,7 @@ ssize_t test_sendto(int fd, const void *buf, size_t len, int flags,
     const char *line = buf;
     assert(flags == 0 && len == 20 + (size_t)length && !memcmp(line, "<28>", 4) && line[19] == ' ');
     assert(!memcmp(line + 20, message, (size_t)length));
-    assert(write(notified[1], "!", 1) == 1);
-    return (ssize_t)len;
+    return FIXTURE_REPLY(write(notified[1], "!", 1) == 1, (ssize_t)len);
 }
 
 int main(void)

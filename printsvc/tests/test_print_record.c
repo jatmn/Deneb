@@ -426,8 +426,7 @@ static void start_slow_save(deneb_print_record_tracker_t *t, deneb_status_t *sta
 {
     reset_dir();
     start_idle(t, status, 1700000000);
-    atomic_store(&slow_card, true);
-    printing(status, "cube.gcode", "11111111-2222-4333-8aaa-bbbbbbbbbbbb", 1000, 1000);
+    DRIVE_ATOMIC(&slow_card, true, printing(status, "cube.gcode", "11111111-2222-4333-8aaa-bbbbbbbbbbbb", 1000, 1000));
     EXPECT_AFTER(deneb_print_record_tracker_poll(t, status, 2000, 1700000001), t->tracking && t->pass);
     wait_for_card();
 }
@@ -549,8 +548,7 @@ static void test_failure_before_change(void)
         reset_dir();
         tracker(&t);
         /* The first save, before an idle poll, confirms the file and folder once each. */
-        atomic_store(&confirmed, 0);
-        printing(&status, "cube.gcode", uuid, 1000, 1000);
+        DRIVE_ATOMIC(&confirmed, 0, printing(&status, "cube.gcode", uuid, 1000, 1000));
         settle(&t, &status, 1000, 1700000000);
         assert(atomic_load(&confirmed) == 2 && !t.dirty && !t.dismiss_pending);
         assert(exists(DENEB_PRINT_RECORD_ACTIVE));
@@ -573,8 +571,7 @@ static void test_failure_before_change(void)
         else
             deneb_status_init(&status);
         EXPECT_AFTER(deneb_print_record_tracker_poll(&t, &status, 17100, 1700000016), t.pass);
-        atomic_store(&fail_next, true);
-        end_slow_card();
+        DRIVE_ATOMIC(&fail_next, true, end_slow_card());
         if (event == CLOSE)
             deneb_print_record_tracker_close(&t, &status, 17200, 1700000016);
         else
@@ -627,8 +624,7 @@ static void test_close(void)
     }
     card_answers_ms = 0;
     assert(!pthread_key_create(&writer_exit, writer_done));
-    atomic_store(&waiting_for_exit, true);
-    end_slow_card();
+    DRIVE_ATOMIC(&waiting_for_exit, true, end_slow_card());
     SLEEP_WHILE(atomic_load(&waiting_for_exit), 200);
     assert(!atomic_load(&confirming) && exists(DENEB_PRINT_RECORD_ACTIVE));
     assert(!pthread_key_delete(writer_exit));

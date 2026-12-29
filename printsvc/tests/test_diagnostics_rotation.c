@@ -147,8 +147,7 @@ static void test_continuous_rotation(const char *path, const char *archive)
 
 static void expect_recovery(const char *path, unsigned line, const char *detail)
 {
-    fixture_seconds += 61;
-    EXPECT_AFTER(emit_fault(line, detail), log_contains(path, detail));
+    AFTER_DELAY(fixture_seconds, 61, EXPECT_AFTER(emit_fault(line, detail), log_contains(path, detail)));
 }
 
 static void test_legacy_and_external_rotation(void)

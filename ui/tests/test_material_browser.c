@@ -231,8 +231,7 @@ static void test_newer_builtin(void)
 {
     const deneb_print_profile_material_choice_t *choice = deneb_print_profile_builtin_from_guid(black);
     char upper[37], path[64];
-    for (size_t i = 0; i < sizeof(upper); ++i)
-        upper[i] = (char)toupper((unsigned char)black[i]);
+    RUN_TABLE(i, upper, upper[i] = (char)toupper((unsigned char)black[i]));
     fixture_format(path, "profiles/%s.json", black);
     expect_builtin_temp(210); /* no profiles at all */
 
@@ -812,6 +811,5 @@ int main(void)
     test_grouping_and_order();
     test_incomplete_names();
     test_many_profiles();
-    assert(!chdir("/") && !rmdir(directory));
-    return 0;
+    return finish_workdir("/", directory, NULL);
 }

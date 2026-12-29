@@ -74,8 +74,7 @@ static void signed_update(const char *fw_board, const char *board, const char *o
 static int write_file(const char *name, const unsigned char *bytes, size_t length)
 {
     int fd = open(name, O_RDWR | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
-    assert(fd >= 0 && write(fd, bytes, length) == (ssize_t)length);
-    return fd;
+    return FIXTURE_REPLY(fd >= 0 && write(fd, bytes, length) == (ssize_t)length, fd);
 }
 
 static enum install_file_kind identify_from(const char *name, off_t fail_at)
@@ -86,8 +85,7 @@ static enum install_file_kind identify_from(const char *name, off_t fail_at)
     fail_from = fail_at;
     enum install_file_kind kind = install_file_identify(fd, (uint64_t)st.st_size);
     fail_fd = -1;
-    assert(!close(fd));
-    return kind;
+    return FIXTURE_REPLY(!close(fd), kind);
 }
 
 static enum install_file_kind classify_named(const char *name, const struct install_file_verifier *verifier,
@@ -95,8 +93,7 @@ static enum install_file_kind classify_named(const char *name, const struct inst
 {
     int fd = checked_fd(open(name, O_RDONLY | O_CLOEXEC));
     enum install_file_kind kind = install_file_classify(fd, verifier, report);
-    assert(!close(fd));
-    return kind;
+    return FIXTURE_REPLY(!close(fd), kind);
 }
 
 static void expect(const char *name, enum install_file_kind identified, enum install_file_kind final)
@@ -284,8 +281,7 @@ static const char *profile_reason(const char *json)
     store("profile.bin");
     int fd = checked_fd(open("profile.bin", O_RDONLY | O_CLOEXEC));
     const char *reason = install_file_check_layout(fd, blob.size, NULL);
-    assert(!close(fd));
-    return reason;
+    return FIXTURE_REPLY(!close(fd), reason);
 }
 
 /* The fwtool record is read as JSON: whitespace inside strings, escaped
@@ -452,8 +448,7 @@ static int grow_fd = -1;
 static bool verify_then_grow(void *context, int fd, uint64_t length, const uint8_t signature[64])
 {
     bool ok = verify_fake(context, fd, length, signature);
-    assert(pwrite(grow_fd, "x", 1, (off_t)length + 64) == 1);
-    return ok;
+    return FIXTURE_REPLY(pwrite(grow_fd, "x", 1, (off_t)length + 64) == 1, ok);
 }
 
 static void check_change(void)

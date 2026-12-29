@@ -68,8 +68,7 @@ static enum {
 static void stall_device(void)
 {
     alarm(5);
-    atomic_store(&io_test->stalled, true);
-    SLEEP_WHILE(!atomic_load(&io_test->release), 1000);
+    DRIVE_ATOMIC(&io_test->stalled, true, SLEEP_WHILE(!atomic_load(&io_test->release), 1000));
     alarm(0);
 }
 
@@ -932,8 +931,7 @@ static void check_action_wait(void)
     put(SD_SYS "/diskseq", "44");
     alarm(20);
     SLEEP_WHILE(deneb_sd_inspect(NULL, false) != DENEB_SD_READY, 1000);
-    atomic_store(marker_gate, -1);
-    assert(!pthread_create(&card, NULL, answer_late, NULL));
+    DRIVE_ATOMIC(marker_gate, -1, assert(!pthread_create(&card, NULL, answer_late, NULL)));
     CHECK_THEN(!deneb_sd_acquire_action(&lease, false) && !pthread_join(card, NULL), deneb_sd_release(&lease));
 
     /* A check soon after an action is quick again. Its read is still in the device:
@@ -1052,8 +1050,7 @@ static void check_mount(void)
         EXPECT_AFTER(usleep(1000), deneb_sd_prepare() == DENEB_SD_UNKNOWN);
         assert(!mounted && !tried[0] && !tried[1] && access(SD_RECEIPT, F_OK));
     } while (atomic_load(marker_gate) < 0);
-    atomic_store(marker_gate, 0);
-    SLEEP_WHILE(layout_marker(makedev(179, 0)) < 0, 1000);
+    DRIVE_ATOMIC(marker_gate, 0, SLEEP_WHILE(layout_marker(makedev(179, 0)) < 0, 1000));
     alarm(0);
 
     swap_on_mount = 1;
@@ -1291,8 +1288,7 @@ static int block_ioctl(int fd, unsigned long request, ...)
 static deneb_sd_state_t short_scan(int exclusive, uint64_t bytes, int channel)
 {
     CHECK_THEN(bytes == UINT64_C(4000000000) && io_test->refreshes == 1, claimed = exclusive);
-    atomic_store(&io_test->scanning, true);
-    SLEEP_WHILE(atomic_load(&io_test->hold_scan), 1000);
+    DRIVE_ATOMIC(&io_test->scanning, true, SLEEP_WHILE(atomic_load(&io_test->hold_scan), 1000));
     return inspect_bytes(exclusive, stall == SCAN ? 32768 : 1024, channel);
 }
 

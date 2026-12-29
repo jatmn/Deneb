@@ -228,6 +228,15 @@ static inline int reply_clock_ms(struct timespec *out, int64_t ms)
     event; \
 } while (0)
 
+/* Check representability before publishing to another thread. The load
+ * is only a type query. Keep one sequentially consistent store. */
+#define DRIVE_ATOMIC(slot, value, event) do { \
+    __typeof__(atomic_load(slot)) input_; \
+    CHECK_SAMPLE(input_, value, #slot " before " #event); \
+    atomic_store(slot, input_); \
+    event; \
+} while (0)
+
 /* A scripted response can use separate controls, such as a read budget
  * and an interrupt count. Identify both values if either one changes. */
 #define SAMPLE_INPUTS(a, first, b, second) do { \
@@ -241,6 +250,15 @@ static inline int reply_clock_ms(struct timespec *out, int64_t ms)
     __typeof__(&(report)) const sample_ = &(report); \
     CHECK_SAMPLE(sample_->a, first, #report); \
     CHECK_SAMPLE(sample_->b, second, #report); \
+} while (0)
+
+/* For clocks that must advance without wrapping. Leave deliberate rollover
+ * and shared atomic clock updates to their own fixtures. */
+#define AFTER_DELAY(clock, delta, event) do { \
+    __typeof__(&(clock)) const timer_ = &(clock); \
+    FAIL_FIXTURE_IF(__builtin_add_overflow(*timer_, (delta), timer_), \
+                    "%s overflow advancing by %s before %s\n", #clock, #delta, #event); \
+    event; \
 } while (0)
 
 /* Deliver one simulated input before the event that consumes it. Pass this

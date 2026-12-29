@@ -125,8 +125,7 @@ static void check_usb(void)
     screen_mgr_push(&screen_update);
     EXPECT_SCREEN(screen_update.refresh(), lv_obj_is_disabled(scan_button));
     EXPECT_AFTER(scan_usb(NULL), !requested && atomic_load(&result) == SCANNING);
-    atomic_store(&result, 47);
-    EXPECT_SCREEN(screen_update.refresh(), !lv_obj_is_disabled(scan_button));
+    DRIVE_ATOMIC(&result, 47, EXPECT_SCREEN(screen_update.refresh(), !lv_obj_is_disabled(scan_button)));
     lv_obj_t *count = label, *scan = scan_button;
     assert(strstr(lv_label_get_text(count), "Insert a USB"));
     EXPECT_SCREEN(scan_and_wait(scan, 1000, ALLOW_INTERRUPTED), strstr(lv_label_get_text(count), "USB install files  1"));
@@ -219,8 +218,7 @@ static void check_usb_kinds(void)
 
     /* A read error while the UltiMaker file is hashed makes the whole scan
      * incomplete. It must not drop the warning and report the rest. */
-    atomic_store(&fail_stock_reads, true);
-    scan_and_wait(scan, 1000, ALLOW_INTERRUPTED);
+    DRIVE_ATOMIC(&fail_stock_reads, true, scan_and_wait(scan, 1000, ALLOW_INTERRUPTED));
     atomic_store(&fail_stock_reads, false);
     EXPECT_LABEL(found, locale_get("update.incomplete"), label_reads(notice, locale_get("update.disabled")));
 
@@ -234,9 +232,7 @@ static void check_usb_kinds(void)
     CHECK_AND_POP(lv_color_eq(lv_obj_get_style_text_color(notice, 0), lv_color_hex(UI_COLOR_WARN)));
     const char *names[] = {"update.deneb", "huge.bin", "firmware.img", "openwrt.bin", "Deneb.deneb", "notes.txt"};
     char path[32];
-    for (size_t i = 0; i < sizeof(names) / sizeof(*names); ++i) {
-        EXPECT_AFTER(snprintf(path, sizeof(path), "usb/%s", names[i]), !unlink(path));
-    }
+    RUN_TABLE(i, names, EXPECT_AFTER(snprintf(path, sizeof(path), "usb/%s", names[i]), !unlink(path)));
     assert(!rmdir("usb"));
 }
 

@@ -508,8 +508,7 @@ static void fake_restart(fake_connect_t *f)
 /* One turn of the main loop, then the controller's answers. */
 static void fake_turn(fake_connect_t *f, deneb_print_service_t *svc, long long ms)
 {
-    fake_now_ms += ms;
-    (void)deneb_print_service_poll_motion(svc);
+    AFTER_DELAY(fake_now_ms, ms, (void)deneb_print_service_poll_motion(svc));
     (void)deneb_print_service_poll_job(svc);
     fake_serve(f);
 }

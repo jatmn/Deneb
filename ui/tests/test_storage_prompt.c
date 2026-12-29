@@ -17,8 +17,7 @@ WRAP_HOST_CALL(int, fstatat, int fd, const char *name, struct stat *st, int flag
 {
     if (atomic_load(&pause_read)) {
         long long deadline = now_ms() + 5000;
-        atomic_store(&entered, true);
-        CHECK_DURING_WAIT(atomic_load(&pause_read), 1000, now_ms() < deadline);
+        DRIVE_ATOMIC(&entered, true, CHECK_DURING_WAIT(atomic_load(&pause_read), 1000, now_ms() < deadline));
     }
     ++metadata_reads;
     return __real_fstatat(fd, name, st, flags);
@@ -61,8 +60,7 @@ static void check_slow_page(void)
 {
     discard_device_page();
     file_offset = MAX_FILES;
-    atomic_store(&pause_read, true);
-    queue_device_page(false);
+    DRIVE_ATOMIC(&pause_read, true, queue_device_page(false));
     FIXTURE_OUTPUT(const char *notice, !poll_device_page(&notice));
     long long deadline = now_ms() + 5000;
     CHECK_DURING_WAIT(!atomic_load(&entered), 1000, now_ms() < deadline);

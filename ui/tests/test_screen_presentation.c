@@ -124,6 +124,13 @@ static void finish_lookups(void)
     SLEEP_WHILE(atomic_load(&workers) && !atomic_load(&hold_selection), 500);
 }
 
+/* The late-answer scenarios require a worker still pending at release. */
+static void release_selection(void)
+{
+    assert(atomic_load(&hold_selection) && atomic_load(&workers));
+    atomic_store(&hold_selection, false);
+}
+
 /* What the settings hold. Every page reads it again, also after a restart. */
 static char selected_guid[40], nozzle_guid[40];
 static atomic_bool settings_unreadable;
@@ -218,8 +225,7 @@ WRAP_HOST_CALL(int, deneb_print_profile_material_full_name, const char *guid, ch
 {
     if (strcmp(guid, imported_guid))
         return __real_deneb_print_profile_material_full_name(guid, out, size);
-    assert((size_t)snprintf(out, size, "%s", imported_name) < size);
-    return 0;
+    return FIXTURE_REPLY((size_t)snprintf(out, size, "%s", imported_name) < size, 0);
 }
 
 static int imported_temp;
@@ -465,8 +471,7 @@ bool __wrap_usb_media_publish(const atomic_bool *cancel, usb_print_mount_t *rece
     named = true;
     publishing = false;
     bool refreshed = !stale_mount;
-    assert(!pthread_mutex_unlock(&mount_lock));
-    return refreshed;
+    return FIXTURE_REPLY(!pthread_mutex_unlock(&mount_lock), refreshed);
 }
 
 void __wrap_usb_media_unpublish(void)
@@ -480,8 +485,7 @@ static bool mount_state(bool *busy)
     bool result = named;
     if (busy)
         *busy = publishing;
-    assert(!pthread_mutex_unlock(&mount_lock));
-    return result;
+    return FIXTURE_REPLY(!pthread_mutex_unlock(&mount_lock), result);
 }
 
 static void check_stale_mount(void)
@@ -1440,10 +1444,9 @@ static void check_change_taken_over(void)
 
     /* The page was open before the first status, and the settings answer late. */
     SAMPLE_FIELDS(observed, is_paused, false, manual_state, DENEB_MANUAL_NONE);
-    atomic_store(&hold_selection, true);
-    screen_mgr_push(&screen_material_workflow);
+    DRIVE_ATOMIC(&hold_selection, true, screen_mgr_push(&screen_material_workflow));
     DRIVE_VALUE(observed.is_paused, true, end_move());
-    atomic_store(&hold_selection, false);
+    release_selection();
     finish_lookups();
     leave_hot();
 
@@ -1564,8 +1567,7 @@ static void check_change_before_start(void)
      * the change is not shown after it. */
     queue_with_material(pla_guid, "", 8, unconfirmed_pla, NULL);
     unsigned reads = atomic_load(&selections);
-    atomic_store(&hold_selection, true);
-    screen_mgr_push(&screen_print_conflict);
+    DRIVE_ATOMIC(&hold_selection, true, screen_mgr_push(&screen_print_conflict));
     while (atomic_load(&selections) == reads)
         pump_timers();
     pump_timers();
@@ -1576,7 +1578,7 @@ static void check_change_before_start(void)
     screen_mgr_push(&screen_print_conflict);
     RUN_STEPS(5, pump_timers());
     check_row("Material", "Unknown", "Generic PLA");
-    atomic_store(&hold_selection, false);
+    release_selection();
     EXPECT_SCREEN(check_row("Material", "Generic ABS", "Generic PLA"), !active_label("print_conflict.check_loaded"));
     assert(atomic_load(&selections) == reads + 2);
     EXPECT_SCREEN(screen_mgr_pop(), deneb_pending_job_file_clear_default() == 0);
@@ -1686,8 +1688,7 @@ int main(int argc, char **argv)
     /* A read may outlive its page. Pending Set cannot heat, even if a
      * click is delivered directly. An operator edit beats a late result. */
     settings_hold(abs_guid, "");
-    atomic_store(&hold_selection, true);
-    click(locale_get("material.move"));
+    DRIVE_ATOMIC(&hold_selection, true, click(locale_get("material.move")));
     SLEEP_WHILE(!atomic_load(&selections), 1000);
     FIXTURE_RESULT(lv_obj_t *set, visible_button(locale_get("temp.set")), lv_obj_is_disabled(set));
     send_click(set);
@@ -1696,7 +1697,7 @@ int main(int argc, char **argv)
     expect_proposal(205);
     click(LV_SYMBOL_LEFT);
     open_material_action("1CBFAEB3-1906-4B26-B2E7-6F777A8C197A", "", "material.load_change");
-    atomic_store(&hold_selection, false);
+    release_selection();
     EXPECT_AFTER(expect_proposal(245), atomic_load(&selections) == 2 && !material_requests);
     EXPECT_AFTER(set_and_park(245), showing(screen_material_workflow.name));
     lv_obj_t *load = visible_button(locale_get("material.load_short"));
@@ -1747,12 +1748,11 @@ int main(int argc, char **argv)
     observed.current_req[0] = 0;
     /* A stalled settings read must eventually leave the original
      * manual target available. It cannot heat or revise the fallback. */
-    atomic_store(&hold_selection, true);
-    click(locale_get("material.move"));
+    DRIVE_ATOMIC(&hold_selection, true, click(locale_get("material.move")));
     SLEEP_WHILE(atomic_load(&selections) < 4, 1000);
     tick_count(3);
     expect_proposal(210);
-    atomic_store(&hold_selection, false);
+    release_selection();
     tick_count(1);
     EXPECT_AFTER(expect_proposal(210), material_requests == 7);
     click(LV_SYMBOL_LEFT);
@@ -1774,8 +1774,7 @@ int main(int argc, char **argv)
         settings_hold(imported[i].selected, imported[i].in_nozzle);
         imported_temp = imported[i].temp;
         atomic_store(&card_busy, imported[i].busy);
-        atomic_store(&card_reads, 0);
-        click(locale_get("material.load_change"));
+        DRIVE_ATOMIC(&card_reads, 0, click(locale_get("material.load_change")));
         expect_proposal(imported[i].shown);
         assert(atomic_load(&card_reads) == imported[i].reads && material_requests == 7);
         assert(!active_label("material.old_hotter") ==
@@ -1817,9 +1816,7 @@ int main(int argc, char **argv)
     check_unload_without_save();
     test_print_conflict();
     check_temperature_readings();
-    for (size_t i = 0; i < sizeof(panel_languages) / sizeof(*panel_languages); ++i) {
-        AFTER_OK(locale_set(panel_languages[i]), check_temperature_actions());
-    }
+    RUN_TABLE(i, panel_languages, AFTER_OK(locale_set(panel_languages[i]), check_temperature_actions()));
     check_diagnostics_usb_export();
     check_stale_mount();
     check_print_mount_on_close();

@@ -276,6 +276,5 @@ int main(void)
     check_confirm(DENEB_SD_NO_VOLUME, "format.failed");
 
     stop_graphics();
-    assert(!unlink(LOCK) && !chdir("..") && !rmdir(root));
-    return 0;
+    return finish_workdir("..", root, LOCK);
 }

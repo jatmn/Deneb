@@ -1368,9 +1368,7 @@ static void test_motion_sender_policy(void)
                  DENEB_MOTION_SEND_SERIAL);
 
     deneb_flow_init(&flow);
-    for (size_t i = 0; i < DENEB_FLOW_WINDOW; i++)
-        assert(deneb_motion_sender_send_gcode(&flow, &serial, 0, "M105") ==
-               0);
+    RUN_STEPS(DENEB_FLOW_WINDOW, assert(deneb_motion_sender_send_gcode(&flow, &serial, 0, "M105") == 0));
     assert(deneb_motion_sender_apply_policy(&flow, &serial, 0, &policy) ==
            DENEB_MOTION_SEND_FLOW_FULL);
 
@@ -2862,8 +2860,7 @@ static void test_diagnostics_export_redaction_and_bound(void)
     /* The longest log lines and values still fit. */
     static deneb_log_extract_t log;
     log.count = DENEB_LOG_EXTRACT_LINES;
-    for (size_t i = 0; i < DENEB_LOG_EXTRACT_LINES; i++)
-        memset(log.lines[i], 'a', DENEB_LOG_EXTRACT_LINE_SIZE - 1);
+    RUN_TABLE(i, log.lines, memset(log.lines[i], 'a', DENEB_LOG_EXTRACT_LINE_SIZE - 1));
     memset(log.fault_time, '1', sizeof(log.fault_time) - 1);
     memset(log.fault_key, 'k', sizeof(log.fault_key) - 1);
     memset(log.fault_detail, 'd', sizeof(log.fault_detail) - 1);
@@ -5031,8 +5028,7 @@ static const char *const shutdown_commands[3] = {"M401", "M104 S0", "M140 S0"};
 
 static void expect_shutdown_commands(int peer)
 {
-    for (size_t i = 0; i < 3; ++i)
-        expect_controller_command(peer, shutdown_commands[i]);
+    RUN_TABLE(i, shutdown_commands, expect_controller_command(peer, shutdown_commands[i]));
 }
 
 static int poll_after_ack(deneb_print_service_t *svc, int peer, uint8_t seq, const char *report)
@@ -5344,8 +5340,7 @@ static void poll_faulted(deneb_print_service_t *svc)
 
 static void advance_faulted(deneb_print_service_t *svc, long long ms)
 {
-    test_monotonic_ms += ms;
-    poll_faulted(svc);
+    AFTER_DELAY(test_monotonic_ms, ms, poll_faulted(svc));
 }
 
 /* One second passes. Return the number of the only request that is allowed. */
@@ -5389,8 +5384,7 @@ static int start_faulted_fixture(deneb_print_service_t *svc, uint8_t shutdown[3]
     const char fault[] = "T0:221.0/260.0@255f0/0 B40.0/40.0@9t1/25\nError:HEATER_ERROR:0\n";
     write_exact(peer, fault, sizeof(fault) - 1);
     poll_faulted(svc);
-    for (size_t i = 0; i < 3; ++i)
-        shutdown[i] = expect_controller_command(peer, shutdown_commands[i]);
+    RUN_TABLE(i, shutdown_commands, shutdown[i] = expect_controller_command(peer, shutdown_commands[i]));
     return FIXTURE_REPLY(controller_quiet(peer), peer);
 }
 
@@ -5541,8 +5535,7 @@ static void test_unconfirmed_shutdown_stays_quiet(void)
             }
             if (tries == DENEB_FLOW_RESEND_ATTEMPT_LIMIT)
                 break; /* that was the last one */
-            test_monotonic_ms += wait - 1;
-            EXPECT_AFTER(poll_faulted(&svc), controller_quiet(peer));
+            AFTER_DELAY(test_monotonic_ms, wait - 1, EXPECT_AFTER(poll_faulted(&svc), controller_quiet(peer)));
             test_monotonic_ms++;
             poll_faulted(&svc);
             EXPECT_WHEN(answered == -2, read(peer, lost, 2) == 2 && !memcmp(lost, "\xff\xff", 2));

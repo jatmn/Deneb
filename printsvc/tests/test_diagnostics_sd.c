@@ -387,8 +387,7 @@ int deneb_printsvc_ipc_run(deneb_print_service_t *svc, const volatile sig_atomic
     }
     if (fail_queue)
         return -1;
-    assert(!raise(SIGTERM) && *stop && deneb_sd_log_running());
-    return 0;
+    return FIXTURE_REPLY(!raise(SIGTERM) && *stop && deneb_sd_log_running(), 0);
 }
 
 static void check_blocked_start(char **argv)
@@ -636,8 +635,7 @@ static void session_tests(void)
     /* Stall card I/O. A blocking send would deadlock under this load. */
     EXPECT_RESULT(pthread_mutex_lock(&gate), 0, !deneb_diagnostics_log_open(NULL));
     deneb_status_t status = {0};
-    for (unsigned i = 0; i < 5000; i++)
-        deneb_diagnostics_log_status(&status, 1);
+    RUN_STEPS(5000, deneb_diagnostics_log_status(&status, 1));
     assert(!pthread_mutex_unlock(&gate));
     EXPECT_AFTER(finish_writer(), acquired > 0 && acquired < 5000 && acquired == released);
     CHECK_AND_UNLINK(CURRENT, contains(CURRENT, "event=log_open"));

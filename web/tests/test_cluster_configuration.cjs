@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 const assert = require('node:assert/strict');
+const {expectSettled, expectSequence} = require('./load_scripts.cjs');
 const fs = require('node:fs');
 const {fixtureRoot, reportFailure, expectFields, localReply,
     writeFixture, consumeText, inject, startService, stopService} = require('./service_fixture.cjs');
@@ -80,8 +81,7 @@ async function checkPendingActions(socketPath, tmp) {
     for (const verb of ['continue', 'cancel', 'resume', 'stop'])
         assert.match((await action(verb, 409)).message, /touchscreen/);
     assert.match((await override(409)).message, /touchscreen/);
-    await remove(guid, 409);
-    assert.equal(fs.readFileSync(file, 'utf8'), original);
+    expectSettled(await remove(guid, 409), () => fs.readFileSync(file, 'utf8'), original);
     assertAbsent(path.join(tmp, 'accepted-commands'));
     fs.unlinkSync(occupied);
     assert.equal(await getJson(socketPath, '/api/v1/printer/status'), 'idle');
@@ -97,8 +97,7 @@ async function checkPendingActions(socketPath, tmp) {
         'force', '{"action": "force"}'])
         assert.match((await override(400, guid, body)).message, /force/, body);
     for (const verb of ['continue', 'cancel']) await action(verb, 409, guid + '/preview_image');
-    await remove(guid + '/preview_image', 409);
-    assert.equal(fs.readFileSync(file, 'utf8'), original);
+    expectSettled(await remove(guid + '/preview_image', 409), () => fs.readFileSync(file, 'utf8'), original);
     assert.ok(!fs.existsSync(path.join(tmp, 'accepted-commands')));
     const warning = {message: 'Command accepted. Check job status. Do not retry.'};
     const unknown = {message: 'Command unconfirmed. Check job status. Do not retry.'};
@@ -114,8 +113,7 @@ async function checkPendingActions(socketPath, tmp) {
         assert.deepEqual(await action('continue'), unknown);
         assert.equal(pending().status, 'wait_user_action');
     }
-    await blockedCleanup('continue');
-    assert.deepEqual(accepted(), ['JOB']);
+    expectSequence(await blockedCleanup('continue'), () => accepted(), ['JOB']);
     queue(2, material);
     assert.deepEqual(await override(), {message: 'OK'});
     assert.ok(pending().configuration_changes_handled);
@@ -178,8 +176,7 @@ async function checkPendingActions(socketPath, tmp) {
     // The Web snapshot is idle, but the service may already be preparing
     // the job. A busy service or lost confirmation must preserve the claim.
     for (const [flag, status] of [[busy, 409], [idleLost, 503]]) {
-        await preservesClaim(flag, () => remove(guid, status));
-        assert.deepEqual(accepted(), beforeClear);
+        expectSequence(await preservesClaim(flag, () => remove(guid, status)), () => accepted(), beforeClear);
     }
     assert.equal(await remove(guid, 204), '');
     assertAbsent(file);
@@ -310,8 +307,7 @@ async function checkUnconfirmedMaterial(socketPath, tmp, store) {
     clear();
     store('config/ultimaker', selected + older);
     const before = accepted();
-    await upload();
-    assert.equal(accepted(), before, 'a selection must not start a print');
+    expectSettled(await upload(), () => accepted(), before, 'a selection must not start a print');
     assert.equal(pending().status, 'wait_user_action');
     const [change, ...others] = pending().configuration_changes_required;
     assert.deepEqual(others, []);
@@ -326,8 +322,7 @@ async function checkUnconfirmedMaterial(socketPath, tmp, store) {
     assert.equal(accepted(), before + 1);
     assert.equal(fs.readFileSync(settings, 'utf8'), selected);
     clear();
-    await upload();
-    assert.equal(accepted(), before + 2);
+    expectSettled(await upload(), () => accepted(), before + 2);
     assert.equal(pending().configuration_changes_required, undefined);
     clear();
 }

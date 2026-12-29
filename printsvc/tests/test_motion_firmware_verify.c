@@ -1313,8 +1313,7 @@ static void installed_repair_tests(const char *writer, const char *plain,
     run_socket_session(writer, seed, hex, NULL, SIM_WRITE_CARRIED, program_ok, 0);
     static uint8_t carried[REPAIR_BYTES], other[sizeof(flash)];
     memcpy(carried, flash, 71816);  /* The rest is the zero tail. */
-    for (size_t i = 0; i < sizeof(other); ++i)
-        other[i] = (uint8_t)(i * 7 + i / 256);
+    RUN_TABLE(i, other, other[i] = (uint8_t)(i * 7 + i / 256));
     char *dir = fixture_dir("/tmp/deneb-repair");
     int root = open(dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     assert(root >= 0 && mkdirat(root, "receipt-dir", 0700) == 0);

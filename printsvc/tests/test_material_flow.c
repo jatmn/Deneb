@@ -102,9 +102,7 @@ static const char *sent_lines(void)
 static void hold(void)
 {
     sent_lines();
-    for (int i = 0; i < 6; ++i) {
-        AFTER_OK(deneb_gcode_control_poll(&svc), ack());
-    }
+    RUN_STEPS(6, AFTER_OK(deneb_gcode_control_poll(&svc), ack()));
     const char *sent = sent_lines();
     /* The planned time counts only with the limits that a print may change. */
     const char *move = strstr(sent, "G1 E");

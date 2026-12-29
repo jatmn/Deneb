@@ -243,8 +243,7 @@ static void test_material(void)
     from = f.count;
     material("set", 210, 200);
     for (int i = 0; i < 10; ++i) {
-        fake_now_ms += STEP;
-        (void)deneb_print_service_poll_motion(&svc); /* the controller is busy */
+        AFTER_DELAY(fake_now_ms, STEP, (void)deneb_print_service_poll_motion(&svc)); /* the controller is busy */
     }
     EXPECT_AFTER(run(5 * STEP), fake_find(&f, from, "G28 Z") < f.count && fake_find(&f, from, "M104 S0") == f.count);
     expect_off(5 * STEP, 210, 0);

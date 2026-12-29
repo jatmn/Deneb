@@ -511,8 +511,7 @@ static void test_link_lost(void)
         reach(moment);
         replace_fixture_fd(open("/dev/null", O_WRONLY), svc.serial.fd);
         for (int i = 0; i < 2; ++i) {
-            fake_now_ms += 50;
-            (void)deneb_print_service_poll_motion(&svc);
+            AFTER_DELAY(fake_now_ms, 50, (void)deneb_print_service_poll_motion(&svc));
             (void)deneb_print_service_poll_job(&svc);
         }
         assert(svc.status.state == DENEB_PRINT_STATE_ERROR && !svc.job_active);

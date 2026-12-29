@@ -182,25 +182,21 @@ int main(void)
     for (int i = 0; i < MAX_SSE_CLIENTS; ++i)
         assert_quiet(peers[i][1]);
 
-    now += SSE_PUSH_INTERVAL_MS;
-    EXPECT_AFTER(sse_push_status(now), snapshot_requests == 2);
+    AFTER_DELAY(now, SSE_PUSH_INTERVAL_MS, EXPECT_AFTER(sse_push_status(now), snapshot_requests == 2));
     for (int i = 0; i < MAX_SSE_CLIENTS; ++i)
         assert_event(peers[i][1], status_event);
 
-    now += SSE_PUSH_INTERVAL_MS;
-    sse_push_status(now);
+    AFTER_DELAY(now, SSE_PUSH_INTERVAL_MS, sse_push_status(now));
     for (int i = 0; i < MAX_SSE_CLIENTS; ++i)
         assert_quiet(peers[i][1]);
-    now += SSE_KEEPALIVE_MS;
-    sse_push_status(now);
+    AFTER_DELAY(now, SSE_KEEPALIVE_MS, sse_push_status(now));
     for (int i = 0; i < MAX_SSE_CLIENTS; ++i)
         assert_event(peers[i][1], "event: ping\ndata: 1\n\n");
 
     ++status_revision;
     for (int i = 0; i < MAX_SSE_CLIENTS; ++i)
         close(peers[i][1]);
-    now += SSE_PUSH_INTERVAL_MS;
-    EXPECT_AFTER(sse_push_status(now), sse_client_count == 0);
+    AFTER_DELAY(now, SSE_PUSH_INTERVAL_MS, EXPECT_AFTER(sse_push_status(now), sse_client_count == 0));
     EXPECT_RANGE(int, i, 0, MAX_SSE_CLIENTS, fcntl(peers[i][0], F_GETFD) == -1 && errno == EBADF);
     /* A client that stops reading cannot retain a slot or a partial event. */
     FIXTURE_SOCKET_PAIR(slow, SOCK_STREAM);

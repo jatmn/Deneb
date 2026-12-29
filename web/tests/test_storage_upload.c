@@ -485,9 +485,7 @@ static void check_foreign_kept(void)
         IN_SPOOL(".upload-isfile"), IN_SPOOL(".upload-extra1/job"), IN_SPOOL(".upload-extra1/notes"),
         IN_SPOOL(".upload-other1/previous"), IN_SPOOL(".upload-shared/job")
     };
-    enum { UNTOUCHED = sizeof(untouched) / sizeof(*untouched) };
-    for (size_t i = 0; i < UNTOUCHED; ++i)
-        put(untouched[i], "keep");
+    RUN_TABLE(i, untouched, put(untouched[i], "keep"));
     EXPECT_AFTER(put("outside/one", "keep"), !symlink("../../../outside/one", IN_SPOOL(".upload-joblnk/job")));
     EXPECT_RESULT(mkdir(IN_SPOOL(".upload-jobdir/job"), 0700), 0, !link("outside/job", IN_SPOOL(".upload-hardln/job")));
     assert(!chmod(IN_SPOOL(".upload-shared"), 0755));
@@ -522,9 +520,7 @@ static void check_foreign_kept(void)
     FIXTURE_OUTPUT(char target[32], readlink(IN_SPOOL(".upload-linked"), target, sizeof(target)) == 17);
     assert(readlink(IN_SPOOL(".upload-joblnk/job"), target, sizeof(target)) == 20);
     expect_file(IN_SPOOL(".upload-hardln/job"), "keep");
-    for (size_t i = 0; i < UNTOUCHED; ++i) {
-        EXPECT_AFTER(expect_file(untouched[i], "keep"), !unlink(untouched[i]));
-    }
+    RUN_TABLE(i, untouched, EXPECT_AFTER(expect_file(untouched[i], "keep"), !unlink(untouched[i])));
     assert(!unlink(IN_SPOOL(".upload-linked")) && !unlink(IN_SPOOL(".upload-joblnk/job")));
     assert(!rmdir(IN_SPOOL(".upload-jobdir/job")) && !unlink(IN_SPOOL(".upload-hardln/job")));
     EXPECT_RANGE(size_t, i, 0, FOLDERS, !rmdir(folders[i]));

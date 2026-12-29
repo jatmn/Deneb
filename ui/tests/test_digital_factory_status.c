@@ -315,6 +315,5 @@ int main(int argc, char **argv)
     df_destroy();
     close_panel(display);
     assert(unlink("uci") == 0 && unlink("uci-calls") == 0);
-    assert(fchdir(cwd) == 0 && close(cwd) == 0 && rmdir(directory) == 0);
-    return 0;
+    return FIXTURE_REPLY(fchdir(cwd) == 0 && close(cwd) == 0 && rmdir(directory) == 0, 0);
 }

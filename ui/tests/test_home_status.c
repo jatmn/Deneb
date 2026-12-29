@@ -117,6 +117,5 @@ int main(void)
 
     fb_driver_deinit();
     lv_deinit();
-    assert(!chdir("..") && !rmdir(dir));
-    return 0;
+    return finish_workdir("..", dir, NULL);
 }

@@ -892,8 +892,7 @@ int __wrap_fstatvfs(int fd, struct statvfs *fs)
 {
     assert(fd >= 0);
     if (++space_checks == 2 && atomic_load(&hold_copy)) {
-        atomic_store(&copy_waiting, true);
-        SLEEP_WHILE(atomic_load(&hold_copy), 1000);
+        DRIVE_ATOMIC(&copy_waiting, true, SLEEP_WHILE(atomic_load(&hold_copy), 1000));
     }
     *fs = (struct statvfs){ .f_frsize = 4096, .f_bavail = free_blocks };
     return 0;
@@ -926,8 +925,7 @@ static void begin_copy(bool pause)
 
 static void finish_copy(const char *message)
 {
-    atomic_store(&hold_copy, false);
-    STEP_WHILE(5000, copying, poll_screen_worker(refresh_copy));
+    DRIVE_ATOMIC(&hold_copy, false, STEP_WHILE(5000, copying, poll_screen_worker(refresh_copy)));
     assert(!copying && (!message || shown(locale_get(message))));
     if (message && !imported) {
         assert(shown(locale_get("print.start")) == shown("Parts/Macro Lens Cap.gcode"));
@@ -1150,8 +1148,7 @@ static atomic_bool fail_sync, hold_sync, sync_waiting;
 WRAP_HOST_CALL(int, fsync, int fd)
 {
     if (atomic_load(&hold_sync)) {
-        atomic_store(&sync_waiting, true);
-        SLEEP_WHILE(atomic_load(&hold_sync), 1000);
+        DRIVE_ATOMIC(&sync_waiting, true, SLEEP_WHILE(atomic_load(&hold_sync), 1000));
     }
     FAIL_SYSCALL_WHEN(atomic_load(&fail_sync), EIO);
     return __real_fsync(fd);
@@ -1306,8 +1303,7 @@ static void check_delete(void)
     click_and_wait_for_files(LV_SYMBOL_REFRESH);
     unsigned files = open_fds();
     ask_to_delete("Bracket.gcode");
-    atomic_store(&hold_sync, true);
-    press("print.delete");
+    DRIVE_ATOMIC(&hold_sync, true, press("print.delete"));
     STEP_WHILE(5000, !atomic_load(&sync_waiting), usleep(1000));
     EXPECT_SCREEN(run_timers(), atomic_load(&sync_waiting) && shown(locale_get("print.deleting")));
     assert(!button(LV_SYMBOL_LEFT) && card_lock(LOCK_SH) < 0);

@@ -681,24 +681,21 @@ int main(int argc, char **argv)
 {
     if (argc == 2 && (!strcmp(argv[1], "--busy") || !strcmp(argv[1], "--available"))) {
         int rc = deneb_settings_save("deneb.system.nozzle_size", "deneb.system.nozzle_size=0.6");
-        assert(rc == (!strcmp(argv[1], "--busy") ? -1 : 0));
-        return 0;
+        return FIXTURE_REPLY(rc == (!strcmp(argv[1], "--busy") ? -1 : 0), 0);
     }
     if (argc == 2 && !strncmp(argv[1], "--select", 8)) {
         static char *const petg[] = {
             DENEB_PROFILE_MATERIAL_KEY "=" PETG_GUID,
             DENEB_PROFILE_NOZZLE_MATERIAL_KEY "=" DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID, NULL
         };
-        assert(deneb_settings_save_group(petg) == (argv[1][8] ? 0 : -1));
-        return 0;
+        return FIXTURE_REPLY(deneb_settings_save_group(petg) == (argv[1][8] ? 0 : -1), 0);
     }
     if (argc > 1) {
         assert(argc == 2);
         restart_mode = argv[1];
         char *args[] = {"deneb-ui", NULL}; /* procd respawns without --lang. */
         alarm(3);
-        assert(!deneb_main(1, args) && !restart_mode);
-        return 0;
+        return FIXTURE_REPLY(!deneb_main(1, args) && !restart_mode, 0);
     }
     FIXTURE_OUTPUT(char tmp[] = "./setup-XXXXXX", mkdtemp(tmp) && !chdir(tmp) && !mkdir(DENEB_SETUP_DIR, 0700));
     create_uci();
@@ -718,6 +715,5 @@ int main(int argc, char **argv)
     assert(!unlink("uci"));
     stop_graphics();
     assert(!unlink("deneb-settings.lock") && !unlink(DENEB_SETUP_LOCK) && !rmdir(DENEB_SETUP_DIR));
-    assert(!chdir("..") && !rmdir(tmp));
-    return 0;
+    return finish_workdir("..", tmp, NULL);
 }

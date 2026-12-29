@@ -212,8 +212,7 @@ static int strays(const char *folder, char path[256], const char *job)
         else if (path)
             strcpy(path, name);
     }
-    assert(!closedir(dir));
-    return count;
+    return FIXTURE_REPLY(!closedir(dir), count);
 }
 
 static void check_save(void)
