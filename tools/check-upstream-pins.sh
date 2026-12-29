@@ -556,6 +556,14 @@ native_pin_after_load() (
     echo "${!var-unset}"
 )
 
+# Compare the complete report, including unexpected extra rows.
+expect_version() {
+    local -a ROWS=()
+    local behind=0 failed=0
+    check_version "${@:3}"
+    expect "$1" "$2" "" echo "${ROWS[*]} $behind $failed"
+}
+
 # Status and counters for the toolchain rows with the OpenWrt index down and
 # no native pins loaded.
 toolchain_rows_with_openwrt_down() (
@@ -581,7 +589,7 @@ pullfrog_row_with_stubs() (
     gh_latest() { printf '%s\n' "$stub_latest"; }
     ROWS=() behind=0 failed=0
     check_pullfrog
-    echo "${ROWS[0]} $behind $failed"
+    echo "${ROWS[*]} $behind $failed"
 )
 
 bun_status_with_stubs() (
@@ -709,31 +717,23 @@ run_selftest() {
     expect "a missing pin file reads as empty" "" "" pin_from_file "$dir/absent.version"
     expect "a missing native pin file loads nothing" "unset" "" native_pin_after_load "$dir/absent.sh"
 
-    ROWS=() behind=0 failed=0
-    check_version Hugo "" "pin: website/vendor-pins/hugo.version" false
-    expect "an empty local pin is reported missing without a lookup" \
-        "| Hugo | ? | - | pin: website/vendor-pins/hugo.version | missing | 1 0" "" \
-        echo "${ROWS[0]} $behind $failed"
-    ROWS=() behind=0 failed=0
-    check_version Gitleaks "8.30.1x" "pin: ci.yml" false
-    expect "a malformed local pin is invalid" "| Gitleaks | 8.30.1x | - | pin: ci.yml | invalid | 1 0" "" \
-        echo "${ROWS[0]} $behind $failed"
+    expect_version "an empty local pin is reported missing without a lookup" \
+        "| Hugo | ? | - | pin: website/vendor-pins/hugo.version | missing | 1 0" Hugo "" "pin: website/vendor-pins/hugo.version" false
+    expect_version "a malformed local pin is invalid" \
+        "| Gitleaks | 8.30.1x | - | pin: ci.yml | invalid | 1 0" Gitleaks "8.30.1x" "pin: ci.yml" false
 
     ROWS=() behind=0 failed=0
     add_row reuse '6.2.0; sys_platform in "win32|darwin"' - "pin: ci.yml" invalid
     expect "a pipe in a cell is escaped" \
         '| reuse | 6.2.0; sys_platform in "win32\|darwin" | - | pin: ci.yml | invalid |' "" \
-        echo "${ROWS[0]}"
+        echo "${ROWS[*]}"
 
     # A malformed upstream value is a failed lookup, never a local pin problem.
     expect_failure "PKG_VERSION:=1..2 fails the musl parser" $'PKG_VERSION:=1..2\n' makefile_pkg_version
-    ROWS=() behind=0 failed=0
-    check_version musl 1.2.5 "openwrt musl" echo 1..2
-    expect "a malformed upstream value is a lookup failure" \
-        "| musl | 1.2.5 | 1..2 | openwrt musl | lookup failed | 0 1" "" echo "${ROWS[0]} $behind $failed"
-    ROWS=() behind=0 failed=0
-    check_version Hugo 0.170.1 "hugo" echo ""
-    expect "an empty upstream value is a lookup failure" "0 1" "" echo "$behind $failed"
+    expect_version "a malformed upstream value is a lookup failure" \
+        "| musl | 1.2.5 | 1..2 | openwrt musl | lookup failed | 0 1" musl 1.2.5 "openwrt musl" echo 1..2
+    expect_version "an empty upstream value is a lookup failure" \
+        "| Hugo | 0.170.1 | ? | hugo | lookup failed | 0 1" Hugo 0.170.1 "hugo" echo ""
 
     # A pin file that loses a variable it interpolates still loads under nounset.
     # The ${...} is literal fixture text.

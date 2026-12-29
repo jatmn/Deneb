@@ -2,7 +2,6 @@
 #ifndef DENEB_TEST_USB_STAGE_FIXTURE_H
 #define DENEB_TEST_USB_STAGE_FIXTURE_H
 
-#include "../../common/tests/fixture_fd.h"
 #include "../../common/tests/fixture_file.h"
 #include "print_usb_stage.h"
 

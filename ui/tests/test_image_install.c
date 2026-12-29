@@ -371,8 +371,7 @@ static void check_swap_after_copy(void)
     unsigned char *original = keep_payload(payload);
     int fd = copy_named(usb_update);
     struct image_install_plan plan;
-    write_raw_openwrt(usb_update);
-    assert(check_with(fd, 0, "1.2.0", "2022.4.4", &plan) == IMAGE_INSTALL_UPDATE);
+    EXPECT_AFTER(write_raw_openwrt(usb_update), check_with(fd, 0, "1.2.0", "2022.4.4", &plan) == IMAGE_INSTALL_UPDATE);
     CHECK_THEN(same_bytes(DENEB_INSTALL_FILE, original, payload), image_install_discard(fd));
     /* The other way: a raw OpenWrt copy stays refused after the stick
      * gets a valid update. */
@@ -538,13 +537,13 @@ static void check_refusals(void)
         leave_installer();
     }
     /* An upload holds a shared lease on the maintenance lock. */
-    int upload = checked_fd(deneb_background_action_share(DENEB_SETUP_LOCK));
+    int upload = begin_upload();
     send_click(install_button);
     EXPECT_CLICK(ui.files[0], label_reads(ui.text, locale_get("install.busy")));
     EXPECT_AFTER(leave_installer(), !close(upload));
     /* An upload that starts after the check. */
     check_prepared_update();
-    upload = checked_fd(deneb_background_action_share(DENEB_SETUP_LOCK));
+    upload = begin_upload();
     EXPECT_CLICK(ui.confirm, label_reads(ui.text, locale_get("install.busy")) && ui.lock < 0);
     AFTER_OK(close(upload), leave_installer());
     /* A copy changed after the check is not written. */
@@ -645,7 +644,7 @@ static void check_recovery_install(void)
     EXPECT_SCREEN(leave_installer(), sysupgrade_calls() == 0);
 
     assert(prepare_choice(index) == IMAGE_INSTALL_DOWNGRADE);
-    int upload = checked_fd(deneb_background_action_share(DENEB_SETUP_LOCK));
+    int upload = begin_upload();
     EXPECT_CLICK(ui.confirm, label_reads(ui.text, locale_get("install.busy")));
     AFTER_OK(close(upload), leave_installer());
     /* Even after confirmation, a modified RAM copy stops the handoff. */
@@ -759,8 +758,7 @@ static void check_disabled(void)
         }
         leave_installer();
     }
-    assert(prepare_choice(index_of("omega2.bin")) == IMAGE_INSTALL_STOCK);
-    assert(warning_color(ui.text, UI_COLOR_DANGER));
+    EXPECT_RESULT(prepare_choice(index_of("omega2.bin")), IMAGE_INSTALL_STOCK, warning_color(ui.text, UI_COLOR_DANGER));
     CHECK_THEN(lv_obj_is_disabled(ui.confirm), send_click(ui.confirm));
     EXPECT_AND_POP(leave_installer(), sysupgrade_calls() == 0);
 }
@@ -865,8 +863,7 @@ int main(int argc, char **argv)
 #endif
     CHECK_FD_CASES(check_copy_failures, check_verdicts, check_swap_after_copy, check_offer, check_installed_version);
 #ifdef DENEB_IMAGE_INSTALL
-    check_refusals();
-    check_update_install();
+    CHECK_FD_CASES(check_refusals, check_update_install);
 #ifdef DENEB_IMAGE_INSTALL_RECOVERY
     check_recovery_install();
 #endif

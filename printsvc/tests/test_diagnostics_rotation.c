@@ -1,6 +1,5 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #define _POSIX_C_SOURCE 200809L
-#include "../../common/tests/fixture_fd.h"
 #include "config.h"
 #include "diagnostics_log.h"
 
@@ -141,8 +140,7 @@ static void test_legacy_and_external_rotation(void)
     FIXTURE_RESULT(FILE *created, fopen(PRIMARY, "w"), created && fclose(created) == 0);
     off_t rotated_bytes = log_stat(PRIMARY ".rotated").st_size;
     expect_recovery(PRIMARY, 3, "fault after rename and create");
-    assert(log_stat(PRIMARY ".rotated").st_size == rotated_bytes);
-    close_primary(PRIMARY PREVIOUS);
+    CHECK_THEN(log_stat(PRIMARY ".rotated").st_size == rotated_bytes, close_primary(PRIMARY PREVIOUS));
     remove_log(PRIMARY ".external");
     remove_log(PRIMARY ".rotated");
 }
@@ -185,8 +183,7 @@ static void test_clip_boundaries(void)
     struct stat active = log_stat(PRIMARY);
     struct stat previous = log_stat(PRIMARY PREVIOUS);
     EXPECT_FLAG(active.st_size <= LIMIT / 2 && previous.st_size <= LIMIT / 2, true, first_record(PRIMARY) == 376);
-    assert(first_record(PRIMARY PREVIOUS) == 176);
-    close_primary(PRIMARY PREVIOUS);
+    CHECK_THEN(first_record(PRIMARY PREVIOUS) == 176, close_primary(PRIMARY PREVIOUS));
 }
 
 FIXTURE_SEQUENCE(void fail_clip_write(const char *path, unsigned records, int fail_at, off_t truncate_to),

@@ -114,19 +114,22 @@ CHECKED_RESPONSE(const char *, backend_zmq_get_status_event, (size_t *len, uint6
     SAMPLE_PAIR(*len, strlen(status_event), *revision, status_revision),
     status_event)
 
-FIXTURE_SEQUENCE(void assert_event(int fd, const char *expected), fd >= 0 && expected,
-    char received[sizeof(status_event)],
-    size_t length = strlen(expected);
-    CHECK_THEN(length <= sizeof(received),
-        assert(recv(fd, received, length, MSG_WAITALL | MSG_DONTWAIT) == (ssize_t)length));
-    assert(memcmp(received, expected, length) == 0))
+/* Expect delivery to a prefix of the registered peers and EAGAIN on all others. */
+static int peers[MAX_SSE_CLIENTS + 1][2];
 
-FIXTURE_ACTION(void assert_quiet(int fd), fd >= 0,
-    FIXTURE_OUTPUT(char byte, recv(fd, &byte, 1, MSG_DONTWAIT) < 0 && errno == EAGAIN))
+FIXTURE_SEQUENCE(void check_push(uint64_t now, int snapshots, int count, const char *event),
+    count >= 0 && count <= MAX_SSE_CLIENTS && (!count || event),
+    sse_push_status(now),
+    EXPECT_WHEN(snapshots >= 0, snapshot_requests == snapshots);
+    char received[sizeof(status_event)];
+    FIXTURE_RESULT(size_t n, event ? strlen(event) : 0, n <= sizeof(received));
+    EXPECT_RANGE(int, i, 0, count, peers[i][1] >= 0 &&
+        recv(peers[i][1], received, n, MSG_WAITALL | MSG_DONTWAIT) == (ssize_t)n && !memcmp(received, event, n));
+    EXPECT_RANGE(int, i, count, MAX_SSE_CLIENTS,
+        peers[i][1] >= 0 && recv(peers[i][1], received, 1, MSG_DONTWAIT) < 0 && errno == EAGAIN))
 
 int main(void)
 {
-    int peers[MAX_SSE_CLIENTS + 1][2];
     epoll_fd = checked_fd(epoll_create1(0));
     signal(SIGPIPE, SIG_IGN);
     CHECK_FD_CASES(test_event_wait, test_http_wait, test_upload_status_pending);
@@ -135,29 +138,19 @@ int main(void)
     assert(snprintf(status_event, sizeof(status_event), "data: {\"filename\":\"%1100s\"}\n\n", "changed") > 1056);
 
     for (int i = 0; i <= MAX_SSE_CLIENTS; ++i) {
-        assert(socketpair(AF_UNIX, SOCK_STREAM, 0, peers[i]) == 0);
-        struct epoll_event ev = {.events = EPOLLIN, .data.fd = peers[i][0]};
-        assert(epoll_ctl(epoll_fd, EPOLL_CTL_ADD, peers[i][0], &ev) == 0);
+        EXPECT_RESULT(socketpair(AF_UNIX, SOCK_STREAM, 0, peers[i]), 0, watch_fd(peers[i][0]) == 0);
         sse_register_client(peers[i][0], i ? status_revision : status_revision - 1);
     }
     assert(sse_client_count == MAX_SSE_CLIENTS);
     /* An over-capacity connection must have no unowned server descriptor. */
     FINISH_HANDLE(peers[MAX_SSE_CLIENTS][1], fcntl(peers[MAX_SSE_CLIENTS][0], F_GETFD) == -1 && errno == EBADF);
 
-    EXPECT_INPUT(now, monotonic_ms(), sse_push_status(now), snapshot_requests == 1);
-    assert_event(peers[0][1], status_event);
-    RUN_SLICE(int, i, peers, 1, MAX_SSE_CLIENTS, assert_quiet(peers[i][1])); /* Already current. */
-
-    COUNT_EVENT(status_revision, EXPECT_AFTER(sse_push_status(now + SSE_PUSH_INTERVAL_MS - 1), snapshot_requests == 1));
-    RUN_SLICE(int, i, peers, 0, MAX_SSE_CLIENTS, assert_quiet(peers[i][1]));
-
-    AFTER_DELAY(now, SSE_PUSH_INTERVAL_MS, EXPECT_AFTER(sse_push_status(now), snapshot_requests == 2));
-    RUN_SLICE(int, i, peers, 0, MAX_SSE_CLIENTS, assert_event(peers[i][1], status_event));
-
-    AFTER_DELAY(now, SSE_PUSH_INTERVAL_MS, sse_push_status(now));
-    RUN_SLICE(int, i, peers, 0, MAX_SSE_CLIENTS, assert_quiet(peers[i][1]));
-    AFTER_DELAY(now, SSE_KEEPALIVE_MS, sse_push_status(now));
-    RUN_SLICE(int, i, peers, 0, MAX_SSE_CLIENTS, assert_event(peers[i][1], "event: ping\ndata: 1\n\n"));
+    INPUT_STEP(now, monotonic_ms(), check_push(now, 1, 1, status_event)); /* The others are already current. */
+    COUNT_EVENT(status_revision, check_push(now + SSE_PUSH_INTERVAL_MS - 1, 1, 0, NULL));
+    AFTER_DELAY(now, SSE_PUSH_INTERVAL_MS, check_push(now, 2, MAX_SSE_CLIENTS, status_event));
+    /* Only delivery matters for the unchanged revision and keepalive. */
+    AFTER_DELAY(now, SSE_PUSH_INTERVAL_MS, check_push(now, -1, 0, NULL));
+    AFTER_DELAY(now, SSE_KEEPALIVE_MS, check_push(now, -1, MAX_SSE_CLIENTS, "event: ping\ndata: 1\n\n"));
 
     COUNT_EVENT(status_revision, RUN_SLICE(int, i, peers, 0, MAX_SSE_CLIENTS, CLOSE_FIXTURE_FDS(peers[i][1])));
     AFTER_DELAY(now, SSE_PUSH_INTERVAL_MS, EXPECT_AFTER(sse_push_status(now), sse_client_count == 0));

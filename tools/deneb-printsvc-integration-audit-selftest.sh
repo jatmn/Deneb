@@ -12,31 +12,16 @@ set -eu
 # the audited inputs so every negative case can edit its own private tree.
 VALID_SOURCE="$TMP_DIR/source-valid"
 mkdir -p "$VALID_SOURCE/printsvc/src" "$VALID_SOURCE/tools"
-for file in docs/PRINTSVC_INTEGRATION_AUDIT.md common/print/printer_status_response.c \
-        ui/src/backend_comm.c web/src/backend_zmq.c web/src/api_print_job.c \
-        web/src/api_cluster.c web/src/api_printer.c ui/build-package.sh \
-        ui/installer/update.sh printsvc/CMakeLists.txt; do
-    mkdir -p "$VALID_SOURCE/${file%/*}"
-    cp "$SCRIPT_DIR/../$file" "$VALID_SOURCE/$file"
-done
+tar chf "$TMP_DIR/inputs.tar" -C "$SCRIPT_DIR/.." \
+    docs/PRINTSVC_INTEGRATION_AUDIT.md common/print/printer_status_response.c \
+    ui/src/backend_comm.c web/src/backend_zmq.c web/src/api_print_job.c \
+    web/src/api_cluster.c web/src/api_printer.c ui/build-package.sh \
+    ui/installer/update.sh printsvc/CMakeLists.txt || exit 1
+tar xf "$TMP_DIR/inputs.tar" -C "$VALID_SOURCE"
 accept_fixture source --source "$VALID_SOURCE"
 
 reject_edit() {
-    reject_copy --source "$VALID_SOURCE" rejects_ "$1" edit_source "$@"
-}
-edit_source() {
-    case $3 in
-        append) append_lines "$2" "$4" ;;
-        replace) printf '%s\n' "$4" > "$2" ;;
-        omit) omit_lines "$2" "$4" ;;
-        append_fn) printf 'const char *bad_%s(void) { return %s; }\n' "$4" "$5" >> "$2" ;;
-        sed) sed "$4" "$VALID_SOURCE/$2" > "$2" ;;
-        *) echo "Unknown fixture edit: $3" >&2; exit 1 ;;
-    esac
-    if cmp -s "$2" "$VALID_SOURCE/$2"; then
-        echo "FAIL: fixture edit did not match: $1" >&2
-        exit 1
-    fi
+    reject_copy --source "$VALID_SOURCE" rejects_ "$@"
 }
 
 reject_edit missing_doc_row docs/PRINTSVC_INTEGRATION_AUDIT.md sed \

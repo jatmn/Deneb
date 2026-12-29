@@ -1,6 +1,5 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-const assert = require('node:assert/strict');
-const {runChecks} = require('./service_fixture.cjs');
+const {assert, runChecks} = require('./service_fixture.cjs');
 const loadScripts = require('./load_scripts.cjs');
 const {atRoute, finish, nextTurn, expectNow, expectSettled, expectSequence} = loadScripts;
 const timers = new Map();

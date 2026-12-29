@@ -290,7 +290,7 @@ int main(void)
     AFTER_OK(mkdir("usb", 0700), request(LIST, "0\n", 3));
     put("receipt", "approved");
     request(LIST, "0\n", 3);
-    assert(!mkdir("local", 0700) && !mkdir("usb/Parts", 0700) && !mkdir("usb/Parts/青", 0700));
+    FIXTURE_DIRS("local", "usb/Parts", "usb/Parts/青");
     WITH_OVERRIDE(busy, true, false, request(LIST, "0\n", 3));
     CHECK_FD_CASES(check_list, check_save, check_root);
     CLEAN_PATHS({unlink, "receipt"}, {unlink, "pending.json.lock"}, {rmdir, "local"}, {rmdir, "usb"},

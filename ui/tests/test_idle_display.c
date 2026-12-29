@@ -81,13 +81,11 @@ int main(void)
     /* A finished job retains Complete even after both heaters cool. */
     strcpy(status.current_req, DENEB_PRINT_REQ_COMPLETE);
     for (unsigned home = 0; home < 2; ++home) {
-        page = home ? "app.name" : "menu.status";
-        EXPECT_AFTER(status.nozzle_temp_cur = 50, advance(180000) == 0xffff);
+        EXPECT_INPUT(page, home ? "app.name" : "menu.status", status.nozzle_temp_cur = 50, advance(180000) == 0xffff);
         EXPECT_AFTER(status.nozzle_temp_cur = 23, advance(59750) == 0xffff);
         EXPECT_FLAG(advance(250) == first, true, advance(60000) == second);
         EXPECT_TRANSITION(advance(60000) == third, status.bed_temp_cur = 50, advance(250) == 0xffff);
-        status.bed_temp_cur = 23;
-        EXPECT_OVERRIDE(status.nozzle_temp_missing, true, false, advance(180000) == 0xffff);
+        DRIVE_VALUE(status.bed_temp_cur, 23, EXPECT_OVERRIDE(status.nozzle_temp_missing, true, false, advance(180000) == 0xffff));
     }
     lv_deinit();
     return 0;

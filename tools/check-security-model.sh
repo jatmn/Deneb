@@ -471,9 +471,14 @@ selftest() {
     seed clean
     expect_check 'the current tree' success
 
+    seed_append() {
+        seed "$1"
+        printf '%s\n' "${@:3}" >> "$fixture/$2"
+    }
+
     local lighttpd=image/packages/deneb-web/files/lighttpd.conf routes=web/src/api_http.c
-    seed extra-port
-    printf '$SERVER["socket"] == ":8080" {\n}\n' >> "$fixture/image/packages/deneb-web/files/lighttpd.conf"
+    local preview=image/packages/deneb-web/files/preview.conf
+    seed_append extra-port "$lighttpd" '$SERVER["socket"] == ":8080" {' '}'
     expect_check 'a new lighttpd listener' "listeners: the sources have 'tcp/8080 lighttpd 0.0.0.0 on off'"
 
     seed ssh-port image/files/etc/config/dropbear "s/option Port '22'/option Port '2222'/"
@@ -488,8 +493,7 @@ selftest() {
     seed mdns-init-off web/init/deneb-mdns.init '/deneb\.mdns\.enabled/s/echo "1"/echo "0"/'
     expect_check 'discovery off by default in the init script' 'listeners: unreviewed mDNS startup rule'
 
-    seed mdns-config-off
-    printf '%s\n' 'config mdns "mdns"' '    option enabled "0"' >> "$fixture/image/packages/deneb-ui/files/deneb.config"
+    seed_append mdns-config-off image/packages/deneb-ui/files/deneb.config 'config mdns "mdns"' '    option enabled "0"'
     expect_check 'discovery disabled in the shipped configuration' 'listeners: cannot confirm the mDNS init default'
 
     seed open-route "$routes" 's|^\(    {"PUT",  "/api/v1/print_job/state",.*\),[[:space:]]*1},|\1, 0},|'
@@ -507,9 +511,8 @@ selftest() {
     expect_check 'a new listener off loopback' 'loopback: endpoint off loopback in ui/src/listener.c' \
         'a socket in an unreviewed file' 'loopback: unreviewed socket in ui/src/listener.c'
 
-    seed reviewed-file
-    printf '%s\n' 'static void public_listener(int fd, struct sockaddr_in *any) {' \
-        '    if (bind(fd, (struct sockaddr *)any, sizeof(*any)) < 0) return;' '}' >> "$fixture/web/src/main.c"
+    seed_append reviewed-file web/src/main.c 'static void public_listener(int fd, struct sockaddr_in *any) {' \
+        '    if (bind(fd, (struct sockaddr *)any, sizeof(*any)) < 0) return;' '}'
     expect_check 'a second socket in a reviewed file' 'loopback: unreviewed socket in web/src/main.c: if (bind(fd, (struct sockaddr *)any'
 
     seed http-api "$lighttpd" \
@@ -522,23 +525,18 @@ selftest() {
     seed material-limit "$lighttpd" 's/server.max-request-size = 128$/server.max-request-size = 256/'
     expect_check 'another material upload limit' "upload-limits: the sources have '/cluster-api/v1/materials 256'"
 
-    seed prefix-limit
-    printf '%s\n' '$HTTP["url"] =^ "/cluster-api/v1/materials" {' '    server.max-request-size = 65536' '}' \
-        >>"$fixture/image/packages/deneb-web/files/lighttpd.conf"
+    seed_append prefix-limit "$lighttpd" '$HTTP["url"] =^ "/cluster-api/v1/materials" {' '    server.max-request-size = 65536' '}'
     expect_check 'an upload limit under a prefix URL rule' 'upload-limits: lighttpd.conf:'
 
-    seed preview-limit
-    printf '%s\n' '$HTTP["url"] == "/api/v1/print_job" {' '    server.max-request-size = 51200' '}' \
-        >>"$fixture/image/packages/deneb-web/files/preview.conf"
+    seed_append preview-limit "$preview" '$HTTP["url"] == "/api/v1/print_job" {' '    server.max-request-size = 51200' '}'
     expect_check 'an upload limit in the preview configuration' 'upload-limits: preview.conf:'
 
-    seed preview-default
-    echo 'server.max-request-size = 65536' >>"$fixture/image/packages/deneb-web/files/preview.conf"
+    seed_append preview-default "$preview" 'server.max-request-size = 65536'
     expect_check 'a second preview request limit' 'could not read preview request limit'
 
     # No preview default at all also fails: lighttpd would then fall back to
     # its built-in limit, which the model does not describe.
-    seed preview-no-default image/packages/deneb-web/files/preview.conf '/^server\.max-request-size/d'
+    seed preview-no-default "$preview" '/^server\.max-request-size/d'
     expect_check 'a preview configuration without a request limit' 'could not read preview request limit'
 
     seed badge common/print/remote_activity.h 's/now\.tv_sec - stamp < 15;/now.tv_sec - stamp < 30;/'
@@ -565,10 +563,9 @@ selftest() {
     seed release-auth "$routes" '/admin\/release/s/1},/0},/'
     expect_check 'the release check without authentication' 'optional route without route authentication'
 
-    seed release-admin
-    sed -i '/^#ifdef DENEB_RELEASE_CHECK$/i #endif' "$fixture/web/src/api_http.c"
-    sed -i '/^#ifdef DENEB_RELEASE_CHECK$/{N;N;a #ifdef DENEB_IMAGE_ADMIN
-    }' "$fixture/web/src/api_http.c"
+    seed release-admin "$routes" '/^#ifdef DENEB_RELEASE_CHECK$/i #endif
+    /^#ifdef DENEB_RELEASE_CHECK$/{N;N;a #ifdef DENEB_IMAGE_ADMIN
+    }'
     expect_check 'the release check outside administration' 'optional route outside image administration'
 
     seed doc-row docs/SECURITY_MODEL.md '/^| `DELETE \/cluster-api\/v1\/print_jobs\/` |/d'

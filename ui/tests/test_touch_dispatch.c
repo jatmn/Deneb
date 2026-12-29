@@ -132,8 +132,7 @@ int main(void)
 
     /* A disabled target and empty space submit nothing, tapped or dragged. */
     assert(gesture((lv_point_t){140, 30}, (lv_point_t){140, 30}, 0) == 0);
-    assert(gesture((lv_point_t){140, 30}, (lv_point_t){20, 30}, 6) == 0);
-    assert(disabled_clicks == 0 && clicks == 2);
+    EXPECT_RESULT(gesture((lv_point_t){140, 30}, (lv_point_t){20, 30}, 6), 0, disabled_clicks == 0 && clicks == 2);
     assert(gesture((lv_point_t){60, 200}, (lv_point_t){60, 200}, 0) == 0);
     assert(gesture((lv_point_t){60, 200}, (lv_point_t){60, 140}, 6) == 0);
 

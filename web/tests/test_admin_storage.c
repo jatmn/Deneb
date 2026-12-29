@@ -2,7 +2,6 @@
 /* The HTTPS fixture measures its working directory. Exercise the image
  * worker here with a simulated card and the real upload reserve. */
 #include "../src/api_admin.c"
-#include "../../common/tests/fixture_fd.h"
 #include "diagnostics_log_extract.h"
 #include "../../common/tests/fixture_file.h"
 #include <sys/statvfs.h>
@@ -73,8 +72,8 @@ FIXTURE_SEQUENCE(void select_file(http_response_t *resp), resp,
 
 static void check_files(void)
 {
-    char *root = fixture_workdir("files");
-    EXPECT_RESULT(mkdir(DENEB_PRINT_JOB_SPOOL_NAME, 0700), 0, !close(open("receipt", O_CREAT | O_WRONLY, 0600)));
+    FIXTURE_TREE(root, "files", DENEB_PRINT_JOB_SPOOL_NAME);
+    assert(!close(open("receipt", O_CREAT | O_WRONLY, 0600)));
     fixture_write_fd(open(path, O_CREAT | O_WRONLY, 0600), ";test", 5);
     FIXTURE_INIT(http_response_t, resp, api_http_response_init);
     select_file(&resp);
@@ -157,8 +156,7 @@ static void check_diagnostics(void)
 {
     http_request_t req = { .method = "GET", .image_https = 1 };
     FIXTURE_INIT(http_response_t, resp, api_http_response_init);
-    char *root = fixture_workdir("logs");
-    assert(!mkdir(DENEB_SD_LOG_DIR, 0700));
+    FIXTURE_TREE(root, "logs", DENEB_SD_LOG_DIR);
     put(DENEB_SD_LOG_DIR "/" DENEB_SD_LOG_NAME, DENEB_SD_LOG_HEADER "ts=\"t1\" event=log_open component=deneb-printsvc\n");
     live = (printer_state_t){ .connected = true, .flow_sent = 41 };
     SAMPLE_PAIR(acquisitions, 0, resp.admin_action, ADMIN_BUSY);

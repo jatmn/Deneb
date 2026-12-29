@@ -1,17 +1,14 @@
 // SPDX-License-Identifier: MPL-2.0
-const assert = require('node:assert/strict');
 const { execFileSync } = require('node:child_process');
 const { createHash, randomBytes } = require('node:crypto');
-const { once } = require('node:events');
-const fs = require('node:fs');
 const http = require('node:http');
 const net = require('node:net');
-const path = require('node:path');
 const { digestAnswer } = require('./digest_client.cjs');
 const { socketAddress } = require('./socket_address.cjs');
 const {
-    reportFailure, expectFields, expectJson, expectStatus, localReply, startReply, pollEvery, unusedPort, multipart,
-    fixtureRoot, writeFixture, inject, primeRequest, afterUnlink, countDescriptors, startService, stopService, withFileSync
+    assert, fs, path, once, reportFailure, expectFields, expectJson, expectStatus, localReply, startReply,
+    pollEvery, unusedPort, multipart, fixtureRoot, writeFixture, inject, primeRequest, afterUnlink,
+    countDescriptors, startService, stopService, withFileSync
 } = require('./service_fixture.cjs');
 const { deflateSync } = require('node:zlib');
 
@@ -31,13 +28,13 @@ const withinDeadline = pollEvery(25, DEADLINE_MS);
 // thumbnail for proxy uploads. Metadata order matters to the member limit.
 function archiveBuilder(root, gcode) {
     for (const dir of ['3D', 'Metadata']) fs.mkdirSync(path.join(root, dir));
-    fs.writeFileSync(path.join(root, '3D/model.gcode'), gcode);
+    writeFixture(root, '3D/model.gcode', gcode);
     return (images, metadata = []) => {
         const numbered = Array.isArray(images);
         const thumbnails = (numbered ? images : [images]).map((image, index) => {
             const suffix = numbered ? '-' + index : '';
             const name = 'Metadata/thumbnail' + suffix + '.png';
-            fs.writeFileSync(path.join(root, name), image);
+            writeFixture(root, name, image);
             return name;
         });
         execFileSync(cmake, ['-E', 'tar', 'cf', 'job.ufp', '--format=zip',
@@ -54,7 +51,8 @@ async function withUploadApi(test) {
     const children = [];
     const launch = (binary, args, env) => startService(binary, args, root, env, {children});
     let api;
-    async function start(message, env) {
+    async function start(message, bin, controls) {
+        const env = bin && {...process.env, PATH: bin + path.delimiter + process.env.PATH, ...controls};
         if (api && !api.stopped) await stopService(api, DEADLINE_MS);
         api = launch(apiBinary, [], env);
         // A socket file can exist before its new owner starts listening.
@@ -63,7 +61,7 @@ async function withUploadApi(test) {
     }
     try {
         fs.mkdirSync(temp);
-        fs.writeFileSync(path.join(root, 'web-auth.conf'), 'setup_complete=1\nauth_disabled=1\n');
+        writeFixture(root, 'web-auth.conf', 'setup_complete=1\nauth_disabled=1\n');
         const spool = path.join(root, 'spool');
         const pendingJob = path.join(temp, 'deneb-cluster-print-job.json');
         function storedJob(uuid, name, gcode) {
@@ -373,28 +371,31 @@ async function testProxy({root, temp, spool, pendingJob, storedJob, apiSocket, s
         fs.renameSync(pending, path.join(root, 'status-revision'));
         return 'data: ' + JSON.stringify({ revision: statusRevision, fixture: '0'.repeat(1100) });
     }
-    const extractionStarted = path.join(root, 'extraction-started');
-    const releaseExtraction = path.join(root, 'release-extraction');
-    const delayExtraction = path.join(root, 'delay-extraction');
-    const failExtraction = path.join(root, 'fail-extraction');
+    const extractor = {
+        DENEB_REAL_UNZIP: unzip,
+        DENEB_FAIL_EXTRACTION: path.join(root, 'fail-extraction'),
+        DENEB_DELAY_EXTRACTION: path.join(root, 'delay-extraction'),
+        DENEB_EXTRACTION_STARTED: path.join(root, 'extraction-started'),
+        DENEB_RELEASE_EXTRACTION: path.join(root, 'release-extraction')
+    };
     let releaseFd;
     function armExtraction() {
-        fs.rmSync(extractionStarted, { force: true });
-        fs.writeFileSync(delayExtraction, '');
+        fs.rmSync(extractor.DENEB_EXTRACTION_STARTED, { force: true });
+        fs.writeFileSync(extractor.DENEB_DELAY_EXTRACTION, '');
     }
     async function blockedExtractor() {
         await withinDeadline('UFP extraction did not start', () =>
-            fs.statSync(extractionStarted, { throwIfNoEntry: false })?.size > 0);
-        const pid = Number(fs.readFileSync(extractionStarted, 'utf8'));
+            fs.statSync(extractor.DENEB_EXTRACTION_STARTED, { throwIfNoEntry: false })?.size > 0);
+        const pid = Number(fs.readFileSync(extractor.DENEB_EXTRACTION_STARTED, 'utf8'));
         assert.ok(pid > 1 && fs.existsSync('/proc/' + pid));
         return pid;
     }
     try {
-        execFileSync('mkfifo', [releaseExtraction]);
-        releaseFd = fs.openSync(releaseExtraction, fs.constants.O_RDWR | fs.constants.O_NONBLOCK);
+        execFileSync('mkfifo', [extractor.DENEB_RELEASE_EXTRACTION]);
+        releaseFd = fs.openSync(extractor.DENEB_RELEASE_EXTRACTION, fs.constants.O_RDWR | fs.constants.O_NONBLOCK);
         const bin = path.join(root, 'bin');
         fs.mkdirSync(bin);
-        fs.writeFileSync(path.join(bin, 'unzip'), [
+        writeFixture(bin, 'unzip', [
             '#!/bin/sh',
             'if [ -f "$DENEB_FAIL_EXTRACTION" ]; then',
             '    printf ";TIME:12\\n"',
@@ -419,23 +420,15 @@ async function testProxy({root, temp, spool, pendingJob, storedJob, apiSocket, s
         const uploadedBodyExists = () => receiveBodies(api.pid).length > 0;
 
         const port = await unusedPort();
-        const config = path.join(root, 'lighttpd.conf');
         const isolatedConfig = fs.readFileSync(packagedConfig, 'utf8')
             .replace('"/www/deneb"', JSON.stringify(root))
             .replace('server.port = 80', 'server.port = ' + port)
             .replace('"0.0.0.0"', '"127.0.0.1"')
             .replaceAll('"/var/run/deneb-api.sock"', JSON.stringify(apiSocket));
-        fs.writeFileSync(config, isolatedConfig + '\nserver.upload-dirs = (' + JSON.stringify(temp) + ')\n');
+        const config = writeFixture(root, 'lighttpd.conf',
+            isolatedConfig + '\nserver.upload-dirs = (' + JSON.stringify(temp) + ')\n');
 
-        const api = await start('deneb-api socket did not start', {
-            ...process.env,
-            PATH: bin + path.delimiter + process.env.PATH,
-            DENEB_REAL_UNZIP: unzip,
-            DENEB_FAIL_EXTRACTION: failExtraction,
-            DENEB_DELAY_EXTRACTION: delayExtraction,
-            DENEB_EXTRACTION_STARTED: extractionStarted,
-            DENEB_RELEASE_EXTRACTION: releaseExtraction
-        });
+        const api = await start('deneb-api socket did not start', bin, extractor);
         const proxy = launch(lighttpd, ['-D', '-f', config]).child;
         await withinDeadline('lighttpd did not start listening', () => children[1].log.includes('server started'));
         expectStatus(await get(port, STATUS_PATH), 200);
@@ -529,8 +522,9 @@ async function testProxy({root, temp, spool, pendingJob, storedJob, apiSocket, s
         assert.equal(fs.existsSync(pendingJob), false);
         assert.deepEqual(fs.readdirSync(spool), []);
 
-        const failedExtraction = await primeRequest(failExtraction, '', () => upload('failed-extraction.ufp').finish());
-        fs.rmSync(failExtraction);
+        const failedExtraction = await primeRequest(extractor.DENEB_FAIL_EXTRACTION, '',
+            () => upload('failed-extraction.ufp').finish());
+        fs.rmSync(extractor.DENEB_FAIL_EXTRACTION);
         expectUpload(failedExtraction, 400, 'Failed to extract UFP model.gcode');
         for (const dir of [spool, temp]) assert.deepEqual(fs.readdirSync(dir), []);
 
@@ -543,9 +537,8 @@ async function testProxy({root, temp, spool, pendingJob, storedJob, apiSocket, s
         await responsive('while UFP extraction is blocked');
         fs.writeSync(releaseFd, 'continue\n');
         const result = await completing;
-        fs.rmSync(delayExtraction);
-        const response = expectUpload(result, 201, 'Print job accepted');
-        assert.equal(response.name, 'completed.gcode');
+        fs.rmSync(extractor.DENEB_DELAY_EXTRACTION);
+        const response = expectUpload(result, 201, 'Print job accepted', {name: 'completed.gcode'});
         const pending = [storedJob(response.uuid, response.name, gcode)];
         assert.deepEqual(fs.readFileSync(path.join(root, 'deneb-active-thumb.rgb565')),
             Buffer.alloc(116 * 116 * 2, Buffer.from([0x00, 0xf8])));
@@ -588,7 +581,7 @@ async function testProxy({root, temp, spool, pendingJob, storedJob, apiSocket, s
         await withinDeadline('Old Web upload or streams stayed active', () =>
             !fs.existsSync('/proc/' + previousPid) && sockets.size === 1 &&
             fs.readdirSync(spool).length === 1);
-        expectStatusLine(await afterUnlink(delayExtraction, () => cura.finish()), /^HTTP\/1\.1 200 OK\r\n/);
+        expectStatusLine(await afterUnlink(extractor.DENEB_DELAY_EXTRACTION, () => cura.finish()), /^HTTP\/1\.1 200 OK\r\n/);
         assert.deepEqual(fs.readdirSync(spool), ['completed.gcode']);
         clients = streams(credentials.token);
 
@@ -747,9 +740,7 @@ async function testThumbnailUploads({root, temp, spool, pendingJob, storedJob, a
     }
     const gcode = ';TIME:12\nG28\n';
     const makeArchive = archiveBuilder(root, gcode);
-    await start('deneb-api preview socket did not start', {
-        ...process.env, PATH: path.dirname(unzip) + path.delimiter + process.env.PATH
-    });
+    await start('deneb-api preview socket did not start', path.dirname(unzip));
 
     const overBudget = upFilteredRgbaPng(1024, 1025, [0xff000080]);
     const archive = makeArchive([overBudget]);

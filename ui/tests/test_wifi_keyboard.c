@@ -83,24 +83,24 @@ int main(void)
             DRIVE_VALUE(typed[(unsigned char)*label], true, tap(panel, LV_SYMBOL_BACKSPACE));
         }
     }
-    for (unsigned i = 32; i < 127; ++i) assert(typed[i]);
+    EXPECT_RANGE(unsigned, i, 32, 127, typed[i]);
     tap(panel, "ABC");
     memset(expected, 'W', 32);
-    for (int i = 0; i < 33; ++i) tap(panel, "W");
+    RUN_STEPS(33, tap(panel, "W"));
     bounds(panel);
     EXPECT_AFTER(tap(panel, LV_SYMBOL_OK), callbacks == 1);
 
     panel = open_editor(parent, true);
-    for (int i = 0; i < 8; ++i) tap(panel, "");
+    RUN_STEPS(8, tap(panel, ""));
     EXPECT_AFTER(tap(panel, LV_SYMBOL_OK), callbacks == 1);
-    for (int i = 0; i < 8; ++i) tap(panel, LV_SYMBOL_BACKSPACE);
-    for (int i = 0; i < 7; ++i) tap(panel, "x");
+    RUN_STEPS(8, tap(panel, LV_SYMBOL_BACKSPACE));
+    RUN_STEPS(7, tap(panel, "x"));
     assert(lv_obj_is_disabled(find(panel, LV_SYMBOL_OK)));
     EXPECT_AFTER(tap(panel, ""), !lv_obj_is_disabled(find(panel, LV_SYMBOL_OK)));
     tap(panel, "#+=");
     FILL_RECORD(expected, 'x', 7, ' ');
     memset(expected + 8, '&', 55);
-    for (int i = 0; i < 56; ++i) tap(panel, "&");
+    RUN_STEPS(56, tap(panel, "&"));
     bounds(panel);
     EXPECT_AFTER(tap(panel, LV_SYMBOL_OK), callbacks == 2);
     expected[0] = 0;
@@ -111,6 +111,5 @@ int main(void)
     panel = open_editor(owner, true);
     tap(panel, "y");
     EXPECT_AFTER(lv_obj_delete(owner), !editor && callbacks == 3 && !lv_obj_get_child_count(parent));
-    fb_driver_deinit();
-    lv_deinit();
+    stop_framebuffer();
 }

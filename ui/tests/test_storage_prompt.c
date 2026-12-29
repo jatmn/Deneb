@@ -55,9 +55,8 @@ static void check_slow_page(void)
 
 static void check_file_sources(void)
 {
-    char tmp[] = "/tmp/deneb-print-list-XXXXXX";
-    FIXTURE_RESULT(int cwd, open(".", O_RDONLY | O_DIRECTORY), cwd >= 0 && mkdtemp(tmp) && !chdir(tmp));
-    assert(!mkdir("local", 0700));
+    int cwd = checked_fd(open(".", O_RDONLY | O_DIRECTORY));
+    FIXTURE_TREE(tmp, "/tmp/deneb-print-list", "local");
     EXPECT_RESULT(fclose(fixture_stream("local/saved.gcode", "wx")), 0, !scan_device_files(true));
     assert(file_count == 1 && !strcmp(file_entries[0].name, "saved.gcode"));
     EXPECT_RESULT(mkdir("usb", 0700), 0, !scan_device_files(true) && file_count == 1);
@@ -97,14 +96,12 @@ static void check_file_sources(void)
     numbered_files(jobs, 0, MAX_FILES * 2, 0600, "", 0);
     assert(!scan_device_files(true) && file_count == MAX_FILES && more_files);
     EXPECT_RESULT(mkdir("usb", 0700), 0, !close(open("usb/new.gcode", O_WRONLY | O_CREAT | O_EXCL, 0600)));
-    file_offset = MAX_FILES;
-    assert(!scan_device_files(false) && file_count == MAX_FILES && more_files && local_files);
+    EXPECT_AFTER(file_offset = MAX_FILES, !scan_device_files(false) && file_count == MAX_FILES && more_files && local_files);
     EXPECT_AFTER(file_offset += MAX_FILES, !scan_device_files(false) && file_count == 1 && !more_files && local_files);
     CHECK_THEN(!strncmp(file_entries[0].path, "local/", 6), file_offset = 0);
     assert(!scan_device_files(true) && file_count == 1 && !strcmp(file_entries[0].name, "new.gcode"));
     CHECK_THEN(!unlink("usb/new.gcode") && !rmdir("usb"), numbered_files(jobs, 0, MAX_FILES * 2, 0, NULL, 0));
-    fail_read = true;
-    assert(!strcmp(scan_device_files(true), "print.local_incomplete") && !file_count && !fail_read);
+    EXPECT_AFTER(fail_read = true, !strcmp(scan_device_files(true), "print.local_incomplete") && !file_count && !fail_read);
     assert(!unlink("local/saved.gcode") && !rmdir("local"));
     CHECK_THEN(!fchdir(cwd) && !close(cwd) && !rmdir(tmp), discard_device_page());
 }
@@ -116,12 +113,10 @@ int main(void)
     for (int state = DENEB_SD_UNKNOWN; state < DENEB_SD_READY; ++state) {
         FIXTURE_RESULT(const char *message, storage_prompt(state), message && !strstr(message, "storage."));
         if (state == DENEB_SD_MISSING || state == DENEB_SD_TOO_SMALL) {
-            EXPECT_FLAG(strstr(message, "Switch off"), true, strstr(message, "4 GB minimum"));
-            assert(strstr(message, "8 GB recommended"));
+            EXPECT_FRAGMENTS(message, "Switch off", "4 GB minimum", "8 GB recommended");
         }
         if (state == DENEB_SD_EMPTY) {
-            EXPECT_FLAG(strstr(message, "Blank card verified"), true, strstr(message, "cannot prepare"));
-            EXPECT_FLAG(strstr(message, "4 GB minimum"), true, strstr(message, "8 GB recommended"));
+            EXPECT_FRAGMENTS(message, "Blank card verified", "cannot prepare", "4 GB minimum", "8 GB recommended");
         }
         EXPECT_WHEN(state == DENEB_SD_CHANGED, strstr(message, "No data erased"));
         EXPECT_WHEN(state == DENEB_SD_PREPARING, strstr(message, "Keep power on") && strstr(message, "Reopen Print"));

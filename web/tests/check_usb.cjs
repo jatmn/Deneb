@@ -1,13 +1,11 @@
 // SPDX-License-Identifier: MPL-2.0
 // Exercises the installed proxy, API and worker with the fixture media owner.
 'use strict';
-const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
-const {expectBody, expectStatus, expectReplies, consumeText, inject, primeRequest} = require('./service_fixture.cjs');
+const {
+    assert, fs, expectBody, expectStatus, expectReplies, consumeText, primeRequest
+} = require('./service_fixture.cjs');
 
-module.exports = async function checkUsb(root, request, session, until) {
-    const file = name => path.join(root, name);
+module.exports = async function checkUsb({request, file, trigger}, session, until) {
     const route = '/api/v1/deneb/admin/usb';
     const textHeaders = {...session, 'Content-Type': 'text/plain'};
     const send = (method, body, tls = true) => request(tls, route, method, body, textHeaders);
@@ -36,9 +34,9 @@ module.exports = async function checkUsb(root, request, session, until) {
     await expectReplies(400, save, [id + '\n', id + '\n../x.gcode', id + '\nnetwork.txt', selection + '\n',
         id.toUpperCase() + '\nx.gcode', id.slice(1) + '\nx.gcode']);
     for (const cause of ['usb-busy', 'usb-lost']) {
-        expect(await inject(root, cause, copy), 409, busy);
+        expect(await trigger(cause, copy), 409, busy);
     }
-    expectStatus(await inject(root, 'fail-worker-start', copy), 503);
+    expectStatus(await trigger('fail-worker-start', copy), 503);
     assert.equal(fs.existsSync(calls), false);
 
     // The preflight has a single literal request. It cannot take a path,
@@ -60,7 +58,7 @@ module.exports = async function checkUsb(root, request, session, until) {
         expect(await serve(action, unexpected), 503, unknown);
     }
     async function stalled(action, competing) {
-        const stuck = inject(root, 'usb-timeout', action);
+        const stuck = trigger('usb-timeout', action);
         await until(() => !fs.existsSync(file('usb-timeout')), 'USB owner did not start');
         expectStatus(await request(true, '/api/v1/printer'), 200);
         expectStatus(await competing(), 503);
@@ -126,7 +124,7 @@ module.exports = async function checkUsb(root, request, session, until) {
     // The event loop must still serve status while a save is stuck.
     fs.unlinkSync(calls);
     const stalledCopy = () => stalled(copy, () => list('0\n'));
-    await serve(() => inject(root, 'usb-partial', stalledCopy), 0, JSON.stringify(saved));
+    await serve(() => trigger('usb-partial', stalledCopy), 0, JSON.stringify(saved));
     assert.equal(fs.existsSync(file('usb-partial')), false);
     assert.equal(fs.readFileSync(calls, 'utf8'), '--web-usb-save\n' + selection + '\n');
     for (const name of ['usb-timeout', 'usb-ignore']) fs.writeFileSync(file(name), '');

@@ -4,17 +4,16 @@
 // stream and the Cura cluster routes, each over HTTP and over HTTPS. The
 // API routes come from the route table, so a new route is covered here.
 'use strict';
-const assert = require('node:assert/strict');
 const { spawnSync } = require('node:child_process');
 const { X509Certificate, randomBytes } = require('node:crypto');
 const { EventEmitter } = require('node:events');
-const fs = require('node:fs');
 const net = require('node:net');
-const path = require('node:path');
 const tls = require('node:tls');
-const {expectFields, expectStatus, expectJson, expectOutcome, parseJson, multipart, materialCheck} = require('./service_fixture.cjs');
+const {
+    assert, fs, path, expectFields, expectStatus, expectJson, expectOutcome, parseJson, multipart,
+    materialCheck
+} = require('./service_fixture.cjs');
 const imageServer = require('./image_server.cjs');
-const { socketAddress } = require('./socket_address.cjs');
 
 const browsers = process.argv[2] === '--browsers';
 const [api, lighttpd, px5g] = browsers
@@ -22,7 +21,7 @@ const [api, lighttpd, px5g] = browsers
     : process.argv.slice(2);
 const routeTable = fs.readFileSync(path.resolve(__dirname, '../src/api_http.c'), 'utf8');
 const server = imageServer('deneb-routes-', api, lighttpd, px5g);
-const { root } = server;
+const {root, atRoot, staged} = server;
 
 // The material route allowance in lighttpd.conf, in bytes.
 const MATERIAL_LIMIT = 128 * 1024;
@@ -61,13 +60,13 @@ function routes() {
 
 server.run(async function run() {
     server.installPx5g();
-    const dir = path.join(root, 'tls');
+    const dir = atRoot('tls');
     // A clock that was never set would make an expired certificate. The
     // generator refuses it, leaves no identity and succeeds once time is set.
     // The touchscreen names the clock as the cause from the same limit.
     const floor = /^#define DENEB_CLOCK_FLOOR (\d+)$/m.exec(fs.readFileSync(
         path.join(__dirname, '../../common/print/admin_settings.h'), 'utf8'))[1];
-    const unset = path.join(root, 'unset-clock');
+    const unset = atRoot('unset-clock');
     fs.mkdirSync(unset);
     for (const [seconds, ok] of [['0', false], [String(floor - 1), false], [floor, true]]) {
         fs.writeFileSync(path.join(unset, 'date'), '#!/bin/sh\necho ' + seconds + '\n', { mode: 0o700 });
@@ -83,15 +82,13 @@ server.run(async function run() {
     assert.equal(identity.publicKey.asymmetricKeyDetails.namedCurve, 'prime256v1');
     assert.equal(identity.subjectAltName, 'DNS:deneb.local');
 
-    const socket = socketAddress(root, 'api.sock');
-    const www = path.join(root, 'www');
+    const www = atRoot('www');
     for (const name of ['tmp', 'catalog', 'spool'])
-        fs.mkdirSync(path.join(root, name));
-    const staged = path.resolve(path.dirname(api), 'image-www');
+        fs.mkdirSync(atRoot(name));
     fs.cpSync(staged, www, { recursive: true });
     fs.writeFileSync(path.join(www, 'private.conf'), 'private');
     // The licence notices, linked into the static root as in the package.
-    const notices = path.join(root, 'doc/deneb');
+    const notices = atRoot('doc/deneb');
     for (const name of ['licenses', 'notices'])
         fs.mkdirSync(path.join(notices, name), { recursive: true });
     const legalFiles = ['README.txt', 'SOURCE-OFFER.txt', 'licenses/GPL-2.0.txt', 'notices/tool-1.0~a1b2.txt'];
@@ -101,15 +98,15 @@ server.run(async function run() {
     fs.writeFileSync(path.join(notices, 'index.html'), '<!DOCTYPE html>');
     for (const name of ['.init', '.sh', '.md', '.conf', '.pem'].map(suffix => 'notices/private' + suffix))
         fs.writeFileSync(path.join(notices, name), 'private');
-    for (const file of [path.join(www, 'private.txt'), path.join(root, 'doc/private.txt')])
+    for (const file of [path.join(www, 'private.txt'), atRoot('doc/private.txt')])
         fs.writeFileSync(file, 'private');
     fs.symlinkSync('../doc/deneb', path.join(www, 'legal'));
-    const startProxy = server.prepareProxy(dir, www, socket);
+    const startProxy = server.prepareProxy(dir, www);
     if (browsers) {
         // Open Access in the private host fixture only. No setup or job writes.
-        fs.writeFileSync(path.join(root, 'web-auth.conf'), 'setup_complete=1\nauth_disabled=1\n');
-        fs.cpSync(path.resolve(__dirname, '../www/locales'), path.join(root, 'locales'), { recursive: true });
-        fs.writeFileSync(path.join(root, 'tmp/deneb-print-history.json'),
+        fs.writeFileSync(atRoot('web-auth.conf'), 'setup_complete=1\nauth_disabled=1\n');
+        fs.cpSync(path.resolve(__dirname, '../www/locales'), atRoot('locales'), { recursive: true });
+        fs.writeFileSync(atRoot('tmp/deneb-print-history.json'),
             JSON.stringify([{ name: 'sample.gcode', state: 'error' }]));
     }
     await server.startApi();
@@ -320,7 +317,7 @@ server.run(async function run() {
     assert.doesNotMatch(encoded.data, /"ssh"/);
     // Nothing reached a Web action: no password and no activity record.
     for (const name of ['web-auth.conf', 'deneb-remote.activity'])
-        assert.equal(fs.existsSync(path.join(root, name)), false, name);
+        assert.equal(fs.existsSync(atRoot(name)), false, name);
 
     // Over HTTPS, reads reach the API; writes need the Web client's header.
     for (const { method, target } of webApi) {
@@ -353,9 +350,9 @@ server.run(async function run() {
     assert.deepEqual(parseJson(await classic('0.6')).map(f => [f.fault_code, f.fault_level]),
         [['NOZZLE_MISMATCH', 'WARNING']]);
     assert.equal(parseJson(await classic('bad'))[0].fault_code, 'HEADER_MISSING_ITEM');
-    if (fs.existsSync(path.join(root, 'spool'))) assert.deepEqual(fs.readdirSync(path.join(root, 'spool')), []);
+    if (fs.existsSync(atRoot('spool'))) assert.deepEqual(fs.readdirSync(atRoot('spool')), []);
     for (const name of ['accepted-commands', 'tmp/deneb-cluster-print-job.json'])
-        assert.equal(fs.existsSync(path.join(root, name)), false, name);
+        assert.equal(fs.existsSync(atRoot(name)), false, name);
 
     const events = await new Promise((resolve, reject) => {
         const conn = tls.connect({ host: '127.0.0.1', port: tlsPort, servername: 'deneb.local',
@@ -382,7 +379,7 @@ server.run(async function run() {
     const printState = '/api/v1/print_job/state';
     const bed = '/api/v1/printer/bed/temperature';
     const job = '/api/v1/print_job';
-    const commands = path.join(root, 'accepted-commands');
+    const commands = atRoot('accepted-commands');
     const heat = '{"target":35}';
     const uploadForm = multipart('b');
     const model = uploadForm.file('part.gcode', ';TIME:12');
@@ -404,7 +401,7 @@ server.run(async function run() {
         expectOutcome(await request(true, target, method, body, headers), 403, 'rejected', method + ' ' + target);
     }
     assert.equal(fs.existsSync(commands), false);
-    assert.match(fs.readFileSync(path.join(root, 'deneb-remote.activity'), 'utf8'), /denied job post/);
+    assert.match(fs.readFileSync(atRoot('deneb-remote.activity'), 'utf8'), /denied job post/);
     for (const action of ['stop', '"abort"', '{"action":"cancel"}'])
         expectStatus(await request(true, printState, 'PUT', action, formatHeaders), 200);
     assert.equal(fs.readFileSync(commands, 'utf8'), 'ABORT\nABORT\nABORT\n');
@@ -417,7 +414,7 @@ server.run(async function run() {
         assert.equal(reply.status, 403, 'HTTPS ' + method + ' ' + FORMAT + ' before setup');
         reachedApi(reply, 'HTTPS ' + method + ' ' + FORMAT, FORMAT);
     }
-    assert.equal(fs.existsSync(path.join(root, 'web-auth.conf')), false);
+    assert.equal(fs.existsSync(atRoot('web-auth.conf')), false);
 
     // Cura: every cluster route reaches the API over HTTP and HTTPS.
     const cluster = table.filter(r => r.path.startsWith('/cluster-api/'));
@@ -447,7 +444,7 @@ server.run(async function run() {
         const padded = xml + 'x'.repeat(Math.max(0, size - xml.length - 18)) + '--></fdmmaterial>\n';
         return uploadForm.file('test.xml.fdm_material', padded, 'application/x-ultimaker-material-profile');
     };
-    const profile = path.join(root, 'catalog', guid + '.json');
+    const profile = atRoot('catalog', guid + '.json');
     const checkMaterial = materialCheck(root, guid);
     const materials = '/cluster-api/v1/materials/';
     const upload = (secure, body, headers) => request(secure, materials, 'POST', body, {...uploadHeaders, ...headers});

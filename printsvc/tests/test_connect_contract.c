@@ -296,10 +296,8 @@ static void check_host_commands(void)
     }
     row = 0;
     CHECK(valid_prime_command("n3 g01 X1"));
-    CHECK(!valid_prime_command("g10"));
-    CHECK(!valid_prime_command("g11"));
-    CHECK(!valid_prime_command("N1 G10"));
-    CHECK(!valid_prime_command("n2g011"));
+    FOR_EACH_TEXT(command, "g10", "g11", "N1 G10", "n2g011")
+        CHECK(!valid_prime_command(command));
 }
 
 int main(void)

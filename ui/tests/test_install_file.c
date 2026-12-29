@@ -230,8 +230,7 @@ static void check_report(void)
     payload(printer_profile);
     FIXTURE_LINE(duplicate, 512, "{\"os\":\"1.0.0\",%s", metadata_for(printer_board, "1.10.0", "2022.4.4") + 1);
     envelope_with(duplicate, NULL);
-    store("duplicate.deneb");
-    assert(!strcmp(classify_reason("duplicate.deneb", &report), "invalid update metadata"));
+    EXPECT_AFTER(store("duplicate.deneb"), !strcmp(classify_reason("duplicate.deneb", &report), "invalid update metadata"));
 
     reset();
     append_bytes(&blob, "x", 1);

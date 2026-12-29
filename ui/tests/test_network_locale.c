@@ -396,7 +396,7 @@ int main(void)
                       ": > \"$stage/$2\";;\nesac\n");
     static const char *const packages[] = {"ultimaker", "system", "wireless", "network"};
     static const char *const eth_packages[] = {"ultimaker", "system", "network"};
-    assert(!mkdir("config", 0700) && !mkdir("staged", 0700));
+    FIXTURE_DIRS("config", "staged");
     char saved[4][32], staged[4][32];
     for (size_t i = 0; i < 4; i++) {
         put(fixture_format(saved[i], "config/%s", packages[i]), "installed\n");

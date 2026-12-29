@@ -320,24 +320,10 @@ write_active_fixture() {
 }
 
 write_preheat_abort_fixture() {
-    path="$1"
-
-    mkdir -p "$(dirname "$path")" 2>/dev/null || true
-    {
-        printf '; Deneb native print-service preheat-abort smoke fixture\n'
-        printf '; Low targets only; abort this during heater wait before motion.\n'
-        printf '; The nozzle target stays above warmed smoke-test ambient so the abort window remains observable.\n'
-        printf '; G280 S1 keeps stock print_service.py from adding cold prime extrusion.\n'
-        printf 'G280 S1\n'
-        printf 'M140 S35\n'
-        printf 'M109 S55\n'
-        printf 'G91\n'
-        printf 'G1 Z-0.20 F30\n'
-        printf 'G90\n'
-        printf 'M104 S0\n'
-        printf 'M140 S0\n'
-    } >"$path" || return 1
-    return 0
+    printf '; Low targets only; abort this during heater wait before motion.\n'
+    printf '; The nozzle target stays above warmed smoke-test ambient so the abort window remains observable.\n'
+    printf '; G280 S1 keeps stock print_service.py from adding cold prime extrusion.\n'
+    printf '%s\n' 'G280 S1' 'M140 S35' 'M109 S55' G91 'G1 Z-0.20 F30' G90 'M104 S0' 'M140 S0'
 }
 
 write_representative_fixture() {
@@ -355,26 +341,31 @@ write_representative_fixture() {
     done
 }
 
-write_travel_fixture() {
+write_fixture() {
     case "$1" in
         completion|active) check_fixture_cycles "$3" 480 Z || return 2 ;;
         "representative XYZ") check_fixture_cycles "$3" 120 XYZ || return 2 ;;
+        preheat-abort) ;;
         *) return 2 ;;
     esac
     mkdir -p "$(dirname "$2")" 2>/dev/null || true
     {
         printf '; Deneb native print-service %s smoke fixture\n' "$1"
-        if [ "$1" = "representative XYZ" ]; then
-            printf '; DENEB_REPRESENTATIVE_XYZ_FIXTURE=1\n'
+        if [ "$1" = preheat-abort ]; then
+            write_preheat_abort_fixture
+        else
+            if [ "$1" = "representative XYZ" ]; then
+                printf '; DENEB_REPRESENTATIVE_XYZ_FIXTURE=1\n'
+            fi
+            printf '; Old-Marlin-safe, no heat, no extrusion, no dwell.\n'
+            printf '; G280 S1 keeps stock print_service.py from adding cold prime extrusion.\n'
+            case "$1" in
+                completion) write_complete_fixture "$3" ;;
+                active) write_active_fixture "$3" ;;
+                "representative XYZ") write_representative_fixture "$3" ;;
+            esac
+            printf 'M114\n'
         fi
-        printf '; Old-Marlin-safe, no heat, no extrusion, no dwell.\n'
-        printf '; G280 S1 keeps stock print_service.py from adding cold prime extrusion.\n'
-        case "$1" in
-            completion) write_complete_fixture "$3" ;;
-            active) write_active_fixture "$3" ;;
-            "representative XYZ") write_representative_fixture "$3" ;;
-        esac
-        printf 'M114\n'
     } >"$2" || return 1
 }
 
@@ -384,39 +375,29 @@ fixture_has_representative_geometry() {
 }
 
 # Record both the refusal and success paths before any live phase can run.
-finish_fixture() {
-    rc="$1"
-    details="phase=make-$2-fixture path=$3"
-    if [ "$#" -eq 6 ]; then
-        details="$details cycles=$6"
-    fi
-    if [ "$rc" != 0 ]; then
+make_fixture() {
+    details="phase=make-$1-fixture path=$2${6:+ cycles=$6}"
+    write_fixture "$3" "$2" "${6-}" || {
+        rc=$?
         summary "$details rc=$rc"
         exit "$rc"
-    fi
+    }
     summary "$details rc=0 command=$4"
-    say "wrote $5 fixture: $3${6:+ cycles=$6}"
+    say "wrote $5 fixture: $2${6:+ cycles=$6}"
     exit 0
 }
 
 if [ "${MAKE_COMPLETE_FIXTURE_PATH+set}" ]; then
-    write_travel_fixture completion "$MAKE_COMPLETE_FIXTURE_PATH" "$MAKE_COMPLETE_FIXTURE_CYCLES"
-    finish_fixture "$?" complete "$MAKE_COMPLETE_FIXTURE_PATH" G1_Z complete-job "$MAKE_COMPLETE_FIXTURE_CYCLES"
+    make_fixture complete "$MAKE_COMPLETE_FIXTURE_PATH" completion G1_Z complete-job "$MAKE_COMPLETE_FIXTURE_CYCLES"
 fi
-
 if [ "${MAKE_ACTIVE_FIXTURE_PATH+set}" ]; then
-    write_travel_fixture active "$MAKE_ACTIVE_FIXTURE_PATH" "$MAKE_ACTIVE_FIXTURE_CYCLES"
-    finish_fixture "$?" active "$MAKE_ACTIVE_FIXTURE_PATH" G1_Z active-job "$MAKE_ACTIVE_FIXTURE_CYCLES"
+    make_fixture active "$MAKE_ACTIVE_FIXTURE_PATH" active G1_Z active-job "$MAKE_ACTIVE_FIXTURE_CYCLES"
 fi
-
 if [ "${MAKE_PREHEAT_ABORT_FIXTURE_PATH+set}" ]; then
-    write_preheat_abort_fixture "$MAKE_PREHEAT_ABORT_FIXTURE_PATH"
-    finish_fixture "$?" preheat-abort "$MAKE_PREHEAT_ABORT_FIXTURE_PATH" M109_low_target preheat-abort
+    make_fixture preheat-abort "$MAKE_PREHEAT_ABORT_FIXTURE_PATH" preheat-abort M109_low_target preheat-abort
 fi
-
 if [ "${MAKE_REPRESENTATIVE_FIXTURE_PATH+set}" ]; then
-    write_travel_fixture "representative XYZ" "$MAKE_REPRESENTATIVE_FIXTURE_PATH" "$MAKE_REPRESENTATIVE_FIXTURE_CYCLES"
-    finish_fixture "$?" representative "$MAKE_REPRESENTATIVE_FIXTURE_PATH" G1_XYZ \
+    make_fixture representative "$MAKE_REPRESENTATIVE_FIXTURE_PATH" "representative XYZ" G1_XYZ \
         "representative XYZ" "$MAKE_REPRESENTATIVE_FIXTURE_CYCLES"
 fi
 

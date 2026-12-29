@@ -267,37 +267,34 @@ check_tree() (
 # Fixture scripts are literal text, so their expansions stay single-quoted.
 # shellcheck disable=SC2016
 run_selftest() (
-    local self fixture repo
-    self=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)/$(basename -- "$0")
+    local fixture repo
     fixture=$(mktemp -d)
     trap 'rm -rf "$fixture"' EXIT
     repo=$fixture/repo
     mkdir -p "$repo/tools/fixtures" "$repo/web/init"
     git -C "$repo" init -q
 
-    printf '%s\n' '#!/bin/sh' 'f() {' '    local value=1' '    echo "$value"' '}' 'f' \
-        > "$repo/tools/clean.sh"
-    printf '%s\n' '#!/usr/bin/env bash' 'values=(a b)' 'echo "${values[@]}"' \
-        > "$repo/tools/clean-bash.sh"
+    write_script() {
+        printf '%s\n' "${@:2}" > "$repo/$1"
+    }
+    write_script tools/clean.sh '#!/bin/sh' 'f() {' '    local value=1' '    echo "$value"' '}' 'f'
+    write_script tools/clean-bash.sh '#!/usr/bin/env bash' 'values=(a b)' 'echo "${values[@]}"'
     # The previous CI regex accepted env -S bash, so this must stay checked.
-    printf '%s\n' '#!/usr/bin/env -S bash -e' 'values=(a b)' 'echo "${values[@]}"' \
-        > "$repo/tools/env-split.sh"
+    write_script tools/env-split.sh '#!/usr/bin/env -S bash -e' 'values=(a b)' 'echo "${values[@]}"'
     # GNU env long split-string and a quoted -S word, both runnable Bash.
-    printf '%s\n' '#!/usr/bin/env --split-string=/bin/bash -e' 'echo long' \
-        > "$repo/tools/split-long.sh"
-    printf '%s\n' '#!/usr/bin/env -S "bash" -e' 'echo quoted' > "$repo/tools/split-quoted"
-    printf '%s\n' '#!/bin/busybox sh' 'echo busybox' > "$repo/tools/busybox-tool"
-    printf '%s\n' 'PIN=1' 'export PIN' > "$repo/tools/sourced.sh"
-    printf '%s\n' '#!/bin/sh /etc/rc.common' 'start_service() {' '    echo start' '}' \
-        > "$repo/web/init/clean.init"
+    write_script tools/split-long.sh '#!/usr/bin/env --split-string=/bin/bash -e' 'echo long'
+    write_script tools/split-quoted '#!/usr/bin/env -S "bash" -e' 'echo quoted'
+    write_script tools/busybox-tool '#!/bin/busybox sh' 'echo busybox'
+    write_script tools/sourced.sh 'PIN=1' 'export PIN'
+    write_script web/init/clean.init '#!/bin/sh /etc/rc.common' 'start_service() {' '    echo start' '}'
     # Not shell, so not counted, even with an escape in the interpreter's
     # own arguments.
-    printf '%s\n' '#!/usr/bin/env python3' 'print(1)' > "$repo/tools/python-tool"
-    printf '%s\n' "#!/usr/bin/env -S awk -v 'FS=\\t' -f" '{ print $1 }' > "$repo/tools/awk-tool"
+    write_script tools/python-tool '#!/usr/bin/env python3' 'print(1)'
+    write_script tools/awk-tool "#!/usr/bin/env -S awk -v 'FS=\\t' -f" '{ print $1 }'
     # BusyBox runs the basename of its whole applet argument: this is awk.
-    printf '%s\n' '#!/usr/bin/env -S busybox "sh /awk" -f' '{ print $1 }' > "$repo/tools/busybox-awk-tool"
+    write_script tools/busybox-awk-tool '#!/usr/bin/env -S busybox "sh /awk" -f' '{ print $1 }'
     # Excluded fixture with a warning: an unused variable.
-    printf '%s\n' '#!/bin/sh' 'unused=1' > "$repo/tools/fixtures/legacy"
+    write_script tools/fixtures/legacy '#!/bin/sh' 'unused=1'
     git -C "$repo" add -A
     fail_selftest() {
         cat "$fixture/out" >&2
@@ -309,7 +306,7 @@ run_selftest() (
         fail_selftest "selftest did not check exactly the 8 non-fixture shell scripts"
 
     # The root lookup must not print a CDPATH match into the root path.
-    cp -- "$self" "$repo/tools/check-shell-scripts.sh"
+    cp -- "$0" "$repo/tools/check-shell-scripts.sh"
     git -C "$repo" add -A
     if ! (cd "$repo" && CDPATH=. bash tools/check-shell-scripts.sh) > "$fixture/out" 2>&1 ||
         ! grep -Fq 'PASS: 9 tracked shell scripts' "$fixture/out"; then
@@ -322,7 +319,7 @@ run_selftest() (
         local path=$1 report=$2
         shift 2
         if (( $# )); then
-            printf '%s\n' "$@" > "$repo/$path"
+            write_script "$path" "$@"
         fi
         git -C "$repo" add -A
         if check_tree "$repo" > "$fixture/out" 2>&1; then
@@ -372,7 +369,7 @@ run_selftest() (
     expect_failure tools/python.sh 'does not support' '#!/usr/bin/env python3' 'print(1)'
     newline_path=$'tools/bad\nname.sh'
     expect_failure "$newline_path" 'sh -n rejected' '#!/bin/sh' 'if true; then'
-    echo 'echo helper' > "$repo/tools/helper"
+    write_script tools/helper 'echo helper'
     ln -s helper "$repo/tools/link.sh"
     expect_failure tools/link.sh 'tracked symlink'
     echo "PASS: shell script check selftest"

@@ -10,7 +10,6 @@
 #include "print_state_rules.h"
 #include "record_file.h"
 
-#include "../../common/tests/fixture_fd.h"
 #include "../../common/tests/fixture_file.h"
 
 /* Hold only the submitting thread's short admission deadline. The real
@@ -566,10 +565,9 @@ static void check_plate(void)
     /* Simulate a separate service that has lost all in-memory state. */
     EXPECT_AFTER(reset_job_fixture(&svc), deneb_plate_restore(&svc, "settings"));
     CHECK_THEN(svc.status.plate_id && svc.status.plate_id != token, refuse(clear));
-    refuse("PLATE_CLEAR<{}");
-    refuse("PLATE_CLEAR<{\"id\":\"18446744073709551616\"}");
-    refuse("PLATE_CLEAR<{\"id\":\"01\"}");
-    refuse(job);
+    FOR_EACH_TEXT(request, "PLATE_CLEAR<{}", "PLATE_CLEAR<{\"id\":\"18446744073709551616\"}",
+                  "PLATE_CLEAR<{\"id\":\"01\"}", job)
+        refuse(request);
     ROUND_TRIP_STATUS(svc.status, payload, state, retained, 42);
     EXPECT_FLAG(state.plate_id == svc.status.plate_id && state.plate_id, true, !state.plate_job_uuid[0]);
     fixture_format(clear, "PLATE_CLEAR<{\"id\":\"%" PRIu64 "\"}", state.plate_id);
@@ -672,7 +670,7 @@ static void check_admission(void)
      * check must refuse before preparation, even when inspection defers. */
     const char *settings = "etc/deneb";
     const char *setting = "reject-job-warnings";
-    assert(!mkdir("tmp", 0700) && !mkdir("etc", 0700) && !mkdir(settings, 0700));
+    FIXTURE_DIRS("tmp", "etc", settings);
     EXPECT_AFTER(svc.job_policy_dir = settings, deneb_set_reject_job_warnings(true) && deneb_reject_job_warnings() == 1);
     put("sample.gcode", "; private\nM104 S175\nG28\nM204 S600\n");
     review_sample(frame);
@@ -828,8 +826,7 @@ static void check_admission(void)
     /* The host's immediate cleanup reports the same cause. Starting a new
      * job clears it, and an operator Stop must not bring it back. */
     EXPECT_AFTER(fixture(1), accepted(job) && deneb_print_service_poll_job(&svc) >= 0);
-    lose_write_protection(false);
-    assert(!svc.abort_cleanup_pending && svc.status.state == DENEB_PRINT_STATE_IDLE);
+    EXPECT_AFTER(lose_write_protection(false), !svc.abort_cleanup_pending && svc.status.state == DENEB_PRINT_STATE_IDLE);
     assert(svc.status.error.code == DENEB_ERROR_JOB_UNREADABLE);
     assert(accepted(job) && svc.status.error.code == DENEB_ERROR_NONE);
     assert(svc.job_active && svc.status.state == DENEB_PRINT_STATE_PREPARING);
@@ -919,10 +916,8 @@ int main(void)
     char *directory = fixture_workdir("/tmp/deneb-reviewed-job");
     deneb_print_service_init(&svc);
     CHECK_FD_CASES(check_plate, check_queued_upload, check_interrupted_upload, check_thumbnails);
-    check_policy_retry(0);
-    check_policy_retry(1);
-    check_admission();
-    check_snapshot();
+    CHECK_FD_INPUTS(check_policy_retry, int, 0, 1);
+    CHECK_FD_CASES(check_admission, check_snapshot);
 #ifdef DENEB_IMAGE_STORAGE
     check_saved_job();
 #endif

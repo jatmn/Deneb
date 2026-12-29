@@ -355,13 +355,11 @@ static inline int reply_clock_ms(struct timespec *out, int64_t ms)
 
 /* Install two related readings on the same report, in order. Retain the
  * field names and check the representation of each reading separately. */
-#define SAMPLE_FIELDS_WHEN(condition, report, a, first, b, second) do { \
-    if (condition) { \
+#define SAMPLE_FIELDS_WHEN(condition, report, a, first, b, second) \
+    STEP_WHEN((condition), \
         __typeof__(&(report)) const sample_ = &(report); \
         CHECK_SAMPLE(sample_->a, first, #report " when " #condition); \
-        CHECK_SAMPLE(sample_->b, second, #report " when " #condition); \
-    } \
-} while (0)
+        CHECK_SAMPLE(sample_->b, second, #report " when " #condition))
 #define SAMPLE_FIELDS(...) SAMPLE_FIELDS_WHEN(true, __VA_ARGS__)
 
 #define AFTER_DELAY(clock, delta, event) ADVANCE_THEN(clock, delta, event)
@@ -664,6 +662,12 @@ static inline void prepend_tools(const char *dir, const char *path)
     } \
 } while (0)
 
+/* Create nested fixture directories in parent-first order. */
+#define FIXTURE_DIRS(...) EXPECT_EACH_TEXT(folder_, !mkdir(folder_, 0700), __VA_ARGS__)
+#define FIXTURE_TREE(name, prefix, ...) \
+    char *name = fixture_workdir(prefix); \
+    FIXTURE_DIRS(__VA_ARGS__)
+
 /* The mutable template belongs to the calling block, including cleanup. */
 #define fixture_dir(prefix) checked_dir(mkdtemp((char[]){prefix "-XXXXXX"}))
 #define fixture_workdir(prefix) enter_workdir(fixture_dir(prefix))
@@ -697,11 +701,10 @@ FIXTURE_SEQUENCE(inline void expect_child_exit(pid_t pid, int code), pid > 0,
 
 /* A scripted refusal must stay negative. A stale request or missing
  * lease represented by zero would silently simulate a successful reply. */
-#define RETURN_ERROR_IF(condition, code) do { \
-    _Static_assert((code) < 0, "expected an error from " #condition); \
-    if (condition) \
-        return (code); \
-} while (0)
+#define RETURN_ERROR_IF(condition, code) \
+    STEP_WHEN((condition), \
+        _Static_assert((code) < 0, "expected an error from " #condition); \
+        return (code))
 
 /* System call doubles return -1 and expose the injected error to the caller. */
 FIXTURE_READING(inline int fail_syscall(int error),
@@ -756,8 +759,5 @@ FIXTURE_READING(inline FILE *fixture_scratch(void),
 
 /* Acquire the competing writer before asking the service to use the resource. */
 FIXTURE_PROBE(inline int hold_exclusive(int fd), FIXTURE_REPLY(fd >= 0 && !flock(fd, LOCK_EX | LOCK_NB), fd))
-
-FIXTURE_READING(inline FILE *fixture_stream(const char *path, const char *mode),
-    FIXTURE_RESULT(FILE *file, fopen(path, mode), file), file)
 
 #endif

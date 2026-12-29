@@ -176,11 +176,11 @@ static void check_exclusions(void)
 
     /* An upload or job holds a shared card lease, before or after the
      * prompt opens. Neither lets the reset start. */
-    int upload = checked_fd(deneb_background_action_share(DENEB_SETUP_LOCK));
+    int upload = begin_upload();
     open_reset(0);
     send_click(dialog.cancel);
     AFTER_OK(close(upload), open_reset(7));
-    upload = checked_fd(deneb_background_action_share(DENEB_SETUP_LOCK));
+    upload = begin_upload();
     EXPECT_CLICK(dialog.confirm, !dialog.card && dialog.lock < 0);
     AFTER_OK(close(upload), send_click(dialog.cancel));
 
@@ -293,19 +293,17 @@ static void check_steps(void)
     assert(!deneb_factory_reset_step(DENEB_RESET_PRINT_FILES, 8));
     assert(!deneb_factory_reset_step(DENEB_RESET_PRINT_FILES, 0));
     EXPECT_AFTER(card_state = DENEB_SD_UNKNOWN, !deneb_factory_reset_step(DENEB_RESET_LOGS, 7));
-    card_state = DENEB_SD_READY;
-    EXPECT_AFTER(controller_works = false, !deneb_factory_reset_step(DENEB_RESET_PRINTER_DEFAULTS, 7));
+    EXPECT_INPUT(card_state, DENEB_SD_READY, controller_works = false, !deneb_factory_reset_step(DENEB_RESET_PRINTER_DEFAULTS, 7));
     EXPECT_AFTER(controller_works = true, deneb_factory_reset_step(DENEB_RESET_PRINTER_DEFAULTS, 7));
     DRIVE_VALUE(controller_applied, 0, assert_card(true));
 
     EXPECT_RANGE(int, step, DENEB_RESET_PRINT_FILES, DENEB_RESET_LOGS + 1, deneb_factory_reset_step(step, 7));
     EXPECT_AFTER(assert_card(false), !exists(HOME "deneb-uploads/link.gcode") && !exists(HOME "deneb-uploads/nested"));
-    FIXTURE_OUTPUT(struct stat st, !stat(HOME "deneb-uploads", &st) && S_ISDIR(st.st_mode));
-    assert(!stat(HOME "deneb-logs", &st) && S_ISDIR(st.st_mode));
-    assert(!stat(HOME "deneb-materials", &st) && S_ISDIR(st.st_mode));
+    FOR_EACH_TEXT(dir, HOME "deneb-uploads", HOME "deneb-logs", HOME "deneb-materials")
+        EXPECT_PATH_INFO(dir, st, S_ISDIR(st.st_mode));
     /* Only the USB staging file goes. Its folder stays while it holds
      * anything else, and goes once it would be empty. */
-    assert(!stat(HOME ".deneb-usb-import/sub", &st) && S_ISDIR(st.st_mode));
+    EXPECT_PATH_INFO(HOME ".deneb-usb-import/sub", st, S_ISDIR(st.st_mode));
     assert(!unlink(HOME ".deneb-usb-import/sub/keep.txt") && !rmdir(HOME ".deneb-usb-import/sub"));
     AFTER_OK(unlink(HOME ".deneb-usb-import/notes.txt"), put(HOME ".deneb-usb-import/job", "deneb"));
     /* A failed lookup is never taken for a missing file: the step fails
@@ -316,7 +314,7 @@ static void check_steps(void)
     assert(deneb_factory_reset_step(DENEB_RESET_PRINT_FILES, 7));
     EXPECT_AFTER(put(HOME ".deneb-usb-import", "owner"), deneb_factory_reset_step(DENEB_RESET_PRINT_FILES, 7));
     assert(same(HOME ".deneb-usb-import", "owner") && !unlink(HOME ".deneb-usb-import"));
-    assert(!mkdir(HOME ".deneb-usb-import", 0700) && !mkdir(HOME ".deneb-usb-import/sub", 0700));
+    FIXTURE_DIRS(HOME ".deneb-usb-import", HOME ".deneb-usb-import/sub");
     put(HOME ".deneb-usb-import/notes.txt", "owner");
     put(HOME ".deneb-usb-import/sub/keep.txt", "owner");
 
@@ -341,8 +339,8 @@ static void check_steps(void)
     EXPECT_AFTER(mounts("overlayfs:/overlay"), !deneb_factory_reset_step(DENEB_RESET_SSH_PASSWORD, 7));
     assert(!deneb_factory_reset_step(DENEB_RESET_WEB_DEFAULTS, 7));
     assert(!deneb_factory_reset_step(DENEB_RESET_REQUIRE_SETUP, 7));
-    EXPECT_FLAG(deneb_factory_reset_step(DENEB_RESET_LINUX_DEFAULTS, 7), true,
-        !stat("overlay/upper", &st) && S_ISDIR(st.st_mode) && !rmdir("overlay/upper") && !mkdir("overlay/upper", 0700));
+    CHECK_THEN(deneb_factory_reset_step(DENEB_RESET_LINUX_DEFAULTS, 7),
+        EXPECT_PATH_INFO("overlay/upper", st, S_ISDIR(st.st_mode) && !rmdir("overlay/upper") && !mkdir("overlay/upper", 0700)));
     assert(same("rom/etc/shadow", ROM_SHADOW));
 
     /* The image's root entry must be set; the Web root must be visible. */
@@ -396,24 +394,14 @@ int main(void)
 {
     start_maintenance_ui();
 
-    enter_root();
 #ifdef DENEB_RESET_CONTROLLER_FIXTURE
-    check_no_erase_before_confirmation();
-    check_exclusions();
-    check_preflight();
-    check_ui_crash();
-    leave_root();
-    enter_root();
-    check_guard_failure();
-    check_failed_controller_step();
-    check_steps();
-    leave_root();
-    enter_root();
-    check_full_reset();
+    CHECK_FD_CASES(enter_root, check_no_erase_before_confirmation, check_exclusions,
+                   check_preflight, check_ui_crash, leave_root);
+    CHECK_FD_CASES(enter_root, check_guard_failure, check_failed_controller_step, check_steps, leave_root);
+    CHECK_FD_CASES(enter_root, check_full_reset, leave_root);
 #else
-    check_disabled();
+    CHECK_FD_CASES(enter_root, check_disabled, leave_root);
 #endif
-    leave_root();
 
     stop_graphics();
     return 0;

@@ -1,7 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #define _GNU_SOURCE
 #include "../../common/tests/fixture_file.h"
-#include "../../common/tests/fixture_fd.h"
 #include "service_fixture.h"
 #include "print_record.h"
 #include "print_record_tracker.h"
@@ -461,8 +460,7 @@ static void test_slow_recovery(void)
         deneb_status_init(&status);
         EXPECT_AFTER(deneb_print_record_tracker_poll(&t, &status, 2000, 1700001001), t.pass && !t.moved && !t.tracking);
         end_slow_card();
-        settle_record(&t, &status, 3000, 1700001002, true);
-        assert(t.moved && !exists(DENEB_PRINT_RECORD_ACTIVE));
+        EXPECT_AFTER(settle_record(&t, &status, 3000, 1700001002, true), t.moved && !exists(DENEB_PRINT_RECORD_ACTIVE));
         assert(t.history_pending == refused && exists(DENEB_PRINT_RECORD_INTERRUPTED) == refused);
         REQUIRE_BEFORE_IF(refused, !rmdir(DENEB_HISTORY_NAME), settle(&t, &status, t.history_next_ms, 1700001020));
         assert(!t.notice && !t.history_pending && !t.dismiss_pending);
@@ -550,8 +548,7 @@ static void test_close(void)
         else
             card_answers_ms = card == STUCK ? 1000000 : 3000;
         EXPECT_INPUT(waited_ms, 0, deneb_print_record_tracker_close(&t, &status, 3000, 1700000002), !t.pass);
-        assert(card == STUCK || !t.clear_pending);
-        assert(card == STUCK || exists(DENEB_PRINT_RECORD_ACTIVE) == (card == RUNNING));
+        EXPECT_WHEN(card != STUCK, !t.clear_pending && exists(DENEB_PRINT_RECORD_ACTIVE) == (card == RUNNING));
         /* A card that never answers holds up the end for a limited time. */
         assert(card != STUCK || (waited_ms > 3000 && waited_ms < 5000));
     }
@@ -650,15 +647,12 @@ int main(void)
 {
     char *dir = fixture_workdir("./print-record");
     CHECK_FD_CASES(test_lifecycle, test_interrupted_notice, test_interrupted_name, test_partial_and_corrupt_records);
-    test_notice_replacement(REPLACE_JOB);
-    test_notice_replacement(RETRY_HISTORY);
-    test_history_retry(false);
-    test_history_retry(true);
+    CHECK_FD_INPUTS(test_notice_replacement, enum successor, REPLACE_JOB, RETRY_HISTORY);
+    CHECK_FD_INPUTS(test_history_retry, bool, false, true);
     test_notice_replacement(INTERRUPT_AGAIN);
     CHECK_FD_CASES(test_slow_card, test_slow_recovery, test_failure_before_change, test_no_thread, test_close,
                    test_manual_heat_not_recorded);
-    test_service_sends_nothing(false);
-    test_service_sends_nothing(true);
+    CHECK_FD_INPUTS(test_service_sends_nothing, bool, false, true);
     reset_dir();
     CLEAN_PATHS({unlink, DENEB_PENDING_JOB_PATH ".lock"}, {chdir, ".."}, {rmdir, dir});
     puts("print record tests passed");

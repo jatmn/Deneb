@@ -9,6 +9,8 @@
 #include "screen_mgr.h"
 #include "drivers/fb_driver.h"
 
+static const char *const panel_catalogs[] = {"en", "de", "fr", "nl", "zh-Hans", "en-pirate", "en-1337"};
+
 /* Look up the container once. Diagnose an absent parent before asking
  * LVGL to find any of its children. */
 #define WITH_WIDGET(parent, find, widget, index) \
@@ -62,6 +64,10 @@ FIXTURE_READING(inline lv_display_t *create_panel(void), init_graphics(), lv_dis
 
 FIXTURE_ACTION(inline void start_framebuffer(void), !lv_is_initialized(),
     EXPECT_AFTER(init_graphics(), !fb_driver_init()))
+
+FIXTURE_SEQUENCE(inline void stop_framebuffer(void), lv_is_initialized(),
+    fb_driver_deinit(),
+    lv_deinit())
 
 FIXTURE_PROBE(inline lv_obj_t *empty_page(void), lv_obj_create(lv_screen_active()))
 
@@ -233,6 +239,18 @@ FIXTURE_READING(inline const char *diagnostic_page(void),
 #define CHECK_AND_POP(check) do { \
     CHECK_SCREEN((check), "before pop", #check); \
     screen_mgr_pop(); \
+} while (0)
+
+/* A refresh can replace the labels. Resolve the fields after the action
+ * and read them in order, with no intervening refresh. */
+typedef struct { lv_obj_t *label; const char *text; } panel_field_t;
+#define CHECK_FRAME(...) do { \
+    const __auto_type frame_ = &((const panel_field_t[]){__VA_ARGS__}); \
+    RUN_TABLE(i_, *frame_, assert_label((*frame_)[i_].label, (*frame_)[i_].text)); \
+} while (0)
+#define EXPECT_FRAME(action, ...) do { \
+    action; \
+    CHECK_FRAME(__VA_ARGS__); \
 } while (0)
 
 #define EXPECT_LABEL(label, text, effect) EXPECT_STRING(lv_label_get_text(label), text, effect)

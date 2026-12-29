@@ -20,7 +20,8 @@
 
 set -euo pipefail
 
-script_dir=$(cd -- "$(dirname -- "$0")" && pwd)
+# shellcheck source=image/check-image-policy-selftest.sh
+source "$(dirname -- "$0")/check-image-policy-selftest.sh"
 checker="$script_dir/check-ramboot.sh"
 
 # --fixtures DIR runs every check as usual and leaves its files in DIR, an
@@ -34,8 +35,7 @@ elif (( $# )); then
     printf 'usage: %s [--fixtures EMPTY_DIRECTORY]\n' "$0" >&2
     exit 2
 else
-    tmp=$(mktemp -d)
-    trap 'rm -rf "$tmp"' EXIT
+    audit_workspace
 fi
 
 # Stand-in dtc: rejects any invocation other than "-I dtb -O dts -- FILE".
@@ -243,9 +243,6 @@ EOF
 EOF
 } > "$clean_dts"
 
-# shellcheck source=image/check-image-policy-selftest.sh
-source "$script_dir/check-image-policy-selftest.sh"
-
 expect_pass() {
     check_pass "$1" bash "$checker" "${@:2}" --dtc "$fake_dtc"
 }
@@ -316,12 +313,18 @@ for fault in '17 0/18 0' '17 0/17 1' 'output = <0>/output = <1>'; do
 done
 expect_pass "clean RAM-boot image with --kernel provenance check" --image "$clean_img" --kernel "$clean_kernel" --dtb "$clean_dtb"
 
-# Isolate a bad kernel from the board checks by appending the clean DTB.
-reject_kernel() {
-    local kernel="$tmp/$1.kernel" image="$tmp/$1.bin"
-    LC_ALL=C "${@:4}" > "$kernel"
-    cat -- "$kernel" "$clean_dtb" > "$image"
-    expect_fail "$2" "$3" --image "$image" --dtb "$clean_dtb"
+# Keep the other half clean when testing a damaged kernel or DTB.
+reject_payload() {
+    local kernel=$clean_kernel dtb=$clean_dtb image="$tmp/$1.bin"
+    if (( $# > 3 )); then
+        kernel="$tmp/$1.kernel"
+        LC_ALL=C "${@:4}" > "$kernel"
+    else
+        dtb="$tmp/$1.dtb"
+        cat > "$dtb"
+    fi
+    cat -- "$kernel" "$dtb" > "$image"
+    expect_fail "$2" "$3" --image "$image" --dtb "$dtb"
 }
 
 # Driver markers must stand alone in the kernel, before the appended DTB.
@@ -333,8 +336,8 @@ without_marker() {
 }
 for marker in fb_ili9341 ilitek,ili9341 deneb-splash-v2 i2c-mt7621 edt_ft5x06 edt,edt-ft5406 evdev gpio-export; do
     diagnostic="lacks built-in driver marker $marker"
-    reject_kernel missing "kernel without $marker" "$diagnostic" without_marker "$marker"
-    reject_kernel longer "kernel with only ${marker}_bad" "$diagnostic" sed "s/$marker/${marker}_bad/" "$clean_kernel"
+    reject_payload missing "kernel without $marker" "$diagnostic" without_marker "$marker"
+    reject_payload longer "kernel with only ${marker}_bad" "$diagnostic" sed "s/$marker/${marker}_bad/" "$clean_kernel"
 done
 
 # Check the known magic bytes in front of an otherwise valid kernel.
@@ -342,28 +345,28 @@ prefixed_kernel() {
     printf '%b' "$1"
     cat "$2"
 }
-reject_kernel uimage "U-Boot uImage header" "U-Boot uImage magic" prefixed_kernel '\x27\x05\x19\x56' "$clean_kernel"
-reject_kernel elf "ELF kernel binary" "ELF magic" prefixed_kernel '\x7fELF' "$clean_kernel"
-reject_kernel lzma "LZMA-compressed kernel" "LZMA stream magic" prefixed_kernel '\x5d\x00\x00\x80' "$clean_kernel"
+reject_payload uimage "U-Boot uImage header" "U-Boot uImage magic" prefixed_kernel '\x27\x05\x19\x56' "$clean_kernel"
+reject_payload elf "ELF kernel binary" "ELF magic" prefixed_kernel '\x7fELF' "$clean_kernel"
+reject_payload lzma "LZMA-compressed kernel" "LZMA stream magic" prefixed_kernel '\x5d\x00\x00\x80' "$clean_kernel"
 
 # Unlisted formats still have to fail the positive MIPS entry check.
 head -c 1052 /dev/zero > "$tmp/padding"
 reject_compressed() {
-    reject_kernel "$1" "unlisted $1-compressed kernel" "MIPS KSEG0 exception-vector nop sled" \
+    reject_payload "$1" "unlisted $1-compressed kernel" "MIPS KSEG0 exception-vector nop sled" \
         prefixed_kernel "$2" "$tmp/padding"
 }
 reject_compressed zstd '\x28\xb5\x2f\xfd'
 reject_compressed bzip2 'BZh9'
 
-reject_kernel short "truncated kernel payload (< 1032 bytes)" "smaller than MIPS CONFIG_BOOT_RAW entry header" head -c 64 "$tmp/padding"
+reject_payload short "truncated kernel payload (< 1032 bytes)" "smaller than MIPS CONFIG_BOOT_RAW entry header" head -c 64 "$tmp/padding"
 head -c 1 "$tmp/padding" > "$tmp/byte"
-reject_kernel unaligned "unaligned kernel payload size" "not 4-byte aligned" cat "$clean_kernel" "$tmp/byte"
+reject_payload unaligned "unaligned kernel payload size" "not 4-byte aligned" cat "$clean_kernel" "$tmp/byte"
 expect_fail "unaligned embedded DTB" "aligned trailing DTB" --image "$tmp/unaligned.bin" --embedded-dtb
 
-reject_kernel bad-opcode "non-j instruction at 0x400" "expected MIPS32 j instruction" make_raw_kernel 0x24020001
+reject_payload bad-opcode "non-j instruction at 0x400" "expected MIPS32 j instruction" make_raw_kernel 0x24020001
 # j 0x10000 (65536), outside kernel payload
-reject_kernel bad-target "out-of-range j target at 0x400" "is outside kernel payload" make_raw_kernel 0x08004000
-reject_kernel bad-delay "non-nop delay slot at 0x404" "expected nop (0x00000000)" make_raw_kernel 0x08000104 0x00000001
+reject_payload bad-target "out-of-range j target at 0x400" "is outside kernel payload" make_raw_kernel 0x08004000
+reject_payload bad-delay "non-nop delay slot at 0x404" "expected nop (0x00000000)" make_raw_kernel 0x08000104 0x00000001
 
 other_kernel="$tmp/other.kernel"
 make_raw_kernel 0x08000105 > "$other_kernel"
@@ -374,16 +377,10 @@ cp "$clean_img" "$mismatched_img"
 printf 'X' >> "$mismatched_img"
 expect_fail "trailing bytes not matching DTB" "do not match compiled DTB" --image "$mismatched_img" --dtb "$clean_dtb"
 
-reject_header() {
-    local dtb="$tmp/$1.dtb" image="$tmp/$1.bin"
-    cat > "$dtb"
-    cat -- "$clean_kernel" "$dtb" > "$image"
-    expect_fail "$2" "$3" --image "$image" --dtb "$dtb"
-}
 { printf '\x00\x00\x00\x00'; tail -c +5 "$clean_dtb"; } |
-    reject_header bad-magic "bad FDT magic" "invalid FDT magic"
+    reject_payload bad-magic "bad FDT magic" "invalid FDT magic"
 { cat "$clean_dtb"; printf ' '; } |
-    reject_header bad-size "FDT totalsize mismatch" "does not match file size"
+    reject_payload bad-size "FDT totalsize mismatch" "does not match file size"
 
 # DTB semantic rejections
 test_dts_mutation() {
@@ -397,7 +394,9 @@ test_dts_mutation() {
 unprotect_partition() {
     awk -v label="label = \"$1\";" 'index($0, label) { in_p=1 } in_p && /read-only;/ { in_p=0; next } { print }' "$2"
 }
-test_dts_mutation "writable firmware partition" "partition@50000 (firmware) is not marked read-only" unprotect_partition firmware
+writable='partition@50000 (firmware) is not marked read-only'
+read_only='(firmware) is read-only in an installable image'
+test_dts_mutation "writable firmware partition" "$writable" unprotect_partition firmware
 test_dts_mutation "writable user partition" "partition@1f80000 (user) is not marked read-only" unprotect_partition user
 
 for node in ethernet@10100000 esw@10110000; do
@@ -428,23 +427,19 @@ without_marker smaps_rollup > "$tmp/kernel/vmlinux"
 expect_pass "installed board without preview sampler" "${installed_args[@]}" --kernel "$tmp/kernel/vmlinux"
 expect_fail "installed components with RAM image" "usage:" "${installed_args[@]}" --image "$clean_img" --kernel "$clean_kernel"
 # The installable image writes to the firmware partition and to nothing else.
-expect_fail "installed board with a writable-firmware claim" "(firmware) is read-only in an installable image" \
-    "${installed_args[@]}" --writable-firmware --kernel "$clean_kernel"
+expect_fail "installed board with a writable-firmware claim" "$read_only" "${installed_args[@]}" --writable-firmware --kernel "$clean_kernel"
 unprotect_partition firmware "$tmp/installed.dts" > "$tmp/install.dts"
 make_dtb "$tmp/install.dtb" "$tmp/install.dts" "$tmp/install.bin"
 install_args=(--installed-components --writable-firmware --kernel "$clean_kernel")
 expect_pass "installable board" "${install_args[@]}" --dtb "$tmp/install.dtb"
-expect_fail "installable board checked as read-only" "partition@50000 (firmware) is not marked read-only" \
-    "${installed_args[@]}" --kernel "$clean_kernel" --dtb "$tmp/install.dtb"
+expect_fail "installable board checked as read-only" "$writable" "${installed_args[@]}" --kernel "$clean_kernel" --dtb "$tmp/install.dtb"
 # The same rule on an unpacked image, where the board data follows the kernel.
 unpacked=(--installed-components --embedded-dtb --image)
 expect_pass "installable board inside an unpacked image" --writable-firmware "${unpacked[@]}" "$tmp/install.bin"
 grep -Fxq 'PASS: installed kernel drivers and printer DTB checked inside the unpacked image, firmware partition writable' "$tmp/out.log"
 expect_pass "installed board inside an unpacked image" "${unpacked[@]}" "$tmp/installed.bin"
-expect_fail "read-only board inside an unpacked image as installable" "(firmware) is read-only in an installable image" \
-    --writable-firmware "${unpacked[@]}" "$tmp/installed.bin"
-expect_fail "installable board inside an unpacked image as read-only" "partition@50000 (firmware) is not marked read-only" \
-    "${unpacked[@]}" "$tmp/install.bin"
+expect_fail "read-only board inside an unpacked image as installable" "$read_only" --writable-firmware "${unpacked[@]}" "$tmp/installed.bin"
+expect_fail "installable board inside an unpacked image as read-only" "$writable" "${unpacked[@]}" "$tmp/install.bin"
 expect_fail "unpacked image without board data" "aligned trailing DTB" --writable-firmware "${unpacked[@]}" "$clean_kernel"
 expect_fail "unpacked image with a separate kernel" "usage:" --writable-firmware "${unpacked[@]}" "$tmp/install.bin" --kernel "$clean_kernel"
 expect_fail "unpacked image without a DTB source" "usage:" --installed-components --writable-firmware --image "$tmp/install.bin"
@@ -456,11 +451,12 @@ done
 expect_fail "writable firmware in a RAM image" "usage:" --writable-firmware --image "$clean_img" --dtb "$clean_dtb"
 expect_fail "writable firmware in the wired preview" "usage:" --writable-firmware "${wired_args[@]}"
 expect_fail "installed components with RAM profile" "usage:" "${installed_args[@]}" --avr-probe --kernel "$clean_kernel"
-expect_fail "installed board without controller reset" "must export deneb-avr-reset" \
-    --installed-components --kernel "$clean_kernel" --dtb "$tmp/wired.dtb"
+reject_installed_board() {
+    expect_fail "installed board $1" "$2" --installed-components --kernel "$clean_kernel" --dtb "$tmp/$3.dtb"
+}
+reject_installed_board "without controller reset" "must export deneb-avr-reset" wired
 mutate_board "$tmp/installed.dts" "$tmp/asserted.dtb" '' sed '/avr-reset {/,/};/s/output = <0>/output = <1>/'
-expect_fail "installed board asserting reset" "must be <0>" \
-    --installed-components --kernel "$clean_kernel" --dtb "$tmp/asserted.dtb"
+reject_installed_board "asserting reset" "must be <0>" asserted
 for marker in ralink,rt5350-eth ralink,rt3050-esw smaps_rollup; do
     without_marker "$marker" > "$tmp/missing.kernel"
     cat -- "$tmp/missing.kernel" "$tmp/wired.dtb" > "$tmp/wired.bin"
@@ -473,8 +469,7 @@ done
 for node in ethernet@10100000 esw@10110000; do
     disable="/$node {/,/};/s/okay/disabled/"
     mutate_board "$tmp/installed.dts" "$tmp/offline.dtb" '' sed "$disable"
-    expect_fail "installed board with disabled $node" "/$node is not okay" \
-        --installed-components --kernel "$clean_kernel" --dtb "$tmp/offline.dtb"
+    reject_installed_board "with disabled $node" "/$node is not okay" offline
     mutate_board "$tmp/wired.dts" "$tmp/wired.dtb" "$tmp/wired.bin" sed "$disable"
     expect_fail "wired preview with disabled $node" "/$node is not okay" "${wired_args[@]}"
 done

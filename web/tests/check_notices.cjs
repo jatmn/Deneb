@@ -1,17 +1,13 @@
 // SPDX-License-Identifier: MPL-2.0
 // Run Jobs' actual browser scripts through the image lighttpd + API fixture.
 'use strict';
-const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
-const {expectStatus, inject, primeRequest, afterUnlink} = require('./service_fixture.cjs');
+const {assert, fs, expectStatus, primeRequest, afterUnlink} = require('./service_fixture.cjs');
 const loadScripts = require('./load_scripts.cjs');
 const {delayedRequest, finish, nextTurn, expectSettled, expectSequence, expectMatch} = loadScripts;
 
-module.exports = async function checkNotices(root, request, web, token) {
+module.exports = async function checkNotices({request, web, file, trigger}, token) {
     const route = '/api/v1/deneb/notices';
     const dismiss = route + '/dismiss';
-    const file = name => path.join(root, name);
     const print = file('deneb-print-interrupted');
     const update = file('etc/deneb/update-notice');
     const saveUpdate = old => fs.writeFileSync(update,
@@ -117,7 +113,7 @@ module.exports = async function checkNotices(root, request, web, token) {
     card = fields['jobs-notices'] = {};
     await refresh('a new card must not offer the same dismissal');
     // A pre-dismissal status frame can arrive after the command reply.
-    await inject(root, 'queued-interruption', () => refresh('a queued frame must not restore the dismissed record'));
+    await trigger('queued-interruption', () => refresh('a queued frame must not restore the dismissed record'));
     await afterUnlink(print, () => refresh('the dismissed record is gone but status is still catching up'));
     saveUpdate('2.2');
     expectSequence(await refresh(), () => rows.map(el => el.tag), ['p', 'button']);
@@ -130,14 +126,14 @@ module.exports = async function checkNotices(root, request, web, token) {
     expectSettled(await rows[1].onclick(), () => writes.length, 6);
 
     async function unreadableInterruption(count) {
-        expectSequence(await inject(root, 'interrupted', refresh), () => rows.map(el => el.tag), ['p']);
+        expectSequence(await trigger('interrupted', refresh), () => rows.map(el => el.tag), ['p']);
         assert.match(rows[0].textContent, /interrupted\n.*microSD/);
         assert.equal(writes.length, count);
     }
     // The service clears the flag and reports another interruption before
     // Jobs reads again. Even an unreadable replacement must be shown.
     for (const marker of [file('interrupted'), print, file('queued-interruption')]) fs.unlinkSync(marker);
-    await inject(root, 'next-interruption', () => unreadableInterruption(6));
+    await trigger('next-interruption', () => unreadableInterruption(6));
 
     // An observed clear also retires the dismissal, even if the fixture
     // reuses the same status timestamp.

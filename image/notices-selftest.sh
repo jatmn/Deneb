@@ -235,11 +235,14 @@ echo 'license MIT yes deneb:LICENSES/MIT.txt' >> "$deneb/image/licenses.map"
 expect_fail 'an unknown map entry' 'unknown entry in licenses.map: license'
 cp "$tmp/good.map" "$deneb/image/licenses.map"
 
+reject_archive() {
+    printf 'x' >> "$work/dl/$1"
+    expect_fail 'a changed archive' "upstream archive $1 does not match its $2" "${@:3}"
+    rm "$work/dl/$1"
+    expect_fail 'a missing archive' "missing upstream archive $1" "${@:3}"
+}
 cp "$work/dl/tool-1.tar.gz" "$tmp/tool.saved"
-printf 'x' >> "$work/dl/tool-1.tar.gz"
-expect_fail 'a changed archive' 'upstream archive tool-1.tar.gz does not match its recorded SHA-256'
-rm "$work/dl/tool-1.tar.gz"
-expect_fail 'a missing archive' 'missing upstream archive tool-1.tar.gz'
+reject_archive tool-1.tar.gz 'recorded SHA-256'
 ln -s "$tmp/tool.saved" "$work/dl/tool-1.tar.gz"
 expect_fail 'a linked archive' 'missing upstream archive tool-1.tar.gz'
 rm "$work/dl/tool-1.tar.gz"
@@ -336,10 +339,7 @@ cmp -s "$tmp/cs/build-info.json" "$tmp/inv/build-info.json" || fail 'missing ver
 grep -Fxq "Complete corresponding source of Deneb 1.2.3, the image built from Deneb" "$tmp/cs/README.txt" ||
     fail 'README does not name the version'
 echo 'PASS: corresponding source holds the archives, trees, configurations and offer'
-printf 'x' >> "$work/dl/musl-1.tar.gz"
-expect_fail 'a changed archive' 'upstream archive musl-1.tar.gz does not match its record' cs
-rm "$work/dl/musl-1.tar.gz"
-expect_fail 'a missing archive' 'missing upstream archive musl-1.tar.gz' cs
+reject_archive musl-1.tar.gz record cs
 cp "$tmp/build/kernel.config" "$tmp/kernel.saved"
 echo 'CONFIG_X=y' >> "$tmp/build/kernel.config"
 expect_fail 'a changed build output' "checksums of $tmp/build do not match" cs

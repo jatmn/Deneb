@@ -514,8 +514,7 @@ static void test_material_paused(void)
     SAMPLE_PAIR(single_step, false, observed.change_target, 0);
     EXPECT_MOTION(workflow_set_temp_cb(NULL), message_is("material.not_parked") && !slider_least);
     EXPECT_RESPONSE_WITH(observed.resume_needs_stop, true, workflow_set_temp_cb, "print.resume_blocked");
-    SAMPLE_FIELDS(observed, resume_needs_stop, false, change_target, 190);
-    assert(!material_actions);
+    EXPECT_AFTER(SAMPLE_FIELDS(observed, resume_needs_stop, false, change_target, 190), !material_actions);
 
     EXPECT_MOTION(heat_in_pause(100), material_actions == 1);
     EXPECT_MOTION(start_move(unload_filament, 101, -1), material_actions == 2);
@@ -574,8 +573,7 @@ static void test_material_pause_ended(void)
 {
     load_in_pause(120, 121);
     observe_operation(121, DENEB_MANUAL_ERROR); /* the nozzle got too cold */
-    observed.nozzle_temp_set = 0;
-    EXPECT_AFTER(workflow_update(), !workflow_state.target_sent && message_is("material.heat_unconfirmed"));
+    EXPECT_INPUT(observed.nozzle_temp_set, 0, workflow_update(), !workflow_state.target_sent && message_is("material.heat_unconfirmed"));
     heat_in_pause(122); /* and Set starts again */
 
     /* Stop from the Web ended the print, first with the nozzle on, then during a load. */
@@ -730,12 +728,9 @@ static void test_jog_rejection_feedback(void)
 int main(void)
 {
     DRIVE_VALUE(observed.connected, true, test_level_plate());
-    test_level_instructions();
-    test_level_restart();
-    test_level_failed_abort(false);
-    test_level_failed_abort(true);
-    test_material_heat();
-    test_material_heat_off();
+    CHECK_FD_CASES(test_level_instructions, test_level_restart);
+    CHECK_FD_INPUTS(test_level_failed_abort, bool, false, true);
+    CHECK_FD_CASES(test_material_heat, test_material_heat_off);
     test_material_load_end(false, false);
     test_material_load_end(true, false);
     test_material_load_end(false, true);

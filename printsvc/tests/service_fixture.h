@@ -44,13 +44,17 @@ typedef char fake_command_t[FAKE_MAX_PAYLOAD + 1];
 
 /* A numbered controller reply has five payload bytes and two CRC digits.
  * The flow parser sees a bare packet, the serial peer terminates the line. */
-FIXTURE_SEQUENCE(inline void format_sync_packet(char code, uint8_t seq, uint8_t space, char out[static 8]), out && code,
-    assert(snprintf(out, 8, "%c%02X%02X", code, seq, space) == 5),
-    assert(snprintf(out + 5, 3, "%02X", deneb_crc8((const uint8_t *)out, 5)) == 2))
+static inline void format_sync_packet(char code, uint8_t seq, uint8_t space, char out[static 8])
+{
+    EXPECT_GIVEN(out && code, snprintf(out, 8, "%c%02X%02X", code, seq, space) == 5);
+    assert(snprintf(out + 5, 3, "%02X", deneb_crc8((const uint8_t *)out, 5)) == 2);
+}
 
-FIXTURE_SEQUENCE(inline void format_sync_line(char code, uint8_t seq, uint8_t space, char out[static 9]), out && code,
-    format_sync_packet(code, seq, space, out),
-    memcpy(out + 7, "\n", 2))
+static inline void format_sync_line(char code, uint8_t seq, uint8_t space, char out[static 9])
+{
+    format_sync_packet(code, seq, space, out);
+    memcpy(out + 7, "\n", 2);
+}
 
 FIXTURE_MEASUREMENT(inline int open_controller_peer(int *service_fd),
     FIXTURE_SOCKET_PAIR(wire, SOCK_STREAM | SOCK_NONBLOCK),

@@ -80,12 +80,7 @@ FIXTURE_SEQUENCE(void tick(lv_display_t *display), display,
     advance_ui(250),
     lv_refr_now(display))
 
-/* Look up the requested label after the refresh has rebuilt the page. */
-#define EXPECT_TICK_LABEL(display, label, expected) do { \
-    tick(display); \
-    assert_label((label), (expected)); \
-} while (0)
-
+#define STATUS_FRAME(display, ...) EXPECT_FRAME(tick(display), __VA_ARGS__)
 #define EXPECT_TICK(display, effect) EXPECT_SCREEN(tick(display), effect)
 #define EXPECT_TICK_WITH(display, field, value, effect) \
     EXPECT_SCREEN_WITH(observed.field, value, tick(display), effect)
@@ -106,18 +101,6 @@ FIXTURE_SEQUENCE(void show_language(lv_display_t *display, size_t i),
     display && i < sizeof(languages) / sizeof(languages[0]),
     AFTER_OK(locale_set(languages[i].code), screen_mgr_rebuild_stack()),
     tick(display))
-
-/* With no refresh the checks sample the frame produced by the last action. */
-FIXTURE_SEQUENCE(void expect_status(lv_display_t *refresh, const char *state, const char *file), refresh || state || file,
-    STEP_WHEN(refresh, tick(refresh)),
-    STEP_WHEN(state, assert_label(state_label, state));
-    STEP_WHEN(file, assert_label(file_label, file)))
-
-FIXTURE_SEQUENCE(void expect_readings(lv_display_t *display, const char *state, const char *file,
-                                      const char *nozzle, const char *bed), nozzle,
-    expect_status(display, state, file),
-    assert_label(nozzle_temp_label, nozzle);
-    STEP_WHEN(bed, assert_label(bed_temp_label, bed)))
 
 #ifndef DENEB_STATUS_ONLY
 static lv_obj_t *material_page(void) { return lv_obj_create(NULL); }
@@ -181,16 +164,15 @@ static void check_pause_buttons(lv_display_t *display)
         EXPECT_TICK(display, pause_blocked());
         assert(!strncmp(lv_label_get_text(file_label), locale_get("print.resume"),
                         strlen(locale_get("print.resume"))));
-        AFTER_DELAY(observed.last_update_ms, 250, EXPECT_TICK(display, !pause_blocked()));
-        assert_label(file_label, observed.filename);
+        AFTER_DELAY(observed.last_update_ms, 250,
+                    EXPECT_FRAME(EXPECT_TICK(display, !pause_blocked()), {file_label, observed.filename}));
     }
     /* Now the service asks what was loaded. That is no failure, and Resume stays. */
     tap_with_reply(pause_resume_btn, DENEB_COMMAND_MATERIAL);
     reply = 0;
     EXPECT_FLAG(resumes == before + 3, true, showing(screen_material_confirm.name));
     screen_mgr_pop();
-    EXPECT_TICK(display, !pause_blocked());
-    assert_label(file_label, observed.filename);
+    EXPECT_FRAME(EXPECT_TICK(display, !pause_blocked()), {file_label, observed.filename});
     DRIVE_VALUE(resumes, before, EXPECT_TICK_WITH(display, connected, false, lv_obj_is_hidden(material_btn)));
 }
 
@@ -282,7 +264,7 @@ static void check_refusal(lv_display_t *display)
     EXPECT_SCREEN(screen_mgr_pop(), observed.has_error && !acknowledgements);
 
     ack = acknowledge_refusal(DENEB_COMMAND_UNCONFIRMED);
-    EXPECT_TICK_LABEL(display, refusal_line(ack, 1), "refusal.unconfirmed");
+    STATUS_FRAME(display, {refusal_line(ack, 1), "refusal.unconfirmed"});
     send_click(ack);
     screen_mgr_pop();
     EXPECT_AFTER(ack = open_refusal(), lv_obj_is_disabled(ack) && acknowledgements == 1);
@@ -292,7 +274,7 @@ static void check_refusal(lv_display_t *display)
     assert_label(refusal_line(ack, 1), "refusal.failed");
     AFTER_DELAY(observed.last_update_ms, 1, screen_mgr_pop());
     ack = acknowledge_refusal(0);
-    EXPECT_TICK_LABEL(display, refusal_line(ack, 1), "refusal.wait");
+    STATUS_FRAME(display, {refusal_line(ack, 1), "refusal.wait"});
     assert(observed.has_error && acknowledgements == 3);
     DRIVE_VALUE(observed.file_refusal_id, 0, fault_kind("thermal_fault", "thermal"));
     EXPECT_TICK(display, screen_mgr_depth() == 1 && observed.has_error);
@@ -385,8 +367,7 @@ static void check_fault_poll(lv_display_t *display)
     EXPECT_HANDLED(display, "storage_fault", "storage", "failed to open job file", 0, showing("error.title"));
     EXPECT_HANDLED(display, "command_fault", "command", "M204 on line 21", 5,
                    showing("refusal.title") && screen_mgr_depth() == 3);
-    EXPECT_AFTER(observed.connected = false, poll_fault(display) && showing("below"));
-    assert(!poll_fault(display));
+    EXPECT_AFTER(observed.connected = false, poll_fault(display) && showing("below") && !poll_fault(display));
     EXPECT_AND_POP(observed.connected = true, poll_fault(display) && showing("refusal.title"));
     EXPECT_AFTER(observed.connected = false, !poll_fault(display));
     EXPECT_AFTER(observed.connected = true, !poll_fault(display) && showing("below"));
@@ -445,15 +426,12 @@ static void check_job_details(lv_display_t *display)
             EXPECT_FLAG(previous.y2 < key.y1 && previous.y2 < value.y1, true, key.y2 <= card.y2 && value.y2 <= card.y2);
             previous = value;
         }
-        assert_label(material_label, "PETG");
-        assert_label(time_total_label, "596523:14:07");
-        assert_label(time_left_label, "1:01:06");
+        CHECK_FRAME({material_label, "PETG"}, {time_total_label, "596523:14:07"}, {time_left_label, "1:01:06"});
     }
     locale_deinit();
     screen_mgr_rebuild_stack();
-    DRIVE_PAIR(observed.time_total, 0, observed.job_material[0], 0, EXPECT_TICK_LABEL(display, material_label, "--"));
-    assert_label(time_total_label, "--:--");
-    assert_label(time_left_label, "1:01:06");
+    SAMPLE_PAIR(observed.time_total, 0, observed.job_material[0], 0);
+    STATUS_FRAME(display, {material_label, "--"}, {time_total_label, "--:--"}, {time_left_label, "1:01:06"});
 }
 
 #ifdef DENEB_STATUS_ONLY
@@ -474,8 +452,8 @@ static void check_notice(lv_display_t *display)
         fitted_caption(notice_row(languages[i].notice, languages[i].run));
 
         observed = (printer_state_t){.connected = true, .has_error = true};
-        DRIVE_TEXT(observed.error_key, "controller_unavailable", expect_status(display, languages[i].offline, NULL));
-        DRIVE_TEXT(observed.error_key, "thermal_fault", expect_status(display, NULL, languages[i].last));
+        DRIVE_TEXT(observed.error_key, "controller_unavailable", STATUS_FRAME(display, {state_label, languages[i].offline}));
+        DRIVE_TEXT(observed.error_key, "thermal_fault", STATUS_FRAME(display, {file_label, languages[i].last}));
         observed = saved;
     }
     locale_deinit();
@@ -533,19 +511,16 @@ static void check_fault_updates(lv_display_t *display)
         {"", "", "", "status.error", "error.other"},
     ) {
         fault_kind(reports[i].key, reports[i].category);
-        DRIVE_TEXT(observed.error_detail, reports[i].detail, EXPECT_TICK_LABEL(display, er_code_label, reports[i].heading));
+        DRIVE_TEXT(observed.error_detail, reports[i].detail, STATUS_FRAME(display, {er_code_label, reports[i].heading}));
         assert(!lv_obj_get_scroll_y(lv_obj_get_parent(er_desc_label)));
-        assert_label(er_desc_label, reports[i].detail);
-        assert_label(er_action_label, reports[i].advice);
+        CHECK_FRAME({er_desc_label, reports[i].detail}, {er_action_label, reports[i].advice});
     }
-    DRIVE_VALUE(observed.connected, false, EXPECT_TICK_LABEL(display, er_code_label, "status.lost"));
-    assert_label(er_desc_label, "");
-    assert_label(er_action_label, "error.lost");
+    DRIVE_VALUE(observed.connected, false,
+        STATUS_FRAME(display, {er_code_label, "status.lost"}, {er_desc_label, ""}, {er_action_label, "error.lost"}));
     SAMPLE_FIELDS(observed, connected, true, has_error, false);
-    EXPECT_TICK_LABEL(display, er_code_label, "error.cleared");
-    assert_label(er_action_label, "error.recheck");
+    STATUS_FRAME(display, {er_code_label, "error.cleared"}, {er_action_label, "error.recheck"});
     DRIVE_VALUE(observed.has_error, true, fault_kind("endstop_fault", "motion"));
-    EXPECT_TICK_LABEL(display, er_action_label, "error.motion");
+    STATUS_FRAME(display, {er_action_label, "error.motion"});
     assert_steady(display);
 }
 #endif
@@ -565,8 +540,7 @@ int main(void)
     assert(!unlink(DENEB_ACTIVITY_PATH));
     EXPECT_TICK(display, lv_obj_is_hidden(remote_badge));
 #endif
-    expect_status(NULL, WAIT_KEY, "status.no_file");
-    assert_label(progress_label, "0%");
+    CHECK_FRAME({state_label, WAIT_KEY}, {file_label, "status.no_file"}, {progress_label, "0%"});
 #ifdef DENEB_STATUS_ONLY
     assert(!pause_resume_btn && !stop_btn);
     lv_obj_t *checks = lv_obj_get_parent(notice_row("preview.status_only", "preview.run_checks"));
@@ -574,11 +548,11 @@ int main(void)
 #else
     check_controls(true, true);
 #endif
-    expect_readings(display, WAIT_KEY, NULL, "-- / --", NULL);
+    STATUS_FRAME(display, {state_label, WAIT_KEY}, {nozzle_temp_label, "-- / --"});
     assert_steady(display);
 
     SAMPLE_FIELDS(observed, connected, true, nozzle_temp_cur, 21.2f);
-    expect_readings(display, "status.idle", NULL, "21 / 0 \u00b0C", NULL);
+    STATUS_FRAME(display, {state_label, "status.idle"}, {nozzle_temp_label, "21 / 0 \u00b0C"});
 #ifndef DENEB_STATUS_ONLY
     check_refusal(display);
     check_fault_poll(display);
@@ -593,8 +567,8 @@ int main(void)
     ) {
         SAMPLE_FIELDS(observed, nozzle_temp_missing, gaps[i].nozzle, bed_temp_missing, gaps[i].bed);
         SAMPLE_FIELDS_WHEN(!gaps[i].nozzle && !gaps[i].bed, observed, has_error, false, error_key[0], 0);
-        expect_readings(display, NULL, NULL, gaps[i].nozzle ? missing : "21 / 0 \u00b0C",
-                        gaps[i].bed ? missing : "0 / 0 \u00b0C");
+        STATUS_FRAME(display, {nozzle_temp_label, gaps[i].nozzle ? missing : "21 / 0 \u00b0C"},
+                     {bed_temp_label, gaps[i].bed ? missing : "0 / 0 \u00b0C"});
         if (!i)
             assert_steady(display);
     }
@@ -602,20 +576,21 @@ int main(void)
 #ifdef DENEB_STATUS_ONLY
     observed.has_error = true;
     DRIVE_TEXT(observed.error_key, "controller_unavailable",
-               expect_readings(display, "status.offline", NULL, "-- / --", "-- / --"));
+        STATUS_FRAME(display, {state_label, "status.offline"}, {nozzle_temp_label, "-- / --"}, {bed_temp_label, "-- / --"}));
     strcpy(observed.error_key, "thermal_fault");
     DRIVE_VALUE(observed.bed_temp_cur, 19.2f,
-        expect_readings(display, "status.error", "preview.last_temps", "21 / 0 \u00b0C", "19 / 0 \u00b0C"));
+        STATUS_FRAME(display, {state_label, "status.error"}, {file_label, "preview.last_temps"},
+                     {nozzle_temp_label, "21 / 0 \u00b0C"}, {bed_temp_label, "19 / 0 \u00b0C"}));
     assert_steady(display);
     SAMPLE_FIELDS(observed, has_error, false, error_key[0], 0);
-    expect_readings(display, "status.idle", "status.no_file", "21 / 0 \u00b0C", NULL);
+    STATUS_FRAME(display, {state_label, "status.idle"}, {file_label, "status.no_file"}, {nozzle_temp_label, "21 / 0 \u00b0C"});
 #endif
     observed.is_printing = true;
     SAMPLE_FIELDS(observed, nozzle_temp_cur, 197.2f, nozzle_temp_set, 205.0f);
     SAMPLE_FIELDS(observed, bed_temp_cur, 61.2f, bed_temp_set, 65.0f);
     SAMPLE_FIELDS(observed, progress, 42.1f, time_left, 3666);
-    DRIVE_TEXT(observed.filename, "calibration.ufp", expect_status(display, "status.printing", "calibration.ufp"));
-    assert_label(time_left_label, "1:01:06");
+    DRIVE_TEXT(observed.filename, "calibration.ufp",
+        STATUS_FRAME(display, {state_label, "status.printing"}, {file_label, "calibration.ufp"}, {time_left_label, "1:01:06"}));
     check_progress(42);
 #ifdef DENEB_STATUS_ONLY
     assert(!pause_resume_btn && !stop_btn);
@@ -635,7 +610,7 @@ int main(void)
     assert_steady(display);
 
     SAMPLE_FIELDS(observed, progress, 43.0f, nozzle_temp_cur, 197.6f);
-    ADVANCE_THEN(observed.time_left, -1, EXPECT_TICK_LABEL(display, nozzle_temp_label, "198 / 205 \u00b0C"));
+    ADVANCE_THEN(observed.time_left, -1, STATUS_FRAME(display, {nozzle_temp_label, "198 / 205 \u00b0C"}));
     check_progress(43);
     assert_label(time_left_label, "1:01:05");
 
@@ -648,8 +623,7 @@ int main(void)
     EXPECT_TICK(display, !lv_obj_is_hidden(warning_btn));
     assert(lv_obj_get_y(warning_btn) >= lv_obj_get_y(cloud_badge) + lv_obj_get_height(cloud_badge));
     EXPECT_LABEL(state_label, "status.printing", !stop_blocked());
-    EXPECT_CLICK(warning_btn, showing("status.job_warning"));
-    assert_label(warning_text, observed.job_warning);
+    EXPECT_FRAME(EXPECT_CLICK(warning_btn, showing("status.job_warning")), {warning_text, observed.job_warning});
     EXPECT_SCREEN(screen_mgr_pop(), !pauses && !resumes && !stops && !lv_obj_is_hidden(warning_btn));
     send_click(warning_btn);
     DRIVE_VALUE(observed.has_error, true, fault_kind("thermal_fault", "thermal"));
@@ -658,10 +632,8 @@ int main(void)
     assert_no_job_details();
     assert_label(state_label, "error.details");
     check_controls(true, false);
-    EXPECT_CLICK(state_badge, screen_mgr_depth() == 2);
-    assert_label(er_code_label, "thermal_fault");
-    assert_label(er_desc_label, observed.error_detail);
-    assert_label(er_action_label, "error.thermal");
+    EXPECT_FRAME(EXPECT_CLICK(state_badge, screen_mgr_depth() == 2),
+                 {er_code_label, "thermal_fault"}, {er_desc_label, observed.error_detail}, {er_action_label, "error.thermal"});
     lv_obj_update_layout(error_screen);
     WITH_WIDGET(card, child_at(error_screen, 0), dismiss, -1);
     assert(lv_obj_get_y(dismiss) + lv_obj_get_height(dismiss) <= lv_obj_get_content_height(card));
@@ -676,10 +648,10 @@ int main(void)
     DRIVE_VALUE(observed.connected, false, tick(display));
     assert_no_job_details();
 #ifndef DENEB_STATUS_ONLY
-    expect_status(NULL, "status.lost", "status.unknown_job");
+    CHECK_FRAME({state_label, "status.lost"}, {file_label, "status.unknown_job"});
     EXPECT_FLAG(lv_obj_is_hidden(cloud_badge), true, lv_obj_is_hidden(warning_btn));
     SAMPLE_FIELDS(observed, connected, true, is_printing, false);
-    DRIVE_VALUE(observed.progress, 0, expect_status(display, "status.idle", "status.unknown_job"));
+    DRIVE_VALUE(observed.progress, 0, STATUS_FRAME(display, {state_label, "status.idle"}, {file_label, "status.unknown_job"}));
     EXPECT_FLAG(lv_obj_is_hidden(cloud_badge), true, lv_obj_is_hidden(warning_btn));
     observed.job_warning[0] = 0;
     lv_tick_inc(10000);
@@ -689,7 +661,7 @@ int main(void)
 #endif
     assert_label(file_label, "status.no_file");
     check_progress(0);
-    DRIVE_VALUE(observed.connected, true, expect_status(display, NULL, "calibration.ufp"));
+    DRIVE_VALUE(observed.connected, true, STATUS_FRAME(display, {file_label, "calibration.ufp"}));
     check_progress(43);
 
     lv_obj_set_height(file_label, 14);
@@ -701,77 +673,74 @@ int main(void)
     /* A lost Pause reply and unchanged status must not both enable Pause
      * again and erase the warning. Stop stays independent. */
     tap_with_reply(pause_resume_btn, DENEB_COMMAND_UNCONFIRMED);
-    expect_status(display, "status.printing", "print.pause - print.unconfirmed");
+    STATUS_FRAME(display, {state_label, "status.printing"}, {file_label, "print.pause - print.unconfirmed"});
     check_controls(true, false);
     EXPECT_CLICK(pause_resume_btn, pauses == 1);
     WITH_OVERRIDE(lose_link, true, false, send_click(stop_btn));
-    expect_status(display, "status.lost", NULL);
+    STATUS_FRAME(display, {state_label, "status.lost"});
     EXPECT_CLICK(stop_btn, !stops);
     observed.connected = true;
-    AFTER_DELAY(observed.last_update_ms, 1, expect_status(display, NULL, "print.pause - print.unconfirmed"));
+    AFTER_DELAY(observed.last_update_ms, 1, STATUS_FRAME(display, {file_label, "print.pause - print.unconfirmed"}));
     CHECK_THEN(!pause_blocked(), tap_with_reply(pause_resume_btn, -1));
-    expect_status(display, NULL, "print.pause - print.failed");
+    STATUS_FRAME(display, {file_label, "print.pause - print.failed"});
     DRIVE_TEXT(observed.uuid, "replacement", EXPECT_CLICK(stop_btn, !stops));
     EXPECT_TICK(display, strstr(lv_label_get_text(file_label), "..."));
 
     tap_with_reply(pause_resume_btn, 0);
-    AFTER_DELAY(observed.last_update_ms, 1, expect_status(display, "print.pausing", NULL));
+    AFTER_DELAY(observed.last_update_ms, 1, STATUS_FRAME(display, {state_label, "print.pausing"}));
     EXPECT_CLICK(pause_resume_btn, pauses == 3 && !stop_blocked());
     AFTER_DELAY(observed.last_update_ms, DENEB_STATUS_STALE_MS,
-                expect_status(display, NULL, "print.pause - print.unconfirmed"));
+                STATUS_FRAME(display, {file_label, "print.pause - print.unconfirmed"}));
     assert(!pause_blocked());
-    DRIVE_TEXT(observed.current_req, "Pausing", expect_status(display, "status.pausing", NULL));
+    DRIVE_TEXT(observed.current_req, "Pausing", STATUS_FRAME(display, {state_label, "status.pausing"}));
     assert(pause_blocked());
     DRIVE_TEXT(observed.current_req, "Paused", SAMPLE_FIELDS(observed, is_printing, false, is_paused, true));
-    DRIVE_VALUE(observed.nozzle_temp_set, 0, expect_status(display, "status.paused", NULL));
-    assert_label(pause_resume_label, "print.resume");
+    DRIVE_VALUE(observed.nozzle_temp_set, 0,
+        STATUS_FRAME(display, {state_label, "status.paused"}, {pause_resume_label, "print.resume"}));
     DRIVE_VALUE(observed.resume_needs_stop, true, send_click(pause_resume_btn));
-    EXPECT_TICK(display, !resumes && pause_blocked() && !stop_blocked());
-    assert_label(file_label, "print.resume_blocked");
+    EXPECT_FRAME(EXPECT_TICK(display, !resumes && pause_blocked() && !stop_blocked()), {file_label, "print.resume_blocked"});
     EXPECT_TICK_WITH(display, resume_needs_stop, false, !pause_blocked());
     tap_with_reply(pause_resume_btn, -1);
-    AFTER_DELAY(observed.last_update_ms, 1, expect_status(display, NULL, "print.resume - print.failed"));
+    AFTER_DELAY(observed.last_update_ms, 1, STATUS_FRAME(display, {file_label, "print.resume - print.failed"}));
     CHECK_THEN(!stop_blocked(), tap_with_reply(pause_resume_btn, 0));
-    EXPECT_TICK(display, resumes == 2);
-    assert_label(state_label, "print.resuming");
+    EXPECT_FRAME(EXPECT_TICK(display, resumes == 2), {state_label, "print.resuming"});
     DRIVE_TEXT(observed.current_req, "Prepare", SAMPLE_FIELDS(observed, is_printing, true, is_paused, false));
     /* A tap on the old Resume button must not become Pause. */
     EXPECT_CLICK(pause_resume_btn, pauses == 3 && resumes == 2);
     tick(display);
     /* Nothing to resume to yet. Pause waits, Stop does not. */
-    DRIVE_VALUE(observed.pause_unavailable, true, EXPECT_TICK_LABEL(display, pause_resume_label, "print.pause"));
+    DRIVE_VALUE(observed.pause_unavailable, true, STATUS_FRAME(display, {pause_resume_label, "print.pause"}));
     check_controls(true, false);
     EXPECT_CLICK(pause_resume_btn, pauses == 3);
     EXPECT_TICK_WITH(display, pause_unavailable, false, !pause_blocked());
     check_stop_question(display);
     EXPECT_SCREEN_WITH(reply, DENEB_COMMAND_UNCONFIRMED, answer("print.stop"), !asking() && stops == 1);
-    expect_status(display, "status.printing", "print.stop - print.unconfirmed");
+    STATUS_FRAME(display, {state_label, "status.printing"}, {file_label, "print.stop - print.unconfirmed"});
     EXPECT_CLICK(stop_btn, stops == 1);
     AFTER_DELAY(observed.last_update_ms, 1, EXPECT_TICK(display, !stop_blocked()));
     /* The answer was given. Another try does not ask again. */
     EXPECT_CLICK_WITH(stop_btn, reply, BACKEND_STOP_QUEUE_UNCLEARED, stops == 2 && stop_blocked());
-    expect_status(NULL, "print.stopping", "print.queue_uncleared");
+    CHECK_FRAME({state_label, "print.stopping"}, {file_label, "print.queue_uncleared"});
 #endif
-    DRIVE_TEXT(observed.current_req, "Abort", expect_status(display, "status.cooling", NULL));
+    DRIVE_TEXT(observed.current_req, "Abort", STATUS_FRAME(display, {state_label, "status.cooling"}));
     assert_no_job_details();
 #ifndef DENEB_STATUS_ONLY
     assert_label(file_label, "print.queue_uncleared");
 #endif
     observed.has_error = true;
 #ifdef DENEB_STATUS_ONLY
-    EXPECT_TICK_LABEL(display, state_label, "status.error");
+    STATUS_FRAME(display, {state_label, "status.error"});
 #else
-    EXPECT_TICK_LABEL(display, state_label, "error.details");
+    STATUS_FRAME(display, {state_label, "error.details"});
 
     /* Queue cleanup failed independently of aborting the print. Keep the
      * warning through idle, then retire it for the next job. */
     observed = (printer_state_t){.connected = true};
-    DRIVE_VALUE(stopping, false, expect_status(display, NULL, "print.queue_uncleared"));
+    DRIVE_VALUE(stopping, false, STATUS_FRAME(display, {file_label, "print.queue_uncleared"}));
     WITH_OVERRIDE(heating, true, false, tap_with_reply(stop_btn, DENEB_COMMAND_NOTHING_STOPPED));
-    EXPECT_TICK(display, stops == 3);
-    assert_label(file_label, "print.queue_uncleared");
+    EXPECT_FRAME(EXPECT_TICK(display, stops == 3), {file_label, "print.queue_uncleared"});
     observed.is_printing = true;
-    DRIVE_TEXT(observed.filename, "new.gcode", expect_status(display, NULL, "new.gcode"));
+    DRIVE_TEXT(observed.filename, "new.gcode", STATUS_FRAME(display, {file_label, "new.gcode"}));
 
     /* No question while a fault is reported or for manual heating. */
     observed.has_error = true;
@@ -788,7 +757,7 @@ int main(void)
     for (unsigned sent = 6; sent <= 7; ++sent) {
         EXPECT_CLICK(stop_btn, !asking() && stops == sent);
         for (unsigned ms = 0; ms <= 2 * DENEB_STATUS_STALE_MS; ms += 500) {
-            expect_status(display, "status.preparing", "status.no_file");
+            STATUS_FRAME(display, {state_label, "status.preparing"}, {file_label, "status.no_file"});
             EXPECT_FLAG(stop_blocked(), false, pause_blocked());
             observed.last_update_ms += 500;
         }
@@ -798,10 +767,10 @@ int main(void)
 #endif
     observed = (printer_state_t){0};
     SAMPLE_PAIR(stopping, false, stops, 0);
-    AFTER_OK(locale_set("nl"), screen_mgr_rebuild_stack());
-    expect_status(NULL, locale_get(WAIT_KEY), "Geen bestand geladen");
-    EXPECT_TICK_LABEL(display, state_label, locale_get(WAIT_KEY));
-    DRIVE_VALUE(observed.connected, true, expect_status(display, "Inactief", "Geen bestand geladen"));
+    AFTER_OK(locale_set("nl"),
+        EXPECT_FRAME(screen_mgr_rebuild_stack(), {state_label, locale_get(WAIT_KEY)}, {file_label, "Geen bestand geladen"}));
+    STATUS_FRAME(display, {state_label, locale_get(WAIT_KEY)});
+    DRIVE_VALUE(observed.connected, true, STATUS_FRAME(display, {state_label, "Inactief"}, {file_label, "Geen bestand geladen"}));
     assert_steady(display);
 
     /* A delayed synchronous flush is part of both the transition and

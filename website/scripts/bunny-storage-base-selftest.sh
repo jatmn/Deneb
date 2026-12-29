@@ -3,8 +3,7 @@
 
 set -euo pipefail
 
-root="$(cd -- "$(dirname -- "$0")/.." && pwd)"
-helper="${root}/scripts/bunny-storage-base.sh"
+helper="$(dirname -- "$0")/bunny-storage-base.sh"
 
 check() {
     local base="$1" want="$1/deneb3d" suffix got

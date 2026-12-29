@@ -144,8 +144,7 @@ static void test_print_temperature(void)
     int writer = hold_exclusive(open("profiles", O_DIRECTORY | O_RDONLY));
     assert(deneb_print_profile_material_print_temp(imported) == -1 && !close(writer));
     EXPECT_OVERRIDE(change_on_close, true, false, deneb_print_profile_material_print_temp(imported) == -1);
-    card_current = true;
-    EXPECT_AFTER(catalog_row(imported, 0, NULL), !deneb_print_profile_material_print_temp(imported) && !leases);
+    EXPECT_INPUT(card_current, true, catalog_row(imported, 0, NULL), !deneb_print_profile_material_print_temp(imported) && !leases);
     EXPECT_OVERRIDE(card_ready, false, true, deneb_print_profile_material_print_temp(imported) <= 0 && !leases);
     assert(!rmdir("profiles"));
 }
@@ -233,8 +232,7 @@ static void test_newer_builtin(void)
         expect_builtin_temp(210);
         *states[i] = !*states[i];
     }
-    fail_next_read = true;
-    assert(deneb_print_profile_material_print_temp(black) == 210 && !fail_next_read && !leases);
+    EXPECT_AFTER(fail_next_read = true, deneb_print_profile_material_print_temp(black) == 210 && !fail_next_read && !leases);
     for (unsigned check = 1; check <= 3; ++check) {
         EXPECT_AFTER(lose_at = check, deneb_print_profile_material_print_temp(black) == 210 && !card_current && !leases);
         card_current = true;
@@ -305,8 +303,7 @@ static void test_catalog_guid_limit(void)
 
 static void use_path(bool here)
 {
-    char directory[512];
-    assert(getcwd(directory, sizeof(directory)) && !setenv("PATH", here ? directory : "/dev/null", 1));
+    FIXTURE_OUTPUT(char directory[512], getcwd(directory, sizeof(directory)) && !setenv("PATH", here ? directory : "/dev/null", 1));
 }
 
 /* NULL leaves the nozzle record alone and "" explicitly clears it. */
@@ -404,8 +401,7 @@ static void test_material_save(const material_browser_t *b, const deneb_material
     }
     deneb_material_record_t invalid = *entry;
     invalid.guid[0] = '\'';
-    char assignment[128];
-    assert(deneb_print_profile_material_assignment(invalid.guid, assignment, sizeof(assignment)) < 0);
+    FIXTURE_OUTPUT(char assignment[128], deneb_print_profile_material_assignment(invalid.guid, assignment, sizeof(assignment)) < 0);
     assert(browser_save(b, &invalid, selected, false) == -1);
     catalog_row(id, 0, NULL);
     check_save(b, entry, selected, MATERIAL_STALE);
@@ -580,8 +576,7 @@ static void test_incomplete_names(void)
         /* The installed USB import parses in a child and stores the record. */
         write_incomplete(i, 'd', fixtures[i]);
         int fd = open("fixture.xml", O_RDONLY);
-        deneb_material_record_t record;
-        assert(fd >= 0 && !deneb_material_catalog_parse_record_fd(fd, &record) && !close(fd));
+        FIXTURE_OUTPUT(deneb_material_record_t record, fd >= 0 && !deneb_material_catalog_parse_record_fd(fd, &record) && !close(fd));
         assert(!record.brand[0] && !record.type[0] && !record.color[0]);
         assert(!deneb_material_catalog_store_record(&record, "profiles") && !leases);
         check_identity_record(record.guid);
@@ -671,8 +666,7 @@ int main(void)
     assert(deneb_material_catalog_build_response(&known, 1, "profiles", &stock, &length) < 0);
     assert(!stock && !fail_after_profile && !fail_next_read && !leases);
     EXPECT_AFTER(browser_load(&b), !b.unavailable && b.count == deneb_print_profile_material_choice_count() + 1);
-    unsigned last = find_brand(&b, "Sample");
-    assert(!strcmp(browser_row(&b, 0), "Generic"));
+    FIXTURE_RESULT(unsigned last, find_brand(&b, "Sample"), !strcmp(browser_row(&b, 0), "Generic"));
     EXPECT_FLAG(browser_row(&b, 1), false, !strcmp(browser_row(&b, last), "Sample"));
     EXPECT_AFTER(b.filter[b.depth++] = last, !browser_row(&b, 0) && !strcmp(browser_row(&b, last), "PLA"));
     b.filter[b.depth++] = last;

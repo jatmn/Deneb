@@ -14,7 +14,6 @@ static psa_status_t fixture_generate_random(uint8_t *out, size_t len);
 #undef psa_generate_random
 #undef mbedtls_ssl_write
 #include "../../common/tests/fixture_file.h"
-#include "../../common/tests/fixture_fd.h"
 #include "digital_factory_transfer.h"
 
 #ifdef DENEB_IMAGE_STORAGE
@@ -501,10 +500,8 @@ int main(void)
     FIXTURE_LINE(dir, 256, "%s/deneb-df-response.XXXXXX", tmp ? tmp : "/tmp");
     assert(mkdtemp(dir) && chdir(dir) == 0);
     assert(setenv("PATH", "/nonexistent", 1) == 0); /* Use built-in UCI/IP fallbacks. */
-    test_job_filename();
-    test_local_http();
-    test_coalesced_reply(false);
-    test_coalesced_reply(true);
+    CHECK_FD_CASES(test_job_filename, test_local_http);
+    CHECK_FD_INPUTS(test_coalesced_reply, bool, false, true);
     test_status_and_plate_removal();
 #ifdef DENEB_IMAGE_STORAGE
     test_transfer_lifetime();

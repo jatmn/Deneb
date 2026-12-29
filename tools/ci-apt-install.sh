@@ -189,7 +189,6 @@ case " $* " in
 esac
 exit 0
 STUB
-    chmod +x "$work/bin/apt-get"
     cat > "$work/bin/dpkg-query" <<'STUB'
 #!/bin/sh
 pkg=''
@@ -199,7 +198,7 @@ case " ${INSTALLED_PKGS:-} " in
     *) exit 1 ;;
 esac
 STUB
-    chmod +x "$work/bin/dpkg-query"
+    chmod +x "$work/bin/apt-get" "$work/bin/dpkg-query"
     export APT_LOG="$work/log"
 
     archive=http://archive.ubuntu.com/ubuntu

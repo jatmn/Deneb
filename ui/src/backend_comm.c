@@ -92,22 +92,6 @@ deneb_print_context_flags_t backend_get_print_display_context(
 int backend_has_active_print_context(void) { return state.native_active; }
 int backend_has_stoppable_print_context(void) { return state.native_stop_allowed; }
 int backend_has_abort_print_context(void) { return deneb_print_req_is_abort(state.current_req); }
-deneb_print_backend_t backend_get_print_backend(void) { return backend_route.backend; }
-const char *backend_get_print_backend_name(void) { return deneb_print_backend_name(backend_route.backend); }
-const char *backend_get_print_backend_status_url(void) { return backend_route.status_url; }
-const char *backend_get_print_backend_command_url(void) { return backend_route.command_url; }
-int backend_is_ready(void) { return state.connected && !state.has_error; }
-int backend_print_start_allowed(void)
-{
-    return deneb_status_state_print_start_allowed(&state);
-}
-int backend_manual_action_allowed(void)
-{
-    return !deneb_status_state_manual_busy(&state) &&
-        deneb_print_manual_action_allowed(state.connected, state.has_error,
-                                             state.is_paused,
-                                             state.is_printing);
-}
 int backend_is_stop_print_inflight(void) { return 0; }
 int backend_send_gcode(const char *gcode) { (void)gcode; return 0; }
 int backend_send_gcodes(const char *const *gcodes, size_t count) { (void)gcodes; (void)count; state.manual_id = ++stub_operation_id; state.manual_state = DENEB_MANUAL_COMPLETE; return 0; }
@@ -523,6 +507,8 @@ int backend_has_abort_print_context(void)
         &state, backend_is_stop_print_inflight());
 }
 
+#endif
+
 deneb_print_backend_t backend_get_print_backend(void)
 {
     return backend_route.backend;
@@ -561,6 +547,7 @@ int backend_manual_action_allowed(void)
                                              state.is_printing);
 }
 
+#ifndef BACKEND_COMM_STUB
 int backend_is_stop_print_inflight(void)
 {
     struct timespec ts;

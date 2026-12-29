@@ -380,8 +380,7 @@ static void test_lost_light_command(void)
             check_light_warning(page, "Light unknown. Choose On or Off.");
             lv_slider_set_value(page.slider, 40, LV_ANIM_OFF);
             lv_obj_send_event(page.slider, LV_EVENT_RELEASED, NULL);
-            deneb_frame_light_state_t saved;
-            assert(light_calls == 1 && !deneb_frame_light_read_saved_state(&saved));
+            FIXTURE_OUTPUT(deneb_frame_light_state_t saved, light_calls == 1 && !deneb_frame_light_read_saved_state(&saved));
             CHECK_THEN(saved.enabled && saved.brightness == 63, lv_slider_set_value(page.slider, 63, LV_ANIM_OFF));
         }
         EXPECT_CLICK_WITH(page.on, lost_light_call, 0, light_calls == 2 && !strcmp(light_command[1], "M142 w161"));
@@ -464,8 +463,7 @@ static void test_setup(void)
     check_storage_message(DENEB_SD_EMPTY, "cannot prepare");
     EXPECT_SCREEN_WITH(inserted, 100, check_storage_message(DENEB_SD_CHANGED, "keep its files"), !confirmations);
     DRIVE_VALUE(supported, true, click(-1, "Next"));
-    check_setup_reformat(true);
-    check_setup_reformat(false);
+    CHECK_FD_INPUTS(check_setup_reformat, bool, true, false);
     click(-2, "Back");
     DRIVE_VALUE(supported, false, click(-1, "Next"));
     COUNT_EVENT(inserted, click(-3, "Use as is"));
@@ -536,8 +534,7 @@ static void test_setup(void)
     assert(fixture_missing(DENEB_FRAME_LIGHT_ENABLED_UCI_KEY));
     CHECK_THEN(fixture_missing(DENEB_FRAME_LIGHT_BRIGHTNESS_UCI_KEY), choose_light(true));
     fresh_process("--restart");
-    test_lost_light_command();
-    test_light_recovery();
+    CHECK_FD_CASES(test_lost_light_command, test_light_recovery);
     fresh_process("--restart-off"); /* The commit succeeded but its reply was lost. */
     CLEAN_PATHS({unlink, ".uci/deneb"}, {rmdir, ".uci"}, {unlink, "deneb.frame_light"},
                 {unlink, DENEB_FRAME_LIGHT_ENABLED_UCI_KEY}, {unlink, DENEB_FRAME_LIGHT_BRIGHTNESS_UCI_KEY},
@@ -605,7 +602,7 @@ int main(int argc, char **argv)
         alarm(3);
         return FIXTURE_REPLY(!deneb_main(1, args) && !restart_mode, 0);
     }
-    FIXTURE_OUTPUT(char tmp[] = "./setup-XXXXXX", mkdtemp(tmp) && !chdir(tmp) && !mkdir(DENEB_SETUP_DIR, 0700));
+    FIXTURE_TREE(tmp, "./setup", DENEB_SETUP_DIR);
     create_uci();
     /* Collect the commit elsewhere after a successful set and commit. */
     EXPECT_AFTER(lose_status = 2,

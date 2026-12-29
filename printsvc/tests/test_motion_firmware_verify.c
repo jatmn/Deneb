@@ -676,12 +676,10 @@ FIXTURE_MEASUREMENT(uint8_t *prefill_reset_pipe(int reset_pipe[2], uint8_t value
     enum { slot = 4096 },
     FIXTURE_RESULT(int capacity, fcntl(reset_pipe[1], F_GETPIPE_SZ), capacity >= slot);
     uint8_t *fill = fixture_alloc((size_t)capacity);
-    memset(fill, value, (size_t)capacity);
-    assert(write(reset_pipe[1], fill, (size_t)capacity) == capacity);
+    EXPECT_AFTER(memset(fill, value, (size_t)capacity), write(reset_pipe[1], fill, (size_t)capacity) == capacity);
     assert(write(reset_pipe[1], fill, slot) < 0 && (errno == EAGAIN || errno == EWOULDBLOCK));
     /* Free one full page slot and fill 4095 bytes of it, leaving 1 byte free. */
-    read_exact(reset_pipe[0], fill, slot);
-    assert(write(reset_pipe[1], fill, slot - 1) == slot - 1);
+    EXPECT_AFTER(read_exact(reset_pipe[0], fill, slot), write(reset_pipe[1], fill, slot - 1) == slot - 1);
     *filled = (size_t)capacity - 1,
     fill)
 
@@ -1117,8 +1115,7 @@ static void installed_repair_tests(const char *writer, const char *plain,
         run_repair(&writer_peer, NULL, cuts[i].fault, "", POWER_CUT);
         EXPECT_FLAG(fixture_missing(receipt), true, count_marks(root) == 1);
         if (cuts[i].differs) {
-            run_repair(&verify, NULL, none, cuts[i].differs, 10);
-            assert(repair.leaves == 0 && count_marks(root) == 1);
+            EXPECT_AFTER(run_repair(&verify, NULL, none, cuts[i].differs, 10), repair.leaves == 0 && count_marks(root) == 1);
             run_repair(&writer_peer, NULL, none, program_ok, 0);
             assert(repair.resets == 6 && repair.programs == REPAIR_PAGES + 1);
         } else {
@@ -1157,8 +1154,7 @@ static void installed_repair_tests(const char *writer, const char *plain,
         EXPECT_AFTER(expect_receipt(hex, receipt, hash, DENEB_MOTION_FW_CACHE_MATCH), unlink(receipt) == 0);
     }
     /* The last one had its receipt, so nothing cleared its marks. */
-    assert(count_marks(root) == 3);
-    memcpy(flash, carried, sizeof(carried));
+    CHECK_THEN(count_marks(root) == 3, memcpy(flash, carried, sizeof(carried)));
     EXPECT_AFTER(run_repair(&verify, NULL, none, readback_ok, 0), count_marks(root) == 0 && unlink(receipt) == 0);
 
     /* Three failed writes, each in its own way, use up the attempts. Then

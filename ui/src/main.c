@@ -79,77 +79,106 @@ bool print_conflict_close_if_answered(void);
 #if defined(DENEB_IMAGE_ADMIN) && !defined(DENEB_STATUS_ONLY)
 #include "digital_factory_transfer.h"
 void screen_mgr_transfer_example(deneb_df_transfer_t example);
-extern const screen_ops_t screen_lan_example;
-extern const screen_ops_t screen_warn_example, screen_reject_example;
-extern const screen_ops_t screen_scan_example, screen_admin_example, screen_web_pair_example;
-/* Declare the installed pages and render them in the same order from one list.
- * Multiple transfer states use the real status page. */
-#define INSTALLED_PAGES(EXAMPLE, EXISTING) \
-    EXAMPLE("print-from-usb", screen_print_usb_example) \
-    EXISTING("cloud-receiving-status", screen_status) \
-    EXISTING("cloud-transfer-failed", screen_status) \
-    EXISTING("cloud-transfer-unconfirmed", screen_status) \
-    EXAMPLE("saved-jobs", screen_saved_jobs_example) \
-    EXAMPLE("saved-job-review", screen_saved_review_example) \
-    EXAMPLE("saved-job-delete", screen_saved_delete_example) \
-    EXAMPLE("saved-job-unconfirmed", screen_saved_delete_unknown_example) \
-    EXAMPLE("print-folder", screen_print_folder_example) \
-    EXAMPLE("print-import", screen_print_import_example) \
-    EXAMPLE("jog-plate", screen_jog_blocked_example) \
-    EXAMPLE("temperature-pending", screen_temp_pending_example) \
-    EXAMPLE("temperature-unconfirmed", screen_temp_unconfirmed_example) \
-    EXISTING("level-plate", screen_level) \
-    EXAMPLE("level-wheel", screen_level_wheel_example) \
-    EXAMPLE("plate-removal", screen_plate_example) \
-    EXAMPLE("plate-cooling", screen_plate_cooling_example) \
-    EXAMPLE("setup-welcome", screen_setup_welcome_example) \
-    EXAMPLE("setup-ready", screen_setup_ready_example) \
-    EXAMPLE("setup-card", screen_setup_card_example) \
-    EXAMPLE("replace-card", screen_replace_card_example) \
-    EXAMPLE("setup-network", screen_setup_network_example) \
-    EXAMPLE("setup-unsaved", screen_setup_unsaved_example) \
-    EXAMPLE("format-card", screen_format_card_example) \
-    EXAMPLE("printer-id", screen_printer_id_example) \
-    EXAMPLE("wifi-keyboard", screen_wifi_keyboard_example) \
-    EXAMPLE("wifi-save", screen_wifi_save_example) \
-    EXAMPLE("wifi-forget", screen_wifi_forget_example) \
-    EXAMPLE("wifi-time-sync", screen_wifi_time_sync_example) \
-    EXAMPLE("ethernet-time-sync", screen_eth_time_sync_example) \
-    EXAMPLE("digital-factory-pin", screen_df_pin_example) \
-    EXAMPLE("digital-factory-timeout", screen_df_timeout_example) \
-    EXAMPLE("digital-factory-retry", screen_df_retry_example) \
-    EXAMPLE("digital-factory-disconnect", screen_df_disconnect_example) \
-    EXAMPLE("digital-factory-no-link", screen_df_exited_example) \
-    EXAMPLE("material-confirm", screen_material_confirm_example) \
-    EXAMPLE("nozzle-confirm", screen_nozzle_confirm_example) \
-    EXAMPLE("move-material", screen_material_move_example) \
-    EXAMPLE("change-material", screen_material_change_example) \
-    EXAMPLE("load-steps", screen_material_steps_example) \
-    EXAMPLE("touch-sounds", screen_touch_sound_example) \
-    EXAMPLE("startup-melody-off", screen_melody_off_example) \
-    EXAMPLE("startup-melody-on", screen_melody_on_example) \
-    EXAMPLE("settings-sound", screen_settings_sound_example)
-
-#define DECLARE_PAGE(slug, ops) extern const screen_ops_t ops;
-#define EXISTING_PAGE(slug, ops)
-INSTALLED_PAGES(DECLARE_PAGE, EXISTING_PAGE)
-#undef EXISTING_PAGE
-#undef DECLARE_PAGE
-extern const screen_ops_t screen_nozzle_size_example;
 void status_show_lan_badge_example(void);
 void diagnostics_show_lan_button(void);
 #endif
-extern const screen_ops_t screen_about_example, screen_digital_factory_example;
-extern const screen_ops_t screen_frame_example;
-extern const screen_ops_t screen_print_conflict_example;
-extern const screen_ops_t screen_print_review_example;
-extern const screen_ops_t screen_notice_interrupted_example, screen_notice_update_example;
-extern const screen_ops_t screen_notice_heat_off_example;
-extern const screen_ops_t screen_job_warning_example;
 extern const screen_ops_t screen_stop;
-extern const screen_ops_t screen_refusal_example, screen_refusal_waiting_example;
-extern const screen_ops_t screen_refusal_unconfirmed_example, screen_refusal_failed_example;
-extern const screen_ops_t screen_material_brand_example, screen_material_color_example;
+
+/* Declare examples and capture pages in one order across build modes.
+ * Multiple job and transfer states use the real status page. */
+#define CATALOG(PAGE, EXAMPLE, JOB, IMAGE, BASIC) \
+    PAGE("status", status) \
+    JOB(PAGE("printing", status)) \
+    JOB(PAGE("paused", status)) \
+    JOB(PAGE("stop-print", stop)) \
+    JOB(EXAMPLE("job-warning", job_warning)) \
+    JOB(EXAMPLE("file-refused", refusal)) \
+    JOB(EXAMPLE("file-refused-waiting", refusal_waiting)) \
+    JOB(EXAMPLE("file-refused-unconfirmed", refusal_unconfirmed)) \
+    JOB(EXAMPLE("file-refused-failed", refusal_failed)) \
+    IMAGE(EXAMPLE("print-from-usb", print_usb)) \
+    IMAGE(PAGE("cloud-receiving-status", status)) \
+    IMAGE(PAGE("cloud-transfer-failed", status)) \
+    IMAGE(PAGE("cloud-transfer-unconfirmed", status)) \
+    IMAGE(EXAMPLE("saved-jobs", saved_jobs)) \
+    IMAGE(EXAMPLE("saved-job-review", saved_review)) \
+    IMAGE(EXAMPLE("saved-job-delete", saved_delete)) \
+    IMAGE(EXAMPLE("saved-job-unconfirmed", saved_delete_unknown)) \
+    IMAGE(EXAMPLE("print-folder", print_folder)) \
+    IMAGE(EXAMPLE("print-import", print_import)) \
+    IMAGE(EXAMPLE("jog-plate", jog_blocked)) \
+    IMAGE(EXAMPLE("temperature-pending", temp_pending)) \
+    IMAGE(EXAMPLE("temperature-unconfirmed", temp_unconfirmed)) \
+    IMAGE(PAGE("level-plate", level)) \
+    IMAGE(EXAMPLE("level-wheel", level_wheel)) \
+    IMAGE(EXAMPLE("plate-removal", plate)) \
+    IMAGE(EXAMPLE("plate-cooling", plate_cooling)) \
+    IMAGE(EXAMPLE("setup-welcome", setup_welcome)) \
+    IMAGE(EXAMPLE("setup-ready", setup_ready)) \
+    IMAGE(EXAMPLE("setup-card", setup_card)) \
+    IMAGE(EXAMPLE("replace-card", replace_card)) \
+    IMAGE(EXAMPLE("setup-network", setup_network)) \
+    IMAGE(EXAMPLE("setup-unsaved", setup_unsaved)) \
+    IMAGE(EXAMPLE("format-card", format_card)) \
+    IMAGE(EXAMPLE("printer-id", printer_id)) \
+    IMAGE(EXAMPLE("wifi-keyboard", wifi_keyboard)) \
+    IMAGE(EXAMPLE("wifi-save", wifi_save)) \
+    IMAGE(EXAMPLE("wifi-forget", wifi_forget)) \
+    IMAGE(EXAMPLE("wifi-time-sync", wifi_time_sync)) \
+    IMAGE(EXAMPLE("ethernet-time-sync", eth_time_sync)) \
+    IMAGE(EXAMPLE("digital-factory-pin", df_pin)) \
+    IMAGE(EXAMPLE("digital-factory-timeout", df_timeout)) \
+    IMAGE(EXAMPLE("digital-factory-retry", df_retry)) \
+    IMAGE(EXAMPLE("digital-factory-disconnect", df_disconnect)) \
+    IMAGE(EXAMPLE("digital-factory-no-link", df_exited)) \
+    IMAGE(EXAMPLE("material-confirm", material_confirm)) \
+    IMAGE(EXAMPLE("nozzle-confirm", nozzle_confirm)) \
+    IMAGE(EXAMPLE("move-material", material_move)) \
+    IMAGE(EXAMPLE("change-material", material_change)) \
+    IMAGE(EXAMPLE("load-steps", material_steps)) \
+    IMAGE(EXAMPLE("touch-sounds", touch_sound)) \
+    IMAGE(EXAMPLE("startup-melody-off", melody_off)) \
+    IMAGE(EXAMPLE("startup-melody-on", melody_on)) \
+    IMAGE(EXAMPLE("settings-sound", settings_sound)) \
+    BASIC(PAGE("print-from-usb", print)) \
+    EXAMPLE("print-review", print_review) \
+    EXAMPLE("print-conflict", print_conflict) \
+    EXAMPLE("print-interrupted", notice_interrupted) \
+    EXAMPLE("heaters-off", notice_heat_off) \
+    EXAMPLE("firmware-updated", notice_update) \
+    PAGE("material", material) \
+    EXAMPLE("set-material", material_brand) \
+    EXAMPLE("set-material-color", material_color) \
+    PAGE("maintenance", maintenance) \
+    PAGE("temperature", temp) \
+    PAGE("update-firmware", update) \
+    PAGE("manual-control", jog) \
+    PAGE("level-build-plate", level) \
+    PAGE("diagnostics", diagnostics) \
+    IMAGE(EXAMPLE("lan-history", lan)) \
+    IMAGE(EXAMPLE("gcode-warnings-warn", warn)) \
+    IMAGE(EXAMPLE("gcode-warnings-reject", reject)) \
+    IMAGE(EXAMPLE("update-scan", scan)) \
+    IMAGE(EXAMPLE("access-storage", admin)) \
+    IMAGE(EXAMPLE("web-pairing-code", web_pair)) \
+    PAGE("settings", settings) \
+    PAGE("language", language) \
+    IMAGE(EXAMPLE("nozzle-size", nozzle_size)) \
+    BASIC(PAGE("nozzle-size", nozzle_size)) \
+    PAGE("network", network) \
+    EXAMPLE("digital-factory", digital_factory) \
+    EXAMPLE("frame-lighting", frame) \
+    PAGE("factory-reset", factory_reset) \
+    EXAMPLE("about", about) \
+    PAGE("error", error_example)
+
+#define INCLUDE_PAGE(entry) entry
+#define OMIT_PAGE(entry)
+#define DECLARE_EXAMPLE(slug, id) extern const screen_ops_t screen_##id##_example;
+#define EXISTING_PAGE(slug, id)
+CATALOG(EXISTING_PAGE, DECLARE_EXAMPLE, INCLUDE_PAGE, INCLUDE_PAGE, INCLUDE_PAGE)
+#undef EXISTING_PAGE
+#undef DECLARE_EXAMPLE
 void screen_network_set_catalog_placeholder_mode(int enabled);
 #if defined(DENEB_IMAGE_ADMIN) && !defined(DENEB_RAM_PREVIEW)
 extern const screen_ops_t screen_home_example;
@@ -536,60 +565,20 @@ static int run_screenshot_catalog(const char *dir, const char *only_slug)
 
     const screenshot_screen_t screens[] = {
         {"home", NULL}, /* Capture the current root without navigating. */
-        {"status", &screen_status},
-#ifndef DENEB_STATUS_ONLY
-        {"printing", &screen_status},
-        {"paused", &screen_status},
-        {"stop-print", &screen_stop},
-        {"job-warning", &screen_job_warning_example},
-        {"file-refused", &screen_refusal_example},
-        {"file-refused-waiting", &screen_refusal_waiting_example},
-        {"file-refused-unconfirmed", &screen_refusal_unconfirmed_example},
-        {"file-refused-failed", &screen_refusal_failed_example},
-#endif
-#if defined(DENEB_IMAGE_ADMIN) && !defined(DENEB_STATUS_ONLY)
-#define CATALOG_PAGE(slug, ops) {slug, &ops},
-        INSTALLED_PAGES(CATALOG_PAGE, CATALOG_PAGE)
-#undef CATALOG_PAGE
-#undef INSTALLED_PAGES
+#define PAGE(slug, id) {slug, &screen_##id},
+#define EXAMPLE(slug, id) PAGE(slug, id##_example)
+#ifdef DENEB_STATUS_ONLY
+        CATALOG(PAGE, EXAMPLE, OMIT_PAGE, OMIT_PAGE, INCLUDE_PAGE)
+#elif defined(DENEB_IMAGE_ADMIN)
+        CATALOG(PAGE, EXAMPLE, INCLUDE_PAGE, INCLUDE_PAGE, OMIT_PAGE)
 #else
-        {"print-from-usb", &screen_print},
+        CATALOG(PAGE, EXAMPLE, INCLUDE_PAGE, OMIT_PAGE, INCLUDE_PAGE)
 #endif
-        {"print-review", &screen_print_review_example},
-        {"print-conflict", &screen_print_conflict_example},
-        {"print-interrupted", &screen_notice_interrupted_example},
-        {"heaters-off", &screen_notice_heat_off_example},
-        {"firmware-updated", &screen_notice_update_example},
-        {"material", &screen_material},
-        {"set-material", &screen_material_brand_example},
-        {"set-material-color", &screen_material_color_example},
-        {"maintenance", &screen_maintenance},
-        {"temperature", &screen_temp},
-        {"update-firmware", &screen_update},
-        {"manual-control", &screen_jog},
-        {"level-build-plate", &screen_level},
-        {"diagnostics", &screen_diagnostics},
-#if defined(DENEB_IMAGE_ADMIN) && !defined(DENEB_STATUS_ONLY)
-        {"lan-history", &screen_lan_example},
-        {"gcode-warnings-warn", &screen_warn_example},
-        {"gcode-warnings-reject", &screen_reject_example},
-        {"update-scan", &screen_scan_example},
-        {"access-storage", &screen_admin_example},
-        {"web-pairing-code", &screen_web_pair_example},
-#endif
-        {"settings", &screen_settings},
-        {"language", &screen_language},
-#if defined(DENEB_IMAGE_ADMIN) && !defined(DENEB_STATUS_ONLY)
-        {"nozzle-size", &screen_nozzle_size_example},
-#else
-        {"nozzle-size", &screen_nozzle_size},
-#endif
-        {"network", &screen_network},
-        {"digital-factory", &screen_digital_factory_example},
-        {"frame-lighting", &screen_frame_example},
-        {"factory-reset", &screen_factory_reset},
-        {"about", &screen_about_example},
-        {"error", &screen_error_example},
+#undef EXAMPLE
+#undef PAGE
+#undef INCLUDE_PAGE
+#undef OMIT_PAGE
+#undef CATALOG
     };
 
     if (only_slug && strcmp(only_slug, "all") == 0)

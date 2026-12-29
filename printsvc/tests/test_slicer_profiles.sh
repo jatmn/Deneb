@@ -36,16 +36,16 @@ section() {
         found' "$ini"
 }
 
-ini_value() {
-    sed -n "s/^$2 = //p; s/^$2 =\$//p" "$1"
-}
-
-json_value() {
-    sed -n "s/^    \"$2\": \"\\(.*\\)\",\$/\\1/p; s/^    \"$2\": \"\\(.*\\)\"\$/\\1/p" "$1"
-}
-
-json_list() {
-    sed -n "s/^    \"$2\": \\[\\(.*\\)\\],\$/\\1/p" "$1" | tr -d ' "'
+# Each preset is an INI section or one JSON file. OrcaSlicer stores
+# the nozzle diameter and the bed shape as lists, all other values as strings.
+value() {
+    case "${file##*.}:$1" in
+        ini:*) sed -n "s/^$1 = //p; s/^$1 =\$//p" "$file" ;;
+        json:nozzle_diameter|json:printable_area)
+            sed -n "s/^    \"$1\": \\[\\(.*\\)\\],\$/\\1/p" "$file" | tr -d ' "' ;;
+        json:*) sed -n "s/^    \"$1\": \"\\(.*\\)\",\$/\\1/p; s/^    \"$1\": \"\\(.*\\)\"\$/\\1/p" "$file" ;;
+        *) fail "unknown preset $file" ;;
+    esac
 }
 
 expect() {
@@ -64,20 +64,15 @@ render() {
     esac
     awk -v diameter="$diameter" -v type="$type" -v bed="$bed" -v nozzle="$nozzle" '
         # A brace left in the result fails the check below.
-        function chain(body,    lead, parts, rest, n, k, e, value, found) {
-            lead = "filament_type[initial_extruder]=~/"
-            value = ""
-            found = 0
+        function chain(body,    parts, n, k, letters, value, found) {
             n = split(body, parts, /[{]elsif /)
             for (k = 1; k <= n; k++) {
-                if (substr(parts[k], 1, length(lead)) != lead)
+                if (!sub(/^filament_type\[initial_extruder\]=~\//, "", parts[k]) ||
+                        !match(parts[k], /^[A-Z]+([|][A-Z]+)*\/[}]/))
                     return "{"
-                rest = substr(parts[k], length(lead) + 1)
-                e = index(rest, "/}")
-                if (!e || substr(rest, 1, e - 1) !~ /^[A-Z]+([|][A-Z]+)*$/)
-                    return "{"
-                if (!found && type ~ ("^(" substr(rest, 1, e - 1) ")$")) {
-                    value = substr(rest, e + 2)
+                letters = substr(parts[k], 1, RLENGTH - 2)
+                if (!found && type ~ ("^(" letters ")$")) {
+                    value = substr(parts[k], RLENGTH + 1)
                     found = 1
                 }
             }
@@ -186,67 +181,72 @@ MATERIALS
     cat "$tmp/start.gcode" "$tmp/end.gcode" >"$tmp/$label.templates"
 }
 
+setting() {
+    expect "$preset $1" "$(value "$2")" "$3"
+}
+
+machine() {
+    setting nozzle nozzle_diameter "$n"
+    setting bed "$1" "$shape"
+    setting height "$2" 205
+    setting flavor gcode_flavor marlin
+    case "$file" in
+        *.ini) setting binary binary_gcode 0 ;;
+    esac
+    setting 'relative E' use_relative_e_distances 0
+    setting 'firmware retract' use_firmware_retraction 0
+}
+
 sections=$(grep -c '^\[printer:' "$ini")
 expect "PrusaSlicer printer sections" "$sections" 4
 for n in $nozzles; do
-    section "$n" >"$tmp/prusa-$n.ini"
-    [ -s "$tmp/prusa-$n.ini" ] || fail "missing PrusaSlicer $n nozzle section"
-    p=$tmp/prusa-$n.ini
-    expect "PrusaSlicer $n nozzle" "$(ini_value "$p" nozzle_diameter)" "$n"
-    expect "PrusaSlicer $n bed" "$(ini_value "$p" bed_shape)" "$shape"
-    expect "PrusaSlicer $n height" "$(ini_value "$p" max_print_height)" 205
-    expect "PrusaSlicer $n flavor" "$(ini_value "$p" gcode_flavor)" marlin
-    expect "PrusaSlicer $n binary" "$(ini_value "$p" binary_gcode)" 0
-    expect "PrusaSlicer $n relative E" "$(ini_value "$p" use_relative_e_distances)" 0
-    expect "PrusaSlicer $n firmware retract" "$(ini_value "$p" use_firmware_retraction)" 0
-    expect "PrusaSlicer $n M73" "$(ini_value "$p" remaining_times)" 0
-    expect "PrusaSlicer $n limits" "$(ini_value "$p" machine_limits_usage)" time_estimate_only
+    file=$tmp/prusa-$n.ini
+    preset="PrusaSlicer $n"
+    section "$n" >"$file"
+    [ -s "$file" ] || fail "missing $preset nozzle section"
+    machine bed_shape max_print_height
+    setting M73 remaining_times 0
+    setting limits machine_limits_usage time_estimate_only
     for key in before_layer_gcode layer_gcode toolchange_gcode between_objects_gcode \
         color_change_gcode pause_print_gcode template_custom_gcode; do
-        grep -qx "$key =" "$p" || fail "PrusaSlicer $n $key must be empty"
+        grep -qx "$key =" "$file" || fail "$preset $key must be empty"
     done
-    check_templates "prusa-$n" "$(ini_value "$p" start_gcode)" "$(ini_value "$p" end_gcode)" "$n"
+    check_templates "prusa-$n" "$(value start_gcode)" "$(value end_gcode)" "$n"
     cmp -s "$tmp/prusa-0.25.templates" "$tmp/prusa-$n.templates" ||
-        fail "PrusaSlicer $n templates differ"
+        fail "$preset templates differ"
 done
 
 for n in $nozzles; do
-    j=$profiles/orcaslicer/deneb-um2plus-connect-$n.json
-    [ -f "$j" ] || fail "missing OrcaSlicer $n nozzle preset"
-    expect "OrcaSlicer $n name" "$(json_value "$j" name)" "Deneb UM2+ Connect $n nozzle"
-    expect "OrcaSlicer $n type" "$(json_value "$j" type)" machine
+    file=$profiles/orcaslicer/deneb-um2plus-connect-$n.json
+    preset="OrcaSlicer $n"
+    [ -f "$file" ] || fail "missing $preset nozzle preset"
+    setting name name "Deneb UM2+ Connect $n nozzle"
+    setting type type machine
     # OrcaSlicer's GUI import skips a preset without a parseable version.
-    expect "OrcaSlicer $n version" "$(json_value "$j" version)" 2.5.4
-    expect "OrcaSlicer $n settings id" "$(json_value "$j" printer_settings_id)" \
-        "Deneb UM2+ Connect $n nozzle"
-    expect "OrcaSlicer $n nozzle" "$(json_list "$j" nozzle_diameter)" "$n"
-    expect "OrcaSlicer $n bed" "$(json_list "$j" printable_area)" "$shape"
-    expect "OrcaSlicer $n height" "$(json_value "$j" printable_height)" 205
-    expect "OrcaSlicer $n flavor" "$(json_value "$j" gcode_flavor)" marlin
-    expect "OrcaSlicer $n relative E" "$(json_value "$j" use_relative_e_distances)" 0
-    expect "OrcaSlicer $n firmware retract" "$(json_value "$j" use_firmware_retraction)" 0
-    expect "OrcaSlicer $n M73" "$(json_value "$j" disable_m73)" 1
-    expect "OrcaSlicer $n limits" "$(json_value "$j" emit_machine_limits_to_gcode)" 0
+    setting version version 2.5.4
+    setting 'settings id' printer_settings_id "Deneb UM2+ Connect $n nozzle"
+    machine printable_area printable_height
+    setting M73 disable_m73 1
+    setting limits emit_machine_limits_to_gcode 0
     for key in before_layer_change_gcode layer_change_gcode change_filament_gcode \
         machine_pause_gcode template_custom_gcode time_lapse_gcode; do
-        grep -q "^    \"$key\": \"\",\\{0,1\\}\$" "$j" || fail "OrcaSlicer $n $key must be empty"
+        grep -q "^    \"$key\": \"\",\\{0,1\\}\$" "$file" || fail "$preset $key must be empty"
     done
-    check_templates "orca-$n" "$(json_value "$j" machine_start_gcode)" \
-        "$(json_value "$j" machine_end_gcode)" "$n"
+    check_templates "orca-$n" "$(value machine_start_gcode)" "$(value machine_end_gcode)" "$n"
     # Both slicers carry the same reviewed sequence.
     cmp -s "$tmp/prusa-$n.templates" "$tmp/orca-$n.templates" ||
-        fail "OrcaSlicer $n templates differ from PrusaSlicer"
+        fail "$preset templates differ from PrusaSlicer"
 done
 
 # OrcaSlicer writes M204 for every nonzero process acceleration.
-process=$profiles/orcaslicer/deneb-um2plus-connect-process.json
-expect "OrcaSlicer process type" "$(json_value "$process" type)" process
-expect "OrcaSlicer process version" "$(json_value "$process" version)" 2.5.4
-expect "OrcaSlicer process settings id" "$(json_value "$process" print_settings_id)" \
-    "Deneb UM2+ Connect base process"
-accelerations=$(grep -c '_acceleration": "0"' "$process")
+file=$profiles/orcaslicer/deneb-um2plus-connect-process.json
+preset="OrcaSlicer process"
+setting type type process
+setting version version 2.5.4
+setting 'settings id' print_settings_id "Deneb UM2+ Connect base process"
+accelerations=$(grep -c '_acceleration": "0"' "$file")
 expect "OrcaSlicer zero accelerations" "$accelerations" 10
-if grep '_acceleration"' "$process" | grep -vq '": "0"'; then
+if grep '_acceleration"' "$file" | grep -vq '": "0"'; then
     fail "OrcaSlicer process sets a nonzero acceleration"
 fi
 

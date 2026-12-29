@@ -647,8 +647,7 @@ static void check_drive_of_start(const printer_state_t idle)
 static void check_unconfirmed_material(void)
 {
     const char *label = deneb_print_profile_material_choice(0)->label;
-    unsigned before = sent_jobs;
-    assert(shows_key("print_conflict.title") && shown("Unknown   /   0.4"));
+    FIXTURE_RESULT(unsigned before, sent_jobs, shows_key("print_conflict.title") && shown("Unknown   /   0.4"));
     EXPECT_BUTTON("print.start", sent_jobs == before && showing("print_conflict.title"));
     conflict_row(locale_get("menu.material"), "Unknown", label, NULL);
     assert(shows_key("print_conflict.check_loaded") && !shows_key("status.nozzle"));
@@ -664,7 +663,7 @@ static const screen_ops_t root = { .name = "root", .create = empty_page };
 static void check_folders(const char *pla)
 {
     unsigned before = sent_jobs;
-    assert(!mkdir("usb/Parts", 0700) && !mkdir("usb/Parts/Blue", 0700));
+    FIXTURE_DIRS("usb/Parts", "usb/Parts/Blue");
     write_job("Parts/Blue/match.gcode", pla, "0.4", NULL);
     put("usb/Parts/Blue/model.ufp", "archive");
     CHECK_THEN(!symlink("Parts", "usb/link"), EXPECT_SCREEN(open_print_files(NULL), shown("Parts") && !shown("link")));
@@ -691,12 +690,11 @@ static void check_folders(const char *pla)
  * list says that it is incomplete. */
 static void check_hidden(void)
 {
-    assert(!mkdir("usb/System Volume Information", 0700) && !mkdir("usb/Visible", 0700));
+    FIXTURE_DIRS("usb/System Volume Information", "usb/Visible");
     put("usb/hidden.gcode", "G1 X1\n");
     hidden_folder = inode("usb/System Volume Information");
     DRIVE_VALUE(hidden_file, inode("usb/hidden.gcode"), open_print_files(NULL));
-    int visible = file_count;
-    assert(shown("Visible") && shown("match.gcode") && !shows_key("update.incomplete"));
+    FIXTURE_RESULT(int visible, file_count, shown("Visible") && shown("match.gcode") && !shows_key("update.incomplete"));
     CHECK_AND_POP(!shown("System Volume Information") && !shown("hidden.gcode"));
 
     hidden_folder = hidden_file = 0;
@@ -727,7 +725,7 @@ static void check_usb_names(void)
     EXPECT_RESULT(print_import_plan("MOVE_BUILDPLATE_DOWN.ufp", &plan), 0,
         print_import_plan("Macro Lens Cap.ufp", &plan) && !strcmp(plan.filename, "Macro Lens Cap.gcode"));
 
-    assert(!mkdir("usb/Lenses", 0700) && !mkdir("usb/Lenses/move_buildplate_up.ufp", 0700));
+    FIXTURE_DIRS("usb/Lenses", "usb/Lenses/move_buildplate_up.ufp");
     put("usb/Lenses/Macro Lens Cap.ufp", "archive");
     put("usb/Lenses/Macro Lens Cap.gcode", "G1 X1\n");
     CHECK_THEN(!mkdir("usb/Lenses/Hidden folder", 0700), put("usb/Lenses/hidden.gcode", "G1 X1\n"));
@@ -818,7 +816,7 @@ static void check_import(void)
     const char *path = DENEB_PRINT_JOB_SPOOL_DIR "/gear.gcode";
     const char *model = ";FLAVOR:Griffin\n; material_guid: 60636bb4-518f-42e7-8237-fe77b194ebe0\n"
                         "; nozzle_size: 0.6\nG1 X1\n";
-    assert(!mkdir("3D", 0700) && !mkdir("usb/Parts", 0700) && !mkdir("local", 0700));
+    FIXTURE_DIRS("3D", "usb/Parts", "local");
     put("receipt", "approved");
     /* A Cura print for a larger printer. */
     write_archive(";PRINT.SIZE.MIN.X:9\n;PRINT.SIZE.MIN.Y:9\n;PRINT.SIZE.MIN.Z:0.2\n"
@@ -1389,8 +1387,8 @@ static void check_action_layout(const char *locales)
 {
     FIXTURE_RESULT(int cwd, open(".", O_RDONLY | O_DIRECTORY), cwd >= 0 && !chdir(locales));
     review.mismatch = true;
-    FOR_FIXTURE_ROWS(i, languages, (const char *), "en", "de", "fr", "nl", "zh-Hans", "en-pirate", "en-1337") {
-        EXPECT_RESULT(locale_set(languages[i]), 0, (!strcmp(locale_get("print.import"), "Save G-code")) == (i == 0));
+    for (size_t i = 0; i < sizeof(panel_catalogs) / sizeof(*panel_catalogs); ++i) {
+        EXPECT_RESULT(locale_set(panel_catalogs[i]), 0, (!strcmp(locale_get("print.import"), "Save G-code")) == (i == 0));
         lv_obj_t *page = laid_out(render_review(true, false));
         lv_area_t start = fitted_button(page, "print.start");
         FIXTURE_RESULT(lv_area_t save, fitted_button(page, "print.import"), start.x2 < save.x1);

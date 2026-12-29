@@ -10,7 +10,7 @@ static const char path[] = "manual.gcode";
 /* What the touchscreen and the Web API read from the service. */
 FIXTURE_MEASUREMENT(deneb_backend_status_state_t report(void),
     static deneb_backend_status_state_t seen,
-    EXPECT_AFTER(fake_observe(&svc, &seen, NULL), seen.heat_off_id == svc.status.heat_off_id),
+    EXPECT_AFTER(fake_observe(&seen, NULL), seen.heat_off_id == svc.status.heat_off_id),
     seen)
 
 /* Writes of f.bad that fail in the serial port of the printer. */
@@ -29,11 +29,11 @@ FIXTURE_ACTION(void run(long long ms), fake_link_open(),
         fake_turn(STEP);
         /* A new notice is a promise about the printer. */
         assert(svc.status.heat_off_id == notice || !svc.status.heat_off_id ||
-               !(f.target[0] || f.target[1]));
+               fake_heaters_off());
     })
 
 FIXTURE_SEQUENCE(void set(const char *line), line,
-    fake_send_ok(&svc, fixture_text(64, "GCODE<[\"%s\"]", line)),
+    fake_send_ok(fixture_text(64, "GCODE<[\"%s\"]", line)),
     run(5 * STEP))
 
 enum initial_heat { COLD = 0, NOZZLE = 1, BED = 2 };
@@ -48,7 +48,7 @@ FIXTURE_SEQUENCE(void start(unsigned heaters), !fake_link_open(),
 
 FIXTURE_SEQUENCE(void material(const char *action, int target, int previous), action && fake_link_open(),
     char frame[176] = {0},
-    fake_send_ok(&svc, material_frame(frame, action, target, previous));
+    fake_send_ok(material_frame(frame, action, target, previous));
     run(STEP))
 
 /* The last use was this long ago. The heaters stay on until 30 minutes after
@@ -56,7 +56,7 @@ FIXTURE_SEQUENCE(void material(const char *action, int target, int previous), ac
 FIXTURE_SEQUENCE(void expect_off(long long idle, double nozzle, double bed), fake_link_open(),
     run(30 * MINUTE - 10 * STEP - idle),
     EXPECT_STATE_AFTER(&svc, f.target[0] == nozzle && f.target[1] == bed && !report().heat_off_id, MANUAL_HEATING);
-    SNAPSHOT_BEFORE(from, f.count, EXPECT_AFTER(run(20 * STEP), !f.target[0] && !f.target[1] && f.count == from + 2));
+    SNAPSHOT_BEFORE(from, f.count, EXPECT_AFTER(run(20 * STEP), fake_heaters_off() && f.count == from + 2));
     assert(!strcmp(f.log[from], "M104 S0") && !strcmp(f.log[from + 1], "M140 S0"));
     assert(svc.status.state == DENEB_PRINT_STATE_IDLE && !svc.status.fault);
     deneb_backend_status_state_t seen = report();
@@ -99,7 +99,7 @@ static void test_confirmation(void)
         f.bad = trouble[i].bad;
         SAMPLE_FIELDS(f, lost, trouble[i].lost, unheard, trouble[i].unheard);
         EXPECT_INPUT(broken_writes, trouble[i].broken, run(40 * STEP), !f.lost && !f.unheard && !broken_writes);
-        EXPECT_STATE_AFTER(&svc, !f.target[0] && !f.target[1] && report().heat_off_id, IDLE);
+        EXPECT_STATE_AFTER(&svc, fake_heaters_off() && report().heat_off_id, IDLE);
         /* The printer works as before. */
         EXPECT_AFTER(set("M140 S50"), f.target[1] == 50 && !report().heat_off_id);
     }
@@ -165,7 +165,7 @@ static void test_commands(void)
             DRIVE_VALUE(rc, deneb_gcode_control_run_file(&svc, path, TEXT_BUFFER(reply)), assert(!unlink(path)));
         }
         run(2 * MINUTE);
-        bool on = f.target[0] || f.target[1];
+        bool on = !fake_heaters_off();
         FAIL_FIXTURE_IF((rc != 0) != (expect == REFUSED) || on != (expect == USE) || on == !!svc.status.heat_off_id,
                         "%s %s: rc %d on %d\n", i % 2 ? "manual" : "macro", line, rc, on);
     }
@@ -190,7 +190,7 @@ static void test_material(void)
      * before the nozzle heats again. */
     size_t from = f.count;
     material("set", 210, 0);
-    EXPECT_AFTER(run(5 * STEP), fake_find(&f, from, "G28 Z") < fake_find(&f, from, "M104 S210") && f.target[0] == 210);
+    EXPECT_AFTER(run(5 * STEP), fake_find(from, "G28 Z") < fake_find(from, "M104 S210") && f.target[0] == 210);
 
     /* A load that starts in the last seconds runs its whole time. It ends
      * with the nozzle off, so there is nothing to tell later. */
@@ -200,7 +200,7 @@ static void test_material(void)
     EXPECT_AFTER(run(MINUTE), svc.gcode_queue_active && f.target[0] == 210);
     ADVANCE_WHILE(fake_now_ms, svc.gcode_queue_active, run(STEP));
     assert(svc.status.manual_state == DENEB_MANUAL_COMPLETE && !f.target[0]);
-    assert(f.fed > fed + 100 && fake_find(&f, from, "M140 S0") == f.count);
+    assert(f.fed > fed + 100 && fake_find(from, "M140 S0") == f.count);
     EXPECT_AFTER(run(60 * MINUTE), !report().heat_off_id && svc.status.state == DENEB_PRINT_STATE_IDLE);
 
     /* The way to the front before a new target may go past the limit. */
@@ -209,7 +209,7 @@ static void test_material(void)
     DRIVE_VALUE(from, f.count, material("set", 210, 200));
     /* The controller is busy, so only the service polls. */
     RUN_STEPS(10, AFTER_DELAY(fake_now_ms, STEP, (void)deneb_print_service_poll_motion(&svc)));
-    EXPECT_AFTER(run(5 * STEP), fake_find(&f, from, "G28 Z") < f.count && fake_find(&f, from, "M104 S0") == f.count);
+    EXPECT_AFTER(run(5 * STEP), fake_find(from, "G28 Z") < f.count && fake_find(from, "M104 S0") == f.count);
     expect_off(5 * STEP, 210, 0);
 
     /* A target in a queue is use as well. */
@@ -234,9 +234,9 @@ static void test_job(void)
     EXPECT_RANGE(int, i, 0, 400, fputs("G1 X20\nG1 X10\n", file) >= 0);
     AFTER_OK(fclose(file), start(NOZZLE));
     expect_off(5 * STEP, 200, 0);
-    fake_send_ok(&svc, "JOB<{\"file\":\"manual.gcode\",\"uuid\":\"12345678-1234-4123-8123-123456789abc\"}");
-    STEP_WHILE(60, !fake_sent(&f, "G1 X20"), run(STEP));
-    CHECK_THEN(fake_sent(&f, "G1 X20") && !report().heat_off_id, fake_send_ok(&svc, "PAUSE<{}"));
+    fake_send_ok("JOB<{\"file\":\"manual.gcode\",\"uuid\":\"12345678-1234-4123-8123-123456789abc\"}");
+    STEP_WHILE(60, !fake_sent("G1 X20"), run(STEP));
+    CHECK_THEN(fake_sent("G1 X20") && !report().heat_off_id, fake_send_ok("PAUSE<{}"));
     EXPECT_AFTER(run(180 * MINUTE), svc.status.state == DENEB_PRINT_STATE_PAUSED && f.target[1] == 60);
     CHECK_THEN(!report().heat_off_id, fake_stop());
     assert(!unlink(path));

@@ -6,7 +6,6 @@
 #include "sd_card.h"
 
 #include "../../common/tests/fixture_file.h"
-#include "../../common/tests/fixture_fd.h"
 #include <semaphore.h>
 
 #define LOGS "card/deneb-logs"
@@ -524,11 +523,8 @@ static void session_tests(void)
 {
     assert(!sem_init(&first_release, 0, 0) && !sem_init(&writer_done, 0, 0));
     CHECK_THEN(deneb_diagnostics_log_open("internal.log") == -1, service_shutdown());
-    queue_recovery();
-    receiver_recovery();
-    exported_summary();
-    change_approval(true);
-    change_approval(false);
+    CHECK_FD_CASES(queue_recovery, receiver_recovery, exported_summary);
+    CHECK_FD_INPUTS(change_approval, bool, true, false);
     stalled_shutdown();
     /* Stall card I/O. A blocking send would deadlock under this load. */
     EXPECT_RESULT(pthread_mutex_lock(&gate), 0, !deneb_diagnostics_log_open(NULL));
@@ -538,8 +534,7 @@ static void session_tests(void)
     CHECK_AND_UNLINK(CURRENT, contains(CURRENT, "event=log_open"));
     /* Each event checks its own lease, including lifecycle events. */
     FIXTURE_RESULT(int before, acquired, attempt() && acquired == before + 3);
-    assert(contains(CURRENT, "event=log_close"));
-    assert(!unlink(CURRENT));
+    CHECK_AND_UNLINK(CURRENT, contains(CURRENT, "event=log_close"));
 }
 #endif
 
@@ -586,8 +581,7 @@ static void recover_first_record(void)
 int main(void)
 {
     umask(0077);
-    char *tmp = fixture_workdir("/tmp/deneb-log-sd");
-    assert(!mkdir("card", 0700) && !mkdir(LOGS, 0700));
+    FIXTURE_TREE(tmp, "/tmp/deneb-log-sd", "card", LOGS);
     AFTER_OK(close(open("approval", O_CREAT | O_EXCL | O_RDWR, 0600)), session_tests());
     recover_first_record();
 
@@ -596,8 +590,7 @@ int main(void)
     DRIVE_VALUE(ready, true, EXPECT_RESULT(rmdir(LOGS), 0, !attempt() && !symlink("..", LOGS)));
     assert(!attempt() && fixture_missing(DENEB_SD_LOG_NAME));
     assert(!unlink(LOGS) && !mkdir(LOGS, 0700));
-    assert(!chmod(LOGS, 0770) && !attempt() && fixture_missing(CURRENT));
-    assert(!chmod(LOGS, 0702) && !attempt() && fixture_missing(CURRENT));
+    EXPECT_RANGE(int, i, 0, 2, !chmod(LOGS, i ? 0702 : 0770) && !attempt() && fixture_missing(CURRENT));
     assert(!chmod(LOGS, 0700));
 
     put("unrelated", "not a log");
@@ -650,8 +643,7 @@ int main(void)
         for (int fault = TAIL_READ; fault <= RENAME; ++fault) {
             SAMPLE_PAIR(fail_tail_read, fault == TAIL_READ, interrupt_copy, fault == COPY);
             fail_move = fault == RENAME ? 2 : 0;
-            assert(!attempt() && !fail_tail_read && !interrupt_copy && !fail_move);
-            assert(bytes(slots[i]) == original);
+            EXPECT_GIVEN(!attempt() && !fail_tail_read && !interrupt_copy && !fail_move, bytes(slots[i]) == original);
             assert(SD_RECORDS(slots[i], {"old record"}, {"last complete record"}, {"partial"}));
         }
 #endif

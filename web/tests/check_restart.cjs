@@ -1,16 +1,14 @@
 // SPDX-License-Identifier: MPL-2.0
 // Only the isolated HTTPS fixture links the recording restart substitute.
 'use strict';
-const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
-const {expectFields, expectJson, expectReplies, expectStatus, expectOutcome,
-    consumeText, inject, primeRequest, afterUnlink} = require('./service_fixture.cjs');
+const {
+    assert, fs, expectFields, expectJson, expectReplies, expectStatus, expectOutcome, consumeText,
+    primeRequest, afterUnlink
+} = require('./service_fixture.cjs');
 const loadScripts = require('./load_scripts.cjs');
 const {expectMatch, expectNow, expectSettled, expectSequence} = loadScripts;
 
-module.exports = async function checkRestart(root, request, web, password, cycle, withLock) {
-    const file = name => path.join(root, name);
+module.exports = async function checkRestart({request, web, file, trigger}, password, cycle, withLock) {
     const lock = file('tmp/deneb-maintenance.lock');
     const pending = file('tmp/deneb-cluster-print-job.json');
     const log = file('simulated-restarts');
@@ -35,7 +33,7 @@ module.exports = async function checkRestart(root, request, web, password, cycle
     await expectReplies(403, tls => send('POST', 'prepare', token, tls), [false, null]);
     expectStatus(await send('POST', 'prepare', ''), 401);
     await expectReplies(400, invalid => send('POST', invalid), ['prepare\n', 'prepare\0', 'restart']);
-    expectStatus(await inject(root, 'short-random-read', ask), 503);
+    expectStatus(await trigger('short-random-read', ask), 503);
     const first = await prepare();
     const second = await prepare();
     for (const offer of [first, second]) await spent(offer);
@@ -57,7 +55,7 @@ module.exports = async function checkRestart(root, request, web, password, cycle
     fs.unlinkSync(clock);
     for (const [cause, status] of [['cold-busy', 409], ['cold-lost', 409], ['fail-worker-start', 503]]) {
         const offer = await prepare();
-        const refused = expectJson(await inject(root, cause, () => send('PUT', offer)), status, cause);
+        const refused = expectJson(await trigger(cause, () => send('PUT', offer)), status, cause);
         assert.equal(refused.outcome, 'rejected', cause);
         await spent(offer);
     }
@@ -122,7 +120,7 @@ module.exports = async function checkRestart(root, request, web, password, cycle
             const temperature = {current: 50, target: 0};
             expectNow(() => Deneb.ui.updateStatus({...idle, bed: {temperature},
                 heads: [{extruders: [{hotend: {temperature}}]}]}), () => button.disabled, false);
-            expectSequence(await inject(root, 'cold-busy', () => Deneb.restartPrinter()), () => calls.splice(0), ['POST']);
+            expectSequence(await trigger('cold-busy', () => Deneb.restartPrinter()), () => calls.splice(0), ['POST']);
             assert.match(fields['restart-result'].textContent, /Restart refused/);
 
             const confirm = context.confirm;

@@ -83,8 +83,7 @@ static void request_code(enum code_request request, char code[17])
         EXPECT_SCREEN(tap("admin.pair"), showing("admin.pair"));
     else
         tap("pair.new");
-    STEP_WHILE(2000, lv_obj_is_disabled(button("pair.new")), tick());
-    assert(!lv_obj_is_disabled(button("pair.new")));
+    EXPECT_SCREEN(STEP_WHILE(2000, lv_obj_is_disabled(button("pair.new")), tick()), !lv_obj_is_disabled(button("pair.new")));
     bool found = find_code(lv_screen_active(), code);
     CHECK_THEN(found == shows_key("pair.hint") && found == !shows_key("pair.failed"), check_layout());
 }
@@ -111,8 +110,7 @@ static const screen_ops_t cover = {.name = "notice.title", .create = cover_creat
 
 int main(int argc, char **argv)
 {
-    char *dir = fixture_workdir("web-pair");
-    assert(argc == 2 && !symlink(argv[1], "locales"));
+    FIXTURE_RESULT(char *dir, fixture_workdir("web-pair"), argc == 2 && !symlink(argv[1], "locales"));
     lv_display_t *display = setup_test_display(create_panel(), finish_frame);
     AFTER_OK(locale_init("en"), open_test_screen(&screen_admin));
 
@@ -155,8 +153,7 @@ int main(int argc, char **argv)
     /* Leaving the page removes the code. A person who wrote it down can
      * still use it. */
     request_code(NEW_CODE, code);
-    EXPECT_SCREEN(screen_mgr_pop(), !find_code(lv_screen_active(), other));
-    assert(web_pair_consume(code));
+    EXPECT_SCREEN(screen_mgr_pop(), !find_code(lv_screen_active(), other) && web_pair_consume(code));
 
     /* A code that arrives after the page has closed stays off the screen. */
     DRIVE_VALUE(hold, WORK_REQUESTED, tap("admin.pair"));
@@ -167,8 +164,8 @@ int main(int argc, char **argv)
     EXPECT_AND_POP(request_code(OPEN_PAIRING, code), web_pair_consume(code));
 
     /* A failure in any language shows no code, and the next attempt works. */
-    FOR_FIXTURE_ROWS(i, languages, (const char *), "en", "de", "fr", "nl", "zh-Hans", "en-pirate", "en-1337") {
-        assert(!locale_set(languages[i]));
+    for (size_t i = 0; i < sizeof(panel_catalogs) / sizeof(*panel_catalogs); ++i) {
+        assert(!locale_set(panel_catalogs[i]));
         CHECK_THEN(!strcmp(locale_get("admin.pair"), "Web UI pairing code") == (i == 0), screen_mgr_rebuild_stack());
         STEP_WHILE(2000, lv_obj_is_disabled(button("admin.pair")), tick());
         assert(!mkdir(DENEB_WEB_PAIR_PATH, 0700));

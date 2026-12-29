@@ -1,15 +1,12 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 /* A packet to the controller gets lost or damaged, and so may its resends. The
  * controller still takes every command once and in order, or the work ends. */
-#define FAKE_EMPTY_QUEUE
 #define FAKE_WORK_FILE "lost.gcode"
 #define UNTIL(condition) \
     POLL_UNTIL(100000, condition, (stop_at_fault(), turn()), fail(__FILE__, __LINE__, "timeout: " #condition))
 #include "fake_connect.h"
 #include "../../common/tests/fixture_fd.h"
 
-static fake_log_t expected; /* every command of the work without any trouble */
-static size_t expected_count;
 static long long duration;  /* and how long it took */
 
 /* The trouble, which is also the message of a test that fails. */
@@ -59,7 +56,7 @@ FIXTURE_SEQUENCE(void turn(void), step > 0 && fake_link_open(),
     long long until = trouble.one_way ? f.quiet_until : f.down_until;
     /* The requests do not keep a controller hot when only its answers are lost. */
     CHECK(!trouble.one_way || !cut_ms || fake_now_ms < cut_ms + 370000 ||
-          (!f.target[FAKE_NOZZLE] && !f.target[FAKE_BED]));
+          fake_heaters_off());
     if (fake_now_ms < until)
         fixture_format(waited, "%s", oldest ? oldest->command : "");
     fake_turn(fake_now_ms + 1000 < until ? 250 : step);
@@ -109,7 +106,7 @@ FIXTURE_SEQUENCE(void stop_print(void), fake_link_open(),
     print_to_move(),
     request("ABORT<{}");
     UNTIL(svc.status.state == DENEB_PRINT_STATE_IDLE);
-    CHECK(!f.target[FAKE_NOZZLE] && !f.target[FAKE_BED]))
+    CHECK(fake_heaters_off()))
 
 FIXTURE_SEQUENCE(void move_by_hand(void), fake_link_open(),
     request("GCODE<[\"G91\",\"G1 Z-20 F600\",\"G1 X10 F6000\",\"G90\"]"),
@@ -123,12 +120,6 @@ static const struct {
 };
 enum { WORKS = sizeof(works) / sizeof(works[0]) };
 _Static_assert(WORKS == 4, "incomplete controller workload");
-
-/* Each run starts with zeroed rows, written once in packet order. */
-FIXTURE_PROBE(bool same_prefix(size_t count),
-    count <= expected_count && count <= f.count && !memcmp(expected, f.log, count * sizeof(*expected)))
-
-FIXTURE_PROBE(bool same_work(void), f.count == expected_count && same_prefix(f.count))
 
 /* Replay the same work through its last answer or until a fault ends it.
  * An interrupted run has no completion time. */
@@ -223,7 +214,7 @@ static bool shut_down(void)
         if (strcmp(f.log[rest - 1], shutdown_lines[0]) && (more == 1 ||
             (strcmp(f.log[rest - 1], shutdown_lines[1]) && strcmp(f.log[rest - 1], shutdown_lines[2]))))
             break;
-    return same_prefix(rest) && !f.target[FAKE_NOZZLE] && !f.target[FAKE_BED];
+    return same_prefix(rest) && fake_heaters_off();
 }
 
 FIXTURE_ACTION(void check_ended(const char *reason), fake_link_open(),
@@ -249,7 +240,7 @@ static void test_limit(void)
         {limit, 0, true}, {limit, 0x04, true}, {limit + 1, 0, false}, {limit + 1, 0x04, false}) {
         FAKE_SESSION(interrupt_move(loss[i].copies, 6, loss[i].bits));
         STEP_WHILE(1000, svc.status.state != DENEB_PRINT_STATE_ERROR, turn());
-        CHECK(!f.copies && fake_sent(&f, f.bad) == loss[i].completes);
+        CHECK(!f.copies && fake_sent(f.bad) == loss[i].completes);
         CHECK((svc.status.state == DENEB_PRINT_STATE_COMPLETE) == loss[i].completes);
         if (!loss[i].completes)
             check_ended("flow control sequence desync");
@@ -269,10 +260,10 @@ static void test_stop_after_loss(void)
         CHECK(svc.flow.handling_resend == (what == REFUSED));
         request("ABORT<{}");
         ADVANCE_WHILE(fake_now_ms, svc.status.state == DENEB_PRINT_STATE_ABORTING, turn());
-        CHECK(fake_sent(&f, interrupted_move) == (what == UNHEARD));
+        CHECK(fake_sent(interrupted_move) == (what == UNHEARD));
         if (what == UNHEARD) {
             CHECK(svc.status.state == DENEB_PRINT_STATE_IDLE);
-            CHECK(!f.target[FAKE_NOZZLE] && !f.target[FAKE_BED]);
+            CHECK(fake_heaters_off());
         } else {
             check_ended("cancelled motion resend refused");
         }
@@ -297,7 +288,7 @@ static void test_shutdown_after_loss(void)
             CHECK(!f.bent && f.target[FAKE_NOZZLE] == 210 && f.target[FAKE_BED] == 60);
             turn();
             check_ended("flow control rejected response");
-            CHECK(!fake_sent(&f, interrupted_move) && svc.fault_shutdown_again == (how == NOT_ALLOWED));
+            CHECK(!fake_sent(interrupted_move) && svc.fault_shutdown_again == (how == NOT_ALLOWED));
             continue;
         }
         DRIVE_VALUE(f.bent, how == UNREADABLE, request("GCODE<[\"M106 S128\"]"));
@@ -311,7 +302,7 @@ static void test_shutdown_after_loss(void)
         check_ended(how == STOP ? "cancelled motion resend refused" :
                        how == FAULT ? "Error:HEATER_ERROR:0" :
                                       "flow control rejected response");
-        CHECK(!fake_sent(&f, interrupted_move) && !fake_sent(&f, "M106 S128"));
+        CHECK(!fake_sent(interrupted_move) && !fake_sent("M106 S128"));
     }
 }
 
@@ -358,7 +349,7 @@ FIXTURE_ACTION(void check_fault(void (*reach)(int), int phase), reach && phase >
  * line is lost or damaged. */
 FIXTURE_SEQUENCE(void reach_line(int missing), missing >= 0 && missing <= 2,
     interrupt_move(missing != 0, 6, missing == 2 ? 0x04 : 0),
-    UNTIL(missing ? !f.copies : fake_sent(&f, interrupted_move)))
+    UNTIL(missing ? !f.copies : fake_sent(interrupted_move)))
 
 /* The service has just started. It may not know the controller's number yet. */
 FIXTURE_SEQUENCE(void reach_start(int early), early >= 0 && early < 4,
@@ -430,7 +421,7 @@ static void test_shutdown_with_late_answers(void)
                 run_for(4000 + 8 * late[i]);
                 /* After a second M401 can be skipped, but not the other two. */
                 CHECK(late[i] == 1000 || (kind < 2 ? shut_down() : !f.moves));
-                CHECK(!f.target[FAKE_NOZZLE] && !f.target[FAKE_BED] && !f.stopped);
+                CHECK(fake_heaters_off() && !f.stopped);
                 CHECK(fake_now_ms - svc.status.head_report_ms < 2000);
             }
         }
@@ -456,7 +447,7 @@ static void test_shutdown_gives_up(void)
             CHECK(fake_now_ms < began + 480000);
         }
         CHECK(last_one < began + 150000 && f.packets <= before + SHUTDOWN_PACKETS);
-        CHECK(!f.target[FAKE_NOZZLE] && !f.target[FAKE_BED]);
+        CHECK(fake_heaters_off());
         RUN_STEPS(2000, turn());
         CHECK(f.packets <= before + SHUTDOWN_PACKETS);
     }
@@ -547,7 +538,7 @@ FIXTURE_SEQUENCE(void test_silence(size_t work), work < WORKS,
                 ends++;
                 modes += !strcmp(waited, "G90") || !strcmp(waited, "M82");
                 ADVANCE_WHILE(fake_now_ms, fake_now_ms < cut_ms + 700000, turn());
-                CHECK(!f.target[FAKE_NOZZLE] && !f.target[FAKE_BED]);
+                CHECK(fake_heaters_off());
             }
             CHECK(unheard <= 20 + trouble.gap / 32000 + (end ? SHUTDOWN_PACKETS : 0));
             CHECK(most <= DENEB_PRINTSVC_STREAM_WINDOW + 3 + DENEB_FLOW_REQUEST_LIMIT);
@@ -573,7 +564,7 @@ static void test_start_without_answers(void)
         FAKE_SESSION(DRIVE_VALUE(first, numbers[i / 2], begin()));
         SAMPLE_FIELDS(f, unheard, refusals ? 1000000 : 0, quiet_until, refusals ? 0 : fake_now_ms + 36000000);
         long long began = fake_now_ms;
-        while (f.target[FAKE_NOZZLE] || f.target[FAKE_BED]) {
+        while (!fake_heaters_off()) {
             CHECK(fake_now_ms <= began + (refusals ? 2000 : 302000));
             turn();
         }
@@ -725,9 +716,7 @@ static void test_interrupted_print(void)
 
 int main(void)
 {
-    install_job(
-        "M190 S60\nM109 S210\nM82\nG92 E0\nG0 X20 Y20 Z0.3 F9000\nG1 X40 Y20 E1 F1500\n"
-        "G1 X40 Y40 E2\nG1 X20 Y40 E3\nG1 X20 Y20 E4\nG0 X30 Y30 Z0.6 F9000\nG1 X50 Y30 E5\n");
+    install_job(WORK_OPENING "G1 X20 Y20 E4\nG0 X30 Y30 Z0.6 F9000\nG1 X50 Y30 E5\n");
     /* Each fault starts a new controller. The same clean command log,
      * duration and packet counts apply to all faults on that work. */
     for (size_t work = 0; work < WORKS; ++work) {

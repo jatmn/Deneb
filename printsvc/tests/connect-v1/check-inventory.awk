@@ -5,11 +5,15 @@ function fail(reason,    where) {
     print where ": " reason > "/dev/stderr"
     failed = 1
 }
+# Each reference entry is code:parameters, with optional response and
+# modern collision. Commands without a response use the defaults below.
 function require_commands(origin, list,    n,i,pair,items) {
     n = split(list, items, " ")
     for (i = 1; i <= n; ++i) {
         split(items[i], pair, ":")
         signature[pair[1]] = origin FS pair[2]
+        if (pair[3] != "") special[pair[1]] = pair[3]
+        if (pair[4] != "") collision[pair[1]] = pair[4]
     }
 }
 # Only these six cells spell out parameter letters. Parse the audit itself
@@ -29,33 +33,21 @@ function audit_parameters(code, cell,    fields,n,i,letters) {
 }
 BEGIN {
     FS = "\t"
-    require_commands("existing", "G0:XYZEF G1:XYZEF G2:XYZEFIJ G3:XYZEFIJ G28:XYZ G90:- G91:- G92:XYZE T0:F")
+    require_commands("existing", "G0:XYZEF G1:XYZEF G2:XYZEFIJ G3:XYZEFIJ G28:XYZ:distance G90:- G91:- G92:XYZE T0:F")
     require_commands("existing", "M17:- M18:XYZE M42:SP M80:- M81:- M82:- M83:- M84:XYZE M92:XYZE")
-    require_commands("existing", "M104:TS M105:- M106:S M107:- M114:- M115:- M119:- M140:S")
+    require_commands("existing", "M104:TS M105:-:temperature M106:S M107:- M114:-:position M115:-:identity M119:-:endstops M140:S")
     require_commands("existing", "M201:XYZE M203:XYZE M204:ST M205:STBXZE M206:XYZ M220:S M221:S")
-    require_commands("existing", "M301:TFPIDiRCQ M302:S M304:FPIDiRCQ M400:- M401:- M999:-")
-    require_commands("added", "M142:w M290:PI M291:RAV M292:TRVP M405:SA M406:- M407:S M998:-")
-    require_commands("added", "M12000:XYZ M12001:XYZ M12003:- M12004:XYZET M12005:TFO M12006:FO")
-    require_commands("added", "M12010:SRV M12020:- M12030:S M12031:- M12032:-")
-    require_commands("host", "G280:S M109:S M117:- M190:S")
+    require_commands("existing", "M301:TFPIDiRCQ M302:S M304:FPIDiRCQ M400:- M401:-:stopped-position:collision-probe M999:-")
+    require_commands("added", "M142:w M290:PI::collision-babystep M291:RAV M292:TRVP")
+    require_commands("added", "M405:SA::collision-width-enable M406:-::collision-width-disable")
+    require_commands("added", "M407:S:angle:collision-width-report M998:-:silent-stop")
+    require_commands("added", "M12000:XYZ M12001:XYZ M12003:-:board M12004:XYZET")
+    require_commands("added", "M12005:TFO:hotend-compensation M12006:FO:bed-compensation")
+    require_commands("added", "M12010:SRV:register M12020:-:power-test M12030:S M12031:-:presence M12032:-:topcap")
+    require_commands("host", "G280:S:prime M109:S:head-wait M117:-:suppress M190:S:bed-wait")
     require_commands("removed", "G4:- G10:- G11:-")
     require_commands("disabled", "M202:XYZE M218:TXYZ")
     require_commands("stub", "M907:-")
-
-    n = split("G28:distance M105:temperature M114:position M115:identity M119:endstops " \
-              "M401:stopped-position M407:angle M998:silent-stop M12003:board " \
-              "M12005:hotend-compensation M12006:bed-compensation M12010:register " \
-              "M12020:power-test M12031:presence M12032:topcap " \
-              "G280:prime M109:head-wait M117:suppress M190:bed-wait", replies, " ")
-    for (i = 1; i <= n; i++) {
-        split(replies[i], pair, ":")
-        special[pair[1]] = pair[2]
-    }
-    collision["M290"] = "collision-babystep"
-    collision["M401"] = "collision-probe"
-    collision["M405"] = "collision-width-enable"
-    collision["M406"] = "collision-width-disable"
-    collision["M407"] = "collision-width-report"
 }
 FILENAME == ARGV[1] {
     if (/^\| Connect-added M-code /) additions = 1

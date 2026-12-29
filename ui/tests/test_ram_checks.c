@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: MPL-2.0 */
+#include "../../common/tests/fixture_fd.h"
 #include "lvgl_fixture.h"
 #include "../src/screens/screen_ram_checks.c"
 /* Included for the built-in table: every check.* line is measured below. */
@@ -277,15 +278,10 @@ int main(int argc, char **argv)
     EXPECT_AFTER(button = tmpfile(), light && button && pipe(events) == 0);
     AFTER_OK(fcntl(events[0], F_SETFL, O_NONBLOCK), pin(light, true));
     start_framebuffer();
-    pass(15);
-    pass(16);
-    failures();
-    translated();
-    check_widths();
-    check_mapping();
+    CHECK_FD_INPUTS(pass, int, 15, 16);
+    CHECK_FD_CASES(failures, translated, check_widths, check_mapping);
     locale_deinit();
-    fb_driver_deinit();
-    lv_deinit();
+    stop_framebuffer();
     AFTER_OK(fclose(light), fclose(button));
     close_fixture_pair(events);
 }

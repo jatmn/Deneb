@@ -9,18 +9,13 @@
 # result stops the boot.
 set -euo pipefail
 
-script_dir=$(cd "$(dirname "$0")" && pwd)
+# shellcheck source=image/check-image-policy-selftest.sh
+source "$(dirname -- "$0")/check-image-policy-selftest.sh"
 repo_root=$(cd "$script_dir/.." && pwd)
 # The identity test uses the same isolated first-boot environment.
 # The script under test runs in another directory, so keep tmp absolute.
-tmp=$(mktemp -d)
+audit_workspace
 tmp=$(cd "$tmp" && pwd)
-trap 'rm -rf -- "$tmp"' EXIT
-
-fail() {
-    printf 'FAIL: %s\n' "$*" >&2
-    exit 1
-}
 
 root="$tmp/root"
 # Both copied hooks expand the private root when sourced. Temporary directory
@@ -30,12 +25,6 @@ boot_root="\${DENEB_TEST_ROOT:?}"
 
 shells=(sh)
 if command -v busybox > /dev/null && busybox sh -c : 2> /dev/null; then shells+=('busybox sh'); fi
-
-# Each case can remove files, change modes or leave an interrupted write.
-reset_boot_root() {
-    rm -rf -- "$root"
-    cp -a "$tmp/fresh" "$root"
-}
 
 boot_log() {
     if [[ -n $2 ]]; then
@@ -81,9 +70,7 @@ echo 'PASS: the paths are the ones the verifier is pinned to'
 # 2. Only "boot" does anything, and it runs before the print service.
 [[ $(grep -Eo '^[A-Za-z_]+\(\)' "$hook" | tr '\n' ' ') == 'say() verifier() repair() boot() ' ]] ||
     fail "the script defines other functions"
-if grep -Eq '^[[:space:]]*USE_PROCD=' "$hook"; then
-    fail "the script must not be a supervised service"
-fi
+expect_failure "the script must not be a supervised service" grep -Eq '^[[:space:]]*USE_PROCD=' "$hook"
 start=$(setting START)
 service_start=$(sed -n 's/^START=//p' "$script_dir/packages/deneb-printsvc/files/deneb-printsvc-installed.init")
 [[ $start =~ ^[0-9]{2}$ && $service_start =~ ^[0-9]{2}$ ]] || fail "unreadable start order"
@@ -155,7 +142,7 @@ STANDIN
 prepare_verifier
 
 make_root() {
-    reset_boot_root
+    seed_clean "$root" "$tmp/fresh"
     echo "${1:-0}" > "$root/answer.status"
     if [[ $# == 2 ]]; then printf '%s\n' "$2" > "$root/answer.err"; fi
 }
@@ -246,12 +233,9 @@ expect_no_repair() {
     [[ $(tail -n 1 "$root/log") == *'-p daemon.err '*"$2"* ]] || fail "$shell: $1: log lacks: $2"
 }
 
-set_answer_state() { echo "$1" > "$root/answer.state"; }
-used_up() { : > "$root/etc/deneb/.write.3"; }
-write_receipt() {
-    echo hash > "$root/etc/deneb/receipt"
-    if (( $# )); then echo hash > "$root/etc/deneb/$1"; fi
-}
+settings="$root/etc/deneb"
+write_receipts() { printf "hash\n" | tee "$settings/receipt" "$settings/$unfinished" >/dev/null; }
+last_write="$settings/.write.3"
 regular_port() {
     rm -f -- "$root/dev/uart"
     : > "$root/dev/uart"
@@ -260,7 +244,7 @@ cannot_start='the controller check cannot start'
 cannot_save='settings cannot be kept on flash; nothing was written'
 for shell in "${shells[@]}"; do
     # A receipt of any kind: nothing runs and nothing is logged.
-    expect_not_run "receipt present" '' write_receipt
+    expect_not_run "receipt present" '' write_line hash "$settings/receipt"
     expect_not_run "receipt is a dangling link" '' ln -s missing "$root/etc/deneb/receipt"
 
     # Anything the verifier needs is missing: it is not started.
@@ -282,10 +266,10 @@ for shell in "${shells[@]}"; do
         for status in 0 10; do
             make_root "$status" 'Flash mismatch at byte 0x11888'
             case $left in
-            created) : > "$root/etc/deneb/$unfinished" ;;
-            partial) echo ha > "$root/etc/deneb/$unfinished" ;;
-            complete) echo hash > "$root/etc/deneb/$unfinished" ;;
-            link) ln -s missing "$root/etc/deneb/$unfinished" ;;
+            created) : > "$settings/$unfinished" ;;
+            partial) echo ha > "$settings/$unfinished" ;;
+            complete) echo hash > "$settings/$unfinished" ;;
+            link) ln -s missing "$settings/$unfinished" ;;
             esac
             if [[ $status == 0 ]]; then
                 expect_run "unfinished receipt, $left" 'the controller holds the carried firmware; receipt created' notice
@@ -296,13 +280,13 @@ for shell in "${shells[@]}"; do
     done
     # The same after a repair on its last attempt: a check, no other write.
     repair_root 0
-    used_up
-    echo hash > "$root/etc/deneb/$unfinished"
+    touch "$last_write"
+    echo hash > "$settings/$unfinished"
     run_boot "unfinished receipt after the last attempt" verify
     [[ $(< "$root/steps") == '--verify-installed with the panel showing splash' ]] ||
         fail "$shell: unfinished receipt after the last attempt led to: $(< "$root/steps")"
     grep -Fq 'receipt created' "$root/log" || fail "$shell: unfinished receipt after the last attempt: not logged"
-    expect_not_run "receipt beside an unfinished one" '' write_receipt "$unfinished"
+    expect_not_run "receipt beside an unfinished one" '' write_receipts
 
     make_root 10 'Flash mismatch at byte 0x11888'
     expect_run "other firmware" 'the controller holds other firmware (Flash mismatch at byte 0x11888); nothing was written' err
@@ -316,18 +300,18 @@ for shell in "${shells[@]}"; do
     make_root 16 'Controller receipt published but directory sync failed'
     : > "$root/answer.receipt"
     expect_run "receipt written, sync uncertain" 'the receipt is written but may not survive a power loss' warn
-    if grep -Fq 'refuses commands' "$root/log"; then fail "$shell: status 16 logged as a refusal"; fi
+    expect_failure "$shell: status 16 logged as a refusal" grep -Fq 'refuses commands' "$root/log"
     # Any other failure that leaves a receipt behind is not called a refusal either.
     make_root 17 'Controller receipt or staging file already exists'
     : > "$root/answer.receipt"
     expect_run "failure with a receipt" 'failed with status 17 (Controller receipt or staging file already exists), yet a receipt exists' err
-    if grep -Fq 'refuses commands' "$root/log"; then fail "$shell: a failure with a receipt logged as a refusal"; fi
+    expect_failure "$shell: a failure with a receipt logged as a refusal" grep -Fq 'refuses commands' "$root/log"
 
     # With the notice in the image, other firmware leads to one repair.
     # The settings are on flash and the notice is up before it starts.
     expect_repair "repair" 'the carried firmware was written to the controller and read back; receipt created' notice 0
     expect_repair "repair, sync uncertain" 'the controller holds the carried firmware; the receipt is written but may not survive a power loss' warn 16
-    if grep -Fq 'refuses commands' "$root/log"; then fail "$shell: a repair with a receipt logged as a refusal"; fi
+    expect_failure "$shell: a repair with a receipt logged as a refusal" grep -Fq 'refuses commands' "$root/log"
     # Nothing had to be written after all. The log must not blame the
     # readback, speak of a write or call it a refusal.
     expect_repair "repair not needed" 'two more complete readbacks match the carried firmware; nothing was written; receipt created' warn 23
@@ -353,14 +337,14 @@ for shell in "${shells[@]}"; do
 
     # The attempts could not be counted on flash.
     for state in 0 1; do
-        expect_no_repair "settings state $state" "$cannot_save" set_answer_state "$state"
+        expect_no_repair "settings state $state" "$cannot_save" write_line "$state" "$root/answer.state"
     done
     expect_no_repair "settings still in memory" "$cannot_save" rm -- "$root/answer.mounts"
     expect_no_repair "no mount_root" "$cannot_save" rm -- "$root/sbin/mount_root"
 
     # Every attempt is used up: nothing is written and no notice is shown.
-    expect_no_repair "attempts used up" 'every attempt to write the controller failed, and no start will try again' used_up
-    expect_no_repair "last attempt is a dangling link" 'every attempt to write the controller failed' ln -s missing "$root/etc/deneb/.write.3"
+    expect_no_repair "attempts used up" 'every attempt to write the controller failed, and no start will try again' touch "$last_write"
+    expect_no_repair "last attempt is a dangling link" 'every attempt to write the controller failed' ln -s missing "$last_write"
 
     # Nobody could be told. No repair may start or recreate a missing panel.
     for panel in 'no panel' 'panel error'; do

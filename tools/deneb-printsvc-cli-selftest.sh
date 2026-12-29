@@ -37,10 +37,7 @@ case "$PRINTSVC" in
     */*) PRINTSVC="$PWD/$PRINTSVC" ;;
 esac
 
-cleanup() {
-    rm -rf "$TMP_DIR"
-}
-trap cleanup EXIT HUP INT TERM
+trap 'rm -rf "$TMP_DIR"' EXIT HUP INT TERM
 
 mkdir -p "$TMP_DIR"
 cd -P "$TMP_DIR"
@@ -91,13 +88,14 @@ reject_job "$JOB_PATH" "a pending reservation was mistaken for admission" \
 
 # Exercise both immediate checks and reservations for large files.
 for pad in 0 32768; do
+    padding=$(printf "%${pad}s" '')
     for collision in M290 M401 M405 M406 M407; do
-        printf ';%s\nG1 X1\n%s\n' "$(printf "%${pad}s" '')" "$collision" >"$JOB_PATH"
+        printf ';%s\nG1 X1\n%s\n' "$padding" "$collision" >"$JOB_PATH"
         reject_job "$JOB_PATH" "admitted $collision (padding $pad)" \
             "^local job rejected: unsupported G-code $collision on line 3$" "refused $collision (padding $pad)"
     done
     # Other commands outside the reviewed set still produce a warning.
-    printf ';%s\n' "$(printf "%${pad}s" '')" >"$JOB_PATH"
+    printf ';%s\n' "$padding" >"$JOB_PATH"
     printf 'G90\ng028 X ; homing\nM204 S500\nG21\nT0\nM73 P1\n' >>"$JOB_PATH"
     run_ok "job with unreviewed commands (padding $pad)" --local-job-smoke "$JOB_PATH"
     require_pattern '^deneb-printsvc: job file warning: G28 on line 3: homing belongs to Deneb; 3 lines outside the reviewed command set$' \

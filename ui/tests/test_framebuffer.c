@@ -2,7 +2,7 @@
 #ifndef _LARGEFILE64_SOURCE
 #define _LARGEFILE64_SOURCE
 #endif
-#include "../../common/tests/fixture_host.h"
+#include "../../common/tests/fixture_fd.h"
 #include "drivers/fb_driver.h"
 #include "lvgl.h"
 
@@ -107,7 +107,6 @@ static void check_display(bool swap_red_blue)
 int main(void)
 {
     lv_init();
-    check_display(false);
-    check_display(true);
+    CHECK_FD_INPUTS(check_display, bool, false, true);
     lv_deinit();
 }

@@ -1,5 +1,4 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-#include "../../common/tests/fixture_fd.h"
 #include "../../common/tests/fixture_file.h"
 #include "manual_fixture.h"
 #include "service_context.h"
@@ -325,8 +324,7 @@ int main(int argc, char **argv)
     EXPECT_AFTER(svc.job_active = 0, send_ipc_frame(&svc, last_frame) < 0 && !svc.status.head_t_set);
     check_installed_macros(argv[1]);
     check_park(tools);
-    check_occupied_plate();
-    check_load_end();
+    CHECK_FD_CASES(check_occupied_plate, check_load_end);
     AFTER_OK(action("set", 210, 0), drain());
     EXPECT_AFTER(check_panel_sample(false), action("feed", 210, 210) < 0);
     assert(action("retract", 210, 210) < 0);

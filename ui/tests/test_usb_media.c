@@ -372,8 +372,7 @@ static void check_identity_timeout(void)
     /* The slowest screen polls once a second. With the same slow helper,
      * the answer to one tick's request is still taken on the next. */
     await_delayed_reply(&current);
-    clock_skew_ms += 1000;
-    assert(usb_media_lookup(&current) == USB_LOOKUP_READY && current == 100 && !late_reply);
+    EXPECT_AFTER(clock_skew_ms += 1000, usb_media_lookup(&current) == USB_LOOKUP_READY && current == 100 && !late_reply);
     CHECK_AND_UNLINK("reply-delay", identity_pid == pid);
 
     /* An answer that waited longer than the limit is stale: the stick was
@@ -450,8 +449,7 @@ static void check_identity_timeout(void)
         RUN_STEPS(i ? 2 : 1, EXPECT_AFTER(current = 100,
                   usb_media_lookup(&current) == USB_LOOKUP_FAILED && !current && identity_fd < 0));
         EXPECT_WHEN(i, identity_pid == second_pid && retired_identity == held_pid);
-        assert(!waitid(P_PID, stalled, &info, WEXITED | WNOWAIT));
-        assert(info.si_code == CLD_KILLED && info.si_status == SIGKILL);
+        EXPECT_RESULT(waitid(P_PID, stalled, &info, WEXITED | WNOWAIT), 0, info.si_code == CLD_KILLED && info.si_status == SIGKILL);
         EXPECT_AFTER_IF(!i, expect_identity(100), identity_pid != held_pid && retired_identity == held_pid);
     }
     /* Freeing either slot must allow a new lookup while the other stays held. */
@@ -884,7 +882,7 @@ static void check_archive_members(int fd, unsigned limit, int result, bool exhau
 
 static void check_material_archives(unsigned fds)
 {
-    assert(!mkdir(".parts", 0700) && !mkdir(".parts/Materials", 0700) && !mkdir(".parts/3D", 0700));
+    FIXTURE_DIRS(".parts", ".parts/Materials", ".parts/3D");
     static usb_material_import_t reply;
 
     /* All materials of Cura: a new one, two for thinner filament, one of them
@@ -1028,8 +1026,7 @@ int main(int argc, char **argv)
     /* Simulate exiting the scan child before starting the export child. */
     CLOSE_FIXTURE_FDS(fd, volume_fd);
     CHECK_THEN(!fclose(other) && open_fds() == before_scan && !close(usb_file), check_export());
-    check_publish();
-    check_text_import();
+    CHECK_FD_CASES(check_publish, check_text_import);
     run_material_import(fixture_workdir("./materials"), check_material_import, true);
     EXPECT_AFTER(run_material_import(fixture_workdir("./archives"), check_material_archives, false), !fclose(device));
 }

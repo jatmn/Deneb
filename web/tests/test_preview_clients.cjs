@@ -1,11 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 'use strict';
-const assert = require('node:assert/strict');
-const {fixtureRoot, listenLocal, previewCertificate} = require('./service_fixture.cjs');
-const fs = require('node:fs');
+const {assert, fs, path, delay, fixtureRoot, listenLocal, previewCertificate} = require('./service_fixture.cjs');
 const https = require('node:https');
-const path = require('node:path');
-const {setTimeout: delay} = require('node:timers/promises');
 const run = require('./preview_clients.cjs');
 
 const root = fixtureRoot('deneb-clients-');

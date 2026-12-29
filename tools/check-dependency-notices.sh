@@ -230,28 +230,30 @@ EOF
 }
 
 selftest() {
-    local fixture version old
+    local fixture version old globals
     # shellcheck source=tools/check-root-selftest.sh
     source "$SCRIPT_DIR/check-root-selftest.sh" "$SCRIPT_DIR/check-dependency-notices.sh"
     (cd "$root" && tar -cf "$scratch/inputs.tar" tools/eslint/package-lock.json website/{package-lock.json,go.mod,go.sum} \
         website/vendor-pins/flexsearch.bundle.min.js.sha256 docs/SOURCE_PROVENANCE.md \
         THIRD_PARTY_NOTICES.md REUSE.toml notices)
 
-    # set_npm_lock FILE PACKAGE VERSION: a Dependabot-style lockfile edit.
-    set_npm_lock() {
+    # Apply one Dependabot-style edit to a fresh copy of the npm lock.
+    local lock=tools/eslint/package-lock.json
+    seed_npm() {
+        seed "$1"
         bun -e '
             const fs = require("fs");
             const [path, name, version] = process.argv.slice(1);
             const lock = JSON.parse(fs.readFileSync(path, "utf8"));
             lock.packages["node_modules/" + name].version = version;
             fs.writeFileSync(path, JSON.stringify(lock, null, 2) + "\n");
-        ' "$@"
+        ' "$fixture/$lock" "$2" "$3"
     }
 
-    # locked_version FILE PACKAGE: the version locked in the fixture.
+    # Read the version independently of the checker.
     locked_version() {
         bun -p 'require(process.argv[1]).packages["node_modules/" + process.argv[2]].version' \
-            "$fixture/$1" "$2"
+            "$fixture/$lock" "$1"
     }
 
     # sed_escape TEXT: TEXT as a literal in a sed pattern delimited by #.
@@ -259,32 +261,28 @@ selftest() {
         printf '%s' "$1" | sed 's/[][\.*^$/#]/\\&/g'
     }
 
-    # mutate_eslint_archive: change the notice URL archive from .tgz to .zip,
-    # using the locked version so prerelease versions match too.
+    # Change only the archive for the locked ESLint version, including prereleases.
     mutate_eslint_archive() {
-        local locked
-        locked=$(sed_escape "$(locked_version tools/eslint/package-lock.json eslint)")
-        sed -i "s#eslint/-/eslint-$locked\\.tgz#eslint/-/eslint-$locked.zip#" "$fixture/THIRD_PARTY_NOTICES.md"
+        sed -i "s#eslint/-/eslint-$1\\.tgz#eslint/-/eslint-$1.zip#" "$fixture/THIRD_PARTY_NOTICES.md"
     }
 
     seed clean
     expect_check 'the current tree' success
+    # Every unmodified lock comes from the same archive.
+    version=$(locked_version eslint)
+    old=$(sed_escape "$version")
 
     # A Dependabot-style lockfile-only npm bump.
-    seed globals
-    set_npm_lock "$fixture/tools/eslint/package-lock.json" globals 99.0.0
+    seed_npm globals globals 99.0.0
     expect_check "lockfile-only globals bump" "notices/GLOBALS-99.0.0-LICENSE.txt"
 
     # A record that extends the locked version as a prefix (10.0.1 vs 10.0.10).
-    seed prefix
-    set_npm_lock "$fixture/tools/eslint/package-lock.json" @eslint/js 7.0.1
+    seed_npm prefix @eslint/js 7.0.1
     sed -i "s#${BT}@eslint/js${BT} [0-9.]*#${BT}@eslint/js${BT} 7.0.10#" "$fixture/docs/SOURCE_PROVENANCE.md" "$fixture/THIRD_PARTY_NOTICES.md"
     expect_check "record version that extends the locked version" "has '${BT}@eslint/js${BT} 7.0.10'; expected '${BT}@eslint/js${BT} 7.0.1'"
 
     # A record that ends with the locked version (110.0.1 vs 10.0.1).
-    seed suffix
-    version=$(locked_version tools/eslint/package-lock.json eslint)
-    sed -i "s/${BT}eslint${BT} $version/${BT}eslint${BT} 1$version/" "$fixture/docs/SOURCE_PROVENANCE.md"
+    seed suffix docs/SOURCE_PROVENANCE.md "s/${BT}eslint${BT} $old/${BT}eslint${BT} 1$version/"
     expect_check "record version that ends with the locked version" "has '${BT}eslint${BT} 1$version'"
 
     # A stale second reference left beside the new one.
@@ -329,21 +327,18 @@ selftest() {
 
     # The registry archive in the notice URL changed type but kept the version.
     seed eslint-archive
-    mutate_eslint_archive
+    mutate_eslint_archive "$old"
     expect_check "non-tgz ESLint archive in the notice URL" ".zip'; expected 'eslint/-/eslint-"
 
     # A REUSE.toml license path with an extra extension.
     seed reuse-extension
-    version=$(locked_version tools/eslint/package-lock.json globals)
-    sed -i "s#\\(path = \"notices/GLOBALS-$(sed_escape "$version")-LICENSE\\.txt\\)\"#\\1.bak\"#" "$fixture/REUSE.toml"
+    globals=$(locked_version globals)
+    sed -i "s#\\(path = \"notices/GLOBALS-$(sed_escape "$globals")-LICENSE\\.txt\\)\"#\\1.bak\"#" "$fixture/REUSE.toml"
     expect_check "REUSE.toml license path with an extra extension" "-LICENSE.txt.bak'; expected 'path = \"notices/GLOBALS-"
 
     # A synchronized prerelease ESLint pin passes, and the archive mutation
     # still applies to it.
-    seed prerelease
-    version=$(locked_version tools/eslint/package-lock.json eslint)
-    set_npm_lock "$fixture/tools/eslint/package-lock.json" eslint 10.16.0-rc.1
-    old=$(sed_escape "$version")
+    seed_npm prerelease eslint 10.16.0-rc.1
     sed -i -e "s#${BT}eslint${BT} $old#${BT}eslint${BT} 10.16.0-rc.1#" -e "s#eslint-$old\\.tgz#eslint-10.16.0-rc.1.tgz#" \
         "$fixture/docs/SOURCE_PROVENANCE.md"
     sed -i -e "s#ESLint $old,#ESLint 10.16.0-rc.1,#" -e "s#eslint-$old\\.tgz#eslint-10.16.0-rc.1.tgz#" \
@@ -356,7 +351,7 @@ selftest() {
     expect_check 'a synchronized prerelease ESLint pin' success
     cp -R "$fixture" "$scratch/prerelease-archive"
     fixture="$scratch/prerelease-archive"
-    mutate_eslint_archive
+    mutate_eslint_archive "$(sed_escape "$(locked_version eslint)")"
     expect_check "non-tgz prerelease ESLint archive" "eslint-10.16.0-rc.1.zip'; expected 'eslint/-/eslint-10.16.0-rc.1.tgz'"
 
     # A provenance checksum that starts with the pinned digest but is longer.

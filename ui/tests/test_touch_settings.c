@@ -44,9 +44,9 @@ static void wait_readback(int expected, bool warning)
     FIXTURE_RESULT(lv_obj_t *message, active_label("settings.save_unconfirmed"), (message != NULL) == warning);
     if (message)
         panel_bounds(message, UI_HEADER_H);
-    EXPECT_WHEN(expected == -1 && !warning, active_label("diagnostics.unknown"));
+    EXPECT_WHEN(expected == -1 && !warning, shows_key("diagnostics.unknown"));
     /* The page reads the setting by itself, and its text needs no scrolling. */
-    assert(!active_label("admin.refresh"));
+    assert(!shows_key("admin.refresh"));
     assert(!lv_obj_get_scroll_bottom(lv_obj_get_child(lv_obj_get_parent(lv_obj_get_parent(on)), 0)));
     bool melody = showing("settings.startup_sound");
     assert((jobs ? deneb_reject_job_warnings() :
@@ -114,9 +114,8 @@ static void check_preference(const char *key, const char *hint, const char *lock
 
 int main(int argc, char **argv)
 {
-    char *dir = fixture_workdir("sound-settings");
-    assert(argc == 2 && !symlink(argv[1], "locales"));
-    assert(!mkdir("tmp", 0700) && !mkdir("etc", 0700) && !mkdir("etc/deneb", 0700));
+    FIXTURE_RESULT(char *dir, fixture_workdir("sound-settings"), argc == 2 && !symlink(argv[1], "locales"));
+    FIXTURE_DIRS("tmp", "etc", "etc/deneb");
     lv_display_t *display = setup_test_display(create_panel(), finish_frame);
     AFTER_OK(locale_init("en"), open_test_screen(&screen_settings));
     EXPECT_AND_POP(open_and_check("settings.startup_sound", 0), access(STARTUP, F_OK));
@@ -134,8 +133,7 @@ int main(int argc, char **argv)
     EXPECT_SCREEN(INPUT_STEP(hold, WORK_FREE, wait_readback(1, false)), writes == 1);
 
     check_blocked_choice("tmp/deneb-maintenance.lock", "diagnostics.off", 1);
-    external_change = true;
-    EXPECT_SCREEN(choose_and_check("diagnostics.off", 1, true), __real_deneb_touch_sound_set(false));
+    EXPECT_SCREEN_WITH(external_change, true, choose_and_check("diagnostics.off", 1, true), __real_deneb_touch_sound_set(false));
     reopen_page(0);
     put(RECORD, "invalid");
     reopen_page(-1);
@@ -166,8 +164,8 @@ int main(int argc, char **argv)
     CHECK_AND_UNLINK(WARNINGS, deneb_reject_job_warnings() == -1 && !deneb_set_reject_job_warnings(true));
     screen_mgr_pop();
 
-    FOR_FIXTURE_ROWS(i, languages, (const char *), "en", "de", "fr", "nl", "zh-Hans", "en-pirate", "en-1337") {
-        assert(!locale_set(languages[i]));
+    for (size_t i = 0; i < sizeof(panel_catalogs) / sizeof(*panel_catalogs); ++i) {
+        assert(!locale_set(panel_catalogs[i]));
         assert(!strcmp(locale_get("settings.touch_sound"), "Touch sounds") == (i == 0));
         assert(!strcmp(locale_get("settings.startup_sound"), "Startup melody") == (i == 0));
         assert(!strcmp(locale_get("settings.job_warnings"), "G-code warnings") == (i == 0));

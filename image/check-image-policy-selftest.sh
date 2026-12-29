@@ -12,6 +12,13 @@
 
 set -euo pipefail
 
+# The image audits share a private workspace and keep their own fixtures.
+script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+audit_workspace() {
+    tmp=$(mktemp -d)
+    trap 'rm -rf -- "$tmp"' EXIT
+}
+
 fail() {
     if (( $# > 1 )); then cat "${@:2}" >&2; fi
     printf 'FAIL: %s\n' "$1" >&2
@@ -50,6 +57,11 @@ check_rejection() {
 }
 
 # Both permission audits intentionally leave inaccessible paths in their trees.
+permission_workspace() {
+    audit_workspace
+    trap cleanup_restricted_tree EXIT
+    root="$tmp/$1"
+}
 cleanup_restricted_tree() {
     chmod -R u+rwx "$tmp" 2>/dev/null || true
     rm -rf "$tmp"
@@ -57,8 +69,8 @@ cleanup_restricted_tree() {
 
 # Copy the baseline at each reset so changes to files or modes stay local.
 seed_clean() {
-    rm -rf "$1"
-    cp -a "$tmp/clean-rootfs" "$1"
+    rm -rf -- "$1"
+    cp -a "${2:-$tmp/clean-rootfs}" "$1"
 }
 
 # Each audit checks a different diagnostic for its default root and inputs.
@@ -97,25 +109,21 @@ require_host_tools() {
 
 # Invalid combinations must fail before any build, even with an empty cache.
 reject_build() {
-    local failure=$1 expected=$2
-    shift 2
     if [[ ${!#} == --build-cache ]]; then
         set -- "$@" "$tmp/tree"
     fi
-    require_rejection "$failure" '' "$expected" -Fq bash "$script_dir/build.sh" "$@" --jobs 0
+    require_rejection "$1" '' "$2" -Fq bash "$script_dir/build.sh" "${@:3}" --jobs 0
 }
 
 if [[ ${BASH_SOURCE[0]:-$0} != "$0" ]]; then
     return
 fi
 
-script_dir=$(cd -- "$(dirname -- "$0")" && pwd)
 checker="$script_dir/check-image-policy.sh"
 
 require_host_tools cc strings make
 
-tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
+audit_workspace
 
 # Run the workflow's selector with the same boolean inputs as Actions.
 workflow_mode() {
@@ -470,8 +478,7 @@ expect_fail() {
 reject_missing_package() {
     local original=$packages packages="$tmp/missing.manifest"
     grep -v "^$2 " "$original" > "$packages"
-    write_notices "$root" "$packages"
-    expect_fail "$1" "required package missing from manifest: $2"
+    expect_fail "$1" "required package missing from manifest: $2" write_notices "$root" "$packages"
     write_notices "$root" "$original"
 }
 
@@ -504,18 +511,27 @@ remove_marker() {
     fi
 }
 
+# With a diagnostic, test each edit in isolation. Otherwise stage the whole feature.
+image_markers() {
+    local part
+    local -a edit=("$2")
+    if [[ -n $1 ]]; then edit=(reject_path "$1" "$2"); fi
+    for part in "${@:3}"; do
+        "${edit[@]}" "${part#*|}" "$root/${part%%|*}"
+    done
+}
+
 preview="$tmp/preview"
 use_image "$preview" "$manifest" --interactive-ram
 seed_clean "$preview"
-mkdir -p "$preview/home/3D"
-expect_fail "diagnostic image as preview" "missing interactive setup"
+expect_fail "diagnostic image as preview" "missing interactive setup" mkdir -p "$preview/home/3D"
 sed -i 's/Deneb RAM test - status only/RAM preview - no control/' "$preview/usr/bin/deneb-ui"
 echo 'setup-v1.complete' >> "$preview/usr/bin/deneb-ui"
 echo 'Read-only RAM preview' >> "$preview/usr/bin/deneb-api"
 echo 'data-ram-preview' >> "$preview/www/deneb/index.html"
 expect_fail "full HTTPS config on preview" "changed HTTPS service"
-cp "$script_dir/packages/deneb-web/files/preview.conf" "$preview/etc/deneb/lighttpd.conf"
-expect_fail "no storage helper" "missing manual storage helper"
+web_conf="$preview/etc/deneb/lighttpd.conf"
+expect_fail "no storage helper" "missing manual storage helper" cp "$script_dir/packages/deneb-web/files/preview.conf" "$web_conf"
 echo '--use-existing' > "$preview/usr/bin/deneb-storage-session"
 chmod +x "$preview/usr/bin/deneb-storage-session"
 expect_fail "no filesystem drivers" "missing storage dependency"
@@ -528,15 +544,9 @@ inventory="$preview/lib/apk/packages/deneb-printsvc.list"
 printf '%s\n' /etc/init.d/deneb-printsvc /usr/bin/deneb-{printsvc,storage-session,storage-status} > "$inventory"
 expect_pass "interactive RAM with status-only controller"
 # The bundled wget offers only TLS 1.2 without certificate checks.
-web_conf="$preview/etc/deneb/lighttpd.conf"
 reject_path 'missing "MinProtocol" => "TLSv1.2"' sed -i '/"MinProtocol" => "TLSv1.2"/d' "$web_conf"
-for marker in --usb-export --usb-publish --usb-read --usb-materials; do
-    case $marker in
-        --usb-export|--usb-publish) expected='writable or named USB mount in the RAM preview' ;;
-        --usb-read|--usb-materials) expected='USB import in the RAM preview' ;;
-    esac
-    reject_path "$expected" append_line "$marker" "$preview/usr/bin/deneb-ui"
-done
+image_markers 'writable or named USB mount in the RAM preview' append_line 'usr/bin/deneb-ui|--usb-export' 'usr/bin/deneb-ui|--usb-publish'
+image_markers 'USB import in the RAM preview' append_line 'usr/bin/deneb-ui|--usb-read' 'usr/bin/deneb-ui|--usb-materials'
 install -m0755 "$script_dir/../tools/sample-image-services.sh" "$preview/usr/bin/deneb-sample-services"
 expect_fail "sampler outside wired preview" "unexpected manual service sampler"
 wired="$tmp/wired"
@@ -576,18 +586,6 @@ echo 'setup-v1.complete /tmp/deneb-admin.lock' > "$installed/usr/bin/deneb-ui"
 printf '%s\n' /usr/bin/usign /usr/share/deneb/update-key.pub >> "$installed/usr/bin/deneb-ui"
 # A feature lists its file and the complete line it contributes. Stage the
 # same inputs that each omission below removes from an otherwise valid image.
-stage_markers() {
-    local part
-    for part in "${@:2}"; do
-        append_line "${part#*|}" "$1/${part%%|*}"
-    done
-}
-reject_markers() {
-    local part
-    for part in "${@:3}"; do
-        reject_path "$1" "$2" "${part#*|}" "$root/${part%%|*}"
-    done
-}
 diag_summary='{"schema":2,"deneb":"%s"'
 diagnostics=(
     "usr/bin/deneb-ui|$diag_summary" 'usr/bin/deneb-ui|--usb-export'
@@ -596,7 +594,7 @@ diagnostics=(
     "www/deneb/assets/0123abcd.js|return Deneb.api.get('/deneb/admin/diagnostics')"
 )
 mkdir -p "$installed/www/deneb/assets" "$installed/mnt/sda1"
-stage_markers "$installed" "${diagnostics[@]}"
+image_markers '' append_line "${diagnostics[@]}"
 printf '%s\n' --usb-publish --usb-read --usb-materials >> "$installed/usr/bin/deneb-ui"
 printf '%s\n' '/usr/share/deneb/motion-controller/stock/cygnus-marlin.hex' \
     '# Deneb printsvc microSD diagnostics v1' > "$installed/usr/bin/deneb-printsvc"
@@ -607,8 +605,7 @@ cp "$script_dir"/../printsvc/macros/*.gcode "$installed$macrodir/"
     etc/deneb/marlindriver/gcode/*.gcode > lib/apk/packages/deneb-printsvc.list)
 installed_verifier="$installed/usr/sbin/deneb-motion-firmware-verify"
 expect_fail "installed without unzip" "missing installed UFP extractor"
-ln -s ../../bin/busybox "$installed/usr/bin/unzip"
-expect_fail "offline inspection only on installed system" "missing installed controller verifier"
+expect_fail "offline inspection only on installed system" "missing installed controller verifier" ln -s ../../bin/busybox "$installed/usr/bin/unzip"
 cp "$tmp/verify" "$installed_verifier"
 "$installed_verifier" --inspect 3<"$hex" | grep -q '^Offline HEX: 71816 data bytes, 281 pages,'
 sed 's/\r$//' "$hex" > "$tmp/reformatted.hex"
@@ -687,12 +684,9 @@ reject_path "$repair_error" cp "$tmp/repair" "$installed_verifier"
 reject_path "controller writer in /usr/lib/helper" cp "$tmp/repair" "$installed/usr/lib/helper"
 reject_path "$repair_error" append_line ' or --repair-installed' "$installed_verifier"
 reject_path "controller repair notice in an image without --controller-repair" cp "$tmp/notice/controller-update.rgb565" "$notice"
-use_image "$preview" "$imf" --interactive-ram --controller-repair
-expect_fail "controller repair in RAM" "usage:"
-use_image "$installed" "$imf" --installed-rootfs --controller-repair
-expect_fail "repair image without the writer" "missing controller repair"
-cp "$tmp/repair" "$installed_verifier"
-expect_fail "repair image without the notice" "missing panel notice for the controller repair"
+expect_fail "controller repair in RAM" "usage:" use_image "$preview" "$imf" --interactive-ram --controller-repair
+expect_fail "repair image without the writer" "missing controller repair" use_image "$installed" "$imf" --installed-rootfs --controller-repair
+expect_fail "repair image without the notice" "missing panel notice for the controller repair" cp "$tmp/repair" "$installed_verifier"
 expect_fail "repair notice missing from its package" "$avr_error" cp "$tmp/notice/controller-update.rgb565" "$notice"
 cp "$avr_list" "$tmp/avr.saved"
 expect_pass "controller repair test image" append_line /usr/share/deneb/controller-update.rgb565 "$avr_list"
@@ -705,8 +699,7 @@ cp "$tmp/verify" "$installed_verifier"
 profile_args=(--installed-rootfs)
 expect_pass "installed image without the controller repair"
 reject_path "unexpected stock controller programmer" append_line --program-stock "$installed_verifier"
-mv "$rc_dir/S98deneb-web" "$rc_dir/S91deneb-web"
-expect_fail "Web startup link disagrees with script" "incorrect startup order for deneb-web"
+expect_fail "Web startup link disagrees with script" "incorrect startup order for deneb-web" mv "$rc_dir/S98deneb-web" "$rc_dir/S91deneb-web"
 reject_path "out-of-order installed service: deneb-web" sed -i 's/^START=98$/START=91/' "$installed/etc/init.d/deneb-web"
 mv "$rc_dir/S91deneb-web" "$rc_dir/S98deneb-web"
 for state in setup-v1.complete card.cid web-auth.conf touch-sound startup-sound .startup-sound.tmp \
@@ -718,7 +711,7 @@ reject_path "unexpected startup link for deneb-api" ln -s ../init.d/deneb-api "$
 reject_path "expected installed print service" append_line '--status-only' "$installed/usr/bin/deneb-printsvc"
 reject_path "expected installed setup" append_line 'Read-only RAM preview' "$installed/usr/bin/deneb-api"
 # Each piece of the diagnostics export is required on its own.
-reject_markers "missing installed diagnostics export" remove_marker "${diagnostics[@]}"
+image_markers "missing installed diagnostics export" remove_marker "${diagnostics[@]}"
 reject_path "missing installed diagnostics export" rm -r "$installed/www/deneb/assets"
 expect_pass "installed diagnostics export restored"
 # Each part of the release check fails the default image on its own.
@@ -729,7 +722,7 @@ release_parts=(
     "www/deneb/assets/0123abcd.js|'/deneb/admin/release'"
     'www/deneb/assets/0123abcd.js|<section class="card" id="release-card" hidden>'
 )
-reject_markers "release check in an image" append_line "${release_parts[@]}"
+image_markers "release check in an image" append_line "${release_parts[@]}"
 # The explicit installed profile must have all parts together.
 enabled="$tmp/enabled"
 cp -a "$installed" "$enabled"
@@ -740,12 +733,10 @@ release_parts+=(
     'etc/ssl/certs/ca-certificates.crt|fixture CA bundle'
     'www/deneb/index.html|<script src="assets/0123abcd.js"></script>'
 )
-stage_markers "$enabled" "${release_parts[@]}"
-use_image "$preview" "$imf" --interactive-ram --release-check
-expect_fail "RAM release check" "usage:"
-use_image "$enabled" "$imf" --installed-rootfs --release-check
-expect_pass "complete installed manual check"
-reject_markers "missing release check" remove_marker "${release_parts[@]}"
+root="$enabled" image_markers '' append_line "${release_parts[@]}"
+expect_fail "RAM release check" "usage:" use_image "$preview" "$imf" --interactive-ram --release-check
+expect_pass "complete installed manual check" use_image "$enabled" "$imf" --installed-rootfs --release-check
+image_markers "missing release check" remove_marker "${release_parts[@]}"
 use_image "$installed" "$imf" --installed-rootfs
 # app.js still looks for the card and reads the config flag; that passes.
 asset="$installed/www/deneb/assets/0123abcd.js"
@@ -760,16 +751,13 @@ expect_fail "occupied USB mount point" "missing installed USB print mount" touch
 expect_fail "no USB mount point" "missing installed USB print mount" rm -r "$installed/mnt/sda1"
 mkdir "$tmp/usb-target"
 reject_path "missing installed USB print mount" ln -s "$tmp/usb-target" "$installed/mnt/sda1"
-mkdir "$installed/mnt/sda1"
-expect_pass "installed USB print mount restored"
+expect_pass "installed USB print mount restored" mkdir "$installed/mnt/sda1"
 # Each import child is required, and nothing names a shared USB path.
 import_error="installed USB imports outside the USB media owner"
 for missing in --usb-read --usb-materials; do
     reject_path "$import_error" remove_marker "$missing" -x "$ui_binary"
 done
-for path in /mnt/usb /media/usb; do
-    reject_path "$import_error" append_line "$path" "$ui_binary"
-done
+image_markers "$import_error" append_line 'usr/bin/deneb-ui|/mnt/usb' 'usr/bin/deneb-ui|/media/usb'
 expect_pass "installed USB imports restored"
 # The update scan needs usign, a well-formed trusted key and both in use.
 key="$installed/usr/share/deneb/update-key.pub"
@@ -843,21 +831,18 @@ reject_path "dependency lib/netifd/dhcp.script" chmod -x "$wired/lib/netifd/dhcp
 expect_fail "missing DHCP client" "dependency sbin/udhcpc" rm "$wired/sbin/udhcpc"
 use_image "$preview" "$imf" --interactive-ram
 reject_path "occupied storage mount point" touch "$preview/home/3D/unrelated"
-echo 'deneb-storage-session --use-existing' >> "$inventory"
-expect_fail "command in service inventory" "invalid print service inventory"
+expect_fail "command in service inventory" "invalid print service inventory" append_line 'deneb-storage-session --use-existing' "$inventory"
 rm "$inventory"
 reject_path "storage session in startup link" ln -s /usr/bin/deneb-storage-session "$preview/etc/rc.d/S50storage"
 reject_path "storage session in startup file" write_line 'deneb-storage-session --use-existing' "$preview/etc/rc.local"
 cp "$tmp/wpa_clean" "$preview/usr/bin/deneb-printsvc"
-write_notices "$preview" "$manifest"
-packages=$manifest expect_fail "control service on preview" "missing status-only RAM monitor"
+packages=$manifest expect_fail "control service on preview" "missing status-only RAM monitor" write_notices "$preview" "$manifest"
 use_image "$tmp/rootfs" "$manifest"
 seed_clean "$root"
 # Early matches must still pass when the package list exceeds a pipe buffer.
 cp "$manifest" "$tmp/large.manifest"
 awk 'BEGIN { for (i = 1; i <= 16384; i++) print "fixture-" i " - 1" }' >> "$tmp/large.manifest"
-write_notices "$root" "$tmp/large.manifest"
-packages="$tmp/large.manifest" expect_pass "required packages at the start of a long manifest"
+packages="$tmp/large.manifest" expect_pass "required packages at the start of a long manifest" write_notices "$root" "$tmp/large.manifest"
 reject_missing_package "proxy modules without lighttpd" lighttpd
 expect_pass "clean rootfs with AVR package inventory"
 notices="$root/usr/share/doc/deneb"
@@ -868,12 +853,11 @@ reject_path "name a missing file: notices/example-1.0.txt" rm "$notices/notices/
 reject_path "does not route the stock controller" write_line 'No exception.' "$notices/SOURCE-OFFER.txt"
 
 index="the licence notices index does not link each file once"
-echo 'Copyright 2026 Unlisted' > "$notices/notices/unlisted-1.0.txt"
-expect_fail "notice file without a link" "$index"
-echo '<li><a href="notices/unlisted-1.0.txt">notices/unlisted-1.0.txt</a>' >> "$notices/index.html"
-expect_pass "every notice file linked"
-expect_fail "notice file that links outside the folder" "$index" ln -sf /etc/shadow "$notices/notices/unlisted-1.0.txt"
-expect_fail "missing notices index" "$index" rm "$notices/notices/unlisted-1.0.txt" "$notices/index.html"
+unlisted="$notices/notices/unlisted-1.0.txt"
+expect_fail "notice file without a link" "$index" write_line 'Copyright 2026 Unlisted' "$unlisted"
+expect_pass "every notice file linked" append_line '<li><a href="notices/unlisted-1.0.txt">notices/unlisted-1.0.txt</a>' "$notices/index.html"
+expect_fail "notice file that links outside the folder" "$index" ln -sf /etc/shadow "$unlisted"
+expect_fail "missing notices index" "$index" rm "$unlisted" "$notices/index.html"
 write_notices "$root" "$manifest"
 reject_path "the Web pages do not link the licence notices" ln -sfn ../../doc "$root/usr/share/deneb/www/legal"
 reject_path "changed Deneb upgrade settings list" append_line /home/3D/ "$root/lib/upgrade/keep.d/deneb"
@@ -910,9 +894,8 @@ profile_args=()
 expect_fail "programmer in default image" "unexpected stock controller programmer"
 profile_args=(--avr-program)
 expect_fail "unrestricted programmer option" "unrestricted controller access in verifier" append_line '--write-flash' "$verifier"
-cp "$tmp/probe" "$verifier"
 profile_args=()
-expect_fail "probe in normal build" "unexpected controller probe"
+expect_fail "probe in normal build" "unexpected controller probe" cp "$tmp/probe" "$verifier"
 cp "$tmp/inspect" "$verifier"
 expect_fail "programmer option in RAM verifier" 'unrestricted controller access in verifier' append_line '--write-flash' "$verifier"
 expect_fail "full controller programmer" 'missing inspection-only controller verifier' cp "$tmp/full" "$verifier"
@@ -992,8 +975,7 @@ for action in reset reboot failsafe; do
 done
 for pkg in kmod-gpio-button-hotplug kmod-button-hotplug kmod-pwm-mediatek-ramips; do
     { cat "$manifest"; printf '%s - 1\n' "$pkg"; } > "$tmp/bad.manifest"
-    write_notices "$root" "$tmp/bad.manifest"
-    packages="$tmp/bad.manifest" expect_fail "$pkg" "forbidden package installed in manifest: $pkg"
+    packages="$tmp/bad.manifest" expect_fail "$pkg" "forbidden package installed in manifest: $pkg" write_notices "$root" "$tmp/bad.manifest"
 done
 
 for support in AP Mesh; do
