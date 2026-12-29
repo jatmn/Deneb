@@ -10,6 +10,7 @@
 #include "print_state_rules.h"
 #include "remote_activity.h"
 #include "sd_card.h"
+#include "sd_card_prompt.h"
 #include "settings_store.h"
 #include "usb_import.h"
 #include "usb_media.h"
@@ -37,11 +38,8 @@ static unsigned warnings;
 static bool compatible = true;
 
 bool deneb_sd_format_supported(void) { return true; }
-uint64_t deneb_sd_replacement_choices(uint64_t *reformat)
-{
-    *reformat = card_token;
-    return compatible ? card_token : 0;
-}
+OUTPUT_RESPONSE(uint64_t, deneb_sd_replacement_choices, (uint64_t *reformat),
+    *reformat, card_token, compatible ? card_token : 0)
 
 void sd_format_replacement(uint64_t replacement, const screen_ops_t *origin)
 {
@@ -50,10 +48,8 @@ void sd_format_replacement(uint64_t replacement, const screen_ops_t *origin)
     screen_mgr_replace(origin); /* Cancel returns to a newly checked browser. */
 }
 
-deneb_sd_state_t deneb_sd_inspect(deneb_sd_info_t *info, bool check_empty)
-{
-    return FIXTURE_REPLY(!info && !check_empty, card);
-}
+STUB_RESPONSE(deneb_sd_state_t, deneb_sd_inspect, (deneb_sd_info_t *info, bool check_empty),
+    FIXTURE_REPLY(!info && !check_empty, card))
 deneb_sd_state_t deneb_sd_prepare(void) { return card; }
 uint64_t deneb_sd_offer_replacement(void) { return card_token; }
 deneb_sd_state_t deneb_sd_accept_replacement(uint64_t token)
@@ -78,10 +74,7 @@ int backend_pause_print(void) { return -1; }
 static int resume_result = -1;
 int backend_resume_print(void) { return resume_result; }
 int backend_stop_print(void) { return -1; }
-int backend_send_reviewed_job(const char *path STUB_UNUSED, const char *review STUB_UNUSED)
-{
-    return -1;
-}
+STUB_RESPONSE(int, backend_send_reviewed_job, (const char *path STUB_UNUSED, const char *review STUB_UNUSED), -1)
 
 static char heater_lines[64];
 static int heater_result;
@@ -252,10 +245,7 @@ int __wrap_deneb_print_profile_material_print_temp(const char *guid)
 }
 
 static unsigned material_requests;
-uint64_t backend_new_manual_request(void)
-{
-    return (UINT64_C(1) << 63) + ++material_requests;
-}
+STUB_RESPONSE(uint64_t, backend_new_manual_request, (void), (UINT64_C(1) << 63) + ++material_requests)
 int backend_send_command(const char *verb, const char *payload)
 {
     static const material_move_t moves[] = {
@@ -754,11 +744,9 @@ static int record_start(void *ctx STUB_UNUSED, const deneb_print_job_start_plan_
 
 static bool fail_cleanup;
 
-WRAP_HOST_CALL(int, deneb_pending_job_file_finish_locked, const char *path,
-               const deneb_pending_job_file_t *job, const deneb_pending_job_action_plan_t *plan)
-{
-    return fail_cleanup ? -1 : __real_deneb_pending_job_file_finish_locked(path, job, plan);
-}
+WRAP_RESPONSE(int, deneb_pending_job_file_finish_locked,
+    (const char *path, const deneb_pending_job_file_t *job, const deneb_pending_job_action_plan_t *plan),
+    fail_cleanup ? -1 : __real_deneb_pending_job_file_finish_locked(path, job, plan))
 
 static int record_abort(void *ctx STUB_UNUSED)
 {

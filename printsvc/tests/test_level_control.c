@@ -8,10 +8,8 @@
 #include "macro_registry.h"
 
 /* Read the tracked macro files, send only into a private pipe. */
-int __wrap_deneb_macro_resolve(const char *name, char *path, size_t size)
-{
-    return deneb_macro_resolve_from_dir(name, ".", path, size);
-}
+WRAP_RESPONSE(int, deneb_macro_resolve, (const char *name, char *path, size_t size),
+    deneb_macro_resolve_from_dir(name, ".", path, size))
 
 static char last_frame[160];
 

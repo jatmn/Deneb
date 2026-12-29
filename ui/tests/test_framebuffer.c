@@ -14,15 +14,10 @@ static uint16_t framebuffer[HEIGHT][PITCH];
 static bool bgr;
 static unsigned flushes;
 
-int __wrap_open(const char *path, int flags, ...)
-{
-    return FIXTURE_REPLY(strcmp(path, "/dev/fb0") == 0 && flags == O_RDWR, DEVICE_FD);
-}
+WRAP_RESPONSE(int, open, (const char *path, int flags, ...),
+    FIXTURE_REPLY(strcmp(path, "/dev/fb0") == 0 && flags == O_RDWR, DEVICE_FD))
 
-int __wrap_open64(const char *path, int flags, ...)
-{
-    return __wrap_open(path, flags);
-}
+WRAP_RESPONSE(int, open64, (const char *path, int flags, ...), __wrap_open(path, flags))
 
 int __wrap_ioctl(int fd, unsigned long request, ...)
 {
@@ -53,10 +48,8 @@ void *__wrap_mmap(void *addr, size_t len, int prot, int flags, int fd, off_t off
     return FIXTURE_REPLY(prot == (PROT_READ | PROT_WRITE) && flags == MAP_SHARED && fd == DEVICE_FD, framebuffer);
 }
 
-void *__wrap_mmap64(void *addr, size_t len, int prot, int flags, int fd, off64_t offset)
-{
-    return FIXTURE_REPLY(offset == 0, __wrap_mmap(addr, len, prot, flags, fd, 0));
-}
+WRAP_RESPONSE(void *, mmap64, (void *addr, size_t len, int prot, int flags, int fd, off64_t offset),
+    FIXTURE_REPLY(offset == 0, __wrap_mmap(addr, len, prot, flags, fd, 0)))
 
 int __wrap_msync(void *addr, size_t len, int flags)
 {
@@ -65,15 +58,10 @@ int __wrap_msync(void *addr, size_t len, int flags)
     return 0;
 }
 
-int __wrap_munmap(void *addr, size_t len)
-{
-    return FIXTURE_REPLY(addr == framebuffer && len == sizeof(framebuffer), 0);
-}
+WRAP_RESPONSE(int, munmap, (void *addr, size_t len),
+    FIXTURE_REPLY(addr == framebuffer && len == sizeof(framebuffer), 0))
 
-int __wrap_close(int fd)
-{
-    return FIXTURE_REPLY(fd == DEVICE_FD, 0);
-}
+WRAP_RESPONSE(int, close, (int fd), FIXTURE_REPLY(fd == DEVICE_FD, 0))
 
 static void check_display(bool swap_red_blue)
 {

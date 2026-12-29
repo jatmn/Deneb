@@ -59,10 +59,7 @@ static void finish_writer(void)
     wait_for(&writer_done);
 }
 
-int __wrap_deneb_sd_pin_approval(void)
-{
-    return open("approval", O_RDONLY | O_CLOEXEC);
-}
+WRAP_RESPONSE(int, deneb_sd_pin_approval, (void), open("approval", O_RDONLY | O_CLOEXEC))
 
 bool __wrap_deneb_sd_approval_current(int pin)
 {
@@ -180,11 +177,7 @@ WRAP_HOST_CALL(ssize_t, write, int fd, const void *data, size_t length)
     return n;
 }
 
-deneb_sd_state_t deneb_sd_prepare(void)
-{
-    ++prepares;
-    return permit ? DENEB_SD_READY : DENEB_SD_CHANGED;
-}
+COUNTED_RESPONSE(deneb_sd_state_t, deneb_sd_prepare, (void), prepares, permit ? DENEB_SD_READY : DENEB_SD_CHANGED)
 
 deneb_sd_state_t deneb_sd_inspect(deneb_sd_info_t *info, bool scan)
 {
@@ -372,10 +365,8 @@ static unsigned receipt_checks, motion_opens, status_runs;
 static const char *blocked_reason;
 static const char *startup_hex = "controller.hex";
 static bool dry_run;
-WRAP_HOST_CALL(bool, deneb_plate_restore, deneb_print_service_t *svc, const char *directory)
-{
-    return FIXTURE_REPLY(!strcmp(directory, "/etc/deneb"), __real_deneb_plate_restore(svc, "settings"));
-}
+WRAP_RESPONSE(bool, deneb_plate_restore, (deneb_print_service_t *svc, const char *directory),
+    FIXTURE_REPLY(!strcmp(directory, "/etc/deneb"), __real_deneb_plate_restore(svc, "settings")))
 
 WRAP_HOST_CALL(deneb_motion_fw_result_t, deneb_motion_firmware_check_cache,
     const char *hex, const char *cache, char digest[65])

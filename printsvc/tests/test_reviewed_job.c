@@ -44,10 +44,8 @@ WRAP_HOST_CALL(int, deneb_gcode_stream_lease, int fd)
 
 /* Keep the active name private to this fixture. Exercise the real rename. */
 static const char active[] = "active.rgb565";
-WRAP_HOST_CALL(int, rename, const char *from, const char *to)
-{
-    return __real_rename(from, !strcmp(to, DENEB_ACTIVE_THUMB_PATH) ? active : to);
-}
+WRAP_RESPONSE(int, rename, (const char *from, const char *to),
+    __real_rename(from, !strcmp(to, DENEB_ACTIVE_THUMB_PATH) ? active : to))
 
 void __wrap_deneb_print_job_file_clear_active_thumbnail(void)
 {
@@ -1046,10 +1044,7 @@ int __wrap_deneb_sd_acquire_ready(deneb_sd_lease_t *lease)
     storage_enroll = job;
     return result;
 }
-bool __wrap_deneb_sd_lease_current(const deneb_sd_lease_t *lease)
-{
-    return card_current && lease->volume >= 0;
-}
+WRAP_RESPONSE(bool, deneb_sd_lease_current, (const deneb_sd_lease_t *lease), card_current && lease->volume >= 0)
 
 static void check_saved_job(void)
 {

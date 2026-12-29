@@ -35,11 +35,7 @@ static unsigned material_actions;
 static int material_rc;
 static bool change_recorded;
 static int record_rc;
-int deneb_settings_unconfirm_material(void)
-{
-    change_recorded = true;
-    return record_rc;
-}
+OUTPUT_RESPONSE(int, deneb_settings_unconfirm_material, (void), change_recorded, true, record_rc)
 static const char *expected_material = "load";
 static uint64_t current_request;
 uint64_t backend_new_manual_request(void)
@@ -88,10 +84,8 @@ int deneb_print_profile_read_materials(deneb_print_profile_materials_t *out)
     return 0;
 }
 static int old_temp; /* 0 if the settings do not know it */
-int deneb_print_profile_material_print_temp(const char *guid)
-{
-    return strcmp(guid, loaded_guid) ? old_temp : 205;
-}
+STUB_RESPONSE(int, deneb_print_profile_material_print_temp, (const char *guid),
+    strcmp(guid, loaded_guid) ? old_temp : 205)
 
 int deneb_print_profile_material_full_name(const char *guid, char *out, size_t size)
 {
@@ -101,18 +95,12 @@ int deneb_print_profile_material_full_name(const char *guid, char *out, size_t s
 }
 
 static unsigned material_loads;
-int deneb_settings_confirm_load(void)
-{
-    ++material_loads;
-    return 0;
-}
+COUNTED_RESPONSE(int, deneb_settings_confirm_load, (void), material_loads, 0)
 
 const printer_state_t *backend_get_state(void) { return &observed; }
 int backend_is_ready(void) { return observed.connected && !observed.has_error; }
-int backend_manual_action_allowed(void)
-{
-    return backend_is_ready() && observed.manual_state != DENEB_MANUAL_RUNNING;
-}
+STUB_RESPONSE(int, backend_manual_action_allowed, (void),
+    backend_is_ready() && observed.manual_state != DENEB_MANUAL_RUNNING)
 static const char *jog_event_data;
 void *lv_event_get_user_data(lv_event_t *e) { (void)e; return (void *)jog_event_data; }
 static int gcodes_rc;
@@ -129,11 +117,7 @@ int backend_send_gcode(const char *line)
     return 0;
 }
 int backend_send_macro(const char *macro) { assert(macro && *macro); return macro_rc; }
-int backend_cancel_manual(uint64_t operation)
-{
-    cancel_requested = operation;
-    return abort_rc;
-}
+OUTPUT_RESPONSE(int, backend_cancel_manual, (uint64_t operation), cancel_requested, operation, abort_rc)
 const char *locale_get(const char *key) { return key; }
 static uint32_t tick = 100;
 uint32_t lv_tick_get(void) { return tick; }
@@ -175,11 +159,7 @@ lv_timer_t *lv_timer_create(lv_timer_cb_t cb, uint32_t period STUB_UNUSED, void 
     active_timer = cb;
     return (lv_timer_t *)&timer_handle;
 }
-void lv_timer_delete(lv_timer_t *timer)
-{
-    assert(timer == (lv_timer_t *)&timer_handle);
-    active_timer = NULL;
-}
+STUB_CALLBACK(lv_timer_delete, (lv_timer_t *timer), timer == (lv_timer_t *)&timer_handle, active_timer = NULL)
 
 /* Record the simulated clock and the operation visible to the workflow.
  * A failure may follow a delayed callback for a different operation. */

@@ -33,10 +33,8 @@ bool usb_media_publish(const atomic_bool *cancel, usb_print_mount_t *receipt)
     *receipt = (usb_print_mount_t){123, 456};
     return !atomic_load(cancel);
 }
-bool usb_media_print_current(const usb_print_mount_t *receipt, int fd)
-{
-    return !atomic_load(&removed) && receipt->disk == 123 && receipt->mount == 456 && fd >= 0;
-}
+STUB_RESPONSE(bool, usb_media_print_current, (const usb_print_mount_t *receipt, int fd),
+    !atomic_load(&removed) && receipt->disk == 123 && receipt->mount == 456 && fd >= 0)
 unsigned long long usb_media_id(int fd) { (void)fd; abort(); } /* Never use a private mount here. */
 
 int usb_media_hidden(int fd)
@@ -54,10 +52,8 @@ int usb_media_hidden(int fd)
  * use real descriptors, including when a receipt or file is replaced. */
 static bool ready = true;
 deneb_sd_state_t deneb_sd_prepare(void) { return DENEB_SD_READY; }
-deneb_sd_state_t deneb_sd_inspect(deneb_sd_info_t *info, bool empty)
-{
-    return ready ? DENEB_SD_READY : DENEB_SD_CHANGED;
-}
+STUB_RESPONSE(deneb_sd_state_t, deneb_sd_inspect, (deneb_sd_info_t *info, bool empty),
+    ready ? DENEB_SD_READY : DENEB_SD_CHANGED)
 uint64_t deneb_sd_offer_replacement(void) { return 0; }
 deneb_sd_state_t deneb_sd_accept_replacement(uint64_t token) { abort(); }
 static int card_lock(int mode)
@@ -79,20 +75,15 @@ int deneb_sd_acquire_ready(deneb_sd_lease_t *lease)
     return DENEB_SD_LEASE_UNAVAILABLE;
 }
 /* It can wait for a second, so never on the panel. */
-int deneb_sd_acquire_action(deneb_sd_lease_t *lease, bool enroll)
-{
-    return FIXTURE_REPLY(!enroll && syscall(SYS_gettid) != getpid(), deneb_sd_acquire_ready(lease));
-}
+STUB_RESPONSE(int, deneb_sd_acquire_action, (deneb_sd_lease_t *lease, bool enroll),
+    FIXTURE_REPLY(!enroll && syscall(SYS_gettid) != getpid(), deneb_sd_acquire_ready(lease)))
 int deneb_sd_pin_approval(void) { return open("receipt", O_RDONLY); }
 bool deneb_sd_approval_current(int pin)
 {
     struct stat pinned, named;
     return !fstat(pin, &pinned) && !stat("receipt", &named) && pinned.st_ino == named.st_ino;
 }
-bool deneb_sd_lease_current(const deneb_sd_lease_t *lease)
-{
-    return ready && lease->volume >= 0;
-}
+STUB_RESPONSE(bool, deneb_sd_lease_current, (const deneb_sd_lease_t *lease), ready && lease->volume >= 0)
 void deneb_sd_release(deneb_sd_lease_t *lease)
 {
     EXPECT_WHEN(lease->volume >= 0, !close(lease->volume));

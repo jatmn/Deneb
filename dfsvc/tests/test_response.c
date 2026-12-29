@@ -26,15 +26,8 @@ int deneb_sd_acquire_ready(deneb_sd_lease_t *lease)
     lease->volume = open(".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     return lease->volume < 0 ? -1 : 0;
 }
-bool deneb_sd_lease_current(const deneb_sd_lease_t *lease)
-{
-    return approved && lease->volume >= 0;
-}
-void deneb_sd_release(deneb_sd_lease_t *lease)
-{
-    assert(!close(lease->volume));
-    lease->volume = -1;
-}
+STUB_RESPONSE(bool, deneb_sd_lease_current, (const deneb_sd_lease_t *lease), approved && lease->volume >= 0)
+STUB_CALLBACK(deneb_sd_release, (deneb_sd_lease_t *lease), !close(lease->volume), lease->volume = -1)
 #endif
 
 #define PRINTERS "/cluster-api/v1/printers"
@@ -492,10 +485,7 @@ static void test_action_confirmation(void)
 static char running_name[65] = "Before";
 static bool fail_hostname;
 
-int __wrap_gethostname(char *name, size_t len)
-{
-    return snprintf(name, len, "%s", running_name) < (int)len ? 0 : -1;
-}
+WRAP_RESPONSE(int, gethostname, (char *name, size_t len), snprintf(name, len, "%s", running_name) < (int)len ? 0 : -1)
 
 int __wrap_sethostname(const char *name, size_t len)
 {

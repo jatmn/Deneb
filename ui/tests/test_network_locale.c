@@ -101,10 +101,8 @@ WRAP_HOST_CALL(int, system, const char *command)
     return fail_ntp_restart && strstr(command, "/etc/init.d/sysntpd restart");
 }
 
-int __wrap_gethostname(char *name, size_t size)
-{
-    return snprintf(name, size, "%s", running_name) < (int)size ? 0 : -1;
-}
+WRAP_RESPONSE(int, gethostname, (char *name, size_t size),
+    snprintf(name, size, "%s", running_name) < (int)size ? 0 : -1)
 
 int __wrap_sethostname(const char *name, size_t length)
 {
@@ -135,18 +133,11 @@ WRAP_HOST_CALL(const char *, locale_get, const char *key)
     return text;
 }
 
-WRAP_HOST_CALL(int, locale_format_s, char *out, size_t size, const char *key, const char *arg)
-{
-    assert(pthread_equal(pthread_self(), ui_thread));
-    return __real_locale_format_s(out, size, key, arg);
-}
+WRAP_RESPONSE(int, locale_format_s, (char *out, size_t size, const char *key, const char *arg),
+    FIXTURE_REPLY(pthread_equal(pthread_self(), ui_thread), __real_locale_format_s(out, size, key, arg)))
 
-WRAP_HOST_CALL(int, locale_format_ss, char *out, size_t size, const char *key,
-               const char *first, const char *second)
-{
-    assert(pthread_equal(pthread_self(), ui_thread));
-    return __real_locale_format_ss(out, size, key, first, second);
-}
+WRAP_RESPONSE(int, locale_format_ss, (char *out, size_t size, const char *key, const char *first, const char *second),
+    FIXTURE_REPLY(pthread_equal(pthread_self(), ui_thread), __real_locale_format_ss(out, size, key, first, second)))
 
 lv_timer_t *lv_timer_create(lv_timer_cb_t callback, uint32_t period, void *data)
 {
@@ -155,20 +146,15 @@ lv_timer_t *lv_timer_create(lv_timer_cb_t callback, uint32_t period, void *data)
     return (lv_timer_t *)&timer_token;
 }
 
-void lv_timer_delete(lv_timer_t *timer)
-{
-    assert(timer == (lv_timer_t *)&timer_token && active_callback);
-    active_callback = NULL;
-}
+STUB_CALLBACK(lv_timer_delete, (lv_timer_t *timer),
+    timer == (lv_timer_t *)&timer_token && active_callback, active_callback = NULL)
 
 void lv_obj_add_flag(lv_obj_t *obj, lv_obj_flag_t flag) { (void)obj; (void)flag; }
 void lv_obj_remove_flag(lv_obj_t *obj, lv_obj_flag_t flag) { (void)obj; (void)flag; }
 void lv_obj_add_state(lv_obj_t *obj, lv_state_t state) { (void)obj; (void)state; }
 void lv_obj_remove_state(lv_obj_t *obj, lv_state_t state) { (void)obj; (void)state; }
-bool lv_obj_has_state(const lv_obj_t *obj, lv_state_t state)
-{
-    return FIXTURE_REPLY(obj == wifi_switch && state == LV_STATE_CHECKED, false);
-}
+STUB_RESPONSE(bool, lv_obj_has_state, (const lv_obj_t *obj, lv_state_t state),
+    FIXTURE_REPLY(obj == wifi_switch && state == LV_STATE_CHECKED, false))
 
 void lv_label_set_text(lv_obj_t *obj, const char *text)
 {

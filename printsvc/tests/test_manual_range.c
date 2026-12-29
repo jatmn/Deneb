@@ -5,6 +5,7 @@
 #include "command_format.h"
 #include "gcode_command.h"
 #include "gcode_control.h"
+#include "macro_registry.h"
 #include "manual_request.h"
 
 #include <dirent.h>
@@ -21,10 +22,8 @@ static const char axes[] = "XYZ";
 static fake_connect_t f;
 static deneb_print_service_t svc;
 
-int __wrap_deneb_macro_resolve(const char *name, char *path, size_t size)
-{
-    return snprintf(path, size, "%s/%s", DENEB_MACRO_SOURCE, name) < (int)size ? 0 : -1;
-}
+WRAP_RESPONSE(int, deneb_macro_resolve, (const char *name, char *path, size_t size),
+    snprintf(path, size, "%s/%s", DENEB_MACRO_SOURCE, name) < (int)size ? 0 : -1)
 
 static void run(int turns)
 {

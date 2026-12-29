@@ -112,10 +112,7 @@ int __wrap_getifaddrs(struct ifaddrs **result)
 
 void __wrap_freeifaddrs(struct ifaddrs *list) { (void)list; }
 
-unsigned int __wrap_if_nametoindex(const char *name)
-{
-    return strcmp(name, "eth0") == 0 ? 2 : 3;
-}
+WRAP_RESPONSE(unsigned int, if_nametoindex, (const char *name), strcmp(name, "eth0") == 0 ? 2 : 3)
 
 const char *__real_inet_ntop(int family, const void *addr, char *text, socklen_t size);
 const char *__wrap_inet_ntop(int family, const void *addr, char *text, socklen_t size)
@@ -124,10 +121,8 @@ const char *__wrap_inet_ntop(int family, const void *addr, char *text, socklen_t
     return __real_inet_ntop(family, addr, text, size);
 }
 
-int __wrap_socket(int domain, int type, int protocol)
-{
-    return FIXTURE_REPLY(domain == AF_INET && type == SOCK_DGRAM && protocol == 0, FIXTURE_SOCKET);
-}
+WRAP_RESPONSE(int, socket, (int domain, int type, int protocol),
+    FIXTURE_REPLY(domain == AF_INET && type == SOCK_DGRAM && protocol == 0, FIXTURE_SOCKET))
 
 int __wrap_bind(int fd, const struct sockaddr *addr, socklen_t size)
 {
@@ -135,15 +130,10 @@ int __wrap_bind(int fd, const struct sockaddr *addr, socklen_t size)
     return FIXTURE_REPLY(ntohs(((const struct sockaddr_in *)addr)->sin_port) == 5353, 0);
 }
 
-int __wrap_fcntl(int fd, int command, ...)
-{
-    return FIXTURE_REPLY(fd == FIXTURE_SOCKET && (command == F_GETFL || command == F_SETFL), 0);
-}
+WRAP_RESPONSE(int, fcntl, (int fd, int command, ...),
+    FIXTURE_REPLY(fd == FIXTURE_SOCKET && (command == F_GETFL || command == F_SETFL), 0))
 
-int __wrap_close(int fd)
-{
-    return FIXTURE_REPLY(fd == FIXTURE_SOCKET, 0);
-}
+WRAP_RESPONSE(int, close, (int fd), FIXTURE_REPLY(fd == FIXTURE_SOCKET, 0))
 
 int __wrap_setsockopt(int fd, int level, int option, const void *value, socklen_t size)
 {

@@ -11,16 +11,9 @@ static printer_state_t printer_state;
 static bool poll_result;
 static unsigned status_polls;
 
-bool backend_zmq_poll(void)
-{
-    status_polls++;
-    return poll_result;
-}
+COUNTED_RESPONSE(bool, backend_zmq_poll, (void), status_polls, poll_result)
 
-const printer_state_t *backend_zmq_get_state(void)
-{
-    return &printer_state;
-}
+STUB_RESPONSE(const printer_state_t *, backend_zmq_get_state, (void), &printer_state)
 
 int api_print_job_prepare_upload(const char *boundary, const char *upload_path,
                                  api_print_upload_t *upload STUB_UNUSED, http_response_t *resp STUB_UNUSED,
@@ -30,11 +23,9 @@ int api_print_job_prepare_upload(const char *boundary, const char *upload_path,
     return FIXTURE_REPLY(!atomic_load(cancelled), 0);
 }
 
-upload_result_t api_print_job_commit_upload(api_print_upload_t *upload STUB_UNUSED, http_response_t *resp)
-{
-    resp->status_code = 200;
-    return UPLOAD_ALREADY_QUEUED;
-}
+OUTPUT_RESPONSE(upload_result_t, api_print_job_commit_upload,
+    (api_print_upload_t *upload STUB_UNUSED, http_response_t *resp),
+    resp->status_code, 200, UPLOAD_ALREADY_QUEUED)
 
 void api_print_job_release_upload(const api_print_upload_t *upload STUB_UNUSED)
 {

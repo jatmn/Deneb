@@ -19,10 +19,7 @@ static atomic_int offers, formats, held_during_format;
 static atomic_bool hold_format, in_format, hold_offer;
 static deneb_sd_state_t format_result = DENEB_SD_READY;
 
-bool deneb_sd_format_supported(void)
-{
-    return supported;
-}
+STUB_RESPONSE(bool, deneb_sd_format_supported, (void), supported)
 
 bool deneb_sd_replacement_matches(uint64_t replacement, uint64_t format)
 {

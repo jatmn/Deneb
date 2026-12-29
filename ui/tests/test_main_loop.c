@@ -42,10 +42,7 @@ FILE *test_fopen(const char *path, const char *mode)
     return statm ? fmemopen(statm, strlen(statm), "r") : NULL;
 }
 
-long test_sysconf(int key)
-{
-    return FIXTURE_REPLY(key == _SC_PAGESIZE, 4096);
-}
+STUB_RESPONSE(long, test_sysconf, (int key), FIXTURE_REPLY(key == _SC_PAGESIZE, 4096))
 
 /* syslog() waits for its lock and for room in the log socket. */
 void test_syslog(int level STUB_UNUSED, const char *format STUB_UNUSED, ...)
@@ -136,16 +133,10 @@ const screen_ops_t screen_status = {.name = "status.title"};
 static printer_state_t panel;
 static int chimes;
 const printer_state_t *backend_get_state(void) { return &panel; }
-int backend_print_start_allowed(void)
-{
-    return panel.connected && !panel.has_error && !panel.is_printing &&
-           !panel.current_req[0];
-}
-void touch_sound_submit(touch_sound_t sound)
-{
-    assert(sound == SOUND_STARTUP && !startup_sound);
-    ++chimes;
-}
+STUB_RESPONSE(int, backend_print_start_allowed, (void),
+    panel.connected && !panel.has_error && !panel.is_printing &&
+        !panel.current_req[0])
+STUB_CALLBACK(touch_sound_submit, (touch_sound_t sound), sound == SOUND_STARTUP && !startup_sound, ++chimes)
 
 int touch_driver_get_fd(void) { return test_touch_fd; }
 void touch_driver_service_events(void)
@@ -158,10 +149,7 @@ void touch_driver_service_events(void)
 }
 int backend_get_status_fd(void) { return test_zmq_fd; }
 bool backend_status_readable(void) { return false; }
-uint32_t backend_status_expiry_wait_ms(uint32_t now STUB_UNUSED)
-{
-    return DENEB_STATUS_STALE_MS;
-}
+STUB_RESPONSE(uint32_t, backend_status_expiry_wait_ms, (uint32_t now STUB_UNUSED), DENEB_STATUS_STALE_MS)
 
 /* A slow card keeps its worker until the test runs it. */
 int test_pthread_create(pthread_t *thread, const pthread_attr_t *attr STUB_UNUSED,
@@ -176,16 +164,10 @@ int test_pthread_create(pthread_t *thread, const pthread_attr_t *attr STUB_UNUSE
     return 0;
 }
 
-int test_pthread_detach(pthread_t thread STUB_UNUSED)
-{
-    return 0;
-}
+STUB_RESPONSE(int, test_pthread_detach, (pthread_t thread STUB_UNUSED), 0)
 
 /* The second attempt gets the answer in `card`. */
-deneb_sd_state_t deneb_sd_prepare(void)
-{
-    return card_attempts++ ? card : DENEB_SD_UNKNOWN;
-}
+STUB_RESPONSE(deneb_sd_state_t, deneb_sd_prepare, (void), card_attempts++ ? card : DENEB_SD_UNKNOWN)
 
 const screen_ops_t screen_print_conflict = {0};
 const screen_ops_t screen_notice = {.name = "notice.title"};
@@ -203,10 +185,8 @@ bool fault_screen_poll(const char *current)
     fault_checks++;
     return fault_open;
 }
-bool plate_screen_poll(const char *current STUB_UNUSED)
-{
-    return FIXTURE_REPLY(!fault_open && ++plate_checks == fault_checks, false);
-}
+STUB_RESPONSE(bool, plate_screen_poll, (const char *current STUB_UNUSED),
+    FIXTURE_REPLY(!fault_open && ++plate_checks == fault_checks, false))
 static unsigned stop_checks;
 bool stop_screen_close_if_over(void)
 {
@@ -240,11 +220,7 @@ bool notice_screen_close_if_cleared(void)
     return true;
 }
 
-bool notice_screen_pending(void)
-{
-    notice_checks++;
-    return notice_waiting;
-}
+COUNTED_RESPONSE(bool, notice_screen_pending, (void), notice_checks, notice_waiting)
 
 int test_clock_gettime(clockid_t id, struct timespec *ts)
 {
@@ -257,22 +233,14 @@ int test_clock_gettime(clockid_t id, struct timespec *ts)
 /* The stall observer. The loop reports to it only while it runs. */
 static bool watching;
 
-void ui_watchdog_start(void)
-{
-    assert(!watching);
-    watching = true;
-}
+STUB_CALLBACK(ui_watchdog_start, (void), !watching, watching = true)
 
 void ui_watchdog_expect(uint32_t tick STUB_UNUSED)
 {
     assert(watching);
 }
 
-void ui_watchdog_stop(void)
-{
-    assert(watching);
-    watching = false;
-}
+STUB_CALLBACK(ui_watchdog_stop, (void), watching, watching = false)
 
 int test_usleep(useconds_t usec)
 {
@@ -331,11 +299,9 @@ void backend_poll(void)
         now_ms += first_poll_cost_ms;
 }
 
-const char *screen_mgr_current_name(void)
-{
-    return page ? page : conflict_prompts ? "print_conflict.title" :
-           notice_prompts ? "notice.title" : "status.title";
-}
+STUB_RESPONSE(const char *, screen_mgr_current_name, (void),
+    page ? page : conflict_prompts ? "print_conflict.title" :
+        notice_prompts ? "notice.title" : "status.title")
 
 int print_conflict_has_pending(void)
 {

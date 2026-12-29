@@ -82,11 +82,9 @@
 
 static long long test_monotonic_ms = -1;
 
-WRAP_HOST_CALL(long long, deneb_service_context_monotonic_ms, void)
-{
-    return test_monotonic_ms >= 0 ? test_monotonic_ms :
-                                   __real_deneb_service_context_monotonic_ms();
-}
+WRAP_RESPONSE(long long, deneb_service_context_monotonic_ms, (void),
+    test_monotonic_ms >= 0 ? test_monotonic_ms :
+        __real_deneb_service_context_monotonic_ms())
 
 #define write_text_fixture(path, text) put_text(path, "wb", text)
 #define write_fixture(path, ...) put_format(path, "wb", __VA_ARGS__)
@@ -2015,8 +2013,8 @@ static void test_print_state_rules(void)
     assert(strcmp(deneb_print_cluster_job_uuid_or_default("target-guid"),
                   DENEB_PRINT_DEFAULT_CLUSTER_JOB_UUID) == 0);
 
-    EXPECT_AFTER(deneb_print_observation_init(&obs, DENEB_PRINT_REQ_PREHEATING, NULL,
-            0, 0, 60.0f, 210.0f), obs.req == DENEB_PRINT_REQ_PREHEATING);
+    const char preheating[] = DENEB_PRINT_REQ_PREHEATING;
+    EXPECT_AFTER(deneb_print_observation_init(&obs, preheating, NULL, 0, 0, 60.0f, 210.0f), obs.req == preheating);
     EXPECT_TEMPERATURES(obs.bed_target, 60.0f, obs.nozzle_target, 210.0f);
     {
         deneb_print_context_flags_t flags;

@@ -22,11 +22,7 @@ static unsigned submitted, starts, stops, clicks, disabled_clicks, row_clicks;
 void touch_sound_start(void) { starts++; }
 void touch_sound_stop(void) { stops++; }
 
-void touch_sound_submit(touch_sound_t gesture)
-{
-    assert(submitted < MAX_SOUNDS);
-    sounds[submitted++] = gesture;
-}
+STUB_CALLBACK(touch_sound_submit, (touch_sound_t gesture), submitted < MAX_SOUNDS, sounds[submitted++] = gesture)
 
 int __wrap_open(const char *path, int flags, ...)
 {
@@ -37,10 +33,7 @@ int __wrap_open(const char *path, int flags, ...)
     return fd;
 }
 
-int __wrap_open64(const char *path, int flags, ...)
-{
-    return __wrap_open(path, flags);
-}
+WRAP_RESPONSE(int, open64, (const char *path, int flags, ...), __wrap_open(path, flags))
 
 static void count(lv_event_t *event)
 {

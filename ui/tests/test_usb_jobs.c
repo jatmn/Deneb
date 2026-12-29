@@ -21,11 +21,7 @@ int usb_media_import_root(void)
         return USB_MEDIA_BUSY;
     return root = open("usb", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
 }
-void usb_media_import_done(int fd)
-{
-    assert(fd == root && !close(fd));
-    root = -1;
-}
+STUB_CALLBACK(usb_media_import_done, (int fd), fd == root && !close(fd), root = -1)
 bool usb_media_on_mount(int fd) { return fd >= 0 && root >= 0 && !foreign; }
 unsigned long long usb_media_id(int fd) { return usb_media_on_mount(fd) ? disk : 0; }
 bool usb_media_print_current(const usb_print_mount_t *receipt, int fd) { abort(); }
@@ -37,16 +33,9 @@ int deneb_sd_acquire_action(deneb_sd_lease_t *lease, bool enroll)
     return lease->volume < 0 ? DENEB_SD_LEASE_ABSENT : 0;
 }
 bool deneb_sd_lease_current(const deneb_sd_lease_t *lease) { return lease->volume >= 0; }
-void deneb_sd_release(deneb_sd_lease_t *lease)
-{
-    assert(!close(lease->volume));
-    lease->volume = -1;
-}
+STUB_CALLBACK(deneb_sd_release, (deneb_sd_lease_t *lease), !close(lease->volume), lease->volume = -1)
 
-int usb_media_hidden(int fd)
-{
-    return fat_hidden(fd);
-}
+STUB_RESPONSE(int, usb_media_hidden, (int fd), fat_hidden(fd))
 
 int __wrap_fstatvfs(int fd, struct statvfs *fs)
 {

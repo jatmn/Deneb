@@ -26,19 +26,14 @@ static uint64_t inserted;
 static unsigned confirmations;
 static bool supported;
 bool deneb_sd_format_supported(void) { return supported; }
-uint64_t deneb_sd_replacement_choices(uint64_t *reformat)
-{
-    return *reformat = inserted;
-}
+STUB_RESPONSE(uint64_t, deneb_sd_replacement_choices, (uint64_t *reformat), *reformat = inserted)
 uint64_t deneb_sd_format_offer(deneb_sd_layout_t *layout)
 {
     *layout = (deneb_sd_layout_t){.log_sectors = 2097152, .data_sectors = 5713300};
     return 42;
 }
-bool deneb_sd_replacement_matches(uint64_t replacement, uint64_t format)
-{
-    return replacement == inserted && format == 42;
-}
+STUB_RESPONSE(bool, deneb_sd_replacement_matches, (uint64_t replacement, uint64_t format),
+    replacement == inserted && format == 42)
 int deneb_sd_format_lock(void) { assert(0); return -1; }
 deneb_sd_state_t deneb_sd_format(uint64_t token STUB_UNUSED, int lock STUB_UNUSED)
 {

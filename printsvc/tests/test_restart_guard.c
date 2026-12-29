@@ -10,10 +10,7 @@ static deneb_print_service_t svc;
 static int wire[2];
 static deneb_pending_job_file_state_t queue;
 
-deneb_pending_job_file_state_t __wrap_deneb_pending_job_file_state_default(void)
-{
-    return queue;
-}
+WRAP_RESPONSE(deneb_pending_job_file_state_t, deneb_pending_job_file_state_default, (void), queue)
 
 static int send_frame(const char *frame, const char *expected)
 {

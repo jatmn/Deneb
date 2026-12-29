@@ -30,10 +30,7 @@ bool network_editor_open(void) { return typing; }
 
 const printer_state_t *backend_get_state(void) { return &observed; }
 void backend_poll(void) { if (lose_link) observed.connected = false; }
-int backend_has_active_print_context(void)
-{
-    return observed.is_printing || observed.is_paused;
-}
+STUB_RESPONSE(int, backend_has_active_print_context, (void), observed.is_printing || observed.is_paused)
 deneb_print_context_flags_t backend_get_print_display_context(char *out, size_t size)
 {
     snprintf(out, size, "%s", observed.filename);

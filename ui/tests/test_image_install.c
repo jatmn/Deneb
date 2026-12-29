@@ -77,11 +77,7 @@ static void write_text(const char *name, const char *text)
  * mount operations and disk identity, keeping the real socket replies. */
 static const unsigned long long disk = 4294967301ULL;
 
-usb_lookup_t usb_media_lookup(unsigned long long *drive)
-{
-    *drive = disk;
-    return USB_LOOKUP_READY;
-}
+OUTPUT_RESPONSE(usb_lookup_t, usb_media_lookup, (unsigned long long *drive), *drive, disk, USB_LOOKUP_READY)
 
 void usb_media_lookup_fresh(void) {}
 void usb_media_lookup_end(void) {}
@@ -120,11 +116,7 @@ int usb_media_import_root(void)
     return held_root;
 }
 
-void usb_media_import_done(int root)
-{
-    assert(root == held_root && !close(root));
-    held_root = -1;
-}
+STUB_CALLBACK(usb_media_import_done, (int root), root == held_root && !close(root), held_root = -1)
 
 enum { KEEP_USIGN = -1 };
 

@@ -293,11 +293,7 @@ static void test_update_screen(int dir)
 }
 
 static unsigned pushed;
-void screen_mgr_push(const screen_ops_t *screen)
-{
-    assert(screen == &screen_plate);
-    pushed++;
-}
+STUB_CALLBACK(screen_mgr_push, (const screen_ops_t *screen), screen == &screen_plate, pushed++)
 
 static void test_plate(void)
 {

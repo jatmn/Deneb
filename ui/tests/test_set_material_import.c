@@ -58,21 +58,13 @@ int deneb_sd_acquire(deneb_sd_lease_t *lease)
     return 0;
 }
 
-int deneb_sd_acquire_ready(deneb_sd_lease_t *lease)
-{
-    return deneb_sd_acquire(lease) ? DENEB_SD_LEASE_ABSENT : 0;
-}
+STUB_RESPONSE(int, deneb_sd_acquire_ready, (deneb_sd_lease_t *lease),
+    deneb_sd_acquire(lease) ? DENEB_SD_LEASE_ABSENT : 0)
 
-bool deneb_sd_lease_current(const deneb_sd_lease_t *lease)
-{
-    return leases && lease->volume >= 0 && (!lost_after || access(lost_after, F_OK));
-}
+STUB_RESPONSE(bool, deneb_sd_lease_current, (const deneb_sd_lease_t *lease),
+    leases && lease->volume >= 0 && (!lost_after || access(lost_after, F_OK)))
 
-void deneb_sd_release(deneb_sd_lease_t *lease)
-{
-    assert(leases && !close(lease->volume));
-    --leases;
-}
+STUB_CALLBACK(deneb_sd_release, (deneb_sd_lease_t *lease), leases && !close(lease->volume), --leases)
 
 static void wait_reading(void)
 {

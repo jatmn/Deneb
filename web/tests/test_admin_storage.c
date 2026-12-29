@@ -30,10 +30,7 @@ int deneb_sd_acquire_action(deneb_sd_lease_t *lease, bool enroll)
 int deneb_sd_acquire_ready(deneb_sd_lease_t *lease) { return deneb_sd_acquire_action(lease, false); }
 
 /* Asked only for a refused lease or a failed reading, after its release. */
-deneb_sd_state_t deneb_sd_report(void)
-{
-    return FIXTURE_REPLY(acquisitions == 1 && volume < 0, card);
-}
+STUB_RESPONSE(deneb_sd_state_t, deneb_sd_report, (void), FIXTURE_REPLY(acquisitions == 1 && volume < 0, card))
 
 void deneb_sd_release(deneb_sd_lease_t *lease)
 {
@@ -44,10 +41,8 @@ void deneb_sd_release(deneb_sd_lease_t *lease)
 }
 
 static bool approved = true;
-deneb_sd_state_t deneb_sd_inspect(deneb_sd_info_t *out, bool deep)
-{
-    return FIXTURE_REPLY(!out && !deep, DENEB_SD_READY);
-}
+STUB_RESPONSE(deneb_sd_state_t, deneb_sd_inspect, (deneb_sd_info_t *out, bool deep),
+    FIXTURE_REPLY(!out && !deep, DENEB_SD_READY))
 int deneb_sd_pin_approval(void) { return open("receipt", O_RDONLY | O_CLOEXEC); }
 bool deneb_sd_approval_current(int pin) { return pin >= 0 && approved; }
 bool deneb_sd_lease_current(const deneb_sd_lease_t *lease) { return lease->volume == volume; }

@@ -47,11 +47,7 @@ FILE *__wrap_popen(const char *command, const char *mode)
     return f;
 }
 
-int __wrap_pclose(FILE *f)
-{
-    assert(!fclose(f));
-    return command_status;
-}
+WRAP_RESPONSE(int, pclose, (FILE *f), FIXTURE_REPLY(!fclose(f), command_status))
 
 #define ABOUT_CARD(page, card, index) \
     lv_obj_t *page = screen_about.create(); \

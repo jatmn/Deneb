@@ -328,10 +328,7 @@ int deneb_sd_acquire_ready(deneb_sd_lease_t *lease)
     return 0;
 }
 
-bool deneb_sd_lease_current(const deneb_sd_lease_t *lease)
-{
-    return catalog_present && lease->volume >= 0;
-}
+STUB_RESPONSE(bool, deneb_sd_lease_current, (const deneb_sd_lease_t *lease), catalog_present && lease->volume >= 0)
 
 void deneb_sd_release(deneb_sd_lease_t *lease)
 {

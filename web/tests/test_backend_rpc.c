@@ -315,11 +315,7 @@ void deneb_print_profile_read_loaded_nozzle_id(char *out, size_t out_sz)
     snprintf(out, out_sz, "0.4");
 }
 
-void deneb_print_profile_read_loaded_cluster_material_guid(char *out, size_t size)
-{
-    assert(size);
-    out[0] = '\0';
-}
+STUB_CALLBACK(deneb_print_profile_read_loaded_cluster_material_guid, (char *out, size_t size), size, out[0] = '\0')
 
 void deneb_print_profile_material_details(const char *guid STUB_UNUSED, deneb_material_record_t *out)
 {

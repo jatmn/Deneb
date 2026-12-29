@@ -69,10 +69,8 @@ static deneb_sd_state_t storage = DENEB_SD_MISSING;
 static unsigned enroll_attempts, ready_attempts;
 static bool confirmed_enroll;
 
-int api_cluster_material_session(const http_request_t *req)
-{
-    return !strcmp(req->authorization, "Bearer fixture");
-}
+STUB_RESPONSE(int, api_cluster_material_session, (const http_request_t *req),
+    !strcmp(req->authorization, "Bearer fixture"))
 
 static int acquire(deneb_sd_lease_t *lease)
 {
@@ -83,11 +81,8 @@ static int acquire(deneb_sd_lease_t *lease)
 }
 
 /* The only first lease for a job: its start must not wait for the card. */
-int deneb_sd_acquire_unread(deneb_sd_lease_t *lease, bool enroll)
-{
-    ++*(enroll ? &enroll_attempts : &ready_attempts);
-    return acquire(lease);
-}
+COUNTED_RESPONSE(int, deneb_sd_acquire_unread, (deneb_sd_lease_t *lease, bool enroll),
+    *(enroll ? &enroll_attempts : &ready_attempts), acquire(lease))
 
 bool deneb_sd_confirm_action(const deneb_sd_lease_t *lease, bool enroll)
 {
@@ -96,21 +91,15 @@ bool deneb_sd_confirm_action(const deneb_sd_lease_t *lease, bool enroll)
     return storage == DENEB_SD_READY;
 }
 
-int deneb_sd_acquire_ready(deneb_sd_lease_t *lease)
-{
-    ++ready_attempts;
-    return acquire(lease);
-}
+COUNTED_RESPONSE(int, deneb_sd_acquire_ready, (deneb_sd_lease_t *lease), ready_attempts, acquire(lease))
 
 void deneb_sd_release(deneb_sd_lease_t *lease)
 {
     EXPECT_WHEN(lease->lock >= 0, !close(lease->lock));
 }
 
-deneb_sd_state_t deneb_sd_inspect(deneb_sd_info_t *out, bool deep)
-{
-    return FIXTURE_REPLY(!out && !deep, storage);
-}
+STUB_RESPONSE(deneb_sd_state_t, deneb_sd_inspect, (deneb_sd_info_t *out, bool deep),
+    FIXTURE_REPLY(!out && !deep, storage))
 
 bool backend_zmq_poll(void) { return false; }
 void __wrap_api_http_route(const http_request_t *req, http_response_t *resp)

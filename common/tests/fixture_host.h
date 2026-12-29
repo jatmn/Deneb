@@ -37,6 +37,41 @@ static inline double fixture_sample(void)
     result __real_##name(__VA_ARGS__); \
     result __wrap_##name(__VA_ARGS__)
 
+/* A linker wrapper can compile with the wrong argument or return type.
+ * Check response-only doubles against the visible dependency declaration,
+ * including variadic arguments. Evaluate the reply once per invocation. */
+#define CHECK_STUB_TYPE(type, name, parameters) \
+    _Static_assert(_Generic(&(name), type (*) parameters: 1, default: 0), #name " stub signature mismatch")
+#define STUB_RESPONSE(type, name, parameters, reply) \
+    CHECK_STUB_TYPE(type, name, parameters); \
+    type name parameters { return (reply); }
+#define WRAP_RESPONSE(type, name, parameters, reply) \
+    CHECK_STUB_TYPE(type, name, parameters); \
+    type __real_##name parameters; \
+    type __wrap_##name parameters { return (reply); }
+
+/* Record callbacks only after their argument and state checks have passed. */
+#define STUB_CALLBACK(name, parameters, check, record) \
+    CHECK_STUB_TYPE(void, name, parameters); \
+    void name parameters { \
+        CHECK_FIXTURE((check), #name, #check); \
+        record; \
+    }
+
+/* A scripted result may itself depend on the new count or output field. */
+#define COUNTED_RESPONSE(type, name, parameters, counter, reply) \
+    CHECK_STUB_TYPE(type, name, parameters); \
+    type name parameters { \
+        ++(counter); \
+        return (reply); \
+    }
+#define OUTPUT_RESPONSE(type, name, parameters, field, value, reply) \
+    CHECK_STUB_TYPE(type, name, parameters); \
+    type name parameters { \
+        (field) = (value); \
+        return (reply); \
+    }
+
 /* Model resource exhaustion without creating a worker. POSIX thread
  * creation reports the error directly, without going through errno. */
 #define FAIL_WORKER_START_WHEN(condition) \

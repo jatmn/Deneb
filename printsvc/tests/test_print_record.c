@@ -56,10 +56,7 @@ int __wrap_deneb_sd_acquire_ready(deneb_sd_lease_t *lease)
     return 0;
 }
 
-bool __wrap_deneb_sd_lease_current(const deneb_sd_lease_t *lease)
-{
-    return lease->lock >= 0 && lease->volume >= 0;
-}
+WRAP_RESPONSE(bool, deneb_sd_lease_current, (const deneb_sd_lease_t *lease), lease->lock >= 0 && lease->volume >= 0)
 #endif
 
 static int exists(const char *name)

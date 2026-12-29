@@ -61,10 +61,7 @@ static int session_poll(zmq_pollitem_t *items, int count, long timeout);
 #define mbedtls_x509_crt_parse_path(chain, path) mbedtls_x509_crt_parse_path(chain, \
     strcmp(path, "/etc/ssl/certs") ? (path) : "../trusted")
 #define clock_gettime fixture_clock_gettime
-int __wrap_sethostname(const char *name STUB_UNUSED, size_t len STUB_UNUSED)
-{
-    return 0;
-}
+WRAP_RESPONSE(int, sethostname, (const char *name STUB_UNUSED, size_t len STUB_UNUSED), 0)
 static char status_path[4096];
 /* Keep the connector's publisher so the fixture can act as a bridge. */
 static void *connector_pub;

@@ -26,10 +26,8 @@ bool deneb_web_pages_set(bool enabled)
     pages = enabled;
     return true;
 }
-deneb_sd_state_t deneb_sd_inspect(deneb_sd_info_t *info STUB_UNUSED, bool enroll STUB_UNUSED)
-{
-    return DENEB_SD_MISSING;
-}
+STUB_RESPONSE(deneb_sd_state_t, deneb_sd_inspect, (deneb_sd_info_t *info STUB_UNUSED, bool enroll STUB_UNUSED),
+    DENEB_SD_MISSING)
 bool deneb_sd_format_plan(deneb_sd_layout_t *layout) { (void)layout; return false; }
 
 static atomic_int later;
