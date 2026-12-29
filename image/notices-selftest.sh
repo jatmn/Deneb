@@ -86,17 +86,14 @@ cp "$deneb/image/licenses.map" "$tmp/good.map"
 digest() { sha256sum < "$work/dl/$1" | cut -c1-64; }
 # name version license recipe archive
 records() {
-    local name version license recipe archive
+    local name version license recipe archive checksum
     while read -r name version license recipe archive; do
-        license=${license//_/ }
-        if [[ $archive == - ]]; then
-            jq -n --arg n "$name" --arg v "$version" --arg l "$license" --arg r "$recipe" \
-                '{name:$n, version:$v, arch:"mipsel_24kc", license:$l, recipe:$r, archive:null, sha256:null, changed:false}'
-        else
-            jq -n --arg n "$name" --arg v "$version" --arg l "$license" --arg r "$recipe" --arg a "$archive" \
-                --arg s "$(digest "$archive")" \
-                '{name:$n, version:$v, arch:"mipsel_24kc", license:$l, recipe:$r, archive:$a, sha256:$s, changed:false}'
-        fi
+        checksum=''
+        if [[ $archive != - ]]; then checksum=$(digest "$archive"); fi
+        jq -n --arg n "$name" --arg v "$version" --arg l "${license//_/ }" --arg r "$recipe" \
+            --arg a "$archive" --arg s "$checksum" \
+            '{name:$n, version:$v, arch:"mipsel_24kc", license:$l, recipe:$r, archive:$a, sha256:$s, changed:false}
+             | if .archive == "-" then .archive = null | .sha256 = null else . end'
     done | jq -s 'sort_by(.name)' > "$tmp/all.json"
     jq 'map({name, version, arch, license})' "$tmp/all.json" > "$tmp/packages.json"
     jq 'map({name, recipe, archive, sha256, changed})' "$tmp/all.json" > "$tmp/sources.json"

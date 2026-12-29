@@ -30,8 +30,7 @@ WRAP_HOST_CALL(void, lv_label_set_text, lv_obj_t *label, const char *text)
 static void done(const char *text, void *user)
 {
     assert(!editor && user == expected);
-    if (expected[0]) assert(text && !strcmp(text, expected));
-    else assert(!text);
+    EXPECT_BRANCH(expected[0], text && !strcmp(text, expected), !text);
     callbacks++;
 }
 
@@ -41,8 +40,7 @@ static lv_obj_t *open_editor(lv_obj_t *parent, bool password)
     editor = lv_obj_get_user_data(panel);
     field = lv_obj_get_child(panel, -1);
     masked = password;
-    assert(editor && !*lv_label_get_text(field));
-    return panel;
+    return FIXTURE_REPLY(editor && !*lv_label_get_text(field), panel);
 }
 
 static lv_obj_t *find(lv_obj_t *panel, const char *text)
@@ -50,7 +48,7 @@ static lv_obj_t *find(lv_obj_t *panel, const char *text)
     for (uint32_t i = 0; i < lv_obj_get_child_count(panel); ++i) {
         lv_obj_t *button = lv_obj_get_child(panel, i);
         if (lv_obj_check_type(button, &lv_button_class) &&
-            !strcmp(lv_label_get_text(lv_obj_get_child(button, 0)), text)) return button;
+            label_reads(lv_obj_get_child(button, 0), text)) return button;
     }
     assert(0);
     return NULL;
@@ -84,7 +82,7 @@ int main(void)
     bool typed[128] = {0};
     tap(panel, LV_SYMBOL_BACKSPACE);
     EXPECT_AFTER(tap(panel, ""), lv_obj_is_disabled(find(panel, LV_SYMBOL_OK)));
-    typed[' '] = !strcmp(lv_label_get_text(field), " ");
+    typed[' '] = label_reads(field, " ");
     tap(panel, LV_SYMBOL_BACKSPACE);
     for (int page = 0; page < 3; ++page) {
         if (page == 1) tap(panel, LV_SYMBOL_UP);
@@ -95,7 +93,7 @@ int main(void)
             if (!lv_obj_check_type(button, &lv_button_class)) continue;
             const char *label = lv_label_get_text(lv_obj_get_child(button, 0));
             if (strlen(label) != 1) continue;
-            EXPECT_AFTER(lv_obj_send_event(button, LV_EVENT_CLICKED, NULL), !strcmp(lv_label_get_text(field), label));
+            EXPECT_AFTER(lv_obj_send_event(button, LV_EVENT_CLICKED, NULL), label_reads(field, label));
             typed[(unsigned char)*label] = true;
             tap(panel, LV_SYMBOL_BACKSPACE);
         }

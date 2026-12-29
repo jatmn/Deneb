@@ -16,15 +16,8 @@ static ino_t inode(const char *path)
 static inline int fat_hidden(int fd)
 {
     FIXTURE_OUTPUT(struct stat st, !fstat(fd, &st) && (fcntl(fd, F_GETFL) & O_ACCMODE) == O_RDONLY);
-    if (st.st_ino == unreadable)
-        return fail_syscall(EIO);
+    FAIL_SYSCALL_WHEN(st.st_ino == unreadable, EIO);
     return st.st_ino == hidden_file || st.st_ino == hidden_folder;
-}
-
-/* Compare descriptor counts before and after releasing a volume or job. */
-static inline unsigned open_fds(void)
-{
-    return count_fd_entries(true);
 }
 
 #endif

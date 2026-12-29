@@ -34,14 +34,12 @@ static int action(const char *action, int target, int previous)
 static void sample(const char *line)
 {
     FIXTURE_OUTPUT(deneb_motion_runtime_t runtime, !deneb_service_context_motion_runtime(&svc, &runtime));
-    assert(write(wire[1], line, strlen(line)) == (ssize_t)strlen(line));
-    assert(deneb_motion_runtime_poll(&runtime) > 0);
+    EXPECT_RESULT(write(wire[1], line, strlen(line)), (ssize_t)strlen(line), deneb_motion_runtime_poll(&runtime) > 0);
 }
 
 static void ack(void)
 {
-    while (deneb_flow_inflight(&svc.flow))
-        assert(deneb_flow_handle_response(&svc.flow, "ok", NULL) == 1);
+    acknowledge_inflight(&svc.flow, NULL);
     svc.flow.moves_made = svc.move_check.waiting; /* so its report says */
 }
 
@@ -64,8 +62,7 @@ static int panel_read(deneb_backend_status_state_t *panel, size_t capacity)
     FIXTURE_OUTPUT(char frame[PANEL_FRAME_SIZE], capacity <= sizeof(frame));
     FIXTURE_RESULT(int n, deneb_status_serialize_frame(&svc.status, frame, capacity), n > 6 && (size_t)n < capacity);
     assert(!strncmp(frame, "10001<", 6) && frame[n - 1] == '}');
-    assert(!deneb_status_state_apply_json_span(panel, NULL, frame + 6, n - 6, NULL, 0, NULL, 0));
-    return n;
+    return FIXTURE_REPLY(!deneb_status_state_apply_json_span(panel, NULL, frame + 6, n - 6, NULL, 0, NULL, 0), n);
 }
 
 static void check_panel_sample(bool ready)
@@ -87,8 +84,7 @@ static int panel_phase(void)
 {
     deneb_backend_status_state_t panel = {0};
     panel_read(&panel, PANEL_FRAME_SIZE);
-    assert(!panel.material_phase || panel.manual_state == DENEB_MANUAL_RUNNING);
-    return panel.material_phase;
+    return FIXTURE_REPLY(!panel.material_phase || panel.manual_state == DENEB_MANUAL_RUNNING, panel.material_phase);
 }
 
 /* What the controller has received since the last call */
@@ -257,12 +253,11 @@ static void check_park(const char *dir)
     }
 
     /* A macro cannot get around it. */
-    static const char *const extrusions[] = {"M83\nG1 E20 F300\nM82\n", "G92 E0\nG1 E1\n",
-                                             "G92 E5\n", "G92 E0 E5\n", "G92 X0 E0\n"};
     char path[128], reply[128];
     snprintf(path, sizeof(path), "%s/feed.gcode", dir);
-    for (size_t i = 0; i < sizeof(extrusions) / sizeof(extrusions[0]); i++) {
-        EXPECT_AFTER(put(path, extrusions[i]), deneb_gcode_control_run_file(&svc, path, reply, sizeof(reply)) < 0);
+    FOR_EACH_TEXT(extrusion, "M83\nG1 E20 F300\nM82\n", "G92 E0\nG1 E1\n",
+                                             "G92 E5\n", "G92 E0 E5\n", "G92 X0 E0\n") {
+        EXPECT_AFTER(put(path, extrusion), deneb_gcode_control_run_file(&svc, path, reply, sizeof(reply)) < 0);
         assert(!svc.gcode_queue_active && !*sent_lines() && !unlink(path));
     }
     assert(!action("set", 0, 210));
@@ -354,19 +349,15 @@ static void check_load_end(void)
             assert(action("finish", 210, 210) < 0);
         } else {
             svc.material_drain_ms = 1; /* the planned time is over */
-            assert(!deneb_gcode_control_poll(&svc) && !panel_phase());
-            assert(action("finish", 210, 210) < 0);
+            EXPECT_SERVICE(&svc, !deneb_gcode_control_poll(&svc) && !panel_phase(), action("finish", 210, 210) < 0);
         }
-        for (int i = 0; i < 6 && svc.status.head_t_set; i++) {
-            EXPECT_AFTER(ack(), !deneb_gcode_control_poll(&svc));
-        }
+        STEP_WHILE(6, svc.status.head_t_set, EXPECT_AFTER(ack(), !deneb_gcode_control_poll(&svc)));
         /* The controller wrote this before it read M104 S0. The page that
          * waits for the end must not take the old target for a hot nozzle. */
         EXPECT_AFTER(sample("T0:209/210\n"), svc.gcode_queue_active && svc.status.head_t_set == 210);
         drain();
         const char *sent = sent_lines();
-        end[0] = done ? "M401" : "M400";
-        EXPECT_AFTER(in_order(sent, end), done || !strstr(sent, "M401"));
+        EXPECT_AFTER(INPUT_STEP(end[0], done ? "M401" : "M400", in_order(sent, end)), done || !strstr(sent, "M401"));
         assert(!svc.status.head_t_set && svc.status.state == DENEB_PRINT_STATE_IDLE);
         assert(action("finish", 0, 0) < 0);
     }
@@ -477,11 +468,10 @@ int main(int argc, char **argv)
     assert(svc.status.manual_id == prior && svc.status.manual_state == DENEB_MANUAL_COMPLETE);
     EXPECT_RESULT(action("load", 210, 210), 0, !strcmp(svc.gcode_queue[3], "G1 E180 F60")); /* three minutes */
     assert(svc.status.manual_id != prior);
-    char reply[128];
     hold();
     long long now = deneb_service_context_monotonic_ms();
     assert(svc.material_drain_ms > now + 175000 && svc.material_drain_ms <= now + 182000);
-    assert(deneb_job_control_cancel_manual(&svc, prior, reply, sizeof(reply)) < 0);
+    FIXTURE_OUTPUT(char reply[128], deneb_job_control_cancel_manual(&svc, prior, reply, sizeof(reply)) < 0);
     cancel(false);
     check_panel_sample(false);
     EXPECT_AFTER(heat(), !action("feed", 210, 210)); /* does not wait for the stopped load */

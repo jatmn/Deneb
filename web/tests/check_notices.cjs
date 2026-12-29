@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const loadScripts = require('./load_scripts.cjs');
-const {expectSettled, expectSequence, expectMatch} = loadScripts;
+const {delayedRequest, nextTurn, expectSettled, expectSequence, expectMatch} = loadScripts;
 
 module.exports = async function checkNotices(root, request, web, token) {
     const route = '/api/v1/deneb/notices';
@@ -79,14 +79,13 @@ module.exports = async function checkNotices(root, request, web, token) {
     assert.match(rows[0].textContent, /interrupted\n.*microSD/);
     assert.match(rows[1].textContent, /2\.1 → 2\.3/);
     // A late response from an earlier visit cannot replace this decision.
-    let release;
     const get = Deneb.api.get;
-    Deneb.api.get = () => new Promise(resolve => { release = resolve; });
+    const earlierRead = Deneb.api.get = delayedRequest();
     const stale = network.loadNotices({image_admin: true});
-    await new Promise(resolve => setImmediate(resolve));
+    await nextTurn();
     Deneb.api.get = get;
     await refresh();
-    release({print_interrupted: null, update: null});
+    earlierRead.resolve({print_interrupted: null, update: null});
     expectSettled(await stale, () => rows.length, 3);
     expectMatch(await rows[2].onclick(), () => question, /2\.1 → 2\.3/);
     assert.equal(writes.length, 0);

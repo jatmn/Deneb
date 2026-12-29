@@ -24,18 +24,13 @@ int deneb_sd_acquire_action(deneb_sd_lease_t *lease, bool enroll)
     volume = checked_fd(open(".", O_RDONLY | O_DIRECTORY | O_CLOEXEC));
     lease->volume = volume;
     lease->lock = open(".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-    assert(lease->lock >= 0 && !flock(lease->lock, LOCK_SH | LOCK_NB));
-    return 0;
+    return FIXTURE_REPLY(lease->lock >= 0 && !flock(lease->lock, LOCK_SH | LOCK_NB), 0);
 }
 /* The material catalog only. */
 int deneb_sd_acquire_ready(deneb_sd_lease_t *lease) { return deneb_sd_acquire_action(lease, false); }
 
 /* Asked only for a refused lease or a failed reading, after its release. */
-deneb_sd_state_t deneb_sd_report(void)
-{
-    assert(acquisitions == 1 && volume < 0);
-    return card;
-}
+STUB_RESPONSE(deneb_sd_state_t, deneb_sd_report, (void), FIXTURE_REPLY(acquisitions == 1 && volume < 0, card))
 
 void deneb_sd_release(deneb_sd_lease_t *lease)
 {
@@ -46,11 +41,8 @@ void deneb_sd_release(deneb_sd_lease_t *lease)
 }
 
 static bool approved = true;
-deneb_sd_state_t deneb_sd_inspect(deneb_sd_info_t *out, bool deep)
-{
-    assert(!out && !deep);
-    return DENEB_SD_READY;
-}
+STUB_RESPONSE(deneb_sd_state_t, deneb_sd_inspect, (deneb_sd_info_t *out, bool deep),
+    FIXTURE_REPLY(!out && !deep, DENEB_SD_READY))
 int deneb_sd_pin_approval(void) { return open("receipt", O_RDONLY | O_CLOEXEC); }
 bool deneb_sd_approval_current(int pin) { return pin >= 0 && approved; }
 bool deneb_sd_lease_current(const deneb_sd_lease_t *lease) { return lease->volume == volume; }
@@ -76,8 +68,7 @@ static void inspect(const char *selection, int expected)
 {
     http_request_t req = { .method = "POST", .image_https = 1, .content_type = "text/plain" };
     req.body_len = snprintf(req.body, sizeof(req.body), "%s", selection);
-    http_response_t resp;
-    api_http_response_init(&resp);
+    FIXTURE_INIT(http_response_t, resp, api_http_response_init);
     acquisitions = 0;
     EXPECT_AFTER(api_admin_inspect(&req, &resp), resp.admin_action == ADMIN_INSPECT && !acquisitions);
     EXPECT_AFTER(stored_files(&resp), acquisitions == 1 && volume < 0 && resp.status_code == expected);
@@ -97,12 +88,10 @@ static void select_file(http_response_t *resp)
 static void check_files(void)
 {
     char *root = fixture_workdir("files");
-    assert(!mkdir(DENEB_PRINT_JOB_SPOOL_NAME, 0700));
-    assert(!close(open("receipt", O_CREAT | O_WRONLY, 0600)));
+    EXPECT_RESULT(mkdir(DENEB_PRINT_JOB_SPOOL_NAME, 0700), 0, !close(open("receipt", O_CREAT | O_WRONLY, 0600)));
     int file = open(path, O_CREAT | O_WRONLY, 0600);
     assert(file >= 0 && write(file, ";test", 5) == 5 && !close(file));
-    http_response_t resp;
-    api_http_response_init(&resp);
+    FIXTURE_INIT(http_response_t, resp, api_http_response_init);
     select_file(&resp);
     during_read = FILE_CHANGED;
     inspect(resp.file_request, 409);
@@ -158,9 +147,7 @@ static void check_files(void)
         }
     }
     assert(!close(saved.volume_fd));
-    lease_result = DENEB_SD_LEASE_ABSENT;
-    inspect(resp.file_request, 503);
-    lease_result = 0;
+    WITH_OVERRIDE(lease_result, DENEB_SD_LEASE_ABSENT, 0, inspect(resp.file_request, 503));
     free(resp.body);
     assert(!unlink(path) && !rmdir(DENEB_PRINT_JOB_SPOOL_NAME));
     assert(!unlink("receipt") && !unlink("old") && !chdir("..") && !rmdir(root));
@@ -181,18 +168,15 @@ int __wrap_fstatvfs(int fd, struct statvfs *fs)
 static void check_storage(unsigned blocks, const char *expected)
 {
     http_request_t req = { .method = "GET", .image_https = 1 };
-    http_response_t resp;
-    api_http_response_init(&resp);
+    FIXTURE_INIT(http_response_t, resp, api_http_response_init);
     free_blocks = blocks;
     acquisitions = readings = 0;
     EXPECT_AFTER(api_admin_storage_get(&req, &resp), resp.admin_action == ADMIN_STORAGE && !acquisitions);
     EXPECT_AFTER(read_storage(&resp), acquisitions == 1 && readings == !lease_result);
-    assert(volume < 0);
-    assert(resp.body);
-    if (expected)
-        assert(resp.status_code == 200 && !strcmp(resp.body, expected));
-    else
-        assert(resp.status_code == 503 && !strstr(resp.body, "free_bytes"));
+    EXPECT_FLAG(volume < 0, true, resp.body);
+    EXPECT_BRANCH(expected,
+        resp.status_code == 200 && !strcmp(resp.body, expected),
+        resp.status_code == 503 && !strstr(resp.body, "free_bytes"));
     char *named = fixture_text(64, "\"outcome\":\"rejected\",\"reason\":\"%s\"}", reason ? reason : "");
     assert(!strstr(resp.body, "reason") == !reason && (!reason || strstr(resp.body, named)));
     free(resp.body);
@@ -206,8 +190,7 @@ const printer_state_t *backend_zmq_get_state(void) { return &live; }
 static void check_diagnostics(void)
 {
     http_request_t req = { .method = "GET", .image_https = 1 };
-    http_response_t resp;
-    api_http_response_init(&resp);
+    FIXTURE_INIT(http_response_t, resp, api_http_response_init);
     FIXTURE_OUTPUT(char root[] = "logs-XXXXXX", mkdtemp(root) && !chdir(root) && !mkdir(DENEB_SD_LOG_DIR, 0700));
     FILE *log = fopen(DENEB_SD_LOG_DIR "/" DENEB_SD_LOG_NAME, "w");
     assert(log && fputs(DENEB_SD_LOG_HEADER "ts=\"t1\" event=log_open component=deneb-printsvc\n", log) >= 0);
@@ -246,9 +229,7 @@ int main(void)
     check_storage(258, "{\"free_bytes\":8192}");
     assert(access(LEFTOVER, F_OK) && !rmdir(DENEB_PRINT_JOB_SPOOL_NAME));
     assert(!chdir("..") && !rmdir(root));
-    stat_error = true;
-    check_storage(258, NULL);
-    stat_error = false;
+    WITH_OVERRIDE(stat_error, true, false, check_storage(258, NULL));
     lease_result = DENEB_SD_LEASE_ABSENT;
     check_storage(258, NULL);
     lease_result = DENEB_SD_LEASE_UNAVAILABLE;

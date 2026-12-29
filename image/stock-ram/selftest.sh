@@ -17,14 +17,11 @@ if ! grep -Fq "deneb_stock_check(\"$pin\");" "$dir/deneb-stock.h" ||
 fi
 
 # Reject target cache use before attempting a checkout or a build.
+script_dir="$dir/.."
+# shellcheck source=image/check-image-policy-selftest.sh
+source "$script_dir/check-image-policy-selftest.sh"
 for mode in --incremental --build-cache; do
-    args=("$mode")
-    if [[ "$mode" == --build-cache ]]; then args+=("$tmp/tree"); fi
-    if bash "$dir/../build.sh" --stock-ram-verifier "${args[@]}" --jobs 0 >"$tmp/log" 2>&1; then
-        echo "FAIL: accepted $mode with the verifier" >&2
-        exit 1
-    fi
-    grep -Fq 'needs a full build without a target cache' "$tmp/log"
+    reject_build "accepted $mode with the verifier" 'needs a full build without a target cache' --stock-ram-verifier "$mode"
 done
 echo 'PASS: verifier cannot reuse a target archive'
 

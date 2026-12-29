@@ -5,6 +5,32 @@
 #include "../../common/tests/fixture_host.h"
 #include <stddef.h>
 
+/* PNG chunks and firmware records are built independently of the readers.
+ * Reallocation must preserve earlier bytes referenced by offset. */
+typedef struct {
+    unsigned char *data;
+    size_t size, cap;
+} fixture_buffer_t;
+
+static inline void append_bytes(fixture_buffer_t *b, const void *p, size_t n)
+{
+    if (!n)
+        return;
+    assert(n <= SIZE_MAX / 2 && b->size <= SIZE_MAX / 2 - n);
+    if (b->size + n > b->cap) {
+        b->cap = (b->size + n) * 2;
+        EXPECT_AFTER(b->data = realloc(b->data, b->cap), b->data);
+    }
+    memcpy(b->data + b->size, p, n);
+    b->size += n;
+}
+
+static inline void append_be32(fixture_buffer_t *b, uint32_t v)
+{
+    unsigned char p[4] = { v >> 24, v >> 16, v >> 8, v };
+    append_bytes(b, p, 4);
+}
+
 /* Fill [first, limit) with identical jobs or update candidates. Use the
  * same pattern with mode 0 to remove the files this test owns. */
 static inline void numbered_files(const char *pattern, int first, int limit,
@@ -47,8 +73,7 @@ static inline uint32_t crc32_ieee(const unsigned char *p, size_t length)
     uint32_t crc = 0xffffffffU;
     for (size_t i = 0; i < length; ++i) {
         crc ^= p[i];
-        for (int bit = 0; bit < 8; ++bit)
-            crc = crc >> 1 ^ (crc & 1 ? 0xedb88320U : 0);
+        RUN_STEPS(8, crc = crc >> 1 ^ (crc & 1 ? 0xedb88320U : 0));
     }
     return crc ^ 0xffffffffU;
 }

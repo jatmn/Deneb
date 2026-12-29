@@ -28,8 +28,7 @@ static void put_entry(FILE *file, const char *name)
 /* A preview whose path is too long takes no place from the others. */
 static void check_preview_paths(void)
 {
-    char path[DENEB_UFP_MEMBER_MAX + 1];
-    snprintf(path, sizeof(path), "%0*d/thumbnail.png", DENEB_UFP_MEMBER_MAX - 14, 0);
+    FIXTURE_LINE(path, DENEB_UFP_MEMBER_MAX + 1, "%0*d/thumbnail.png", DENEB_UFP_MEMBER_MAX - 14, 0);
     assert(strlen(path) == DENEB_UFP_MEMBER_MAX);
     FILE *file = fixture_scratch();
     RUN_STEPS(DENEB_UFP_THUMB_MAX_CANDIDATES, put_entry(file, path));

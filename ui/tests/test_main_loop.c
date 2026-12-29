@@ -42,11 +42,7 @@ FILE *test_fopen(const char *path, const char *mode)
     return statm ? fmemopen(statm, strlen(statm), "r") : NULL;
 }
 
-long test_sysconf(int key)
-{
-    assert(key == _SC_PAGESIZE);
-    return 4096;
-}
+STUB_RESPONSE(long, test_sysconf, (int key), FIXTURE_REPLY(key == _SC_PAGESIZE, 4096))
 
 /* syslog() waits for its lock and for room in the log socket. */
 void test_syslog(int level STUB_UNUSED, const char *format STUB_UNUSED, ...)
@@ -75,8 +71,7 @@ static bool logged(const char *expected)
  * 16-byte timestamp when the 16th byte is a space. */
 static const char *logd_message(const char *line)
 {
-    const char *p = strchr(line, '>');
-    assert(p);
+    FIXTURE_RESULT(const char *p, strchr(line, '>'), p);
     p++;
     return strlen(p) > 16 && p[15] == ' ' ? p + 16 : p;
 }
@@ -85,8 +80,7 @@ static const char *logd_message(const char *line)
  * logd looks for the end of a timestamp, so the tag itself was dropped. */
 static void check_log_header(void)
 {
-    char header[64];
-    assert(ui_watch_log_header(header, sizeof(header), 1234, 0) == 36);
+    FIXTURE_OUTPUT(char header[64], ui_watch_log_header(header, sizeof(header), 1234, 0) == 36);
     assert(!strcmp(header, "<28>Jan  1 00:00:00 deneb-ui[1234]: "));
     assert(!strcmp(logd_message(header), "deneb-ui[1234]: "));
     assert(ui_watch_log_header(header, sizeof(header), 12, 1767225599) > 0);
@@ -103,8 +97,7 @@ static bool queue_other_line(void)
     ssize_t n = sendto(fd, "x", 1, 0, (const struct sockaddr *)&addr, sizeof(addr));
     int error = errno;
     close(fd);
-    assert(n == 1 || error == EAGAIN || error == EWOULDBLOCK);
-    return n == 1;
+    return FIXTURE_REPLY(n == 1 || error == EAGAIN || error == EWOULDBLOCK, n == 1);
 }
 
 static double real_ms(void)
@@ -140,16 +133,10 @@ const screen_ops_t screen_status = {.name = "status.title"};
 static printer_state_t panel;
 static int chimes;
 const printer_state_t *backend_get_state(void) { return &panel; }
-int backend_print_start_allowed(void)
-{
-    return panel.connected && !panel.has_error && !panel.is_printing &&
-           !panel.current_req[0];
-}
-void touch_sound_submit(touch_sound_t sound)
-{
-    assert(sound == SOUND_STARTUP && !startup_sound);
-    ++chimes;
-}
+STUB_RESPONSE(int, backend_print_start_allowed, (void),
+    panel.connected && !panel.has_error && !panel.is_printing &&
+        !panel.current_req[0])
+STUB_CALLBACK(touch_sound_submit, (touch_sound_t sound), sound == SOUND_STARTUP && !startup_sound, ++chimes)
 
 int touch_driver_get_fd(void) { return test_touch_fd; }
 void touch_driver_service_events(void)
@@ -162,10 +149,7 @@ void touch_driver_service_events(void)
 }
 int backend_get_status_fd(void) { return test_zmq_fd; }
 bool backend_status_readable(void) { return false; }
-uint32_t backend_status_expiry_wait_ms(uint32_t now STUB_UNUSED)
-{
-    return DENEB_STATUS_STALE_MS;
-}
+STUB_RESPONSE(uint32_t, backend_status_expiry_wait_ms, (uint32_t now STUB_UNUSED), DENEB_STATUS_STALE_MS)
 
 /* A slow card keeps its worker until the test runs it. */
 int test_pthread_create(pthread_t *thread, const pthread_attr_t *attr STUB_UNUSED,
@@ -180,16 +164,10 @@ int test_pthread_create(pthread_t *thread, const pthread_attr_t *attr STUB_UNUSE
     return 0;
 }
 
-int test_pthread_detach(pthread_t thread STUB_UNUSED)
-{
-    return 0;
-}
+STUB_RESPONSE(int, test_pthread_detach, (pthread_t thread STUB_UNUSED), 0)
 
 /* The second attempt gets the answer in `card`. */
-deneb_sd_state_t deneb_sd_prepare(void)
-{
-    return card_attempts++ ? card : DENEB_SD_UNKNOWN;
-}
+STUB_RESPONSE(deneb_sd_state_t, deneb_sd_prepare, (void), card_attempts++ ? card : DENEB_SD_UNKNOWN)
 
 const screen_ops_t screen_print_conflict = {0};
 const screen_ops_t screen_notice = {.name = "notice.title"};
@@ -201,17 +179,10 @@ bool deneb_setup_active(void) { return setup_active; }
 /* The fault page comes before every other prompt and keeps them waiting. */
 static bool fault_open;
 static unsigned fault_checks, plate_checks;
-bool fault_screen_poll(const char *current)
-{
-    assert(!strcmp(current, screen_mgr_current_name()));
-    fault_checks++;
-    return fault_open;
-}
-bool plate_screen_poll(const char *current STUB_UNUSED)
-{
-    assert(!fault_open && ++plate_checks == fault_checks);
-    return false;
-}
+CHECKED_RESPONSE(bool, fault_screen_poll, (const char *current),
+    !strcmp(current, screen_mgr_current_name()), fault_checks++, fault_open)
+STUB_RESPONSE(bool, plate_screen_poll, (const char *current STUB_UNUSED),
+    FIXTURE_REPLY(!fault_open && ++plate_checks == fault_checks, false))
 static unsigned stop_checks;
 bool stop_screen_close_if_over(void)
 {
@@ -238,18 +209,10 @@ static unsigned notice_checks;
 static unsigned notice_prompts;
 static bool cleared;
 
-bool notice_screen_close_if_cleared(void)
-{
-    assert(notice_prompts == 1 && !conflict_prompts);
-    cleared = true;
-    return true;
-}
+CHECKED_RESPONSE(bool, notice_screen_close_if_cleared, (void),
+    notice_prompts == 1 && !conflict_prompts, cleared = true, true)
 
-bool notice_screen_pending(void)
-{
-    notice_checks++;
-    return notice_waiting;
-}
+COUNTED_RESPONSE(bool, notice_screen_pending, (void), notice_checks, notice_waiting)
 
 int test_clock_gettime(clockid_t id, struct timespec *ts)
 {
@@ -262,37 +225,27 @@ int test_clock_gettime(clockid_t id, struct timespec *ts)
 /* The stall observer. The loop reports to it only while it runs. */
 static bool watching;
 
-void ui_watchdog_start(void)
-{
-    assert(!watching);
-    watching = true;
-}
+STUB_CALLBACK(ui_watchdog_start, (void), !watching, watching = true)
 
 void ui_watchdog_expect(uint32_t tick STUB_UNUSED)
 {
     assert(watching);
 }
 
-void ui_watchdog_stop(void)
-{
-    assert(watching);
-    watching = false;
-}
+STUB_CALLBACK(ui_watchdog_stop, (void), watching, watching = false)
 
 int test_usleep(useconds_t usec)
 {
     assert(usec > 0 && usec % 1000 == 0);
     if (!running) {
         /* The loop has ended and waits for the slow card. This is no stall. */
-        void *(*worker)(void *) = card_worker;
-        assert(worker && !card_attempts && !watching);
+        FIXTURE_RESULT(void *(*worker)(void *), card_worker, worker && !card_attempts && !watching);
         card_worker = NULL;
         worker(NULL);
         return 0;
     }
     sleeps++;
-    now_ms += usec / 1000;
-    assert(now_ms <= stop_ms);
+    EXPECT_AFTER(now_ms += usec / 1000, now_ms <= stop_ms);
     if (now_ms == stop_ms)
         signal_handler(SIGTERM);
     return 0;
@@ -317,8 +270,7 @@ uint32_t lv_timer_handler(void)
 void backend_poll(void)
 {
     if (test_zmq_fd >= 0 && status_polls > 0) {
-        char b;
-        assert(read(test_zmq_fd, &b, 1) == 1);
+        FIXTURE_OUTPUT(char b, read(test_zmq_fd, &b, 1) == 1);
         status_polls++;
         if (b == 'z') {
             signal_handler(SIGTERM);
@@ -339,24 +291,20 @@ void backend_poll(void)
         now_ms += first_poll_cost_ms;
 }
 
-const char *screen_mgr_current_name(void)
-{
-    return page ? page : conflict_prompts ? "print_conflict.title" :
-           notice_prompts ? "notice.title" : "status.title";
-}
+STUB_RESPONSE(const char *, screen_mgr_current_name, (void),
+    page ? page : conflict_prompts ? "print_conflict.title" :
+        notice_prompts ? "notice.title" : "status.title")
 
 int print_conflict_has_pending(void)
 {
     if (conflict_checks++ == 0) {
-        assert(now_ms - start_ms == first_frame_ms + first_poll_cost_ms);
-        return 0;
+        return FIXTURE_REPLY(now_ms - start_ms == first_frame_ms + first_poll_cost_ms, 0);
     }
     if (test_zmq_fd >= 0) {
         assert(now_ms - start_ms == 50 * (status_polls - 1)); /* 50 ms per report */
         return conflict_waiting;
     }
-    assert(now_ms - start_ms == first_poll_cost_ms + 1000);
-    return 1;
+    return FIXTURE_REPLY(now_ms - start_ms == first_poll_cost_ms + 1000, 1);
 }
 
 void screen_mgr_push(const screen_ops_t *ops)
@@ -528,8 +476,7 @@ int main(void)
         panel.connected = false;
         startup_sound = true;
         chimes = 0;
-        size_t size = strlen(reports[i]);
-        assert(write(pfd[1], reports[i], size) == (ssize_t)size);
+        FIXTURE_RESULT(size_t size, strlen(reports[i]), write(pfd[1], reports[i], size) == (ssize_t)size);
         EXPECT_LOOP(!startup_sound && chimes == (i == 3 || i == 4) && status_polls == size + 1);
         assert(!panel.is_printing && backend_print_start_allowed());
         assert(notice_prompts == (i == 0 || i == 5) && conflict_prompts == (i == 1));
@@ -542,8 +489,7 @@ int main(void)
 
     /* The warnings go to a datagram logger like OpenWrt logd. */
     char dir[] = "/tmp/deneb-ui-log-XXXXXX";
-    int cwd = open(".", O_RDONLY | O_DIRECTORY);
-    assert(cwd >= 0 && mkdtemp(dir) && !chdir(dir));
+    FIXTURE_RESULT(int cwd, open(".", O_RDONLY | O_DIRECTORY), cwd >= 0 && mkdtemp(dir) && !chdir(dir));
     static const struct sockaddr_un log_addr = {.sun_family = AF_UNIX, .sun_path = "log"};
     log_fd = socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC, 0);
     assert(log_fd >= 0 && !bind(log_fd, (const struct sockaddr *)&log_addr, sizeof(log_addr)));

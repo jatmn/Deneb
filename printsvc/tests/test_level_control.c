@@ -8,10 +8,8 @@
 #include "macro_registry.h"
 
 /* Read the tracked macro files, send only into a private pipe. */
-int __wrap_deneb_macro_resolve(const char *name, char *path, size_t size)
-{
-    return deneb_macro_resolve_from_dir(name, ".", path, size);
-}
+WRAP_RESPONSE(int, deneb_macro_resolve, (const char *name, char *path, size_t size),
+    deneb_macro_resolve_from_dir(name, ".", path, size))
 
 static char last_frame[160];
 
@@ -41,8 +39,7 @@ static void drain(deneb_print_service_t *svc)
 {
     for (int i = 0; i < 16 && svc->gcode_queue_active; ++i) {
         assert(deneb_gcode_control_poll(svc) >= 0);
-        while (deneb_flow_inflight(&svc->flow))
-            assert(deneb_flow_handle_response(&svc->flow, "ok", NULL) == 1);
+        acknowledge_inflight(&svc->flow, NULL);
         svc->flow.moves_made = svc->move_check.waiting; /* so its report says */
     }
     assert(svc->status.manual_state == DENEB_MANUAL_COMPLETE);
@@ -61,8 +58,7 @@ static void run_level_step(deneb_print_service_t *svc, unsigned index, uint64_t 
     assert(!step(svc, index, previous));
     size_t i = 0;
     if (expect_reset) {
-        assert(!strcmp(svc->gcode_queue[i++], "G90"));
-        assert(!strcmp(svc->gcode_queue[i++], "M206 X0 Y0 Z0"));
+        EXPECT_STRING(svc->gcode_queue[i++], "G90", !strcmp(svc->gcode_queue[i++], "M206 X0 Y0 Z0"));
     }
     assert(!strcmp(svc->gcode_queue[i++], "G90"));
     if (first || finish) {
@@ -77,8 +73,7 @@ static void run_level_step(deneb_print_service_t *svc, unsigned index, uint64_t 
     assert(!strcmp(svc->gcode_queue[i++], "M400"));
     EXPECT_WHEN(finish, !strcmp(svc->gcode_queue[i++], "M18"));
     /* The service adds a final drain after the macro's own stop. */
-    assert(!strcmp(svc->gcode_queue[i++], "M400"));
-    assert(i == svc->gcode_queue_count);
+    EXPECT_STRING(svc->gcode_queue[i++], "M400", i == svc->gcode_queue_count);
     drain(svc);
 }
 
@@ -141,8 +136,7 @@ int main(void)
     EXPECT_AFTER(svc.status.plate_id = 91, step(&svc, 0, 0) < 0);
     assert(svc.status.plate_id == 91 && !svc.gcode_queue_active && !svc.flow.sent_count);
     EXPECT_AFTER(svc.status.plate_id = 0, send_ipc_frame(&svc, last_frame) < 0);
-    EXPECT_AFTER(svc.plate_restore_failed = true, step(&svc, 0, 0) < 0 && !svc.gcode_queue_active);
-    svc.plate_restore_failed = false;
+    EXPECT_OVERRIDE(svc.plate_restore_failed, true, false, step(&svc, 0, 0) < 0 && !svc.gcode_queue_active);
     svc.manual_position.ready = true;
     EXPECT_RESULT(step(&svc, 0, 0), 0, !strcmp(svc.gcode_queue[0], "G90"));
     EXPECT_STRING(svc.gcode_queue[1], "G28 Z", !deneb_gcode_control_poll(&svc));
@@ -151,9 +145,8 @@ int main(void)
     EXPECT_RESULT(deneb_gcode_control_poll(&svc), 0, svc.gcode_queue_index == 2);
     FIXTURE_RESULT(uint64_t first, svc.status.manual_id, step(&svc, 1, first) < 0);
     EXPECT_AFTER(cancel(&svc), !svc.gcode_queue_active && svc.abort_cleanup_pending);
-    char frame[1536];
     deneb_backend_status_state_t panel = {0};
-    assert(deneb_status_serialize_payload(&svc.status, frame, sizeof(frame)) > 0);
+    FIXTURE_OUTPUT(char frame[1536], deneb_status_serialize_payload(&svc.status, frame, sizeof(frame)) > 0);
     assert(!deneb_status_state_apply_json(&panel, NULL, frame, NULL, 0, NULL, 0));
     assert(!panel.is_printing && !panel.native_active && !panel.native_stop_allowed);
     assert(panel.manual_id == first && panel.manual_state == DENEB_MANUAL_CANCELLING);

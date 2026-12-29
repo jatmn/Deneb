@@ -274,7 +274,7 @@ touch changed
     const cluster = '/cluster-api/v1/print_jobs';
     const jobs = '/api/v1/deneb/print_jobs';
     const saved = [{name: 'private.gcode', state: 'completed'}];
-    fs.writeFileSync(path.join(root, 'tmp/deneb-print-history.json'), JSON.stringify(saved));
+    const historyFile = writeFixture(root, 'tmp/deneb-print-history.json', JSON.stringify(saved));
     await expectReplies(403, secure => request(secure, jobs), [false, true]);
     const body = JSON.stringify({ password: randomBytes(12).toString('hex') });
     await expectReplies(403, url => request(false, url, 'POST', body),
@@ -305,14 +305,17 @@ touch changed
         request(tls, materials + suffix, 'POST',
             uploadBody('<GUID>' + guid + '</GUID><version>' + version + '</version>', 'test.xml'),
             { ...multipart, ...headers });
-    const curaSave = async (tls, suffix, version) => {
-        assert.equal(expectJson(await material(tls, {}, suffix, version), 200).message, 'Material accepted');
+    function checkMaterial(reply, status, version, message) {
+        expectStatus(reply, status);
+        if (message) assert.equal(JSON.parse(reply.data).message, message);
         assert.deepEqual(JSON.parse(fs.readFileSync(profile)), {guid, version});
+    }
+    const curaSave = async (tls, suffix, version) => {
+        checkMaterial(await material(tls, {}, suffix, version), 200, version, 'Material accepted');
         assert.deepEqual(fs.readdirSync(path.join(root, 'tmp')).filter(n => /^deneb-(upload|gcode)-/.test(n)), []);
     };
     await curaSave(false, '', 1);
-    assert.equal((await material(true, {Authorization: 'Bearer fake'}, '', 2)).status, 403);
-    assert.deepEqual(JSON.parse(fs.readFileSync(profile)), {guid, version: 1});
+    checkMaterial(await material(true, {Authorization: 'Bearer fake'}, '', 2), 403, 1);
     const unrouted = '/cluster-api/v1/limits-fixture';
     for (const secure of [false, true]) {
         expectStatus(await request(secure, unrouted, 'POST', '', {'Content-Length': 4097}), 413);
@@ -382,9 +385,8 @@ touch changed
         assert.equal((await request(tls, cluster)).headers['access-control-allow-origin'], undefined);
     }
     assert.equal((await request(true, setup, 'OPTIONS', '', foreign)).status, 403);
-    assert.equal((await request(true, setup, 'POST', body, foreign)).status, 403);
-    assert.equal((await request(true, setup, 'POST', body, { ...web, Origin: 'null' })).status, 403);
-    assert.equal((await request(true, setup, 'POST', body, { ...web, 'Sec-Fetch-Site': 'same-site' })).status, 403);
+    await expectReplies(403, headers => request(true, setup, 'POST', body, headers),
+        [foreign, {...web, Origin: 'null'}, {...web, 'Sec-Fetch-Site': 'same-site'}]);
 
     const pairFile = path.join(root, 'web-pair');
     function issue() {
@@ -398,11 +400,12 @@ touch changed
     }
     const admin = '/api/v1/deneb/admin';
     const usbPanel = path.join(root, 'usr/bin/deneb-ui');
-    const versionsMarker = path.join(root, 'usr/share/deneb/usb-versions');
+    const usbMarker = feature => path.join(root, 'usr/share/deneb/usb-' + feature);
     const usbFlag = async (field, headers = web) =>
         JSON.parse((await request(true, '/api/v1/deneb/config', 'GET', '', headers)).data)[field];
+    const usbFeatures = ['jobs', 'updates', 'versions'];
     async function checkUsbFlags(expected, headers = web) {
-        for (const field of ['usb_jobs', 'usb_updates', 'usb_versions'])
+        for (const field of usbFeatures.map(feature => 'usb_' + feature))
             assert.equal(await usbFlag(field, headers), expected, field);
     }
     const adminText = (action, method, value, secure = true, headers = {}) =>
@@ -416,9 +419,9 @@ touch changed
     }
     fs.mkdirSync(path.dirname(usbPanel), {recursive: true});
     fs.symlinkSync(path.resolve(pages), usbPanel);
-    fs.writeFileSync(versionsMarker, '');
+    fs.writeFileSync(usbMarker('versions'), '');
     await checkUsbRefusal('versions', 403);
-    fs.unlinkSync(versionsMarker);
+    fs.unlinkSync(usbMarker('versions'));
     await checkUsbRefusal('jobs', 403);
     const reserve = () => adminText('upload', 'POST', 'reserve');
     const storage = admin + '/storage';
@@ -519,8 +522,7 @@ touch changed
     assert.equal(await pair(open, issue()), 200);
     readAccessFile();
     await curaSave(false, '/', 2);
-    assert.equal((await material(true, {Authorization: 'Bearer fake'}, '', 3)).status, 403);
-    assert.deepEqual(JSON.parse(fs.readFileSync(profile)), {guid, version: 2});
+    checkMaterial(await material(true, {Authorization: 'Bearer fake'}, '', 3), 403, 2);
     assert.equal((await request(true, lamp)).status, 503, 'no target received yet');
     assert.equal((await request(true, level)).status, 503);
     await expectReplies(400, invalid => changeLight(level, invalid),
@@ -555,8 +557,8 @@ touch changed
     assert.deepEqual(JSON.parse((await request(true, lamp)).data), {hue: 0, saturation: 0, brightness: 100});
     expectOutcome(await inject(root, 'lose-pending-reply', () => changeLight(level, '0')), 503, 'unknown');
     assert.equal(JSON.parse((await request(true, level)).data), 0);
-    const lightTrace = path.join(root, 'accepted-commands');
-    consumeText(lightTrace, 'M142 w128\nM142 w255\nM142 w0\n');
+    const commandsFile = path.join(root, 'accepted-commands');
+    consumeText(commandsFile, 'M142 w128\nM142 w255\nM142 w0\n');
     // In Open Access, transport is the only barrier protecting saved history.
     const marker = {'X-Deneb-HTTPS': '1'};
     assert.deepEqual(JSON.parse((await request(null, jobs, 'GET', '', marker)).data).history, saved);
@@ -566,7 +568,6 @@ touch changed
     assert.equal((await request(null, jobs, 'GET', '', {'X-Deneb-HTTPS': ['1', '1']})).status, 400);
     assert.deepEqual(JSON.parse((await request(true, jobs, 'GET', '', {'X-Deneb-HTTPS': '0'})).data).history, saved);
     assert.deepEqual(JSON.parse((await request(true, jobs)).data).history, saved);
-    const historyFile = path.join(root, 'tmp/deneb-print-history.json');
     fs.unlinkSync(historyFile);
     for (const unavailable of [undefined, true]) {
         if (unavailable) fs.mkdirSync(historyFile);
@@ -695,7 +696,7 @@ touch changed
     await expectReplies(400, invalid => submit(invalid, model), ['bad', 'A'.repeat(32), 'g'.repeat(32)]);
     assert.equal((await submit('0'.repeat(32), model)).status, 409);
     const pendingPath = path.join(root, 'tmp/deneb-cluster-print-job.json');
-    const commands = () => fs.readFileSync(path.join(root, 'accepted-commands'), 'utf8');
+    const commands = () => fs.readFileSync(commandsFile, 'utf8');
     // Drop the peer while the preparation worker holds the claim.
     const restart = (method, value) => adminText('restart', method, value);
     const beforeUpload = expectStatus(await restart('POST', 'prepare'), 200);
@@ -722,9 +723,8 @@ touch changed
     assert.deepEqual(fs.readdirSync(path.join(root, 'spool')), []);
     fs.writeFileSync(path.join(root, 'fail-metadata-read'), '');
     assert.equal((await submit(key, model, 'x'.repeat(121) + '.gcode')).status, 503);
-    await withLock(pendingPath + '.lock', '-xn', async () => {
-        assert.equal((await submit(key, model)).status, 503);
-    });
+    const withQueueLock = action => withLock(pendingPath + '.lock', '-xn', action);
+    await withQueueLock(async () => expectStatus(await submit(key, model), 503));
     const accepted = expectStatus(await submit(key, model), 201, r => r.data);
     const listed = expectFields(JSON.parse((await stored('0')).data).files, {length: 1});
     assert.equal(listed[0].bytes, Buffer.byteLength(model));
@@ -840,7 +840,7 @@ touch changed
     expectOutcome(await reprint(receipt, selection), 409, 'rejected');
     fs.unlinkSync(pendingPath);
     // Registration must not roll back the saved file if the queue is locked.
-    await withLock(pendingPath + '.lock', '-xn', async () => {
+    await withQueueLock(async () => {
         expectOutcome(await reprint(receipt, selection), 503, 'rejected');
         assert.deepEqual(savedFile(), original);
     });
@@ -865,7 +865,7 @@ touch changed
     const finishReprint = async uuid => {
         // Claim the fixture record under the native queue lock. Keep it
         // in the private test directory and verify which job was retired.
-        await withLock(pendingPath + '.lock', '-xn', async () => {
+        await withQueueLock(async () => {
             const finished = path.join(fs.mkdtempSync(path.join(root, 'finished-')), 'job.json');
             fs.renameSync(pendingPath, finished);
             assert.deepEqual(JSON.parse(fs.readFileSync(finished, 'utf8')).map(job => job.uuid), [uuid]);
@@ -1020,14 +1020,11 @@ touch changed
     // Swap only the document root while the same proxy continues serving both APIs.
     // A previous touchscreen executable treats unknown commands as
     // normal startup. Never run it to discover its capabilities.
-    await checkUsbRefusal('jobs', 403);
-    assert.equal(fs.existsSync(path.join(root, 'usb-calls')), false);
-    fs.writeFileSync(path.join(root, 'usr/share/deneb/usb-jobs'), '');
-    await checkUsbRefusal('updates', 403);
-    fs.writeFileSync(path.join(root, 'usr/share/deneb/usb-updates'), '');
-    await checkUsbRefusal('versions', 403);
-    assert.equal(fs.existsSync(path.join(root, 'usb-calls')), false);
-    fs.writeFileSync(versionsMarker, '');
+    for (const feature of usbFeatures) {
+        await checkUsbRefusal(feature, 403);
+        if (feature !== 'updates') assert.equal(fs.existsSync(path.join(root, 'usb-calls')), false);
+        fs.writeFileSync(usbMarker(feature), '');
+    }
     const pendingPages = www + '.next';
     fs.writeFileSync(pendingPages, 'unrelated');
     assert.notEqual(spawnSync(pages, ['off'], { cwd: root }).status, 0);
@@ -1176,7 +1173,7 @@ touch changed
     const { token } = expectJson(await signIn(body), 200);
     assert.ok(token);
     const session = {Authorization: 'Bearer ' + token};
-    for (const feature of ['jobs', 'updates', 'versions']) await checkUsbRefusal(feature, 401);
+    for (const feature of usbFeatures) await checkUsbRefusal(feature, 401);
     await checkUsbFlags(true, {...web, ...session});
     await require('./check_usb.cjs')(root, request, {...web, ...session}, until);
     fs.unlinkSync(usbPanel);
@@ -1186,10 +1183,8 @@ touch changed
     await curaSave(false, '/', 4);
     await curaSave(true, '/profile', 5);
     assert.equal((await material(null, session, '', 6)).status, 403);
-    assert.equal((await material(true, {Authorization: 'Bearer invalid'}, '/', 6)).status, 403);
-    assert.deepEqual(JSON.parse(fs.readFileSync(profile)), {guid, version: 5});
-    assert.equal((await material(true, session, '', 6)).status, 200);
-    assert.deepEqual(JSON.parse(fs.readFileSync(profile)), {guid, version: 6});
+    checkMaterial(await material(true, {Authorization: 'Bearer invalid'}, '/', 6), 403, 5);
+    checkMaterial(await material(true, session, '', 6), 200, 6);
     assert.equal((await ack('1')).status, 401);
     assert.equal((await ack('1', session)).status, 409);
     assert.equal((await jog('POST', 'feed')).status, 401);
@@ -1275,19 +1270,19 @@ touch changed
     await fourFailures();
     await limited(next, 15);
     assert.equal((await request(true, setup, 'POST', next, web)).status, 401);
-    fs.writeFileSync(path.join(root, 'short-random-read'), '');
-    assert.equal(expectJson(await request(true, setup, 'POST', next, { ...web, ...session }), 503).token, undefined);
+    const saveAccess = () => request(true, setup, 'POST', next, {...web, ...session});
+    assert.equal(expectJson(await inject(root, 'short-random-read', saveAccess), 503).token, undefined);
     await expectReplies(200, current => request(true, jobs, 'GET', '', current), [session, otherSession]);
     assert.equal(event.res.destroyed, false);
     await limited(body, 15); // A refused access change cannot reset the limit.
 
-    const changed = expectJson(await request(true, setup, 'POST', next, { ...web, ...session }), 200);
+    const changed = expectJson(await saveAccess(), 200);
     const replacement = { Authorization: 'Bearer ' + changed.token };
     await expectReplies(401, old => request(true, jobs, 'GET', '', old), [session, otherSession]);
     assert.equal((await request(true, events + token)).status, 401);
     assert.equal((await request(true, jobs, 'GET', '', replacement)).status, 200);
-    assert.equal((await request(true, auth, 'POST', body, web)).status, 401);
-    assert.equal((await request(true, auth, 'POST', next, web)).status, 200);
+    assert.equal((await signIn(body)).status, 401);
+    assert.equal((await signIn(next)).status, 200);
 
     // Digest accepts the same password, so it shares the limit.
     const verify = '/api/v1/auth/verify';
@@ -1445,7 +1440,7 @@ touch changed
     await accessSession(body);
     await restartApi();
     const ownerSession = await accessSession(body);
-    assert.equal((await request(true, auth, 'POST', next, web)).status, 401);
+    assert.equal((await signIn(next)).status, 401);
     assertNotSaved(await inject(root, 'fail-auth-directory-sync', () => pairCura(ownerSession)), 'unknown');
     assert.equal((await request(true, jobs, 'GET', '', ownerSession)).status, 200);
 
@@ -1458,7 +1453,7 @@ touch changed
         await restartApi();
     }
     const current = JSON.parse(body).password;
-    const signDigest = async () => (await digest(verify, await answer(await challenge(), current))).status;
+    const signDigest = () => digestAs(current);
     await startWithOldRecord(0);
     for (let i = 0; i < 6; ++i)
         assert.equal(await signDigest(), 401);

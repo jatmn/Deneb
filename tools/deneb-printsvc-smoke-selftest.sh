@@ -66,27 +66,37 @@ reject_phase() {
     edit="/phase=$3 /$4"
     shift 4
     case "$check" in
-        both) reject_summary "$NATIVE_SUMMARY" "$fault" sed "$edit" ;;
-        verify|compare)
-            case_name="${check}_rejects_$fault"
-            invalid_summary="$TMP_DIR/$case_name.summary"
-            sed "$edit" "$NATIVE_SUMMARY" > "$invalid_summary"
-            if [ "$check" = verify ]; then
-                expect_failure "$case_name" sh "$VERIFY" "$@" "$invalid_summary"
-            else
-                expect_failure "$case_name" sh "$COMPARE" "$@" "$STOCK_SUMMARY" "$invalid_summary"
-            fi
-            ;;
+        both) reject_summary "$NATIVE_SUMMARY" "$fault" sed "$edit"; return ;;
+        verify) set -- "$VERIFY" "$@" ;;
+        compare) set -- "$COMPARE" "$@" "$STOCK_SUMMARY" ;;
         *) echo "Unknown summary check: $check" >&2; exit 1 ;;
     esac
+    case_name="${check}_rejects_$fault"
+    invalid_summary="$TMP_DIR/$case_name.summary"
+    sed "$edit" "$NATIVE_SUMMARY" > "$invalid_summary"
+    expect_failure "$case_name" sh "$@" "$invalid_summary"
 }
 
-cleanup() {
-    rm -rf "$TMP_DIR"
-}
-trap cleanup EXIT HUP INT TERM
+mkdir -m 700 "$TMP_DIR"
+trap 'rm -rf "$TMP_DIR"' EXIT HUP INT TERM
 
-mkdir -p "$TMP_DIR"
+# The dwell rejection still takes an initial API snapshot. Keep every
+# request offline, including those made by an expected failure.
+clients="$TMP_DIR/bin"
+mkdir "$clients"
+export PATH="$clients:$PATH"
+for client in curl wget; do
+    cat > "$clients/$client" <<'EOF_CLIENT'
+#!/bin/sh
+printf '%s %s %s\n' "${0##*/}" "$#" "$*" >> "${0%/*}/requests"
+exit 22
+EOF_CLIENT
+    chmod 700 "$clients/$client"
+    if [ "$(sh -c 'command -v "$1"' sh "$client")" != "$clients/$client" ]; then
+        echo "FAIL: cannot isolate $client" >&2
+        exit 1
+    fi
+done
 
 event() {
     printf '2026-06-08T00:%sZ %s\n' "$1" "$2"
@@ -94,10 +104,9 @@ event() {
 
 # resource_sample TIME PHASE USED_KB UPTIME JIFFIES LOAD
 resource_sample() {
-    event "$1" "sample=$2 mem_total_kb=250000 mem_used_kb=$3"
-    event "$1" "sample=$2 uptime_seconds=$4"
-    event "$1" "sample=$2 cpu_total_jiffies=$5"
-    event "$1" "sample=$2 load1=$6"
+    for field in "mem_total_kb=250000 mem_used_kb=$3" "uptime_seconds=$4" "cpu_total_jiffies=$5" "load1=$6"; do
+        event "$1" "sample=$2 $field"
+    done
 }
 
 {
@@ -296,13 +305,16 @@ reject_phase both boot_sync_json_status boot-sync-ready 's/status=idle/status={s
 reject_phase compare native_firmware_fallback firmware-proof 's/firmware=Apr_30_2020/firmware=none/'
 reject_phase verify zero_nozzle_temp firmware-proof 's/nozzle_current=32.8/nozzle_current=0.0/' --firmware-proof
 
-reject_summary "$NATIVE_SUMMARY" returned_stock_driver \
-    awk '
+# Insert a synthetic driver in the opposite service's evidence, immediately
+# after the selected snapshot or process.
+extra_driver() {
+    awk -v marker="$1" -v record="$2" '
         { print }
-        /snapshot=service-restarted/ {
-            print "2026-06-08T00:00:38Z sample=service-restarted pid=333 vmsize_kb=33000 vmrss_kb=12100 command=\"/usr/bin/python3 /home/cygnus/marlindriver/print_service.py\""
-        }
-    '
+        $0 ~ marker { print record }
+    ' "$3"
+}
+reject_summary "$NATIVE_SUMMARY" returned_stock_driver extra_driver snapshot=service-restarted \
+    "$(event 00:38 'sample=service-restarted pid=333 vmsize_kb=33000 vmrss_kb=12100 command="/usr/bin/python3 /home/cygnus/marlindriver/print_service.py"')"
 
 grep -v 'print_service.py' "$STOCK_SUMMARY" > "$TMP_DIR/stock-missing-python.summary"
 expect_failure compare_rejects_missing_stock_python_baseline \
@@ -311,12 +323,8 @@ expect_failure compare_rejects_missing_stock_python_baseline \
 
 reject_summary "$STOCK_SUMMARY" stock_native_also_running \
     sed '/phase=stock-driver-process /s/deneb_printsvc=0 print_service_py=1/deneb_printsvc=1 print_service_py=1/'
-reject_summary "$STOCK_SUMMARY" stock_native_process_sample awk '
-    { print }
-    /sample=initial pid=112/ {
-        print "2026-06-08T00:00:00Z sample=initial pid=222 vmsize_kb=9000 vmrss_kb=3000 command=\"/usr/bin/deneb-printsvc\""
-    }
-'
+reject_summary "$STOCK_SUMMARY" stock_native_process_sample extra_driver 'sample=initial pid=112' \
+    "$(event 00:00 'sample=initial pid=222 vmsize_kb=9000 vmrss_kb=3000 command="/usr/bin/deneb-printsvc"')"
 
 reject_summary "$NATIVE_SUMMARY" missing_native_driver_rss \
     grep -v 'command="/usr/bin/deneb-printsvc"'
@@ -507,10 +515,15 @@ cat > "$TMP_DIR/dwell-only.gcode" <<'EOF'
 G4 P1000
 M400
 EOF
+[ ! -e "$clients/requests" ] || fixture_failure "$clients/requests" "unexpected HTTP before dwell check"
 reject_smoke smoke_rejects_dwell_only_completion_fixture dwell-only \
     'phase=complete-job-fixture-check .*rc=1 .*reason=dwell_only' 1 \
     --physical-ok --complete-job "$TMP_DIR/dwell-only.gcode"
 
+api="${DENEB_API_BASE:-http://127.0.0.1/api/v1}"
+expected=$(printf 'curl 4 -fsS -X GET %s\n' "$api/deneb/print_backend" "$api/printer/status" "$api/printer")
+[ "$(cat "$clients/requests")" = "$expected" ] ||
+    fixture_failure "$clients/requests" "expected only the three initial dwell reads"
 echo "PASS: dwell-only completion fixture writes actionable summary"
 
 echo "deneb-printsvc smoke verifier selftest passed"

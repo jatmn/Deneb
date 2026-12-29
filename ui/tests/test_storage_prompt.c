@@ -91,16 +91,14 @@ static void check_file_sources(void)
         assert(!close(open("usb/gone.gcode", O_WRONLY | O_CREAT | O_EXCL, 0600)));
         remove_candidate = true;
         const char *notice = scan_device_files(true);
-        assert(notice && !strcmp(notice, "update.incomplete") && !remove_candidate);
-        assert(file_count == count);
+        EXPECT_FLAG(notice && !strcmp(notice, "update.incomplete") && !remove_candidate, true, file_count == count);
         EXPECT_WHEN(count, !strcmp(file_entries[0].name, "keep.gcode") && !unlink("usb/keep.gcode"));
     }
     /* A stale regular-file hint on an earlier page must not count as a job. */
     assert(!close(open("usb/gone.gcode", O_WRONLY | O_CREAT | O_EXCL, 0600)));
     remove_candidate = true;
-    file_offset = MAX_FILES;
-    assert(!strcmp(scan_device_files(false), "update.incomplete") && !remove_candidate && !file_count);
-    file_offset = 0;
+    EXPECT_OVERRIDE(file_offset, MAX_FILES, 0,
+        !strcmp(scan_device_files(false), "update.incomplete") && !remove_candidate && !file_count);
     const char *jobs = "usb/job%d.gcode";
     numbered_files(jobs, 0, MAX_FILES, 0666, "", 0);
     assert(!scan_device_files(true) && file_count == MAX_FILES && !more_files);
@@ -127,8 +125,7 @@ static void check_file_sources(void)
     jobs = "local/job%d.gcode";
     numbered_files(jobs, 0, MAX_FILES * 2, 0600, "", 0);
     assert(!scan_device_files(true) && file_count == MAX_FILES && more_files);
-    assert(!mkdir("usb", 0700));
-    assert(!close(open("usb/new.gcode", O_WRONLY | O_CREAT | O_EXCL, 0600)));
+    EXPECT_RESULT(mkdir("usb", 0700), 0, !close(open("usb/new.gcode", O_WRONLY | O_CREAT | O_EXCL, 0600)));
     file_offset = MAX_FILES;
     assert(!scan_device_files(false) && file_count == MAX_FILES && more_files && local_files);
     EXPECT_AFTER(file_offset += MAX_FILES, !scan_device_files(false) && file_count == 1 && !more_files && local_files);
@@ -160,8 +157,7 @@ int main(void)
             EXPECT_FLAG(strstr(message, "4 GB minimum"), true, strstr(message, "8 GB recommended"));
         }
         EXPECT_WHEN(state == DENEB_SD_CHANGED, strstr(message, "No data erased"));
-        if (state == DENEB_SD_PREPARING)
-            assert(strstr(message, "Keep power on") && strstr(message, "Reopen Print"));
+        EXPECT_WHEN(state == DENEB_SD_PREPARING, strstr(message, "Keep power on") && strstr(message, "Reopen Print"));
         if (state == DENEB_SD_READ_ONLY || state == DENEB_SD_NO_VOLUME)
             assert(strstr(message, "another microSD card"));
     }

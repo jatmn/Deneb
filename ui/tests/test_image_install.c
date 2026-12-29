@@ -17,8 +17,7 @@ static void after_copy(void);
 static bool fail_write;
 static ssize_t test_pwrite(int fd, const void *buffer, size_t length, off_t offset)
 {
-    if (fail_write)
-        return fail_syscall(ENOSPC);
+    FAIL_SYSCALL_WHEN(fail_write, ENOSPC);
     return pwrite(fd, buffer, length, offset);
 }
 #define pread test_pread
@@ -47,25 +46,25 @@ static size_t deneb_update(const char *board, const char *os)
     size_t payload = sysupgrade_image(board);
     char metadata[512], digits[17];
     assert(!install_file_metadata(os, "2022.4.4", metadata, sizeof(metadata)));
-    put(metadata, strlen(metadata));
+    append_bytes(&blob, metadata, strlen(metadata));
     snprintf(digits, sizeof(digits), "%08zuDENEB002", strlen(metadata));
-    put(digits, 16);
+    append_bytes(&blob, digits, 16);
     static const unsigned char signature[64];
-    put(signature, sizeof(signature));
+    append_bytes(&blob, signature, sizeof(signature));
     return payload;
 }
 
 static size_t write_update(const char *name, const char *board, const char *os)
 {
     size_t payload = deneb_update(board, os);
-    write_fixture(name, data, used);
+    write_fixture(name, blob.data, blob.size);
     return payload;
 }
 
 static void write_raw_openwrt(const char *name)
 {
     sysupgrade_image("ultimaker_um2-connect");
-    write_fixture(name, data, used);
+    write_fixture(name, blob.data, blob.size);
 }
 
 static void write_text(const char *name, const char *text)
@@ -78,11 +77,7 @@ static void write_text(const char *name, const char *text)
  * mount operations and disk identity, keeping the real socket replies. */
 static const unsigned long long disk = 4294967301ULL;
 
-usb_lookup_t usb_media_lookup(unsigned long long *drive)
-{
-    *drive = disk;
-    return USB_LOOKUP_READY;
-}
+OUTPUT_RESPONSE(usb_lookup_t, usb_media_lookup, (unsigned long long *drive), *drive, disk, USB_LOOKUP_READY)
 
 void usb_media_lookup_fresh(void) {}
 void usb_media_lookup_end(void) {}
@@ -121,11 +116,7 @@ int usb_media_import_root(void)
     return held_root;
 }
 
-void usb_media_import_done(int root)
-{
-    assert(root == held_root && !close(root));
-    held_root = -1;
-}
+STUB_CALLBACK(usb_media_import_done, (int root), root == held_root && !close(root), held_root = -1)
 
 enum { KEEP_USIGN = -1 };
 
@@ -176,8 +167,7 @@ static int copy_named(const char *name)
 {
     int fd = checked_fd(image_install_private());
     int source = checked_fd(open(name, O_RDONLY | O_CLOEXEC));
-    assert(image_install_copy(source, fd, NULL) == IMAGE_INSTALL_COPIED);
-    assert(!close(source));
+    FINISH_HANDLE(source, image_install_copy(source, fd, NULL) == IMAGE_INSTALL_COPIED);
     return fd;
 }
 
@@ -293,26 +283,24 @@ static void check_copy_failures(void)
     FIXTURE_RESULT(atomic_bool cancel, true, image_install_copy(source, fd, &cancel) == IMAGE_INSTALL_COPY_FAILED);
     assert(file_size(DENEB_INSTALL_FILE) == 0);
     /* Free RAM below the file plus the reserve refuses before any write. */
-    memory((used + DENEB_INSTALL_RESERVE) / 1024 - 1);
+    memory((blob.size + DENEB_INSTALL_RESERVE) / 1024 - 1);
     EXPECT_RESULT(image_install_copy(source, fd, NULL), IMAGE_INSTALL_NO_SPACE, file_size(DENEB_INSTALL_FILE) == 0);
     EXPECT_RESULT(unlink("meminfo"), 0, image_install_copy(source, fd, NULL) == IMAGE_INSTALL_NO_SPACE);
     write_text("meminfo", "MemTotal: 123456 kB\n");
     assert(image_install_copy(source, fd, NULL) == IMAGE_INSTALL_NO_SPACE);
-    memory((used + DENEB_INSTALL_RESERVE + 1023) / 1024);
+    memory((blob.size + DENEB_INSTALL_RESERVE + 1023) / 1024);
     /* The RAM disk fills while copying. */
-    EXPECT_AFTER(fail_write = true, image_install_copy(source, fd, NULL) == IMAGE_INSTALL_NO_SPACE);
-    fail_write = false;
+    EXPECT_OVERRIDE(fail_write, true, false, image_install_copy(source, fd, NULL) == IMAGE_INSTALL_NO_SPACE);
     assert(file_size(DENEB_INSTALL_FILE) == 0);
     /* Enough room: an exact copy. */
-    EXPECT_RESULT(image_install_copy(source, fd, NULL), IMAGE_INSTALL_COPIED, same_bytes(DENEB_INSTALL_FILE, data, used));
+    EXPECT_RESULT(image_install_copy(source, fd, NULL), IMAGE_INSTALL_COPIED, same_bytes(DENEB_INSTALL_FILE, blob.data, blob.size));
     assert(!close(source));
     image_install_discard(fd);
     memory(65536);
     /* A directory and a file larger than the firmware partition. */
     fd = image_install_private();
     EXPECT_AFTER(source = open("usb", O_RDONLY | O_DIRECTORY | O_CLOEXEC), fd >= 0 && source >= 0);
-    assert(image_install_copy(source, fd, NULL) == IMAGE_INSTALL_COPY_FAILED);
-    assert(!close(source));
+    FINISH_HANDLE(source, image_install_copy(source, fd, NULL) == IMAGE_INSTALL_COPY_FAILED);
     source = open("usb/huge.bin", O_CREAT | O_RDWR | O_TRUNC | O_CLOEXEC, 0600);
     assert(source >= 0 && !ftruncate(source, 0x1f30000 + 1));
     assert(image_install_copy(source, fd, NULL) == IMAGE_INSTALL_WRONG_BOARD);
@@ -404,7 +392,7 @@ static void check_verdicts(void)
     struct image_install_plan plan;
     assert(check_with(fd, 0, "1.2.0", "2022.4.4", &plan) == IMAGE_INSTALL_UPDATE);
     assert(!strcmp(plan.os, "1.3.0") && !strcmp(plan.controller, "2022.4.4") && plan.size == payload);
-    assert(same_bytes(DENEB_INSTALL_FILE, data, payload));
+    assert(same_bytes(DENEB_INSTALL_FILE, blob.data, payload));
     EXPECT_PATH_INFO(DENEB_INSTALL_FILE, st, (st.st_mode & 0777) == 0400);
     assert(image_install_unchanged(fd, &plan));
     EXPECT_RESULT(fchmod(fd, 0600), 0, !image_install_unchanged(fd, &plan));
@@ -417,7 +405,7 @@ static void check_verdicts(void)
     fd = copy_named("usb/update.deneb");
     assert(check_with(fd, 0, "1.2.0", "2022.4.4", &plan) == IMAGE_INSTALL_UPDATE);
     assert(!rename(DENEB_INSTALL_FILE, "install/moved"));
-    write_fixture(DENEB_INSTALL_FILE, data, payload);
+    write_fixture(DENEB_INSTALL_FILE, blob.data, payload);
     EXPECT_RESULT(chmod(DENEB_INSTALL_FILE, 0400), 0, !image_install_unchanged(fd, &plan));
     assert(!unlink("install/moved"));
     image_install_discard(fd);
@@ -431,8 +419,8 @@ static void check_swap_after_copy(void)
 {
     size_t payload = deneb_update("ultimaker_um2-connect", "1.3.0");
     unsigned char *original = fixture_alloc(payload);
-    memcpy(original, data, payload);
-    write_fixture("usb/update.deneb", data, used);
+    memcpy(original, blob.data, payload);
+    write_fixture("usb/update.deneb", blob.data, blob.size);
     int fd = copy_named("usb/update.deneb");
     struct image_install_plan plan;
     write_raw_openwrt("usb/update.deneb");
@@ -490,10 +478,10 @@ static int sysupgrade_calls(void)
 /* Open the installer from the scan screen and prepare the file at index. */
 static enum image_install_verdict prepare_choice(int index)
 {
-    assert(!lv_obj_has_state(install_button, LV_STATE_DISABLED));
-    EXPECT_CLICK(install_button, !strcmp(screen_mgr_current_name(), "install.title"));
+    assert(!lv_obj_is_disabled(install_button));
+    EXPECT_CLICK(install_button, showing("install.title"));
     assert(ui.count >= index + 1 && !lv_obj_is_hidden(ui.files[index]));
-    assert(lv_obj_has_state(ui.confirm, LV_STATE_DISABLED));
+    assert(lv_obj_is_disabled(ui.confirm));
     send_click(ui.files[index]);
     for (int i = 0; i < 10000 && ui.preparing; i++) {
         usleep(1000);
@@ -501,8 +489,7 @@ static enum image_install_verdict prepare_choice(int index)
     }
     assert(!ui.preparing && atomic_load(&worker_state) == IDLE);
     EXPECT_RANGE(int, i, 0, ui.count, lv_obj_is_hidden(ui.files[i]));
-    if (!image_install_offered(ui.plan.verdict))
-        assert(ui.fd < 0 && lv_obj_has_state(ui.confirm, LV_STATE_DISABLED));
+    EXPECT_WHEN(!image_install_offered(ui.plan.verdict), ui.fd < 0 && lv_obj_is_disabled(ui.confirm));
     return ui.plan.verdict;
 }
 
@@ -510,12 +497,12 @@ static enum image_install_verdict prepare_choice(int index)
 static bool refused_with(const char *key)
 {
     char *text = fixture_text(160, "%s%s", locale_get("update.refused"), locale_get(key));
-    return !strcmp(lv_label_get_text(ui.text), text);
+    return label_reads(ui.text, text);
 }
 
 static void leave_installer(void)
 {
-    EXPECT_CLICK(ui.cancel, !strcmp(screen_mgr_current_name(), "maintenance.update_firmware"));
+    EXPECT_CLICK(ui.cancel, showing("maintenance.update_firmware"));
     assert(fixture_missing(DENEB_INSTALL_FILE));
 }
 
@@ -540,7 +527,7 @@ static void check_offer(void)
     /* A refused signature offers nothing. */
     usign_exits(1);
     assert(!unlink("usb/omega2.bin"));
-    EXPECT_AFTER(rescan_stick(), offered_count == 0 && lv_obj_has_state(install_button, LV_STATE_DISABLED));
+    EXPECT_AFTER(rescan_stick(), offered_count == 0 && lv_obj_is_disabled(install_button));
     screen_mgr_pop();
     usign_exits(0);
     stock_payload();
@@ -557,8 +544,7 @@ static int index_of(const char *name)
 
 static void expect_refused_update(enum image_install_verdict verdict, const char *key)
 {
-    assert(prepare_choice(index_of("update.deneb")) == verdict);
-    assert(ui.fd < 0 && lv_obj_has_state(ui.confirm, LV_STATE_DISABLED));
+    EXPECT_RESULT(prepare_choice(index_of("update.deneb")), verdict, ui.fd < 0 && lv_obj_is_disabled(ui.confirm));
     if (key) {
         if (!strncmp(key, "update.", 7))
             assert(refused_with(key));
@@ -572,7 +558,7 @@ static void check_prepared_update(void)
 {
     assert(prepare_choice(index_of("update.deneb")) == IMAGE_INSTALL_UPDATE);
     FIXTURE_RESULT(const char *text, lv_label_get_text(ui.text), strstr(text, "1.3.0") && strstr(text, "2022.4.4"));
-    assert(!strcmp(lv_label_get_text(ui.confirm_label), locale_get("install.confirm")));
+    assert(label_reads(ui.confirm_label, locale_get("install.confirm")));
     assert(!access(DENEB_INSTALL_FILE, F_OK));
 }
 
@@ -591,8 +577,8 @@ static void check_installed_version(void)
     write_text("version", "1.3.0\n");
 #ifdef DENEB_IMAGE_INSTALL_RECOVERY
     assert(prepare_choice(index_of("update.deneb")) == IMAGE_INSTALL_REINSTALL);
-    assert(!lv_obj_has_state(ui.confirm, LV_STATE_DISABLED));
-    assert(!strcmp(lv_label_get_text(ui.confirm_label), "Reinstall"));
+    assert(!lv_obj_is_disabled(ui.confirm));
+    assert(label_reads(ui.confirm_label, "Reinstall"));
     leave_installer();
 #else
     expect_refused_update(IMAGE_INSTALL_NOT_NEWER, NULL);
@@ -615,19 +601,18 @@ static void check_installed_version(void)
 /* The updating state's next tick, after it was drawn, runs the write. */
 static void run_write(void)
 {
-    assert(!strcmp(screen_mgr_current_name(), "install.updating"));
+    assert(showing("install.updating"));
     screen_image_installing.refresh();
 }
 
 static void simulate_restart(void)
 {
-    assert(!strcmp(screen_mgr_current_name(), "install.updating"));
-    assert(lv_obj_get_child_count(visible()) == 1);
+    EXPECT_FLAG(showing("install.updating"), true, lv_obj_get_child_count(visible()) == 1);
     /* Nothing leaves the updating state: no Back, a locked installer. */
-    EXPECT_AFTER(image_install_offer(offered, offered_count), !strcmp(screen_mgr_current_name(), "install.updating"));
+    EXPECT_AFTER(image_install_offer(offered, offered_count), showing("install.updating"));
     assert(deneb_background_action_share(DENEB_SETUP_LOCK) < 0 && errno == EWOULDBLOCK);
     screen_mgr_pop();
-    EXPECT_CLICK(ui.cancel, !strcmp(screen_mgr_current_name(), "install.title"));
+    EXPECT_CLICK(ui.cancel, showing("install.title"));
     assert(!close(ui.lock));
     EXPECT_SCREEN(INPUT_STEP(ui.lock, -1, screen_mgr_pop()), !deneb_background_action_running(DENEB_SETUP_LOCK));
     assert(!unlink("sysupgrade.log"));
@@ -641,34 +626,31 @@ static void check_refusals(void)
         /* Refused when the file is chosen... */
         *busy_states[i] = true;
         send_click(install_button);
-        EXPECT_CLICK(ui.files[0], !ui.preparing && !strcmp(lv_label_get_text(ui.text), locale_get("install.busy")));
+        EXPECT_CLICK(ui.files[0], !ui.preparing && label_reads(ui.text, locale_get("install.busy")));
         *busy_states[i] = false;
         leave_installer();
         /* ...and when Install is tapped. */
         check_prepared_update();
-        *busy_states[i] = true;
-        send_click(ui.confirm);
-        *busy_states[i] = false;
-        assert(!strcmp(lv_label_get_text(ui.text), locale_get("install.busy")));
-        assert(lv_obj_has_state(ui.confirm, LV_STATE_DISABLED) && ui.lock < 0);
+        WITH_OVERRIDE(*busy_states[i], true, false, send_click(ui.confirm));
+        EXPECT_LABEL(ui.text, locale_get("install.busy"), lv_obj_is_disabled(ui.confirm) && ui.lock < 0);
         leave_installer();
     }
     /* An upload holds a shared lease on the maintenance lock. */
     int upload = checked_fd(deneb_background_action_share(DENEB_SETUP_LOCK));
     send_click(install_button);
-    EXPECT_CLICK(ui.files[0], !strcmp(lv_label_get_text(ui.text), locale_get("install.busy")));
+    EXPECT_CLICK(ui.files[0], label_reads(ui.text, locale_get("install.busy")));
     leave_installer();
     assert(!close(upload));
     /* An upload that starts after the check. */
     check_prepared_update();
     upload = checked_fd(deneb_background_action_share(DENEB_SETUP_LOCK));
-    EXPECT_CLICK(ui.confirm, !strcmp(lv_label_get_text(ui.text), locale_get("install.busy")) && ui.lock < 0);
+    EXPECT_CLICK(ui.confirm, label_reads(ui.text, locale_get("install.busy")) && ui.lock < 0);
     assert(!close(upload));
     leave_installer();
     /* A copy changed after the check is not written. */
     check_prepared_update();
     assert(!chmod(DENEB_INSTALL_FILE, 0600));
-    EXPECT_CLICK(ui.confirm, !strcmp(lv_label_get_text(ui.text), locale_get("install.check_error")) && ui.lock < 0);
+    EXPECT_CLICK(ui.confirm, label_reads(ui.text, locale_get("install.check_error")) && ui.lock < 0);
     leave_installer();
     /* The executor refuses without the lock. */
     check_prepared_update();
@@ -683,15 +665,12 @@ static void expect_install_handoff(const char *command, const unsigned char *ima
 {
     send_click(ui.confirm);
     /* The updating state is drawn before the first write. */
-    assert(!strcmp(screen_mgr_current_name(), "install.updating") && sysupgrade_calls() == 0);
-    assert(!strcmp(lv_label_get_text(installing_status), locale_get("install.installing")));
+    assert(showing("install.updating") && sysupgrade_calls() == 0);
+    assert(label_reads(installing_status, locale_get("install.installing")));
     EXPECT_SCREEN(run_write(), sysupgrade_calls() == 1);
     assert(same_bytes("sysupgrade.log", command, strlen(command)));
-    if (image)
-        assert(same_bytes("sysupgrade.image", image, size));
-    else
-        assert(file_size("sysupgrade.image") == (off_t)size);
-    assert(!strcmp(lv_label_get_text(installing_status), locale_get("install.installing")));
+    EXPECT_BRANCH(image, same_bytes("sysupgrade.image", image, size), file_size("sysupgrade.image") == (off_t)size);
+    assert(label_reads(installing_status, locale_get("install.installing")));
     simulate_restart();
     assert(!unlink("sysupgrade.image"));
 }
@@ -701,7 +680,7 @@ static void check_update_install(void)
     /* The stick changes after the copy. The checked copy is written. */
     size_t payload = deneb_update("ultimaker_um2-connect", "1.3.0");
     unsigned char *original = fixture_alloc(payload);
-    memcpy(original, data, payload);
+    memcpy(original, blob.data, payload);
     EXPECT_SCREEN(INPUT_STEP(swap_after_copy, 1, check_prepared_update()), !swap_after_copy);
     script("sysupgrade",
            "for last; do :; done\n"
@@ -718,7 +697,7 @@ static void check_update_install(void)
     check_prepared_update();
     send_click(ui.confirm);
     EXPECT_SCREEN(run_write(), sysupgrade_calls() == 1);
-    assert(!strcmp(lv_label_get_text(installing_status), locale_get("install.failed")));
+    assert(label_reads(installing_status, locale_get("install.failed")));
     simulate_restart();
     assert(!unlink("sysupgrade.fail") && !unlink("sysupgrade.image"));
 
@@ -727,10 +706,10 @@ static void check_update_install(void)
     assert(!rename("sysupgrade", "sysupgrade.saved"));
     check_prepared_update();
     send_click(ui.confirm);
-    EXPECT_SCREEN(run_write(), !strcmp(screen_mgr_current_name(), "install.title"));
-    assert(!strcmp(lv_label_get_text(ui.text), locale_get("install.not_started")));
+    EXPECT_SCREEN(run_write(), showing("install.title"));
+    assert(label_reads(ui.text, locale_get("install.not_started")));
     assert(ui.lock < 0 && !deneb_background_action_running(DENEB_SETUP_LOCK));
-    assert(lv_obj_has_state(ui.confirm, LV_STATE_DISABLED) && !lv_obj_has_state(ui.cancel, LV_STATE_DISABLED));
+    assert(lv_obj_is_disabled(ui.confirm) && !lv_obj_is_disabled(ui.cancel));
     leave_installer();
     assert(!rename("sysupgrade.saved", "sysupgrade") && sysupgrade_calls() == 0);
 }
@@ -742,58 +721,56 @@ static void check_recovery_install(void)
     /* Use the same recorder as a normal update. Require the exact signed
      * message on the private copy, including its version metadata. */
     size_t payload = deneb_update("ultimaker_um2-connect", "1.3.0");
-    write_fixture("expected", data, used - 64);
+    write_fixture("expected", blob.data, blob.size - 64);
     script("usign", "cmp -s expected -\n");
     EXPECT_AFTER(write_text("version", "1.3.0\n"), prepare_choice(index) == IMAGE_INSTALL_REINSTALL);
     assert(strstr(lv_label_get_text(ui.text), "Reinstall Deneb 1.3.0"));
     assert(strstr(lv_label_get_text(ui.text), "Settings, passwords and SD card files are kept"));
-    assert(!strcmp(lv_label_get_text(ui.confirm_label), "Reinstall"));
+    assert(label_reads(ui.confirm_label, "Reinstall"));
     assert(lv_color_eq(lv_obj_get_style_text_color(ui.text, 0), lv_color_hex(UI_COLOR_DANGER)));
     /* The same file would now be a downgrade. Never keep settings on
      * the strength of stale confirmation. */
     write_text("version", "1.4.0\n");
-    EXPECT_CLICK(ui.confirm, !strcmp(lv_label_get_text(ui.text), locale_get("install.check_error")));
+    EXPECT_CLICK(ui.confirm, label_reads(ui.text, locale_get("install.check_error")));
     assert(ui.lock < 0 && sysupgrade_calls() == 0);
     leave_installer();
 
     EXPECT_AFTER(write_text("version", "1.3.0\n"), prepare_choice(index) == IMAGE_INSTALL_REINSTALL);
-    expect_install_handoff("call\n" DENEB_INSTALL_FILE "\n", data, payload);
+    expect_install_handoff("call\n" DENEB_INSTALL_FILE "\n", blob.data, payload);
 
     /* Both versions at maximum width. Keep the warning and destructive
      * action visible together at 320 x 240. */
     write_text("version", "999999.999999.999999\n");
     payload = write_update("usb/update.deneb", "ultimaker_um2-connect", "999999.999999.999998");
-    assert(prepare_choice(index) == IMAGE_INSTALL_BAD_SIGNATURE);
-    assert(ui.fd < 0 && lv_obj_has_state(ui.confirm, LV_STATE_DISABLED));
+    EXPECT_RESULT(prepare_choice(index), IMAGE_INSTALL_BAD_SIGNATURE, ui.fd < 0 && lv_obj_is_disabled(ui.confirm));
     leave_installer();
-    EXPECT_AFTER(write_fixture("expected", data, used - 64), prepare_choice(index) == IMAGE_INSTALL_DOWNGRADE);
+    EXPECT_AFTER(write_fixture("expected", blob.data, blob.size - 64), prepare_choice(index) == IMAGE_INSTALL_DOWNGRADE);
     visible();
     const char *text = lv_label_get_text(ui.text);
     assert(strstr(text, "999999.999999.999999 to 999999.999999.999998"));
     assert(strstr(text, "may lack security fixes") && strstr(text, "Erases settings and passwords"));
     assert(lv_color_eq(lv_obj_get_style_text_color(ui.text, 0), lv_color_hex(UI_COLOR_DANGER)));
-    assert(!strcmp(lv_label_get_text(ui.confirm_label), "Erase & revert"));
-    assert(lv_obj_get_y2(ui.text) < lv_obj_get_y(ui.confirm));
+    EXPECT_LABEL(ui.confirm_label, "Erase & revert", lv_obj_get_y2(ui.text) < lv_obj_get_y(ui.confirm));
     assert(lv_obj_get_width(ui.confirm_label) <= lv_obj_get_content_width(ui.confirm));
     assert(lv_obj_get_height(ui.confirm_label) <= lv_obj_get_content_height(ui.confirm));
-    assert(!lv_obj_has_state(ui.confirm, LV_STATE_DISABLED));
+    assert(!lv_obj_is_disabled(ui.confirm));
     assert(image_install_write(ui.fd, &ui.plan) == IMAGE_INSTALL_WRITE_NOT_STARTED);
     EXPECT_SCREEN(leave_installer(), sysupgrade_calls() == 0);
 
     assert(prepare_choice(index) == IMAGE_INSTALL_DOWNGRADE);
     int upload = checked_fd(deneb_background_action_share(DENEB_SETUP_LOCK));
-    EXPECT_CLICK(ui.confirm, !strcmp(lv_label_get_text(ui.text), locale_get("install.busy")));
+    EXPECT_CLICK(ui.confirm, label_reads(ui.text, locale_get("install.busy")));
     assert(!close(upload));
     leave_installer();
     /* Even after confirmation, a modified RAM copy stops the handoff. */
     assert(prepare_choice(index) == IMAGE_INSTALL_DOWNGRADE);
     send_click(ui.confirm);
     assert(!chmod(DENEB_INSTALL_FILE, 0600));
-    EXPECT_SCREEN(run_write(), !strcmp(lv_label_get_text(ui.text), locale_get("install.not_started")));
+    EXPECT_SCREEN(run_write(), label_reads(ui.text, locale_get("install.not_started")));
     EXPECT_SCREEN(leave_installer(), sysupgrade_calls() == 0);
 
     assert(prepare_choice(index) == IMAGE_INSTALL_DOWNGRADE);
-    expect_install_handoff("call\n-n\n" DENEB_INSTALL_FILE "\n", data, payload);
+    expect_install_handoff("call\n-n\n" DENEB_INSTALL_FILE "\n", blob.data, payload);
     assert(!unlink("expected"));
     write_text("version", "1.2.0\n");
     usign_exits(0);
@@ -804,10 +781,9 @@ static void check_stock_install(void)
 {
     /* Named, warned in red, Cancel writes nothing. */
     assert(prepare_choice(index_of("omega2.bin")) == IMAGE_INSTALL_STOCK);
-    assert(!strcmp(lv_label_get_text(ui.text), locale_get("install.stock_warning")));
+    assert(label_reads(ui.text, locale_get("install.stock_warning")));
     assert(lv_color_eq(lv_obj_get_style_text_color(ui.text, 0), lv_color_hex(UI_COLOR_DANGER)));
-    assert(!strcmp(lv_label_get_text(ui.confirm_label), locale_get("install.confirm_stock")));
-    assert(!lv_obj_has_state(ui.confirm, LV_STATE_DISABLED));
+    EXPECT_LABEL(ui.confirm_label, locale_get("install.confirm_stock"), !lv_obj_is_disabled(ui.confirm));
     EXPECT_SCREEN(leave_installer(), sysupgrade_calls() == 0);
     /* Confirm: settings are not kept and the format check is skipped,
      * because the full SHA-256 of the copy was checked instead. */
@@ -831,7 +807,7 @@ static void check_swap_before_copy(void)
     write_update("usb/update.deneb", "ultimaker_um2-connect", "1.2.0");
 #ifdef DENEB_IMAGE_INSTALL_RECOVERY
     assert(prepare_choice(index_of("update.deneb")) == IMAGE_INSTALL_REINSTALL);
-    assert(!strcmp(lv_label_get_text(ui.confirm_label), "Reinstall"));
+    assert(label_reads(ui.confirm_label, "Reinstall"));
     leave_installer();
 #else
     expect_refused_update(IMAGE_INSTALL_NOT_NEWER, "install.not_newer");
@@ -872,15 +848,14 @@ static void check_disabled(void)
      * again when the installer checks its private copy. */
     filesystem_padding = 6U << 20;
     size_t payload = write_update("usb/update.deneb", "ultimaker_um2-connect", "1.3.0");
-    write_fixture("expected", data, used - 64);
+    write_fixture("expected", blob.data, blob.size - 64);
     script("usign", "printf . >> checks\ncmp -s expected -\n");
     EXPECT_AFTER(scan_stick(), file_size("checks") == 1);
-    EXPECT_CLICK(install_button, !strcmp(lv_label_get_text(ui.notice), locale_get("install.disabled")));
+    EXPECT_CLICK(install_button, label_reads(ui.notice, locale_get("install.disabled")));
     send_click(ui.cancel);
     EXPECT_SCREEN(check_prepared_update(), file_size("checks") == 2);
-    assert(same_bytes(DENEB_INSTALL_FILE, data, payload));
-    assert(lv_obj_has_state(ui.confirm, LV_STATE_DISABLED));
-    EXPECT_CLICK(ui.confirm, ui.lock < 0 && !strcmp(screen_mgr_current_name(), "install.title"));
+    EXPECT_FLAG(same_bytes(DENEB_INSTALL_FILE, blob.data, payload), true, lv_obj_is_disabled(ui.confirm));
+    EXPECT_CLICK(ui.confirm, ui.lock < 0 && showing("install.title"));
     leave_installer();
 
     /* Only the signed version changes after discovery, at the same name
@@ -898,7 +873,7 @@ static void check_disabled(void)
 
     FOR_EACH_TEXT(change, "changed-drive", "wrong-mount", "replace-copy") {
         EXPECT_AFTER(write_text(change, ""), prepare_choice(update) == IMAGE_INSTALL_COPY_FAILED);
-        assert(file_size("checks") == 3 && ui.fd < 0 && lv_obj_has_state(ui.confirm, LV_STATE_DISABLED));
+        assert(file_size("checks") == 3 && ui.fd < 0 && lv_obj_is_disabled(ui.confirm));
         assert(!unlink(change));
         if (!strcmp(change, "replace-copy")) {
             /* The child must not write the replacement, and the parent
@@ -910,7 +885,7 @@ static void check_disabled(void)
     }
     assert(prepare_choice(index_of("omega2.bin")) == IMAGE_INSTALL_STOCK);
     assert(lv_color_eq(lv_obj_get_style_text_color(ui.text, 0), lv_color_hex(UI_COLOR_DANGER)));
-    assert(lv_obj_has_state(ui.confirm, LV_STATE_DISABLED));
+    assert(lv_obj_is_disabled(ui.confirm));
     send_click(ui.confirm);
     EXPECT_SCREEN(leave_installer(), sysupgrade_calls() == 0);
     screen_mgr_pop();
@@ -938,14 +913,13 @@ static void check_confirmation(enum image_install_verdict verdict, const char *b
         assert(!strcmp(text, locale_get("install.stock_warning")));
     }
     assert(lv_obj_get_y2(ui.text) < lv_obj_get_y(executor ? ui.confirm : ui.notice));
-    assert(!strcmp(lv_label_get_text(ui.confirm_label), locale_get(button)));
+    assert(label_reads(ui.confirm_label, locale_get(button)));
     check_caption(ui.confirm);
 }
 
 /* Exercise the largest scan and offer without starting a scan, copy or write. */
 static void check_install_locales(void)
 {
-    static const char *const langs[] = {"en", "de", "fr", "nl", "zh-Hans", "en-1337", "en-pirate"};
     static const char *const warnings[] = {
         "update.stock_warning", "update.disabled", "install.disabled", "install.update_fmt",
         "install.stock_warning", "install.installing", "install.failed", "install.not_started",
@@ -954,7 +928,7 @@ static void check_install_locales(void)
 #endif
     };
     char english[sizeof(warnings) / sizeof(*warnings)][128];
-    for (size_t i = 0; i < sizeof(langs) / sizeof(*langs); i++) {
+    FOR_FIXTURE_ROWS(i, langs, (static const char *const), "en", "de", "fr", "nl", "zh-Hans", "en-1337", "en-pirate") {
         assert(!locale_set(langs[i]));
         for (size_t j = 0; j < sizeof(warnings) / sizeof(*warnings); j++) {
             FIXTURE_RESULT(const char *value, locale_get(warnings[j]), *value && strcmp(value, warnings[j]));
@@ -1057,7 +1031,7 @@ int main(int argc, char **argv)
     assert(fixture_missing("sysupgrade.log"));
 
     FIXTURE_RESULT(char *command, fixture_text(64, "rm -rf -- '%s'", root), !chdir("..") && !system(command));
-    free(data);
+    free(blob.data);
     stop_graphics();
     return 0;
 }

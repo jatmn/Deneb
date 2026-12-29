@@ -1,6 +1,5 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 /* Heaters that somebody set by hand and then forgot, over the serial link. */
-#include "../../common/tests/fixture_host.h"
 #include "fake_connect.h"
 #include "gcode_control.h"
 #include "manual_request.h"
@@ -71,8 +70,7 @@ static void material(const char *action, int target, int previous)
 static void expect_off(long long idle, double nozzle, double bed)
 {
     run(30 * MINUTE - 10 * STEP - idle);
-    assert(f.target[0] == nozzle && f.target[1] == bed && !report().heat_off_id);
-    assert(svc.status.state == DENEB_PRINT_STATE_MANUAL_HEATING);
+    EXPECT_STATE_AFTER(&svc, f.target[0] == nozzle && f.target[1] == bed && !report().heat_off_id, MANUAL_HEATING);
     size_t from = f.count;
     EXPECT_AFTER(run(20 * STEP), !f.target[0] && !f.target[1] && f.count == from + 2);
     assert(!strcmp(f.log[from], "M104 S0") && !strcmp(f.log[from + 1], "M140 S0"));
@@ -124,8 +122,7 @@ static void test_confirmation(void)
         f.unheard = trouble[i].unheard;
         broken_writes = trouble[i].broken;
         EXPECT_AFTER(run(40 * STEP), !f.lost && !f.unheard && !broken_writes);
-        assert(!f.target[0] && !f.target[1] && report().heat_off_id);
-        assert(svc.status.state == DENEB_PRINT_STATE_IDLE);
+        EXPECT_STATE_AFTER(&svc, !f.target[0] && !f.target[1] && report().heat_off_id, IDLE);
         /* The printer works as before. */
         EXPECT_AFTER(set("M140 S50"), f.target[1] == 50 && !report().heat_off_id);
         fake_stop(&f, &svc);
@@ -194,7 +191,7 @@ static void test_commands(void)
         run(29 * MINUTE);
         if (i % 2) {
             snprintf(frame, sizeof(frame), "GCODE<[\"%s\"]", line);
-            rc = strchr(line, '\t') ? -1 : fake_send(&svc, frame, reply, sizeof(reply));
+            rc = strchr(line, '\t') ? -1 : IPC_REPLY(&svc, frame, reply);
         } else {
             put_format(path, "w", "%s\n", line);
             rc = deneb_gcode_control_run_file(&svc, path, reply, sizeof(reply));

@@ -26,16 +26,14 @@ WRAP_HOST_CALL(int, open, const char *path, int flags, ...)
     }
     assert(flags == (O_RDONLY | O_CLOEXEC));
     if (!strcmp(path, "/sys/class/gpio/deneb-reset/value")) return dup(fileno(button));
-    assert(!strcmp(path, "/sys/class/gpio/deneb-backlight/value"));
-    return dup(fileno(light));
+    return FIXTURE_REPLY(!strcmp(path, "/sys/class/gpio/deneb-backlight/value"), dup(fileno(light)));
 }
 
 int __wrap_open64(const char *path, int flags, ...) { return __wrap_open(path, flags); }
 
 int __wrap_ioctl(int fd, unsigned long request, ...)
 {
-    assert(fd == event_reader);
-    assert(request == EVIOCGABS(ABS_X) || request == EVIOCGABS(ABS_Y));
+    EXPECT_RESULT(fd, event_reader, request == EVIOCGABS(ABS_X) || request == EVIOCGABS(ABS_Y));
     va_list args;
     va_start(args, request);
     struct input_absinfo *axis = va_arg(args, struct input_absinfo *);
@@ -130,47 +128,38 @@ static void pass(int shift)
     pin(button, true);
     ram_checks_open(NULL);
     EXPECT_AFTER(tick(), view.touch_fd == -1 && view.check.step == RAM_LINK);
-    EXPECT_AFTER(acknowledge_link(), !strcmp(lv_label_get_text(view.stage), "TOUCH     1 / 5"));
-    assert(!strcmp(lv_label_get_text(view.prompt), "Tap the gold dot"));
+    EXPECT_AFTER(acknowledge_link(), label_reads(view.stage, "TOUCH     1 / 5"));
+    assert(label_reads(view.prompt, "Tap the gold dot"));
     for (int i = 0; i < 5; ++i) tap(i, i == 2 ? shift : 0);
     EXPECT_FLAG(view.check.max_dx == shift && view.check.max_dy == 0, true, view.check.misses == (shift > 15));
-    assert(!strcmp(lv_label_get_text(view.prompt), "Release reset"));
+    assert(label_reads(view.prompt, "Release reset"));
     for (int i = 0; i < 10; ++i) tick();
-    EXPECT_AFTER(sample_reset(false, 1), !strcmp(lv_label_get_text(view.prompt), "Tap reset briefly"));
-    assert(!strcmp(lv_label_get_text(view.stage), "RESET     1 / 2"));
-    assert(!strcmp(lv_label_get_text(view.detail), "Use the physical button"));
+    EXPECT_AFTER(sample_reset(false, 1), label_reads(view.prompt, "Tap reset briefly"));
+    EXPECT_LABEL(view.stage, "RESET     1 / 2", label_reads(view.detail, "Use the physical button"));
     sample_reset(true, 1);
     lv_tick_inc(120);
     EXPECT_AFTER(tick(), view.check.max_gap_ms == 140 && !view.check.armed && !view.check.short_ms);
-    assert(!strcmp(lv_label_get_text(view.reading), "Sampling gap - try again"));
+    assert(label_reads(view.reading, "Sampling gap - try again"));
     sample_reset(false, 1);
     sample_reset(true, 20);
     EXPECT_AFTER(sample_reset(false, 2), view.check.short_ms == 400 && view.check.step == RAM_LONG);
-    assert(!strcmp(lv_label_get_text(view.stage), "RESET     2 / 2"));
-    assert(!strcmp(lv_label_get_text(view.reading), "Tap   400 ms"));
+    EXPECT_LABEL(view.stage, "RESET     2 / 2", label_reads(view.reading, "Tap   400 ms"));
     pin(button, true);
     for (int i = 0; i <= 325; ++i) {
         if (i % 50 == 0) observed.flow_ack++;
         tick();
     }
-    assert(!strcmp(lv_label_get_text(view.prompt), "Release reset"));
+    assert(label_reads(view.prompt, "Release reset"));
     EXPECT_STRING(lv_label_get_text(view.reading), "Held   6.5 s", lv_bar_get_value(view.hold) == 65);
     EXPECT_AFTER(sample_reset(false, 2), view.check.long_ms == 6520 && view.check.step == RAM_VERIFY);
     EXPECT_AFTER(acknowledge_link(), view.check.step == RAM_DONE && !view.timer && view.button_fd < 0 && view.touch_fd < 0);
-    assert(!strcmp(lv_label_get_text(view.stage), shift > 15 ? "TOUCH MISSED" : "CHECKS PASSED"));
+    assert(label_reads(view.stage, shift > 15 ? "TOUCH MISSED" : "CHECKS PASSED"));
     assert(!strcmp(lv_label_get_text(view.prompt), shift > 15 ? "Touch   4 / 5   within 15 px" :
                                                                "Touch   5 / 5   within 15 px"));
-    assert(!strcmp(lv_label_get_text(view.reading), "Reset   400 ms   /   6520 ms"));
+    assert(label_reads(view.reading, "Reset   400 ms   /   6520 ms"));
     const char *summary = lv_label_get_text(view.detail);
     assert(!strncmp(summary, "Link OK    |    ", 16) && strstr(summary, " MiB available"));
     ram_checks_close();
-}
-
-static bool listed(const char *const *keys, size_t count, const char *key)
-{
-    for (size_t i = 0; i < count; ++i)
-        if (!strcmp(keys[i], key)) return true;
-    return false;
 }
 
 /* The lines are single and centred, so a long translation would run off the
@@ -181,11 +170,18 @@ static bool listed(const char *const *keys, size_t count, const char *key)
 static void check_widths(void)
 {
     static const char *const languages[] = {"en", "nl", "de", "fr", "zh-Hans", "en-pirate", "en-1337"};
-    static const char *const stage[] = {"check.stopped", "check.passed", "check.missed",
-        "check.controller", "check.touch_stage_fmt", "check.reset_stage_fmt"};
-    static const char *const detail[] = {"check.retry", "check.summary_fmt", "check.lift",
-        "check.leave_reset", "check.button", "check.hold_time", "check.idle", "check.back"};
-    static const char *const notice[] = {"preview.home", "preview.status_only"};
+    /* The default is a full-width check.* line at 16 px. The back button
+     * allows 6 px padding on either side. */
+    static const struct { const lv_font_t *font; int width; const char *keys[8]; } limits[] = {
+        {&deneb_font_12, 308 - 115, {"preview.home", "preview.status_only"}},
+        {&deneb_font_14, 115 - 12, {"preview.run_checks"}},
+        {&deneb_font_12, 304, {"temp.auto_off"}},
+        {&deneb_font_12, 320, {"check.stopped", "check.passed", "check.missed", "check.controller",
+                               "check.touch_stage_fmt", "check.reset_stage_fmt"}},
+        {&deneb_font_14, 320, {"check.retry", "check.summary_fmt", "check.lift", "check.leave_reset",
+                               "check.button", "check.hold_time", "check.idle"}},
+        {&deneb_font_14, 146 - 12, {"check.back"}},
+    };
     lv_obj_t *label = lv_label_create(lv_screen_active());
     int measured = 0;
     for (size_t i = 0; i < sizeof(languages) / sizeof(*languages); ++i) {
@@ -193,25 +189,18 @@ static void check_widths(void)
         for (int j = 0; j < EN_DEFAULT_COUNT; ++j) {
             const char *key = en_defaults[j].key;
             const lv_font_t *font = &deneb_font_16;
-            int room = 320;
-            if (listed(notice, sizeof(notice) / sizeof(*notice), key)) {
-                font = &deneb_font_12;
-                room = 308 - 115;
-            } else if (!strcmp(key, "preview.run_checks")) {
-                font = &deneb_font_14;
-                room = 115 - 12;
-            } else if (!strcmp(key, "temp.auto_off")) {
-                font = &deneb_font_12;
-                room = 304;
-            } else if (strncmp(key, "check.", 6)) {
-                continue;
-            } else if (listed(stage, sizeof(stage) / sizeof(*stage), key)) {
-                font = &deneb_font_12;
-            } else if (listed(detail, sizeof(detail) / sizeof(*detail), key)) {
-                font = &deneb_font_14;
-                /* Back to status sits in a 146 px button with 6 px padding. */
-                if (!strcmp(key, "check.back")) room = 146 - 12;
+            int room = !strncmp(key, "check.", 6) ? 320 : 0;
+            for (size_t row = 0; row < sizeof(limits) / sizeof(*limits); ++row) {
+                const char *const *keys = limits[row].keys;
+                for (size_t k = 0; k < sizeof(limits[row].keys) / sizeof(*keys) && keys[k]; ++k) {
+                    if (!strcmp(key, keys[k])) {
+                        font = limits[row].font;
+                        room = limits[row].width;
+                    }
+                }
             }
+            if (!room)
+                continue;
             char value[192];
             /* Tap counts have one digit. A time can use all 180 seconds of a run.
              * A line without two numbers reports the unused values. The text is complete. */
@@ -242,21 +231,19 @@ static void translated(void)
     assert(dup2(saved, STDERR_FILENO) >= 0 && !close(saved));
     char line[256] = "";
     EXPECT_AFTER(rewind(log), fgets(line, sizeof(line), log));
-    assert(!fclose(log));
-    assert(strstr(line, "ram-check result=Check backlight released=0 "));
-    assert(!view.timer && !strcmp(lv_label_get_text(view.stage), "PRÜFUNG GESTOPPT"));
-    assert(!strcmp(lv_label_get_text(view.prompt), "Hintergrundlicht prüfen"));
-    assert(!strcmp(lv_label_get_text(view.detail), "Vor neuem Versuch zurück zum Status"));
+    EXPECT_RESULT(fclose(log), 0, strstr(line, "ram-check result=Check backlight released=0 "));
+    assert(!view.timer && label_reads(view.stage, "PRÜFUNG GESTOPPT"));
+    assert(label_reads(view.prompt, "Hintergrundlicht prüfen"));
+    assert(label_reads(view.detail, "Vor neuem Versuch zurück zum Status"));
     lv_obj_t *back = lv_obj_get_child(view.panel, 4);
-    assert(!strcmp(lv_label_get_text(lv_obj_get_child(back, 0)), "Zum Status"));
+    assert(label_reads(lv_obj_get_child(back, 0), "Zum Status"));
     ram_checks_close();
     pin(light, true);
     pin(button, true);
-    EXPECT_AFTER(ram_checks_open(NULL), view.timer && !strcmp(lv_label_get_text(view.stage), "CONTROLLER"));
-    assert(!strcmp(lv_label_get_text(view.prompt), "Live-Meldungen werden geprüft"));
-    assert(!strcmp(lv_label_get_text(view.detail), "Drucker im Leerlauf lassen"));
-    EXPECT_AFTER(acknowledge_link(), !strcmp(lv_label_get_text(view.stage), "BERÜHRUNG     1 / 5"));
-    assert(!strcmp(lv_label_get_text(view.prompt), "Goldenen Punkt antippen"));
+    EXPECT_AFTER(ram_checks_open(NULL), view.timer && label_reads(view.stage, "CONTROLLER"));
+    EXPECT_LABEL(view.prompt, "Live-Meldungen werden geprüft", label_reads(view.detail, "Drucker im Leerlauf lassen"));
+    EXPECT_AFTER(acknowledge_link(), label_reads(view.stage, "BERÜHRUNG     1 / 5"));
+    assert(label_reads(view.prompt, "Goldenen Punkt antippen"));
     ram_checks_close();
     pin(button, false);
     assert(!locale_set("en"));
@@ -290,29 +277,26 @@ static void failures(void)
     EXPECT_AFTER(strcpy(s.current_req, DENEB_PRINT_REQ_MANUAL_HEATING), ram_check_status(&c, &s, 5000));
     EXPECT_AFTER(strcpy(s.current_req, DENEB_PRINT_REQ_MANUAL_STOPPING), ram_check_status(&c, &s, 5000));
     EXPECT_AFTER(s.current_req[0] = 0, !ram_check_status(&c, &s, 5000));
-    EXPECT_AFTER(s.has_error = true, ram_check_status(&c, &s, 5000));
-    s.has_error = false;
-    EXPECT_AFTER(s.bed_temp_set = 50, ram_check_status(&c, &s, 5000));
-    s.bed_temp_set = 0;
-    EXPECT_AFTER(s.nozzle_temp_missing = true, ram_check_status(&c, &s, 5000));
-    s.nozzle_temp_missing = false;
+    EXPECT_OVERRIDE(s.has_error, true, false, ram_check_status(&c, &s, 5000));
+    EXPECT_OVERRIDE(s.bed_temp_set, 50, 0, ram_check_status(&c, &s, 5000));
+    EXPECT_OVERRIDE(s.nozzle_temp_missing, true, false, ram_check_status(&c, &s, 5000));
     EXPECT_AFTER(s.flow_ack--, ram_check_status(&c, &s, 5000));
     s.flow_ack++;
     EXPECT_AFTER(c.last_ack_at = s.last_update_ms = 180000, ram_check_status(&c, &s, 180000));
 
     bad_axis = true;
     ram_checks_open(NULL);
-    EXPECT_AFTER(acknowledge_link(), !view.timer && !strcmp(lv_label_get_text(view.prompt), "Check touch input"));
+    EXPECT_AFTER(acknowledge_link(), !view.timer && label_reads(view.prompt, "Check touch input"));
     ram_checks_close();
     bad_axis = false;
     pin(light, false);
-    EXPECT_AFTER(ram_checks_open(NULL), !view.timer && !strcmp(lv_label_get_text(view.prompt), "Check backlight"));
+    EXPECT_AFTER(ram_checks_open(NULL), !view.timer && label_reads(view.prompt, "Check backlight"));
     ram_checks_close();
     pin(light, true);
     ram_checks_open(NULL);
     view.check.step = RAM_VERIFY;
     pin(button, true);
-    EXPECT_AFTER(acknowledge_link(), !view.timer && !strcmp(lv_label_get_text(view.prompt), "Reset pressed again"));
+    EXPECT_AFTER(acknowledge_link(), !view.timer && label_reads(view.prompt, "Reset pressed again"));
     ram_checks_close();
     pin(button, false);
     ram_checks_open(NULL);

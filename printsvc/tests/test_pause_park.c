@@ -222,17 +222,15 @@ static void execute(const char *line, char *reply, size_t size)
 
 static void answer(char code, uint8_t sequence)
 {
-    char packet[16];
-    fixture_format(packet, "%c%02X%02X", code, sequence, 15);
+    FIXTURE_LINE(packet, 16, "%c%02X%02X", code, sequence, 15);
     snprintf(packet + 5, sizeof(packet) - 5, "%02X\n", deneb_crc8((const uint8_t *)packet, 5));
     assert(write(c.fd, packet, 8) == 8);
 }
 
 static void sequence_error(unsigned received)
 {
-    char error[128];
-    int size = snprintf(error, sizeof(error), "Error:ProtoError:Sequence number is unexpected "
-                        "(received, expected): %u,%u\n", received, c.expected);
+    FIXTURE_MESSAGE(error, 128, size, "Error:ProtoError:Sequence number is unexpected "
+        "(received, expected): %u,%u\n", received, c.expected);
     assert(write(c.fd, error, (size_t)size) == size);
     answer('r', c.expected);
 }
@@ -324,7 +322,7 @@ static void send_job(const char *targets, const char *job)
     int fd = mkstemps(path, 6);
     assert(fd >= 0 && write(fd, job, strlen(job)) == (ssize_t)strlen(job) && !close(fd));
     snprintf(frame, sizeof(frame), "JOB<{\"file\":\"%s\",\"uuid\":\"" UUID "\"%s}", path, targets);
-    assert(!deneb_printsvc_ipc_handle_frame(&svc, frame, reply, sizeof(reply)));
+    assert(!IPC_REPLY(&svc, frame, reply));
 }
 
 static void start_service(void)
@@ -458,8 +456,7 @@ static void check_print(void)
         const trace_t *a = &reference[i], *b = &c.job[i];
         assert(!strcmp(a->command, b->command) && a->feedrate == b->feedrate);
         for (int axis = X; axis <= E; axis++) {
-            assert(fabsf(a->from[axis] - b->from[axis]) < 0.001f);
-            assert(fabsf(a->to[axis] - b->to[axis]) < 0.001f);
+            EXPECT_FLAG(fabsf(a->from[axis] - b->from[axis]) < 0.001f, true, fabsf(a->to[axis] - b->to[axis]) < 0.001f);
         }
     }
 }
@@ -533,8 +530,7 @@ static void test_every_line(const char *job, int first)
         int moves = c.move_count;
         EXPECT_AFTER(RUN_STEPS(200, step()), c.move_count == moves && c.nozzle < 25);
         resume_job();
-        c.most_filament = c.job[c.job_lines - 1].to[E];
-        EXPECT_AFTER(wait_resumed(), c.nozzle >= 200);
+        EXPECT_AFTER(INPUT_STEP(c.most_filament, c.job[c.job_lines - 1].to[E], wait_resumed()), c.nozzle >= 200);
         finish_and_compare();
     }
 }
@@ -630,28 +626,25 @@ static void test_cold_nozzle(void)
  * a later line makes up for them. So Pause then holds until the job ends. */
 static void test_flow(void)
 {
-    static const struct { const char *lines; float scale; } jobs[] = {
+    char job[512], reply[256];
+    FOR_FIXTURE_ROWS(i, jobs, (static const struct { const char *lines; float scale; }),
         {"M221 S0\nG1 Y110 E2\n", 0}, {"M221 S0\nG1 Y110 E2\nM221 S100\n", 0},
         {"M221 S0\nG1 Y110 E2\nG1 E1\nM221 S100\n", 0},
         {"M221 S0\nG1 Y110 E2\nG1 E1\nM221 S100\nG92 E0\n", 0},
         {"M221 S0.9\nG1 Y110 E2\nG1 E1\nM221 S100\n", 0},
         {"M221 S1\nG1 Y110 E2\nG1 E1\nM221 S100\n", 0},
         {"M221 S50\nG1 Y110 E2\n", 0.5f}, {"M221 S120\nG1 Y110 E2\nG1 E1\n", 1.2f},
-    };
-    char job[512], reply[256];
-    for (size_t i = 0; i < sizeof(jobs) / sizeof(*jobs); i++) {
+    ) {
         fixture_format(job, HEAT "G0 X100 Y100 Z5 F9000\nG1 X110 Y100 E1 F1500\n%s"
                             "G0 Y120\nG1 Y130 E3\nG1 Y140 E4\nG1 Y150 E5\n", jobs[i].lines);
         start_with_reference(job);
         for (int again = 0; again < 2; again++) {
             RUN_UNTIL(strstr(c.log, again ? "G0 Y120\n" : jobs[i].lines));
             assert(!strstr(c.log, again ? "G1 Y130" : "G0 Y120"));
-            EXPECT_AFTER(pause_job(), deneb_printsvc_ipc_handle_frame(&svc, "GCODE<[\"M221 S80\"]", reply,
-                    sizeof(reply)) < 0);
+            EXPECT_AFTER(pause_job(), IPC_REPLY(&svc, "GCODE<[\"M221 S80\"]", reply) < 0);
             RUN_UNTIL(svc.status.state == DENEB_PRINT_STATE_PAUSED);
             check_pause(jobs[i].scale > 0 ? 15 : 0, 16.5f * jobs[i].scale);
-            EXPECT_AFTER(resume_job(), deneb_printsvc_ipc_handle_frame(&svc, "GCODE<[\"M221 S80\"]", reply,
-                    sizeof(reply)) < 0);
+            EXPECT_AFTER(resume_job(), IPC_REPLY(&svc, "GCODE<[\"M221 S80\"]", reply) < 0);
             wait_resumed();
         }
         finish_and_compare();
@@ -755,8 +748,7 @@ static void test_hold(void)
 static void send_manual(const char *command)
 {
     char frame[96], reply[256];
-    snprintf(frame, sizeof(frame), "GCODE<[\"%s\"]", command);
-    assert(!deneb_printsvc_ipc_handle_frame(&svc, frame, reply, sizeof(reply)));
+    EXPECT_AFTER(fixture_format(frame, "GCODE<[\"%s\"]", command), !IPC_REPLY(&svc, frame, reply));
     RUN_UNTIL(!svc.gcode_queue_active && !deneb_flow_inflight(&svc.flow));
 }
 
@@ -886,8 +878,7 @@ static bool trouble_at(trouble_t what, bool resuming, int n)
             assert(!request("ABORT", reply, sizeof(reply)));
             RUN_UNTIL(svc.status.state == DENEB_PRINT_STATE_IDLE);
             assert(!svc.status.fault && c.stop_count == 1 && c.released);
-            assert(c.nozzle_target == 0 && c.bed_target == 0);
-            assert(c.job_lines == lines && c.move_count == moves);
+            EXPECT_FLAG(c.nozzle_target == 0 && c.bed_target == 0, true, c.job_lines == lines && c.move_count == moves);
             end();
             return true;
         }
@@ -972,7 +963,7 @@ static void test_parked(void)
             "GCODE<[\"M104 S200\"]", "GCODE<[\"M140 S0\"]", "GCODE<[\"G28\"]",
             "GCODE<[\"G0 X50\"]", "GCODE<[\"M221 S50\"]"
         )
-            assert(deneb_printsvc_ipc_handle_frame(&svc, refused_input, reply, sizeof(reply)) < 0);
+            assert(IPC_REPLY(&svc, refused_input, reply) < 0);
         EXPECT_AFTER(RUN_STEPS(40, step()), c.job_lines == lines && c.move_count == moves);
         check_pause(15, 16.5f);
         if (i == 0) {

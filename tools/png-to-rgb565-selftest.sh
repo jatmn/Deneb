@@ -15,10 +15,7 @@ fi
 repo_root=$(cd "$(dirname "$0")/.." && pwd)
 lodepng_dir=$repo_root/common/lodepng
 work_dir=$(mktemp -d)
-cleanup() {
-    rm -rf "$work_dir"
-}
-trap cleanup EXIT
+trap 'rm -rf "$work_dir"' EXIT
 
 fail() {
     echo "png-to-rgb565 self-test: $*" >&2

@@ -35,12 +35,11 @@ static bool fail_ntp_restart;
 static void hold_worker(void)
 {
     assert(!pthread_equal(pthread_self(), ui_thread));
-    pthread_mutex_lock(&worker_lock);
+    assert(!pthread_mutex_lock(&worker_lock));
     worker_waiting = true;
-    pthread_cond_signal(&worker_cond);
-    while (!worker_released)
-        pthread_cond_wait(&worker_cond, &worker_lock);
-    pthread_mutex_unlock(&worker_lock);
+    assert(!pthread_cond_signal(&worker_cond));
+    WAIT_WHILE_LOCKED(worker_lock, worker_cond, !worker_released);
+    assert(!pthread_mutex_unlock(&worker_lock));
 }
 
 /* The touchscreen checks for the file before starting the worker. */
@@ -101,10 +100,8 @@ WRAP_HOST_CALL(int, system, const char *command)
     return fail_ntp_restart && strstr(command, "/etc/init.d/sysntpd restart");
 }
 
-int __wrap_gethostname(char *name, size_t size)
-{
-    return snprintf(name, size, "%s", running_name) < (int)size ? 0 : -1;
-}
+WRAP_RESPONSE(int, gethostname, (char *name, size_t size),
+    snprintf(name, size, "%s", running_name) < (int)size ? 0 : -1)
 
 int __wrap_sethostname(const char *name, size_t length)
 {
@@ -135,41 +132,24 @@ WRAP_HOST_CALL(const char *, locale_get, const char *key)
     return text;
 }
 
-WRAP_HOST_CALL(int, locale_format_s, char *out, size_t size, const char *key, const char *arg)
-{
-    assert(pthread_equal(pthread_self(), ui_thread));
-    return __real_locale_format_s(out, size, key, arg);
-}
+WRAP_RESPONSE(int, locale_format_s, (char *out, size_t size, const char *key, const char *arg),
+    FIXTURE_REPLY(pthread_equal(pthread_self(), ui_thread), __real_locale_format_s(out, size, key, arg)))
 
-WRAP_HOST_CALL(int, locale_format_ss, char *out, size_t size, const char *key,
-               const char *first, const char *second)
-{
-    assert(pthread_equal(pthread_self(), ui_thread));
-    return __real_locale_format_ss(out, size, key, first, second);
-}
+WRAP_RESPONSE(int, locale_format_ss, (char *out, size_t size, const char *key, const char *first, const char *second),
+    FIXTURE_REPLY(pthread_equal(pthread_self(), ui_thread), __real_locale_format_ss(out, size, key, first, second)))
 
-lv_timer_t *lv_timer_create(lv_timer_cb_t callback, uint32_t period, void *data)
-{
-    assert(!active_callback && period == 200 && data == NULL);
-    active_callback = callback;
-    return (lv_timer_t *)&timer_token;
-}
+CHECKED_RESPONSE(lv_timer_t *, lv_timer_create, (lv_timer_cb_t callback, uint32_t period, void *data),
+    !active_callback && period == 200 && data == NULL, active_callback = callback, (lv_timer_t *)&timer_token)
 
-void lv_timer_delete(lv_timer_t *timer)
-{
-    assert(timer == (lv_timer_t *)&timer_token && active_callback);
-    active_callback = NULL;
-}
+STUB_CALLBACK(lv_timer_delete, (lv_timer_t *timer),
+    timer == (lv_timer_t *)&timer_token && active_callback, active_callback = NULL)
 
 void lv_obj_add_flag(lv_obj_t *obj, lv_obj_flag_t flag) { (void)obj; (void)flag; }
 void lv_obj_remove_flag(lv_obj_t *obj, lv_obj_flag_t flag) { (void)obj; (void)flag; }
 void lv_obj_add_state(lv_obj_t *obj, lv_state_t state) { (void)obj; (void)state; }
 void lv_obj_remove_state(lv_obj_t *obj, lv_state_t state) { (void)obj; (void)state; }
-bool lv_obj_has_state(const lv_obj_t *obj, lv_state_t state)
-{
-    assert(obj == wifi_switch && state == LV_STATE_CHECKED);
-    return false;
-}
+STUB_RESPONSE(bool, lv_obj_has_state, (const lv_obj_t *obj, lv_state_t state),
+    FIXTURE_REPLY(obj == wifi_switch && state == LV_STATE_CHECKED, false))
 
 void lv_label_set_text(lv_obj_t *obj, const char *text)
 {
@@ -234,25 +214,19 @@ static void expect_rename(const char *name, const char *dhcp_option)
 
 static void start(void (*event)(lv_event_t *))
 {
-    pthread_mutex_lock(&worker_lock);
+    assert(!pthread_mutex_lock(&worker_lock));
     worker_waiting = false;
     worker_released = false;
-    pthread_mutex_unlock(&worker_lock);
+    assert(!pthread_mutex_unlock(&worker_lock));
 
     EXPECT_AFTER(event(NULL), active_callback && network_busy());
-    pthread_mutex_lock(&worker_lock);
-    while (!worker_waiting)
-        pthread_cond_wait(&worker_cond, &worker_lock);
-    pthread_mutex_unlock(&worker_lock);
+    WITH_FIXTURE_LOCK(worker_lock, WAIT_WHILE_LOCKED(worker_lock, worker_cond, !worker_waiting));
     EXPECT_AFTER(active_callback((lv_timer_t *)&timer_token), active_callback && network_busy());
 }
 
 static void finish(const char *expected)
 {
-    pthread_mutex_lock(&worker_lock);
-    worker_released = true;
-    pthread_cond_signal(&worker_cond);
-    pthread_mutex_unlock(&worker_lock);
+    WITH_FIXTURE_LOCK(worker_lock, EXPECT_AFTER(worker_released = true, !pthread_cond_signal(&worker_cond)));
 
     STEP_WHILE(2000, atomic_load(&job_running), usleep(1000));
     assert(!atomic_load(&job_running) && network_busy());
@@ -312,9 +286,8 @@ static void check_parsers(void)
                       "hostname=deneb-1.lab\n", &wifi) == WIFI_OK);
 
     /* No SSID, or only spaces. */
-    assert(parse_wifi("", &wifi) == WIFI_ERR_NO_SSID && cleared(&wifi, sizeof(wifi)));
-    assert(parse_wifi("ssid=   \npassword=12345678\n", &wifi) == WIFI_ERR_NO_SSID &&
-           cleared(&wifi, sizeof(wifi)));
+    FOR_EACH_TEXT(blank, "", "ssid=   \npassword=12345678\n")
+        assert(parse_wifi(blank, &wifi) == WIFI_ERR_NO_SSID && cleared(&wifi, sizeof(wifi)));
 
     /* Refused, and nothing from the file is kept. */
     FOR_EACH_TEXT(invalid_wifi,
@@ -463,9 +436,8 @@ static void check_failed_save(void (*import)(lv_event_t *), const char *key,
 int main(void)
 {
     ui_thread = pthread_self();
-    char directory[] = "./deneb-network-locale-XXXXXX";
-    int original_directory = open(".", O_RDONLY);
-    assert(original_directory >= 0 && mkdtemp(directory) && chdir(directory) == 0);
+    int original_directory = checked_fd(open(".", O_RDONLY));
+    char *directory = fixture_workdir("./deneb-network-locale");
     /* Like uci: set stages a change, commit and import replace the file. */
     install_uci("#!/bin/sh\nstage=staged\n"
                       "case $1 in\n"
@@ -652,9 +624,8 @@ int main(void)
         worker_usb_result = failures[i].result;
         run_action(import_eth_cb, locale_get(failures[i].key));
     }
-    worker_usb_result = NET_USB_CONFIG_INVALID;
-    run_action(import_wifi_cb, locale_get("network.wifi_parse_error"));
-    worker_usb_result = NET_USB_CONFIG_FOUND;
+    WITH_OVERRIDE(worker_usb_result, NET_USB_CONFIG_INVALID, NET_USB_CONFIG_FOUND,
+                  run_action(import_wifi_cb, locale_get("network.wifi_parse_error")));
 
     /* A committed profile can still fail to restart time sync. Exercise
      * both embedded English and a locale without either translation. */

@@ -112,42 +112,27 @@ int __wrap_getifaddrs(struct ifaddrs **result)
 
 void __wrap_freeifaddrs(struct ifaddrs *list) { (void)list; }
 
-unsigned int __wrap_if_nametoindex(const char *name)
-{
-    return strcmp(name, "eth0") == 0 ? 2 : 3;
-}
+WRAP_RESPONSE(unsigned int, if_nametoindex, (const char *name), strcmp(name, "eth0") == 0 ? 2 : 3)
 
-const char *__real_inet_ntop(int family, const void *addr, char *text, socklen_t size);
-const char *__wrap_inet_ntop(int family, const void *addr, char *text, socklen_t size)
+WRAP_HOST_CALL(const char *, inet_ntop, int family, const void *addr, char *text, socklen_t size)
 {
     builds++;
     return __real_inet_ntop(family, addr, text, size);
 }
 
-int __wrap_socket(int domain, int type, int protocol)
-{
-    assert(domain == AF_INET && type == SOCK_DGRAM && protocol == 0);
-    return FIXTURE_SOCKET;
-}
+WRAP_RESPONSE(int, socket, (int domain, int type, int protocol),
+    FIXTURE_REPLY(domain == AF_INET && type == SOCK_DGRAM && protocol == 0, FIXTURE_SOCKET))
 
 int __wrap_bind(int fd, const struct sockaddr *addr, socklen_t size)
 {
     assert(fd == FIXTURE_SOCKET && size == sizeof(struct sockaddr_in));
-    assert(ntohs(((const struct sockaddr_in *)addr)->sin_port) == 5353);
-    return 0;
+    return FIXTURE_REPLY(ntohs(((const struct sockaddr_in *)addr)->sin_port) == 5353, 0);
 }
 
-int __wrap_fcntl(int fd, int command, ...)
-{
-    assert(fd == FIXTURE_SOCKET && (command == F_GETFL || command == F_SETFL));
-    return 0;
-}
+WRAP_RESPONSE(int, fcntl, (int fd, int command, ...),
+    FIXTURE_REPLY(fd == FIXTURE_SOCKET && (command == F_GETFL || command == F_SETFL), 0))
 
-int __wrap_close(int fd)
-{
-    assert(fd == FIXTURE_SOCKET);
-    return 0;
-}
+WRAP_RESPONSE(int, close, (int fd), FIXTURE_REPLY(fd == FIXTURE_SOCKET, 0))
 
 int __wrap_setsockopt(int fd, int level, int option, const void *value, socklen_t size)
 {
@@ -185,8 +170,7 @@ int __wrap_clock_gettime(clockid_t clock_id, struct timespec *time)
 int __wrap_select(int nfds, fd_set *readfds, fd_set *writefds,
                   fd_set *exceptfds, struct timeval *timeout)
 {
-    assert(writefds == NULL && exceptfds == NULL);
-    assert(nfds == (joined ? FIXTURE_SOCKET + 1 : 0));
+    EXPECT_FLAG(writefds == NULL && exceptfds == NULL, true, nfds == (joined ? FIXTURE_SOCKET + 1 : 0));
     uint64_t deadline = now + timeout->tv_sec * 1000 + timeout->tv_usec / 1000;
     assert(deadline > now && deadline - now <= (joined ? 5000 : 1000));
     if (query_index < sizeof(query_times) / sizeof(query_times[0]) &&
@@ -278,10 +262,8 @@ int main(void)
     /* What deneb-mdns.init passes while neither setting is saved. */
     assert(setenv("DENEB_MDNS_MACHINE", "", 1) == 0);
     assert(setenv("DENEB_MDNS_FIRMWARE", "", 1) == 0);
-    assert(deneb_mdns_main() == 0);
-    assert(sent == sizeof(expected_sends) / sizeof(expected_sends[0]));
-    assert(address_reads == route_reads);
-    assert(route_reads == 74 && joins == 4 && drops == 3);
+    EXPECT_RESULT(deneb_mdns_main(), 0, sent == sizeof(expected_sends) / sizeof(expected_sends[0]));
+    EXPECT_RESULT(address_reads, route_reads, route_reads == 74 && joins == 4 && drops == 3);
     assert(interface_sets == 10 && builds == interface_sets + 2); /* Two goodbyes. */
     /* Polling for a new name starts no process. */
     assert(name_reads == 3);

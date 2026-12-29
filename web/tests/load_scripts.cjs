@@ -60,6 +60,17 @@ module.exports.asyncRoute = (route, reply) => {
     return async (...args) => handle(...args);
 };
 
+// A held request gets a fresh promise on every call. Keep the earlier
+// resolver explicitly when a newer call must finish first.
+module.exports.delayedRequest = function delayedRequest(onSend) {
+    return function send(...args) {
+        return new Promise((resolve, reject) => {
+            if (onSend) onSend(...args);
+            Object.assign(send, {resolve, reject});
+        });
+    };
+};
+
 module.exports.pendingReply = function pendingReply(signal, message, ready) {
     return new Promise((resolve, reject) => {
         if (ready) ready(resolve);

@@ -93,7 +93,7 @@ static void request(const char *frame)
 {
     char reply[256];
     stop_at_fault();
-    CHECK(!fake_send(&svc, frame, reply, sizeof(reply)));
+    CHECK(!IPC_REPLY(&svc, frame, reply));
 }
 
 static void damage_packets(unsigned copies, size_t byte, unsigned char bits)
@@ -131,11 +131,6 @@ static void start(void)
     turns = 0;
 }
 
-static bool taken(const char *command)
-{
-    return fake_find(&f, 0, command) < f.count;
-}
-
 static void start_print(void)
 {
     put(path, "M190 S60\nM109 S210\nM82\nG92 E0\nG0 X20 Y20 Z0.3 F9000\nG1 X40 Y20 E1 F1500\n"
@@ -152,7 +147,7 @@ static void print(void)
 static void pause_print(void)
 {
     start_print();
-    UNTIL(taken("G1 X40 Y40 E2"));
+    UNTIL(fake_sent(&f, "G1 X40 Y40 E2"));
     request("PAUSE<{}");
     UNTIL(svc.status.state == DENEB_PRINT_STATE_PAUSED);
     RUN_STEPS(20, turn());
@@ -164,7 +159,7 @@ static void pause_print(void)
 static void stop_print(void)
 {
     start_print();
-    UNTIL(taken("G1 X40 Y40 E2"));
+    UNTIL(fake_sent(&f, "G1 X40 Y40 E2"));
     request("ABORT<{}");
     UNTIL(svc.status.state == DENEB_PRINT_STATE_IDLE);
     CHECK(!f.target[FAKE_NOZZLE] && !f.target[FAKE_BED]);
@@ -306,8 +301,10 @@ static bool shut_down(void)
     return !strncmp(text, expected, used) && !f.target[FAKE_NOZZLE] && !f.target[FAKE_BED];
 }
 
-static void check_ended(void)
+static void check_ended(const char *reason)
 {
+    if (reason && strcmp(svc.status.error.detail, reason))
+        fail(__LINE__, reason);
     CHECK(svc.status.state == DENEB_PRINT_STATE_ERROR);
     RUN_STEPS(250, turn());
     CHECK(shut_down());
@@ -320,9 +317,7 @@ static void interrupt_move(unsigned copies, size_t byte, unsigned char bits)
     start();
     start_print();
     f.bad = interrupted_move;
-    f.copies = copies;
-    f.hit_byte = byte;
-    f.hit_bits = bits;
+    damage_packets(copies, byte, bits);
 }
 
 /* A packet that never gets through ends the print after eight resends. */
@@ -332,12 +327,10 @@ static void test_limit(void)
         const unsigned limit = DENEB_FLOW_RESEND_ATTEMPT_LIMIT;
         interrupt_move(i < 2 ? limit : limit + 1, 6, i % 2 ? 0x04 : 0);
         STEP_WHILE(1000, svc.status.state != DENEB_PRINT_STATE_ERROR, turn());
-        CHECK(!f.copies && taken(f.bad) == (i < 2));
+        CHECK(!f.copies && fake_sent(&f, f.bad) == (i < 2));
         CHECK((svc.status.state == DENEB_PRINT_STATE_COMPLETE) == (i < 2));
-        if (i >= 2) {
-            CHECK(!strcmp(svc.status.error.detail, "flow control sequence desync"));
-            check_ended();
-        }
+        if (i >= 2)
+            check_ended("flow control sequence desync");
         fake_stop(&f, &svc);
     }
 }
@@ -357,13 +350,12 @@ static void test_stop_after_loss(void)
         request("ABORT<{}");
         while (svc.status.state == DENEB_PRINT_STATE_ABORTING)
             turn();
-        CHECK(taken(interrupted_move) == (what == UNHEARD));
+        CHECK(fake_sent(&f, interrupted_move) == (what == UNHEARD));
         if (what == UNHEARD) {
             CHECK(svc.status.state == DENEB_PRINT_STATE_IDLE);
             CHECK(!f.target[FAKE_NOZZLE] && !f.target[FAKE_BED]);
         } else {
-            CHECK(!strcmp(svc.status.error.detail, "cancelled motion resend refused"));
-            check_ended();
+            check_ended("cancelled motion resend refused");
         }
         fake_stop(&f, &svc);
     }
@@ -387,9 +379,8 @@ static void test_shutdown_after_loss(void)
         if (how >= SIZE) {
             CHECK(!f.bent && f.target[FAKE_NOZZLE] == 210 && f.target[FAKE_BED] == 60);
             turn();
-            CHECK(!strcmp(svc.status.error.detail, "flow control rejected response"));
-            check_ended();
-            CHECK(!taken(interrupted_move) && svc.fault_shutdown_again == (how == NOT_ALLOWED));
+            check_ended("flow control rejected response");
+            CHECK(!fake_sent(&f, interrupted_move) && svc.fault_shutdown_again == (how == NOT_ALLOWED));
             fake_stop(&f, &svc);
             continue;
         }
@@ -403,11 +394,10 @@ static void test_shutdown_after_loss(void)
             fake_write(&f, "Error:HEATER_ERROR:0\n");
         while (svc.status.state != DENEB_PRINT_STATE_ERROR)
             turn();
-        CHECK(!strcmp(svc.status.error.detail, how == STOP ? "cancelled motion resend refused" :
-                                               how == FAULT ? "Error:HEATER_ERROR:0" :
-                                                              "flow control rejected response"));
-        check_ended();
-        CHECK(!taken(interrupted_move) && !taken("M106 S128"));
+        check_ended(how == STOP ? "cancelled motion resend refused" :
+                       how == FAULT ? "Error:HEATER_ERROR:0" :
+                                      "flow control rejected response");
+        CHECK(!fake_sent(&f, interrupted_move) && !fake_sent(&f, "M106 S128"));
         fake_stop(&f, &svc);
     }
 }
@@ -426,7 +416,7 @@ static void test_fault_in_long_command(void)
         fake_write(&f, "Error:HEATER_ERROR:0\n");
         while (f.busy_until)
             turn();
-        check_ended();
+        check_ended(NULL);
         fake_stop(&f, &svc);
     }
     trouble.takes = 0;
@@ -450,7 +440,7 @@ static void check_fault(void (*reach)(void))
             f.flushed = trouble.flushed = flushed[mix / 2 % 3];
             fake_write(&f, "Error:HEATER_ERROR:0\n");
             turn();
-            check_ended();
+            check_ended(NULL);
             CHECK(!f.copies && !strcmp(svc.status.error.detail, "Error:HEATER_ERROR:0"));
             CHECK(svc.status.head_report_count && svc.status.bed_report_count);
             size = f.hit_size;
@@ -467,7 +457,7 @@ static int missing;
 static void reach_line(void)
 {
     interrupt_move(missing != 0, 6, missing == 2 ? 0x04 : 0);
-    UNTIL(missing ? !f.copies : taken(interrupted_move));
+    UNTIL(missing ? !f.copies : fake_sent(&f, interrupted_move));
 }
 
 /* The service has just started. It may not know the controller's number yet. */
@@ -512,7 +502,7 @@ static void test_fault_while_busy(void)
             }
             CHECK(f.packets <= before + SHUTDOWN_PACKETS);
             CHECK(!sent || f.packets == sent);
-            check_ended();
+            check_ended(NULL);
             CHECK(svc.status.head_report_count && svc.status.bed_report_count);
             fake_stop(&f, &svc);
         }
@@ -645,7 +635,7 @@ static void test_every_answer(size_t work, unsigned answers)
             write_log(text);
             if (end) {
                 CHECK(strstr(svc.status.error.detail, "timed out"));
-                check_ended();
+                check_ended(NULL);
                 faults++;
             } else {
                 CHECK(fake_now_ms - began <= duration + 1500);
@@ -678,14 +668,13 @@ static void cut(void)
  * ever more seldom, and the requests leave places for other packets. */
 static void test_silence(size_t work)
 {
-    static const struct { long long gap; size_t works; bool goes_on, one_way; } gaps[] = {
+    char text[sizeof(expected)];
+    trouble.happens = cut;
+    FOR_FIXTURE_ROWS(i, gaps, (static const struct { long long gap; size_t works; bool goes_on, one_way; }),
         {5000, WORKS, true, false}, {100000, 1, true, false}, {299000, 1, false, false},
         {400000, WORKS, false, false}, {3600000, WORKS, false, false},
         {36000000, 1, false, false}, {4000000, WORKS, false, true},
-    };
-    char text[sizeof(expected)];
-    trouble.happens = cut;
-    for (size_t i = 0; i < sizeof(gaps) / sizeof(gaps[0]); ++i) {
+    ) {
         if (work >= gaps[i].works)
             continue;
         trouble.gap = gaps[i].gap;
@@ -849,7 +838,7 @@ static void test_unknown_number(void)
         for (long long end = fake_now_ms + 599000; fake_now_ms < end;) {
             turn();
             for (size_t k = 0; k < sizeof(works_) / sizeof(works_[0]); ++k) {
-                CHECK(fake_send(&svc, works_[k], reply, sizeof(reply)) == -1);
+                CHECK(IPC_REPLY(&svc, works_[k], reply) == -1);
                 CHECK(strstr(reply, controller ? "controller is starting, try again" :
                                                  "switching off heaters after a restart"));
             }
@@ -884,7 +873,7 @@ static void test_lost_count(size_t work)
             }
             bool all = turns < trouble.when;
             if (end)
-                check_ended();
+                check_ended(NULL);
             else
                 CHECK(all || !svc.job_active);
             early += end;

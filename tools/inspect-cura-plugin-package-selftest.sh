@@ -27,6 +27,7 @@ check_layout() {
     printf '%s' "$metadata" > "$stage/package.json"
     while [ "$#" -gt 0 ]; do
         entry=$1
+        if [[ $name == slashes ]]; then entry=${entry//\//\\}; fi
         case "$entry" in
             */*) mkdir -p "$stage/${entry%/*}" ;;
         esac
@@ -53,9 +54,6 @@ check_layout fail missing "$meta" "$plugin/__init__.py" init "$plugin/$definitio
 check_layout fail cache "$meta" "${payload[@]}" "$plugin/__pycache__/x.pyc" cache
 check_layout fail nested "$meta" "${payload[@]}" "$plugin/package.json" "$meta"
 check_layout fail identity '{"package_id":"Other","package_type":"plugin"}' "${payload[@]}"
-check_layout fail slashes "$meta" \
-    'files\plugins\DenebUM2CNetworkPrinting\__init__.py' init \
-    'files\plugins\DenebUM2CNetworkPrinting\plugin.json' '{}' \
-    'files\plugins\DenebUM2CNetworkPrinting\resources\definitions\deneb_ultimaker2_plus_connect.def.json' '{}'
+check_layout fail slashes "$meta" "${payload[@]}"
 
 printf 'Cura package layout self-test: PASS\n'

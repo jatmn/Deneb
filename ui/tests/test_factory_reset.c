@@ -39,12 +39,6 @@ static bool exists(const char *path)
     return !lstat(path, &st);
 }
 
-static void dirs(const char *const *paths)
-{
-    for (; *paths; ++paths)
-        assert(!mkdir(*paths, 0700));
-}
-
 #define HOME "home/3D/"
 #define ROM_SHADOW "root:$6$denebdefaultroot$hash::0:99999:7:::\n"
 static const char *const deneb_files[] = {
@@ -55,42 +49,46 @@ static const char *const deneb_files[] = {
     HOME "deneb-print-active", HOME ".deneb-print-active.tmp",
     HOME "deneb-print-interrupted", HOME ".deneb-print-interrupted.tmp",
     HOME "deneb-materials/pla.xml.fdm_material", HOME "deneb-logs/printsvc.log",
-    HOME "deneb-logs/.printsvc.log.00.tmp", NULL
+    HOME "deneb-logs/.printsvc.log.00.tmp"
 };
 static const char *const owner_files[] = {
     HOME "owner.gcode", HOME "notes/readme.txt", HOME "deneb-print-history.json.bak",
     HOME "deneb-print-active.bak", HOME "notes/deneb-print-interrupted",
     HOME "deneb-uploads-old/keep.gcode", HOME ".deneb-usb-import/notes.txt",
-    HOME ".deneb-usb-import/sub/keep.txt", NULL
+    HOME ".deneb-usb-import/sub/keep.txt"
 };
 
 static void card_fixture(void)
 {
-    static const char *const paths[] = {
+    FOR_EACH_TEXT(path,
         "sys", "sys/class", "sys/class/block", "sys/class/block/mmcblk0", "home", HOME,
         HOME "deneb-uploads", HOME "deneb-uploads/nested", HOME "deneb-materials",
         HOME "deneb-logs", HOME "notes", HOME "deneb-uploads-old", HOME ".deneb-usb-import",
-        HOME ".deneb-usb-import/sub", NULL
-    };
-    dirs(paths);
+        HOME ".deneb-usb-import/sub")
+        assert(!mkdir(path, 0700));
     put("sys/class/block/mmcblk0/diskseq", "7\n");
-    for (const char *const *f = deneb_files; *f; ++f)
-        put(*f, "deneb");
-    for (const char *const *f = owner_files; *f; ++f)
-        put(*f, "owner");
+    RUN_TABLE(i, deneb_files, put(deneb_files[i], "deneb"));
+    RUN_TABLE(i, owner_files, put(owner_files[i], "owner"));
     /* A link inside Deneb's folder is removed. Its target stays. */
     assert(!symlink("../owner.gcode", HOME "deneb-uploads/link.gcode"));
 }
 
+static const struct { const char *file, *text; } overlay[] = {
+    {"overlay/upper/etc/shadow", "root:$6$owner$changed:0:0:99999:7:::\n"},
+    {"overlay/upper/etc/config/dropbear", "option enable '1'\n"},
+    {"overlay/upper/etc/deneb/setup-v1.complete", ""},
+    {"overlay/upper/etc/deneb/web-auth.conf", "secret"},
+    {"overlay/upper/root/.ssh/authorized_keys", "key"},
+};
+
 static void linux_fixture(void)
 {
-    static const char *const paths[] = {
+    FOR_EACH_TEXT(path,
         "tmp", "etc", "etc/init.d", "sbin", "proc", "proc/self", "overlay", "overlay/upper",
         "overlay/upper/etc", "overlay/upper/etc/config", "overlay/upper/etc/deneb",
         "overlay/upper/www", "overlay/upper/root", "overlay/upper/root/.ssh",
-        "rom", "rom/etc", "rom/etc/deneb", "rom/www", NULL
-    };
-    dirs(paths);
+        "rom", "rom/etc", "rom/etc/deneb", "rom/www")
+        assert(!mkdir(path, 0700));
     script("etc/init.d/dropbear",
            "case $1 in\n"
            "stop) rm -f ssh-running ;;\n"
@@ -102,11 +100,7 @@ static void linux_fixture(void)
     script("sbin/reboot", "test $# = 0 || exit 2\ntouch rebooted\n");
     put("ssh-running", "");
     put("ssh-enabled", "");
-    put("overlay/upper/etc/shadow", "root:$6$owner$changed:0:0:99999:7:::\n");
-    put("overlay/upper/etc/config/dropbear", "option enable '1'\n");
-    put("overlay/upper/etc/deneb/setup-v1.complete", "");
-    put("overlay/upper/etc/deneb/web-auth.conf", "secret");
-    put("overlay/upper/root/.ssh/authorized_keys", "key");
+    RUN_TABLE(i, overlay, put(overlay[i].file, overlay[i].text));
     assert(!symlink("../usr/share/deneb/empty", "overlay/upper/www/deneb"));
     put("rom/etc/shadow", ROM_SHADOW);
     assert(!symlink("../usr/share/deneb/www", "rom/www/deneb"));
@@ -126,19 +120,13 @@ static void assert_overlay_intact(void)
     ssize_t n = readlink("overlay/upper/www/deneb", target, sizeof(target));
     assert(n == (ssize_t)strlen("../usr/share/deneb/empty") &&
            !memcmp(target, "../usr/share/deneb/empty", (size_t)n));
-    assert(same("overlay/upper/etc/shadow", "root:$6$owner$changed:0:0:99999:7:::\n"));
-    assert(same("overlay/upper/etc/config/dropbear", "option enable '1'\n"));
-    assert(same("overlay/upper/etc/deneb/setup-v1.complete", ""));
-    assert(same("overlay/upper/etc/deneb/web-auth.conf", "secret"));
-    assert(same("overlay/upper/root/.ssh/authorized_keys", "key"));
+    EXPECT_TABLE(i, overlay, same(overlay[i].file, overlay[i].text));
 }
 
 static void assert_card(bool deneb_present)
 {
-    for (const char *const *f = deneb_files; *f; ++f)
-        assert(exists(*f) == deneb_present);
-    for (const char *const *f = owner_files; *f; ++f)
-        assert(same(*f, "owner"));
+    EXPECT_TABLE(i, deneb_files, exists(deneb_files[i]) == deneb_present);
+    EXPECT_TABLE(i, owner_files, same(owner_files[i], "owner"));
 }
 
 static void assert_untouched(void)
@@ -151,7 +139,7 @@ static void assert_untouched(void)
 #ifndef DENEB_RESET_CONTROLLER_FIXTURE
 static void cancel_disabled_reset(void)
 {
-    assert(!strcmp(lv_label_get_text(dialog.status), locale_get("reset.disabled")));
+    assert(label_reads(dialog.status, locale_get("reset.disabled")));
     EXPECT_CLICK(dialog.confirm, dialog.lock < 0);
     send_click(dialog.cancel);
 }
@@ -160,8 +148,7 @@ static void cancel_disabled_reset(void)
  * disabled prompt, and the steps built without a controller command refuse. */
 static void check_disabled(void)
 {
-    screen_mgr_push(&screen_factory_reset);
-    assert(!dialog.card && lv_obj_has_state(dialog.confirm, LV_STATE_DISABLED));
+    EXPECT_OPEN(screen_factory_reset, !dialog.card && lv_obj_is_disabled(dialog.confirm));
     cancel_disabled_reset();
     int depth = screen_mgr_depth();
     button(0, 100);
@@ -172,8 +159,7 @@ static void check_disabled(void)
      * token and refuse the controller step even under the lock. */
     assert(!deneb_factory_reset_card());
     int lock = deneb_background_action_exclusive(DENEB_SETUP_LOCK);
-    assert(lock >= 0 && !deneb_factory_reset_step(DENEB_RESET_PRINTER_DEFAULTS, 7));
-    assert(!close(lock));
+    FINISH_HANDLE(lock, lock >= 0 && !deneb_factory_reset_step(DENEB_RESET_PRINTER_DEFAULTS, 7));
     assert_untouched();
     assert_overlay_intact();
 }
@@ -198,7 +184,7 @@ bool deneb_reset_controller_fixture(bool apply)
 
 static void open_reset(uint64_t token)
 {
-    EXPECT_SCREEN(screen_mgr_push(&screen_factory_reset), dialog.card == token && dialog.lock < 0);
+    EXPECT_OPEN(screen_factory_reset, dialog.card == token && dialog.lock < 0);
 }
 
 /* Every refusal path leaves the card, SSH, overlay and setup untouched. */
@@ -264,7 +250,7 @@ static void check_exclusions(void)
 static void refused(void (*fail)(void), void (*restore)(void))
 {
     fail();
-    EXPECT_AFTER(open_reset(0), !strcmp(lv_label_get_text(dialog.status), locale_get("reset.unavailable")));
+    EXPECT_AFTER(open_reset(0), label_reads(dialog.status, locale_get("reset.unavailable")));
     send_click(dialog.confirm);
     send_click(dialog.cancel);
     restore();
@@ -306,8 +292,7 @@ static void check_preflight(void)
 /* If the boot guard cannot be written, no reset step may start. */
 static void check_guard_failure(void)
 {
-    pid_t child = fixture_fork();
-    if (!child) {
+    FIXTURE_CHILD(child) {
         open_reset(7);
         struct rlimit limit = {0, 0};
         assert(signal(SIGXFSZ, SIG_IGN) != SIG_ERR && !setrlimit(RLIMIT_FSIZE, &limit));
@@ -323,8 +308,7 @@ static void check_guard_failure(void)
  * handler. The parent has no inherited lock or in-memory reset state. */
 static void check_ui_crash(void)
 {
-    pid_t child = fixture_fork();
-    if (!child) {
+    FIXTURE_CHILD(child) {
         crash_in_controller = true;
         screen_mgr_push(&screen_factory_reset);
         send_click(dialog.confirm);
@@ -337,9 +321,8 @@ static void check_ui_crash(void)
     assert(deneb_background_action_exclusive(DENEB_SETUP_LOCK) < 0 && errno == EBUSY);
     /* A surviving guard is not proof of a live exclusive owner. */
     assert(!deneb_factory_reset_step(DENEB_RESET_PRINT_FILES, 7));
-    screen_mgr_push(&screen_factory_reset);
-    assert(!dialog.card && dialog.lock < 0 && lv_obj_has_state(dialog.confirm, LV_STATE_DISABLED));
-    assert(!strcmp(lv_label_get_text(dialog.status), locale_get("reset.blocked")));
+    EXPECT_OPEN(screen_factory_reset, !dialog.card && dialog.lock < 0 && lv_obj_is_disabled(dialog.confirm));
+    assert(label_reads(dialog.status, locale_get("reset.blocked")));
     send_click(dialog.confirm);
     send_click(dialog.cancel);
     assert_card(true);
@@ -353,7 +336,7 @@ static void check_failed_controller_step(void)
     controller_works = false;
     screen_mgr_push(&screen_factory_reset);
     EXPECT_CLICK(dialog.confirm, dialog.lock >= 0 && controller_applied == 1);
-    assert(!strcmp(lv_label_get_text(dialog.status), locale_get("reset.incomplete")));
+    assert(label_reads(dialog.status, locale_get("reset.incomplete")));
     assert(!exists("ssh-running") && !exists("ssh-enabled"));
     assert(same("uci-calls", "set dropbear.main.enable=0\ncommit dropbear\n"));
     assert_card(true);
@@ -439,8 +422,7 @@ static void check_steps(void)
     EXPECT_AFTER(hidden_web(), !deneb_factory_reset_step(DENEB_RESET_WEB_DEFAULTS, 7));
     EXPECT_AFTER(visible_web(), deneb_factory_reset_step(DENEB_RESET_WEB_DEFAULTS, 7));
     assert(deneb_factory_reset_step(DENEB_RESET_REQUIRE_SETUP, 7));
-    assert(!exists("rebooted") && deneb_factory_reset_step(DENEB_RESET_RESTART, 7));
-    assert(exists("rebooted"));
+    EXPECT_FLAG(!exists("rebooted") && deneb_factory_reset_step(DENEB_RESET_RESTART, 7), true, exists("rebooted"));
     assert_card(false);
     assert(!close(lock));
 }
@@ -449,9 +431,8 @@ static void check_steps(void)
 static void check_full_reset(void)
 {
     open_reset(7);
-    EXPECT_CLICK(dialog.confirm, !strcmp(lv_label_get_text(dialog.status), locale_get("reset.restarting")));
-    assert(controller_applied == 1 && exists("rebooted"));
-    assert(!exists("ssh-running") && !exists("ssh-enabled"));
+    EXPECT_CLICK(dialog.confirm, label_reads(dialog.status, locale_get("reset.restarting")));
+    EXPECT_FLAG(controller_applied == 1 && exists("rebooted"), true, !exists("ssh-running") && !exists("ssh-enabled"));
     assert_card(false);
     assert(!rmdir("overlay/upper") && !mkdir("overlay/upper", 0700));
     screen_mgr_pop();

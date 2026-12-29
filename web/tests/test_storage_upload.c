@@ -69,10 +69,8 @@ static deneb_sd_state_t storage = DENEB_SD_MISSING;
 static unsigned enroll_attempts, ready_attempts;
 static bool confirmed_enroll;
 
-int api_cluster_material_session(const http_request_t *req)
-{
-    return !strcmp(req->authorization, "Bearer fixture");
-}
+STUB_RESPONSE(int, api_cluster_material_session, (const http_request_t *req),
+    !strcmp(req->authorization, "Bearer fixture"))
 
 static int acquire(deneb_sd_lease_t *lease)
 {
@@ -83,35 +81,21 @@ static int acquire(deneb_sd_lease_t *lease)
 }
 
 /* The only first lease for a job: its start must not wait for the card. */
-int deneb_sd_acquire_unread(deneb_sd_lease_t *lease, bool enroll)
-{
-    ++*(enroll ? &enroll_attempts : &ready_attempts);
-    return acquire(lease);
-}
+COUNTED_RESPONSE(int, deneb_sd_acquire_unread, (deneb_sd_lease_t *lease, bool enroll),
+    *(enroll ? &enroll_attempts : &ready_attempts), acquire(lease))
 
-bool deneb_sd_confirm_action(const deneb_sd_lease_t *lease, bool enroll)
-{
-    assert(lease->lock >= 0);
-    confirmed_enroll = enroll;
-    return storage == DENEB_SD_READY;
-}
+CHECKED_RESPONSE(bool, deneb_sd_confirm_action, (const deneb_sd_lease_t *lease, bool enroll),
+    lease->lock >= 0, confirmed_enroll = enroll, storage == DENEB_SD_READY)
 
-int deneb_sd_acquire_ready(deneb_sd_lease_t *lease)
-{
-    ++ready_attempts;
-    return acquire(lease);
-}
+COUNTED_RESPONSE(int, deneb_sd_acquire_ready, (deneb_sd_lease_t *lease), ready_attempts, acquire(lease))
 
 void deneb_sd_release(deneb_sd_lease_t *lease)
 {
     EXPECT_WHEN(lease->lock >= 0, !close(lease->lock));
 }
 
-deneb_sd_state_t deneb_sd_inspect(deneb_sd_info_t *out, bool deep)
-{
-    assert(!out && !deep);
-    return storage;
-}
+STUB_RESPONSE(deneb_sd_state_t, deneb_sd_inspect, (deneb_sd_info_t *out, bool deep),
+    FIXTURE_REPLY(!out && !deep, storage))
 
 bool backend_zmq_poll(void) { return false; }
 void __wrap_api_http_route(const http_request_t *req, http_response_t *resp)
@@ -230,8 +214,7 @@ static void check_ufp_space(unsigned blocks, bool enough)
     free_blocks = blocks;
     extracts = 0;
     atomic_bool cancelled = false;
-    http_response_t resp;
-    api_http_response_init(&resp);
+    FIXTURE_INIT(http_response_t, resp, api_http_response_init);
     assert(api_print_job_prepare_upload("body", "multipart", &upload, &resp, &cancelled) < 0);
     EXPECT_RESULT(extracts, (enough ? 1u : 0u), resp.status_code == (enough ? 400 : 507));
     free(resp.body);
@@ -312,8 +295,7 @@ WRAP_HOST_CALL(int, renameat2, int from, const char *src, int to, const char *de
 int __real_renameat(int from, const char *src, int to, const char *dest);
 int __wrap_renameat(int from, const char *src, int to, const char *dest)
 {
-    if (storage == DENEB_SD_READ_ONLY)
-        return fail_syscall(EROFS);
+    FAIL_SYSCALL_WHEN(storage == DENEB_SD_READ_ONLY, EROFS);
     return __real_renameat(from, src, to, dest);
 }
 
@@ -325,8 +307,7 @@ static api_print_upload_t stage_job(void)
         .spool_fd = -1,
         .storage = { .filename = "job.gcode", .dest_path = JOB }
     };
-    assert(upload.volume_fd >= 0 && !api_upload_spool_stage(&upload));
-    return upload;
+    return FIXTURE_REPLY(upload.volume_fd >= 0 && !api_upload_spool_stage(&upload), upload);
 }
 
 static void check_spool(int swap, bool existing)
@@ -338,11 +319,10 @@ static void check_spool(int swap, bool existing)
     storage_fd = upload.volume_fd;
     /* The Web UI reads the stager's own room. 256 blocks are the 1 MiB reserve. */
     long long units;
-    unsigned long unit;
     EXPECT_AFTER(free_blocks = RESERVE_BLOCKS + 1, api_upload_spool_space(&upload, 4096) == 1);
     assert(api_upload_spool_space(&upload, 4097) == 0);
     EXPECT_AFTER(free_blocks = RESERVE_BLOCKS - 1, api_upload_spool_space(&upload, 0) == 0);
-    assert(!api_upload_room(storage_fd, &units, &unit) && units == -1 && unit == 4096);
+    FIXTURE_OUTPUT(unsigned long unit, !api_upload_room(storage_fd, &units, &unit) && units == -1 && unit == 4096);
     EXPECT_AFTER(free_blocks = RESERVE_BLOCKS + 1, !api_upload_room(storage_fd, &units, &unit) && units == 1);
     assert(api_upload_room(-1, &units, &unit) < 0);
     free_blocks = RESERVE_BLOCKS - 1;
@@ -374,8 +354,7 @@ static void check_spool(int swap, bool existing)
             const char *old = "detached/" DENEB_PRINT_JOB_SPOOL_NAME "/job.gcode";
             EXPECT_AFTER(expect_file(old, "kept"), !unlink(old));
         }
-        assert(!rmdir("detached/" DENEB_PRINT_JOB_SPOOL_NAME));
-        assert(!rmdir("detached"));
+        CLEAN_PATHS({rmdir, "detached/" DENEB_PRINT_JOB_SPOOL_NAME}, {rmdir, "detached"});
     }
 }
 
@@ -389,9 +368,8 @@ static void check_failed_restore(bool during_publish)
     int stage = open(upload.staged_directory, O_RDONLY | O_DIRECTORY);
     FIXTURE_RESULT(int spool, dup(upload.spool_fd), stage >= 0 && spool >= 0);
     if (during_publish) {
-        read_only_after_exchange = true;
-        EXPECT_RESULT(api_upload_spool_publish(&upload), UPLOAD_ROLLBACK_FAILED, storage == DENEB_SD_READ_ONLY);
-        read_only_after_exchange = false;
+        WITH_OVERRIDE(read_only_after_exchange, true, false,
+            EXPECT_RESULT(api_upload_spool_publish(&upload), UPLOAD_ROLLBACK_FAILED, storage == DENEB_SD_READ_ONLY));
     } else {
         assert(!api_upload_spool_publish(&upload));
         assert(!unlink(JOB) && !mkdir(JOB, 0700));
@@ -432,8 +410,7 @@ static int receive(api_print_upload_t *upload, const char *name, const char *gco
     FIXTURE_RESULT(FILE *file, fopen("multipart", "wb"), file && fputs(body, file) >= 0 && !fclose(file));
     *upload = (api_print_upload_t){ .volume_fd = storage_fd, .spool_fd = -1 };
     atomic_bool cancelled = false;
-    http_response_t resp;
-    api_http_response_init(&resp);
+    FIXTURE_INIT(http_response_t, resp, api_http_response_init);
     int rc = api_print_job_prepare_upload("body", "multipart", upload, &resp, &cancelled);
     int status = rc ? resp.status_code : 0;
     free(resp.body);
@@ -468,8 +445,7 @@ static void check_interrupted(enum crash step, bool existing)
     open_card();
     free_blocks = RESERVE_BLOCKS + 1;
     if (existing) put(JOB, OLD_JOB);
-    pid_t api = fixture_fork();
-    if (!api) {
+    FIXTURE_CHILD(api) {
         api_print_upload_t upload;
         crash = step;
         if (receive(&upload, "job.gcode", NEW_JOB)) _exit(1);
@@ -545,9 +521,8 @@ static void check_foreign_kept(void)
     EXPECT_AFTER(api_upload_spool_reclaim(spool), hidden_uploads(false) == kept + LEFTOVERS);
     assert(!close(holder));
     /* A leftover on FAT can share its data with a saved print. */
-    fat_card = true;
-    EXPECT_AFTER(api_upload_spool_reclaim(spool), hidden_uploads(false) == kept + LEFTOVERS);
-    fat_card = false;
+    WITH_OVERRIDE(fat_card, true, false,
+        EXPECT_AFTER(api_upload_spool_reclaim(spool), hidden_uploads(false) == kept + LEFTOVERS));
 
     upload = (api_print_upload_t){ .volume_fd = storage_fd, .spool_fd = -1 };
     EXPECT_FLAG(api_upload_spool_stage(&upload), false, hidden_uploads(false) == kept + 1); /* The new upload's own folder. */

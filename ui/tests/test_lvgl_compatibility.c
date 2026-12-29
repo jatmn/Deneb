@@ -27,9 +27,8 @@ static void test_memory_paths(void)
 static void test_array_copy_and_growth(void)
 {
     const uint32_t values[] = {0x11223344, 0x55667788};
-    lv_array_t array;
     lv_array_t copy = {0};
-    assert(lv_array_init(&array, 2, sizeof(values[0])) == LV_RESULT_OK);
+    FIXTURE_OUTPUT(lv_array_t array, lv_array_init(&array, 2, sizeof(values[0])) == LV_RESULT_OK);
     assert(lv_array_push_back(&array, &values[0]) == LV_RESULT_OK);
     assert(lv_array_push_back(&array, &values[1]) == LV_RESULT_OK);
     EXPECT_AFTER(lv_array_copy(&copy, &array), lv_array_concat(&array, &copy) == LV_RESULT_OK);
@@ -53,13 +52,11 @@ static void test_measured_string_copy(void)
     char dest[8];
 
     EXPECT_AFTER(memset(dest, 0x5a, sizeof(dest)), lv_strcpy(dest, "Deneb") == dest);
-    assert(memcmp(dest, "Deneb", sizeof("Deneb")) == 0);
-    assert(dest[6] == 0x5a);
+    EXPECT_RESULT(memcmp(dest, "Deneb", sizeof("Deneb")), 0, dest[6] == 0x5a);
     assert(dest[7] == 0x5a);
 
     assert(lv_strcat(dest, "!") == dest);
-    assert(memcmp(dest, "Deneb!", sizeof("Deneb!")) == 0);
-    assert(dest[7] == 0x5a);
+    EXPECT_RESULT(memcmp(dest, "Deneb!", sizeof("Deneb!")), 0, dest[7] == 0x5a);
 
     EXPECT_AFTER(memset(dest, 0x5a, sizeof(dest)), lv_strcpy(dest, "") == dest);
     assert(dest[0] == '\0');
@@ -71,8 +68,7 @@ static void test_measured_string_copy(void)
 
 static void test_text_prefix_kerning(void)
 {
-    lv_text_attributes_t attributes;
-    lv_text_attributes_init(&attributes);
+    FIXTURE_INIT(lv_text_attributes_t, attributes, lv_text_attributes_init);
     const lv_font_t font = {.get_glyph_dsc = get_test_glyph, .kerning = LV_FONT_KERNING_NORMAL};
     assert(lv_text_get_width("AV", 1, &font, &attributes) == 6);
     assert(lv_text_get_width("AV", 2, &font, &attributes) == 15);

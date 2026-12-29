@@ -26,15 +26,8 @@ int deneb_sd_acquire_ready(deneb_sd_lease_t *lease)
     lease->volume = open(".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     return lease->volume < 0 ? -1 : 0;
 }
-bool deneb_sd_lease_current(const deneb_sd_lease_t *lease)
-{
-    return approved && lease->volume >= 0;
-}
-void deneb_sd_release(deneb_sd_lease_t *lease)
-{
-    assert(!close(lease->volume));
-    lease->volume = -1;
-}
+STUB_RESPONSE(bool, deneb_sd_lease_current, (const deneb_sd_lease_t *lease), approved && lease->volume >= 0)
+STUB_CALLBACK(deneb_sd_release, (deneb_sd_lease_t *lease), !close(lease->volume), lease->volume = -1)
 #endif
 
 #define PRINTERS "/cluster-api/v1/printers"
@@ -99,10 +92,9 @@ static pid_t serve_replies(const local_reply_t *replies, size_t count)
             assert(memcmp(body, "resume", 6) == 0);
         }
 
-        char header[1024];
-        int n = snprintf(header, sizeof(header), "HTTP/1.1 %d Fixture\r\n"
-                         "Connection: close\r\nContent-Type: application/json\r\n",
-                         reply->status);
+        FIXTURE_MESSAGE(header, 1024, n, "HTTP/1.1 %d Fixture\r\n"
+            "Connection: close\r\nContent-Type: application/json\r\n",
+            reply->status);
         size_t body_size = strlen(reply->body);
         if (!reply->close_delimited)
             n += snprintf(header + n, sizeof(header) - (size_t)n, "cOnTeNt-LeNgTh: %zu\r\n",
@@ -299,8 +291,7 @@ static psa_status_t fixture_generate_random(uint8_t *out, size_t len)
 #ifdef DENEB_IMAGE_STORAGE
 static void test_transfer_lifetime(void)
 {
-    pid_t pid = fixture_fork();
-    if (!pid) {
+    FIXTURE_CHILD(pid) {
         report_transfer(DENEB_DF_TRANSFER_RECEIVING);
         assert(deneb_df_transfer_read() == DENEB_DF_TRANSFER_RECEIVING);
         _exit(0); /* No normal shutdown. */
@@ -329,23 +320,21 @@ static void test_transfer(void)
         {"POST", JOBS, 201, "{}", 0, false},
         {"GET", STATUS, 200, "idle", 0, false}
     };
-    const deneb_df_transfer_t expected[] = {
-        DENEB_DF_TRANSFER_NONE, DENEB_DF_TRANSFER_FAILED,
-        DENEB_DF_TRANSFER_UNCONFIRMED, DENEB_DF_TRANSFER_NONE
-    };
     ws_client_t ws = {0};
     pid_t pid = serve_replies(replies, sizeof(replies) / sizeof(*replies));
     install_command("wget", "#!/bin/sh\n>downloaded\ntest -z \"$FAIL_DOWNLOAD\" || exit 1\necho ';TIME:1'\n");
     fail_after = sizeof(captured);
-    for (size_t i = 0; i < sizeof(expected) / sizeof(*expected); ++i) {
+    FOR_FIXTURE_ROWS(i, expected, (const deneb_df_transfer_t),
+        DENEB_DF_TRANSFER_NONE, DENEB_DF_TRANSFER_FAILED,
+        DENEB_DF_TRANSFER_UNCONFIRMED, DENEB_DF_TRANSFER_NONE
+    ) {
         assert(!setenv("FAIL_DOWNLOAD", i == 1 ? "1" : "", 1));
         capture_size = 0;
         handle_print_request(&ws, "{\"job_id\":\"fixture\",\"job_name\":\"private.gcode\","
             "\"job_instance_uuid\":\"" JOB_UUID "\",\"download_url\":\"https://fixture.invalid/private\"}");
-        char reply[128];
-        int n = snprintf(reply, sizeof(reply), "{\"payload\":{\"job_id\":\"fixture\","
-                         "\"status\":\"%s\"},\"type\":\"print_response\"}", i == 3 ? "queued" : "failed");
-        assert(n > 0 && n < 126 && capture_size == (size_t)n + 6);
+        FIXTURE_MESSAGE(reply, 128, n, "{\"payload\":{\"job_id\":\"fixture\","
+            "\"status\":\"%s\"},\"type\":\"print_response\"}", i == 3 ? "queued" : "failed");
+        assert(n < 126 && capture_size == (size_t)n + 6);
         EXPECT_RANGE(int, j, 0, n, (captured[j + 6] ^ captured[2 + j % 4]) == reply[j]);
 #ifdef DENEB_IMAGE_STORAGE
         assert(deneb_df_transfer_read() == expected[i]);
@@ -369,9 +358,8 @@ static void test_masked_frames(void)
 {
     ws_client_t ws = {0};
     static char text[65537];
-    const size_t lengths[] = {0, 125, 126, 8191, 65535};
     fail_after = sizeof(captured);
-    for (size_t i = 0; i < sizeof(lengths) / sizeof(lengths[0]); i++) {
+    FOR_FIXTURE_ROWS(i, lengths, (const size_t), 0, 125, 126, 8191, 65535) {
         size_t length = lengths[i];
         for (size_t j = 0; j < length; j++)
             text[j] = (char)('a' + j % 26);
@@ -496,10 +484,7 @@ static void test_action_confirmation(void)
 static char running_name[65] = "Before";
 static bool fail_hostname;
 
-int __wrap_gethostname(char *name, size_t len)
-{
-    return snprintf(name, len, "%s", running_name) < (int)len ? 0 : -1;
-}
+WRAP_RESPONSE(int, gethostname, (char *name, size_t len), snprintf(name, len, "%s", running_name) < (int)len ? 0 : -1)
 
 int __wrap_sethostname(const char *name, size_t len)
 {
@@ -596,8 +581,7 @@ static void test_job_filename(void)
 int main(void)
 {
     const char *tmp = getenv("TMPDIR");
-    char dir[256];
-    fixture_length(dir, "%s/deneb-df-response.XXXXXX", tmp ? tmp : "/tmp");
+    FIXTURE_LINE(dir, 256, "%s/deneb-df-response.XXXXXX", tmp ? tmp : "/tmp");
     assert(mkdtemp(dir) && chdir(dir) == 0);
     assert(setenv("PATH", "/nonexistent", 1) == 0); /* Use built-in UCI/IP fallbacks. */
     test_job_filename();

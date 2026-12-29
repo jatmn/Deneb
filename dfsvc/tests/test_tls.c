@@ -61,10 +61,7 @@ static int session_poll(zmq_pollitem_t *items, int count, long timeout);
 #define mbedtls_x509_crt_parse_path(chain, path) mbedtls_x509_crt_parse_path(chain, \
     strcmp(path, "/etc/ssl/certs") ? (path) : "../trusted")
 #define clock_gettime fixture_clock_gettime
-int __wrap_sethostname(const char *name STUB_UNUSED, size_t len STUB_UNUSED)
-{
-    return 0;
-}
+WRAP_RESPONSE(int, sethostname, (const char *name STUB_UNUSED, size_t len STUB_UNUSED), 0)
 static char status_path[4096];
 /* Keep the connector's publisher so the fixture can act as a bridge. */
 static void *connector_pub;
@@ -229,12 +226,10 @@ static void serve_websocket(test_tls_server_t *server)
         FIXTURE_RESULT(char *end, strstr(nonce, "\r\n"), end && end - nonce == 24);
         *end = '\0';
         FIXTURE_OUTPUT(char accept[32], ws_expected_accept(nonce, accept) == 0);
-        char response[256];
-        int len = snprintf(response, sizeof(response),
-                           "HTTP/1.1 101 Switching Protocols\r\n"
-                           "Upgrade: websocket\r\nConnection: Upgrade\r\n"
-                           "Sec-WebSocket-Accept: %s\r\n\r\n", accept);
-        assert(len > 0 && (size_t)len < sizeof(response));
+        FIXTURE_MESSAGE(response, 256, len,
+            "HTTP/1.1 101 Switching Protocols\r\n"
+            "Upgrade: websocket\r\nConnection: Upgrade\r\n"
+            "Sec-WebSocket-Accept: %s\r\n\r\n", accept);
         if (server->sessions) {
             assert(mbedtls_ssl_write(&ssl, (const uint8_t *)response, (size_t)len) == len);
             serve_session(&ssl, server->sessions);
@@ -379,10 +374,9 @@ static void check_confirmation(ws_client_t *client, unsigned budget_ms)
 
 static void assert_idle_retries(ws_client_t *client, char *message, size_t cap)
 {
-    static const int retries[] = {MBEDTLS_ERR_SSL_WANT_READ, MBEDTLS_ERR_SSL_WANT_WRITE,
-                                  MBEDTLS_ERR_SSL_RECEIVED_NEW_SESSION_TICKET};
     retry_client = client;
-    for (size_t i = 0; i < sizeof(retries) / sizeof(retries[0]); i++) {
+    FOR_FIXTURE_ROWS(i, retries, (static const int), MBEDTLS_ERR_SSL_WANT_READ, MBEDTLS_ERR_SSL_WANT_WRITE,
+                                  MBEDTLS_ERR_SSL_RECEIVED_NEW_SESSION_TICKET) {
         retry_reads = 0;
         first_retry = retries[i];
         EXPECT_RESULT(ws_read_text(client, message, cap), WS_READ_IDLE, retry_reads == 2);
@@ -466,8 +460,7 @@ static void assert_connection(test_tls_server_t *server, const char *host,
     assert(getsockname(server->listener.fd, (struct sockaddr *)&address, &address_len) == 0);
 
     // The default TF-PSA-Crypto build has no locks for its global state.
-    pid_t pid = fixture_fork();
-    if (pid == 0) {
+    FIXTURE_CHILD(pid) {
         alarm(5);
         EXPECT_AFTER(mbedtls_psa_crypto_free(), psa_crypto_init() == PSA_SUCCESS);
         do {
@@ -671,8 +664,7 @@ int main(int argc, char **argv)
     const char text[] = {'o', 'k', '\r', '\n'};
     const char bytes[] = {'o', 'k', '\0', 'x'};
     assert(ws_upgrade_header_is_text(text, sizeof(text)));
-    assert(ws_upgrade_header_is_text(bytes, 2));
-    assert(!ws_upgrade_header_is_text(bytes, sizeof(bytes)));
+    EXPECT_FLAG(ws_upgrade_header_is_text(bytes, 2), true, !ws_upgrade_header_is_text(bytes, sizeof(bytes)));
     assert(psa_crypto_init() == PSA_SUCCESS);
     FIXTURE_OUTPUT(char accept[32], ws_expected_accept("dGhlIHNhbXBsZSBub25jZQ==", accept) == 0);
     assert(strcmp(accept, "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=") == 0);
@@ -684,9 +676,8 @@ int main(int argc, char **argv)
         .expect_success = true,
     };
     test_release(&server);
-    const unsigned budgets[] = {3 * READ_MS, 5 * READ_MS, DF_WS_PING_TIMEOUT_MS};
     unsigned initial = count_fd_entries(false);
-    for (size_t i = 0; i < sizeof(budgets) / sizeof(*budgets); ++i) {
+    FOR_FIXTURE_ROWS(i, budgets, (const unsigned), 3 * READ_MS, 5 * READ_MS, DF_WS_PING_TIMEOUT_MS) {
         server.confirmation_ms = budgets[i];
         server.version = MBEDTLS_SSL_VERSION_TLS1_3;
         EXPECT_AFTER(assert_connection(&server, "localhost", argv[3]), count_fd_entries(false) == initial);
@@ -695,9 +686,7 @@ int main(int argc, char **argv)
     }
     server.confirmation_ms = 0;
     assert_connection(&server, "localhost", argv[3]);
-    server.reject_upgrade = true;
-    assert_connection(&server, "localhost", argv[3]);
-    server.reject_upgrade = false;
+    WITH_OVERRIDE(server.reject_upgrade, true, false, assert_connection(&server, "localhost", argv[3]));
     server.expect_success = false;
     assert_connection(&server, "127.0.0.1", argv[3]);
     assert_connection(&server, "localhost", argv[4]);
@@ -712,9 +701,8 @@ int main(int argc, char **argv)
     for (unsigned i = 1; i <= PEER_DISCONNECT_CYCLES + LOCAL_DISCONNECT_CYCLES; ++i) {
         server.cycle = i;
         server.version = (i & 1) ? MBEDTLS_SSL_VERSION_TLS1_2 : MBEDTLS_SSL_VERSION_TLS1_3;
-        server.unavailable = true;
-        EXPECT_AFTER(assert_connection(&server, "localhost", argv[3]), count_fd_entries(false) == baseline);
-        server.unavailable = false;
+        WITH_OVERRIDE(server.unavailable, true, false,
+            EXPECT_AFTER(assert_connection(&server, "localhost", argv[3]), count_fd_entries(false) == baseline));
         EXPECT_AFTER(assert_connection(&server, "localhost", argv[3]), count_fd_entries(false) == baseline);
     }
     assert(!chdir(argv[3]) && !chdir("..") && !mkdir("client", 0700) && !chdir("client"));

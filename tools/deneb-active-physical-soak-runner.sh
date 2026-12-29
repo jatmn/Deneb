@@ -41,45 +41,13 @@ EOF
 }
 
 while [ "$#" -gt 0 ]; do
+    unit=
     case "$1" in
-        --duration)
-            shift
-            [ "$#" -gt 0 ] || { echo "missing seconds after --duration" >&2; exit 2; }
-            DURATION_SECONDS="$1"
-            ;;
-        --fixture)
-            shift
-            [ "$#" -gt 0 ] || { echo "missing path after --fixture" >&2; exit 2; }
-            FIXTURE="$1"
-            ;;
-        --fixture-cycles)
-            shift
-            [ "$#" -gt 0 ] || { echo "missing count after --fixture-cycles" >&2; exit 2; }
-            FIXTURE_CYCLES="$1"
-            ;;
-        --completion-timeout)
-            shift
-            [ "$#" -gt 0 ] || { echo "missing seconds after --completion-timeout" >&2; exit 2; }
-            COMPLETION_TIMEOUT="$1"
-            ;;
-        --max-rss-delta-kb)
-            shift
-            [ "$#" -gt 0 ] || { echo "missing KiB after --max-rss-delta-kb" >&2; exit 2; }
-            MAX_RSS_DELTA_KB="$1"
-            ;;
-        --keep-iteration-artifacts)
-            KEEP_ITERATION_ARTIFACTS=1
-            ;;
-        --summary)
-            shift
-            [ "$#" -gt 0 ] || { echo "missing path after --summary" >&2; exit 2; }
-            SUMMARY="$1"
-            ;;
-        --log)
-            shift
-            [ "$#" -gt 0 ] || { echo "missing path after --log" >&2; exit 2; }
-            LOG="$1"
-            ;;
+        --duration|--completion-timeout) unit=seconds ;;
+        --fixture|--summary|--log) unit=path ;;
+        --fixture-cycles) unit=count ;;
+        --max-rss-delta-kb) unit=KiB ;;
+        --keep-iteration-artifacts) KEEP_ITERATION_ARTIFACTS=1 ;;
         -h|--help)
             usage
             exit 0
@@ -90,6 +58,19 @@ while [ "$#" -gt 0 ]; do
             exit 2
             ;;
     esac
+    if [ -n "$unit" ]; then
+        [ "$#" -gt 1 ] || { echo "missing $unit after $1" >&2; exit 2; }
+        case "$1" in
+            --duration) DURATION_SECONDS="$2" ;;
+            --fixture) FIXTURE="$2" ;;
+            --fixture-cycles) FIXTURE_CYCLES="$2" ;;
+            --completion-timeout) COMPLETION_TIMEOUT="$2" ;;
+            --max-rss-delta-kb) MAX_RSS_DELTA_KB="$2" ;;
+            --summary) SUMMARY="$2" ;;
+            --log) LOG="$2" ;;
+        esac
+        shift
+    fi
     shift
 done
 

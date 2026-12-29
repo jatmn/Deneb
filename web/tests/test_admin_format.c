@@ -23,13 +23,11 @@ int backend_zmq_has_active_job(void) { return printing; }
 int backend_zmq_send_command(const char *cmd, const char *args)
 {
     assert(!strcmp(cmd, DENEB_COMMAND_VERB_CHECK_IDLE) && !strcmp(args, "{\"format\":true}"));
-    assert(format.lock >= 0 && deneb_background_action_share(LOCK) < 0);
-    return idle_reply;
+    return FIXTURE_REPLY(format.lock >= 0 && deneb_background_action_share(LOCK) < 0, idle_reply);
 }
-int deneb_status_state_has_abort_context(const deneb_backend_status_state_t *s STUB_UNUSED, int inflight STUB_UNUSED)
-{
-    return aborting;
-}
+STUB_RESPONSE(int, deneb_status_state_has_abort_context,
+    (const deneb_backend_status_state_t *s STUB_UNUSED, int inflight STUB_UNUSED),
+    aborting)
 void api_http_set_body_str(http_response_t *resp STUB_UNUSED, const char *str)
 {
     assert(strlen(str) < sizeof(data));
@@ -137,17 +135,14 @@ int main(void)
     assert(send(true, "PUT", confirm) == 409 && outcome("expired") && !formats);
 
     /* Busy: print, pending Stop, lost link, unsupported build, upload. */
-    EXPECT_AFTER(printing = true, send(true, "POST", "prepare") == 409);
-    printing = false;
+    EXPECT_OVERRIDE(printing, true, false, send(true, "POST", "prepare") == 409);
     prepare(confirm);
-    EXPECT_AFTER(printing = true, send(true, "PUT", confirm) == 409 && outcome("rejected") && !formats);
-    printing = false;
+    EXPECT_OVERRIDE(printing, true, false, send(true, "PUT", confirm) == 409 && outcome("rejected") && !formats);
     prepare(confirm);
     EXPECT_AFTER(aborting = true, send(true, "PUT", confirm) == 409 && !formats);
     assert(send(true, "POST", "prepare") == 409);
     aborting = false;
-    EXPECT_AFTER(state.connected = false, send(true, "POST", "prepare") == 409);
-    state.connected = true;
+    EXPECT_OVERRIDE(state.connected, false, true, send(true, "POST", "prepare") == 409);
     supported = false;
     FIXTURE_RESULT(int before, offers, send(true, "POST", "prepare") == 409 && offers == before);
     supported = true;

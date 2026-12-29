@@ -43,14 +43,7 @@ static struct {
     long commands, trusted, skipped, doubtful, hidden, back, clear, primes, cleared, close;
 } seen;
 
-static double chance(void)
-{
-    static unsigned long long seed = 1;
-    seed = seed * 6364136223846793005ull + 1442695040888963407ull;
-    return (double)(seed >> 40) / (1 << 24);
-}
-
-static int pick(int n) { return (int)(chance() * n); }
+static int pick(int n) { return (int)(fixture_sample() * n); }
 
 /* plan_buffer_line(): makes up for whatever a skipped arc left out. */
 static void model_line(const float to[], bool arc)
@@ -416,21 +409,18 @@ static void random_line(char *line, size_t size)
 /* The move after M84 feeds what the job before left, though no E is in it. */
 static void test_leftover_filament(void)
 {
-    static const char *const job[] = {
-        "G90", "M82", "G3 X50 Y60 E0 R10", "M84", "G1 X60 Y60"
-    };
     begin(false);
     m.at[E] = m.planned[E] = -20;
-    for (size_t i = 0; i < sizeof(job) / sizeof(*job); i++)
-        run(job[i]);
+    FOR_EACH_TEXT(line,
+        "G90", "M82", "G3 X50 Y60 E0 R10", "M84", "G1 X60 Y60")
+        run(line);
     assert(m.printed > 0);
 }
 
 static void run_prepared_job(const char *const *lines)
 {
     begin(false);
-    for (size_t p = 0; p < sizeof(prepare) / sizeof(*prepare); p++)
-        run(prepare[p]);
+    RUN_TABLE(p, prepare, run(prepare[p]));
     for (size_t n = 0; lines && lines[n]; n++)
         run(lines[n]);
 }
@@ -535,8 +525,7 @@ static void test_random_programs(void)
            seen.primes, seen.cleared, seen.back, seen.close);
     assert(seen.trusted > seen.commands / 20 && seen.clear > seen.trusted / 10);
     assert(seen.skipped > 10000 && seen.doubtful > 10000 && seen.back > 10000);
-    assert(seen.hidden > 700 && seen.primes > 10000 && seen.cleared > 10000);
-    assert(seen.close > 500);
+    EXPECT_FLAG(seen.hidden > 700 && seen.primes > 10000 && seen.cleared > 10000, true, seen.close > 500);
 }
 
 /* Whether Pause trusts the position after an arc from X105 Y100 Z1, and after
@@ -549,8 +538,7 @@ static void check_arc(const char *line, bool runs, const char *then, bool recove
     snprintf(arc, sizeof(arc), "%s%s", line, strchr(line, 'E') ? "" : " E1");
     t = (deneb_position_tracker_t){0};
     deneb_position_tracker_start_job(&t);
-    for (size_t p = 0; p < sizeof(prepare) / sizeof(*prepare); p++)
-        deneb_position_tracker_sent(&t, prepare[p]);
+    RUN_TABLE(p, prepare, deneb_position_tracker_sent(&t, prepare[p]));
     deneb_position_tracker_sent(&t, "G0 X105 Y100");
     deneb_position_tracker_sent(&t, arc);
     for (int i = X; i <= E; i++)
@@ -588,20 +576,17 @@ static void test_arcs(void)
         {"G3 X105 Y100 Z1.2 J10", true}, {"G2 Z1.2", true}, {"G3 X115 Y110 Z0.8", true},
         {"G3 X105 Y100 Z1 J10 E5", false}, {"G2 E5", false}, {"G2 Z1.0012", false},
     };
-    static const struct { const char *command; bool recovers; } then[] = {
+    RUN_TABLE(i, edges, check_arc(edges[i].arc, edges[i].runs, NULL, true));
+    FOR_FIXTURE_ROWS(i, then, (static const struct { const char *command; bool recovers; }),
         {"G0 F600", true}, {"G1 E1", true}, {"G92 E0", true}, {"M83", true}, {"G28", true},
         {"G3 X115 Y110 J10", true}, {"G3 X115 Y110", true}, {"M400", true},
         /* These make the reported position of the other axes the real one. */
         {"G28 X", false}, {"G28 Z", false}, {"G92 Y100", false}, {"G92 Z1", false},
-    };
-    for (size_t i = 0; i < sizeof(edges) / sizeof(*edges); i++)
-        check_arc(edges[i].arc, edges[i].runs, NULL, true);
-    for (size_t i = 0; i < sizeof(then) / sizeof(*then); i++)
+    )
         check_arc("G3 X115 Y110 E5", false, then[i].command, then[i].recovers);
 
     /* A full circle or nothing, but without filament both come to the same. */
-    run_prepared_job(NULL);
-    assert(run("G3 X105 Y0 I10"));
+    EXPECT_AFTER(run_prepared_job(NULL), run("G3 X105 Y0 I10"));
 
     /* After homing, nothing tells whether this arc changes the height. */
     t = (deneb_position_tracker_t){0};
@@ -617,9 +602,9 @@ static void test_arcs(void)
     int certain = 0, skipped = 0;
     for (int i = 0; i < 20000; i++) {
         char arc[128];
-        double radius = pow(10, 4 * chance() - 0.5), angle = 2 * M_PI * chance();
-        double end = i % 2 ? radius : radius * (0.5 + chance());
-        double turn = i % 8 ? (chance() - 0.5) * (0.01 + 2e-5 * radius) / radius : 7 * chance();
+        double radius = pow(10, 4 * fixture_sample() - 0.5), angle = 2 * M_PI * fixture_sample();
+        double end = i % 2 ? radius : radius * (0.5 + fixture_sample());
+        double turn = i % 8 ? (fixture_sample() - 0.5) * (0.01 + 2e-5 * radius) / radius : 7 * fixture_sample();
         double I = -radius * cos(angle), J = -radius * sin(angle);
         bool clockwise = i % 4 < 2;
         fixture_format(arc, "G%d X%.4f Y%.4f I%.4f J%.4f E1", clockwise ? 2 : 3,

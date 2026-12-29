@@ -22,11 +22,7 @@ static unsigned submitted, starts, stops, clicks, disabled_clicks, row_clicks;
 void touch_sound_start(void) { starts++; }
 void touch_sound_stop(void) { stops++; }
 
-void touch_sound_submit(touch_sound_t gesture)
-{
-    assert(submitted < MAX_SOUNDS);
-    sounds[submitted++] = gesture;
-}
+STUB_CALLBACK(touch_sound_submit, (touch_sound_t gesture), submitted < MAX_SOUNDS, sounds[submitted++] = gesture)
 
 int __wrap_open(const char *path, int flags, ...)
 {
@@ -37,10 +33,7 @@ int __wrap_open(const char *path, int flags, ...)
     return fd;
 }
 
-int __wrap_open64(const char *path, int flags, ...)
-{
-    return __wrap_open(path, flags);
-}
+WRAP_RESPONSE(int, open64, (const char *path, int flags, ...), __wrap_open(path, flags))
 
 static void count(lv_event_t *event)
 {
@@ -87,8 +80,7 @@ static void settle(void)
  * what the release submitted. Nothing may be submitted while the finger is down. */
 static unsigned gesture(lv_point_t from, lv_point_t to, int steps, touch_sound_t *sound)
 {
-    submitted = 0;
-    EXPECT_AFTER(report(from, true, true), submitted == 0);
+    EXPECT_AFTER(INPUT_STEP(submitted, 0, report(from, true, true)), submitted == 0);
     for (int i = 1; i <= steps; i++) {
         lv_point_t at = {from.x + (to.x - from.x) * i / steps, from.y + (to.y - from.y) * i / steps};
         EXPECT_AFTER(report(at, true, false), submitted == 0);

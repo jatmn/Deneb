@@ -297,10 +297,7 @@ static void assert_receipt_invalidated(const char *image_path, const char *cache
     char hash[65];
     expect_receipt(image_path, cache_path, hash, DENEB_MOTION_FW_PROGRAM_REQUIRED);
     struct stat st;
-    if (stat(cache_path, &st) == 0)
-        assert(st.st_size == 0);
-    else
-        assert(errno == ENOENT);
+    EXPECT_BRANCH(stat(cache_path, &st) == 0, st.st_size == 0, errno == ENOENT);
 }
 
 static uint8_t flash[0x3e000];
@@ -591,8 +588,7 @@ static void simulate_bootloader(int fd, sim_mode_t mode, int reset_read_fd,
             const char *name = mode == SIM_INSTALLED_RACE ?
                 "receipt-dir/motion-controller-firmware.sha256" :
                 "receipt-dir/.motion-controller-firmware.sha256.new";
-            assert(symlinkat("other", dir, name) == 0);
-            assert(close(dir) == 0);
+            FINISH_HANDLE(dir, symlinkat("other", dir, name) == 0);
         }
         expect_leave_progmode(fd, &seq, mode == SIM_INSTALLED_BAD_LEAVE ? 0xc0 : 0x00);
         return;
@@ -643,8 +639,7 @@ static void simulate_bootloader(int fd, sim_mode_t mode, int reset_read_fd,
         uint8_t body[10 + 256];
         size_t got_len = 0;
         EXPECT_AFTER(read_request_frame(fd, &got_seq, body, &got_len), got_seq == seq);
-        assert(got_len == 10 + 256);
-        assert(body[0] == 0x13 && body[1] == 0x01 && body[2] == 0x00);
+        EXPECT_RESULT(got_len, 10 + 256, body[0] == 0x13 && body[1] == 0x01 && body[2] == 0x00);
         assert(body[3] == 0xc1 && body[5] == 0x40 && body[6] == 0x4c && body[7] == 0x20);
         assert(byte_addr + 256u <= sizeof(flash));
         if (page == 0 && !stock) {
@@ -681,10 +676,9 @@ static void simulate_bootloader(int fd, sim_mode_t mode, int reset_read_fd,
     /* Validate the programmed flash image contents before readback. */
     if (mode == SIM_WRITE_CARRIED || stock) {
         /* Independent reference from GNU objcopy -I ihex -O binary. */
-        deneb_sha256_t sha;
         uint8_t digest[32];
         char hex[65];
-        deneb_sha256_init(&sha);
+        FIXTURE_INIT(deneb_sha256_t, sha, deneb_sha256_init);
         deneb_sha256_update(&sha, flash, 71816);
         deneb_sha256_final(&sha, digest);
         deneb_sha256_hex(digest, hex);
@@ -877,14 +871,12 @@ typedef struct {
 static socket_fds_t open_socket_fds(enum reset_source reset_mode)
 {
     socket_fds_t fds = {.reset_mode = reset_mode};
-    assert(socketpair(AF_UNIX, SOCK_STREAM, 0, fds.peer) == 0);
-    assert(pipe(fds.output) == 0);
+    EXPECT_RESULT(socketpair(AF_UNIX, SOCK_STREAM, 0, fds.peer), 0, pipe(fds.output) == 0);
     if (reset_mode == RESET_LINE)
         open_reset_line(fds.reset);
     else EXPECT_WHEN(reset_mode != NO_RESET, pipe(fds.reset) == 0);
     /* Moving the image onto fd 3 must not consume either end of the reset line. */
-    assert(reset_mode == NO_RESET || (fds.reset[0] > image_input && fds.reset[1] > image_input));
-    return fds;
+    return FIXTURE_REPLY(reset_mode == NO_RESET || (fds.reset[0] > image_input && fds.reset[1] > image_input), fds);
 }
 
 /* The caller can prefill the reset pipe before the fork and retain its
@@ -893,8 +885,7 @@ static pid_t start_socket(socket_fds_t *fds, const char *binary, const char *con
                           const char *image, const char *cache, enum cache_source cache_mode)
 {
     EXPECT_WHEN(cache_mode == CACHE_PIPE, pipe(fds->receipt) == 0);
-    pid_t child = fixture_fork();
-    if (!child) {
+    FIXTURE_CHILD(child) {
         close(fds->peer[0]);
         close(fds->output[0]);
         connect_verifier(fds->peer[1], fds->output[1], image);
@@ -999,10 +990,7 @@ static int open_test_pty(const char **slave_name, int *shared_slave)
 
 static void select_fault(const char *name, const char *value)
 {
-    if (value)
-        assert(setenv(name, value, 1) == 0);
-    else
-        assert(!unsetenv(name));
+    EXPECT_BRANCH(value, setenv(name, value, 1) == 0, !unsetenv(name));
 }
 
 /* Share launch arguments only. Each scenario opens and checks its own PTY. */
@@ -1037,8 +1025,7 @@ static void run_pty_case(const pty_fixture_t *peer, const char *fail_dir_fsync,
     if (peer->reset)
         open_reset_line(reset_pipe);
 
-    pid_t child = fixture_fork();
-    if (child == 0) {
+    FIXTURE_CHILD(child) {
         close(master);
         close(output[0]);
         close(ready_pipe[0]);
@@ -1089,10 +1076,9 @@ static void run_pty_case(const pty_fixture_t *peer, const char *fail_dir_fsync,
     if (!peer->busy && master >= 0 && exit_code != POWER_CUT) {
         int slave_check = checked_fd(open(slave_name, O_RDWR | O_NOCTTY));
         FIXTURE_OUTPUT(struct termios2 tio, ioctl(slave_check, TCGETS2, &tio) == 0);
-        if (uart_failure)
-            assert(tio.c_ispeed == 250000 && tio.c_ospeed == 250000);
-        else
-            assert(tio.c_ispeed == 9600 && tio.c_ospeed == 19200 && (tio.c_lflag & ECHOK));
+        EXPECT_BRANCH(uart_failure,
+            tio.c_ispeed == 250000 && tio.c_ospeed == 250000,
+            tio.c_ispeed == 9600 && tio.c_ospeed == 19200 && (tio.c_lflag & ECHOK));
         /* Every session configured the port, so none may leave it echoing. */
         assert(!expect_session || !(tio.c_lflag & (ECHO | ECHONL)));
         assert(close(slave_check) == 0);
@@ -1153,8 +1139,7 @@ static void check_verifier_lock(const char *binary, const char *image_path, cons
 
     int output[2], ready[2];
     EXPECT_RESULT(pipe(output), 0, pipe2(ready, O_CLOEXEC) == 0);
-    pid_t owner = fixture_fork();
-    if (!owner) {
+    FIXTURE_CHILD(owner) {
         close(master);
         close(output[0]);
         close(ready[0]);
@@ -1176,8 +1161,7 @@ static void check_verifier_lock(const char *binary, const char *image_path, cons
     expect_sign_on(master, &seq, "AVRISP_2", false);
     if (!reset_dir) {
         FIXTURE_PIPE(other);
-        pid_t contender = fixture_fork();
-        if (!contender) {
+        FIXTURE_CHILD(contender) {
             close(master);
             close(output[0]);
             close(other[0]);
@@ -1200,8 +1184,7 @@ static void check_verifier_lock(const char *binary, const char *image_path, cons
         int check_fd = checked_fd(open(reset_file, O_RDONLY));
         char reset_buf[4] = { 0 };
         assert(read(check_fd, reset_buf, sizeof(reset_buf)) == 1 && reset_buf[0] == '1');
-        assert(close(check_fd) == 0);
-        assert(unlink(reset_file) == 0);
+        EXPECT_RESULT(close(check_fd), 0, unlink(reset_file) == 0);
 
         /* After programmer exits, deneb_serial_open must succeed again. */
         FIXTURE_OUTPUT(deneb_serial_transport_t reopened, deneb_serial_open(&reopened, slave_name, 250000) == 0);
@@ -1236,8 +1219,7 @@ static void installed_receipt_tests(const char *binary, const char *hex, const c
     }
     assert(fchmodat(root, "receipt-dir", 0700, 0) == 0);
     run_pty_case(&installed, NULL, SIM_INSTALLED_FOREIGN_DIR, refused, 14);
-    char path[4096];
-    fixture_length(path, "%s/receipt-dir/motion-controller-firmware.sha256", dir);
+    FIXTURE_LINE(path, 4096, "%s/receipt-dir/motion-controller-firmware.sha256", dir);
 #define EXPECT_NO_RECEIPT(mode, code, message) \
     EXPECT_AFTER(run_pty_case(&installed, NULL, mode, message, code), fixture_missing(path))
     EXPECT_NO_RECEIPT(SIM_INSTALLED_BAD_PADDING, 10, bad_padding);
@@ -1270,8 +1252,7 @@ static void installed_receipt_tests(const char *binary, const char *hex, const c
     run_pty_case(&installed, NULL, SIM_INSTALLED_RACE, exists, 17);
     assert(lstat(path, &st) == 0 && S_ISLNK(st.st_mode));
     assert(unlink(path) == 0);
-    run_pty_case(&installed, "file", SIM_INSTALLED_VERIFY, refused, 14);
-    assert(fixture_missing(path));
+    EXPECT_AFTER(run_pty_case(&installed, "file", SIM_INSTALLED_VERIFY, refused, 14), fixture_missing(path));
     assert(fstatat(root, stage, &st, AT_SYMLINK_NOFOLLOW) < 0 && errno == ENOENT);
 
     /* A stopped verifier may leave even a complete digest in staging. It
@@ -1435,8 +1416,7 @@ static void installed_repair_tests(const char *writer, const char *plain,
     ) {
         memcpy(flash, other, sizeof(flash));
         run_repair(binary, write, hex, dir, NULL, cuts[i].fault, "", POWER_CUT);
-        assert(fixture_missing(receipt));
-        assert(count_marks(root) == 1);
+        EXPECT_FLAG(fixture_missing(receipt), true, count_marks(root) == 1);
         if (cuts[i].differs) {
             run_repair(binary, verify, hex, dir, NULL, none, cuts[i].differs, 10);
             assert(repair.leaves == 0 && count_marks(root) == 1);
@@ -1453,15 +1433,14 @@ static void installed_repair_tests(const char *writer, const char *plain,
 
     /* Cut the power while the receipt of a finished write is published, on
      * the last attempt. The next check must publish one without a write. */
-    static const struct {
+    const char *stage = "receipt-dir/.motion-controller-firmware.sha256.new";
+    FOR_FIXTURE_ROWS(i, publications, (static const struct {
         const char *step;
         off_t staged;   /* -1: no staging file is left, but a receipt. */
-    } publications[] = {
+    }),
         { "cut-created", 0 }, { "cut-partial", 32 }, { "cut-written", 65 },
         { "cut-synced", 65 }, { "cut-before-rename", 65 }, { "cut-renamed", -1 },
-    };
-    const char *stage = "receipt-dir/.motion-controller-firmware.sha256.new";
-    for (size_t i = 0; i < sizeof(publications) / sizeof(publications[0]); ++i) {
+    ) {
         memcpy(flash, other, sizeof(flash));
         for (int mark = 1; mark <= 2; ++mark) {
             char *name = fixture_text(64, "receipt-dir/.motion-controller-write.%d", mark);
@@ -1500,8 +1479,7 @@ static void installed_repair_tests(const char *writer, const char *plain,
                "Controller flash programming failed\n", 13);
     assert(repair.programs == 7 && repair.leaves == 0 && count_marks(root) == 3);
     run_repair(binary, write, hex, dir, NULL, none, "All controller write attempts are used up\n", 20);
-    assert(repair.resets == 0 && count_marks(root) == 3);
-    assert(fixture_missing(receipt));
+    EXPECT_FLAG(repair.resets == 0 && count_marks(root) == 3, true, fixture_missing(receipt));
 
     /* A controller that turns out right still gets its receipt, which ends
      * the count. */
@@ -1524,8 +1502,7 @@ int main(int argc, char **argv)
     const char *tmp = getenv("TMPDIR");
     if (!tmp || !*tmp)
         tmp = "/tmp";
-    char image_path[4096];
-    fixture_length(image_path, "%s/deneb-readback-XXXXXX", tmp);
+    FIXTURE_LINE(image_path, 4096, "%s/deneb-readback-XXXXXX", tmp);
     FIXTURE_RESULT(int fd, mkstemp(image_path), fd >= 0 && close(fd) == 0);
 
     /* Existing read-only socket tests. */
@@ -1557,8 +1534,7 @@ int main(int argc, char **argv)
                 "Invalid Intel HEX application image\n", 3, true);
 
     write_image(image_path, valid_image, sizeof(valid_image) - 1);
-    char cache_path[sizeof(image_path) + sizeof(".sha256")];
-    assert(snprintf(cache_path, sizeof(cache_path), "%s.sha256", image_path) > 0);
+    FIXTURE_SUFFIX(cache_path, image_path, ".sha256");
     FIXTURE_OUTPUT(char hash[65], deneb_motion_firmware_hash_file(image_path, hash) == 0);
     write_image(cache_path, hash, strlen(hash));
     expect_receipt(image_path, cache_path, hash, DENEB_MOTION_FW_CACHE_MATCH);
@@ -1575,8 +1551,7 @@ int main(int argc, char **argv)
     const char *invalid[][3] = {
         {"unexpected.hex"}, {"--baud", "1200"}, {"--baud", "115200x"}
     };
-    for (size_t i = 0; i < sizeof(invalid) / sizeof(*invalid); ++i)
-        run_offline(binary, invalid[i], image_path, NO_RESET, "Usage: ", 2, false);
+    RUN_TABLE(i, invalid, run_offline(binary, invalid[i], image_path, NO_RESET, "Usage: ", 2, false));
     const char *baud_on_socket[] = { "--baud", "115200", NULL };
     run_offline(binary, baud_on_socket, image_path, NO_RESET,
                 "Option --baud requires a serial TTY on stdin\n", 2, true);
@@ -1788,13 +1763,10 @@ int main(int argc, char **argv)
         char probe_dir[4096];
         EXPECT_AFTER(fixture_length(probe_dir, "%s/deneb-fsync-probe-XXXXXX", tmp), mkdtemp(probe_dir) != NULL);
 
-        char receipt_dir[sizeof(probe_dir) + sizeof("/receipt-dir")];
-        assert(snprintf(receipt_dir, sizeof(receipt_dir), "%s/receipt-dir", probe_dir) > 0);
+        FIXTURE_SUFFIX(receipt_dir, probe_dir, "/receipt-dir");
         assert(mkdir(receipt_dir, 0700) == 0);
 
-        char default_receipt[sizeof(receipt_dir) + sizeof("/motion-controller-firmware.sha256")];
-        assert(snprintf(default_receipt, sizeof(default_receipt),
-                        "%s/motion-controller-firmware.sha256", receipt_dir) > 0);
+        FIXTURE_SUFFIX(default_receipt, receipt_dir, "/motion-controller-firmware.sha256");
         write_image(default_receipt, hash, strlen(hash));
         expect_receipt(image_path, default_receipt, hash, DENEB_MOTION_FW_CACHE_MATCH);
 
@@ -1816,7 +1788,6 @@ int main(int argc, char **argv)
         assert(rmdir(probe_dir) == 0);
     }
 
-    assert(unlink(cache_path) == 0);
-    assert(unlink(image_path) == 0);
+    CLEAN_PATHS({unlink, cache_path}, {unlink, image_path});
     return 0;
 }

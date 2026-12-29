@@ -14,16 +14,10 @@ static uint16_t framebuffer[HEIGHT][PITCH];
 static bool bgr;
 static unsigned flushes;
 
-int __wrap_open(const char *path, int flags, ...)
-{
-    assert(strcmp(path, "/dev/fb0") == 0 && flags == O_RDWR);
-    return DEVICE_FD;
-}
+WRAP_RESPONSE(int, open, (const char *path, int flags, ...),
+    FIXTURE_REPLY(strcmp(path, "/dev/fb0") == 0 && flags == O_RDWR, DEVICE_FD))
 
-int __wrap_open64(const char *path, int flags, ...)
-{
-    return __wrap_open(path, flags);
-}
+WRAP_RESPONSE(int, open64, (const char *path, int flags, ...), __wrap_open(path, flags))
 
 int __wrap_ioctl(int fd, unsigned long request, ...)
 {
@@ -51,15 +45,11 @@ int __wrap_ioctl(int fd, unsigned long request, ...)
 void *__wrap_mmap(void *addr, size_t len, int prot, int flags, int fd, off_t offset)
 {
     assert(!addr && len == sizeof(framebuffer) && offset == 0);
-    assert(prot == (PROT_READ | PROT_WRITE) && flags == MAP_SHARED && fd == DEVICE_FD);
-    return framebuffer;
+    return FIXTURE_REPLY(prot == (PROT_READ | PROT_WRITE) && flags == MAP_SHARED && fd == DEVICE_FD, framebuffer);
 }
 
-void *__wrap_mmap64(void *addr, size_t len, int prot, int flags, int fd, off64_t offset)
-{
-    assert(offset == 0);
-    return __wrap_mmap(addr, len, prot, flags, fd, 0);
-}
+WRAP_RESPONSE(void *, mmap64, (void *addr, size_t len, int prot, int flags, int fd, off64_t offset),
+    FIXTURE_REPLY(offset == 0, __wrap_mmap(addr, len, prot, flags, fd, 0)))
 
 int __wrap_msync(void *addr, size_t len, int flags)
 {
@@ -68,17 +58,10 @@ int __wrap_msync(void *addr, size_t len, int flags)
     return 0;
 }
 
-int __wrap_munmap(void *addr, size_t len)
-{
-    assert(addr == framebuffer && len == sizeof(framebuffer));
-    return 0;
-}
+WRAP_RESPONSE(int, munmap, (void *addr, size_t len),
+    FIXTURE_REPLY(addr == framebuffer && len == sizeof(framebuffer), 0))
 
-int __wrap_close(int fd)
-{
-    assert(fd == DEVICE_FD);
-    return 0;
-}
+WRAP_RESPONSE(int, close, (int fd), FIXTURE_REPLY(fd == DEVICE_FD, 0))
 
 static void check_display(bool swap_red_blue)
 {
@@ -106,8 +89,7 @@ static void check_display(bool swap_red_blue)
     lv_obj_set_size(box, BOX_WIDTH, BOX_HEIGHT);
     lv_obj_set_style_bg_opa(box, LV_OPA_COVER, 0);
     lv_obj_set_style_bg_color(box, lv_color_hex(0xff0000), 0);
-    flushes = 0;
-    EXPECT_AFTER(lv_refr_now(display), flushes == 0);
+    EXPECT_AFTER(INPUT_STEP(flushes, 0, lv_refr_now(display)), flushes == 0);
     for (unsigned y = 0; y < HEIGHT; y++)
         EXPECT_RANGE(unsigned, x, 0, WIDTH, framebuffer[y][x] == 0x1234);
     EXPECT_AFTER(fb_driver_present(), flushes == 3);

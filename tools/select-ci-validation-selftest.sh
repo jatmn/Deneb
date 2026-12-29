@@ -7,16 +7,15 @@ SCRIPT_DIR="$(cd -- "$(dirname -- "$0")" && pwd)"
 TMP_DIR="$(mktemp -d)"
 trap 'rm -rf "$TMP_DIR"' EXIT
 
+# Add one new fixture file, or take the whole prepared change for a multi-file diff.
 commit() {
+    if (( $# > 2 )); then
+        local file="$1/$3"
+        [[ -d ${file%/*} ]] || mkdir -p "${file%/*}"
+        printf '%s\n' "$4" > "$file"
+    fi
     git -C "$1" add .
     git -C "$1" commit -qm "$2"
-}
-
-commit_file() {
-    local file="$1/$3"
-    [[ -d ${file%/*} ]] || mkdir -p "${file%/*}"
-    printf '%s\n' "$4" > "$file"
-    commit "$1" "$2"
 }
 
 # CI and CodeQL selectors both read the actual diff in a temporary repository.
@@ -24,6 +23,7 @@ init_repo() {
     git init -q "$1"
     git -C "$1" config user.email ci-selftest@example.invalid
     git -C "$1" config user.name "$2"
+    if (( $# > 2 )); then commit "$1" base "$3" "$4"; fi
 }
 
 repo="${TMP_DIR}/repo"
@@ -57,24 +57,22 @@ assert_output() {
 if [[ ${BASH_SOURCE[0]} != "$0" ]]; then return; fi
 
 SELECTOR="${SCRIPT_DIR}/select-ci-validation.sh"
-init_repo "$repo" "CI self-test"
-commit_file "$repo" base common/original.c 'int original;'
+init_repo "$repo" "CI self-test" common/original.c 'int original;'
 
 # Check all three lanes, including an explicit false for every omitted lane.
 # expect_lanes EVENT BASE_REF [LANE ...]
 expect_lanes() {
     run_selector "$1" "$2"
     shift 2
-    local native=false shell=false bootstrap=false lane
+    local lane
+    local -A selected=([native]=false [shell]=false [bootstrap]=false)
     for lane; do
         case "$lane" in
-            native) native=true ;;
-            shell) shell=true ;;
-            bootstrap) bootstrap=true ;;
+            native|shell|bootstrap) selected[$lane]=true ;;
             *) printf 'Unknown lane %s\n' "$lane" >&2; exit 1 ;;
         esac
     done
-    assert_output "$repo" "native=$native" "shell=$shell" "bootstrap=$bootstrap"
+    assert_output "$repo" "native=${selected[native]}" "shell=${selected[shell]}" "bootstrap=${selected[bootstrap]}"
 }
 
 assert_native_scope() {
@@ -84,7 +82,7 @@ assert_native_scope() {
 
 # pr_change NAME PATH CONTENT [LANE ...] checks one real HEAD^1..HEAD diff.
 pr_change() {
-    commit_file "$repo" "$1" "$2" "$3"
+    commit "$repo" "$1" "$2" "$3"
     expect_lanes pull_request '' "${@:4}"
 }
 
@@ -233,14 +231,13 @@ printf 'Scoped dispatch checkout depth expression: PASS\n'
 policy_scope="$TMP_DIR/policy-scope.sh"
 extract_step policy-validation 'Detect policy-validation scope' "$policy_scope"
 policy_repo="$TMP_DIR/policy-repo"
-init_repo "$policy_repo" "Policy scope self-test"
-commit_file "$policy_repo" base docs/guide.md base
+init_repo "$policy_repo" "Policy scope self-test" docs/guide.md base
 default_branch=$(git -C "$policy_repo" branch --show-current)
 git -C "$policy_repo" checkout -qb pr-branch
 printf 'pr docs\n' >> "$policy_repo/docs/guide.md"
 commit "$policy_repo" pr-docs
 git -C "$policy_repo" checkout -q "$default_branch"
-commit_file "$policy_repo" base-site website/content/base.md 'base-only site'
+commit "$policy_repo" base-site website/content/base.md 'base-only site'
 # Simulate GitHub's PR merge commit (HEAD^1 = base, HEAD^2 = PR head).
 git -C "$policy_repo" merge --no-ff --no-edit -q pr-branch
 
@@ -253,7 +250,7 @@ assert_scope() {
 }
 
 assert_scope "$policy_scope" needs_site_build=false needs_printsvc_audits=false
-commit_file "$policy_repo" tool-wrapper tools/build-update-release.sh '#!/bin/sh'
+commit "$policy_repo" tool-wrapper tools/build-update-release.sh '#!/bin/sh'
 assert_scope "$policy_scope" needs_printsvc_audits=true
 printf 'Policy scope tool audit and base-only delta checks: PASS\n'
 
@@ -262,7 +259,7 @@ image_scope="$TMP_DIR/image-scope.sh"
 extract_step_from build 'Detect image audit selftest scope' \
     "$SCRIPT_DIR/../.github/workflows/image.yml" "$image_scope"
 image_change() {
-    commit_file "$policy_repo" "${@:2}"
+    commit "$policy_repo" "${@:2}"
     assert_scope "$image_scope" "run=$1"
 }
 image_change true verifier-only printsvc/src/motion_firmware_verify.c '/* verifier */'
@@ -414,16 +411,13 @@ for sel_res in success failure ''; do
         for bld_sel in "${bools[@]}"; do
             for fixtures in "${results[@]}"; do
                 for builds in "${results[@]}"; do
-                    expected=fail
-                    if [[ $sel_res == success && ($fix_sel == true || $bld_sel == true) ]]; then
-                        exp_fix=skipped
-                        if [[ $fix_sel == true ]]; then exp_fix=success; fi
-                        exp_bld=skipped
-                        if [[ $bld_sel == true ]]; then exp_bld=success; fi
-                        if [[ $fixtures == "$exp_fix" && $builds == "$exp_bld" ]]; then
-                            expected=pass
-                        fi
-                    fi
+                    # A missing selection has the same expectation as false.
+                    case "$sel_res:${fix_sel:-false}:${bld_sel:-false}:$fixtures:$builds" in
+                        success:true:true:success:success|\
+                        success:true:false:success:skipped|\
+                        success:false:true:skipped:success) expected=pass ;;
+                        *) expected=fail ;;
+                    esac
                     actual=fail
                     if SELECT_RESULT="$sel_res" SELFTESTS_SELECTED="$fix_sel" SELFTESTS="$fixtures" \
                        BUILDS_SELECTED="$bld_sel" BUILDS="$builds" bash -e "$gate" > /dev/null 2>&1; then

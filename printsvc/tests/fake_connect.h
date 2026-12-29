@@ -537,9 +537,9 @@ static size_t fake_find(const fake_connect_t *f, size_t from, const char *comman
     return from;
 }
 
-static int fake_send(deneb_print_service_t *svc, const char *frame, char *reply, size_t size)
+static bool fake_sent(const fake_connect_t *f, const char *command)
 {
-    return deneb_printsvc_ipc_handle_frame(svc, frame, reply, size);
+    return fake_find(f, 0, command) < f->count;
 }
 
 static void fake_send_ok(deneb_print_service_t *svc, const char *frame)
@@ -551,9 +551,8 @@ static void fake_send_ok(deneb_print_service_t *svc, const char *frame)
 static void fake_observe(const deneb_print_service_t *svc, deneb_backend_status_state_t *state,
                          deneb_status_transition_t *change)
 {
-    char frame[2048];
     deneb_backend_status_state_t before = *state;
-    assert(deneb_status_serialize_payload(&svc->status, frame, sizeof(frame)) > 0);
+    FIXTURE_OUTPUT(char frame[2048], deneb_status_serialize_payload(&svc->status, frame, sizeof(frame)) > 0);
     assert(!deneb_status_state_apply_json(state, &before, frame, NULL, 0, NULL, 1));
     EXPECT_WHEN(change, !deneb_status_state_transition_from_pair(change, &before, state));
 }

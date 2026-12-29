@@ -88,10 +88,8 @@ int main(void)
         *busy[i] = false;
     }
     assert(advance(60000) == first);
-    EXPECT_AFTER(status.connected = false, advance(250) == 0xffff);
-    status.connected = true;
-    EXPECT_AFTER(status.nozzle_temp_set = 190, advance(180000) == 0xffff);
-    status.nozzle_temp_set = 0;
+    EXPECT_OVERRIDE(status.connected, false, true, advance(250) == 0xffff);
+    EXPECT_OVERRIDE(status.nozzle_temp_set, 190, 0, advance(180000) == 0xffff);
     EXPECT_AFTER(status.bed_temp_cur = 60, advance(180000) == 0xffff);
     status.bed_temp_cur = 23;
     EXPECT_AFTER(page = "app.name", advance(60000) == first);
@@ -110,8 +108,7 @@ int main(void)
         assert(advance(60000) == third);
         EXPECT_AFTER(status.bed_temp_cur = 50, advance(250) == 0xffff);
         status.bed_temp_cur = 23;
-        EXPECT_AFTER(status.nozzle_temp_missing = true, advance(180000) == 0xffff);
-        status.nozzle_temp_missing = false;
+        EXPECT_OVERRIDE(status.nozzle_temp_missing, true, false, advance(180000) == 0xffff);
     }
     lv_deinit();
     return 0;

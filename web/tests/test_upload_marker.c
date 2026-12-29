@@ -81,8 +81,7 @@ static int card_fstatat(int fd, const char *name, struct stat *st, int flags)
 static int published_start_allowed(const deneb_status_t *status)
 {
     char json[1536], name[128] = "";
-    deneb_backend_status_state_t state;
-    deneb_status_state_init(&state);
+    FIXTURE_INIT(deneb_backend_status_state_t, state, deneb_status_state_init);
     assert(deneb_status_serialize_payload(status, json, sizeof(json)) > 0);
     assert(!deneb_status_state_apply_json(&state, NULL, json, name, sizeof(name), NULL, 1));
     return deneb_status_state_print_start_allowed(&state);
@@ -92,10 +91,9 @@ static int published_start_allowed(const deneb_status_t *status)
  * about the job. The first preparation step would need a controller. */
 static void run_service(int commands)
 {
-    deneb_print_service_t svc;
     char frame[1024], reply[256];
     ssize_t size;
-    deneb_print_service_init(&svc);
+    FIXTURE_INIT(deneb_print_service_t, svc, deneb_print_service_init);
     while ((size = recv(commands, frame, sizeof(frame) - 1, 0)) > 0) {
         frame[size] = '\0';
         deneb_printsvc_ipc_handle_frame(&svc, frame, reply, sizeof(reply));
@@ -208,15 +206,12 @@ static int upload(bool answers, const char *status, const char *next_card)
 static int send_request(const char *head, const char *content)
 {
     struct sockaddr_un addr = {.sun_family = AF_UNIX, .sun_path = DENEB_API_SOCKET_PATH};
-    char text[1024];
-    int len = snprintf(text, sizeof(text), "%s HTTP/1.1\r\nContent-Length: %zu\r\n%s\r\n%s", head,
-                       strlen(content), *content == '-' ?
-                       "Content-Type: multipart/form-data; boundary=fixture\r\n" : "", content);
-    int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
-    assert(fd >= 0 && len > 0 && (size_t)len < sizeof(text));
+    FIXTURE_MESSAGE(text, 1024, len, "%s HTTP/1.1\r\nContent-Length: %zu\r\n%s\r\n%s", head,
+        strlen(content), *content == '-' ?
+        "Content-Type: multipart/form-data; boundary=fixture\r\n" : "", content);
+    int fd = checked_fd(socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0));
     SLEEP_WHILE(connect(fd, (struct sockaddr *)&addr, sizeof(addr)), 1000);
-    assert(send(fd, text, (size_t)len, 0) == len);
-    return fd;
+    return FIXTURE_REPLY(send(fd, text, (size_t)len, 0) == len, fd);
 }
 
 /* Status and Cancel get their answers while that read waits for the card. */
@@ -283,12 +278,10 @@ int main(void)
         {SYS "/mmcblk0p1/dev", "179:1"}, {SYS "/mmcblk0p1/ro", "0"}
     };
     assert(!symlink("mmcblk0/mmcblk0p1", SYS "p1"));
-    for (size_t i = 0; i < sizeof(files) / sizeof(files[0]); ++i)
-        put(files[i][0], files[i][1]);
+    RUN_TABLE(i, files, put(files[i][0], files[i][1]));
     int commands[2], result;
     assert(!socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, commands));
-    pid_t child = fixture_fork();
-    if (!child) {
+    FIXTURE_CHILD(child) {
         close(commands[0]);
         run_service(commands[1]);
     }

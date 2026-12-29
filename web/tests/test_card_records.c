@@ -102,8 +102,7 @@ bool deneb_sd_lease_current(const deneb_sd_lease_t *lease)
     change = NORMAL;
     if (action == OTHER_WRITER) {
         /* This point is after the parent's read, before its publication. */
-        pid_t child = fixture_fork();
-        if (!child) {
+        FIXTURE_CHILD(child) {
             assert(!close(lease->volume));
             readers = 0;
             deneb_print_history_entry_t other = {.name = "other.gcode"};
@@ -140,8 +139,7 @@ bool deneb_sd_lease_current(const deneb_sd_lease_t *lease)
 
 static void leased_history_tests(const deneb_print_history_entry_t *entry)
 {
-    deneb_sd_lease_t lease = DENEB_SD_LEASE_INIT;
-    assert(!deneb_sd_acquire_ready(&lease));
+    FIXTURE_OUTPUT(deneb_sd_lease_t lease = DENEB_SD_LEASE_INIT, !deneb_sd_acquire_ready(&lease));
     int acquired = acquisitions;
     int pin = lease.volume;
     int rival = hold_exclusive(open("card", O_RDONLY | O_DIRECTORY));
@@ -173,8 +171,7 @@ static void scratch_failure_tests(const deneb_print_history_entry_t *entry)
             saw_lookup_error = false;
             assert(deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, entry) < 0);
             failed_stage = -1;
-            assert(saw_lookup_error == fail_stage_lookup);
-            assert(!fail_stage_stat && fixture_missing(HISTORY));
+            EXPECT_FLAG(saw_lookup_error, fail_stage_lookup, !fail_stage_stat && fixture_missing(HISTORY));
             if (scratch_replacement) {
                 EXPECT_AFTER(check_file(changed_path, scratch_replacement), !unlink(changed_path));
             }
@@ -216,8 +213,7 @@ static void history_tests(const deneb_print_history_entry_t *entry)
     put_text(STAGE "000000000000003f.tmp", "wx", "partial");
     assert(deneb_print_history_read_default_array_or_empty(out, sizeof(out)) == DENEB_HISTORY_BLOCKED);
     assert(!strcmp(out, "[]"));
-    assert(deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, entry) < 0);
-    assert(fixture_missing(HISTORY));
+    EXPECT_NEGATIVE(deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, entry), fixture_missing(HISTORY));
     assert(deneb_print_history_read_default_array_or_empty(out, sizeof(out)) == DENEB_HISTORY_BLOCKED);
     check_file(CORRUPT "000000000000003f", "old history");
     check_file(STAGE "000000000000003f.tmp", "partial");
@@ -227,9 +223,7 @@ static void history_tests(const deneb_print_history_entry_t *entry)
     check_file(STAGE "000000000000003f.tmp", "partial");
     assert(!unlink(STAGE "000000000000003f.tmp") && !unlink(HISTORY));
     scratch_failure_tests(entry);
-    fail_stage_lookup = true;
-    scratch_failure_tests(entry);
-    fail_stage_lookup = false;
+    WITH_OVERRIDE(fail_stage_lookup, true, false, scratch_failure_tests(entry));
     EXPECT_AFTER(change = ADD_FILE, deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, entry) < 0);
     check_file(HISTORY, "[]");
     EXPECT_AFTER(change = SWAP_FILE, deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, entry) < 0);
@@ -279,9 +273,8 @@ static void history_tests(const deneb_print_history_entry_t *entry)
     history_slots(STAGE, ".tmp", true);
     EXPECT_FLAG(deneb_print_history_read_default_array_or_empty(out, sizeof(out)), true, strstr(out, entry->name));
     assert(deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, entry) < 0);
-    removed = true;
-    assert(deneb_print_history_read_default_array_or_empty(out, sizeof(out)) == DENEB_HISTORY_UNAVAILABLE);
-    removed = false;
+    EXPECT_OVERRIDE(removed, true, false,
+        deneb_print_history_read_default_array_or_empty(out, sizeof(out)) == DENEB_HISTORY_UNAVAILABLE);
     history_slots(STAGE, ".tmp", false);
     assert(!deneb_print_history_read_default_array_or_empty(out, sizeof(out)));
     assert(!deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, entry));
@@ -299,8 +292,7 @@ static void history_tests(const deneb_print_history_entry_t *entry)
 static int fail_sync;
 WRAP_HOST_CALL(int, fsync, int fd)
 {
-    if (fail_sync && !--fail_sync)
-        return fail_syscall(EIO);
+    FAIL_SYSCALL_WHEN(fail_sync && !--fail_sync, EIO);
     int rc = __real_fsync(fd);
     if (!rc && fail_stage_stat && !fail_at_creation)
         failed_stage = fd;
@@ -313,8 +305,7 @@ static int store_upload(int version)
     int saved = 0;
     int rc = deneb_material_catalog_store_uploaded_file("upload", guid, sizeof(guid), &saved);
     assert(fixture_missing("upload") && !readers);
-    assert(rc < 0 || (saved == version && !strcmp(guid, GUID)));
-    return rc;
+    return FIXTURE_REPLY(rc < 0 || (saved == version && !strcmp(guid, GUID)), rc);
 }
 
 static int save_profile(int version)
@@ -345,8 +336,7 @@ static void catalog_response_tests(void)
     const http_request_t req = { .method = "GET" };
     FOR_FIXTURE_ROWS(i, results, (const int), DENEB_SD_LEASE_READ_ONLY, DENEB_SD_LEASE_UNAVAILABLE, 0 ) {
         lease_error = results[i];
-        http_response_t resp;
-        api_http_response_init(&resp);
+        FIXTURE_INIT(http_response_t, resp, api_http_response_init);
         api_cluster_materials_get(&req, &resp);
         FIXTURE_OUTPUT(char headers[1024], !readers && api_http_serialize_headers(&resp, headers, sizeof(headers)) > 0);
         assert(resp.body && resp.body_len == strlen(resp.body));
@@ -356,10 +346,9 @@ static void catalog_response_tests(void)
             assert(strstr(headers, "\r\nX-Deneb-Material-Catalog: stock-only\r\n"));
         } else {
             assert(!strstr(headers, "X-Deneb-Material-Catalog:"));
-            if (lease_error)
-                assert(resp.status_code == 503 && !strstr(resp.body, GUID));
-            else
-                assert(resp.status_code == 200 && strstr(resp.body, GUID));
+            EXPECT_BRANCH(lease_error,
+                resp.status_code == 503 && !strstr(resp.body, GUID),
+                resp.status_code == 200 && strstr(resp.body, GUID));
         }
         free(resp.body);
     }

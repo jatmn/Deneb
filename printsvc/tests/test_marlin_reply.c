@@ -40,10 +40,10 @@ static void check(const char *data, size_t size, deneb_marlin_reply_t expected)
 
 int main(void)
 {
-    for (size_t i = 0; i < sizeof(fixtures) / sizeof(*fixtures); i++)
-        check(fixtures[i].record, strlen(fixtures[i].record), fixtures[i].expected);
+    RUN_TABLE(i, fixtures, check(fixtures[i].record, strlen(fixtures[i].record), fixtures[i].expected));
 
-    const char *invalid[] = {
+    const deneb_marlin_reply_t unknown = {0};
+    FOR_EACH_TEXT(input,
         "", "okay", "OK", " ok", "ok ", "ok\r", "ok T:24.1 /0", "ok N5",
         "ok P5", "ok B1", "ok N1 P1", "ok N P1 B2", "ok N+ P1 B2", "ok N--2 P1 B2",
         "ok N2-3 P1 B2", "ok N1 B2 P3", "ok P1 P2 B3", "ok P1 B2 B3",
@@ -53,11 +53,8 @@ int main(void)
         "ok P2 B3\nok", "ok\n\n", "Resend: 5\nok\n", "Resend: 12x", "Resend: ",
         "Resend: N1", "Resend: 999999999999999999999999999", "rs N7",
         "busy: processing", "echo:busy: paused", "echo:busy: processing!",
-        "Error:checksum mismatch, Last Line: 1x", "startup", "o010F93"
-    };
-    const deneb_marlin_reply_t unknown = {0};
-    for (size_t i = 0; i < sizeof(invalid) / sizeof(*invalid); i++)
-        check(invalid[i], strlen(invalid[i]), unknown);
+        "Error:checksum mismatch, Last Line: 1x", "startup", "o010F93")
+        check(input, strlen(input), unknown);
     check(NULL, 1, unknown);
     check("ok", SIZE_MAX, unknown);
     check("ok\0 P1 B2", 9, unknown);

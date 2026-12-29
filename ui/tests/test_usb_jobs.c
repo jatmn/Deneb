@@ -21,32 +21,18 @@ int usb_media_import_root(void)
         return USB_MEDIA_BUSY;
     return root = open("usb", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
 }
-void usb_media_import_done(int fd)
-{
-    assert(fd == root && !close(fd));
-    root = -1;
-}
+STUB_CALLBACK(usb_media_import_done, (int fd), fd == root && !close(fd), root = -1)
 bool usb_media_on_mount(int fd) { return fd >= 0 && root >= 0 && !foreign; }
 unsigned long long usb_media_id(int fd) { return usb_media_on_mount(fd) ? disk : 0; }
 bool usb_media_print_current(const usb_print_mount_t *receipt, int fd) { abort(); }
 int deneb_sd_pin_approval(void) { return open("receipt", O_RDONLY | O_CLOEXEC); }
-int deneb_sd_acquire_action(deneb_sd_lease_t *lease, bool enroll)
-{
-    assert(!enroll);
-    lease->volume = open("local", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-    return lease->volume < 0 ? DENEB_SD_LEASE_ABSENT : 0;
-}
+CHECKED_RESPONSE(int, deneb_sd_acquire_action, (deneb_sd_lease_t *lease, bool enroll),
+    !enroll, lease->volume = open("local", O_RDONLY | O_DIRECTORY | O_CLOEXEC),
+    lease->volume < 0 ? DENEB_SD_LEASE_ABSENT : 0)
 bool deneb_sd_lease_current(const deneb_sd_lease_t *lease) { return lease->volume >= 0; }
-void deneb_sd_release(deneb_sd_lease_t *lease)
-{
-    assert(!close(lease->volume));
-    lease->volume = -1;
-}
+STUB_CALLBACK(deneb_sd_release, (deneb_sd_lease_t *lease), !close(lease->volume), lease->volume = -1)
 
-int usb_media_hidden(int fd)
-{
-    return fat_hidden(fd);
-}
+STUB_RESPONSE(int, usb_media_hidden, (int fd), fat_hidden(fd))
 
 int __wrap_fstatvfs(int fd, struct statvfs *fs)
 {
@@ -98,8 +84,7 @@ static void pass_queue(void)
 static void request(char *cmd, const char *arg, int code)
 {
     FIXTURE_PIPE(channel);
-    pid_t pid = fixture_fork();
-    if (!pid) {
+    FIXTURE_CHILD(pid) {
         close(channel[0]);
         assert(dup2(channel[1], STDOUT_FILENO) == STDOUT_FILENO);
         close(channel[1]);
@@ -110,10 +95,9 @@ static void request(char *cmd, const char *arg, int code)
     }
     close(channel[1]);
     FIXTURE_OUTPUT(int status, waitpid(pid, &status, 0) == pid);
-    if (code < 0)
-        assert(WIFSIGNALED(status) && WTERMSIG(status) == SIGKILL);
-    else
-        assert(WIFEXITED(status) && WEXITSTATUS(status) == code);
+    EXPECT_BRANCH(code < 0,
+        WIFSIGNALED(status) && WTERMSIG(status) == SIGKILL,
+        WIFEXITED(status) && WEXITSTATUS(status) == code);
     ssize_t n = read(channel[0], reply, sizeof(reply));
     assert(n >= 0 && n < (ssize_t)sizeof(reply) && (n == 0) == (code != 0));
     reply[n] = 0;
@@ -227,9 +211,8 @@ static int strays(const char *folder, char path[256], const char *job)
             continue;
         ++count;
         char name[256];
-        struct stat st;
         assert(snprintf(name, sizeof(name), "%s/%s", folder, entry->d_name) < 256);
-        assert(!lstat(name, &st));
+        FIXTURE_OUTPUT(struct stat st, !lstat(name, &st));
         if (S_ISDIR(st.st_mode))
             count += strays(name, path, NULL);
         else if (path)
@@ -245,15 +228,12 @@ static void check_save(void)
     char arg[194];
     put("usb/Parts/青/gear.GCODE", "G1 X1\n");
     EXPECT_AFTER(select_job(arg, "gear.GCODE"), strstr(reply, "\"name\":\"gear.GCODE\",\"bytes\":6,"));
-    hidden_file = inode("usb/Parts/青/gear.GCODE");
-    request(SAVE, arg, 4);
-    hidden_file = 0;
-    hidden_folder = inode("usb/Parts");
-    request(LIST, "0\nParts/青", 4);
-    request(SAVE, arg, 4);
-    hidden_folder = inode("usb/Parts/青");
-    request(LIST, "0\nParts/青", 4);
-    request(SAVE, arg, 4);
+    WITH_OVERRIDE(hidden_file, inode("usb/Parts/青/gear.GCODE"), 0, request(SAVE, arg, 4));
+    FOR_EACH_TEXT(folder, "usb/Parts", "usb/Parts/青") {
+        hidden_folder = inode(folder);
+        request(LIST, "0\nParts/青", 4);
+        request(SAVE, arg, 4);
+    }
     hidden_folder = 0;
     unreadable = inode("usb/Parts/青/gear.GCODE");
     request(LIST, "0\nParts/青", 4);
@@ -261,9 +241,7 @@ static void check_save(void)
     unreadable = 0;
     assert(fixture_missing(saved));
     char original = arg[0];
-    arg[0] = 'A';
-    request(SAVE, arg, 4);
-    arg[0] = original;
+    WITH_OVERRIDE(arg[0], 'A', original, request(SAVE, arg, 4));
     char *other = fixture_text(194, "%.64s\ngear.GCODE", arg);
     put("usb/gear.GCODE", "G1 X1\n");
     request(SAVE, other, 4);
@@ -271,7 +249,7 @@ static void check_save(void)
     ++disk;
     request(SAVE, arg, 4);
     --disk;
-    foreign = true; request(SAVE, arg, 4); foreign = false;
+    WITH_OVERRIDE(foreign, true, false, request(SAVE, arg, 4));
     assert(!rename("receipt", "old"));
     put("receipt", "replacement");
     request(SAVE, arg, 4);
@@ -292,14 +270,13 @@ static void check_save(void)
     for (struct dirent *entry; spool && (entry = readdir(spool));)
         assert(!strcmp(entry->d_name, ".") || !strcmp(entry->d_name, ".."));
     assert(!spool || !closedir(spool));
-    no_space = true; request(SAVE, arg, 6); no_space = false;
+    WITH_OVERRIDE(no_space, true, false, request(SAVE, arg, 6));
     int lock = hold_exclusive(open(DENEB_PRINT_JOB_SPOOL_DIR, O_RDONLY | O_DIRECTORY));
     request(SAVE, arg, 3);
     assert(!close(lock));
-    short_write = true; request(SAVE, arg, 1); short_write = false;
-    cancel = true; request(SAVE, arg, 4); cancel = false;
-    swap_drive = true; request(SAVE, arg, 4); swap_drive = false;
-    swap_card = true; request(SAVE, arg, 4); swap_card = false;
+    WITH_OVERRIDE(short_write, true, false, request(SAVE, arg, 1));
+    FOR_FIXTURE_ROWS(i, lost, (bool *const), &cancel, &swap_drive, &swap_card)
+        WITH_OVERRIDE(*lost[i], true, false, request(SAVE, arg, 4));
     assert(!rename("old", "receipt") && !rmdir(DENEB_PRINT_JOB_SPOOL_DIR));
     put("usb/Parts/青/gear.GCODE", "G1 X2\n");
     request(SAVE, arg, 4);
@@ -314,7 +291,7 @@ static void check_save(void)
         SPOOL "/.usb-import.gcode", SPOOL "/other.gcode",
         "local/owner.gcode", "local/" DENEB_PRINT_JOB_USB_STAGE_NAME ".gcode")
         put(kept[i], "G1 X9\n");
-    killed = true; request(SAVE, arg, -1); killed = false;
+    WITH_OVERRIDE(killed, true, false, request(SAVE, arg, -1));
     char abandoned[256] = "";
     assert(strays(SPOOL, abandoned, STAGE_JOB) + strays("local", abandoned, NULL) >= 1);
     int copy = open(abandoned, O_RDONLY | O_CLOEXEC);
@@ -375,8 +352,7 @@ int main(void)
     check_list();
     check_save();
     check_root();
-    assert(!unlink("receipt") && !unlink("pending.json.lock") && !rmdir("local"));
-    assert(!rmdir("usb"));
-    assert(!chdir("..") && !rmdir(dir));
+    CLEAN_PATHS({unlink, "receipt"}, {unlink, "pending.json.lock"}, {rmdir, "local"}, {rmdir, "usb"},
+                {chdir, ".."}, {rmdir, dir});
     return 0;
 }

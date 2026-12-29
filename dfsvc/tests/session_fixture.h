@@ -160,8 +160,7 @@ static void run_sessions(const char *port, unsigned count)
     /* A rename opens the saved files that it replaces. */
     static const char *const saved[] = {"config/ultimaker", "config/system", "config/network"};
     assert(!mkdir("config", 0700));
-    for (size_t i = 0; i < 3; ++i)
-        assert(!fclose(fixture_stream(saved[i], "w")));
+    EXPECT_RANGE(size_t, i, 0, 3, !fclose(fixture_stream(saved[i], "w")));
     assert(!symlink("uci", "hostname") && !symlink("uci", "ip") && !symlink("uci", "awk"));
     strcpy(status_path, "status");
     EXPECT_AFTER(create_pair_request(), pair_request_is_fresh());

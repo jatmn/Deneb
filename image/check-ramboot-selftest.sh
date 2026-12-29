@@ -425,13 +425,13 @@ test_dts_mutation "wrong root compatible" 'does not start with "ultimaker,um2-co
 test_dts_mutation "present /keys node" "forbidden /keys node is present" \
     sed '/model = /a \	keys {\n\t\tcompatible = "gpio-keys";\n\t};'
 
-test_dts_mutation "writable firmware partition" "partition@50000 (firmware) is not marked read-only" \
-    awk '/label = "firmware";/ { in_fw=1 } in_fw && /read-only;/ { in_fw=0; next } { print }'
-
+# Remove only the protection belonging to the selected partition.
+unprotect_partition() {
+    awk -v label="label = \"$1\";" 'index($0, label) { in_p=1 } in_p && /read-only;/ { in_p=0; next } { print }' "$2"
+}
+test_dts_mutation "writable firmware partition" "partition@50000 (firmware) is not marked read-only" unprotect_partition firmware
 test_dts_mutation "upstream 0x1fb0000 firmware size" "partition@50000 reg is" sed 's/0x1f30000/0x1fb0000/'
-
-test_dts_mutation "writable user partition" "partition@1f80000 (user) is not marked read-only" \
-    awk '/label = "user";/ { in_u=1 } in_u && /read-only;/ { in_u=0; next } { print }'
+test_dts_mutation "writable user partition" "partition@1f80000 (user) is not marked read-only" unprotect_partition user
 
 for node in ethernet@10100000 esw@10110000; do
     test_dts_mutation "enabled ${node%@*} node" "/$node is not disabled" \
@@ -463,7 +463,7 @@ expect_fail "installed components with RAM image" "usage:" "${installed_args[@]}
 # The installable image writes to the firmware partition and to nothing else.
 expect_fail "installed board with a writable-firmware claim" "(firmware) is read-only in an installable image" \
     "${installed_args[@]}" --writable-firmware --kernel "$clean_kernel"
-awk '/label = "firmware";/ { in_fw=1 } in_fw && /read-only;/ { in_fw=0; next } { print }' "$tmp/installed.dts" > "$tmp/install.dts"
+unprotect_partition firmware "$tmp/installed.dts" > "$tmp/install.dts"
 make_dtb "$tmp/install.dtb" "$tmp/install.dts" "$tmp/install.bin"
 install_args=(--installed-components --writable-firmware --kernel "$clean_kernel")
 expect_pass "installable board" "${install_args[@]}" --dtb "$tmp/install.dtb"
@@ -482,8 +482,7 @@ expect_fail "unpacked image without board data" "aligned trailing DTB" --writabl
 expect_fail "unpacked image with a separate kernel" "usage:" --writable-firmware "${unpacked[@]}" "$tmp/install.bin" --kernel "$clean_kernel"
 expect_fail "unpacked image without a DTB source" "usage:" --installed-components --writable-firmware --image "$tmp/install.bin"
 for label in u-boot u-boot-env factory user; do
-    awk -v label="label = \"$label\";" 'index($0, label) { in_p=1 } in_p && /read-only;/ { in_p=0; next } { print }' \
-        "$tmp/install.dts" > "$mut"
+    unprotect_partition "$label" "$tmp/install.dts" > "$mut"
     make_dtb "$tmp/unprotected.dtb" "$mut"
     expect_fail "installable board with writable $label" "($label) is not marked read-only" \
         "${install_args[@]}" --dtb "$tmp/unprotected.dtb"

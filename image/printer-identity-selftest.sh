@@ -66,13 +66,11 @@ get)
         END { if (found) print value; exit !found }'
     ;;
 show) current "$2" | sed "s/^/$2./; s/=\(.*\)/='\1'/" ;;
-set)
+set|delete)
     [ ! -e "$root/set-fails" ] || exit 1
-    echo "${2#*.}" >> "$root/delta/$package"
-    ;;
-delete)
-    [ ! -e "$root/set-fails" ] || exit 1
-    echo "-${2#*.}" >> "$root/delta/$package"
+    prefix=
+    if [ "$1" = delete ]; then prefix=-; fi
+    echo "$prefix${2#*.}" >> "$root/delta/$package"
     ;;
 commit)
     [ ! -e "$root/commit-fails" ] || exit 1
@@ -89,6 +87,12 @@ STANDIN
     chmod +x "$root/bin/uci"
 }
 
+set_ethernet() {
+    mkdir -p "$net"
+    echo "$1" > "$net/address"
+    echo "${2-0}" > "$net/addr_assign_type"
+}
+
 # usage: make_root [ADDRESS [TYPE]]  (no address: no Ethernet port)
 make_root() {
     rm -rf -- "$root"
@@ -97,11 +101,7 @@ make_root() {
     cp "$script_dir/packages/deneb-ui/files/deneb.config" "$root/config/deneb"
     cp "$script_dir/packages/deneb-dfsvc/files/ultimaker.config" "$root/config/ultimaker"
     make_uci
-    if [[ -n ${1-} ]]; then
-        mkdir -p "$net"
-        echo "$1" > "$net/address"
-        echo "${2-0}" > "$net/addr_assign_type"
-    fi
+    if [[ -n ${1-} ]]; then set_ethernet "$@"; fi
     new_image
 }
 # An update brings the step back and keeps the settings.
@@ -135,11 +135,7 @@ boot_expect() {
     if [[ -e $root/uci-defaults/$step ]]; then state=again; fi
     [[ -z $(find "$root/delta" -type f -size +0) ]] || fail "$label: changes were not saved"
     [[ $state == "$3" ]] || fail "$label: next boot is $state, expected $3"
-    if [[ -n ${4-} ]]; then
-        grep -Fq -- "$4" "$root/log" || fail "$label: log lacks: $4"
-    else
-        [[ ! -s $root/log ]] || fail "$label: unexpected output: $(< "$root/log")"
-    fi
+    boot_log "$label" "${4-}" output
 }
 expect_wifi_name() {
     local wifi
@@ -223,9 +219,7 @@ run_cases() {
         make_root $bad
         label="$shell, $uci uci, address '$bad'"
         boot_expect unset deneb again 'no usable Ethernet address'
-        mkdir -p "$net"
-        echo "$mac" > "$net/address"
-        echo 0 > "$net/addr_assign_type"
+        set_ethernet "$mac"
         boot_expect "$id" "$name" gone
     done
     # With both set there is nothing to do, so a missing port is no fault.

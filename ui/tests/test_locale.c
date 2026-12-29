@@ -116,8 +116,7 @@ static void test_overlay(void)
     assert(strcmp(locale_get("menu.status"), "Home") == 0);
     const char *settings = locale_get("menu.settings");
     FIXTURE_OUTPUT(char formatted[64], locale_format_ss(formatted, sizeof(formatted), "extra.title", "A", "B") == 0);
-    assert(strcmp(formatted, "Extra\nA and B") == 0);
-    assert(strcmp(settings, "Escaped \"quote\" É") == 0);
+    EXPECT_STRING(formatted, "Extra\nA and B", strcmp(settings, "Escaped \"quote\" É") == 0);
     assert(strcmp(locale_get("menu.print"), "Print from USB") == 0);
     test_capacity();
 
@@ -263,8 +262,7 @@ int main(int argc, char **argv)
     assert(locale_get(key) == key);
     test_overlay();
 
-    assert(argc == 2);
-    assert(chdir(argv[1]) == 0);
+    EXPECT_RESULT(argc, 2, chdir(argv[1]) == 0);
     for (size_t i = 0; i < sizeof(languages) / sizeof(languages[0]); i++) {
         check_catalog(languages[i].code);
         assert(locale_set(languages[i].code) == 0);

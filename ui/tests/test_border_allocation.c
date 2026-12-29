@@ -31,8 +31,7 @@ int main(void)
         .color_format = LV_COLOR_FORMAT_RGB565,
     };
     lv_draw_task_t task = {.clip_area = area, .target_layer = &layer};
-    lv_draw_border_dsc_t border;
-    lv_draw_border_dsc_init(&border);
+    FIXTURE_INIT(lv_draw_border_dsc_t, border, lv_draw_border_dsc_init);
     border.radius = 8;
     border.width = 2;
     border.opa = LV_OPA_COVER;

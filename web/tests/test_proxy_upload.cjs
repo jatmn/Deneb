@@ -340,14 +340,18 @@ function extractorState(pid) {
     }
 }
 
+function waitForStatus(clients, reason, ready) {
+    return withinDeadline(reason, () => clients.every((client, index) => {
+        if (client.error) throw client.error;
+        return ready(client, index);
+    }));
+}
+
 async function assertResponsive(port, clients, advanceStatus, phase) {
     const before = clients.map((client) => client.events);
     const expected = advanceStatus();
-    const freshEvents = withinDeadline('Four fresh SSE updates exceeded the deadline ' + phase, () =>
-        clients.every((client, index) => {
-            if (client.error) throw client.error;
-            return client.events > before[index] && client.lastEvent === expected;
-        }));
+    const freshEvents = waitForStatus(clients, 'Four fresh SSE updates exceeded the deadline ' + phase,
+        (client, index) => client.events > before[index] && client.lastEvent === expected);
     const replies = Promise.all([get(port, STATUS_PATH), get(port, STATUS_PATH)]).then((results) => {
         for (const result of results) {
             assert.equal(expectJson(result, 200), 'idle');
@@ -440,14 +444,13 @@ async function testProxy({root, temp, spool, pendingJob, apiSocket, start, launc
         const streams = token => Array.from({ length: SSE_CLIENTS }, () => liveStatus(port, token));
         let clients = streams();
         const responsive = phase => assertResponsive(port, clients, advanceStatus, phase);
-        await withinDeadline('Four SSE streams did not deliver initial status and ping through lighttpd', () =>
-            clients.every((client) => {
-                if (client.error) throw client.error;
-                return client.events === 1 && client.lastEvent === 'data: {"status":"idle","connected":true}' && client.ping;
-            }));
+        await waitForStatus(clients, 'Four SSE streams did not deliver initial status and ping through lighttpd',
+            client => client.events === 1 && client.lastEvent === 'data: {"status":"idle","connected":true}' && client.ping);
         const active = [api.pid, proxy.pid].map(countDescriptors);
         assert.ok(active[0] >= baseline[1] + SSE_CLIENTS, 'API accepted four SSE clients');
 
+        const idleUpload = () => fs.readdirSync(temp).length === 0 &&
+            countDescriptors(api.pid) === active[0] && countDescriptors(proxy.pid) === active[1];
         const owner = fs.statSync(apiSocket).ino;
         const secondOwner = launch(apiBinary, []);
         await withinDeadline('A second API owner remained alive', () => secondOwner.stopped);
@@ -477,9 +480,7 @@ async function testProxy({root, temp, spool, pendingJob, apiSocket, start, launc
 
         await responsive('after cancellation');
         await withinDeadline('Cancellation did not release proxy/API upload resources', () =>
-            fs.readdirSync(temp).length === 0 &&
-            countDescriptors(api.pid) === active[0] && countDescriptors(proxy.pid) === active[1] &&
-            sockets.size === SSE_CLIENTS);
+            idleUpload() && sockets.size === SSE_CLIENTS);
         assert.equal(fs.existsSync(pendingJob), false);
         assert.ok(!fs.readdirSync(root).includes(path.basename(spool)),
             'An interrupted upload reached print storage');
@@ -510,8 +511,7 @@ async function testProxy({root, temp, spool, pendingJob, apiSocket, start, launc
         cancelled.reset();
         try {
             await withinDeadline('Finalization cancellation did not release its child and temp files', () =>
-                !fs.existsSync('/proc/' + cancelledPid) && fs.readdirSync(temp).length === 0 &&
-                countDescriptors(api.pid) === active[0] && countDescriptors(proxy.pid) === active[1]);
+                !fs.existsSync('/proc/' + cancelledPid) && idleUpload());
         } catch (error) {
             console.error('Upload finalization cancellation', {
                 extractorPid: cancelledPid,
@@ -695,10 +695,8 @@ async function testProxy({root, temp, spool, pendingJob, apiSocket, start, launc
         await withinDeadline('Client, API, or lighttpd descriptors did not return to idle', () => atBaseline(api));
 
         const reconnected = liveStatus(port, token);
-        await withinDeadline('Reconnected SSE stream missed the current status', () => {
-            if (reconnected.error) throw reconnected.error;
-            return reconnected.events === 1 && reconnected.lastEvent === latestStatus;
-        });
+        await waitForStatus([reconnected], 'Reconnected SSE stream missed the current status',
+            client => client.events === 1 && client.lastEvent === latestStatus);
         reconnected.close();
         await withinDeadline('Reconnected SSE stream did not release its descriptors', () => atBaseline(api));
 

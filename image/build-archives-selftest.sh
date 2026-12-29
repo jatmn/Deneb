@@ -214,15 +214,24 @@ mkdir -p "$work/build_dir/host/m4-1.4.19" \
     "$work/build_dir/toolchain-test/gcc-14.3.0/objects" \
     "$work/staging_dir/host/bin" "$work/staging_dir/host/stamp" \
     "$work/staging_dir/toolchain-test/bin" "$work/staging_dir/toolchain-test/stamp"
-: > "$work/build_dir/host/m4-1.4.19/.built"
-: > "$work/build_dir/toolchain-test/gcc-14.3.0/.built"
+# Record the expected archive membership when creating each required file.
+# Build outputs that must be excluded are written separately.
+required_file() {
+    local -n entries=$1
+    entries+=("$2")
+    printf '%s' "${3-}" > "$work/$2"
+}
+shared_files=()
+host_files=()
+required_file shared_files build_dir/host/m4-1.4.19/.built
+required_file shared_files build_dir/toolchain-test/gcc-14.3.0/.built
 printf 'not a stamp\n' > "$work/build_dir/toolchain-test/gcc-14.3.0/.config"
 printf 'object\n' > "$work/build_dir/toolchain-test/gcc-14.3.0/objects/large.o"
 ln -s gcc-14.3.0 "$work/build_dir/toolchain-test/gcc-link"
-printf 'tool\n' > "$work/staging_dir/host/bin/tool"
-: > "$work/staging_dir/host/stamp/.m4_installed"
-printf 'compiler\n' > "$work/staging_dir/toolchain-test/bin/cc"
-: > "$work/staging_dir/toolchain-test/stamp/.gcc_installed"
+required_file host_files staging_dir/host/bin/tool $'tool\n'
+required_file host_files staging_dir/host/stamp/.m4_installed
+required_file shared_files staging_dir/toolchain-test/bin/cc $'compiler\n'
+required_file host_files staging_dir/toolchain-test/stamp/.gcc_installed
 
 expect_state() {
     local state
@@ -243,8 +252,7 @@ check_archive() {
     expect_state "$dir" "$kind" "$other_identity" different
     [[ -z $(find "$dir" -mindepth 1 ! -name "$kind.tar" ! -name "$kind.id") ]] || fail "extra $kind files"
     members=$(tar -tf "$dir/$kind.tar")
-    for wanted in build_dir/host/m4-1.4.19/.built build_dir/toolchain-test/gcc-14.3.0/.built \
-        staging_dir/toolchain-test/bin/cc "$@"; do
+    for wanted in "${shared_files[@]}" "$@"; do
         grep -Fxq "$wanted" <<< "$members" || fail "$kind archive lacks $wanted"
     done
 }
@@ -256,11 +264,7 @@ exclude_members() {
 }
 
 host_tools_archive_write "$work" "$cache" "$identity" || fail "writing the archive failed"
-check_archive "$cache" host-tools \
-    build_dir/toolchain-test/gcc-link \
-    staging_dir/host/bin/tool \
-    staging_dir/host/stamp/.m4_installed \
-    staging_dir/toolchain-test/stamp/.gcc_installed
+check_archive "$cache" host-tools build_dir/toolchain-test/gcc-link "${host_files[@]}"
 exclude_members 'large\.o|gcc-14\.3\.0/\.config' "archive holds toolchain build files that are not stamps"
 
 # An archive without its identity file is incomplete.
@@ -318,13 +322,14 @@ mkdir -p "$work/build_dir/target-test/linux-test/linux-6.12/include/config" \
 printf 'private\n' > "$work/private-key.pem"
 printf 'public\n' > "$work/public-key.pem"
 printf 'private\n' > "$work/staging_dir/target-test/private-key.pem"
-: > "$work/build_dir/target-test/linux-test/linux-6.12/.prepared_0123"
-: > "$work/build_dir/target-test/linux-test/linux-6.12/include/config/EXAMPLE"
+tree_files=()
+required_file tree_files build_dir/target-test/linux-test/linux-6.12/.prepared_0123
+required_file tree_files build_dir/target-test/linux-test/linux-6.12/include/config/EXAMPLE
 printf 'file list\n' > "$work/build_dir/target-test/linux-test/linux-6.12/.dep_files"
-printf 'kernel object\n' > "$work/build_dir/target-test/linux-test/linux-6.12/built-in.a"
-: > "$work/build_dir/target-test/dropbear-2025/.built"
-: > "$work/staging_dir/target-test/stamp/.dropbear_installed"
-printf 'library\n' > "$work/staging_dir/target-test/usr/lib/libexample.so"
+required_file tree_files build_dir/target-test/linux-test/linux-6.12/built-in.a $'kernel object\n'
+required_file tree_files build_dir/target-test/dropbear-2025/.built
+required_file tree_files staging_dir/target-test/stamp/.dropbear_installed
+required_file tree_files staging_dir/target-test/usr/lib/libexample.so $'library\n'
 
 tree_cache="$tmp/tree-cache"
 mkdir -p "$tree_cache"
@@ -333,16 +338,9 @@ expect_state "$tree_cache" build-tree "$identity" missing
 [ -z "$(find "$tree_cache" -mindepth 1)" ] || fail "a failed build tree write left files behind"
 
 mkdir -p "$work/bin/targets/test"
-printf 'image\n' > "$work/bin/targets/test/image.bin"
+required_file tree_files bin/targets/test/image.bin $'image\n'
 build_tree_archive_write "$work" "$tree_cache" "$identity" || fail "writing the build tree archive failed"
-check_archive "$tree_cache" build-tree \
-    build_dir/target-test/linux-test/linux-6.12/.prepared_0123 \
-    build_dir/target-test/linux-test/linux-6.12/include/config/EXAMPLE \
-    build_dir/target-test/linux-test/linux-6.12/built-in.a \
-    build_dir/target-test/dropbear-2025/.built \
-    staging_dir/target-test/stamp/.dropbear_installed \
-    staging_dir/target-test/usr/lib/libexample.so \
-    bin/targets/test/image.bin
+check_archive "$tree_cache" build-tree "${tree_files[@]}"
 exclude_members 'large\.o|\.dep_files' "build tree archive holds toolchain objects or the kernel file list"
 exclude_members '(^|/)private-key\.pem$|^public-key\.pem$' "build tree archive holds the key pair of the build"
 

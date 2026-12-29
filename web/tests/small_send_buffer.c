@@ -4,6 +4,7 @@
 #include "../../common/tests/fixture_host.h"
 #include <ifaddrs.h>
 #include <net/if.h>
+#include <sys/random.h>
 #include <sys/socket.h>
 
 #include "admin_settings.h"
@@ -29,9 +30,7 @@ static _Thread_local bool in_restart;
 
 WRAP_HOST_CALL(void, api_admin_restart, const http_request_t *req, http_response_t *resp)
 {
-    in_restart = true;
-    __real_api_admin_restart(req, resp);
-    in_restart = false;
+    WITH_OVERRIDE(in_restart, true, false, __real_api_admin_restart(req, resp));
 }
 
 WRAP_HOST_CALL(int, clock_gettime, clockid_t id, struct timespec *now)
@@ -58,8 +57,7 @@ static struct {
 
 WRAP_HOST_CALL(int, getifaddrs, struct ifaddrs **result)
 {
-    if (!unlink("fail-interfaces"))
-        return fail_syscall(ENOBUFS);
+    FAIL_SYSCALL_WHEN(!unlink("fail-interfaces"), ENOBUFS);
     FILE *file = fopen("interfaces", "r");
     if (!file)
         return __real_getifaddrs(result);
@@ -90,12 +88,8 @@ WRAP_HOST_CALL(void, freeifaddrs, struct ifaddrs *list)
         __real_freeifaddrs(list);
 }
 
-WRAP_HOST_CALL(ssize_t, getrandom, void *buf, size_t len, unsigned flags)
-{
-    if (!unlink("short-random-read"))
-        return 0;
-    return __real_getrandom(buf, len, flags);
-}
+WRAP_RESPONSE(ssize_t, getrandom, (void *buf, size_t len, unsigned flags),
+    !unlink("short-random-read") ? 0 : __real_getrandom(buf, len, flags))
 
 WRAP_HOST_CALL(int, upload_finish, upload_receipt_t *claim, upload_result_t result)
 {
@@ -277,13 +271,9 @@ WRAP_HOST_CALL(const char *, backend_zmq_get_status_event, size_t *len, uint64_t
 
 /* Force a post-acceptance storage failure without changing the queue. */
 
-WRAP_HOST_CALL(int, deneb_pending_job_file_finish_locked, const char *path,
-               const deneb_pending_job_file_t *job, const deneb_pending_job_action_plan_t *plan)
-{
-    if (unlink("block-pending-cleanup") == 0)
-        return -1;
-    return __real_deneb_pending_job_file_finish_locked(path, job, plan);
-}
+WRAP_RESPONSE(int, deneb_pending_job_file_finish_locked,
+    (const char *path, const deneb_pending_job_file_t *job, const deneb_pending_job_action_plan_t *plan),
+    !unlink("block-pending-cleanup") ? -1 : __real_deneb_pending_job_file_finish_locked(path, job, plan))
 
 WRAP_HOST_CALL(int, deneb_pending_job_file_clear_after_stop, void)
 {

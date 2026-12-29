@@ -90,8 +90,7 @@ static void replay(const struct sample *sample, bool refuse)
 
 int main(void)
 {
-    for (size_t i = 0; i < sizeof(samples) / sizeof(*samples); ++i)
-        replay(&samples[i], false);
+    RUN_TABLE(i, samples, replay(&samples[i], false));
     replay(&samples[0], true);
     return 0;
 }

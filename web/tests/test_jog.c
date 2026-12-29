@@ -60,10 +60,8 @@ static void test_file_refusal(void)
     assert(acknowledge("0") == 400 && acknowledge("01") == 400);
     assert(acknowledge(" 1") == 400 && acknowledge("9\n") == 400);
     assert(acknowledge("18446744073709551614") == 409);
-    EXPECT_AFTER(state.connected = false, acknowledge(id) == 409);
-    state.connected = true;
-    EXPECT_AFTER(state.native_active = true, acknowledge(id) == 409 && !calls);
-    state.native_active = false;
+    EXPECT_OVERRIDE(state.connected, false, true, acknowledge(id) == 409);
+    EXPECT_OVERRIDE(state.native_active, true, false, acknowledge(id) == 409 && !calls);
     EXPECT_AFTER(refusal_reply = DENEB_COMMAND_STALE, acknowledge(id) == 409 && calls == 1 && strstr(data, "rejected"));
     refusal_reply = DENEB_COMMAND_UNCONFIRMED;
     assert(acknowledge(id) == 503 && calls == 2 && strstr(data, "unknown"));
@@ -82,12 +80,10 @@ int main(void)
     EXPECT_RESULT(send_action(1, "feed"), 200, sscanf(data, "{\"request\":\"%20[0-9]", id) == 1);
     EXPECT_AFTER(state.nozzle_temp_cur = 169, send_action(0, id) == 409 && !calls);
     EXPECT_AFTER(state.nozzle_temp_cur = 210, send_action(0, id) == 409 && !calls);
-    EXPECT_AFTER(state.is_printing = true, send_action(1, "feed") == 409);
-    state.is_printing = false;
+    EXPECT_OVERRIDE(state.is_printing, true, false, send_action(1, "feed") == 409);
     /* The head moves first, so a part on the plate blocks both steps. */
     EXPECT_RESULT(send_action(1, "feed"), 200, sscanf(data, "{\"request\":\"%20[0-9]", id) == 1);
-    EXPECT_AFTER(state.plate_id = 7, send_action(0, id) == 409 && send_action(1, "feed") == 409 && !calls);
-    state.plate_id = 0;
+    EXPECT_OVERRIDE(state.plate_id, 7, 0, send_action(0, id) == 409 && send_action(1, "feed") == 409 && !calls);
     for (int i = 0; i < 2; ++i) {
         const char *action = i ? "feed" : "retract";
         EXPECT_RESULT(send_action(1, action), 200, sscanf(data, "{\"request\":\"%20[0-9]", id) == 1);

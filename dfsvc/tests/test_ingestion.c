@@ -29,10 +29,9 @@ int main(void)
         ";TIME:1\n;TIME:1\n;TIME:1\n;TIME:1\n"
         ";TIME:1\n;TIME:1\n;TIME:1\n;TIME:1\n";
     char actual[sizeof(expected)];
-    struct stat st;
     int archive = open_job_file();
     FIXTURE_RESULT(int model, open_job_file(), archive >= 0 && model >= 0);
-    assert(fstat(model, &st) == 0 && st.st_nlink == 0);
+    FIXTURE_OUTPUT(struct stat st, fstat(model, &st) == 0 && st.st_nlink == 0);
     assert((fcntl(archive, F_GETFD) & FD_CLOEXEC) != 0);
     assert(write(archive, ufp, sizeof(ufp)) == sizeof(ufp));
     FIXTURE_RESULT(off_t prefix_size, write_file_metadata(model, guid, "AA 0.4"), prefix_size > 0);

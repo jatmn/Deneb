@@ -23,11 +23,58 @@
 #include <time.h>
 #include <unistd.h>
 
+/* Each motion fixture starts its own repeatable stream in [0, 1). */
+static inline double fixture_sample(void)
+{
+    static unsigned long long seed = 1;
+    seed = seed * 6364136223846793005ull + 1442695040888963407ull;
+    return (double)(seed >> 40) / (1 << 24);
+}
+
+/* Strip the grouping parentheses from a parameter list or table type. */
+#define FIXTURE_UNPACK(...) __VA_ARGS__
+
 /* Linker --wrap calls must agree with the real function, including
  * variadic and callback parameters. Give both symbols one signature. */
 #define WRAP_HOST_CALL(result, name, ...) \
+    CHECK_STUB_TYPE(result, name, (__VA_ARGS__)); \
     result __real_##name(__VA_ARGS__); \
     result __wrap_##name(__VA_ARGS__)
+
+/* A linker wrapper can compile with the wrong argument or return type.
+ * Check response-only doubles against the visible dependency declaration,
+ * including variadic arguments. Evaluate the reply once per invocation. */
+#define CHECK_STUB_TYPE(type, name, parameters) \
+    _Static_assert(_Generic(&(name), type (*) parameters: 1, default: 0), #name " stub signature mismatch")
+#define STUB_RESPONSE(type, name, parameters, reply) \
+    CHECK_STUB_TYPE(type, name, parameters); \
+    type name parameters { return (reply); }
+#define WRAP_RESPONSE(type, name, parameters, reply) \
+    WRAP_HOST_CALL(type, name, FIXTURE_UNPACK parameters) { return (reply); }
+
+/* Record callbacks only after their argument and state checks have passed. */
+#define STUB_CALLBACK(name, parameters, check, record) \
+    CHECK_STUB_TYPE(void, name, parameters); \
+    void name parameters { \
+        CHECK_FIXTURE((check), #name, #check); \
+        record; \
+    }
+
+/* As with STUB_CALLBACK, reject an unexpected call before recording
+ * anything. The reply can depend on the updated fixture state. */
+#define CHECKED_RESPONSE(type, name, parameters, check, record, reply) \
+    CHECK_STUB_TYPE(type, name, parameters); \
+    type name parameters { \
+        CHECK_FIXTURE((check), #name, #check); \
+        record; \
+        return (reply); \
+    }
+
+/* A scripted result may itself depend on the new count or output field. */
+#define COUNTED_RESPONSE(type, name, parameters, counter, reply) \
+    STUB_RESPONSE(type, name, parameters, (++(counter), (reply)))
+#define OUTPUT_RESPONSE(type, name, parameters, field, value, reply) \
+    STUB_RESPONSE(type, name, parameters, ((field) = (value), (reply)))
 
 /* Model resource exhaustion without creating a worker. POSIX thread
  * creation reports the error directly, without going through errno. */
@@ -64,6 +111,15 @@
         assert((check) && "when " #condition); \
 } while (0)
 
+/* Include the actual branch in failures. Only evaluate the selected
+ * check, which may consume a resource or inspect errno from the probe. */
+#define EXPECT_BRANCH(probe, yes, no) do { \
+    if (probe) \
+        assert((yes) && "when " #probe); \
+    else \
+        assert((no) && "unless " #probe); \
+} while (0)
+
 /* Check every element in [first, end), reporting the exact failing index.
  * Keep the counter type and re-evaluate the upper bound on every pass. */
 #define EXPECT_RANGE(type, index, first, end, check) do { \
@@ -72,8 +128,20 @@
     } \
 } while (0)
 
-#define EXPECT_TABLE(index, table, check) \
-    EXPECT_RANGE(size_t, index, 0, sizeof(table) / sizeof((table)[0]), check)
+/* A pointer in place of the array would silently run only part of a
+ * scenario, or even read past the last input. Check before iterating. */
+#define REQUIRE_FIXTURE_ARRAY(table) \
+    _Static_assert(!__builtin_types_compatible_p(__typeof__(table), __typeof__(&(table)[0])), \
+                   #table " must be a fixture array")
+#define EXPECT_TABLE(index, table, check) do { \
+    REQUIRE_FIXTURE_ARRAY(table); \
+    EXPECT_RANGE(size_t, index, 0, sizeof(table) / sizeof((table)[0]), check); \
+} while (0)
+#define RUN_TABLE(index, table, action) do { \
+    REQUIRE_FIXTURE_ARRAY(table); \
+    for (size_t index = 0; index < sizeof(table) / sizeof((table)[0]); ++index) \
+        action; \
+} while (0)
 
 /* Drive simulated time or service polls. Test the step limit first so that
  * the last step cannot trigger an extra read of a device or widget. */
@@ -82,6 +150,18 @@
         action; \
 } while (0)
 #define RUN_STEPS(count, action) STEP_WHILE(count, true, action)
+
+/* A failed wait is not a wakeup. Test the predicate under the same lock
+ * after each notification. Only use fall-through steps in WITH_FIXTURE_LOCK. */
+#define WAIT_WHILE_LOCKED(lock, condition, pending) do { \
+    while (pending) \
+        assert(!pthread_cond_wait(&(condition), &(lock))); \
+} while (0)
+#define WITH_FIXTURE_LOCK(lock, action) do { \
+    assert(!pthread_mutex_lock(&(lock))); \
+    action; \
+    assert(!pthread_mutex_unlock(&(lock))); \
+} while (0)
 
 /* Let the peer release the gate. A checked wait tests the intermediate
  * state or deadline before each sleep, including the first. */
@@ -99,9 +179,8 @@
 /* One local case table and its loop. The table supplies its own bound.
  * Parenthesize the element type to allow commas in anonymous records.
  * Keep qualifiers and storage duration at the call site. */
-#define FIXTURE_ROW_TYPE(...) __VA_ARGS__
 #define FOR_FIXTURE_ROWS(index, table, type, ...) \
-    FIXTURE_ROW_TYPE type table[] = {__VA_ARGS__}; \
+    FIXTURE_UNPACK type table[] = {__VA_ARGS__}; \
     for (size_t index = 0; index < sizeof(table) / sizeof(*table); ++index)
 
 /* Walk a table of strings once, including any NULL test inputs. */
@@ -120,6 +199,18 @@
 #define INPUT_STEP(field, value, event) do { \
     (field) = (value); \
     event; \
+} while (0)
+
+/* Limit a simulated condition to one event. Supply the reset value explicitly:
+ * some events consume the condition. Use a stable field and a step that falls
+ * through to the reset. Check the effect while the override is still active. */
+#define WITH_OVERRIDE(field, value, reset, event) do { \
+    INPUT_STEP(field, value, event); \
+    (field) = (reset); \
+} while (0)
+#define EXPECT_OVERRIDE(field, value, reset, effect) do { \
+    EXPECT_AFTER((field) = (value), effect); \
+    (field) = (reset); \
 } while (0)
 
 /* Keep the operation in the failure report. The same output buffer or
@@ -181,6 +272,11 @@
 #define CHECK_FIXTURE(condition, source, expected) \
     FAIL_FIXTURE_IF(!(condition), "%s, expected %s\n", source, expected)
 
+/* Validate the request before evaluating a fixture's reply. In particular,
+ * a failed check must not advance a scripted peer or open a descriptor. */
+#define FIXTURE_REPLY(check, reply) \
+    (assert((check) && "before returning " #reply), (reply))
+
 /* Keep a checked result in the calling block for later steps. The same
  * predicate can guard many different calls, so identify its producer on
  * failure. A check may consume the handle. Never inspect it afterwards. */
@@ -193,6 +289,12 @@
 #define FIXTURE_OUTPUT(destination, check) \
     destination; \
     CHECK_FIXTURE((check), "writing " #destination, #check)
+
+/* Keep a fresh fixture and its initializer together. The initializer
+ * receives the final address, including for objects with internal pointers. */
+#define FIXTURE_INIT(type, name, init) \
+    type name; \
+    init(&(name))
 
 /* Declare local endpoints and sample clocks where the test installs its
  * syscall overrides. Only expose the result after a successful call. */
@@ -220,10 +322,7 @@ static inline bool fixture_missing(const char *path)
 
 static inline void expect_presence(const char *path, bool present)
 {
-    if (present)
-        assert(!access(path, F_OK));
-    else
-        assert(fixture_missing(path));
+    EXPECT_BRANCH(present, !access(path, F_OK), fixture_missing(path));
 }
 
 /* A failed lookup must stop the test before a metadata check can read
@@ -264,6 +363,17 @@ static inline int fixture_count(int length, size_t size)
 #define fixture_length(array, ...) \
     fixture_count(snprintf((array), sizeof(array), __VA_ARGS__), sizeof(array))
 
+/* Build a nonempty record in the caller's array. Keep the checked byte
+ * count when the peer will send or compare exactly that much data. */
+#define FIXTURE_MESSAGE(text, capacity, count, ...) \
+    char text[capacity]; \
+    int count = fixture_length(text, __VA_ARGS__)
+#define FIXTURE_LINE(text, capacity, ...) \
+    char text[capacity]; \
+    fixture_length(text, __VA_ARGS__)
+#define FIXTURE_SUFFIX(path, stem, suffix) \
+    FIXTURE_LINE(path, sizeof(stem) + sizeof(suffix), "%s" suffix, stem)
+
 /* PATH can exceed the fixed-size buffers used for individual filenames. */
 static inline void prepend_tools(const char *dir, const char *path)
 {
@@ -273,6 +383,16 @@ static inline void prepend_tools(const char *dir, const char *path)
     EXPECT_AFTER(checked_text(search, size, "%s:%s", dir, path), !setenv("PATH", search, 1));
     free(search);
 }
+
+/* Paths are stable names, resolved in order. A return to the parent
+ * changes where subsequent entries are removed. Stop at the first error. */
+#define CLEAN_PATHS(...) do { \
+    const struct { int (*act)(const char *); const char *path; } paths_[] = {__VA_ARGS__}; \
+    for (size_t i_ = 0; i_ < sizeof(paths_) / sizeof(*paths_); ++i_) { \
+        FAIL_FIXTURE_IF(paths_[i_].act(paths_[i_].path) != 0, \
+                        "cleanup step %zu (%s) failed: %s\n", i_, paths_[i_].path, strerror(errno)); \
+    } \
+} while (0)
 
 /* The mutable template belongs to the calling block, including cleanup. */
 #define fixture_dir(prefix) checked_dir(mkdtemp((char[]){prefix "-XXXXXX"}))
@@ -296,6 +416,13 @@ static inline pid_t fixture_fork(void)
     return pid;
 }
 
+/* A child must exec, terminate or be killed by its parent. Falling
+ * through must never run the parent's checks or mutate its fixtures.
+ * Reserve exit 125 for a child that returned unexpectedly. */
+#define FIXTURE_CHILD(name) \
+    pid_t name = fixture_fork(); \
+    for (; name == 0; _exit(125))
+
 static inline void expect_child_exit(pid_t pid, int code)
 {
     FIXTURE_OUTPUT(int status, waitpid(pid, &status, 0) == pid);
@@ -308,6 +435,13 @@ static inline int fail_syscall(int error)
     errno = error;
     return -1;
 }
+
+/* The match can count calls or inspect a descriptor. Resolve it once,
+ * before evaluating the error for the chosen device. */
+#define FAIL_SYSCALL_WHEN(match, error) do { \
+    if (match) \
+        return fail_syscall(error); \
+} while (0)
 
 /* A one-shot fault stays armed through unrelated calls. Consume it before
  * setting errno, and never inspect the match while the fault is disarmed. */
@@ -329,19 +463,27 @@ static inline int fixture_descriptor(int fd, const char *operation, const char *
     return fd;
 }
 
+/* Diagnose delayed I/O errors separately from the final operation. An
+ * unsuccessful close still consumes the handle. Never retry it. */
+#define FINISH_HANDLE(handle, check) do { \
+    CHECK_FIXTURE((check), "before closing " #handle, #check); \
+    if (_Generic((handle), int: close, FILE *: fclose)(handle) != 0) { \
+        perror(__FILE__ ": closing " #handle " after " #check); \
+        abort(); \
+    } \
+} while (0)
+
 /* Keep short writes visible, including on streams with injected errors. */
 static inline void fixture_write_fd(int fd, const void *bytes, size_t size)
 {
     assert(fd >= 0);
-    assert(write(fd, bytes, size) == (ssize_t)size);
-    assert(!close(fd));
+    FINISH_HANDLE(fd, write(fd, bytes, size) == (ssize_t)size);
 }
 
 static inline void replace_fixture_fd(int fd, int target)
 {
     assert(fd >= 0);
-    assert(dup2(fd, target) == target);
-    assert(!close(fd));
+    FINISH_HANDLE(fd, dup2(fd, target) == target);
 }
 
 static inline void *fixture_alloc(size_t size)

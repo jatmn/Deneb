@@ -13,12 +13,13 @@ if [ ! -f "$AUDIT" ]; then
     AUDIT="${SCRIPT_DIR}/deneb-printsvc-integration-audit"
 fi
 
-cleanup() {
-    rm -rf "$TMP_DIR"
-}
-
-trap cleanup EXIT HUP INT TERM
+trap 'rm -rf "$TMP_DIR"' EXIT HUP INT TERM
 mkdir -p "$TMP_DIR"
+
+accept_fixture() {
+    sh "$AUDIT" "$2" "$3" > "$TMP_DIR/$1-valid.log"
+    echo "PASS: valid $1 fixture accepted"
+}
 
 expect_failure() {
     label="$1"
@@ -42,8 +43,7 @@ for file in docs/PRINTSVC_INTEGRATION_AUDIT.md common/print/printer_status_respo
     mkdir -p "$VALID_SOURCE/${file%/*}"
     cp "$SCRIPT_DIR/../$file" "$VALID_SOURCE/$file"
 done
-sh "$AUDIT" --source "$VALID_SOURCE" > "$TMP_DIR/source-valid.log"
-echo "PASS: valid source fixture accepted"
+accept_fixture source --source "$VALID_SOURCE"
 
 # Start every refusal from the accepted tree. A failed fixture edit must stop
 # the self-test before the audit runs.
@@ -94,15 +94,13 @@ reject_edit python_driver_launch web/src/backend_zmq.c append \
 VALID_PACKAGE="$TMP_DIR/package-valid"
 mkdir -p "$VALID_PACKAGE"
 touch "$VALID_PACKAGE/deneb-printsvc-integration-audit"
-sh "$AUDIT" --package-dir "$VALID_PACKAGE" > "$TMP_DIR/package-valid.log"
-echo "PASS: valid package fixture accepted"
+accept_fixture package --package-dir "$VALID_PACKAGE"
 
 MISSING_PACKAGE_TOOL="$TMP_DIR/package-missing-tool"
 mkdir -p "$MISSING_PACKAGE_TOOL"
 expect_failure rejects_missing_package_tool "$AUDIT" --package-dir "$MISSING_PACKAGE_TOOL"
 
 (cd "$VALID_PACKAGE" && tar cf "$TMP_DIR/archive-valid.deneb" .)
-sh "$AUDIT" --archive "$TMP_DIR/archive-valid.deneb" > "$TMP_DIR/archive-valid.log"
-echo "PASS: valid archive fixture accepted"
+accept_fixture archive --archive "$TMP_DIR/archive-valid.deneb"
 
 echo "deneb-printsvc integration audit selftest passed"

@@ -23,10 +23,7 @@ WRAP_HOST_CALL(int, fsync, int fd)
 {
     /* One pass at a time, or an older record could replace a newer one. */
     assert(atomic_fetch_add(&confirming, 1) == 0);
-    assert(!pthread_mutex_lock(&card_lock));
-    while (atomic_load(&slow_card))
-        assert(!pthread_cond_wait(&card_answers, &card_lock));
-    assert(!pthread_mutex_unlock(&card_lock));
+    WITH_FIXTURE_LOCK(card_lock, WAIT_WHILE_LOCKED(card_lock, card_answers, atomic_load(&slow_card)));
     int rc = __real_fsync(fd);
     atomic_fetch_add(&confirmed, 1);
     if (atomic_exchange(&fail_next, false)) {
@@ -56,10 +53,7 @@ int __wrap_deneb_sd_acquire_ready(deneb_sd_lease_t *lease)
     return 0;
 }
 
-bool __wrap_deneb_sd_lease_current(const deneb_sd_lease_t *lease)
-{
-    return lease->lock >= 0 && lease->volume >= 0;
-}
+WRAP_RESPONSE(bool, deneb_sd_lease_current, (const deneb_sd_lease_t *lease), lease->lock >= 0 && lease->volume >= 0)
 #endif
 
 static int exists(const char *name)
@@ -186,9 +180,8 @@ static void test_lifecycle(void)
 static void interrupt_file(const char *name, long long wall_s)
 {
     reset_dir();
-    deneb_print_record_tracker_t t;
     deneb_status_t status;
-    tracker(&t);
+    FIXTURE_INIT(deneb_print_record_tracker_t, t, tracker);
     printing(&status, name, "11111111-2222-4333-8aaa-bbbbbbbbbbbb", 1000, 400);
     EXPECT_AFTER(settle(&t, &status, 1000, wall_s), exists(DENEB_PRINT_RECORD_ACTIVE));
     /* Power is lost here: no completion is ever observed. */
@@ -399,8 +392,7 @@ static void test_interrupted_name(void)
     assert(count(DENEB_PRINT_RECORD_ACTIVE, "/home/3D/deneb-uploads/part.gcode") == 1);
 
     EXPECT_AFTER(start_idle(&t, &status, 1700001000), t.notice && !strcmp(t.interrupted.file, "part.gcode"));
-    assert(count(DENEB_HISTORY_NAME, "\"name\":\"part.gcode\"") == 1);
-    assert(!count(DENEB_HISTORY_NAME, "deneb-uploads"));
+    EXPECT_RESULT(count(DENEB_HISTORY_NAME, "\"name\":\"part.gcode\""), 1, !count(DENEB_HISTORY_NAME, "deneb-uploads"));
 }
 
 static void wait_for_card(void)
@@ -410,9 +402,7 @@ static void wait_for_card(void)
 
 static void end_slow_card(void)
 {
-    assert(!pthread_mutex_lock(&card_lock));
-    EXPECT_AFTER(atomic_store(&slow_card, false), !pthread_cond_broadcast(&card_answers));
-    assert(!pthread_mutex_unlock(&card_lock));
+    WITH_FIXTURE_LOCK(card_lock, EXPECT_AFTER(atomic_store(&slow_card, false), !pthread_cond_broadcast(&card_answers)));
 }
 
 /* The end of the service waits in short sleeps. While the card has not
@@ -600,14 +590,11 @@ static void test_failure_before_change(void)
 /* Without a thread the record waits, and nothing else does. */
 static void test_no_thread(void)
 {
-    deneb_print_record_tracker_t t;
     deneb_status_t status;
     reset_dir();
-    tracker(&t);
+    FIXTURE_INIT(deneb_print_record_tracker_t, t, tracker);
     printing(&status, "cube.gcode", "11111111-2222-4333-8aaa-bbbbbbbbbbbb", 1000, 1000);
-    no_threads = true;
-    settle(&t, &status, 1000, 1700000000);
-    no_threads = false;
+    WITH_OVERRIDE(no_threads, true, false, settle(&t, &status, 1000, 1700000000));
     assert(t.dirty && t.next_try_ms == 3000);
     EXPECT_AFTER(settle(&t, &status, 2999, 1700000001), !exists(DENEB_PRINT_RECORD_ACTIVE));
     EXPECT_AFTER(settle(&t, &status, 3000, 1700000002), !t.dirty && exists(DENEB_PRINT_RECORD_ACTIVE));
@@ -667,8 +654,7 @@ static void test_close(void)
 static void test_manual_heat_not_recorded(void)
 {
     reset_dir();
-    deneb_print_record_tracker_t t;
-    tracker(&t);
+    FIXTURE_INIT(deneb_print_record_tracker_t, t, tracker);
     FIXTURE_STATUS(status);
     status.state = DENEB_PRINT_STATE_MANUAL_HEATING;
     status.bed_t_set = 50.0f;
@@ -704,27 +690,23 @@ static void test_service_sends_nothing(bool reviewed)
     /* Even with an unverified controller, only the dismissal is accepted. */
     svc.status.state = DENEB_PRINT_STATE_ERROR;
     svc.status.error = deneb_error_make(DENEB_ERROR_FIRMWARE_UNVERIFIED, "unverified");
-    assert(deneb_printsvc_ipc_handle_frame(&svc, "GCODE<[\"G28\"]", reply, sizeof(reply)) != 0);
-    assert(deneb_printsvc_ipc_handle_frame(&svc, "DISMISS_NOTICE<{\"x\":1}", reply,
-                                           sizeof(reply)) != 0);
-    assert(deneb_printsvc_ipc_handle_frame(&svc, "DISMISS_NOTICE<{\"review\":\"\"}", reply,
-                                           sizeof(reply)) != 0);
+    assert(IPC_REPLY(&svc, "GCODE<[\"G28\"]", reply) != 0);
+    assert(IPC_REPLY(&svc, "DISMISS_NOTICE<{\"x\":1}", reply) != 0);
+    assert(IPC_REPLY(&svc, "DISMISS_NOTICE<{\"review\":\"\"}", reply) != 0);
     char id[65];
     deneb_print_record_review(&svc.record.interrupted, id);
     snprintf(frame, sizeof(frame), "DISMISS_NOTICE<{\"review\":\"%s\"}", id);
     /* An action already in flight must not clear a replacement, even
      * with the same file and job UUID. History retries are immaterial. */
-    svc.record.interrupted.updated_at++;
-    assert(deneb_printsvc_ipc_handle_frame(&svc, frame, reply, sizeof(reply)) != 0);
+    EXPECT_AFTER(svc.record.interrupted.updated_at++, IPC_REPLY(&svc, frame, reply) != 0);
     assert(strstr(reply, "stale") && svc.status.print_interrupted && svc.record.notice);
     svc.record.interrupted.updated_at--;
     svc.record.interrupted.history_saved = !svc.record.interrupted.history_saved;
     const char *dismiss = reviewed ? frame : "DISMISS_NOTICE<{}";
     EXPECT_ACCEPTED(&svc, dismiss, reply, strstr(reply, "ok") && !svc.status.print_interrupted);
-    assert(!svc.status.notice_sample_ms);
-    assert(deneb_printsvc_ipc_handle_frame(&svc, frame, reply, sizeof(reply)) != 0);
+    EXPECT_FLAG(svc.status.notice_sample_ms, false, IPC_REPLY(&svc, frame, reply) != 0);
     EXPECT_AFTER(settle_service(&svc, 17000, 1700001016), !exists(DENEB_PRINT_RECORD_INTERRUPTED));
-    assert(deneb_printsvc_ipc_handle_frame(&svc, "DISMISS_NOTICE<{}", reply, sizeof(reply)) != 0);
+    assert(IPC_REPLY(&svc, "DISMISS_NOTICE<{}", reply) != 0);
     EXPECT_FRAME(&svc.status, frame, strstr(frame, "\"printInterrupted\":false,"));
     EXPECT_SNAPSHOT(screen, frame + 6, retained, 0, screen.print_interrupted_known && !screen.print_interrupted);
 
@@ -757,8 +739,7 @@ int main(void)
     test_service_sends_nothing(false);
     test_service_sends_nothing(true);
     reset_dir();
-    assert(!unlink(DENEB_PENDING_JOB_PATH ".lock"));
-    assert(chdir("..") == 0 && rmdir(dir) == 0);
+    CLEAN_PATHS({unlink, DENEB_PENDING_JOB_PATH ".lock"}, {chdir, ".."}, {rmdir, dir});
     puts("print record tests passed");
     return 0;
 }

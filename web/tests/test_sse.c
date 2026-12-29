@@ -11,32 +11,21 @@ static printer_state_t printer_state;
 static bool poll_result;
 static unsigned status_polls;
 
-bool backend_zmq_poll(void)
-{
-    status_polls++;
-    return poll_result;
-}
+COUNTED_RESPONSE(bool, backend_zmq_poll, (void), status_polls, poll_result)
 
-const printer_state_t *backend_zmq_get_state(void)
-{
-    return &printer_state;
-}
+STUB_RESPONSE(const printer_state_t *, backend_zmq_get_state, (void), &printer_state)
 
 int api_print_job_prepare_upload(const char *boundary, const char *upload_path,
                                  api_print_upload_t *upload STUB_UNUSED, http_response_t *resp STUB_UNUSED,
                                  const atomic_bool *cancelled)
 {
-    assert(strcmp(boundary, "status-fixture") == 0);
-    assert(strcmp(upload_path, UPLOAD_FD_PREFIX "17") == 0);
-    assert(!atomic_load(cancelled));
-    return 0;
+    EXPECT_STRING(boundary, "status-fixture", strcmp(upload_path, UPLOAD_FD_PREFIX "17") == 0);
+    return FIXTURE_REPLY(!atomic_load(cancelled), 0);
 }
 
-upload_result_t api_print_job_commit_upload(api_print_upload_t *upload STUB_UNUSED, http_response_t *resp)
-{
-    resp->status_code = 200;
-    return UPLOAD_ALREADY_QUEUED;
-}
+OUTPUT_RESPONSE(upload_result_t, api_print_job_commit_upload,
+    (api_print_upload_t *upload STUB_UNUSED, http_response_t *resp),
+    resp->status_code, 200, UPLOAD_ALREADY_QUEUED)
 
 void api_print_job_release_upload(const api_print_upload_t *upload STUB_UNUSED)
 {
@@ -188,8 +177,7 @@ int main(void)
     assert(fcntl(peers[MAX_SSE_CLIENTS][0], F_GETFD) == -1 && errno == EBADF);
     close(peers[MAX_SSE_CLIENTS][1]);
 
-    now = monotonic_ms();
-    EXPECT_AFTER(sse_push_status(now), snapshot_requests == 1);
+    EXPECT_AFTER(INPUT_STEP(now, monotonic_ms(), sse_push_status(now)), snapshot_requests == 1);
     assert_event(peers[0][1], status_event);
     for (int i = 1; i < MAX_SSE_CLIENTS; ++i)
         assert_quiet(peers[i][1]); /* These peers already received the initial revision. */

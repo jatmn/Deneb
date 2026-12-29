@@ -1,6 +1,5 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 /* The end of a job, from its last line to Complete, over the serial link. */
-#include "../../common/tests/fixture_host.h"
 #include "fake_connect.h"
 #include "job_streamer.h"
 
@@ -17,7 +16,7 @@ typedef struct {
 static size_t print_job(fake_connect_t *f, deneb_print_service_t *svc, const char *last)
 {
     char frame[128], reply[256];
-    EXPECT_AFTER(fixture_format(frame, "JOB<{\"file\":\"%s\"}", path), !fake_send(svc, frame, reply, sizeof(reply)));
+    EXPECT_AFTER(fixture_format(frame, "JOB<{\"file\":\"%s\"}", path), !IPC_REPLY(svc, frame, reply));
     size_t from = f->count;
     for (int i = 0; i < 400 && svc->status.state != DENEB_PRINT_STATE_COMPLETE; ++i) {
         fake_turn(f, svc, 50);
@@ -74,8 +73,7 @@ static void check_job(fake_connect_t *f, deneb_print_service_t *svc, const finis
             assert(head.at[0] == x && head.at[1] == y);
         } else {
             assert(fabs(head.at[0] - x) >= 5 && fabs(head.at[1] - y) >= 5);
-            assert(head.at[0] >= 0 && head.at[0] <= 223);
-            assert(head.at[1] >= 0 && head.at[1] <= 220);
+            EXPECT_FLAG(head.at[0] >= 0 && head.at[0] <= 223, true, head.at[1] >= 0 && head.at[1] <= 220);
         }
         /* The plate drops 3 mm before the head crosses the part to go home. */
         for (size_t n = pull + 1; n < home; ++n)
@@ -84,8 +82,7 @@ static void check_job(fake_connect_t *f, deneb_print_service_t *svc, const finis
     }
     /* The file's last speed never sets the pace of the way out. */
     assert(head.seconds < 1);
-    assert(fake_find(f, home, "G28 Z") < f->count);
-    assert(!strcmp(f->log[f->count - 1], "M84") && !f->relative);
+    EXPECT_FLAG(fake_find(f, home, "G28 Z") < f->count, true, !strcmp(f->log[f->count - 1], "M84") && !f->relative);
     assert(!f->target[0] && !f->target[1]);
 }
 
@@ -126,7 +123,7 @@ static void check_stop(double nozzle, double cut, double flow)
         deneb_print_service_t svc;
         put_format(path, "w", "M190 S60\nM109 S%g\nM83\nG1 X90 Y90 Z10 E1500 F9000\n"
                               "M221 S%g\n", nozzle, flow);
-        EXPECT_AFTER(fake_start(&f, &svc), !fake_send(&svc, "JOB<{\"file\":\"finish.gcode\"}", reply, sizeof(reply)));
+        EXPECT_AFTER(fake_start(&f, &svc), !IPC_REPLY(&svc, "JOB<{\"file\":\"finish.gcode\"}", reply));
         for (int i = 0; i < 400 && !svc.finish_cleanup_pending; ++i) {
             fake_turn(&f, &svc, 50);
             fake_heat(&f);
@@ -138,7 +135,7 @@ static void check_stop(double nozzle, double cut, double flow)
             size_t stop = f.count;
             f.cut = svc.finish_cleanup_pending == DENEB_FINISH_MOVE ? cut : 0;
             pulled |= fake_find(&f, 0, "G1 X10 Y10 E-6.5 F9000") < stop;
-            assert(!fake_send(&svc, "ABORT<{}", reply, sizeof(reply)));
+            assert(!IPC_REPLY(&svc, "ABORT<{}", reply));
             STEP_WHILE(100, svc.abort_cleanup_pending, fake_turn(&f, &svc, 50));
             assert(svc.status.state == DENEB_PRINT_STATE_IDLE && !svc.status.fault);
             assert(fake_find(&f, stop, "M401") < f.count);

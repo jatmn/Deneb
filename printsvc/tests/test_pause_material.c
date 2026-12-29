@@ -3,7 +3,6 @@
  * is the same job with the same pause and no change: the controller has to get
  * the same commands from Resume on, and to be in the same state before it. */
 #include "fake_connect.h"
-#include "command_format.h"
 #include "manual_request.h"
 #include "material_workflow.h"
 #include "plate.h"
@@ -55,7 +54,7 @@ static void record_change(void)
 
 static int submit(const char *frame)
 {
-    return fake_send(&svc, frame, reply, sizeof(reply));
+    return IPC_REPLY(&svc, frame, reply);
 }
 
 static int action(const char *name, int target)
@@ -105,21 +104,24 @@ static void end(void)
     assert(!rmdir(settings) && !unlink(path));
 }
 
-/* Nothing goes out for a refused command. */
-static void refused(int result, const char *reason)
-{
-    size_t count = f.count;
-    unsigned sent = svc.flow.sent_count;
-    FAIL_FIXTURE_IF(result != -1 || !strstr(reply, reason), "expected \"%s\": %s\n", reason, reply);
-    assert(svc.flow.sent_count == sent && f.count == count);
-}
+/* Take both snapshots before dispatch. A rejected command must reach
+ * neither the service's send queue nor the controller log. */
+#define EXPECT_UNSENT(operation, reason) do { \
+    const size_t count_before = f.count; \
+    const unsigned sent_before = svc.flow.sent_count; \
+    const int outcome = (operation); \
+    const char *expected_reason = (reason); \
+    FAIL_FIXTURE_IF(outcome != -1 || !strstr(reply, expected_reason), \
+                    "%s expected \"%s\": %s\n", #operation, expected_reason, reply); \
+    assert(svc.flow.sent_count == sent_before && f.count == count_before); \
+} while (0)
 
 /* All clients can tell whether Resume waits for the change to end, or for the
  * person to say what is loaded. */
 static void no_resume(const char *reason, int result)
 {
     deneb_print_state_t state = svc.status.state;
-    EXPECT_AFTER(refused(submit("RESUME<{}"), reason), deneb_command_reply_result(reply, strlen(reply)) == result);
+    EXPECT_AFTER(EXPECT_UNSENT(submit("RESUME<{}"), reason), reply_result(reply) == result);
     assert(svc.status.state == state);
 }
 
@@ -327,8 +329,7 @@ static void test_same_print(void)
 /* What the touchscreen reads from the same report */
 static deneb_backend_status_state_t seen(void)
 {
-    deneb_backend_status_state_t state;
-    deneb_status_state_init(&state);
+    FIXTURE_BACKEND_STATE(state);
     fake_observe(&svc, &state, NULL);
     return state;
 }
@@ -339,23 +340,23 @@ static void test_refused(void)
     char frame[64];
     start(JOB);
     RUN_UNTIL(fake_find(&f, 0, "G1 X110 E10") < f.count, 20);
-    refused(action("set", 215), "busy");
+    EXPECT_UNSENT(action("set", 215), "busy");
     EXPECT_AFTER(pause_after("G1 X110 E10"), reported("\"changeTarget\":210") && !reported("needsLoad"));
     assert(seen().is_paused && seen().change_target == 210 && !seen().needs_load);
-    refused(action("set", 209), "target below the one of the print");
-    refused(action("load", 0), "material action unavailable");
-    refused(action("feed", 0), "material action unavailable");
+    EXPECT_UNSENT(action("set", 209), "target below the one of the print");
+    EXPECT_UNSENT(action("load", 0), "material action unavailable");
+    EXPECT_UNSENT(action("feed", 0), "material action unavailable");
     for (int hot = 0; hot < 2; ++hot) {
         for (size_t i = 0; i < sizeof(raw) / sizeof(*raw); ++i) {
             snprintf(frame, sizeof(frame), "GCODE<[\"%s\"]", raw[i]);
-            EXPECT_AFTER(refused(submit(frame), ""), !strstr(reply, "bad command"));
+            EXPECT_AFTER(EXPECT_UNSENT(submit(frame), ""), !strstr(reply, "bad command"));
         }
         if (!hot)
             heat(210);
     }
-    refused(action("feed", 210), "material action unavailable");
-    refused(action("retract", 210), "material action unavailable");
-    refused(action("set", 205), "target below the one of the print");
+    EXPECT_UNSENT(action("feed", 210), "material action unavailable");
+    EXPECT_UNSENT(action("retract", 210), "material action unavailable");
+    EXPECT_UNSENT(action("set", 205), "target below the one of the print");
     no_resume("material change in progress", DENEB_COMMAND_CHANGING);
     assert(!submit("PAUSE<{}") && svc.park.stage == DENEB_PARK_CHANGING);
     assert(!action("set", 0));
@@ -365,7 +366,7 @@ static void test_refused(void)
     resume();
     RUN_UNTIL(svc.status.state == DENEB_PRINT_STATE_COMPLETE && !svc.finish_cleanup_pending, 50);
     /* The part is still on the plate, and only a pause knows where the head is. */
-    refused(action("set", 215), "build plate not confirmed clear");
+    EXPECT_UNSENT(action("set", 215), "build plate not confirmed clear");
     end();
 
     /* Without a park the head can be over the part. Pause also holds in place at
@@ -374,14 +375,14 @@ static void test_refused(void)
         start(fixture_text(256, HEAT "M82\nG0 X90 Y90 Z0.2 F9000\nG1 X100 E5 F1500\n%s\n"
             "G1 X110 E10\nG0 X77\n", hold));
         EXPECT_AFTER(pause_after("G1 X110 E10"), svc.park.stage == DENEB_PARK_NONE && !reported("changeTarget"));
-        refused(action("set", 215), "print head is not parked");
+        EXPECT_UNSENT(action("set", 215), "print head is not parked");
         end();
     }
 
     /* Resume would be refused, so a change is of no use. */
     start(HEAT "M82\nG0 X90 Y90 Z0.2 F9000\nG1 X100 E5 F1500\nM104 S0\nG1 X110\nG0 X77\n");
     EXPECT_AFTER(pause_after("G1 X110"), reported("\"resumeNeedsStop\":true") && !reported("changeTarget"));
-    refused(action("set", 215), "no valid saved nozzle target");
+    EXPECT_UNSENT(action("set", 215), "no valid saved nozzle target");
     end();
 }
 
@@ -441,10 +442,9 @@ static void test_cancelled(void)
         double fed = f.fed;
         f.cut = 100;
         if (moment != WAITING) {
-            refused(action("set", 0), "busy");
+            EXPECT_UNSENT(action("set", 0), "busy");
             no_resume("material change in progress", DENEB_COMMAND_CHANGING);
-            (void)submit("PAUSE<{}");
-            assert(!cancel());
+            EXPECT_AFTER((void)submit("PAUSE<{}"), !cancel());
         } else if (i == MOMENTS) {
             assert(svc.status.manual_state == DENEB_MANUAL_COMPLETE && f.target[0] == 230);
             assert(!cancel() && svc.status.manual_state == DENEB_MANUAL_CANCELLING);
@@ -455,7 +455,7 @@ static void test_cancelled(void)
         EXPECT_AFTER(no_resume("material change in progress", DENEB_COMMAND_CHANGING), !reported("materialPhase"));
         EXPECT_AFTER(RUN_UNTIL(idle_change(), 50),
             svc.status.manual_state == (i == WAITING || i == CLOSING ? DENEB_MANUAL_COMPLETE : DENEB_MANUAL_CANCELLED));
-        refused(cancel(), "manual operation is not active");
+        EXPECT_UNSENT(cancel(), "manual operation is not active");
         f.cut = 0;
         check_ended();
         FIXTURE_RESULT(bool moved, moment == UNLOADING || moment == LOADING, svc.status.needs_load == moved);
@@ -479,7 +479,7 @@ static void test_stopped(void)
         assert(!f.target[0] && !f.target[1] && !reported("changeTarget"));
         assert(fake_find(&f, from, "M401") < f.count);
         no_resume("no active print", -1);
-        refused(action("set", 215), "build plate not confirmed clear");
+        EXPECT_UNSENT(action("set", 215), "build plate not confirmed clear");
         end();
     }
 }
@@ -508,7 +508,7 @@ static void check_fault(const char *detail)
     EXPECT_FLAG(!svc.job_active && !svc.gcode_queue_active, true,
         svc.status.manual_state != DENEB_MANUAL_RUNNING && svc.status.manual_state != DENEB_MANUAL_CANCELLING);
     no_resume("no active print", -1);
-    refused(action("set", 215), "busy or faulted");
+    EXPECT_UNSENT(action("set", 215), "busy or faulted");
     end();
 }
 
@@ -662,8 +662,7 @@ static void test_cold(void)
         if (late) {
             RUN_UNTIL(svc.status.material_phase == DENEB_MATERIAL_PHASE_FEED, 20);
             broken = true;
-            f.current[0] = 160;
-            EXPECT_AFTER(RUN_STEPS(10, turn(1000)), !action("finish", 230));
+            EXPECT_AFTER(INPUT_STEP(f.current[0], 160, RUN_STEPS(10, turn(1000))), !action("finish", 230));
         } else {
             svc.status.head_t_cur = 180;
         }
@@ -686,7 +685,7 @@ static void test_not_recorded(void)
         heat(230);
         fake_settings(i / 2 ? "" : FAKE_UNREADABLE);
         uint64_t before_id = svc.status.manual_id;
-        refused(action(names[i % 2], 230), "material change not recorded in the settings");
+        EXPECT_UNSENT(action(names[i % 2], 230), "material change not recorded in the settings");
         EXPECT_AFTER(RUN_STEPS(20, turn(100)), svc.status.manual_id == before_id && !svc.status.needs_load);
         assert(svc.park.stage == DENEB_PARK_CHANGING && f.target[0] == 230);
         record_change();
@@ -763,8 +762,8 @@ static void test_service_restart(void)
         assert(!strcmp(svc.record.interrupted.file, path));
         assert(!unlink(DENEB_PRINT_RECORD_INTERRUPTED) && !unlink(DENEB_HISTORY_NAME));
 #endif
-        refused(submit("RESUME<{}"), wait);
-        refused(action("set", 235), wait);
+        EXPECT_UNSENT(submit("RESUME<{}"), wait);
+        EXPECT_UNSENT(action("set", 235), wait);
         bool feeding = moment == UNLOADING || moment == LOADING;
         double fed = f.fed;
         f.cut = feeding ? 100 : 0;
@@ -773,9 +772,9 @@ static void test_service_restart(void)
         fed = f.fed;
         assert(!f.target[0] && !f.target[1] && fake_find(&f, from, "M401") < f.count);
         assert(!svc.job_active && !svc.status.fault && svc.status.plate_id);
-        refused(submit("RESUME<{}"), "no active print");
-        refused(action("load", 0), "material action unavailable");
-        refused(action("set", 235), "build plate not confirmed clear");
+        EXPECT_UNSENT(submit("RESUME<{}"), "no active print");
+        EXPECT_UNSENT(action("load", 0), "material action unavailable");
+        EXPECT_UNSENT(action("set", 235), "build plate not confirmed clear");
         EXPECT_AFTER(wait_minutes(31), !f.target[0] && f.fed == fed);
         end();
     }

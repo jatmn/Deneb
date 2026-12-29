@@ -23,8 +23,7 @@ static const char key[] = "test-key";
  * for Ed25519 only to check that the classifier asks before parsing. */
 static void sign_bytes(const unsigned char *bytes, size_t length, const char *label, uint8_t out[64])
 {
-    deneb_sha256_t sha;
-    deneb_sha256_init(&sha);
+    FIXTURE_INIT(deneb_sha256_t, sha, deneb_sha256_init);
     deneb_sha256_update(&sha, bytes, length);
     deneb_sha256_final(&sha, out);
     memset(out + 32, 0, 32);
@@ -47,13 +46,13 @@ static const struct install_file_verifier other_key = {verify_fake, (void *)"oth
 
 static void envelope_with(const char *metadata, const char *digits)
 {
-    put(metadata, strlen(metadata));
+    append_bytes(&blob, metadata, strlen(metadata));
     char *length = fixture_text(21, "%08zu", strlen(metadata));
-    put(digits ? digits : length, 8);
-    put("DENEB002", 8);
+    append_bytes(&blob, digits ? digits : length, 8);
+    append_bytes(&blob, "DENEB002", 8);
     uint8_t signature[64];
-    sign_bytes(data, used, key, signature);
-    put(signature, 64);
+    sign_bytes(blob.data, blob.size, key, signature);
+    append_bytes(&blob, signature, 64);
 }
 
 static const char *metadata_for(const char *board, const char *os, const char *controller)
@@ -114,7 +113,7 @@ static void expect(const char *name, enum install_file_kind identified, enum ins
 
 static void store(const char *name)
 {
-    assert(!close(write_file(name, data, used)));
+    assert(!close(write_file(name, blob.data, blob.size)));
 }
 
 static void store_and_expect(const char *name, enum install_file_kind identified, enum install_file_kind final)
@@ -135,16 +134,16 @@ static void tar_member(const char *name, char type, size_t size, bool gnu, bool 
     header[156] = (unsigned char)type;
     memcpy(header + 257, gnu ? "ustar  " : "ustar\00000", 8);
     tar_checksum(header, corrupt);
-    put(header, sizeof(header));
+    append_bytes(&blob, header, sizeof(header));
     unsigned char block[512] = {0};
     for (size_t left = size; left; left -= left < 512 ? left : 512)
-        put(block, 512);
+        append_bytes(&blob, block, 512);
 }
 
 static void tar_end(void)
 {
     static const unsigned char zero[1024];
-    put(zero, sizeof(zero));
+    append_bytes(&blob, zero, sizeof(zero));
 }
 
 static void check_crc(void)
@@ -171,14 +170,14 @@ static void check_deneb(void)
     EXPECT_AFTER(verify_calls = 0, identify_from("update.deneb", -1) == INSTALL_FILE_DENEB_UNVERIFIED && !verify_calls);
 
     /* Damage anywhere in the signed bytes, including metadata digits. */
-    size_t offsets[] = {0, 40, 64, 100, used - 81, used - 76, used - 72, used - 1};
-    unsigned char *original = fixture_alloc(used);
-    memcpy(original, data, used);
+    size_t offsets[] = {0, 40, 64, 100, blob.size - 81, blob.size - 76, blob.size - 72, blob.size - 1};
+    unsigned char *original = fixture_alloc(blob.size);
+    memcpy(original, blob.data, blob.size);
     for (size_t i = 0; i < sizeof(offsets) / sizeof(*offsets); ++i) {
-        data[offsets[i]] ^= 1;
+        blob.data[offsets[i]] ^= 1;
         EXPECT_AFTER(store("damaged.deneb"), classify_named("damaged.deneb", &trusted, NULL) ==
-                     (offsets[i] == used - 72 ? INSTALL_FILE_UNKNOWN : INSTALL_FILE_DENEB_BAD_SIGNATURE));
-        memcpy(data, original, used);
+                     (offsets[i] == blob.size - 72 ? INSTALL_FILE_UNKNOWN : INSTALL_FILE_DENEB_BAD_SIGNATURE));
+        memcpy(blob.data, original, blob.size);
     }
     free(original);
 
@@ -186,11 +185,11 @@ static void check_deneb(void)
      * signature first. Nothing else is parsed. */
     payload("ultimaker_um2-connect");
     envelope_with(metadata_for("ultimaker,um2-connect", "1.10.0", "2022.4.4"), "99999999");
-    data[used - 1] ^= 1;
+    blob.data[blob.size - 1] ^= 1;
     store("bad-length.deneb");
     EXPECT_AFTER(verify_calls = 0, classify_named("bad-length.deneb", &trusted, NULL) == INSTALL_FILE_DENEB_BAD_SIGNATURE);
     assert(verify_calls == 1);
-    data[used - 1] ^= 1;
+    blob.data[blob.size - 1] ^= 1;
     store_and_expect("bad-length.deneb", INSTALL_FILE_DENEB_UNVERIFIED, INSTALL_FILE_WRONG_BOARD_OR_LAYOUT);
 
     /* Both the verdict without a report and the reason printed by the host checkers. */
@@ -216,29 +215,29 @@ static void check_deneb(void)
     ) {
         payload("ultimaker_um2-connect");
         if (damage[i].fwtool)
-            data[damage[i].offset] ^= damage[i].offset == 15 ? 0x40 : 1;
+            blob.data[damage[i].offset] ^= damage[i].offset == 15 ? 0x40 : 1;
         else
-            data[used - 12] ^= 1;
+            blob.data[blob.size - 12] ^= 1;
         if (damage[i].header) {
-            memset(data + 4, 0, 4);
-            set_be32(4, crc32_ieee(data, 64));
+            memset(blob.data + 4, 0, 4);
+            set_be32(4, crc32_ieee(blob.data, 64));
         }
         if (damage[i].fwtool)
-            set_be32(used - 12, crc32_ieee(data, used - 16) ^ 0xffffffffU);
+            set_be32(blob.size - 12, crc32_ieee(blob.data, blob.size - 16) ^ 0xffffffffU);
         envelope_with(metadata_for("ultimaker,um2-connect", "1.10.0", "2022.4.4"), NULL);
         store_and_expect("layout.deneb", INSTALL_FILE_DENEB_UNVERIFIED, INSTALL_FILE_WRONG_BOARD_OR_LAYOUT);
     }
 
     /* Truncated: the envelope is gone and so is the fwtool trailer. */
     signed_update("ultimaker_um2-connect", "ultimaker,um2-connect", "1.10.0", "2022.4.4");
-    used -= 10;
+    blob.size -= 10;
     store_and_expect("truncated.deneb", INSTALL_FILE_UNKNOWN, INSTALL_FILE_UNKNOWN);
-    used = 79;
+    blob.size = 79;
     store_and_expect("short.deneb", INSTALL_FILE_UNKNOWN, INSTALL_FILE_UNKNOWN);
 
     /* Oversized: larger than the firmware partition. Only the trailer is read. */
     signed_update("ultimaker_um2-connect", "ultimaker,um2-connect", "1.10.0", "2022.4.4");
-    store_sparse("oversized.deneb", FIRMWARE_LIMIT + 1, data, 64, data + used - 80, 80,
+    store_sparse("oversized.deneb", FIRMWARE_LIMIT + 1, blob.data, 64, blob.data + blob.size - 80, 80,
                  FIRMWARE_LIMIT + 1 - 80);
     verify_calls = 0;
     expect("oversized.deneb", INSTALL_FILE_WRONG_BOARD_OR_LAYOUT, INSTALL_FILE_WRONG_BOARD_OR_LAYOUT);
@@ -251,12 +250,12 @@ static void check_report(void)
 {
     struct install_file_report report;
     signed_update("ultimaker_um2-connect", "ultimaker,um2-connect", "1.10.0", "2022.4.4");
-    size_t signed_payload = used - 80 - strlen(metadata_for("ultimaker,um2-connect", "1.10.0", "2022.4.4"));
+    size_t signed_payload = blob.size - 80 - strlen(metadata_for("ultimaker,um2-connect", "1.10.0", "2022.4.4"));
     EXPECT_AFTER(store("update.deneb"), !*classify_reason("update.deneb", &report));
     assert(report.payload_size == signed_payload && report.kernel_size == 4);
     assert(!strcmp(report.os, "1.10.0") && !strcmp(report.controller, "2022.4.4"));
 
-    data[0] ^= 1;
+    blob.data[0] ^= 1;
     EXPECT_AFTER(store("update.deneb"), strstr(classify_reason("update.deneb", &report), "invalid signature"));
     assert(!report.payload_size && !*report.os);
 
@@ -269,7 +268,7 @@ static void check_report(void)
     assert(!strcmp(classify_reason("duplicate.deneb", &report), "invalid update metadata"));
 
     reset();
-    put("x", 1);
+    append_bytes(&blob, "x", 1);
     EXPECT_AFTER(store("tiny.bin"), !strcmp(classify_reason("tiny.bin", &report), "invalid update size"));
 
     FIXTURE_OUTPUT(char record[512], !install_file_metadata("1.10.0", "2022.4.4", record, sizeof(record)));
@@ -285,7 +284,7 @@ static const char *profile_reason(const char *json)
     payload_profile(json, 0);
     store("profile.bin");
     int fd = checked_fd(open("profile.bin", O_RDONLY | O_CLOEXEC));
-    const char *reason = install_file_check_layout(fd, used, NULL);
+    const char *reason = install_file_check_layout(fd, blob.size, NULL);
     assert(!close(fd));
     return reason;
 }
@@ -341,13 +340,13 @@ static void check_openwrt(void)
     /* A wrong file with the expected update name. */
     payload("onion_omega2p");
     store_and_expect("Deneb.deneb", INSTALL_FILE_RAW_OPENWRT, INSTALL_FILE_RAW_OPENWRT);
-    data[35] ^= 1;
+    blob.data[35] ^= 1;
     store_and_expect("damaged-header.bin", INSTALL_FILE_UNKNOWN, INSTALL_FILE_UNKNOWN);
     payload("onion_omega2p");
-    used -= 1;
+    blob.size -= 1;
     store_and_expect("truncated.bin", INSTALL_FILE_UNKNOWN, INSTALL_FILE_UNKNOWN);
     payload("onion_omega2p");
-    store_sparse("oversized.bin", FIRMWARE_LIMIT + 1, data, 64, data + used - 16, 16, FIRMWARE_LIMIT + 1 - 16);
+    store_sparse("oversized.bin", FIRMWARE_LIMIT + 1, blob.data, 64, blob.data + blob.size - 16, 16, FIRMWARE_LIMIT + 1 - 16);
     expect("oversized.bin", INSTALL_FILE_WRONG_BOARD_OR_LAYOUT, INSTALL_FILE_WRONG_BOARD_OR_LAYOUT);
 }
 
@@ -421,8 +420,8 @@ static void check_packages(void)
         reset();
         tar_member(other[i].name, other[i].type, other[i].size, false, other[i].corrupt);
         if (other[i].v7) {
-            memset(data + 257, 0, 8);
-            tar_checksum(data, 0);
+            memset(blob.data + 257, 0, 8);
+            tar_checksum(blob.data, 0);
         }
         tar_end();
         store_and_expect("other.deneb", INSTALL_FILE_UNKNOWN, INSTALL_FILE_UNKNOWN);
@@ -431,7 +430,7 @@ static void check_packages(void)
     tar_member("big.bin", '0', 4096, false, false);
     tar_member("update.sh", '0', 10, false, false);
     tar_end();
-    used = 1024;
+    blob.size = 1024;
     store_and_expect("truncated.deneb", INSTALL_FILE_UNKNOWN, INSTALL_FILE_UNKNOWN);
 }
 
@@ -439,11 +438,10 @@ static void check_unknown(void)
 {
     FOR_EACH_TEXT(text, "", "G28\nG1 X10\n", "DENEB002") {
         reset();
-        put(text, strlen(text));
+        append_bytes(&blob, text, strlen(text));
         store("file.gcode");
         int fd = checked_fd(open("file.gcode", O_RDONLY | O_CLOEXEC));
-        assert(install_file_classify(fd, &trusted, NULL) == INSTALL_FILE_UNKNOWN);
-        assert(!close(fd));
+        FINISH_HANDLE(fd, install_file_classify(fd, &trusted, NULL) == INSTALL_FILE_UNKNOWN);
     }
     assert(install_file_classify(-1, &trusted, NULL) == INSTALL_FILE_UNKNOWN);
     int dir = open(".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
@@ -463,7 +461,7 @@ static bool verify_then_grow(void *context, int fd, uint64_t length, const uint8
 static void check_change(void)
 {
     signed_update("ultimaker_um2-connect", "ultimaker,um2-connect", "1.10.0", "2022.4.4");
-    grow_fd = write_file("changing.deneb", data, used);
+    grow_fd = write_file("changing.deneb", blob.data, blob.size);
     const struct install_file_verifier changing = {verify_then_grow, (void *)key};
     int fd = checked_fd(open("changing.deneb", O_RDONLY | O_CLOEXEC));
     assert(install_file_classify(fd, &changing, NULL) == INSTALL_FILE_UNKNOWN);
@@ -519,7 +517,7 @@ static void check_usign(void)
     reset();
     for (int i = 0; i < 100064; ++i) {
         unsigned char byte = (unsigned char)(i * 7);
-        put(&byte, 1);
+        append_bytes(&blob, &byte, 1);
     }
     store("signed.bin");
     uint8_t signature[64];
@@ -534,7 +532,7 @@ static void check_usign(void)
     assert(!strcmp(text, "untrusted comment: deneb\n"
                          "RWQxMjM0NTY3OHJycnJycnJycnJycnJycnJycnJycnJycnJycnJycnJyAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=\n"));
     free(text);
-    EXPECT_AFTER(text = slurp("usign-message", &length), length == 100000 && !memcmp(text, data, length));
+    EXPECT_AFTER(text = slurp("usign-message", &length), length == 100000 && !memcmp(text, blob.data, length));
     free(text);
     /* usign's refusal, before or after reading the message, is a verdict. */
     assert(!usign_run("1", signature, &error) && !error);
@@ -553,9 +551,8 @@ static void check_usign(void)
     int fd = checked_fd(open("signed.bin", O_RDONLY | O_CLOEXEC));
     struct install_file_usign usign = {"./usign", "usign.pub", false};
     write_text("usign-status", "0");
-    fail_fd = fd;
-    EXPECT_AFTER(fail_from = 50000, !install_file_usign_verify(&usign, fd, 100000, signature) && usign.error);
-    fail_fd = -1;
+    WITH_OVERRIDE(fail_fd, fd, -1,
+        EXPECT_AFTER(fail_from = 50000, !install_file_usign_verify(&usign, fd, 100000, signature) && usign.error));
     assert(!close(fd));
     /* A missing program or a missing or malformed key. */
     FOR_FIXTURE_ROWS(i, keys, (const char *const),
@@ -570,24 +567,22 @@ static void check_usign(void)
             write_text("bad.pub", keys[i]);
         struct install_file_usign broken = {"./usign", i ? "bad.pub" : keys[0], false};
         fd = open("signed.bin", O_RDONLY | O_CLOEXEC);
-        assert(fd >= 0 && !install_file_usign_verify(&broken, fd, 100000, signature) && broken.error);
-        assert(!close(fd));
+        FINISH_HANDLE(fd, fd >= 0 && !install_file_usign_verify(&broken, fd, 100000, signature) && broken.error);
     }
     struct install_file_usign absent = {"./no-usign", "usign.pub", false};
     fd = open("signed.bin", O_RDONLY | O_CLOEXEC);
-    assert(fd >= 0 && !install_file_usign_verify(&absent, fd, 100000, signature) && absent.error);
-    assert(!close(fd));
+    FINISH_HANDLE(fd, fd >= 0 && !install_file_usign_verify(&absent, fd, 100000, signature) && absent.error);
 
     /* Through the classifier: the verdict comes from usign, and a check
      * that did not run is reported to the caller. */
     signed_update("ultimaker_um2-connect", "ultimaker,um2-connect", "1.10.0", "2022.4.4");
-    memcpy(data + used - 64, signature, 64);
+    memcpy(blob.data + blob.size - 64, signature, 64);
     store("usign.deneb");
     struct install_file_usign through = {"./usign", "usign.pub", false};
     const struct install_file_verifier verifier = {install_file_usign_verify, &through};
     write_text("usign-status", "0");
     assert(classify_named("usign.deneb", &verifier, NULL) == INSTALL_FILE_DENEB_SIGNED_VALID && !through.error);
-    EXPECT_AFTER(text = slurp("usign-message", &length), length == used - 64 && !memcmp(text, data, length));
+    EXPECT_AFTER(text = slurp("usign-message", &length), length == blob.size - 64 && !memcmp(text, blob.data, length));
     free(text);
     write_text("usign-status", "1");
     assert(classify_named("usign.deneb", &verifier, NULL) == INSTALL_FILE_DENEB_BAD_SIGNATURE && !through.error);
@@ -608,7 +603,7 @@ int main(void)
     check_report();
     check_profile();
     check_usign();
-    free(data);
+    free(blob.data);
     assert(!system("rm -rf -- \"$PWD\""));
     printf("PASS: install file classifier\n");
     return 0;

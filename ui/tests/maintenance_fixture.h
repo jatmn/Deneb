@@ -33,8 +33,7 @@ static inline void start_maintenance_ui(void)
 static inline void write_fixture(const char *name, const void *bytes, size_t length)
 {
     int fd = open(name, O_CREAT | O_WRONLY | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0600);
-    assert(fd >= 0 && write(fd, bytes, length) == (ssize_t)length);
-    assert(!close(fd));
+    FINISH_HANDLE(fd, fd >= 0 && write(fd, bytes, length) == (ssize_t)length);
 }
 
 static inline void script(const char *name, const char *body)

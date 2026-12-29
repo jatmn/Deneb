@@ -4,9 +4,7 @@
  * count a print or a move by hand as done then, and must never fault a controller that
  * works. */
 #define FAKE_EMPTY_QUEUE
-#include "../../common/tests/fixture_host.h"
 #include "fake_connect.h"
-#include "command_format.h"
 #include "manual_request.h"
 #include "material_workflow.h"
 
@@ -55,11 +53,6 @@ static bool arrived(const double end[3])
            fabs(f.steps[2] - end[2]) < 0.6;
 }
 
-static bool taken(const char *command)
-{
-    return command && fake_find(&f, 0, command) < f.count;
-}
-
 static void turn(void)
 {
     /* After its own stop it still heats when a command asks for it. */
@@ -68,9 +61,9 @@ static void turn(void)
             f.current[i] = f.target[i];
     if (++turns == stop_turn)
         fake_halt(&f);
-    if (taken(alone))
+    if (alone && fake_sent(&f, alone))
         svc.last_status_probe_ms = fake_now_ms;
-    if (taken(changes))
+    if (changes && fake_sent(&f, changes))
         f.slack = 5;
     fake_turn(&f, &svc, svc.material_drain_ms ? 1000 : turn_ms); /* a load takes minutes */
     said_done |= svc.status.manual_state == DENEB_MANUAL_COMPLETE;
@@ -94,7 +87,7 @@ static void request(const char *frame)
 {
     char reply[256];
     stop_at_fault();
-    if (fake_send(&svc, frame, reply, sizeof(reply))) {
+    if (IPC_REPLY(&svc, frame, reply)) {
         CHECK(f.stopped); /* the heater that it needs is off */
         longjmp(ended, 1);
     }
@@ -129,7 +122,7 @@ static void material(const char *action, int target)
 static void pause_print(bool stop_before_park)
 {
     start_print();
-    UNTIL(taken("G1 X40 Y40 E2"));
+    UNTIL(fake_sent(&f, "G1 X40 Y40 E2"));
     if (stop_before_park)
         fake_halt(&f);
     request("PAUSE<{}");
@@ -274,7 +267,7 @@ static void test_stopped_before(void)
                 f.late = late;
                 CHECK(!run_to_end(work) && !said_done);
                 check_noticed();
-                CHECK(!taken("G0 X20 Y20 Z0.3 F9000")); /* the first move of the job */
+                CHECK(!fake_sent(&f, "G0 X20 Y20 Z0.3 F9000")); /* the first move of the job */
                 /* A print does not heat. Material heats until the second of two regular
                  * requests, and one comes each second. */
                 CHECK(hot_turns <= (work < PRINTS ? 0 : 75));
@@ -399,11 +392,11 @@ static void test_stops_in_the_finish(void)
                     f.count = 0;
                 }
                 start_print();
-                UNTIL(taken("G28 X Y"));
+                UNTIL(fake_sent(&f, "G28 X Y"));
                 fake_halt(&f);
                 f.lose_report = f.reports + (unsigned)lost;
                 f.lose_reports = lost > 0;
-                UNTIL(taken("M84"));
+                UNTIL(fake_sent(&f, "M84"));
                 before = f.reports;
                 UNTIL(svc.status.state == DENEB_PRINT_STATE_COMPLETE);
             }
@@ -463,10 +456,12 @@ static void test_short_moves(void)
 static void test_no_false_alarm(void)
 {
     static const char wait[] = "M400\nM400\nM400\nM400\nM400\nM400\nM400\nM400\n";
-    static const struct {
+    static const int travel[] = {0, 70, 500};
+    char lines[1024];
+    FOR_FIXTURE_ROWS(i, jobs, (static const struct {
         const char *before, *after; /* a wait between them */
         const char *changes;
-    } jobs[] = {
+    }),
         {usual_job, ""},
         /* Another origin, home offsets and relative moves */
         {"M190 S60\nM109 S210\nG0 X20 Y20 Z0.3 F9000\nM400\nG92 X0 Y0\n", "G1 X40 Y40 E1 F1500\n"},
@@ -478,10 +473,7 @@ static void test_no_false_alarm(void)
         /* These can change the steps for a millimeter, or are not known. */
         {"M190 S60\nM109 S210\nM501\nG0 X20 Y20 Z0.3 F9000\n", "G1 X40 Y40 E1 F1500\n", "M501"},
         {"M190 S60\nM109 S210\nM42 P3 S1\nG0 X20 Y20 Z0.3 F9000\n", "", "M42 P3 S1"},
-    };
-    static const int travel[] = {0, 70, 500};
-    char lines[1024];
-    for (size_t i = 0; i < sizeof(jobs) / sizeof(jobs[0]); ++i) {
+    ) {
         for (int n = 0; n < 9; ++n) {
             snprintf(lines, sizeof(lines), "%s%s%s%s", jobs[i].before, wait, jobs[i].after, wait);
             job = lines;

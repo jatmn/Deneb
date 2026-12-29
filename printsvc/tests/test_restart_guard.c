@@ -10,15 +10,12 @@ static deneb_print_service_t svc;
 static int wire[2];
 static deneb_pending_job_file_state_t queue;
 
-deneb_pending_job_file_state_t __wrap_deneb_pending_job_file_state_default(void)
-{
-    return queue;
-}
+WRAP_RESPONSE(deneb_pending_job_file_state_t, deneb_pending_job_file_state_default, (void), queue)
 
 static int send_frame(const char *frame, const char *expected)
 {
     char reply[256];
-    int result = deneb_printsvc_ipc_handle_frame(&svc, frame, reply, sizeof(reply));
+    int result = IPC_REPLY(&svc, frame, reply);
     EXPECT_WHEN(expected, strstr(reply, expected));
     return result;
 }
@@ -27,8 +24,7 @@ static bool ready(void)
 {
     unsigned before = svc.flow.sent_count;
     int rc = send_frame("CHECK_COLD<{}", NULL);
-    assert(svc.flow.sent_count == before);
-    return !rc;
+    return FIXTURE_REPLY(svc.flow.sent_count == before, !rc);
 }
 
 static void start_probe(void)
@@ -48,8 +44,7 @@ static void reply_to_probe(const char *line, bool numbered)
     assert(write(wire[1], packet, strlen(packet)) == (ssize_t)strlen(packet));
     FIXTURE_OUTPUT(deneb_motion_runtime_t runtime, !deneb_service_context_motion_runtime(&svc, &runtime));
     EXPECT_POSITIVE(deneb_motion_runtime_poll(&runtime), !ready()); /* The position probe is still outstanding. */
-    while (deneb_flow_inflight(&svc.flow))
-        assert(deneb_flow_handle_response(&svc.flow, "ok", NULL) == 1);
+    acknowledge_inflight(&svc.flow, NULL);
 }
 
 static void sample(const char *line, bool numbered)
@@ -80,9 +75,8 @@ int main(void)
         "T0:50.04/0@0 B49.96/0@0\n",
         "T0:49.96/0@0 B50.04/0@0\n"
     ) {
-        char payload[1536];
         sample(rounded[i], true);
-        assert(deneb_status_serialize_payload(&svc.status, payload, sizeof(payload)) > 0);
+        FIXTURE_OUTPUT(char payload[1536], deneb_status_serialize_payload(&svc.status, payload, sizeof(payload)) > 0);
         assert(strstr(payload, "\"headTcur\":50.0,") && strstr(payload, "\"bedTcur\":50.0,"));
         assert(ready() == (i == 0));
     }
@@ -109,8 +103,7 @@ int main(void)
     BLOCKED(finish_cleanup_pending, 1);
     BLOCKED(status.head_t_set, 200);
     BLOCKED(status.bed_t_set, 60);
-    EXPECT_AFTER(svc.serial_ready = 0, !ready());
-    svc.serial_ready = 1;
+    EXPECT_OVERRIDE(svc.serial_ready, 0, 1, !ready());
     /* A hangup must invalidate the sample even if the descriptor is
      * usable again by the next request. */
     assert(ready());
@@ -145,7 +138,6 @@ int main(void)
     EXPECT_NEGATIVE(deneb_print_service_poll_motion(&svc), svc.status.fault && !ready());
     close(wire[1]);
     deneb_print_service_close(&svc);
-    assert(!unlink(DENEB_MAINTENANCE_LOCK));
-    assert(!chdir("..") && !rmdir(dir));
+    CLEAN_PATHS({unlink, DENEB_MAINTENANCE_LOCK}, {chdir, ".."}, {rmdir, dir});
     return 0;
 }
