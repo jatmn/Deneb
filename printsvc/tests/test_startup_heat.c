@@ -138,10 +138,10 @@ static void test_start(void)
  * that follows it counts. */
 static void test_garbled_number(void)
 {
-    for (unsigned i = 0; i < 6 * 8; ++i) {
-        start(i / 8, i % 2 ? 210 : 0, i % 2 ? 60 : 0);
-        DRIVE_VALUE(f.garbled, 1 + i % 8 / 2, wait_off(20000));
-        check_ready_and_stop();
+    for (unsigned i = 0; i < 6 * 2; ++i) {
+        start(i / 2, i % 2 ? 210 : 0, i % 2 ? 60 : 0);
+        DRIVE_VALUE(f.garbled, 4, wait_off(20000));
+        EXPECT_AFTER(check_ready_and_stop(), f.garbled == (i < 2 ? 4 : 3));
     }
 }
 

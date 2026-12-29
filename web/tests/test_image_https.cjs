@@ -4,8 +4,8 @@
 const assert = require('node:assert/strict');
 const { spawnSync } = require('node:child_process');
 const { X509Certificate, createPrivateKey, createHash, randomBytes } = require('node:crypto');
-const {countDescriptors, expectFields, expectJson, expectReplies, expectStatus,
-    consumeText, writeFixture, inject, signalExit, withFileSync} = require('./service_fixture.cjs');
+const {countDescriptors, expectFields, expectJson, expectReplies, expectStatus, privateResult,
+    consumeText, writeFixture, inject, primeRequest, afterUnlink, signalExit, withFileSync} = require('./service_fixture.cjs');
 const { once } = require('node:events');
 const fs = require('node:fs');
 const http = require('node:http');
@@ -93,12 +93,6 @@ function expectEach(status, ...operations) {
     return expectReplies(status, perform => perform(), operations, String);
 }
 
-function privateResult(reply, status, message) {
-    expectStatus(reply, status, message);
-    assert.match(reply.headers['cache-control'], /no-store/);
-    return JSON.parse(reply.data);
-}
-
 function expectOutcome(reply, status, outcome, message) {
     assert.equal(expectJson(reply, status, message).outcome, outcome);
 }
@@ -114,8 +108,7 @@ async function checkPreference({file, field, read, save}) {
     assert.equal((await save('on', {'Content-Type': 'application/json'})).status, 400);
     expectOutcome(await inject(root, 'fail-worker-start', () => save('on')), 503, 'rejected');
     // Exclusive creation also verifies that the rejected save left no preference file.
-    fs.writeFileSync(file, 'invalid\n', {flag: 'wx', mode: 0o600});
-    assert.equal(await read(), null);
+    assert.equal(await primeRequest(file, 'invalid\n', read, {flag: 'wx', mode: 0o600}), null);
     const blockedWrite = path.join(path.dirname(file), '.' + path.basename(file) + '.tmp');
     fs.mkdirSync(blockedWrite);
     expectBody(await save('on'), 503, {outcome: 'unknown'});
@@ -419,10 +412,8 @@ touch changed
     }
     fs.mkdirSync(path.dirname(usbPanel), {recursive: true});
     fs.symlinkSync(path.resolve(pages), usbPanel);
-    fs.writeFileSync(usbMarker('versions'), '');
-    await checkUsbRefusal('versions', 403);
-    fs.unlinkSync(usbMarker('versions'));
-    await checkUsbRefusal('jobs', 403);
+    await primeRequest(usbMarker('versions'), '', () => checkUsbRefusal('versions', 403));
+    await afterUnlink(usbMarker('versions'), () => checkUsbRefusal('jobs', 403));
     const reserve = () => adminText('upload', 'POST', 'reserve');
     const storage = admin + '/storage';
     const stored = (value, method = 'POST') => adminText('files', method, value);
@@ -594,16 +585,13 @@ touch changed
     await readProfile({nozzle_mm: '0.4', brand: 'Generic', material: 'PLA', color: 'Generic'});
     const chosen = 'aa55aa55-12ab-43cd-9999-123412340000';
     const entry = path.join(catalog, chosen + '.json');
-    fs.writeFileSync(path.join(root, 'profile-saved'), '');
-    await readProfile(null);
-    fs.writeFileSync(entry, JSON.stringify({guid: chosen, version: 1}));
-    await readProfile(null);
-    fs.writeFileSync(entry, JSON.stringify({guid: chosen, version: 2,
-        brand: 'Workshop', type: 'PETG', color: 'Blau'}));
-    await readProfile({nozzle_mm: '0.6', brand: 'Workshop', material: 'PETG', color: 'Blau'});
+    await inject(root, 'profile-saved', () => readProfile(null));
+    const workshop = version => JSON.stringify({guid: chosen, version, brand: 'Workshop', type: 'PETG', color: 'Blau'});
+    await primeRequest(entry, JSON.stringify({guid: chosen, version: 1}), () => readProfile(null));
+    await primeRequest(entry, workshop(2), () =>
+        readProfile({nozzle_mm: '0.6', brand: 'Workshop', material: 'PETG', color: 'Blau'}));
     await withFaults(['bad-nozzle', 'list-profile', 'profile-failed'], () => readProfile(null));
-    fs.unlinkSync(entry);
-    await readProfile(null);
+    await afterUnlink(entry, () => readProfile(null));
     fs.unlinkSync(path.join(root, 'profile-saved'));
     await expectReplies(400, wifi, ['none\nTest\n', 'ap\nTest\nSynthetic key', 'sae\n\nSynthetic key',
         'psk2\nx\nshort', fixture + '\nmore', fixture + '\0', 'sae\n' + 'é'.repeat(17) + '\nSynthetic key']);
@@ -618,8 +606,7 @@ touch changed
     assert.equal(fs.existsSync(path.join(root, 'committed-mode')), false);
     expectOutcome(await inject(root, 'missing-wireless', () => wifi(fixture)), 503, 'unknown');
     assert.equal(fs.existsSync(path.join(root, 'reload-called')), false);
-    fs.unlinkSync(path.join(root, 'missing-wireless'));
-    const applied = await wifi(fixture);
+    const applied = await afterUnlink(path.join(root, 'missing-wireless'), () => wifi(fixture));
     assert.equal(fs.statSync(path.join(root, 'etc/config/wireless')).mode & 0o7777, 0o600);
     assert.equal(fs.existsSync(path.join(root, 'reload-called')), true);
     assert.deepEqual(JSON.parse(applied.data), {saved: true, reload: true});
@@ -721,8 +708,7 @@ touch changed
         assert.match(expectJson(await submit(key, model, name), 400, name).message, /^Rename the file/);
     }
     assert.deepEqual(fs.readdirSync(path.join(root, 'spool')), []);
-    fs.writeFileSync(path.join(root, 'fail-metadata-read'), '');
-    assert.equal((await submit(key, model, 'x'.repeat(121) + '.gcode')).status, 503);
+    expectStatus(await inject(root, 'fail-metadata-read', () => submit(key, model, 'x'.repeat(121) + '.gcode')), 503);
     const withQueueLock = action => withLock(pendingPath + '.lock', '-xn', action);
     await withQueueLock(async () => expectStatus(await submit(key, model), 503));
     const accepted = expectStatus(await submit(key, model), 201, r => r.data);
@@ -740,8 +726,7 @@ touch changed
     const nextKey = await reserveKey();
     assert.notEqual(expectJson(await submit(nextKey, model, 'other.gcode'), 409).outcome, 'reservation_closed');
     // Simulate a completed job before retrying after a lost response.
-    fs.unlinkSync(pendingPath);
-    expectBody(await submit(key, model), 201, {replayed: true, accepted: true});
+    expectBody(await afterUnlink(pendingPath, () => submit(key, model)), 201, {replayed: true, accepted: true});
     assert.equal((await request(true, cluster)).data, '[]');
     assert.equal(fs.readdirSync(path.join(root, 'spool')).length, 1);
     assert.equal(commands(), 'JOB\n');
@@ -759,8 +744,7 @@ touch changed
     const spool = path.join(root, 'spool');
     const first = path.join(spool, listed[0].name);
     fs.renameSync(first, first + '.backup');
-    fs.writeFileSync(first, 'replacement');
-    assert.equal((await inspect(listed[0])).status, 409);
+    expectStatus(await primeRequest(first, 'replacement', () => inspect(listed[0])), 409);
     assert.equal((await remove(listed[0])).status, 409);
     assert.equal(fs.readFileSync(first, 'utf8'), 'replacement');
     assert.equal((await remove({...listed[0], name: '../file.gcode'})).status, 400);
@@ -795,8 +779,7 @@ touch changed
     await checkSample(';PRINT.MIN.X:bad\n;TIME:-1\n;material_guid:private\n;nozzle_size:99\n',
         {bounds: 'outside'});
     await checkSample(';material_guid:' + chosen + '\n', {material: chosen});
-    fs.writeFileSync(entry, JSON.stringify({guid: chosen, version: 1,
-        brand: 'Workshop', type: 'PETG', color: 'Blau'}));
+    fs.writeFileSync(entry, workshop(1));
     await checkSample(';material_guid:' + chosen + '\n', {material: 'Workshop PETG Blau'});
     fs.unlinkSync(entry);
     await checkSample(';'.repeat(131072) + '\n;TIME:456\n', unknown);
@@ -836,28 +819,25 @@ touch changed
         return {dev, ino, contents: fs.readFileSync(fd, 'utf8')};
     });
     const original = expectFields(savedFile(), {contents: model});
-    fs.writeFileSync(pendingPath, 'corrupt', {flag: 'wx'});
-    expectOutcome(await reprint(receipt, selection), 409, 'rejected');
+    const reprintSaved = () => reprint(receipt, selection);
+    expectOutcome(await primeRequest(pendingPath, 'corrupt', reprintSaved, {flag: 'wx'}), 409, 'rejected');
     fs.unlinkSync(pendingPath);
     // Registration must not roll back the saved file if the queue is locked.
     await withQueueLock(async () => {
-        expectOutcome(await reprint(receipt, selection), 503, 'rejected');
+        expectOutcome(await reprintSaved(), 503, 'rejected');
         assert.deepEqual(savedFile(), original);
     });
-    fs.writeFileSync(refusal, '', {flag: 'wx'});
-    const printed = await reprint(receipt, selection);
+    const printed = await primeRequest(refusal, '', reprintSaved, {flag: 'wx'});
     fs.unlinkSync(refusal);
     expectStatus(printed, 201, printed.data);
     async function queuedFile(name) {
         const [job] = expectJson(await request(true, cluster), 200);
         assert.ok(job);
-        assert.equal(job.name, name);
-        return job;
+        return expectFields(job, {name});
     }
     assert.notEqual((await queuedFile(selection.name)).uuid, JSON.parse(accepted.data).uuid);
     assert.equal((await reprint(await reserveKey(), selection)).status, 409);
-    fs.unlinkSync(pendingPath);
-    assert.deepEqual(JSON.parse((await reprint(receipt, selection)).data), {replayed: true, accepted: true});
+    assert.deepEqual(JSON.parse((await afterUnlink(pendingPath, reprintSaved)).data), {replayed: true, accepted: true});
     assert.equal(commands(), 'JOB\nJOB\nJOB\n');
     assert.deepEqual(savedFile(), original);
     // Lost service reply after accepting Print again. The original
@@ -887,18 +867,17 @@ touch changed
     for (const cause of ['lose-pending-reply', 'fail-receipt-save']) {
         const uncertain = await reserveKey();
         const before = commands();
-        fs.writeFileSync(path.join(root, 'spool', cause + '.gcode'), 'previous job\n');
+        const output = writeFixture(spool, cause + '.gcode', 'previous job\n');
         expectOutcome(await inject(root, cause, () => submit(uncertain, model, cause + '.gcode')), 503, 'unknown');
         const pending = await queuedFile(cause + '.gcode');
-        assert.equal(fs.readFileSync(path.join(root, 'spool', cause + '.gcode'), 'utf8'), model);
+        assert.equal(fs.readFileSync(output, 'utf8'), model);
         expectStatus(await submit(await reserveKey(), model, 'unrelated.gcode'), 409);
         // Emulate a native Cura action through the proxy.
         const again = expectJson(await request(true, cluster + '/' + pending.uuid + '/action',
             'PUT', JSON.stringify({action: 'continue'}), {'Content-Type': 'application/json'}), 200, r => r.data);
         assert.match(again.message, /unconfirmed/);
         assert.equal(commands(), before + 'JOB\n');
-        fs.unlinkSync(pendingPath);
-        expectOutcome(await submit(uncertain, model, cause + '.gcode'), 409, 'reservation_closed');
+        expectOutcome(await afterUnlink(pendingPath, () => submit(uncertain, model, cause + '.gcode')), 409, 'reservation_closed');
         assert.equal(commands(), before + 'JOB\n');
     }
     // Register real mismatches. A second browser or the panel can change
@@ -970,8 +949,7 @@ touch changed
         await reading({size: 7812500}, 'no_volume');
         await reading({ro: 1}, 'read_only');
         // An exclusive create fails if one of these readings had accepted the card.
-        fs.writeFileSync(receipt, 'b'.repeat(32), {mode: 0o600, flag: 'wx'});
-        assert.equal(await problem(), 'changed');
+        assert.equal(await primeRequest(receipt, 'b'.repeat(32), problem, {mode: 0o600, flag: 'wx'}), 'changed');
         await withLock(path.join(root, 'tmp/deneb-maintenance.lock'), '-xn', async () => {
             assert.equal(await problem(), 'unavailable');
         });
@@ -1049,8 +1027,7 @@ touch changed
     const hideAtLock = path.join(root, 'hide-pages-at-admin-lock');
     for (const {save, file} of [sound, policy]) {
         const before = fs.readFileSync(file, 'utf8');
-        fs.writeFileSync(hideAtLock, '');
-        assert.equal((await save(before === '1\n' ? 'off' : 'on')).status, 403);
+        expectStatus(await primeRequest(hideAtLock, '', () => save(before === '1\n' ? 'off' : 'on')), 403);
         assert.equal(fs.existsSync(hideAtLock), false);
         assert.equal(fs.readlinkSync(www), '../usr/share/deneb/empty');
         assert.equal(fs.readFileSync(file, 'utf8'), before);
@@ -1176,8 +1153,7 @@ touch changed
     for (const feature of usbFeatures) await checkUsbRefusal(feature, 401);
     await checkUsbFlags(true, {...web, ...session});
     await require('./check_usb.cjs')(root, request, {...web, ...session}, until);
-    fs.unlinkSync(usbPanel);
-    await checkUsbFlags(undefined, {...web, ...session});
+    await afterUnlink(usbPanel, () => checkUsbFlags(undefined, {...web, ...session}));
     // Stock Cura sends no Deneb credentials, even with a Web UI password.
     await curaSave(false, '', 3);
     await curaSave(false, '/', 4);
@@ -1433,8 +1409,7 @@ touch changed
     await restartApi();
     assert.equal(await checkCura(), 'authorized');
     const restored = await accessSession(next);
-    fs.writeFileSync(path.join(root, 'fail-auth-directory-sync'), '');
-    assertNotSaved(await request(true, setup, 'POST', body, restored), 'unknown');
+    assertNotSaved(await inject(root, 'fail-auth-directory-sync', () => request(true, setup, 'POST', body, restored)), 'unknown');
     assert.equal((await request(true, jobs, 'GET', '', restored)).status, 401);
     assert.equal(await checkCura(), 'unauthorized');
     await accessSession(body);

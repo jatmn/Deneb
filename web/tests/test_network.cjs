@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 'use strict';
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
 const {reportFailure, expectFields} = require('./service_fixture.cjs');
 const loadScripts = require('./load_scripts.cjs');
 const {atRoute, asyncRoute, delayedRequest, pendingReply, nextTurn,
@@ -10,7 +8,7 @@ const {atRoute, asyncRoute, delayedRequest, pendingReply, nextTurn,
 const { Blob } = require('node:buffer');
 
 const fields = Object.create(null);
-function field(id) { return fields[id] || (fields[id] = {hidden: true}); }
+const field = id => fields[id] ?? assert.fail('Missing page control: ' + id);
 const location = {protocol: 'http:'};
 let confirmed = false, admin = false, usb = false, clicked = false, blob, revoked;
 let reply = {saved: true, reload: true};
@@ -90,6 +88,8 @@ const context = {
     }
 };
 const client = loadScripts(context, 'ui', 'network').network;
+const {pages} = context.Deneb.ui;
+loadScripts.mountPage(fields, pages.jobs() + pages.settings() + pages.control(), () => ({hidden: true}));
 
 function recordPost(route, requests, respond) {
     context.Deneb.api.post = asyncRoute('/deneb/admin/' + route, body => {
@@ -376,19 +376,16 @@ async function run() {
             assert.equal(read(), undefined);
             assert.equal(result.textContent, 'web.' + id + '.reading');
             response.resolve(data);
-            await task;
-            assert(!button.disabled);
+            expectSettled(await task, () => !button.disabled);
             return result.textContent;
         }
         async function checkLate(sample, fresh) {
             const timeout = read();
-            advance(10000);
-            assert(signal.aborted);
+            expectNow(() => advance(10000), () => signal.aborted);
             response.resolve(sample);
             expectSettled(await timeout, () => result.textContent, 'web.' + id + '.failed');
             const stale = read(), late = response.resolve;
-            client.show(false);
-            assert(signal.aborted && field(id + '-card').hidden && !button.disabled);
+            expectNow(() => client.show(false), () => signal.aborted && field(id + '-card').hidden && !button.disabled);
             assert.equal(read(), undefined);
             assert.equal(result.textContent, '');
             client.show(true);
@@ -661,13 +658,11 @@ async function run() {
     const firstResult = inspection.resolve;
     assert.equal(inspect['aria-expanded'], 'true');
     assert.equal(info.textContent, 'web.files.busy');
-    inspect.onclick();
-    assert(readingSignal.aborted && info.hidden);
+    expectNow(() => inspect.onclick(), () => readingSignal.aborted && info.hidden);
     async function inspectFile(reply) {
         const task = inspect.onclick();
         inspection.resolve(reply);
-        await task;
-        assert(!info.hidden);
+        expectSettled(await task, () => !info.hidden);
         const output = info.textContent;
         expectNow(() => inspect.onclick(), () => info.textContent, '');
         return output;
@@ -692,7 +687,7 @@ async function run() {
         /nozzle · —\n.*material · —\n.*estimate · —\n.*bounds_unknown$/);
     // The service reports a missing declaration separately from a failed check.
     const translate = context.Deneb.i18n.t;
-    const english = JSON.parse(fs.readFileSync(path.join(__dirname, '../www/locales/en.json'), 'utf8'));
+    const english = require('../www/locales/en.json');
     context.Deneb.i18n.t = key => english[key] || key;
     assert.match(await inspectFile({...sampleFile, bounds: 'unknown'}), /declares no bounds\.$/);
     assert.match(await inspectFile({...sampleFile, bounds: 'outside'}),
@@ -703,8 +698,7 @@ async function run() {
         assert.equal(await inspectFile({...sampleFile, ...bad}), 'web.files.inspect_failed');
     }
     const stalledRead = inspect.onclick();
-    advance(10000);
-    assert(readingSignal.aborted);
+    expectNow(() => advance(10000), () => readingSignal.aborted);
     inspection.resolve(sampleFile);
     expectSettled(await stalledRead, () => info.textContent, 'web.files.inspect_failed');
     inspect.onclick();

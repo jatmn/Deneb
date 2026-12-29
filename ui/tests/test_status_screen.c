@@ -116,14 +116,17 @@ FIXTURE_SEQUENCE(void show_language(lv_display_t *display, size_t i),
     tick(display))
 
 /* Keep the refresh and the public labels from the same frame together. */
-static void expect_status(lv_display_t *display, const char *state, const char *file)
+static void check_frame_labels(const char *state, const char *file)
 {
-    tick(display);
     if (state)
         assert_label(state_label, state);
     if (file)
         assert_label(file_label, file);
 }
+
+FIXTURE_SEQUENCE(void expect_status(lv_display_t *display, const char *state, const char *file), display,
+    tick(display),
+    check_frame_labels(state, file))
 
 static void expect_readings(lv_display_t *display, const char *state, const char *file,
                             const char *nozzle, const char *bed)
@@ -166,7 +169,7 @@ static void check_pause_buttons(lv_display_t *display)
         int32_t end = -1;
         for (int b = 0; b < 3; ++b) {
             lv_area_t button = widget_bounds(buttons[b]);
-            lv_area_t text = widget_bounds(caption_of(buttons[b]));
+            lv_area_t text = widget_bounds(fitted_caption(buttons[b]));
             assert(lv_obj_is_visible(buttons[b]) && button.x1 > end && button.x2 < 320);
             assert(text.x1 >= button.x1 + 6 && text.x2 <= button.x2 - 6);
             assert(!lv_obj_is_disabled(buttons[b]));
@@ -491,7 +494,7 @@ static void check_notice(lv_display_t *display)
         assert_label(notice, languages[i].notice);
         assert_label(caption_of(run), languages[i].run);
         EXPECT_AFTER(lv_obj_update_layout(status_screen), lv_obj_get_width(notice) <= lv_obj_get_x(run));
-        assert(lv_obj_get_width(caption_of(run)) <= lv_obj_get_content_width(run));
+        fitted_caption(run);
 
         observed = (printer_state_t){.connected = true, .has_error = true};
         DRIVE_TEXT(observed.error_key, "controller_unavailable", expect_status(display, languages[i].offline, NULL));
@@ -581,8 +584,7 @@ int main(void)
     assert(!unlink(DENEB_ACTIVITY_PATH));
     EXPECT_SCREEN(tick(display), lv_obj_is_hidden(remote_badge));
 #endif
-    assert_label(state_label, WAIT_KEY);
-    assert_label(file_label, "status.no_file");
+    check_frame_labels(WAIT_KEY, "status.no_file");
     assert_label(progress_label, "0%");
 #ifdef DENEB_STATUS_ONLY
     assert(!pause_resume_btn && !stop_btn);
@@ -703,8 +705,7 @@ int main(void)
     DRIVE_VALUE(observed.connected, false, tick(display));
     assert_no_job_details();
 #ifndef DENEB_STATUS_ONLY
-    assert_label(state_label, "status.lost");
-    assert_label(file_label, "status.unknown_job");
+    check_frame_labels("status.lost", "status.unknown_job");
     EXPECT_FLAG(lv_obj_is_hidden(cloud_badge), true, lv_obj_is_hidden(warning_btn));
     SAMPLE_FIELDS(observed, connected, true, is_printing, false);
     DRIVE_VALUE(observed.progress, 0, expect_status(display, "status.idle", "status.unknown_job"));
@@ -782,8 +783,7 @@ int main(void)
     AFTER_DELAY(observed.last_update_ms, 1, EXPECT_SCREEN(tick(display), !lv_obj_is_disabled(stop_btn)));
     /* The answer was given. Another try does not ask again. */
     EXPECT_CLICK_WITH(stop_btn, reply, BACKEND_STOP_QUEUE_UNCLEARED, stops == 2 && lv_obj_is_disabled(stop_btn));
-    assert_label(state_label, "print.stopping");
-    assert_label(file_label, "print.queue_uncleared");
+    check_frame_labels("print.stopping", "print.queue_uncleared");
 #endif
     DRIVE_TEXT(observed.current_req, "Abort", expect_status(display, "status.cooling", NULL));
     assert_no_job_details();

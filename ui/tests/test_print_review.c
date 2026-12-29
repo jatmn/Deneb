@@ -1442,7 +1442,7 @@ static lv_area_t fitted_button(lv_obj_t *page, const char *key)
     FIXTURE_RESULT(lv_obj_t *target, find_button(page, locale_get(key)), target);
     lv_area_t area = panel_bounds(target, UI_HEADER_H);
     lv_obj_t *text = require_label(target, locale_get(key));
-    return FIXTURE_REPLY(lv_obj_get_width(text) <= lv_obj_get_content_width(target), area);
+    return FIXTURE_REPLY(fitted_caption(target) == text, area);
 }
 
 /* Delete stands apart from Start. Cancel takes its place on the next page,

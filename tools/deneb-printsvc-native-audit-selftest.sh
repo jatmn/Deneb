@@ -5,32 +5,56 @@
 
 set -eu
 
+# Integration runs in the source tree and sources this driver. The native
+# self-test also runs on its own, without a source tree or the .sh suffix.
+case ${0##*/} in
+    deneb-printsvc-integration-audit-selftest.sh|deneb-printsvc-integration-audit-selftest)
+        suite=integration ;;
+    *) suite=native ;;
+esac
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-TMP_DIR="${TMPDIR:-/tmp}/deneb-native-audit-selftest.$$"
-AUDIT="${SCRIPT_DIR}/deneb-printsvc-native-audit.sh"
+TMP_DIR="${TMPDIR:-/tmp}/deneb-$suite-audit-selftest.$$"
+case "$TMP_DIR" in /*) ;; *) TMP_DIR="$PWD/$TMP_DIR" ;; esac
+AUDIT="$SCRIPT_DIR/deneb-printsvc-$suite-audit"
+if [ -f "$AUDIT.sh" ]; then AUDIT="$AUDIT.sh"; fi
+
+# Never adopt or remove an existing directory when a PID is reused.
+mkdir -m 700 "$TMP_DIR"
+trap 'rm -rf "$TMP_DIR"' EXIT HUP INT TERM
+
+accept_fixture() {
+    sh "$AUDIT" "$2" "$3" > "$TMP_DIR/${4:-$1-valid}.log"
+    echo "PASS: valid $1 fixture accepted"
+}
+
+expect_failure() {
+    if sh "$AUDIT" "$2" "$3" > "$TMP_DIR/$1.out" 2>&1 || ! grep -q '^FAIL: ' "$TMP_DIR/$1.out"; then
+        cat "$TMP_DIR/$1.out"
+        echo "FAIL: expected $suite audit failure: $1" >&2
+        exit 1
+    fi
+    echo "PASS: expected $suite audit failure: $1"
+}
+
+# Give each rejection its own copy. Only the edit runs inside it, so an
+# edit failure stops the test before the audit can see a partial fixture.
+# reject_copy NAME LABEL MODE TEMPLATE COMMAND [ARG ...]
+reject_copy() {
+    fixture="$TMP_DIR/$1"
+    cp -R "$4" "$fixture"
+    (
+        cd "$fixture"
+        shift 4
+        "$@"
+    )
+    expect_failure "$2" "$3" "$fixture"
+}
+if [ "$suite" = integration ]; then return; fi
+
 RUNTIME_INVENTORY="${SCRIPT_DIR}/deneb-python-runtime-inventory.sh"
-
-if [ ! -f "$AUDIT" ]; then
-    AUDIT="${SCRIPT_DIR}/deneb-printsvc-native-audit"
-fi
-
 if [ ! -f "$RUNTIME_INVENTORY" ]; then
     RUNTIME_INVENTORY="${SCRIPT_DIR}/deneb-runtime-inventory"
 fi
-
-trap 'rm -rf "$TMP_DIR"' EXIT HUP INT TERM
-mkdir -p "$TMP_DIR"
-
-expect_failure() {
-    label="$1"
-    shift
-    if sh "$@" > "$TMP_DIR/$label.out" 2>&1 || ! grep -q '^FAIL: ' "$TMP_DIR/$label.out"; then
-        cat "$TMP_DIR/$label.out"
-        echo "FAIL: expected native audit failure: $label" >&2
-        exit 1
-    fi
-    echo "PASS: expected native audit failure: $label"
-}
 
 # Only the executable stand-ins run. Source and package excerpts stay data.
 write_script() {
@@ -251,38 +275,22 @@ EOF
 
 VALID="$TMP_DIR/valid"
 write_valid_package "$VALID"
-sh "$AUDIT" --package-dir "$VALID" >"$TMP_DIR/valid.log"
-echo "PASS: valid package fixture accepted"
+accept_fixture package --package-dir "$VALID" valid
 
 VALID_SOURCE="$TMP_DIR/source-valid"
 write_valid_source "$VALID_SOURCE"
-sh "$AUDIT" --source "$VALID_SOURCE" >"$TMP_DIR/source-valid.log"
-echo "PASS: valid source fixture accepted"
-
-# Give each rejection a private copy of the accepted tree. Run just the
-# fixture edit inside it, then call the real audit from the original directory.
-# reject_copy LABEL MODE TEMPLATE COMMAND [ARG ...]
-reject_copy() {
-    fixture="$TMP_DIR/$1"
-    cp -R "$3" "$fixture"
-    (
-        cd "$fixture"
-        shift 3
-        "$@"
-    )
-    expect_failure "$1" "$AUDIT" "$2" "$fixture"
-}
+accept_fixture source --source "$VALID_SOURCE"
 
 reject_source() {
     label="rejects_source_$1"
     shift
-    reject_copy "$label" --source "$VALID_SOURCE" "$@"
+    reject_copy "$label" "$label" --source "$VALID_SOURCE" "$@"
 }
 
 reject_package() {
     label="rejects_$1"
     shift
-    reject_copy "$label" --package-dir "$VALID" "$@"
+    reject_copy "$label" "$label" --package-dir "$VALID" "$@"
 }
 
 omit_lines() {
@@ -390,7 +398,7 @@ ARCHIVE_DIR="$TMP_DIR/archive-bad"
 cp -R "$VALID" "$ARCHIVE_DIR"
 touch "$ARCHIVE_DIR/stock_driver.py"
 (cd "$ARCHIVE_DIR" && tar cf "$TMP_DIR/archive-bad.deneb" .)
-expect_failure rejects_archive_driver_artifact "$AUDIT" --archive "$TMP_DIR/archive-bad.deneb"
+expect_failure rejects_archive_driver_artifact --archive "$TMP_DIR/archive-bad.deneb"
 
 # Coordinator dependency negative fixtures
 reject_source coord_port append_lines web/src/native_client.c 'const char *bad_port = "tcp://127.0.0.1:5565";'

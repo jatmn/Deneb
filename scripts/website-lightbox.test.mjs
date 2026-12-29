@@ -17,6 +17,8 @@ class ClassList extends Set {
   }
 }
 
+const append = (parent, ...args) => parent.appendChild(new FakeElement(...args));
+
 class FakeElement {
   constructor(tag, { class: className = '', hidden, value = '', href = '', ...attrs } = {}, text = '') {
     this.tagName = tag.toUpperCase();
@@ -118,18 +120,20 @@ class FakeElement {
   querySelectorAll(sel) { return [...this.descendants()].filter(node => node.matches(sel)); }
   querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
 
+  // The preview has static tags, double-quoted attributes and a single void tag, img.
+  // Use its own controls so a missing title or navigation button breaks the test.
   set innerHTML(html) {
     this.children = [];
-    if (html.includes('deneb-zoom-shell')) {
-      const shell = this.appendChild(new FakeElement('div', { class: 'deneb-zoom-shell' }));
-      shell.appendChild(new FakeElement('span', { class: 'deneb-zoom-title' }));
-      shell.appendChild(new FakeElement('span', { class: 'deneb-zoom-count' }));
-      shell.appendChild(new FakeElement('img'));
-      shell.appendChild(new FakeElement('p', { class: 'deneb-zoom-caption' }));
-      const nav = shell.appendChild(new FakeElement('div', { class: 'deneb-zoom-nav' }));
-      nav.appendChild(new FakeElement('button', { 'data-step': '-1' }));
-      nav.appendChild(new FakeElement('button', { 'data-step': '1' }));
+    const stack = [this];
+    for (const [, end, tag, source] of html.matchAll(/<(\/?)(\w+)([^>]*)>/g)) {
+      if (end) assert.equal(stack.pop().tagName, tag.toUpperCase());
+      else {
+        const child = append(stack.at(-1), tag, attributes(source));
+        if (tag !== 'img') stack.push(child);
+      }
     }
+    assert.equal(stack.length, 1);
+    assert.ok(this.querySelector('.deneb-zoom-shell'));
   }
 
   select() {}
@@ -165,7 +169,7 @@ function createHarness({ clipboard, hash = '', readyState = 'complete' } = {}) {
       return true;
     },
   });
-  document.body = document.appendChild(new FakeElement('body'));
+  document.body = append(document, 'body');
   const window = Object.assign(new FakeElement('window'), {
     location: { hash },
     setTimeout(fn) {
@@ -194,59 +198,59 @@ function createHarness({ clipboard, hash = '', readyState = 'complete' } = {}) {
   return { body: document.body, document, window, boot, flushTimers, downloads, execCalls };
 }
 
+function attributes(source) {
+  return Object.fromEntries(Array.from(source.matchAll(/(?:^|\s)([\w-]+)="([^"]*)"/g), ([, key, value]) => [key, value]));
+}
+
 function gallery(published = false) {
   const { body, boot } = createHarness();
-  const bar = body.appendChild(new FakeElement('div', { 'data-screen-filters': '' }));
+  const bar = append(body, 'div', { 'data-screen-filters': '' });
+  const groups = published ? Array.from(guide.matchAll(/data-filter="([^"]+)"/g), ([, name]) => [name, name])
+    : [['all', 'All', 'is-active'], ['printing', 'Printing'], ['settings', 'Settings']];
   const buttons = {};
-  function filter(group, label, attrs = {}) {
-    buttons[group] = bar.appendChild(new FakeElement('button', { 'data-filter': group, ...attrs }, label));
+  for (const [group, label, active] of groups) {
+    buttons[group] = append(bar, 'button', { 'data-filter': group, class: active }, label);
   }
-  if (published) {
-    for (const [, group] of guide.matchAll(/data-filter="([^"]+)"/g)) filter(group, group);
-  } else {
-    filter('all', 'All', { class: 'is-active' });
-    filter('printing', 'Printing');
-    filter('settings', 'Settings');
-  }
-  const search = bar.appendChild(new FakeElement('input', { 'data-screen-search': '' }));
-  const count = body.appendChild(new FakeElement('span', { 'data-screen-count': '' }));
-  const empty = !published && body.appendChild(new FakeElement('p', { 'data-screen-empty': '', hidden: true }));
-  const catalog = body.appendChild(new FakeElement('div', { class: 'deneb-catalog' }));
-  const cards = [];
-  function addCard(category, href, title, caption, zoomText, after) {
-    const card = catalog.appendChild(new FakeElement('article', { class: 'deneb-screen', 'data-category': category }));
-    const link = card.appendChild(new FakeElement('a', {
+  const search = append(bar, 'input', { 'data-screen-search': '' });
+  const count = append(body, 'span', { 'data-screen-count': '' });
+  const empty = !published && append(body, 'p', { 'data-screen-empty': '', hidden: true });
+  const catalog = append(body, 'div', { class: 'deneb-catalog' });
+  const articles = /<article class="deneb-screen" data-category="([^"]+)">([\s\S]*?)<\/article>/g;
+  const screens = published ? Array.from(guide.matchAll(articles), ([, category, inner]) => {
+    const [, source, zoom, after] = inner.match(/<a class="deneb-zoom" ([^>]*)>([\s\S]*?)<\/a>([\s\S]*)/);
+    const { href, 'data-title': title, 'data-caption': caption } = attributes(source);
+    assert.ok(href && title !== undefined && caption !== undefined, source);
+    // Only visible text participates in search. Keep attributes separate.
+    return [category, href, title, caption, visibleText(zoom), visibleText(after)];
+  }) : [
+    ['printing', '/images/screens/home.png', 'Home', 'Root menu'],
+    ['printing', '/images/screens/status.png', 'Status', 'Print progress'],
+    ['settings', '/images/screens/network.png', 'Network', 'Wi-Fi import'],
+  ];
+  const cards = screens.map(([category, href, title, caption, zoomText, after]) => {
+    const card = append(catalog, 'article', { class: 'deneb-screen', 'data-category': category });
+    const link = append(card, 'a', {
       class: 'deneb-zoom', href, 'data-title': title, 'data-caption': caption,
-    }, zoomText));
-    link.appendChild(new FakeElement('img'));
+    }, zoomText);
+    append(link, 'img');
     if (published) {
-      // Only visible text participates in search. Keep attributes separate.
-      card.appendChild(new FakeElement('div', {}, after));
+      append(card, 'div', {}, after);
     } else {
-      card.appendChild(new FakeElement('h3', {}, title));
-      card.appendChild(new FakeElement('p', {}, caption));
+      append(card, 'h3', {}, title);
+      append(card, 'p', {}, caption);
     }
-    cards.push({ card, link, href });
-  }
-  if (published) {
-    const articles = /<article class="deneb-screen" data-category="([^"]+)">([\s\S]*?)<\/article>/g;
-    for (const [, category, inner] of guide.matchAll(articles)) {
-      const [, attrs, zoomInner] = inner.match(/<a class="deneb-zoom" ([^>]*)>([\s\S]*?)<\/a>/);
-      const attr = name => attrs.match(new RegExp(name + '="([^"]*)"'))[1];
-      addCard(category, attr('href'), attr('data-title'), attr('data-caption'),
-        visibleText(zoomInner), visibleText(inner.slice(inner.indexOf('</a>') + 4)));
-    }
-  } else {
-    addCard('printing', '/images/screens/home.png', 'Home', 'Root menu');
-    addCard('printing', '/images/screens/status.png', 'Status', 'Print progress');
-    addCard('settings', '/images/screens/network.png', 'Network', 'Wi-Fi import');
-  }
+    return { card, link, href };
+  });
   boot();
   const dialog = body.children.find(c => c.tagName === 'DIALOG');
   assert.ok(dialog);
-  return { buttons, search, count, empty, cards, dialog,
-    titleEl: dialog.querySelector('.deneb-zoom-title'),
-    countEl: dialog.querySelector('.deneb-zoom-count'),
+  const titleEl = dialog.querySelector('.deneb-zoom-title');
+  const countEl = dialog.querySelector('.deneb-zoom-count');
+  function expectSlide(title, counter, group) {
+    assert.equal(titleEl.textContent, title, group);
+    assert.equal(countEl.textContent, counter, group);
+  }
+  return { buttons, search, count, empty, cards, dialog, titleEl, expectSlide,
     nextBtn: dialog.querySelector('[data-step="1"]') };
 }
 
@@ -259,15 +263,15 @@ function networkForms(kinds, options) {
 }
 
 function buildNetForm(body, kind) {
-  const root = body.appendChild(new FakeElement('div', { 'data-net-builder': kind }));
+  const root = append(body, 'div', { 'data-net-builder': kind });
   const presets = {};
   const presetNames = kind === 'wifi' ? ['wpa2', 'static', 'wpa3', 'open'] : ['static', 'full', 'dhcp'];
   for (const name of presetNames) {
-    presets[name] = root.appendChild(new FakeElement('button', {
+    presets[name] = append(root, 'button', {
       'data-preset': name,
       class: name === presetNames[0] ? 'is-active' : '',
       'aria-pressed': name === presetNames[0] ? 'true' : 'false',
-    }, name));
+    }, name);
   }
 
   const fields = {};
@@ -275,13 +279,13 @@ function buildNetForm(body, kind) {
     ? { ssid: 'MyHomeWiFi', password: 'MySecretPassword', encryption: 'auto', country: 'US', hostname: '', ip: '', netmask: '', gateway: '', dns: '', ntp: '' }
     : { hostname: '', ip: '192.168.1.100', netmask: '255.255.255.0', gateway: '192.168.1.1', dns: '8.8.8.8', ntp: '' };
   for (const [name, value] of Object.entries(fieldDefs)) {
-    fields[name] = root.appendChild(new FakeElement('input', { 'data-field': name, value }));
+    fields[name] = append(root, 'input', { 'data-field': name, value });
   }
 
-  const copyBtn = root.appendChild(new FakeElement('button', { 'data-builder-copy': '', 'data-label': 'Copy' }, 'Copy'));
-  const dlBtn = root.appendChild(new FakeElement('button', { 'data-builder-download': '' }, 'Download'));
-  const output = root.appendChild(new FakeElement('pre', { 'data-builder-output': '' }));
-  const status = root.appendChild(new FakeElement('p', { 'data-builder-status': '', hidden: true }));
+  const copyBtn = append(root, 'button', { 'data-builder-copy': '', 'data-label': 'Copy' }, 'Copy');
+  const dlBtn = append(root, 'button', { 'data-builder-download': '' }, 'Download');
+  const output = append(root, 'pre', { 'data-builder-output': '' });
+  const status = append(root, 'p', { 'data-builder-status': '', hidden: true });
   function edit(name, value, initial = {}) {
     for (const [key, preset] of Object.entries(initial)) fields[key].value = preset;
     fields[name].edit(value, name === 'encryption' ? 'change' : 'input');
@@ -305,31 +309,27 @@ function buildNetForm(body, kind) {
 
 test('lightbox opens, steps with prev/next and arrow keys, and hides nav for a single visible screen', () => {
   const g = gallery();
-  const { dialog, titleEl, countEl, nextBtn } = g;
-  const navEl = dialog.querySelector('.deneb-zoom-nav');
+  const navEl = g.dialog.querySelector('.deneb-zoom-nav');
   const ev = g.cards[0].link.dispatch('click');
   assert.equal(ev.defaultPrevented, true);
-  assert.equal(dialog.open, true);
-  assert.equal(titleEl.textContent, 'Home');
-  assert.equal(countEl.textContent, '1 / 3');
+  assert.equal(g.dialog.open, true);
+  g.expectSlide('Home', '1 / 3');
   assert.equal(navEl.hidden, false);
 
-  nextBtn.click();
-  assert.equal(titleEl.textContent, 'Status');
-  assert.equal(countEl.textContent, '2 / 3');
+  g.nextBtn.click();
+  g.expectSlide('Status', '2 / 3');
 
-  dialog.dispatch('keydown', { key: 'ArrowLeft' });
-  assert.equal(titleEl.textContent, 'Home');
+  g.dialog.dispatch('keydown', { key: 'ArrowLeft' });
+  assert.equal(g.titleEl.textContent, 'Home');
 
-  dialog.dispatch('click');
-  assert.equal(dialog.open, false);
+  g.dialog.dispatch('click');
+  assert.equal(g.dialog.open, false);
 
   // Filter down to a single screen and verify single-screen nav hides cleanly.
   g.buttons.settings.click();
   assert.equal(g.count.textContent, 'Showing 1 of 3');
   g.cards[2].link.dispatch('click');
-  assert.equal(titleEl.textContent, 'Network');
-  assert.equal(countEl.textContent, '');
+  g.expectSlide('Network', '');
   assert.equal(navEl.hidden, true);
 });
 
@@ -391,8 +391,7 @@ test('searching the published gallery for setup keeps every first-run screen in 
   ];
   for (const group of ['all', 'settings']) {
     const g = gallery(true);
-    const { dialog, titleEl, countEl, nextBtn } = g;
-    const captionEl = dialog.querySelector('.deneb-zoom-caption');
+    const captionEl = g.dialog.querySelector('.deneb-zoom-caption');
     g.buttons[group].click();
     g.search.edit('setup');
     const shown = g.cards.filter((c) => !c.card.hidden).map((c) => c.href);
@@ -401,11 +400,10 @@ test('searching the published gallery for setup keeps every first-run screen in 
 
     const first = shown.indexOf(wanted[0]);
     g.cards.find((c) => c.href === wanted[0]).link.dispatch('click');
-    assert.equal(dialog.open, true);
+    assert.equal(g.dialog.open, true);
     for (const [i, [, title]] of firstRun.entries()) {
-      if (i > 0) nextBtn.click();
-      assert.equal(titleEl.textContent, title, group);
-      assert.equal(countEl.textContent, `${first + i + 1} / ${shown.length}`, group);
+      if (i > 0) g.nextBtn.click();
+      g.expectSlide(title, `${first + i + 1} / ${shown.length}`, group);
       assert.match(captionEl.textContent, /setup/i, `${group}: ${title} zoom caption`);
     }
   }
@@ -416,10 +414,9 @@ test('the setup network card states the installed warning without the screenshot
   const [, warning] = locale.match(/\{"setup\.trust", "([^"]*)"\}/);
   const [, password] = warning.match(/default root password \((\w+)\)/);
   const g = gallery(true);
-  const { dialog } = g;
   const card = g.cards.find((c) => c.href === '/images/screens/setup-network.png');
   card.link.dispatch('click');
-  const zoom = dialog.querySelector('.deneb-zoom-caption').textContent;
+  const zoom = g.dialog.querySelector('.deneb-zoom-caption').textContent;
   const visible = card.card.children[1].textContent;
   for (const [where, text] of [['zoom caption', zoom], ['card text', visible]]) {
     assert.match(text, /anyone on the local network can send (print )?jobs/i, where);
@@ -596,56 +593,38 @@ test('wifi builder enforces WPA/WPA2 PSK format and normalizes tabbed DNS/NTP li
   }
 });
 
-test('OS fragment hash waits for DOMContentLoaded after deferred Hextra tabs init and handles hashchange', () => {
-  // Mirror production order: lightbox.js (defer in <head>) runs with readyState='interactive'
-  // BEFORE Hextra's main.js (defer in <body>) restores saved OS preference and attaches click handlers.
-  const h = createHarness({ hash: '#windows-with-debian-wsl-2', readyState: 'interactive' });
-  const scrolled = [];
-  const clicked = [];
-
+test('Fragment navigation waits for deferred tab handlers and follows hashchange', () => {
+  const linux = 'native-debianlinux';
+  const windows = 'windows-with-debian-wsl-2';
+  const h = createHarness({ hash: '#' + windows, readyState: 'interactive' });
+  const events = [];
   function addTab(index, label, id, heading) {
-    const tab = h.body.appendChild(new FakeElement('button', {
-      id: 'tabs-tab-' + index,
-      class: 'hextra-tabs-toggle',
-    }, label));
-    const panel = h.body.appendChild(new FakeElement('div', {
-      class: 'hextra-tabs-panel',
-      'aria-labelledby': tab.getAttribute('id'),
-    }));
-    const anchor = panel.appendChild(new FakeElement('h3', { id }, heading));
-    anchor.scrollIntoView = () => { scrolled.push(id); };
-    return tab;
+    const key = 'tabs-tab-' + index;
+    const button = append(h.body, 'button', { id: key, class: 'hextra-tabs-toggle' }, label);
+    const panel = append(h.body, 'div', { class: 'hextra-tabs-panel', 'aria-labelledby': key });
+    const anchor = append(panel, 'h3', { id }, heading);
+    anchor.scrollIntoView = () => events.push(['scroll', id]);
+    button.addEventListener('click', () => events.push(['click', id]));
+    return button;
   }
-  const tabLinux = addTab(0, 'Native Debian / Linux', 'native-debianlinux', 'Native Debian/Linux');
-  const tabWin = addTab(1, 'Windows PowerShell', 'windows-with-debian-wsl-2', 'Windows with Debian WSL 2');
-  tabLinux.setAttribute('data-state', 'selected');
-
-  // 1. lightbox.js executes first (before Hextra installs tab handlers) -> must NOT click yet.
+  const tabs = [
+    addTab(0, 'Native Debian / Linux', linux, 'Native Debian/Linux'),
+    addTab(1, 'Windows PowerShell', windows, 'Windows with Debian WSL 2'),
+  ];
+  const select = active => tabs.forEach(tab => tab.setAttribute('data-state', tab === active ? 'selected' : ''));
+  tabs[0].setAttribute('data-state', 'selected');
   h.boot();
-  assert.deepEqual(clicked, []);
-  assert.deepEqual(scrolled, []);
+  assert.deepEqual(events, []);
 
-  // 2. Hextra's tabs.js runs next: restores saved Linux tab and installs click listeners.
-  tabLinux.setAttribute('data-state', 'selected');
-  tabWin.setAttribute('data-state', '');
-  for (const [tab, name, other] of [[tabLinux, 'linux', tabWin], [tabWin, 'windows', tabLinux]]) {
-    tab.addEventListener('click', () => {
-      clicked.push(name);
-      tab.setAttribute('data-state', 'selected');
-      other.setAttribute('data-state', '');
-    });
+  // Hextra restores its selection and attaches handlers after the deferred site script.
+  select(tabs[0]);
+  for (const tab of tabs) tab.addEventListener('click', () => select(tab));
+  function expectNavigation(target, event, index, id) {
+    target.dispatch(event);
+    assert.deepEqual(events.splice(0), [['click', id], ['scroll', id]]);
+    assert.equal(tabs[index].getAttribute('data-state'), 'selected');
   }
-
-  // 3. DOMContentLoaded fires after all deferred scripts -> activates Windows tab and scrolls.
-  h.document.dispatch('DOMContentLoaded');
-  assert.deepEqual(clicked, ['windows']);
-  assert.deepEqual(scrolled, ['windows-with-debian-wsl-2']);
-  assert.equal(tabWin.getAttribute('data-state'), 'selected');
-
-  // 4. Subsequent hashchange switches back to Linux tab and scrolls to Linux anchor.
-  h.window.location.hash = '#native-debianlinux';
-  h.window.dispatch('hashchange');
-  assert.deepEqual(clicked, ['windows', 'linux']);
-  assert.deepEqual(scrolled, ['windows-with-debian-wsl-2', 'native-debianlinux']);
-  assert.equal(tabLinux.getAttribute('data-state'), 'selected');
+  expectNavigation(h.document, 'DOMContentLoaded', 1, windows);
+  h.window.location.hash = '#' + linux;
+  expectNavigation(h.window, 'hashchange', 0, linux);
 });

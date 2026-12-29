@@ -26,12 +26,21 @@ function writeFixture(dir, name, contents, options) {
     return file;
 }
 
-// Arm a fault before calling the API. Some markers are consumed by the
-// fixture, others remain for a later assertion or explicit cleanup.
-function inject(root, flag, send) {
-    writeFixture(root, flag, '');
+// Publish the worker's input before dispatch, with no intervening promise
+// turn. Keep the record for the worker or an explicit postcondition.
+function primeRequest(file, data, send, options) {
+    fs.writeFileSync(file, data, options);
     return send();
 }
+
+// An absent record is itself an input. ENOENT during the transition must
+// fail the test rather than silently dispatching against an old snapshot.
+function afterUnlink(file, send) {
+    fs.unlinkSync(file);
+    return send();
+}
+
+const inject = (root, flag, send) => primeRequest(path.join(root, flag), '', send);
 
 // Use the same open file for checks and I/O, even if its name is replaced.
 function withFileSync(file, flags, inspect) {
@@ -136,6 +145,12 @@ function expectJson(reply, status, message) {
     return JSON.parse(expectStatus(reply, status, message).data);
 }
 
+function privateResult(reply, status, message) {
+    expectStatus(reply, status, message);
+    assert.match(reply.headers['cache-control'], /no-store/);
+    return JSON.parse(reply.data);
+}
+
 // Raw replies for the local API, UTF-8 for the tracked proxy. A split
 // upload must not start its response deadline until its last write.
 function startReply(options, timeout, message, {trackSocket, encoding} = {}) {
@@ -182,7 +197,7 @@ function reportFailure(error) {
 }
 
 module.exports = {
-    reportFailure, expectFields, expectJson, expectReplies, expectStatus,
-    fixtureRoot, consumeText, writeFixture, inject, countDescriptors, listenLocal, unusedPort, withFileSync, pollEvery,
+    reportFailure, expectFields, expectJson, expectReplies, expectStatus, privateResult,
+    fixtureRoot, consumeText, writeFixture, primeRequest, afterUnlink, inject, countDescriptors, listenLocal, unusedPort, withFileSync, pollEvery,
     signalExit, startService, stopService, startReply, localReply, previewCertificate
 };

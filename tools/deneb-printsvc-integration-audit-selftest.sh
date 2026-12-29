@@ -5,32 +5,8 @@
 
 set -eu
 
-SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-TMP_DIR="${TMPDIR:-/tmp}/deneb-integration-audit-selftest.$$"
-AUDIT="${SCRIPT_DIR}/deneb-printsvc-integration-audit.sh"
-
-if [ ! -f "$AUDIT" ]; then
-    AUDIT="${SCRIPT_DIR}/deneb-printsvc-integration-audit"
-fi
-
-trap 'rm -rf "$TMP_DIR"' EXIT HUP INT TERM
-mkdir -p "$TMP_DIR"
-
-accept_fixture() {
-    sh "$AUDIT" "$2" "$3" > "$TMP_DIR/$1-valid.log"
-    echo "PASS: valid $1 fixture accepted"
-}
-
-expect_failure() {
-    label="$1"
-    shift
-    if sh "$@" > "$TMP_DIR/$label.out" 2>&1 || ! grep -q '^FAIL: ' "$TMP_DIR/$label.out"; then
-        cat "$TMP_DIR/$label.out"
-        echo "FAIL: expected integration audit failure: $label" >&2
-        exit 1
-    fi
-    echo "PASS: expected integration audit failure: $label"
-}
+# shellcheck source=tools/deneb-printsvc-native-audit-selftest.sh
+. "$(dirname "$0")/deneb-printsvc-native-audit-selftest.sh"
 
 # Exercise the actual integration rows, includes and call sites. Only copy
 # the audited inputs so every negative case can edit its own private tree.
@@ -45,24 +21,22 @@ for file in docs/PRINTSVC_INTEGRATION_AUDIT.md common/print/printer_status_respo
 done
 accept_fixture source --source "$VALID_SOURCE"
 
-# Start every refusal from the accepted tree. A failed fixture edit must stop
-# the self-test before the audit runs.
 reject_edit() {
-    tree="$TMP_DIR/$1"
-    cp -R "$VALID_SOURCE" "$tree"
+    reject_copy "$1" "rejects_$1" --source "$VALID_SOURCE" edit_source "$@"
+}
+edit_source() {
     case $3 in
-        append) printf '%s\n' "$4" >> "$tree/$2" ;;
-        replace) printf '%s\n' "$4" > "$tree/$2" ;;
-        omit) sed "/$4/d" "$VALID_SOURCE/$2" > "$tree/$2" ;;
-        append_fn) printf 'const char *bad_%s(void) { return %s; }\n' "$4" "$5" >> "$tree/$2" ;;
-        sed) sed "$4" "$VALID_SOURCE/$2" > "$tree/$2" ;;
+        append) printf '%s\n' "$4" >> "$2" ;;
+        replace) printf '%s\n' "$4" > "$2" ;;
+        omit) sed "/$4/d" "$VALID_SOURCE/$2" > "$2" ;;
+        append_fn) printf 'const char *bad_%s(void) { return %s; }\n' "$4" "$5" >> "$2" ;;
+        sed) sed "$4" "$VALID_SOURCE/$2" > "$2" ;;
         *) echo "Unknown fixture edit: $3" >&2; exit 1 ;;
     esac
-    if cmp -s "$tree/$2" "$VALID_SOURCE/$2"; then
+    if cmp -s "$2" "$VALID_SOURCE/$2"; then
         echo "FAIL: fixture edit did not match: $1" >&2
         exit 1
     fi
-    expect_failure "rejects_$1" "$AUDIT" --source "$tree"
 }
 
 reject_edit missing_doc_row docs/PRINTSVC_INTEGRATION_AUDIT.md sed \
@@ -98,7 +72,7 @@ accept_fixture package --package-dir "$VALID_PACKAGE"
 
 MISSING_PACKAGE_TOOL="$TMP_DIR/package-missing-tool"
 mkdir -p "$MISSING_PACKAGE_TOOL"
-expect_failure rejects_missing_package_tool "$AUDIT" --package-dir "$MISSING_PACKAGE_TOOL"
+expect_failure rejects_missing_package_tool --package-dir "$MISSING_PACKAGE_TOOL"
 
 (cd "$VALID_PACKAGE" && tar cf "$TMP_DIR/archive-valid.deneb" .)
 accept_fixture archive --archive "$TMP_DIR/archive-valid.deneb"

@@ -101,6 +101,10 @@ FIXTURE_READING(off_t bytes(const char *path),
 
 FIXTURE_PROBE(bool contains(const char *path, const char *marker), fixture_contains(path, marker, false))
 
+FIXTURE_READING(FILE *padded_record(FILE *file, const char *text, long last),
+    CHECK_THEN(file && fputs(text, file) >= 0, EXPECT_RESULT(fseek(file, last, SEEK_SET), 0, fputc('\n', file) >= 0)),
+    file)
+
 #ifdef DENEB_STORAGE_SESSION
 #define main session_main
 #include "../src/storage_session.c"
@@ -194,8 +198,7 @@ static void expect_probe_failure(unsigned failed_sync, const char *expected)
 
 static void failed_open_tests(void)
 {
-    FIXTURE_RESULT(FILE *file, fopen(CURRENT, "wx"), file && fputs(DENEB_SD_LOG_HEADER, file) >= 0);
-    assert(!fseek(file, 4096, SEEK_SET) && fputc('\n', file) >= 0 && !fclose(file));
+    assert(!fclose(padded_record(fopen(CURRENT, "wx"), DENEB_SD_LOG_HEADER, 4096)));
     assert(!close(open(PREVIOUS, O_WRONLY | O_CREAT | O_EXCL, 0600)));
     unsigned before = open_fds();
     /* The first pin succeeds but the empty previous file is refused. */
@@ -226,14 +229,12 @@ static void session_tests(void)
     assert(!chmod(LOGS, 0700) && !unlink(orphan));
     assert(!close(open(orphan, O_WRONLY | O_CREAT | O_EXCL, 0600)));
     const off_t probe_size = sizeof(first_probe) - sizeof(DENEB_SD_LOG_HEADER);
-    for (unsigned i = 1; i <= 3; i++) {
-        expect_probe_failure(i, i == 1 ? "log_probe=failed\n" : "log_probe=unconfirmed\n");
-        if (i == 1) {
-            assert(fixture_missing(CURRENT));
-        } else {
-            EXPECT_FILE_TEXT(CURRENT, sizeof(first_probe), first_probe);
-            EXPECT_WHEN(i == 2, !unlink(CURRENT));
-        }
+    expect_probe_failure(1, "log_probe=failed\n");
+    assert(fixture_missing(CURRENT));
+    for (unsigned i = 2; i <= 3; i++) {
+        expect_probe_failure(i, "log_probe=unconfirmed\n");
+        EXPECT_FILE_TEXT(CURRENT, sizeof(first_probe), first_probe);
+        EXPECT_WHEN(i == 2, !unlink(CURRENT));
     }
     assert(!bytes(orphan) && !unlink(orphan));
     /* A direct append is already visible before even its first sync. */
@@ -669,6 +670,7 @@ int main(void)
     assert(!chmod(LOGS, 0700));
 
     put("unrelated", "not a log");
+    static const char opening[] = DENEB_SD_LOG_HEADER "event=log_open component=deneb-printsvc\n";
     const char *slots[] = {CURRENT, PREVIOUS};
     for (size_t i = 0; i < 2; ++i) {
         /* A reserved name alone cannot establish ownership on reused media. */
@@ -681,8 +683,7 @@ int main(void)
         assert(!unlink(slots[i]) && access(CURRENT, F_OK));
         EXPECT_RESULT(symlink("../../unrelated", slots[i]), 0, !attempt() && !unlink(slots[i]));
         /* A valid record still must not authorize writing a second name. */
-        static const char original[] = DENEB_SD_LOG_HEADER "event=log_open component=deneb-printsvc\n";
-        put("retained", original);
+        put("retained", opening);
         off_t before = bytes("retained");
         assert(!rename("retained", slots[i]));
         int dir = open(LOGS, O_RDONLY | O_DIRECTORY);
@@ -693,10 +694,10 @@ int main(void)
         assert(!close(dir) && !close(fd));
         EXPECT_RESULT(chmod(slots[i], 0644), 0, !attempt() && bytes(slots[i]) == before);
         assert(!stat(slots[i], &st) && (st.st_mode & 0777) == 0644);
-        char after[sizeof(original)];
+        char after[sizeof(opening)];
         fd = open(slots[i], O_RDONLY | O_NOFOLLOW);
-        assert(fd >= 0 && read(fd, after, sizeof(after)) == (ssize_t)sizeof(original) - 1);
-        assert(!memcmp(after, original, sizeof(original) - 1) && !close(fd));
+        assert(fd >= 0 && read(fd, after, sizeof(after)) == (ssize_t)sizeof(opening) - 1);
+        assert(!memcmp(after, opening, sizeof(opening) - 1) && !close(fd));
         assert(!chmod(slots[i], 0600) && !rename(slots[i], "retained"));
         EXPECT_RESULT(link("retained", slots[i]), 0, !attempt() && !unlink(slots[i]));
         assert(bytes("retained") == before && !unlink("retained"));
@@ -709,9 +710,7 @@ int main(void)
     /* Leave room for the header during tail recovery. Both generations
      * must still be recognized on the next independent open. */
     for (size_t i = 0; i < 2; ++i) {
-        FILE *large = fopen(slots[i], "wx");
-        assert(large && fputs(DENEB_SD_LOG_HEADER "old record\n", large) >= 0);
-        assert(!fseek(large, 16 * 1024, SEEK_SET) && fputc('\n', large) >= 0);
+        FILE *large = padded_record(fopen(slots[i], "wx"), DENEB_SD_LOG_HEADER "old record\n", 16 * 1024);
         EXPECT_RANGE(int, line, 0, 256, fputs("retained record\n", large) >= 0);
         assert(!fseek(large, GENERATION + 100, SEEK_SET));
         assert(fputs("\nlast complete record\npartial", large) >= 0 && !fclose(large));
@@ -735,16 +734,13 @@ int main(void)
     }
 
     /* A full current file rotates on the next event, even after restart. */
-    FILE *full = fopen(CURRENT, "w");
-    assert(full && fputs(DENEB_SD_LOG_HEADER "event=log_open component=deneb-printsvc\n", full) >= 0);
-    EXPECT_RESULT(fseek(full, GENERATION - 1, SEEK_SET), 0, fputc('\n', full) >= 0 && !fclose(full));
+    assert(!fclose(padded_record(fopen(CURRENT, "w"), opening, GENERATION - 1)));
     assert(!close(open(PREVIOUS, O_WRONLY | O_CREAT | O_EXCL, 0600)));
     CHECK_AND_UNLINK(PREVIOUS, !attempt() && bytes(CURRENT) == GENERATION && !bytes(PREVIOUS));
 #ifdef DENEB_STORAGE_SESSION
     /* At the pre-rotation sync, swap a valid-looking file into each slot.
      * Cover both an absent backup and one that passed the initial check. */
-    const char *targets[] = {PREVIOUS, PREVIOUS, CURRENT};
-    for (size_t i = 0; i < 3; ++i) {
+    FOR_FIXTURE_ROWS(i, targets, (const char *const), PREVIOUS, PREVIOUS, CURRENT) {
         if (i == 1) {
             put_text(PREVIOUS, "wx", DENEB_SD_LOG_HEADER "prior\n");
         }
@@ -769,22 +765,19 @@ int main(void)
     assert(bytes(CURRENT) > 0 && bytes(CURRENT) <= GENERATION);
     assert(bytes(PREVIOUS) == GENERATION && contains(PREVIOUS, "event=log_open"));
     /* Rotate only after the first new record has been staged. */
-    full = fopen(CURRENT, "r+");
-    assert(full && !fseek(full, 0, SEEK_END) && fputs("second generation\n", full) >= 0);
-    EXPECT_RESULT(fseek(full, GENERATION - 1, SEEK_SET), 0, fputc('\n', full) >= 0 && !fclose(full));
+    FILE *full = fixture_stream(CURRENT, "r+");
+    EXPECT_RESULT(fseek(full, 0, SEEK_END), 0, !fclose(padded_record(full, "second generation\n", GENERATION - 1)));
 #ifdef DENEB_STORAGE_SESSION
     struct stat pinned[2];
-    EXPECT_RANGE(size_t, i, 0, 2, !stat(slots[i], &pinned[i]));
+    EXPECT_TABLE(i, slots, !stat(slots[i], &pinned[i]));
     /* Fail staging, each rename, and each sync through publication. */
     for (unsigned step = 0; step <= 6; ++step) {
         SAMPLE_PAIR(fail_write, step == 0, fail_move, step <= 3 ? step : 0);
         syncs = 0;
         EXPECT_OVERRIDE(fail_sync, step > 3 ? step - 3 : 0, 0, !attempt() && !fail_move && syncs >= fail_sync);
         fail_write = false;
-        for (size_t i = 0; i < 2; ++i) {
-            struct stat st;
-            EXPECT_FLAG(!stat(slots[i], &st) && st.st_ino == pinned[i].st_ino, true, st.st_size == GENERATION);
-        }
+        RUN_TABLE(i, slots,
+            EXPECT_PATH_INFO(slots[i], st, st.st_ino == pinned[i].st_ino && st.st_size == GENERATION));
         assert(contains(CURRENT, "second generation"));
         assert(contains(PREVIOUS, "event=log_open") && !contains(PREVIOUS, "second generation"));
     }

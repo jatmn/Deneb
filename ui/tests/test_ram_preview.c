@@ -417,20 +417,16 @@ static void wait_step(long long deadline, const screen_ops_t *screen)
         screen->refresh();
 }
 
-/* The real clock still runs while a child is held by the fixture. */
-#define WAIT_FOR_READER(pending, retry_error) do { \
-    const long long deadline = test_ms() + 5000; \
-    while (pending) { \
-        assert((errno == (retry_error) || errno == EINTR) && #pending); \
-        wait_step(deadline, NULL); \
-    } \
-} while (0)
-
 #define POLL_SCREEN(timeout, screen, pending) do { \
     const long long deadline = test_ms() + (timeout); \
     while (pending) \
         wait_step(deadline, screen); \
 } while (0)
+
+/* The real clock still runs while a child is held by the fixture. */
+#define WAIT_FOR_READER(pending, retry_error) \
+    POLL_SCREEN(5000, NULL, (pending) && \
+                FIXTURE_REPLY((errno == (retry_error) || errno == EINTR) && #pending, true))
 
 #define RELEASE_READER(pending) \
     INPUT_STEP(delay_reap, false, POLL_SCREEN(5000, &screen_print, pending))
@@ -1103,8 +1099,8 @@ static void check_admin_text(void)
             lv_label_set_text(ssh_line, locale_get(on ? "preview.ssh_check" : "preview.ssh_off"));
             lv_label_set_text_fmt(web_line, "%s    %s", locale_get("admin.web_ui"),
                                   locale_get(on ? "admin.on" : "admin.off"));
-            EXPECT_AFTER(lv_obj_update_layout(page), lv_obj_get_width(ssh_line) <= lv_obj_get_content_width(ssh));
-            assert(lv_obj_get_width(web_line) <= lv_obj_get_content_width(web));
+            EXPECT_AFTER(lv_obj_update_layout(page), fitted_caption(ssh) == ssh_line);
+            assert(fitted_caption(web) == web_line);
         }
     }
     language("en");

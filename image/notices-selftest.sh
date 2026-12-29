@@ -11,6 +11,30 @@
 # usage: image/notices-selftest.sh
 
 set -euo pipefail
+
+# name version license recipe archive [origin changed]
+# Hash the current archives once per table. The inventory checks APK query
+# order separately, so leave sorting to the consumer.
+package_records() {
+    local hashes
+    hashes=$(cd "$1" && sha256sum -- *)
+    jq -Rn --arg hashes "$hashes" '
+        ($hashes | split("\n") | map(split("  ") | {(.[1]): .[0]}) | add) as $sha |
+        [inputs | split(" ") |
+         {name:.[0], version:.[1], arch:"mipsel_24kc", license:(.[2] | gsub("_"; " ")),
+          recipe:.[3], archive:.[4], origin:.[5], changed:((.[6] // "false") | fromjson)} |
+         if .archive == "-" then .archive = null | .sha256 = null
+         else .sha256 = ($sha[.archive] // error("missing archive " + .archive)) end]'
+}
+
+# Pin each synthetic upstream tree before applying the test changes.
+gitrepo() {
+    git -C "$1" init -q &&
+        git -C "$1" -c user.name=t -c user.email=t@example.invalid add "${3:--A}" . &&
+        git -C "$1" -c user.name=t -c user.email=t@example.invalid commit -qm "${2:-fixture}" &&
+        git -C "$1" rev-parse HEAD
+}
+if [[ ${BASH_SOURCE[0]} != "$0" ]]; then return; fi
 export LC_ALL=C
 
 script_dir=$(cd -- "$(dirname -- "$0")" && pwd)
@@ -84,17 +108,8 @@ EOF
 cp "$deneb/image/licenses.map" "$tmp/good.map"
 
 digest() { sha256sum < "$work/dl/$1" | cut -c1-64; }
-# name version license recipe archive
 records() {
-    local name version license recipe archive checksum
-    while read -r name version license recipe archive; do
-        checksum=''
-        if [[ $archive != - ]]; then checksum=$(digest "$archive"); fi
-        jq -n --arg n "$name" --arg v "$version" --arg l "${license//_/ }" --arg r "$recipe" \
-            --arg a "$archive" --arg s "$checksum" \
-            '{name:$n, version:$v, arch:"mipsel_24kc", license:$l, recipe:$r, archive:$a, sha256:$s, changed:false}
-             | if .archive == "-" then .archive = null | .sha256 = null else . end'
-    done | jq -s 'sort_by(.name)' > "$tmp/all.json"
+    package_records "$work/dl" | jq 'sort_by(.name)' > "$tmp/all.json"
     jq 'map({name, version, arch, license})' "$tmp/all.json" > "$tmp/packages.json"
     jq 'map({name, recipe, archive, sha256, changed})' "$tmp/all.json" > "$tmp/sources.json"
 }
@@ -255,12 +270,6 @@ records <<< "$packages"
 src="$tmp/repo"
 mkdir -p "$src/image" "$tmp/inv" "$tmp/build"
 cp "$script_dir/corresponding-source.sh" "$script_dir/version.sh" "$src/image/"
-gitrepo() {
-    git -C "$1" init -q
-    git -C "$1" -c user.name=t -c user.email=t@example.invalid add -A
-    git -C "$1" -c user.name=t -c user.email=t@example.invalid commit -qm fixture
-    git -C "$1" rev-parse HEAD
-}
 mkdir -p "$src/ui/lib/lvgl/src" "$work/feeds/packages/net"
 echo 'int lv;' > "$src/ui/lib/lvgl/src/lv.c"
 echo '#include "src/lv.h"' > "$src/ui/lib/lvgl/lvgl.h"

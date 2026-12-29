@@ -594,7 +594,7 @@ static void check_temperature_actions(void)
             EXPECT_FLAG(strstr(lv_label_get_text(title), message), true, lv_obj_get_x2(title) < lv_obj_get_x(numbers));
         }
         assert(strstr(lv_label_get_text(caption), message));
-        assert(lv_obj_get_width(caption) <= lv_obj_get_content_width(cooldown));
+        assert(fitted_caption(cooldown) == caption);
     }
     EXPECT_AFTER(heater_result = 0, heater_tap(bed, "M140 S40"));
     assert(find_label(cards, locale_get("temp.bed")));
@@ -605,7 +605,7 @@ static void check_temperature_actions(void)
     assert(find_label(cards, "160\u00b0C") && find_label(cards, "40\u00b0C"));
     CHECK_THEN(!heater_tap(cooldown, "") && !heater_tap(nozzle, ""), observed.manual_id = cooldown_id);
     EXPECT_READING(manual_state, DENEB_MANUAL_RUNNING, strstr(lv_label_get_text(caption), "..."));
-    EXPECT_AFTER(lv_obj_update_layout(cards), lv_obj_get_width(caption) <= lv_obj_get_content_width(cooldown));
+    EXPECT_AFTER(lv_obj_update_layout(cards), fitted_caption(cooldown) == caption);
     assert(strstr(lv_label_get_text(titles[0]), locale_get("print.unconfirmed")));
     EXPECT_READING(manual_state, DENEB_MANUAL_ERROR, strstr(lv_label_get_text(caption), locale_get("print.failed")));
     assert(find_label(cards, "160\u00b0C") && !heater_lines[0]);

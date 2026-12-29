@@ -79,21 +79,19 @@ press="$zero 01 00 4a 01 01 00 00 00"
 release="$zero 01 00 4a 01 00 00 00 00"
 report="$zero 00 00 00 00 00 00 00 00"
 
+# Compare every event, including the press and release reports, for each tap.
+check_tap() {
+    run "$shell" panel_tap "$1" "$2"
+    printf '%s\n' "$zero 03 00 00 00 $3" "$zero 03 00 01 00 $4" \
+        "$press" "$report" "$release" "$report" > "$work_dir/expected"
+    events | diff -u "$work_dir/expected" - || fail "$shell: wrong events for a tap at $1 $2"
+}
+
 for shell in "${shells[@]}"; do
     # Screen 160,200 is raw ABS_X 195 and ABS_Y 160 on the swapped panel.
-    run "$shell" panel_tap 160 200
-    expected="$zero 03 00 00 00 c3 00 00 00
-$zero 03 00 01 00 a0 00 00 00
-$press
-$report
-$release
-$report"
-    [[ $(events) == "$expected" ]] || fail "$shell: wrong events for a tap at 160 200"
-
+    check_tap 160 200 'c3 00 00 00' 'a0 00 00 00'
     # The top row is raw -5: a negative value must fill all four bytes.
-    run "$shell" panel_tap 319 0
-    [[ $(events | sed -n 1,2p) == "$zero 03 00 00 00 fb ff ff ff
-$zero 03 00 01 00 3f 01 00 00" ]] || fail "$shell: wrong position for a tap at 319 0"
+    check_tap 319 0 'fb ff ff ff' '3f 01 00 00'
 
     # The kernel refuses part of an event. The image's printf writes early
     # when a byte is 10 (row 15, columns 10 and 266): print in two pieces.
@@ -101,9 +99,7 @@ $zero 03 00 01 00 3f 01 00 00" ]] || fail "$shell: wrong position for a tap at 3
     writes=$("$work_dir/writes" $shell -c 'printf() { command printf "$@" | { dd bs=9 count=1 2>/dev/null; cat; }; }
         . "$1"; panel_press 266 15; panel_release' sh "$helper")
     [[ $writes == '16 16 16 16 16 16 ' ]] || fail "$shell: a tap was written in pieces of $writes"
-    run "$shell" panel_tap 266 15
-    [[ $(events | sed -n 1,2p) == "$zero 03 00 00 00 0a 00 00 00
-$zero 03 00 01 00 0a 01 00 00" ]] || fail "$shell: wrong position for a tap at 266 15"
+    check_tap 266 15 '0a 00 00 00' '0a 01 00 00'
 
     # shellcheck disable=SC2016,SC2086  # As in run.
     if PANEL_TOUCH_DEVICE=/dev/full $shell -c '. "$1"; panel_tap 266 15' sh "$helper" 2> "$work_dir/errors"; then
@@ -173,19 +169,18 @@ run dash eval 'x=0; while [ $x -le 319 ]; do y=$((x * 239 / 319)); echo "$x $y $
 mkdir "$work_dir/sysfs" "$work_dir/out"
 echo 320,240 > "$work_dir/sysfs/virtual_size"
 echo 16 > "$work_dir/sysfs/bits_per_pixel"
-awk 'BEGIN {
+# In the C locale awk writes a single byte for every %c, including NUL.
+LC_ALL=C awk 'BEGIN {
+    print "P6\n320 240\n255" > "/dev/fd/3"
     for (i = 0; i < 320 * 240; i++) {
         v = (i < 4) ? (i == 0 ? 0 : i == 1 ? 63488 : i == 2 ? 2016 : 31) : (i * 7) % 65536
-        printf "\\x%02x\\x%02x\n", v % 256, int(v / 256)
+        printf "%c%c", v % 256, int(v / 256)
+        r = int(v / 2048)
+        g = int(v / 32) % 64
+        b = v % 32
+        printf "%c%c%c", r * 8 + int(r / 4), g * 4 + int(g / 16), b * 8 + int(b / 4) > "/dev/fd/3"
     }
-}' | while IFS= read -r pixel; do printf '%b' "$pixel"; done > "$work_dir/fb.raw"
-{
-    printf 'P6\n320 240\n255\n'
-    od -An -v -tu1 -w2 "$work_dir/fb.raw" | awk '{
-        v = $1 + $2 * 256; r = int(v / 2048); g = int(v / 32) % 64; b = v % 32
-        printf "\\x%02x\\x%02x\\x%02x\n", r * 8 + int(r / 4), g * 4 + int(g / 16), b * 8 + int(b / 4)
-    }' | while IFS= read -r pixel; do printf '%b' "$pixel"; done
-} > "$work_dir/expected.ppm"
+}' > "$work_dir/fb.raw" 3> "$work_dir/expected.ppm"
 # Pure red, green and blue must come out at full strength.
 [[ $(od -An -v -tx1 -j18 -N9 "$work_dir/expected.ppm" | tr -d ' \n') == ff000000ff000000ff ]] ||
     fail "the expected image is wrong"

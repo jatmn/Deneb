@@ -42,13 +42,18 @@ run_selector() (
     bash "$SELECTOR"
 )
 
+# Each result is a line of KEY=VALUE. A later write overrides an earlier one.
 assert_output() {
-    local dir=$1 expected
-    shift
-    for expected; do
-        grep -Fxq -- "$expected" "$output" && continue
-        git -C "$dir" log -1 --oneline >&2
-        printf 'Missing selector output %s\n' "$expected" >&2
+    local key line expected
+    local -A values=()
+    while IFS= read -r line || [[ -n $line ]]; do
+        key=${line%%=*}
+        if [[ -n $key ]]; then values[$key]=$line; fi
+    done < "$output"
+    for expected in "${@:2}"; do
+        [[ ${values[${expected%%=*}]-} == "$expected" ]] && continue
+        git -C "$1" log -1 --oneline >&2
+        printf 'Expected selector output %s\n' "$expected" >&2
         cat "$output" >&2
         exit 1
     done
@@ -204,7 +209,7 @@ expect_rejection 'Accepted invalid BASE_REF starting with dash' run_selector wor
 expect_rejection 'Accepted invalid BASE_REF with whitespace' run_selector workflow_dispatch 'bad ref' >/dev/null
 
 # Exercise the shell blocks from the workflow so the tests track the real gates.
-extract_step_from() {
+extract_step() {
     awk -v job_name="$1" -v step_name="$2" '
         $0 == "  " job_name ":" { job = 1; next }
         /^  [^ ]/ { job = 0 }
@@ -212,12 +217,8 @@ extract_step_from() {
         body && NF { exit }
         /^      - / { step = job && $0 == "      - name: " step_name; next }
         step && /^        run: \|$/ { body = 1; next }
-    ' "$3" > "$4"
-    test -s "$4"
-}
-
-extract_step() {
-    extract_step_from "$1" "$2" "$SCRIPT_DIR/../.github/workflows/ci.yml" "$3"
+    ' "${4:-$SCRIPT_DIR/../.github/workflows/ci.yml}" > "$3"
+    test -s "$3"
 }
 
 # Scoped workflow_dispatch must pass string '0' (truthy in Actions expressions),
@@ -256,8 +257,7 @@ printf 'Policy scope tool audit and base-only delta checks: PASS\n'
 
 # Verify image audit selftest scope covers direct non-image fixture inputs.
 image_scope="$TMP_DIR/image-scope.sh"
-extract_step_from build 'Detect image audit selftest scope' \
-    "$SCRIPT_DIR/../.github/workflows/image.yml" "$image_scope"
+extract_step build 'Detect image audit selftest scope' "$image_scope" "$SCRIPT_DIR/../.github/workflows/image.yml"
 image_change() {
     commit "$policy_repo" "${@:2}"
     assert_scope "$image_scope" "run=$1"
@@ -309,26 +309,19 @@ extract_pr_types() {
         END { if (seen && !listed) print "opened\nsynchronize\nreopened" }
     ' "$1"
 }
-check_retarget_edited() {
-    local types shown
-    types=$(extract_pr_types "$1")
-    shown=${types//$'\n'/, }
-    if ! grep -Fxq edited <<< "$types"; then
-        printf '%s must subscribe to pull_request edited events (types: %s)\n' \
-            "$1" "${shown:-none}" >&2
-        return 1
-    fi
-}
-reject_edited() {
-    if grep -Fxq edited <<< "$(extract_pr_types "$1")"; then
-        printf '%s must not subscribe to edited events\n' "$1" >&2
+check_edited() {
+    local types edited=false
+    types=$(extract_pr_types "$1") || return 1
+    if [[ $'\n'$types$'\n' == *$'\nedited\n'* ]]; then edited=true; fi
+    if [[ $edited != "$2" ]]; then
+        printf '%s expected edited=%s for pull_request (types: %s)\n' "$1" "$2" "${types:-none}" >&2
         return 1
     fi
 }
 image_workflow="$SCRIPT_DIR/../.github/workflows/image.yml"
 retarget_workflow="$SCRIPT_DIR/../.github/workflows/image-retarget.yml"
-reject_edited "$image_workflow"
-check_retarget_edited "$retarget_workflow"
+check_edited "$image_workflow" false
+check_edited "$retarget_workflow" true
 # Write a copy of $1 whose pull_request types are replaced by $2 (empty to
 # remove them) to $3. awk -v expands \n and \t in the replacement. A block
 # list is dropped up to its last item, across comments and blank lines.
@@ -363,17 +356,17 @@ write_pr_types() {
 types_mutant="$TMP_DIR/types-mutant.yml"
 commented_retarget="$TMP_DIR/commented-retarget.yml"
 write_pr_types "$retarget_workflow" '    types:\n      # base retarget\n\n      - edited' "$commented_retarget"
-check_retarget_edited "$commented_retarget"
+check_edited "$commented_retarget" true
 for source in "$retarget_workflow" "$commented_retarget"; do
     for types in '' '    types: [opened, synchronize]' '    types:\n      - opened'; do
         write_pr_types "$source" "$types" "$types_mutant"
-        expect_rejection "Retarget edited check accepted ${types:-no types} from $source" check_retarget_edited "$types_mutant"
+        expect_rejection "Retarget edited check accepted ${types:-no types} from $source" check_edited "$types_mutant" true
     done
 done
 # Every spelling of a list with edited must pass the retarget check and fail
 # the image.yml check. A copy without a list reads as the defaults.
 write_pr_types "$retarget_workflow" '' "$types_mutant"
-reject_edited "$types_mutant"
+check_edited "$types_mutant" false
 if [[ "$(extract_pr_types "$types_mutant")" != $'opened\nsynchronize\nreopened' ]]; then
     printf 'A pull_request trigger without types did not read as the defaults\n' >&2
     exit 1
@@ -381,8 +374,8 @@ fi
 for types in '    types:\n      - opened\n      - "edited"' '    types:\n    - edited  # same indent' \
     '    types: [opened,\n      edited]' '    types: [opened,\tedited]' "    types: [ 'edited' ]"; do
     write_pr_types "$retarget_workflow" "$types" "$types_mutant"
-    check_retarget_edited "$types_mutant"
-    expect_rejection "No-edits check accepted $types" reject_edited "$types_mutant"
+    check_edited "$types_mutant" true
+    expect_rejection "No-edits check accepted $types" check_edited "$types_mutant" false
 done
 grep -Fq 'if: github.event.changes.base != null' "$retarget_workflow"
 grep -Fq 'uses: ./.github/workflows/image.yml' "$retarget_workflow"

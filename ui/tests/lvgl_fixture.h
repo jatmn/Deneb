@@ -37,6 +37,13 @@ FIXTURE_READING(inline lv_obj_t *caption_of(lv_obj_t *control),
     lv_obj_t *label = child_at(control, 0),
     FIXTURE_REPLY(lv_obj_check_type(label, &lv_label_class), label))
 
+static inline lv_obj_t *fitted_caption(lv_obj_t *button)
+{
+    lv_obj_t *caption = caption_of(button);
+    assert(lv_obj_get_width(caption) <= lv_obj_get_content_width(button));
+    return FIXTURE_REPLY(lv_obj_get_height(caption) <= lv_obj_get_content_height(button), caption);
+}
+
 /* LVGL clamps out-of-range input. Deliver the change only for the exact
  * value requested, before a handler has a chance to change the control. */
 static inline void move_slider(lv_obj_t *slider, int32_t value)

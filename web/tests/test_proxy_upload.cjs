@@ -11,7 +11,7 @@ const { digestAnswer } = require('./digest_client.cjs');
 const { socketAddress } = require('./socket_address.cjs');
 const {
     reportFailure, expectFields, expectJson, expectStatus, localReply, startReply, pollEvery, unusedPort,
-    fixtureRoot, writeFixture, countDescriptors, startService, stopService, withFileSync
+    fixtureRoot, writeFixture, inject, primeRequest, afterUnlink, countDescriptors, startService, stopService, withFileSync
 } = require('./service_fixture.cjs');
 const { deflateSync } = require('node:zlib');
 
@@ -591,8 +591,7 @@ async function testProxy({root, temp, spool, pendingJob, apiSocket, start, launc
         await withinDeadline('Old Web upload or streams stayed active', () =>
             !fs.existsSync('/proc/' + previousPid) && sockets.size === 1 &&
             fs.readdirSync(spool).length === 1);
-        fs.unlinkSync(delayExtraction);
-        expectStatusLine(await cura.finish(), /^HTTP\/1\.1 200 OK\r\n/);
+        expectStatusLine(await afterUnlink(delayExtraction, () => cura.finish()), /^HTTP\/1\.1 200 OK\r\n/);
         assert.deepEqual(fs.readdirSync(spool), ['completed.gcode']);
         clients = streams(credentials.token);
 
@@ -649,8 +648,7 @@ async function testProxy({root, temp, spool, pendingJob, apiSocket, start, launc
         const localePath = path.join(locales, 'test.json');
         for (const length of [65023, 65024, 65025, 65536]) {
             const expected = localeBody(length);
-            fs.writeFileSync(localePath, expected);
-            const response = expectStatus(await get(port, LOCALE_PATH), 200);
+            const response = expectStatus(await primeRequest(localePath, expected, () => get(port, LOCALE_PATH)), 200);
             assert.equal(response.headers['content-length'], String(length), 'locale Content-Length');
             assert.ok(Buffer.from(response.data).equals(Buffer.from(expected)), 'byte-exact locale response');
             assert.deepEqual(JSON.parse(response.data), JSON.parse(expected));
@@ -836,11 +834,9 @@ async function testThumbnailUploads({root, temp, spool, pendingJob, apiSocket, s
         await preview(id, suffix);
     assert.deepEqual(JSON.parse(fs.readFileSync(pendingJob)), [queued]);
     for (const change of [{deneb_tracker: queued.deneb_tracker + 1}, {source: 'USB'}]) {
-        fs.writeFileSync(pendingJob, JSON.stringify([{...queued, ...change}]));
-        await preview(id);
+        await primeRequest(pendingJob, JSON.stringify([{...queued, ...change}]), () => preview(id));
     }
-    fs.writeFileSync(pendingJob, JSON.stringify([queued]));
-    await start('restarted preview socket');
+    await primeRequest(pendingJob, JSON.stringify([queued]), () => start('restarted preview socket'));
     await preview(id);
     for (const file of [pendingJob, thumbnailPath]) fs.rmSync(file);
     await preview(id);
@@ -883,8 +879,7 @@ async function testMultipartFileRange({root, temp, spool, pendingJob, apiSocket,
         for (const dir of [spool, temp]) assert.deepEqual(fs.readdirSync(dir), []);
         return response;
     }
-    fs.writeFileSync(path.join(root, 'fail-metadata-read'), '');
-    await rejectFile(gcode, /^HTTP\/1\.1 503 Service Unavailable\r\n/);
+    await inject(root, 'fail-metadata-read', () => rejectFile(gcode, /^HTTP\/1\.1 503 Service Unavailable\r\n/));
 
     // Six large but finite coordinates used to truncate the JSON reply.
     // These are the names in the header of a Cura print.

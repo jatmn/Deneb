@@ -13,6 +13,13 @@ module.exports = function loadScripts(browser, ...files) {
     return browser.Deneb;
 };
 
+// Navigation replaces just the page's controls. A data-id is not an id.
+module.exports.mountPage = function mountPage(fields, html, create, owns = () => true) {
+    for (const id of Object.keys(fields)) if (owns(id)) delete fields[id];
+    for (const [tag, id] of html.matchAll(/<[^>]* id="([^"]+)"[^>]*>/g))
+        if (owns(id)) fields[id] = create(tag);
+};
+
 module.exports.nextTurn = event => {
     if (event) event();
     return new Promise(resolve => setImmediate(resolve));

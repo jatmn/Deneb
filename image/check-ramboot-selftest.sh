@@ -66,20 +66,26 @@ write_word() {
 write_be32() { write_word "$1" 24 16 8 0; }
 write_le32() { write_word "$1" 0 8 16 24; }
 
-# Supply an image path to exercise this DTB appended to the raw kernel too.
+# Read the exact DTS byte count, including its trailing whitespace.
 make_dtb() {
-    local out=$1 dts_src=$2 body_size total_size
-    body_size=$(stat -c '%s' -- "$dts_src")
-    total_size=$((40 + body_size))
+    local LC_ALL=C size dts
+    size=$(stat -c '%s' -- "$2")
+    IFS= read -r -N "$size" dts < "$2"
     {
         printf '\xd0\x0d\xfe\xed'
-        write_be32 "$total_size"
-        dd if=/dev/zero bs=32 count=1 2>/dev/null
-        cat -- "$dts_src"
-    } > "$out"
+        write_be32 "$((40 + size))"
+        printf '\0%.0s' {1..32}
+        printf '%s' "$dts"
+    } > "$1"
     if (( $# == 3 )); then
-        make_raw_image "$3" "$out" "$clean_kernel"
+        cat -- "$clean_kernel" "$1" > "$3"
     fi
+}
+
+# Always edit the original board, even for consecutive faults on one node.
+mutate_board() {
+    "${@:4}" "$1" > "$tmp/mut.dts"
+    make_dtb "$2" "$tmp/mut.dts" ${3:+"$3"}
 }
 
 # Build a minimal valid raw MIPS32 little-endian CONFIG_BOOT_RAW kernel binary:
@@ -88,21 +94,14 @@ make_dtb() {
 #   0x0404..0x0407: nop delay slot (0x00000000)
 #   0x0408 onward: synthetic driver strings, four-byte aligned
 make_raw_kernel() {
-    local out=$1 entry_word=${2:-0x08000104} delay_word=${3:-0x00000000}
-    {
-        dd if=/dev/zero bs=1024 count=1 2>/dev/null
-        write_le32 "$((entry_word))"
-        write_le32 "$((delay_word))"
-        printf '\0fb_ili9341\0ilitek,ili9341\0\0'
-        printf 'deneb-splash-v2\0'
-        printf '\0i2c-mt7621\0edt,edt-ft5406\0edt_ft5x06\0evdev\0gpio-export\0'
-        printf 'ralink,rt5350-eth\0ralink,rt3050-esw\0smaps_rollup\0\0\0\0'
-    } > "$out"
-}
-
-make_raw_image() {
-    local out=$1 dtb=$2 kernel=$3
-    cat -- "$kernel" "$dtb" > "$out"
+    local entry_word=${1:-0x08000104} delay_word=${2:-0x00000000}
+    dd if=/dev/zero bs=1024 count=1 2>/dev/null
+    write_le32 "$((entry_word))"
+    write_le32 "$((delay_word))"
+    printf '\0fb_ili9341\0ilitek,ili9341\0\0'
+    printf 'deneb-splash-v2\0'
+    printf '\0i2c-mt7621\0edt,edt-ft5406\0edt_ft5x06\0evdev\0gpio-export\0'
+    printf 'ralink,rt5350-eth\0ralink,rt3050-esw\0smaps_rollup\0\0\0\0'
 }
 
 # Keep the flash map independent of the production tree and the checker.
@@ -248,28 +247,22 @@ EOF
 source "$script_dir/check-image-policy-selftest.sh"
 
 expect_pass() {
-    local label=$1
-    shift
-    check_pass "$label" bash "$checker" "$@" --dtc "$fake_dtc"
+    check_pass "$1" bash "$checker" "${@:2}" --dtc "$fake_dtc"
 }
 
 expect_fail() {
-    local label=$1 pattern=$2
-    shift 2
-    check_rejection "$label" "$pattern" bash "$checker" "$@" --dtc "$fake_dtc"
+    check_rejection "$1" "$2" bash "$checker" "${@:3}" --dtc "$fake_dtc"
 }
 
 clean_dtb="$tmp/clean.dtb"
 clean_kernel="$tmp/clean.kernel"
 clean_img="$tmp/clean.bin"
-make_raw_kernel "$clean_kernel"
+make_raw_kernel > "$clean_kernel"
 make_dtb "$clean_dtb" "$clean_dts" "$clean_img"
 
 # Confirm stand-in dtc enforces exact -I dtb -O dts -- FILE mode.
-if "$fake_dtc" -I dts -O dtb -- "$clean_dtb" >/dev/null 2>&1; then
-    printf 'FAIL: stand-in dtc accepted swapped -I/-O arguments\n' >&2
-    exit 1
-fi
+"$fake_dtc" -I dts -O dtb -- "$clean_dtb" >/dev/null 2>&1 &&
+    fail_policy_check 'stand-in dtc accepted swapped -I/-O arguments'
 printf 'PASS: stand-in dtc rejects wrong -I/-O mode\n'
 
 expect_pass "clean RAM-boot image and printer DTB" --image "$clean_img" --dtb "$clean_dtb"
@@ -319,66 +312,59 @@ make_dtb "$tmp/avr.dtb" "$tmp/avr.dts" "$tmp/avr.bin"
 expect_pass "released AVR reset" --avr-probe "${avr_args[@]}"
 expect_fail "AVR reset in normal image" "unexpected GPIO consumer" "${avr_args[@]}"
 for fault in '17 0/18 0' '17 0/17 1' 'output = <0>/output = <1>'; do
-    sed "/avr-reset {/,/};/s/$fault/" "$tmp/avr.dts" > "$tmp/bad-avr.dts"
-    make_dtb "$tmp/avr.dtb" "$tmp/bad-avr.dts" "$tmp/avr.bin"
+    mutate_board "$tmp/avr.dts" "$tmp/avr.dtb" "$tmp/avr.bin" sed "/avr-reset {/,/};/s/$fault/"
     expect_fail "AVR reset mutation $fault" "must be <" --avr-probe "${avr_args[@]}"
 done
 expect_pass "clean RAM-boot image with --kernel provenance check" --image "$clean_img" --kernel "$clean_kernel" --dtb "$clean_dtb"
 
+# Isolate a bad kernel from the board checks by appending the clean DTB.
+reject_kernel() {
+    local kernel="$tmp/$1.kernel" image="$tmp/$1.bin"
+    LC_ALL=C "${@:4}" > "$kernel"
+    cat -- "$kernel" "$clean_dtb" > "$image"
+    expect_fail "$2" "$3" --image "$image" --dtb "$clean_dtb"
+}
+
 # Driver markers must stand alone in the kernel, before the appended DTB.
 for marker in fb_ili9341 ilitek,ili9341 deneb-splash-v2 i2c-mt7621 edt_ft5x06 edt,edt-ft5406 evdev gpio-export; do
-    LC_ALL=C sed "s/$marker/$(printf '%*s' "${#marker}" '')/" "$clean_kernel" > "$tmp/missing.kernel"
-    make_raw_image "$tmp/missing.bin" "$clean_dtb" "$tmp/missing.kernel"
-    expect_fail "kernel without $marker" "lacks built-in driver marker $marker" --image "$tmp/missing.bin" --dtb "$clean_dtb"
+    diagnostic="lacks built-in driver marker $marker"
+    printf -v padding '%*s' "${#marker}" ''
+    reject_kernel missing "kernel without $marker" "$diagnostic" sed "s/$marker/$padding/" "$clean_kernel"
 
     # Keep the synthetic kernel four-byte aligned.
-    LC_ALL=C sed "s/$marker/${marker}_bad/" "$clean_kernel" > "$tmp/longer.kernel"
-    make_raw_image "$tmp/longer.bin" "$clean_dtb" "$tmp/longer.kernel"
-    expect_fail "kernel with only ${marker}_bad" "lacks built-in driver marker $marker" --image "$tmp/longer.bin" --dtb "$clean_dtb"
+    reject_kernel longer "kernel with only ${marker}_bad" "$diagnostic" sed "s/$marker/${marker}_bad/" "$clean_kernel"
 done
 
-# Binary / framing rejections (known non-raw formats)
-reject_prefix() {
-    local image="$tmp/$1.bin"
-    { printf '%b' "$2"; cat "$clean_img"; } > "$image"
-    expect_fail "$3" "$4" --image "$image" --dtb "$clean_dtb"
+# Check the known magic bytes in front of an otherwise valid kernel.
+prefixed_kernel() {
+    printf '%b' "$1"
+    cat "$2"
 }
-reject_prefix uimage '\x27\x05\x19\x56' "U-Boot uImage header" "U-Boot uImage magic"
-reject_prefix elf '\x7fELF' "ELF kernel binary" "ELF magic"
-reject_prefix lzma '\x5d\x00\x00\x80' "LZMA-compressed kernel" "LZMA stream magic"
+reject_kernel uimage "U-Boot uImage header" "U-Boot uImage magic" prefixed_kernel '\x27\x05\x19\x56' "$clean_kernel"
+reject_kernel elf "ELF kernel binary" "ELF magic" prefixed_kernel '\x7fELF' "$clean_kernel"
+reject_kernel lzma "LZMA-compressed kernel" "LZMA stream magic" prefixed_kernel '\x5d\x00\x00\x80' "$clean_kernel"
 
 # Unlisted formats still have to fail the positive MIPS entry check.
+head -c 1052 /dev/zero > "$tmp/padding"
 reject_compressed() {
-    local image="$tmp/$1.bin"
-    { printf '%b' "$2"; dd if=/dev/zero bs=1052 count=1 2>/dev/null; cat "$clean_dtb"; } > "$image"
-    expect_fail "unlisted $1-compressed kernel" "MIPS KSEG0 exception-vector nop sled" --image "$image" --dtb "$clean_dtb"
+    reject_kernel "$1" "unlisted $1-compressed kernel" "MIPS KSEG0 exception-vector nop sled" \
+        prefixed_kernel "$2" "$tmp/padding"
 }
 reject_compressed zstd '\x28\xb5\x2f\xfd'
 reject_compressed bzip2 'BZh9'
 
-short_img="$tmp/short.bin"
-{ dd if=/dev/zero bs=64 count=1 2>/dev/null; cat "$clean_dtb"; } > "$short_img"
-expect_fail "truncated kernel payload (< 1032 bytes)" "smaller than MIPS CONFIG_BOOT_RAW entry header" --image "$short_img" --dtb "$clean_dtb"
+reject_kernel short "truncated kernel payload (< 1032 bytes)" "smaller than MIPS CONFIG_BOOT_RAW entry header" head -c 64 "$tmp/padding"
+head -c 1 "$tmp/padding" > "$tmp/byte"
+reject_kernel unaligned "unaligned kernel payload size" "not 4-byte aligned" cat "$clean_kernel" "$tmp/byte"
+expect_fail "unaligned embedded DTB" "aligned trailing DTB" --image "$tmp/unaligned.bin" --embedded-dtb
 
-unaligned_img="$tmp/unaligned.bin"
-{ cat "$clean_kernel"; printf '\x00'; cat "$clean_dtb"; } > "$unaligned_img"
-expect_fail "unaligned kernel payload size" "not 4-byte aligned" --image "$unaligned_img" --dtb "$clean_dtb"
-expect_fail "unaligned embedded DTB" "aligned trailing DTB" --image "$unaligned_img" --embedded-dtb
-
-reject_entry() {
-    local kernel="$tmp/bad-$1.kernel" image="$tmp/bad-$1.bin" label=$2 pattern=$3
-    shift 3
-    make_raw_kernel "$kernel" "$@"
-    make_raw_image "$image" "$clean_dtb" "$kernel"
-    expect_fail "$label" "$pattern" --image "$image" --dtb "$clean_dtb"
-}
-reject_entry opcode "non-j instruction at 0x400" "expected MIPS32 j instruction" 0x24020001
+reject_kernel bad-opcode "non-j instruction at 0x400" "expected MIPS32 j instruction" make_raw_kernel 0x24020001
 # j 0x10000 (65536), outside kernel payload
-reject_entry target "out-of-range j target at 0x400" "is outside kernel payload" 0x08004000
-reject_entry delay "non-nop delay slot at 0x404" "expected nop (0x00000000)" 0x08000104 0x00000001
+reject_kernel bad-target "out-of-range j target at 0x400" "is outside kernel payload" make_raw_kernel 0x08004000
+reject_kernel bad-delay "non-nop delay slot at 0x404" "expected nop (0x00000000)" make_raw_kernel 0x08000104 0x00000001
 
 other_kernel="$tmp/other.kernel"
-make_raw_kernel "$other_kernel" 0x08000105
+make_raw_kernel 0x08000105 > "$other_kernel"
 expect_fail "--kernel byte mismatch" "does not match exact concatenation" --image "$clean_img" --kernel "$other_kernel" --dtb "$clean_dtb"
 
 mismatched_img="$tmp/mismatched.bin"
@@ -389,7 +375,7 @@ expect_fail "trailing bytes not matching DTB" "do not match compiled DTB" --imag
 reject_header() {
     local dtb="$tmp/$1.dtb" image="$tmp/$1.bin"
     cat > "$dtb"
-    make_raw_image "$image" "$dtb" "$clean_kernel"
+    cat -- "$clean_kernel" "$dtb" > "$image"
     expect_fail "$2" "$3" --image "$image" --dtb "$dtb"
 }
 { printf '\x00\x00\x00\x00'; tail -c +5 "$clean_dtb"; } |
@@ -399,13 +385,10 @@ reject_header() {
 
 # DTB semantic rejections
 test_dts_mutation() {
-    local label=$1 pattern=$2
-    shift 2
     local dtb_mut="$tmp/mut.dtb" img_mut="$tmp/mut.bin"
-    "$@" "$clean_dts" > "$mut"
-    make_dtb "$dtb_mut" "$mut" "$img_mut"
-    expect_fail "$label" "$pattern" --image "$img_mut" --dtb "$dtb_mut"
-    expect_fail "download with $label" "$pattern" --image "$img_mut" --embedded-dtb
+    mutate_board "$clean_dts" "$dtb_mut" "$img_mut" "${@:3}"
+    expect_fail "$1" "$2" --image "$img_mut" --dtb "$dtb_mut"
+    expect_fail "download with $1" "$2" --image "$img_mut" --embedded-dtb
 }
 
 # Each row supplies a case name, an expected diagnostic and a literal sed
@@ -416,8 +399,6 @@ test_dts_edits() {
         test_dts_mutation "$label" "$pattern" sed "$edit" </dev/null
     done
 }
-
-mut="$tmp/mut.dts"
 
 test_dts_mutation "wrong root compatible" 'does not start with "ultimaker,um2-connect"' \
     sed 's/ultimaker,um2-connect/onion,omega2p/'
@@ -482,8 +463,7 @@ expect_fail "unpacked image without board data" "aligned trailing DTB" --writabl
 expect_fail "unpacked image with a separate kernel" "usage:" --writable-firmware "${unpacked[@]}" "$tmp/install.bin" --kernel "$clean_kernel"
 expect_fail "unpacked image without a DTB source" "usage:" --installed-components --writable-firmware --image "$tmp/install.bin"
 for label in u-boot u-boot-env factory user; do
-    unprotect_partition "$label" "$tmp/install.dts" > "$mut"
-    make_dtb "$tmp/unprotected.dtb" "$mut"
+    mutate_board "$tmp/install.dts" "$tmp/unprotected.dtb" '' unprotect_partition "$label"
     expect_fail "installable board with writable $label" "($label) is not marked read-only" \
         "${install_args[@]}" --dtb "$tmp/unprotected.dtb"
 done
@@ -492,13 +472,12 @@ expect_fail "writable firmware in the wired preview" "usage:" --writable-firmwar
 expect_fail "installed components with RAM profile" "usage:" "${installed_args[@]}" --avr-probe --kernel "$clean_kernel"
 expect_fail "installed board without controller reset" "must export deneb-avr-reset" \
     --installed-components --kernel "$clean_kernel" --dtb "$tmp/wired.dtb"
-sed '/avr-reset {/,/};/s/output = <0>/output = <1>/' "$tmp/installed.dts" > "$mut"
-make_dtb "$tmp/asserted.dtb" "$mut"
+mutate_board "$tmp/installed.dts" "$tmp/asserted.dtb" '' sed '/avr-reset {/,/};/s/output = <0>/output = <1>/'
 expect_fail "installed board asserting reset" "must be <0>" \
     --installed-components --kernel "$clean_kernel" --dtb "$tmp/asserted.dtb"
 for marker in ralink,rt5350-eth ralink,rt3050-esw smaps_rollup; do
     LC_ALL=C sed "s/$marker/$(printf '%*s' "${#marker}" '')/" "$clean_kernel" > "$tmp/missing.kernel"
-    make_raw_image "$tmp/wired.bin" "$tmp/wired.dtb" "$tmp/missing.kernel"
+    cat -- "$tmp/missing.kernel" "$tmp/wired.dtb" > "$tmp/wired.bin"
     expect_fail "wired preview without $marker" "lacks built-in driver marker $marker" "${wired_args[@]}"
     if [[ $marker != smaps_rollup ]]; then
         expect_fail "installed kernel without $marker" "lacks built-in driver marker $marker" \
@@ -506,12 +485,11 @@ for marker in ralink,rt5350-eth ralink,rt3050-esw smaps_rollup; do
     fi
 done
 for node in ethernet@10100000 esw@10110000; do
-    sed "/$node {/,/};/s/okay/disabled/" "$tmp/installed.dts" > "$mut"
-    make_dtb "$tmp/offline.dtb" "$mut"
+    disable="/$node {/,/};/s/okay/disabled/"
+    mutate_board "$tmp/installed.dts" "$tmp/offline.dtb" '' sed "$disable"
     expect_fail "installed board with disabled $node" "/$node is not okay" \
         --installed-components --kernel "$clean_kernel" --dtb "$tmp/offline.dtb"
-    sed "/$node {/,/};/s/okay/disabled/" "$tmp/wired.dts" > "$mut"
-    make_dtb "$tmp/wired.dtb" "$mut" "$tmp/wired.bin"
+    mutate_board "$tmp/wired.dts" "$tmp/wired.dtb" "$tmp/wired.bin" sed "$disable"
     expect_fail "wired preview with disabled $node" "/$node is not okay" "${wired_args[@]}"
 done
 

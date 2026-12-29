@@ -32,19 +32,41 @@ cat > "$work_dir/fixture.c" <<'EOF'
 #define W 320u
 #define H 240u
 
-int main(int argc, char **argv)
+enum { MIXED = 5 };
+static unsigned char rgba[W * H * 4u];
+
+static void encode(const char *path, LodePNGColorType color, unsigned depth,
+                   unsigned width, unsigned height, unsigned filter)
 {
-    static unsigned char rgba[W * H * 4u];
-    static unsigned char rgb[W * H * 3u];
-    static unsigned char rgb565[W * H * 2u];
-    static unsigned char filters[H];
-    const unsigned char *raw = rgba;
-    const char *name = argc == 2 ? argv[1] : "";
+    unsigned char filters[H];
     LodePNGState state;
     unsigned char *png = NULL;
-    size_t png_size = 0;
-    unsigned width = W;
-    unsigned height = H;
+    size_t size = 0;
+    lodepng_state_init(&state);
+    state.encoder.auto_convert = 0;
+    state.encoder.filter_palette_zero = 0;
+    state.info_png.interlace_method = !strcmp(path, "interlaced.png");
+    state.encoder.filter_strategy = state.info_png.interlace_method ? LFS_ZERO : LFS_PREDEFINED;
+    state.encoder.predefined_filters = filters;
+    for (unsigned i = 0; i < H; i++)
+        filters[i] = filter == MIXED ? i % 5 : filter;
+    state.info_png.color.colortype = color;
+    state.info_png.color.bitdepth = depth;
+    if (lodepng_encode(&png, &size, rgba, width, height, &state) != 0)
+        exit(1);
+    /* The image data checksum precedes the final 12-byte IEND chunk. */
+    if (!strcmp(path, "badcrc.png"))
+        png[size - 13u] ^= 1u;
+    FILE *out = fopen(path, "wb");
+    if (!out || fwrite(png, 1, size, out) != size || fclose(out))
+        exit(1);
+    lodepng_state_cleanup(&state);
+    free(png);
+}
+
+int main(void)
+{
+    static unsigned char rgb565[W * H * 2u];
     unsigned seed = 0x12345678u;
     unsigned i;
 
@@ -65,76 +87,43 @@ int main(int argc, char **argv)
             p[2] = (unsigned char)(255u - y);
         }
         p[3] = (unsigned char)(seed >> 4);
-        memcpy(rgb + i * 3u, p, 3);
         rgb565[i * 2u] = (unsigned char)(((p[1] >> 2) << 5) | (p[2] >> 3));
         rgb565[i * 2u + 1u] = (unsigned char)((p[0] & 0xf8u) | (p[1] >> 5));
     }
-    for (i = 0; i < H; i++)
-        filters[i] = (unsigned char)(i % 5u);
 
-    if (strcmp(name, "expected") == 0)
-        return fwrite(rgb565, 1, sizeof(rgb565), stdout) == sizeof(rgb565) ? 0 : 1;
-
-    lodepng_state_init(&state);
-    state.encoder.auto_convert = 0;
-    state.encoder.filter_palette_zero = 0;
-    state.encoder.filter_strategy = LFS_PREDEFINED;
-    state.encoder.predefined_filters = filters;
-    state.info_raw.colortype = LCT_RGBA;
-    state.info_png.color.colortype = LCT_RGBA;
-
-    if (strncmp(name, "rgb-", 4) == 0 || strncmp(name, "rgba-", 5) == 0) {
-        const char *filter = strchr(name, '-') + 1;
-
-        if (name[3] == '-') {
-            raw = rgb;
-            state.info_raw.colortype = LCT_RGB;
-            state.info_png.color.colortype = LCT_RGB;
-        }
-        if (filter[0] >= '0' && filter[0] <= '4' && filter[1] == '\0')
-            memset(filters, filter[0] - '0', sizeof(filters));
-        else if (strcmp(filter, "mixed") != 0)
-            return 2;
-    } else if (strcmp(name, "depth16") == 0) {
-        state.info_png.color.colortype = LCT_RGB;
-        state.info_png.color.bitdepth = 16;
-    } else if (strcmp(name, "grey") == 0) {
-        state.info_png.color.colortype = LCT_GREY;
-    } else if (strcmp(name, "interlaced") == 0) {
-        state.encoder.filter_strategy = LFS_ZERO;
-        state.info_png.interlace_method = 1;
-    } else if (strcmp(name, "small") == 0) {
-        width = 160;
-        height = 120;
-    } else if (strcmp(name, "home") == 0) {
-        width = height = 116;
-    } else if (strcmp(name, "badcrc") != 0) {
-        return 2;
+    static const char *const suffix[] = {"0", "1", "2", "3", "4", "mixed"};
+    for (unsigned filter = 0; filter <= MIXED; filter++) {
+        char path[32];
+        snprintf(path, sizeof(path), "rgb-%s.png", suffix[filter]);
+        encode(path, LCT_RGB, 8, W, H, filter);
+        snprintf(path, sizeof(path), "rgba-%s.png", suffix[filter]);
+        encode(path, LCT_RGBA, 8, W, H, filter);
     }
-
-    if (lodepng_encode(&png, &png_size, raw, width, height, &state) != 0)
-        return 1;
-    /* The 12-byte IEND chunk is last, so this is the image data checksum. */
-    if (strcmp(name, "badcrc") == 0)
-        png[png_size - 13u] ^= 1u;
-    return fwrite(png, 1, png_size, stdout) == png_size ? 0 : 1;
+    encode("depth16.png", LCT_RGB, 16, W, H, MIXED);
+    encode("grey.png", LCT_GREY, 8, W, H, MIXED);
+    encode("interlaced.png", LCT_RGBA, 8, W, H, MIXED);
+    encode("small.png", LCT_RGBA, 8, 160, 120, MIXED);
+    encode("home.png", LCT_RGBA, 8, 116, 116, MIXED);
+    encode("badcrc.png", LCT_RGBA, 8, W, H, MIXED);
+    return fwrite(rgb565, 1, sizeof(rgb565), stdout) != sizeof(rgb565);
 }
 EOF
 
 cc -O2 -DLODEPNG_NO_COMPILE_DECODER -DLODEPNG_NO_COMPILE_DISK -DLODEPNG_NO_COMPILE_CPP \
     -I"$lodepng_dir" -o "$work_dir/fixture" "$work_dir/fixture.c" "$lodepng_dir/lodepng.c"
-cc -O2 -DLODEPNG_NO_COMPILE_ENCODER -DLODEPNG_NO_COMPILE_DISK -DLODEPNG_NO_COMPILE_CPP \
-    -I"$lodepng_dir" -o "$work_dir/png-to-rgb565" \
-    "$repo_root/tools/png-to-rgb565.c" "$lodepng_dir/lodepng.c"
+# Compile the decoder once for the boot and Home converters.
+decoder_cc() {
+    cc -O2 -DLODEPNG_NO_COMPILE_ENCODER -DLODEPNG_NO_COMPILE_DISK -DLODEPNG_NO_COMPILE_CPP \
+        -I"$lodepng_dir" "$@"
+}
+decoder_cc -c "$lodepng_dir/lodepng.c" -o "$work_dir/decoder.o"
+decoder_cc -o "$work_dir/png-to-rgb565" "$repo_root/tools/png-to-rgb565.c" "$work_dir/decoder.o"
 
 accepted='rgb-0 rgb-1 rgb-2 rgb-3 rgb-4 rgb-mixed rgba-0 rgba-1 rgba-2 rgba-3 rgba-4 rgba-mixed'
 rejected='depth16 grey interlaced small home badcrc truncated empty'
 
-"$work_dir/fixture" expected > "$work_dir/expected.rgb565"
+(cd "$work_dir" && ./fixture > expected.rgb565) || fail "cannot generate PNG fixtures"
 [ "$(wc -c < "$work_dir/expected.rgb565")" -eq 153600 ] || fail "bad expected image"
-for name in $accepted depth16 grey interlaced small home badcrc; do
-    "$work_dir/fixture" "$name" > "$work_dir/$name.png" || fail "cannot generate $name"
-done
 head -c 2000 "$work_dir/rgba-mixed.png" > "$work_dir/truncated.png"
 : > "$work_dir/empty.png"
 
@@ -152,9 +141,7 @@ for name in $rejected; do
     fi
 done
 # The smaller fixture encodes the first 116*116 pixels of the same buffer.
-cc -O2 -DDENEB_HOME_MARK -DLODEPNG_NO_COMPILE_ENCODER -DLODEPNG_NO_COMPILE_DISK \
-    -DLODEPNG_NO_COMPILE_CPP -I"$lodepng_dir" -o "$work_dir/home-convert" \
-    "$repo_root/tools/png-to-rgb565.c" "$lodepng_dir/lodepng.c"
+decoder_cc -DDENEB_HOME_MARK -o "$work_dir/home-convert" "$repo_root/tools/png-to-rgb565.c" "$work_dir/decoder.o"
 "$work_dir/home-convert" < "$work_dir/home.png" > "$work_dir/home.rgb565"
 head -c 26912 "$work_dir/expected.rgb565" > "$work_dir/home-expected.rgb565"
 cmp "$work_dir/home-expected.rgb565" "$work_dir/home.rgb565" || fail "wrong Home pixels"

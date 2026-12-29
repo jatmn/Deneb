@@ -7,16 +7,21 @@ source "$here/check-install-layout.sh"
 
 # shellcheck source=tools/fwtool-trailer.sh
 source "$here/fwtool-trailer.sh"
-fixture() {
-    local board=$1 crc
-    printf 'fake' > kernel
+# Frame the four-byte rehearsal kernel and the packed install kernels alike.
+seal_kernel() {
+    local crc
     {
-        be32 0x27051956; be32 0; be32 0; be32 4
+        be32 0x27051956; be32 0; be32 0; be32 "$(stat -c %s kernel)"
         be32 0x80000000; be32 0x80000000; be32 "0x$(crc32 kernel)"
         be32 0x05050203; head -c32 /dev/zero
     } > header
     crc=$(crc32 header)
     be32 "0x$crc" | dd of=header bs=1 seek=4 conv=notrunc status=none
+}
+fixture() {
+    local board=$1
+    printf 'fake' > kernel
+    seal_kernel
     {
         cat header kernel
         printf hsqs; head -c24 /dev/zero; printf '\004'; head -c11 /dev/zero

@@ -5,14 +5,10 @@
  * before these handlers and is covered by test_image_https.cjs. */
 #define ADMIN_REPLY_CAP 256
 #include "admin_action_fixture.h"
-#include "background_action.h"
+static bool printing, aborting;
+#include "../../common/tests/sd_format_fixture.h"
 
-#define LOCK "format.lock"
-
-static bool supported = true, printing, aborting, print_at_lock;
-static int offers, formats, held, idle_reply;
-static uint64_t next_offer = 7;
-static deneb_sd_state_t result = DENEB_SD_READY;
+static int held, idle_reply;
 
 int backend_zmq_print_start_allowed(void) { return state.connected && !printing; }
 int backend_zmq_has_active_job(void) { return printing; }
@@ -25,32 +21,11 @@ STUB_RESPONSE(int, deneb_status_state_has_abort_context,
     (const deneb_backend_status_state_t *s STUB_UNUSED, int inflight STUB_UNUSED),
     aborting)
 
-bool deneb_sd_format_supported(void) { return supported; }
-
-uint64_t deneb_sd_format_offer(deneb_sd_layout_t *layout)
-{
-    ++offers;
-    *layout = (deneb_sd_layout_t){.log_start = 2048, .log_sectors = 2097152,
-                                  .data_start = 2099200, .data_sectors = 5713300};
-    return next_offer;
-}
-
-int deneb_sd_format_lock(void)
-{
-    /* A print admitted just before the lock: the check under it sees it. */
-    if (print_at_lock) printing = true;
-    return deneb_background_action_exclusive(LOCK);
-}
-
 deneb_sd_state_t deneb_sd_format(uint64_t token, int lock)
 {
-    CHECK_THEN(token == next_offer, ++formats);
-    /* The caller's descriptor holds the lock: no job or upload starts. */
-    int probe = deneb_background_action_share(LOCK);
-    ADVANCE_WHEN(probe < 0 && lock >= 0 && !flock(lock, LOCK_EX | LOCK_NB), held, 1);
-    if (probe >= 0)
-        close(probe);
-    return result;
+    CHECK_THEN(token == next_token, ++formats);
+    ADVANCE_WHEN(lock_held_by(lock), held, 1);
+    return format_result;
 }
 
 /* One request through the handler and, as main.c does, its worker. */
@@ -88,6 +63,7 @@ int main(void)
 {
     char confirm[33], other[33];
     char *root = fixture_workdir("./admin-format");
+    next_token = 7;
     state.connected = true;
 
     /* Plain HTTP and an unpaired printer are refused before anything runs. */
@@ -123,8 +99,8 @@ int main(void)
     supported = false;
     FIXTURE_RESULT(int before, offers, send(true, "POST", "prepare") == 409 && offers == before);
     supported = true;
-    EXPECT_AFTER(next_offer = 0, send(true, "POST", "prepare") == 409); /* no eligible card */
-    DRIVE_VALUE(next_offer, 7, prepare(confirm));
+    EXPECT_AFTER(next_token = 0, send(true, "POST", "prepare") == 409); /* no eligible card */
+    DRIVE_VALUE(next_token, 7, prepare(confirm));
     int upload = deneb_background_action_share(LOCK);
     assert(upload >= 0 && refused_format(confirm, "rejected") && !formats);
     EXPECT_RESULT(close(upload), 0, send(true, "PUT", confirm) == 409 && !formats);
@@ -132,9 +108,9 @@ int main(void)
     /* A print admitted just before the lock is seen under it; the lock is
      * released and nothing runs. */
     prepare(confirm);
-    EXPECT_AFTER(print_at_lock = true, refused_format(confirm, "rejected") && !formats);
+    EXPECT_AFTER(print_starts_at_lock = true, refused_format(confirm, "rejected") && !formats);
     assert(!deneb_background_action_running(LOCK));
-    print_at_lock = printing = false;
+    print_starts_at_lock = printing = false;
 
     /* Manual work passed admission after the last idle publication. A
      * busy service or a lost reply must spend the token without erasing. */
@@ -160,7 +136,7 @@ int main(void)
     assert(refused_format(confirm, "expired") && formats == 1);
 
     /* A failed format reports failure, not success. */
-    result = DENEB_SD_NO_VOLUME;
+    format_result = DENEB_SD_NO_VOLUME;
     EXPECT_AFTER(prepare(confirm), send(true, "PUT", confirm) == 503 && formats == 2 && held == 2);
     return finish_workdir("..", root, LOCK);
 }

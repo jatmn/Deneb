@@ -676,8 +676,7 @@ static void check_recovery_install(void)
         "Erases settings and passwords");
     assert(lv_color_eq(lv_obj_get_style_text_color(ui.text, 0), lv_color_hex(UI_COLOR_DANGER)));
     EXPECT_LABEL(ui.confirm_label, "Erase & revert", lv_obj_get_y2(ui.text) < lv_obj_get_y(ui.confirm));
-    assert(lv_obj_get_width(ui.confirm_label) <= lv_obj_get_content_width(ui.confirm));
-    assert(lv_obj_get_height(ui.confirm_label) <= lv_obj_get_content_height(ui.confirm));
+    assert(fitted_caption(ui.confirm) == ui.confirm_label);
     assert(!lv_obj_is_disabled(ui.confirm));
     assert(image_install_write(ui.fd, &ui.plan) == IMAGE_INSTALL_WRITE_NOT_STARTED);
     EXPECT_SCREEN(leave_installer(), sysupgrade_calls() == 0);
@@ -805,13 +804,6 @@ static void check_disabled(void)
 }
 #endif
 
-static void check_caption(lv_obj_t *button)
-{
-    lv_obj_t *caption = caption_of(button);
-    assert(lv_obj_get_width(caption) <= lv_obj_get_content_width(button));
-    assert(lv_obj_get_height(caption) <= lv_obj_get_content_height(button));
-}
-
 static void check_confirmation(enum image_install_verdict verdict, const char *button,
                                const char *first, const char *second)
 {
@@ -825,7 +817,7 @@ static void check_confirmation(enum image_install_verdict verdict, const char *b
         assert(!strcmp(text, locale_get("install.stock_warning")));
     }
     assert(lv_obj_get_y2(ui.text) < lv_obj_get_y(executor ? ui.confirm : ui.notice));
-    CHECK_THEN(label_reads(ui.confirm_label, locale_get(button)), check_caption(ui.confirm));
+    CHECK_THEN(label_reads(ui.confirm_label, locale_get(button)), fitted_caption(ui.confirm));
 }
 
 /* Exercise the largest scan and offer without starting a scan, copy or write. */
@@ -859,8 +851,8 @@ static void check_install_locales(void)
             kinds |= stock << INSTALL_FILE_STOCK_ULTIMAKER;
             show_found(UPDATE_LIMIT | (kinds << KIND_SHIFT));
             lv_refr_now(NULL);
-            check_caption(scan_button);
-            EXPECT_AFTER(check_caption(install_button), strstr(lv_label_get_text(label), locale_get("update.legacy")));
+            fitted_caption(scan_button);
+            EXPECT_AFTER(fitted_caption(install_button), strstr(lv_label_get_text(label), locale_get("update.legacy")));
             assert(lv_obj_get_y2(label) < lv_obj_get_y(notice));
             assert(!lv_obj_get_scroll_bottom(lv_obj_get_parent(lv_obj_get_parent(notice))));
         }

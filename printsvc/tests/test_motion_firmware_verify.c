@@ -484,6 +484,9 @@ static void expect_compact_readback(controller_t *peer, uint8_t last_byte, peer_
     expect_command(peer, 0x11, PEER_MATCH, fault == BAD_LEAVE ? 0xc0 : 0);
 }
 
+static const char stage[] = "receipt-dir/.motion-controller-firmware.sha256.new";
+static const char receipt_name[] = "receipt-dir/motion-controller-firmware.sha256";
+
 static void simulate_bootloader(int fd, int reset_read_fd, const verifier_t *test, peer_case_t fault)
 {
     enum exchange script = test->script;
@@ -555,9 +558,7 @@ static void simulate_bootloader(int fd, int reset_read_fd, const verifier_t *tes
         if (fault == RECEIPT_RACE || fault == STAGE_RACE) {
             /* Install a competing entry before the verifier can publish. */
             int dir = checked_fd(open(test->dir, O_RDONLY | O_DIRECTORY));
-            const char *name = fault == RECEIPT_RACE ?
-                "receipt-dir/motion-controller-firmware.sha256" :
-                "receipt-dir/.motion-controller-firmware.sha256.new";
+            const char *name = fault == RECEIPT_RACE ? receipt_name : stage;
             FINISH_HANDLE(dir, symlinkat("other", dir, name) == 0);
         }
         expect_command(peer, 0x11, PEER_MATCH, fault == BAD_LEAVE ? 0xc0 : 0);
@@ -937,6 +938,10 @@ FIXTURE_ACTION(void write_image(const char *path, const char *image, size_t size
     EXPECT_AFTER(FIXTURE_RESULT(FILE *file, fixture_stream(path, "wb"), fwrite(image, 1, size, file) == size),
                  !fclose(file)))
 
+FIXTURE_SEQUENCE(void seed_receipt(const char *image, const char *path, char hash[65]), image && path && hash,
+    write_image(path, hash, strlen(hash)),
+    expect_receipt(image, path, hash, DENEB_MOTION_FW_CACHE_MATCH))
+
 static const char readback_ok[] = "ATmega2560 application image bytes verified by readback\n";
 static const char program_ok[] = "ATmega2560 application image programmed and verified by readback\n";
 static const char bad_reply[] = "Invalid STK500v2 controller reply\n";
@@ -1031,7 +1036,7 @@ static void installed_receipt_tests(const char *binary, const char *hex, const c
         run_pty_case(&installed, NULL, PEER_UNUSED, refused, 14);
     }
     AFTER_OK(fchmodat(root, "receipt-dir", 0700, 0), run_pty_case(&installed, NULL, FOREIGN_DIR, refused, 14));
-    FIXTURE_LINE(path, 4096, "%s/receipt-dir/motion-controller-firmware.sha256", dir);
+    FIXTURE_LINE(path, 4096, "%s/%s", dir, receipt_name);
 #define EXPECT_NO_RECEIPT(mode, code, message) \
     EXPECT_AFTER(run_pty_case(&installed, NULL, mode, message, code), fixture_missing(path))
     EXPECT_NO_RECEIPT(READBACK_PADDING, 10, bad_padding);
@@ -1039,7 +1044,6 @@ static void installed_receipt_tests(const char *binary, const char *hex, const c
     EXPECT_NO_RECEIPT(BAD_LEAVE, 9, bad_reply);
     EXPECT_NO_RECEIPT(UART_FAILURE, 15, "Controller UART settings restoration failed\n");
 #undef EXPECT_NO_RECEIPT
-    const char *stage = "receipt-dir/.motion-controller-firmware.sha256.new";
     struct stat st;
     /* A staging file alone is no receipt and does not stop the check. A link
      * is replaced, and what it points to stays. */
@@ -1047,7 +1051,7 @@ static void installed_receipt_tests(const char *binary, const char *hex, const c
     fixture_write_fd(saved, "keep", 4);
     AFTER_OK(symlinkat("saved", root, stage), run_pty_case(&installed, NULL, PEER_MATCH, readback_ok, 0));
     assert(lstat(path, &st) == 0 && S_ISREG(st.st_mode) && st.st_size == 65 && st.st_nlink == 1);
-    assert(fstatat(root, stage, &st, AT_SYMLINK_NOFOLLOW) < 0 && errno == ENOENT);
+    assert(!fixture_entry(root, stage));
     assert(fstatat(root, "receipt-dir/saved", &st, AT_SYMLINK_NOFOLLOW) == 0 && st.st_size == 4);
     assert(unlinkat(root, "receipt-dir/saved", 0) == 0 && unlink(path) == 0);
     /* What cannot be removed stops the check before the reset. */
@@ -1059,7 +1063,7 @@ static void installed_receipt_tests(const char *binary, const char *hex, const c
     run_pty_case(&installed, NULL, RECEIPT_RACE, exists, 17);
     CHECK_AND_UNLINK(path, lstat(path, &st) == 0 && S_ISLNK(st.st_mode));
     EXPECT_AFTER(run_pty_case(&installed, "file", PEER_MATCH, refused, 14), fixture_missing(path));
-    assert(fstatat(root, stage, &st, AT_SYMLINK_NOFOLLOW) < 0 && errno == ENOENT);
+    assert(!fixture_entry(root, stage));
 
     /* A stopped verifier may leave even a complete digest in staging. It
      * must neither authorize startup nor count for a controller that holds
@@ -1069,24 +1073,19 @@ static void installed_receipt_tests(const char *binary, const char *hex, const c
     assert(fstatat(root, stage, &st, AT_SYMLINK_NOFOLLOW) == 0 && st.st_size == 65);
     run_pty_case(&installed, NULL, READBACK_PADDING, bad_padding, 10);
     expect_receipt(hex, path, hash, DENEB_MOTION_FW_PROGRAM_REQUIRED);
-    assert(fstatat(root, stage, &st, AT_SYMLINK_NOFOLLOW) < 0 && errno == ENOENT);
+    assert(!fixture_entry(root, stage));
 
     const char *uncertain = "Controller receipt staging cleanup unconfirmed\n";
     EXPECT_AFTER(run_pty_case(&installed, "all", PEER_MATCH, uncertain, 18), lstat(path, &st) < 0 && errno == ENOENT);
-    assert(fstatat(root, stage, &st, AT_SYMLINK_NOFOLLOW) < 0 && errno == ENOENT);
+    assert(!fixture_entry(root, stage));
 
-    /* An extra link makes the stage ineligible for publication or removal. */
-    run_pty_case(&installed, "link-stage", PEER_MATCH, uncertain, 18);
-    assert(lstat(path, &st) < 0 && errno == ENOENT);
-    assert(fstatat(root, stage, &st, AT_SYMLINK_NOFOLLOW) == 0 && st.st_nlink == 2);
-    EXPECT_RESULT(unlinkat(root, stage, 0), 0, unlinkat(root, "receipt-dir/saved", 0) == 0);
-
-    /* A replacement that points back to the same file must survive both
-     * publication and cleanup attempts without becoming the receipt. */
-    FOR_EACH_TEXT(case_name, "replace-stage", "replace-and-fail") {
+    /* Neither an extra hard link nor a replacement symlink back to the
+     * same file permits publication or removal of the staging name. */
+    FOR_EACH_TEXT(case_name, "link-stage", "replace-stage", "replace-and-fail") {
         run_pty_case(&installed, case_name, PEER_MATCH, uncertain, 18);
         assert(lstat(path, &st) < 0 && errno == ENOENT);
-        assert(fstatat(root, stage, &st, AT_SYMLINK_NOFOLLOW) == 0 && S_ISLNK(st.st_mode));
+        EXPECT_RESULT(fstatat(root, stage, &st, AT_SYMLINK_NOFOLLOW), 0,
+                      !strcmp(case_name, "link-stage") ? st.st_nlink == 2 : S_ISLNK(st.st_mode));
         EXPECT_RESULT(unlinkat(root, stage, 0), 0, unlinkat(root, "receipt-dir/saved", 0) == 0);
     }
 
@@ -1118,12 +1117,13 @@ static void run_repair(const verifier_t *peer, const char *fsync_fault,
     EXPECT_WHEN(exit_code != POWER_CUT, repair.held == (repair.resets > 0 && repair.leaves == 0));
 }
 
+static const char *const marks[] = {
+    "receipt-dir/.motion-controller-write.1", "receipt-dir/.motion-controller-write.2",
+    "receipt-dir/.motion-controller-write.3"
+};
+
 static int count_marks(int root)
 {
-    static const char *const marks[] = {
-        "receipt-dir/.motion-controller-write.1", "receipt-dir/.motion-controller-write.2",
-        "receipt-dir/.motion-controller-write.3"
-    };
     int count = 0;
     while (count < 3 && faccessat(root, marks[count], F_OK, 0) == 0)
         ++count;
@@ -1143,8 +1143,8 @@ static void installed_repair_tests(const char *writer, const char *plain,
     int root = checked_fd(open(dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC));
     assert(mkdirat(root, "receipt-dir", 0700) == 0);
     char hash[65];
-    FIXTURE_LINE(receipt, 4096, "%s/receipt-dir/motion-controller-firmware.sha256", dir);
-    FIXTURE_LINE(first_mark, 4096, "%s/receipt-dir/.motion-controller-write.1", dir);
+    FIXTURE_LINE(receipt, 4096, "%s/%s", dir, receipt_name);
+    FIXTURE_LINE(first_mark, 4096, "%s/%s", dir, marks[0]);
     repair.carried = carried;
     repair.mark = first_mark;
     const verifier_t verify = {{binary, "--verify-installed"}, hex, dir, .script = REPAIR, .reset = RESET_LINE};
@@ -1229,7 +1229,6 @@ static void installed_repair_tests(const char *writer, const char *plain,
 
     /* Cut the power while the receipt of a finished write is published, on
      * the last attempt. The next check must publish one without a write. */
-    const char *stage = "receipt-dir/.motion-controller-firmware.sha256.new";
     FOR_FIXTURE_ROWS(i, publications, (static const struct {
         const char *step;
         off_t staged;   /* -1: no staging file is left, but a receipt. */
@@ -1238,10 +1237,9 @@ static void installed_repair_tests(const char *writer, const char *plain,
         { "cut-synced", 65 }, { "cut-before-rename", 65 }, { "cut-renamed", -1 },
     ) {
         memcpy(flash, other, sizeof(flash));
-        for (int mark = 1; mark <= 2; ++mark) {
-            char *name = fixture_text(64, "receipt-dir/.motion-controller-write.%d", mark);
-            int fd = openat(root, name, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
-            assert(fd >= 0 && close(fd) == 0);
+        for (int mark = 0; mark < 2; ++mark) {
+            int fd = checked_fd(openat(root, marks[mark], O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600));
+            assert(close(fd) == 0);
         }
         run_repair(&writer_peer, publications[i].step, none, "", POWER_CUT);
         assert(repair.leaves == 1 && count_marks(root) == 3);
@@ -1252,7 +1250,7 @@ static void installed_repair_tests(const char *writer, const char *plain,
             CHECK_THEN(fixture_missing(receipt), run_repair(&verify, NULL, none, readback_ok, 0));
             assert(repair.programs == 0 && count_marks(root) == 0);
         }
-        assert(fstatat(root, stage, &st, AT_SYMLINK_NOFOLLOW) < 0 && errno == ENOENT);
+        assert(!fixture_entry(root, stage));
         EXPECT_AFTER(expect_receipt(hex, receipt, hash, DENEB_MOTION_FW_CACHE_MATCH), unlink(receipt) == 0);
     }
     /* The last one had its receipt, so nothing cleared its marks. */
@@ -1263,15 +1261,14 @@ static void installed_repair_tests(const char *writer, const char *plain,
     /* Three failed writes, each in its own way, use up the attempts. Then
      * the controller is not even reset. */
     memcpy(flash, other, sizeof(flash));
-    run_repair(&writer_peer, NULL, (repair_faults_t){ .stuck_program = 101 },
-               "Flash mismatch at byte 0x06400\n", 10);
-    assert(repair.programs == REPAIR_PAGES && repair.leaves == 0 && count_marks(root) == 1);
-    run_repair(&writer_peer, NULL, (repair_faults_t){ .stuck_program = REPAIR_PAGES + 1 },
-               "Flash mismatch at byte 0x00000\n", 10);
-    assert(repair.programs == REPAIR_PAGES + 1 && repair.leaves == 0 && count_marks(root) == 2);
-    run_repair(&writer_peer, NULL, (repair_faults_t){ .fail_program = 7 },
-               "Controller flash programming failed\n", 13);
-    assert(repair.programs == 7 && repair.leaves == 0 && count_marks(root) == 3);
+    FOR_FIXTURE_ROWS(i, failures, (const struct { repair_faults_t fault; int programs, code; const char *message; }),
+        {{.stuck_program = 101}, REPAIR_PAGES, 10, "Flash mismatch at byte 0x06400\n"},
+        {{.stuck_program = REPAIR_PAGES + 1}, REPAIR_PAGES + 1, 10, "Flash mismatch at byte 0x00000\n"},
+        {{.fail_program = 7}, 7, 13, "Controller flash programming failed\n"}
+    ) {
+        run_repair(&writer_peer, NULL, failures[i].fault, failures[i].message, failures[i].code);
+        assert(repair.programs == failures[i].programs && repair.leaves == 0 && count_marks(root) == (int)i + 1);
+    }
     run_repair(&writer_peer, NULL, none, "All controller write attempts are used up\n", 20);
     EXPECT_FLAG(repair.resets == 0 && count_marks(root) == 3, true, fixture_missing(receipt));
 
@@ -1329,8 +1326,7 @@ int main(int argc, char **argv)
     write_image(image_path, valid_image, sizeof(valid_image) - 1);
     FIXTURE_SUFFIX(cache_path, image_path, ".sha256");
     FIXTURE_OUTPUT(char hash[65], deneb_motion_firmware_hash_file(image_path, hash) == 0);
-    write_image(cache_path, hash, strlen(hash));
-    expect_receipt(image_path, cache_path, hash, DENEB_MOTION_FW_CACHE_MATCH);
+    seed_receipt(image_path, cache_path, hash);
     run_socket(readback, PEER_DISCONNECT, "Controller disconnected\n", 7);
 
     run_socket(readback, PEER_MATCH, readback_ok, 0);
@@ -1450,8 +1446,7 @@ int main(int argc, char **argv)
         {WRITE_DISCONNECT, "Controller disconnected\n", 7},
         {PROGRAM_FAIL, "Controller flash programming failed\n", 13}
     ) {
-        write_image(cache_path, hash, strlen(hash));
-        expect_receipt(image_path, cache_path, hash, DENEB_MOTION_FW_CACHE_MATCH);
+        seed_receipt(image_path, cache_path, hash);
         run_socket(cached, failures[i].fault, failures[i].message, failures[i].code);
         expect_receipt(image_path, cache_path, hash, DENEB_MOTION_FW_PROGRAM_REQUIRED);
     }
@@ -1460,8 +1455,7 @@ int main(int argc, char **argv)
     const verifier_t tty_read = {{binary, "--baud", "115200", "--reset"}, image_path, .script = RETRY_READ, .reset = RESET_LINE};
     run_pty_case(&tty_read, NULL, PEER_MATCH, readback_ok, 0);
 
-    write_image(cache_path, hash, strlen(hash));
-    expect_receipt(image_path, cache_path, hash, DENEB_MOTION_FW_CACHE_MATCH);
+    seed_receipt(image_path, cache_path, hash);
     const verifier_t tty_write = {{binary, "--write-flash", "--cache-fd", "--baud", "250000"},
                                      image_path, .cache = cache_path, .script = WRITE_COMPACT};
     run_pty_case(&tty_write, NULL, PEER_MATCH, program_ok, 0);
@@ -1545,8 +1539,7 @@ int main(int argc, char **argv)
         assert(mkdir(receipt_dir, 0700) == 0);
 
         FIXTURE_SUFFIX(default_receipt, receipt_dir, "/motion-controller-firmware.sha256");
-        write_image(default_receipt, hash, strlen(hash));
-        expect_receipt(image_path, default_receipt, hash, DENEB_MOTION_FW_CACHE_MATCH);
+        seed_receipt(image_path, default_receipt, hash);
 
         const verifier_t retry = {{fsync_probe, "--write-flash"}, image_path, probe_dir, .script = WRITE_COMPACT};
         /* Attempt 1: unlink succeeds, parent-dir fsync fails with EIO -> VERIFY_CACHE. */
