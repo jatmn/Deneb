@@ -78,9 +78,7 @@ static void expect_message(mbedtls_ssl_context *ssl, const char *type, const cha
     uint8_t header[4], mask[4];
     EXPECT_RESULT(mbedtls_ssl_read(ssl, header, 2), 2, header[0] == 0x81 && (header[1] & 0x80));
     size_t n = header[1] & 0x7f;
-    if (n == 126) {
-        CHECK_THEN(mbedtls_ssl_read(ssl, header, 2) == 2, n = 256 * header[0] + header[1]);
-    }
+    REQUIRE_BEFORE_IF(n == 126, mbedtls_ssl_read(ssl, header, 2) == 2, n = 256 * header[0] + header[1]);
     assert(mbedtls_ssl_read(ssl, mask, 4) == 4);
     FIXTURE_OUTPUT(uint8_t text[1024], n < sizeof(text) && mbedtls_ssl_read(ssl, text, n) == (int)n);
     for (size_t i = 0; i < n; ++i) text[i] ^= mask[i % 4];

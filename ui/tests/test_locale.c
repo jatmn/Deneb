@@ -35,9 +35,7 @@ static void check_material_guidance(bool english)
 static void check_light_format(const char *format, bool has_state)
 {
     const char *percent = strchr(format, '%');
-    if (has_state) {
-        CHECK_THEN(percent && !strncmp(percent, "%s", 2), percent = strchr(percent + 2, '%'));
-    }
+    REQUIRE_BEFORE_IF(has_state, percent && !strncmp(percent, "%s", 2), percent = strchr(percent + 2, '%'));
     assert(percent && !strcmp(percent, "%d%%"));
 }
 
@@ -188,16 +186,11 @@ static void check_catalog(const char *code)
         }
         placeholders(english, expected, sizeof(expected));
         placeholders(value, actual, sizeof(actual));
-        if (strcmp(expected, actual)) {
-            fprintf(stderr, "%s: %s has placeholders \"%s\", English has \"%s\"\n",
-                    name, key, actual, expected);
-            faults++;
-        }
+        COUNT_FAULT_IF(faults, strcmp(expected, actual), "%s: %s has placeholders \"%s\", English has \"%s\"\n",
+                       name, key, actual, expected);
         /* en.json is the built-in table in file form. */
-        if (!strcmp(code, "en") && strcmp(value, english)) {
-            fprintf(stderr, "%s: %s differs from the built-in text\n", name, key);
-            faults++;
-        }
+        COUNT_FAULT_IF(faults, !strcmp(code, "en") && strcmp(value, english),
+                       "%s: %s differs from the built-in text\n", name, key);
     }
     /* English has only the built-in table and would show the bare key. */
     locale_catalog_t *loaded = load_catalog(name);

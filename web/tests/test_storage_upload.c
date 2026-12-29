@@ -326,9 +326,7 @@ static void check_spool(int swap, bool existing)
     }
     assert(!strcmp(upload.storage.dest_path, JOB));
     EXPECT_AFTER(api_upload_spool_release(&upload), fcntl(upload.spool_fd, F_GETFD) == -1 && errno == EBADF);
-    if (!swap) {
-        CHECK_THEN(!api_upload_spool_stage(&other), api_upload_spool_release(&other));
-    }
+    REQUIRE_BEFORE_IF(!swap, !api_upload_spool_stage(&other), api_upload_spool_release(&other));
     assert(!close(upload.volume_fd));
 
     expect_file(JOB, swap ? "safe" : existing ? "kept" : "data");

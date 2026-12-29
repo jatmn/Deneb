@@ -133,6 +133,15 @@ static inline int reply_clock_ms(struct timespec *out, int64_t ms)
     } \
 } while (0)
 
+/* Catalog and preview checks collect errors so that a single bad file
+ * reports each independent mismatch. Keep formatting lazy on success. */
+#define COUNT_FAULT_IF(count, failed, ...) do { \
+    if (failed) { \
+        fprintf(stderr, __VA_ARGS__); \
+        ++(count); \
+    } \
+} while (0)
+
 /* Include the selected branch in failures without evaluating it again. */
 #define EXPECT_WHEN(condition, check) do { \
     if (condition) \
@@ -397,6 +406,21 @@ static inline int reply_clock_ms(struct timespec *out, int64_t ms)
 #define CHECK_THEN(check, step) do { \
     CHECK_FIXTURE((check), "before " #step, #check); \
     step; \
+} while (0)
+
+/* Report which conditional step failed, even for repeated setup or
+ * cleanup actions. Keep the condition, check and action single-shot. */
+#define REQUIRE_BEFORE_IF(condition, check, step) do { \
+    if (condition) { \
+        CHECK_FIXTURE((check), "when " #condition ", before " #step, #check); \
+        step; \
+    } \
+} while (0)
+#define EXPECT_AFTER_IF(condition, action, effect) do { \
+    if (condition) { \
+        action; \
+        CHECK_FIXTURE((effect), "when " #condition ", after " #action, #effect); \
+    } \
 } while (0)
 
 /* Preserve the return value for failures in setup and command admission. */

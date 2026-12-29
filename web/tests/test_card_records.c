@@ -160,9 +160,7 @@ static void scratch_failure_tests(const deneb_print_history_entry_t *entry)
             saw_lookup_error = false;
             CHECK_THEN(deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, entry) < 0, failed_stage = -1);
             EXPECT_FLAG(saw_lookup_error, fail_stage_lookup, !fail_stage_stat && fixture_missing(HISTORY));
-            if (scratch_replacement) {
-                EXPECT_AFTER(check_file(changed_path, scratch_replacement), !unlink(changed_path));
-            }
+            EXPECT_AFTER_IF(scratch_replacement, check_file(changed_path, scratch_replacement), !unlink(changed_path));
             assert(fixture_missing(STAGE "0000000000000000.tmp"));
         }
     }

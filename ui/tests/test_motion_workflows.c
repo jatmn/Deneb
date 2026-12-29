@@ -442,9 +442,8 @@ static void test_material_heat_off(void)
         EXPECT_MOTION(workflow_update(), workflow_state.target_sent && !workflow_state.moving);
         nozzle_holds_other = stage != HEATING;
         hotter_target = nozzle_holds_other ? 190 : 0;
-        if (stage != HEATING) {
-            EXPECT_AFTER(workflow_load_cb(NULL), hand_steps == DENEB_MATERIAL_WORKFLOW_OP_LOAD && material_actions == 1);
-        }
+        EXPECT_AFTER_IF(stage != HEATING,
+            workflow_load_cb(NULL), hand_steps == DENEB_MATERIAL_WORKFLOW_OP_LOAD && material_actions == 1);
         if (stage == MOVE_REFUSED) {
             expected_material = "load";
             WITH_OVERRIDE(material_rc, -1, 0, workflow_load_cb(NULL));
@@ -756,9 +755,8 @@ static void test_material_status_outage(uint64_t operation, bool complete, bool 
         expect_cooldown();
     } else {
         assert(sent_gcode[0] == '\0');
-        if (!leave) {
-            EXPECT_AFTER(report_motion(DENEB_MANUAL_CANCELLED), !workflow_state.moving && !workflow_state.target_sent);
-        }
+        EXPECT_AFTER_IF(!leave,
+            report_motion(DENEB_MANUAL_CANCELLED), !workflow_state.moving && !workflow_state.target_sent);
     }
 }
 

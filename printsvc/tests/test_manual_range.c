@@ -169,9 +169,8 @@ static void job(const char *lines)
     EXPECT_AFTER(put("range.gcode", lines), !IPC_REPLY(&svc, "JOB<{\"file\":\"range.gcode\"}", reply));
     for (int i = 0; i < 2000 && svc.status.state != DENEB_PRINT_STATE_COMPLETE; ++i) {
         fake_turn(&f, &svc, 20);
-        if (!strcmp(f.log[f.count - 1], "G0 X105 Y0 F9000")) {
-            CHECK_THEN(at_position(105, 0, 207) && !f.swept, parked = true);
-        }
+        REQUIRE_BEFORE_IF(!strcmp(f.log[f.count - 1], "G0 X105 Y0 F9000"),
+            at_position(105, 0, 207) && !f.swept, parked = true);
     }
     assert(svc.status.state == DENEB_PRINT_STATE_COMPLETE && parked);
     assert(!remove("range.gcode"));

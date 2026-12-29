@@ -118,9 +118,8 @@ static int mask_times, contend_after_stat;
 WRAP_HOST_CALL(int, fstat, int fd, struct stat *s)
 {
     int rc = __real_fstat(fd, s);
-    if (!rc && contend_after_stat) {
-        EXPECT_AFTER(contend_after_stat = 0, open("sample.gcode", O_WRONLY | O_NONBLOCK) < 0 && errno == EAGAIN);
-    }
+    EXPECT_AFTER_IF(!rc && contend_after_stat,
+        contend_after_stat = 0, open("sample.gcode", O_WRONLY | O_NONBLOCK) < 0 && errno == EAGAIN);
     if (!rc && mask_times) {
         s->st_mtim = original.st_mtim;
         s->st_ctim = original.st_ctim;
@@ -501,9 +500,8 @@ static void check_queued_upload(void)
             assert(deneb_pending_job_file_has_pending_default());
         }
         deneb_print_service_poll_job(&svc);
-        if (busy) {
-            CHECK_THEN(deneb_pending_job_file_has_pending_default() && !close(fd), deneb_print_service_poll_job(&svc));
-        }
+        REQUIRE_BEFORE_IF(busy,
+            deneb_pending_job_file_has_pending_default() && !close(fd), deneb_print_service_poll_job(&svc));
         assert(!svc.upload.attempt.high && !svc.job_active);
         assert(deneb_pending_job_file_state_default() == DENEB_PENDING_JOB_ABSENT);
     }

@@ -96,9 +96,7 @@ static FILE *mock_info(const char *path, const char *mode)
             /* Take this many milliseconds over every reading. */
             FILE *slow = fopen("reply-delay", "r");
             unsigned delay;
-            if (slow) {
-                CHECK_THEN(fscanf(slow, "%u", &delay) == 1 && !fclose(slow), usleep(delay * 1000));
-            }
+            REQUIRE_BEFORE_IF(slow, fscanf(slow, "%u", &delay) == 1 && !fclose(slow), usleep(delay * 1000));
         }
     }
     return data ? fmemopen((void *)data, strlen(data), "r") : NULL;
@@ -144,9 +142,7 @@ static int mock_fstat(int fd, struct stat *st)
         return fstat(fd, st);
     int rc = mock_stat(fixture_text(sizeof("/dev/sda1"), "/dev/sd%c1", disk), st);
     /* Reuse the validated descriptor number before BLKGETDISKSEQ. */
-    if (substitute_fd >= 0) {
-        CHECK_THEN(dup2(substitute_fd, fd) == fd, substitute_fd = -1);
-    }
+    REQUIRE_BEFORE_IF(substitute_fd >= 0, dup2(substitute_fd, fd) == fd, substitute_fd = -1);
     return rc;
 }
 static unsigned long long unique_id = 101;
@@ -485,9 +481,7 @@ static void check_identity_timeout(void)
         EXPECT_WHEN(i, identity_pid == second_pid && retired_identity == held_pid);
         assert(!waitid(P_PID, stalled, &info, WEXITED | WNOWAIT));
         assert(info.si_code == CLD_KILLED && info.si_status == SIGKILL);
-        if (!i) {
-            EXPECT_AFTER(expect_identity(100), identity_pid != held_pid && retired_identity == held_pid);
-        }
+        EXPECT_AFTER_IF(!i, expect_identity(100), identity_pid != held_pid && retired_identity == held_pid);
     }
     /* Freeing either slot must allow a new lookup while the other stays held. */
     EXPECT_INPUT(held_pid, 0, expect_identity(100), retired_identity == second_pid && identity_pid != second_pid);

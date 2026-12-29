@@ -23,9 +23,7 @@ WRAP_HOST_CALL(int, fsync, int fd)
 // before a save takes the admin lock.
 WRAP_HOST_CALL(int, deneb_background_action_exclusive, const char *path)
 {
-    if (hide_at_lock && strstr(path, "deneb-admin.lock")) {
-        EXPECT_AFTER(hide_at_lock = false, deneb_web_pages_set(false));
-    }
+    EXPECT_AFTER_IF(hide_at_lock && strstr(path, "deneb-admin.lock"), hide_at_lock = false, deneb_web_pages_set(false));
     return __real_deneb_background_action_exclusive(path);
 }
 

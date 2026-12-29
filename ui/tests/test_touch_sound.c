@@ -21,9 +21,7 @@ static int64_t edge_at[1024], lag;
 
 int deneb_touch_sound_enabled(void)
 {
-    if (pause_worker) {
-        EXPECT_AFTER(sem_post(&entered), !sem_wait(&resume));
-    }
+    EXPECT_WHEN(pause_worker, !sem_post(&entered) && !sem_wait(&resume));
     return setting;
 }
 
@@ -53,9 +51,7 @@ static ssize_t fake_read(int fd, void *buf, size_t n)
 
 static int fake_close(int fd)
 {
-    if (fd == 4) {
-        CHECK_THEN(!high && closed < releases, ++closed);
-    }
+    REQUIRE_BEFORE_IF(fd == 4, !high && closed < releases, ++closed);
     return 0;
 }
 
@@ -79,9 +75,8 @@ static int fake_ioctl(int fd, unsigned long op, void *data)
     }
     assert(op == GPIO_V2_LINE_SET_VALUES_IOCTL);
     FIXTURE_RESULT(struct gpio_v2_line_values *v, data, v->mask == 1 && v->bits <= 1);
-    if (logging && v->bits != high) {
-        CHECK_THEN(edges < (int)(sizeof(edge_at) / sizeof(edge_at[0])), edge_at[edges++] = now);
-    }
+    REQUIRE_BEFORE_IF(logging && v->bits != high,
+        edges < (int)(sizeof(edge_at) / sizeof(edge_at[0])), edge_at[edges++] = now);
     if (measuring && v->bits) {
         if (!notes || now - last_edge > 1000000) {
             CHECK_THEN(notes < 4, onset[notes++] = now);
@@ -99,9 +94,7 @@ static int fake_ioctl(int fd, unsigned long op, void *data)
         if (!highs) first = now;
         if (highs == 1) second = now;
         ++highs;
-        if (pause_on_high) {
-            EXPECT_AFTER(sem_post(&entered), !sem_wait(&resume));
-        }
+        EXPECT_WHEN(pause_on_high, !sem_post(&entered) && !sem_wait(&resume));
     } else if (highs == 1 && high) pulse = now - first;
     DRIVE_VALUE(high, v->bits, return 0);
 }
@@ -233,16 +226,15 @@ int main(void)
     EXPECT_AFTER(touch_sound_start(), running && closed == 5);
     EXPECT_AFTER(touch_sound_submit(SOUND_TAP), !sem_wait(&entered));
     for (int i = 0; i < 100; ++i) touch_sound_submit(SOUND_SWIPE);
-    sem_post(&resume);
+    assert(!sem_post(&resume));
     EXPECT_AFTER(touch_sound_stop(), !running && closed == 6 && second - first == 416667);
     /* Stop during the first pulse. The line must go low and be released. */
     pause_worker = false;
     pause_on_high = true;
     DRIVE_VALUE(highs, 0, touch_sound_start());
     EXPECT_AFTER(touch_sound_submit(SOUND_STARTUP), !sem_wait(&entered));
-    DRIVE_ATOMIC(&stopping, 1, sem_post(&resume));
+    DRIVE_ATOMIC(&stopping, 1, assert(!sem_post(&resume)));
     EXPECT_AFTER(touch_sound_stop(), !running && !high && highs == 1 && closed == 7 && releases == closed);
-    sem_destroy(&entered);
-    sem_destroy(&resume);
+    assert(!sem_destroy(&entered) && !sem_destroy(&resume));
     return 0;
 }

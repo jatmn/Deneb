@@ -523,9 +523,7 @@ static void test_slow_recovery(void)
         } while (t.pass);
         assert(t.moved && !exists(DENEB_PRINT_RECORD_ACTIVE));
         assert(t.history_pending == refused && exists(DENEB_PRINT_RECORD_INTERRUPTED) == refused);
-        if (refused) {
-            CHECK_THEN(!rmdir(DENEB_HISTORY_NAME), settle(&t, &status, t.history_next_ms, 1700001020));
-        }
+        REQUIRE_BEFORE_IF(refused, !rmdir(DENEB_HISTORY_NAME), settle(&t, &status, t.history_next_ms, 1700001020));
         assert(!t.notice && !t.history_pending && !t.dismiss_pending);
         EXPECT_FLAG(exists(DENEB_PRINT_RECORD_INTERRUPTED), false, history_count("\"state\":\"interrupted\"") == 1);
     }
@@ -606,9 +604,8 @@ static void test_close(void)
         start_slow_save(&t, &status);
         if (card != RUNNING)
             deneb_status_init(&status);
-        if (card != RUNNING && card != UNSEEN) {
-            EXPECT_AFTER(deneb_print_record_tracker_poll(&t, &status, 3000, 1700000002), t.clear_pending && t.pass);
-        }
+        EXPECT_AFTER_IF(card != RUNNING && card != UNSEEN,
+            deneb_print_record_tracker_poll(&t, &status, 3000, 1700000002), t.clear_pending && t.pass);
         if (card == ANSWERED)
             end_slow_card();
         else
