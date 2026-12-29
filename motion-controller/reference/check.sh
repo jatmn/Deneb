@@ -91,10 +91,10 @@ objcopy -I ihex -O binary --gap-fill 0xff stock.hex stock.bin
 echo '76f7ae033620434e99989a02cf73962fa08104a31404522115e60c1131aa6e82  stock.bin' | sha256sum --check
 wc -c stock.bin reference.bin
 lib="$PWD/tools/usr/lib/x86_64-linux-gnu"
-cc -O2 -Wall -Wextra -DDENEB_PRINTSVC_STATUS_ONLY -I"$svc" -Itools/usr/include/simavr \
+cc -O2 -Wall -Wextra -DDENEB_PRINTSVC_STATUS_ONLY -I"$svc" -Itools/usr/include \
     "$here/probe.c" "$svc/marlin_packet.c" "$svc/crc.c" -L"$lib" -lsimavr -o probe
 cc -O2 -Wall -Wextra -DDENEB_TEST_PLANNER -I"$svc" -I"$here/../../common/print" \
-    -Itools/usr/include/simavr "$here/probe.c" "$svc"/{marlin_packet,crc,flow_control,motion_policy,position_tracker}.c \
+    -Itools/usr/include "$here/probe.c" "$svc"/{marlin_packet,crc,flow_control,motion_policy,position_tracker}.c \
     -L"$lib" -lsimavr -lm -o planner
 for program in stock reference; do
     echo "Testing $program"

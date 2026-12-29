@@ -14,18 +14,23 @@ cleanup() {
 }
 trap cleanup EXIT
 
-forbid_pattern() {
-    if grep "$2" "$3" "$4"; then
-        echo "$1" >&2
+expect_refusal() {
+    refusal_message=$1
+    shift
+    refusal_status=0
+    "$@" >/dev/null 2>&1 || refusal_status=$?
+    # A failed search must never count as a missing pattern.
+    if [ "$refusal_status" = 0 ] || { [ "$1" = grep ] && [ "$refusal_status" != 1 ]; }; then
+        echo "$refusal_message" >&2
         exit 1
     fi
 }
 
-forbid_pattern "packages/ssh-bootstrap/update.sh must not invoke Python" \
-    -Eiq '(^|[^A-Za-z0-9_])python3?([^A-Za-z0-9_]|$)' "$installer"
+expect_refusal "packages/ssh-bootstrap/update.sh must not invoke Python" \
+    grep -Eiq '(^|[^A-Za-z0-9_])python3?([^A-Za-z0-9_]|$)' "$installer"
 
-forbid_pattern "packages/ssh-bootstrap/update.sh must not expose test-only execution hooks" \
-    -Eq 'DENEB_PATCH_AWK|DENEB_SSH_BOOTSTRAP_SOURCE_ONLY' "$installer"
+expect_refusal "packages/ssh-bootstrap/update.sh must not expose test-only execution hooks" \
+    grep -Eq 'DENEB_PATCH_AWK|DENEB_SSH_BOOTSTRAP_SOURCE_ONLY' "$installer"
 
 installer_lib="$work_dir/update-lib.sh"
 awk '
@@ -34,15 +39,6 @@ awk '
     END { if (!found) exit 1 }
 ' "$installer" > "$installer_lib"
 sh -n "$installer_lib"
-
-expect_refusal() {
-    refusal_message=$1
-    shift
-    if "$@" >/dev/null 2>&1; then
-        echo "$refusal_message" >&2
-        exit 1
-    fi
-}
 
 run_patch_suite() {
     suite_dir=$1
@@ -65,11 +61,14 @@ run_patch_suite() {
     # shellcheck disable=SC2016
     PATCH_NEW='active Deneb block & \1 $1
 '
+    check_output() {
+        patch_replace_known_block "$u_in" "$u_out" "$1 fixture"
+        cmp -s "$u_out" "$suite_dir/unit.want"
+    }
     check_replacement() {
         printf '%s' "$2" > "$u_in"
         printf '%s' "${3-$PATCH_NEW}" > "$suite_dir/unit.want"
-        patch_replace_known_block "$u_in" "$u_out" "$1 fixture"
-        cmp -s "$u_out" "$suite_dir/unit.want"
+        check_output "$1"
     }
     check_replacement old1 "$PATCH_OLD1"
     check_replacement old2 "$PATCH_OLD2"
@@ -87,36 +86,29 @@ run_patch_suite() {
     PATCH_OLD2=''
     PATCH_NEW='active Deneb block
 '
-    printf 'hdr\r\nactive stock block\r\nftr\r\n' > "$u_in"
-    patch_replace_known_block "$u_in" "$u_out" "crlf fixture"
     printf 'hdr\nactive Deneb block\nftr\n' > "$suite_dir/unit.want"
-    cmp -s "$u_out" "$suite_dir/unit.want"
-
-    printf 'hdr\ractive stock block\rftr\r' > "$u_in"
-    patch_replace_known_block "$u_in" "$u_out" "cr-only fixture"
-    cmp -s "$u_out" "$suite_dir/unit.want"
+    for eol in '\r\n' '\r'; do
+        printf 'hdr%bactive stock block%bftr%b' "$eol" "$eol" "$eol" > "$u_in"
+        check_output "$eol"
+    done
 
     # Reject a failed reader even when partial output contains the block and ends in \nX.
-    # Define the stub as a subshell-scoped function (sourced from a temporary file)
-    # rather than a PATH wrapper so BusyBox ash builds that prefer internal applets
-    # still invoke it.
-    cat > "$suite_dir/fail-cat.sh" <<'EOF'
-cat() {
-    if [ "${1:-}" = "$u_in" ]; then
-        printf 'active stock block\n\nX'
-        return 1
-    fi
-    command cat "$@"
-}
-EOF
-    partial_read() (
-        # shellcheck disable=SC1091
-        . "$suite_dir/fail-cat.sh"
-        "$1" "$u_in" "$u_out" "partial read"
+    # A function takes precedence even over the BusyBox cat applet.
+    (
+        cat() {
+            if [ "${1:-}" = "$u_in" ]; then
+                printf 'active stock block\n\nX'
+                return 1
+            fi
+            command cat "$@"
+        }
+        if cat "$u_in" > "$suite_dir/partial"; then exit 1; fi
+        printf 'active stock block\n\nX' | cmp -s - "$suite_dir/partial"
+        for operation in patch_replace_known_block patch_ensure_import_os; do
+            (expect_refusal "failed cat partial read was accepted by $operation" \
+                "$operation" "$u_in" "$u_out" "partial read")
+        done
     )
-    for operation in patch_replace_known_block patch_ensure_import_os; do
-        expect_refusal "failed cat partial read was accepted by $operation" partial_read "$operation"
-    done
 
     # Reject truncated staging writes, including BusyBox awk under ulimit -f.
     printf '%s' "$PATCH_OLD1" > "$u_in"
@@ -164,10 +156,29 @@ EOF
     patch_ensure_import_os "$u_out" "$u_in"
     cmp -s "$u_in" "$suite_dir/unit.want"
 
-    # Full 6-file fixture tree.
+    # Collect only the installer's single-quoted historical method bodies.
+    # Keep both version page blocks, whitespace and escaped apostrophes.
+    stock_method() {
+        printf 'class %s:\n    def %s(self):\n' "$1" "$2"
+        awk -v file="$3" -v prefix="    PATCH_OLD${4:-1}='" '
+            /=\$\(patch_target_path / { selected = ($2 == file ")") }
+            selected && index($0, prefix) == 1 {
+                $0 = substr($0, length(prefix) + 1)
+                copying = 1
+            }
+            copying && $0 == "\047" { copying = 0; next }
+            copying { gsub(/\047\\\047\047/, "\047"); print }
+        ' "$installer_lib"
+    }
+
+    # One checked six-file template per variant and awk implementation.
     populate_stock_tree() {
         variant=$1
         rm -rf "$cygnus_root" "$backup_dir"
+        if [ -d "$suite_dir/$variant" ]; then
+            cp -R "$suite_dir/$variant" "$cygnus_root"
+            return
+        fi
         mkdir -p \
             "$cygnus_root/menu/navigator/settings" \
             "$cygnus_root/menu/screens" \
@@ -189,137 +200,55 @@ def scan():
                 if item_path.suffix.upper() == ".IMG":
                     pass
 EOF
-        # The legacy handler already imports os and nests the stock check one level deeper.
-        handler_path="$cygnus_root/coordinator/handlers/firmwareupdatehandling.py"
         if [ "$variant" = legacy_deneb ]; then
-            cat > "$handler_path" <<'EOF'
-import os
-import logging
-
-class H:
-    def run(self):
-        # Check signature. Deneb packages use the same tar/update.sh transport,
-        # but are intentionally project-local packages rather than UltiMaker firmware images.
-        if str(self._shared.meta['src']).lower().endswith(".deneb"):
-            logger.info("Skipping UltiMaker signature verification for Deneb package")
-        else:
-EOF
-            indent='    '
+            choice=2
+            printf 'import os\n' > "$handler_path"
         else
-            cat > "$handler_path" <<'EOF'
-from __future__ import annotations
-
-import logging
-
-class H:
-    def run(self):
-        # Check signature
-EOF
-            indent=''
+            choice=1
+            printf 'from __future__ import annotations\n\n' > "$handler_path"
         fi
-        sed "/./s/^/$indent/" >> "$handler_path" <<'EOF'
-        logger.info("Starting to verify signature")
-        try:
-            # Use get_process because we want the return code
-            verify_P = subprocess.run_subprocess(["/home/scripts/verify_image.sh",
-                                                  str(menu_settings.FW_IMG_EXTRACT_DIR)],
-                                                 get_process=True)
-
-            # Wait until verify is done
-            while verify_P.poll() is None:
-                yield Duration(100)
-
-            output, _ = verify_P.communicate()
-
-            if verify_P.returncode != 0:
-                raise Exception(f"Signature failure {output} {verify_P.returncode}")
-        except Exception:
-            logger.exception(f"Signature check failed!")
-            """ Activate this section again when we make the signature check blocking
-            self.drop(FaultBreadcrumb.id, FaultInstance.create(Fault.UPDATE_VERIFICATION_ERROR))
-
-            shutil.rmtree(menu_settings.FW_IMG_EXTRACT_DIR)
-
-            # Undo process killing
-            subprocess.run_subprocess(["/etc/init.d/digitalfactory", "start"])
-            subprocess.run_subprocess(["/etc/init.d/printserver", "start"])
-
-            return
-            """
-EOF
-        cat > "$cygnus_root/menu/screens/update_firmware_version_page.py" <<'EOF'
-class V:
-    def build(self):
-        install_from_usb_button = ("Install firmware via USB", self._on_update_from_usb, True)
-        install_via_internet_button = ("Update firmware", self._on_update_from_internet, True)
-
-        if latest_version != "-" and latest_version != current_version and is_online():
-            buttons = [install_via_internet_button]
-        else:
-            buttons = [install_from_usb_button]
-        if latest_version == "-" or not is_online():
-            icon_src = ImageSource.usb
-            message = "No internet connection, printer could not check for updates"
-        elif current_version == latest_version:
-            icon_src = ImageSource.ok_white
-            message = "Your firmware is up to date"
-        else:
-            icon_src = ImageSource.update
-            message = "There is an update available"
-EOF
-        cat > "$cygnus_root/menu/screens/main_menu_page.py" <<'EOF'
-class M:
-    def check(self):
-        if is_time_for_version_check() and is_online():
-            # Update last check moment in UCI
-            configuration.set_version("last_update_check", str(datetime.datetime.now().timestamp()))
-
-            yield from self._async_update_uci_latest_firmware()
-
-            # Compare current to latest version
-            current_version = configuration.get_version("nr")
-            latest_version = configuration.get_version("latest")
-            is_version_mismatch = (current_version != latest_version and latest_version is not None)
-
-            # Check whether the last popup that happened, was related to the latest available version
-            popup_version_shown = configuration.get_version("update_popup_shown")
-            is_latest_popup_shown = popup_version_shown == latest_version
-
-            if is_version_mismatch and not is_latest_popup_shown:
-                self.get_controller().goto(UpdateFirmwareNotificationPage)
-EOF
-        if [ "$variant" = legacy_deneb ]; then
-            cat > "$cygnus_root/menu/navigator/root_navigator.py" <<'EOF'
-class R:
-    def start(self):
-        # Deneb uses the first welcome page as an always-on boot splash.
-        self.goto(ShowWelcomeHello)
-EOF
-        else
-            cat > "$cygnus_root/menu/navigator/root_navigator.py" <<'EOF'
-class R:
-    def start(self):
-        if configuration.get_version("welcome", "true") == "true":
-            # If we installed the firmware for the first time show welcome screen once
-            self.goto(ShowWelcomeHello)
-        else:
-            # Otherwise just to goto main menu directly
-            self.goto(MenuNavigator)
-EOF
-        fi
+        printf 'import logging\n\n' >> "$handler_path"
+        stock_method H run handler "$choice" >> "$handler_path"
+        stock_method R start root_navigator "$choice" > "$root_file"
+        stock_method V build version_page > "$version_file"
+        stock_method M check main_menu > "$menu_file"
+        # Independent hashes of the original fixtures catch any drift in the
+        # source blocks or their extraction before a patch is attempted.
+        (
+            cd "$cygnus_root"
+            sha256sum -c --quiet <<'COMMON'
+46c2a5c7b4935ce5d444769c8a13bbd52538e131cb70650cccb1bf35bd7c7f31  menu/screens/main_menu_page.py
+b9a4953b7f165c704f9abedc1b5ee39551f3b6bcc858701f91587fd1e29f29ee  menu/screens/update_firmware_version_page.py
+COMMON
+            if [ "$variant" = legacy_deneb ]; then
+                sha256sum -c --quiet <<'LEGACY'
+763545629de2ff1f579f113ea06815e9620225efc52c07744eebf49c79ad264f  coordinator/handlers/firmwareupdatehandling.py
+483dd2b9db9efe41729cd0615243f28786d48d6365dee3925074c7ca8e7c00ef  menu/navigator/root_navigator.py
+LEGACY
+            else
+                sha256sum -c --quiet <<'STOCK'
+8006611c79dfd32365416ad3428ee95481739edc41a69486878b354687b1aad8  coordinator/handlers/firmwareupdatehandling.py
+cc244e5d194dc71f5fd111fc48f1f7b2e9b1b73d790f8518384bc989490606fc  menu/navigator/root_navigator.py
+STOCK
+            fi
+        )
+        cp -R "$cygnus_root" "$suite_dir/$variant"
     }
 
     # Keep the expected paths independent of patch_target_path.
     navigator_file=$cygnus_root/menu/navigator/settings/update_firmware_navigator.py
     browse_file=$cygnus_root/menu/screens/update_firmware_browse_page.py
     root_file=$cygnus_root/menu/navigator/root_navigator.py
+    handler_path=$cygnus_root/coordinator/handlers/firmwareupdatehandling.py
+    version_file=$cygnus_root/menu/screens/update_firmware_version_page.py
+    menu_file=$cygnus_root/menu/screens/main_menu_page.py
     check_patched_tree() {
         grep -Fq "('*.img', '*.IMG', '*.deneb', '*.DENEB')" "$navigator_file"
         grep -Fq '(".IMG", ".DENEB")' "$browse_file"
         grep -Fq 'deneb_get_started.img' "$handler_path"
         grep -Fxq 'import os' "$handler_path"
-        grep -Fq 'Install firmware from USB' "$cygnus_root/menu/screens/update_firmware_version_page.py"
-        grep -Fq 'Deneb disables stock internet firmware update checks' "$cygnus_root/menu/screens/main_menu_page.py"
+        grep -Fq 'Install firmware from USB' "$version_file"
+        grep -Fq 'Deneb disables stock internet firmware update checks' "$menu_file"
         grep -Fq 'self.goto(MenuNavigator)' "$root_file"
     }
 
@@ -378,11 +307,11 @@ EOF
 
     # Missing file and unknown layout fail closed without mutating files.
     populate_stock_tree stock
-    rm -f "$cygnus_root/menu/screens/main_menu_page.py"
+    rm -f "$menu_file"
     expect_refusal "missing stock file was accepted" patch_stock_cygnus_files preflight
 
     populate_stock_tree stock
-    printf 'unknown stock content\n' > "$cygnus_root/menu/screens/main_menu_page.py"
+    printf 'unknown stock content\n' > "$menu_file"
     expect_refusal "unknown stock layout was accepted" patch_stock_cygnus_files apply
     cmp -s "$navigator_file" "$suite_dir/nav.before"
 
@@ -454,16 +383,16 @@ for marker in 'ca-certificates gcc libc6-dev tar' 'bash tools/build-get-started.
         exit 1
     }
 done
-forbid_pattern "README.md must not duplicate a shortened bootstrap apt recipe" \
-    -Eq 'apt-get install --no-install-recommends gcc libc6-dev tar' "$repo_root/README.md"
-forbid_pattern "tools/build-get-started.sh must not depend on Python or Pillow" \
-    -Eiq 'python|pillow' "$repo_root/tools/build-get-started.sh"
+expect_refusal "README.md must not duplicate a shortened bootstrap apt recipe" \
+    grep -Eq 'apt-get install --no-install-recommends gcc libc6-dev tar' "$repo_root/README.md"
+expect_refusal "tools/build-get-started.sh must not depend on Python or Pillow" \
+    grep -Eiq 'python|pillow' "$repo_root/tools/build-get-started.sh"
 
 # Active package notes must describe framebuffer-only boot, not the retired
 # LVGL welcome timer. The installer must not still write that unused path.
-forbid_pattern "packages/ssh-bootstrap/README.md still documents the retired LVGL welcome timer" \
-    -Fq 'automatically advance to the main UI after about 1 second' "$repo_root/packages/ssh-bootstrap/README.md"
-forbid_pattern "packages/ssh-bootstrap/update.sh still writes the unused Cygnus LVGL welcome path" \
-    -Eq 'deneb_boot = auto|/home/cygnus/menu/img/deneb_boot.png|show_welcome_link.py' "$installer"
+expect_refusal "packages/ssh-bootstrap/README.md still documents the retired LVGL welcome timer" \
+    grep -Fq 'automatically advance to the main UI after about 1 second' "$repo_root/packages/ssh-bootstrap/README.md"
+expect_refusal "packages/ssh-bootstrap/update.sh still writes the unused Cygnus LVGL welcome path" \
+    grep -Eq 'deneb_boot = auto|/home/cygnus/menu/img/deneb_boot.png|show_welcome_link.py' "$installer"
 
 printf 'SSH bootstrap patch self-test: PASS\n'

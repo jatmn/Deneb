@@ -374,7 +374,7 @@ static void test_material_save(const material_browser_t *b, const deneb_material
         /* The alarm spans the stalled read and the reply larger than a pipe. */
         if (!strcmp(fault, "stall-show"))
             alarm(5);
-        EXPECT_AFTER(check_save(b, entry, selected, -1), !unlink(fault));
+        CHECK_AND_UNLINK(fault, browser_save(b, entry, selected, false) == -1 && !leases);
     }
     alarm(0);
     /* The page still shows another selection than the stored one. */

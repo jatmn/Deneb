@@ -200,12 +200,10 @@ FIXTURE_MEASUREMENT(int mock_SYS_fsmount(int fd, unsigned flags, uint64_t attrib
     swap_if_requested(SWAP_DISK),
     volume_fd = fcntl(usb_file, F_DUPFD_CLOEXEC, 0))
 
-static int mock_SYS_statx(int fd, const char *path, int flags, unsigned mask, struct statx *st)
-{
-    EXPECT_RESULT(flags, AT_EMPTY_PATH, !*path && mask == STATX_MNT_ID_UNIQUE);
-    *st = (struct statx){.stx_mask=STATX_MNT_ID_UNIQUE, .stx_mnt_id=on_usb(fd) ? unique_id : 999};
-    return 0;
-}
+FIXTURE_MEASUREMENT(int mock_SYS_statx(int fd, const char *path, int flags, unsigned mask, struct statx *st),
+    EXPECT_RESULT(flags, AT_EMPTY_PATH, !*path && mask == STATX_MNT_ID_UNIQUE),
+    *st = ((struct statx){.stx_mask=STATX_MNT_ID_UNIQUE, .stx_mnt_id=on_usb(fd) ? unique_id : 999}),
+    0)
 
 /* Only the export flushes, through its directory on the live mount. */
 FIXTURE_MEASUREMENT(int mock_SYS_syncfs(int fd),

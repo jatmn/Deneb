@@ -6,10 +6,7 @@ set -euo pipefail
 script_dir="$(cd -- "$(dirname -- "$0")" && pwd)"
 checker="${script_dir}/check-site-links.sh"
 work="$(mktemp -d "${TMPDIR:-/tmp}/deneb-site-links.XXXXXX")"
-cleanup() {
-    rm -rf "$work"
-}
-trap cleanup EXIT
+trap 'rm -rf -- "$work"' EXIT
 
 repo="${work}/repo"
 site="${repo}/website"
@@ -24,7 +21,7 @@ printf 'jpg' > "${repo}/assets/branding/banner.jpg"
 
 # Start each probe from the same three-page site.
 args=(--root "$site")
-check() {
+check() (
     local expected="$1" label="$2" actual=pass
     printf '# Hub\n' > "${site}/content/_index.md"
     printf '# Docs\n[ok](/docs/ok/)\n' > "${site}/content/docs/_index.md"
@@ -32,16 +29,13 @@ check() {
     if (($# > 2)); then
         printf '%s\n' "$4" > "$site/content/$3"
     fi
-    if [[ "$expected" == failure ]]; then
-        bash "$checker" "${args[@]}" >/dev/null || actual=failure
-    else
-        bash "$checker" "${args[@]}" || actual=failure
-    fi
+    [[ "$expected" != failure ]] || exec >/dev/null
+    bash "$checker" "${args[@]}" || actual=failure
     if [[ "$actual" != "$expected" ]]; then
         printf 'expected %s: %s\n' "$expected" "$label" >&2
         exit 1
     fi
-}
+)
 
 check pass "valid docs page"
 check failure "missing docs page" docs/_index.md '[missing](/docs/no-such-page/)'

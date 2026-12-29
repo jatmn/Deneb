@@ -596,17 +596,15 @@ static void test_pause_resume_control_policy(void)
     assert(svc.status.fault && svc.status.state == DENEB_PRINT_STATE_ERROR);
 }
 
-static int command_audit_fake_handler(void *ctx, const deneb_command_t *cmd,
-                                      char *reply, size_t reply_sz)
-{
-    deneb_print_service_t *svc = (deneb_print_service_t *)ctx;
+FIXTURE_MEASUREMENT(int command_audit_fake_handler(void *ctx, const deneb_command_t *cmd,
+        char *reply, size_t reply_sz),
+    deneb_print_service_t *svc = (deneb_print_service_t *)ctx,
 
     EXPECT_FLAG(svc != NULL, true, cmd != NULL);
     EXPECT_FLAG(reply != NULL, true, reply_sz > 0);
     SAMPLE_FIELDS(*svc, job_active, 1, job_stream.line_number, 77);
-    checked_text(reply, reply_sz, "{\"status\":\"ok\",\"message\":\"audited\"}");
-    return 0;
-}
+    checked_text(reply, reply_sz, "{\"status\":\"ok\",\"message\":\"audited\"}"),
+    0)
 
 static void test_command_audit_policy(void)
 {
@@ -3191,6 +3189,13 @@ static void test_pending_job_metadata(void)
     assert(strstr(json, "\"origin_id\":\"loaded-guid\",\"origin_name\":\"Unknown\""));
 }
 
+/* Assert the kind at the planning boundary, before touching the queue. */
+#define EXPECT_PLAN(file, command, plan, action) \
+    EXPECT_RESULT(deneb_pending_job_file_plan_action(&(file), command, &(plan)), \
+                  0, (plan).kind == DENEB_PENDING_JOB_ACTION_##action)
+#define EXPECT_PENDING(path, file, effect) \
+    EXPECT_RESULT(deneb_pending_job_file_load(path, &(file)), 0, effect)
+
 static void test_pending_job_metadata_write_file(void)
 {
     const char *path = "pending.json";
@@ -3216,7 +3221,7 @@ static void test_pending_job_metadata_write_file(void)
         EXPECT_ROW(i, stat(path, &pending_file) == 0, (pending_file.st_mode & 0777) == writes[i].expected);
     }
     umask(previous_mask);
-    EXPECT_RESULT(deneb_pending_job_file_load(path, &loaded), 0, loaded.tracker == 77);
+    EXPECT_PENDING(path, loaded, loaded.tracker == 77);
     assert(strcmp(loaded.path, "/home/3D/deneb-uploads/write-test.gcode") == 0);
     EXPECT_STRING(loaded.name, "write-test.gcode", !deneb_pending_job_file_has_conflict(&loaded));
     EXPECT_AFTER(deneb_pending_job_conflict_prompt_init(&prompt), strcmp(prompt.job_name, "network print") == 0);
@@ -3239,20 +3244,20 @@ static void test_pending_job_metadata_write_file(void)
     assert(prompt.material.required && !prompt.material.loaded[0] && !prompt.material.target[0]);
 
     deneb_pending_job_action_plan_t start, cancel;
-    assert(deneb_pending_job_file_plan_action(&loaded, DENEB_PRINT_REQ_PREPARE, &start) == 0);
-    assert(deneb_pending_job_file_plan_action(&loaded, DENEB_COMMAND_VERB_ABORT, &cancel) == 0);
+    EXPECT_PLAN(loaded, DENEB_PRINT_REQ_PREPARE, start, START);
+    EXPECT_PLAN(loaded, DENEB_COMMAND_VERB_ABORT, cancel, ABORT);
     int lock = checked_fd(deneb_pending_job_file_lock(path));
     fixture_format(job.target_material_name, "New PETG");
     EXPECT_NEGATIVE(deneb_pending_job_write_file(&job, path), deneb_pending_job_file_clear(path) < 0);
     assert(deneb_pending_job_file_finish_action(path, &loaded, &start) < 0);
     FINISH_HANDLE(lock, deneb_pending_job_file_finish_action(path, &loaded, &cancel) < 0);
     deneb_pending_job_file_t current;
-    EXPECT_RESULT(deneb_pending_job_file_load(path, &current), 0, deneb_pending_job_file_matches(&loaded, &current));
+    EXPECT_PENDING(path, current, deneb_pending_job_file_matches(&loaded, &current));
     /* Same tracker and path, but the operator saw different values. */
     assert(deneb_pending_job_write_file(&job, path) == 0);
     assert(deneb_pending_job_file_finish_action(path, &loaded, &start) == 0);
     assert(deneb_pending_job_file_finish_action(path, &loaded, &cancel) == 0);
-    EXPECT_RESULT(deneb_pending_job_file_load(path, &current), 0, strcmp(current.material.target, "New PETG") == 0);
+    EXPECT_PENDING(path, current, strcmp(current.material.target, "New PETG") == 0);
     EXPECT_RESULT(deneb_pending_job_file_clear(path), 0, !unlink("pending.json.lock"));
 
     assert(deneb_pending_job_file_clear_default() == 0);
@@ -3362,10 +3367,9 @@ static void test_pending_job_dispatch_helpers(void)
     FIXTURE_INIT(deneb_pending_job_action_plan_t, untracked, deneb_pending_job_action_plan_init);
     EXPECT_AFTER(untracked.kind = DENEB_PENDING_JOB_ACTION_START, deneb_pending_job_file_claim(lock, &untracked) == -1);
     AFTER_OK(close(lock), write_pending_dispatch_fixture(path));
-    EXPECT_RESULT(deneb_pending_job_dispatch_from_path(path, DENEB_PRINT_REQ_PREPARE,
-            &ops), 0, fake.job_calls == 1);
-    assert(!fake.abort_calls);
-    EXPECT_RESULT(deneb_pending_job_file_load(path, &loaded), 0, !deneb_pending_job_file_has_conflict(&loaded));
+    EXPECT_RESULT(deneb_pending_job_dispatch_from_path(path, DENEB_PRINT_REQ_PREPARE, &ops), 0,
+                  fake.job_calls == 1 && !fake.abort_calls);
+    EXPECT_PENDING(path, loaded, !deneb_pending_job_file_has_conflict(&loaded));
 
     EXPECT_RESULT(deneb_pending_job_dispatch_from_path(path, DENEB_COMMAND_VERB_ABORT,
             &ops), 0, fake.abort_calls == 1);
@@ -3379,7 +3383,7 @@ static void test_pending_job_dispatch_helpers(void)
         {FAIL_ABORT, DENEB_COMMAND_VERB_ABORT, 1}) {
         fake.reply = refusal[i].reply;
         EXPECT_NONZERO(deneb_pending_job_dispatch_from_path(path, refusal[i].request, &ops), fake.job_calls == refusal[i].jobs);
-        EXPECT_RESULT(deneb_pending_job_file_load(path, &loaded), 0, deneb_pending_job_file_has_conflict(&loaded));
+        EXPECT_PENDING(path, loaded, deneb_pending_job_file_has_conflict(&loaded));
     }
     assert(deneb_pending_job_dispatch_from_path(path, "PAUSE", &ops) != 0);
     CHECK_RETURN(deneb_pending_job_dispatch_from_path(path, DENEB_PRINT_REQ_PREPARE, NULL), !=, 0);
@@ -3419,8 +3423,8 @@ static void test_pending_job_dispatch_helpers(void)
                       fake.job_calls == (i == 0 ? 2 : 1));
         assert(deneb_pending_job_file_clear_default() == 0);
         deneb_pending_job_action_plan_t plan;
-        assert(deneb_pending_job_file_plan_action(&loaded, first[i], &plan) == 0);
-        assert(deneb_pending_job_file_finish_action(NULL, &loaded, &plan) == 0);
+        EXPECT_ROW(i, !deneb_pending_job_file_plan_action(&loaded, first[i], &plan),
+                   !deneb_pending_job_file_finish_action(NULL, &loaded, &plan));
     }
 }
 
@@ -6096,15 +6100,15 @@ static void test_pending_job_structure(void)
     write_fixture(path, "%s\"name\":\"configuration_changes_required\","
         "\"metadata\":{\"deneb_tracker\":99,\"path\":\"other\",\"configuration_changes_required\":[]},"
         "%s, \"status\" : \"wait_user_action\"}]", prefix, changes);
-    EXPECT_RESULT(deneb_pending_job_file_load(path, &job), 0, job.tracker == 42 && !strcmp(job.path, "first.gcode"));
+    EXPECT_PENDING(path, job, job.tracker == 42 && !strcmp(job.path, "first.gcode"));
     assert(job.material.required && !strcmp(job.material.target, "PETG"));
-    assert(deneb_pending_job_file_plan_action(&job, DENEB_PRINT_REQ_PREPARE, &plan) == 0);
+    EXPECT_PLAN(job, DENEB_PRINT_REQ_PREPARE, plan, START);
 
     /* A failed publish must leave the complete original record in place. */
     FIXTURE_SUFFIX(staging, path, ".tmp");
     EXPECT_RESULT(mkdir(staging, 0700), 0, deneb_pending_job_file_finish_action(path, &job, &plan) < 0);
     deneb_pending_job_file_t unchanged;
-    EXPECT_RESULT(deneb_pending_job_file_load(path, &unchanged), 0, deneb_pending_job_file_matches(&job, &unchanged));
+    EXPECT_PENDING(path, unchanged, deneb_pending_job_file_matches(&job, &unchanged));
     assert(rmdir(staging) == 0);
 
     /* A reader opened before publication still sees the original record. */
@@ -6116,7 +6120,7 @@ static void test_pending_job_structure(void)
     EXPECT_FRAGMENTS(raw, "\"configuration_changes_handled\"", "\"pre_print\"");
     EXPECT_PATH_INFO(path, st, (st.st_mode & 0777) == 0600);
     assert(fixture_missing(staging));
-    EXPECT_RESULT(deneb_pending_job_file_load(path, &job), 0, !deneb_pending_job_file_has_conflict(&job));
+    EXPECT_PENDING(path, job, !deneb_pending_job_file_has_conflict(&job));
     assert(!strcmp(job.name, "configuration_changes_required"));
 
     FOR_EACH_TEXT(tail,
@@ -6133,11 +6137,10 @@ static void test_pending_job_structure(void)
         "\"status\":\"wait_user_action\",\"metadata\":{\"configuration_changes_required\":[]}}]"
     ) {
         write_fixture(path, "%s%s", prefix, tail);
-        assert(deneb_pending_job_file_load(path, &job) == 0 && job.invalid_changes);
-        assert(job.tracker == 42 && !strcmp(job.path, "first.gcode"));
+        EXPECT_PENDING(path, job, job.invalid_changes && job.tracker == 42 && !strcmp(job.path, "first.gcode"));
         assert(!job.material.required && !job.nozzle.required);
         assert(deneb_pending_job_file_plan_action(&job, DENEB_PRINT_REQ_PREPARE, &plan) < 0);
-        assert(deneb_pending_job_file_plan_action(&job, DENEB_COMMAND_VERB_ABORT, &plan) == 0);
+        EXPECT_PLAN(job, DENEB_COMMAND_VERB_ABORT, plan, ABORT);
     }
     EXPECT_RESULT(unlink(path), 0, unlink(fixture_text(128, "%s.lock", path)) == 0);
 }
@@ -6154,22 +6157,20 @@ static void test_pending_job_file_contract(void)
     write_pending_dispatch_fixture(path);
 
     EXPECT_RESULT(deneb_pending_job_file_read_raw_array(path, TEXT_BUFFER(raw), &raw_len), 0, raw_len > 0);
-    EXPECT_RESULT(deneb_pending_job_file_load(path, &job), 0, job.tracker == 42);
+    EXPECT_PENDING(path, job, job.tracker == 42);
     EXPECT_STRING(job.name, "Cube", strcmp(job.path, "/home/3D/cube.gcode") == 0);
     EXPECT_STRING(job.material.loaded, "PLA", strcmp(job.material.target, "PETG") == 0);
     EXPECT_FLAG(deneb_pending_job_file_is_pending(&job), true, deneb_pending_job_file_has_path(&job));
     assert(deneb_pending_job_file_has_conflict(&job));
-    EXPECT_RESULT(deneb_pending_job_file_plan_action(&job, DENEB_PRINT_REQ_PREPARE,
-            &plan), 0, plan.kind == DENEB_PENDING_JOB_ACTION_START);
+    EXPECT_PLAN(job, DENEB_PRINT_REQ_PREPARE, plan, START);
     EXPECT_STRING(plan.command, DENEB_COMMAND_VERB_JOB, strcmp(plan.path, "/home/3D/cube.gcode") == 0);
     EXPECT_STRING(plan.source, DENEB_PRINT_DEFAULT_JOB_SOURCE, strcmp(plan.uuid, DENEB_PRINT_DEFAULT_JOB_UUID) == 0);
     EXPECT_RESULT(plan.tracker, 42, plan.mark_handled_after_success);
     EXPECT_FLAG(plan.clear_after_success, false, deneb_pending_job_file_finish_action(path, &job, &plan) == 0);
-    EXPECT_RESULT(deneb_pending_job_file_load(path, &job), 0, deneb_pending_job_file_is_pending(&job));
+    EXPECT_PENDING(path, job, deneb_pending_job_file_is_pending(&job));
     EXPECT_FLAG(deneb_pending_job_file_has_path(&job), true, !deneb_pending_job_file_has_conflict(&job));
 
-    EXPECT_RESULT(deneb_pending_job_file_plan_action(&job, DENEB_COMMAND_VERB_ABORT,
-            &plan), 0, plan.kind == DENEB_PENDING_JOB_ACTION_ABORT);
+    EXPECT_PLAN(job, DENEB_COMMAND_VERB_ABORT, plan, ABORT);
     EXPECT_STRING(plan.command, DENEB_COMMAND_VERB_ABORT, plan.tracker == 42);
     EXPECT_FLAG(plan.mark_handled_after_success, false, plan.clear_after_success);
     assert(deneb_pending_job_file_finish_action(path, &job, &plan) == 0);
@@ -6178,8 +6179,7 @@ static void test_pending_job_file_contract(void)
     write_fixture(path, "[{\"deneb_tracker\":42,\"name\":\"Cube\","
                         "\"path\":\"/home/3D/cube.gcode\","
                         "\"status\":\"wait_user_action\"," WAITING_CHANGES "}]\n");
-    assert(deneb_pending_job_file_load(path, &job) == 0);
-    assert(deneb_pending_job_file_plan_action(&job, "PAUSE", &plan) != 0);
+    EXPECT_PENDING(path, job, deneb_pending_job_file_plan_action(&job, "PAUSE", &plan) != 0);
     EXPECT_RECORD(upload, job, "cube.gcode", DUPLICATE);
     EXPECT_STRING(upload.path, "/home/3D/cube.gcode", strcmp(upload.display_name, "Cube") == 0);
     assert(upload.tracker == 42);
@@ -6252,26 +6252,29 @@ static void test_print_history_array_reader(void)
     assert(strstr(buf, "\"cube\\\"one.gcode\""));
 }
 
+/* A rejection must supply its own reason, even after another rejection. */
+FIXTURE_MEASUREMENT(int check_bounds(const deneb_print_job_file_metadata_t *meta, char (*reason)[256]),
+    memset(*reason, 0xff, sizeof(*reason)),
+    int rc = deneb_print_job_file_check_build_volume(meta, TEXT_BUFFER(*reason)),
+    FIXTURE_REPLY(!rc || (**reason && memchr(*reason, 0, sizeof(*reason))), rc))
+
 static void test_build_volume_validation(void)
 {
     deneb_print_job_file_metadata_t meta;
     char err[256];
 
-    EXPECT_AFTER(deneb_print_job_file_metadata_init(&meta), !meta.has_bounds);
-    assert(deneb_print_job_file_check_build_volume(&meta, TEXT_BUFFER(err)) == 0);
+    EXPECT_AFTER(deneb_print_job_file_metadata_init(&meta), !meta.has_bounds && !check_bounds(&meta, &err));
 
     SAMPLE_PAIR(meta.has_bounds, 1, meta.bounds_field_mask, 0x3f);
     meta.min_x = 0; meta.min_y = 0; meta.min_z = 0;
     meta.max_x = 223; meta.max_y = 220; meta.max_z = 205;
-    assert(deneb_print_job_file_check_build_volume(&meta, TEXT_BUFFER(err)) == 0);
+    assert(check_bounds(&meta, &err) == 0);
     const deneb_print_job_file_metadata_t limits = meta;
 
-    EXPECT_AFTER(meta.max_x = 224, deneb_print_job_file_check_build_volume(&meta, TEXT_BUFFER(err)) != 0);
-    assert(strstr(err, "build volume") != NULL);
+    EXPECT_AFTER(meta.max_x = 224, check_bounds(&meta, &err) != 0 && strstr(err, "build volume"));
 
     /* The next representable value above a limit must remain distinct. */
-    meta.max_x = nextafterf(223.0f, INFINITY);
-    assert(deneb_print_job_file_check_build_volume(&meta, TEXT_BUFFER(err)) != 0);
+    EXPECT_AFTER(meta.max_x = nextafterf(223.0f, INFINITY), check_bounds(&meta, &err) != 0);
     const char *got = strstr(err, "X max 223 mm, got ");
     assert(got && strtof(got + strlen("X max 223 mm, got "), NULL) == meta.max_x);
     assert(deneb_print_job_file_check_build_volume(&meta, NULL, 0) != 0);
@@ -6293,18 +6296,16 @@ static void test_build_volume_validation(void)
         meta = limits;
         *outside[i].min = outside[i].low;
         *outside[i].max = outside[i].high;
-        ASSERT_ROW(i, deneb_print_job_file_check_build_volume(&meta, TEXT_BUFFER(err)) != 0);
-        if (outside[i].reason)
-            ASSERT_ROW(i, strstr(err, outside[i].reason));
+        EXPECT_ROW(i, check_bounds(&meta, &err) != 0, !outside[i].reason || strstr(err, outside[i].reason));
         ASSERT_ROW(i, strlen(err) < 128);
     }
     EXPECT_AFTER(meta.max_y = 220, deneb_print_job_file_check_build_volume(&meta, NULL, 0) == 0);
 
     WITH_OVERRIDE(meta.bounds_invalid, 1, 0,
-        EXPECT_NONZERO(deneb_print_job_file_check_build_volume(&meta, TEXT_BUFFER(err)), strstr(err, "invalid")));
+        EXPECT_NONZERO(check_bounds(&meta, &err), strstr(err, "invalid")));
 
     WITH_OVERRIDE(meta.bounds_field_mask, 0x0f, 0x3f,
-        EXPECT_NONZERO(deneb_print_job_file_check_build_volume(&meta, TEXT_BUFFER(err)), strstr(err, "incomplete")));
+        EXPECT_NONZERO(check_bounds(&meta, &err), strstr(err, "incomplete")));
 
     FOR_FIXTURE_ROWS(i, bad, (static const struct {
         const char *name, *header; unsigned mask; int malformed; float max_x; const char *reason;
@@ -6319,7 +6320,7 @@ static void test_build_volume_validation(void)
         ASSERT_ROW(i, meta.has_bounds && meta.bounds_field_mask == bad[i].mask);
         ASSERT_ROW(i, meta.bounds_invalid == bad[i].malformed);
         ASSERT_ROW(i, meta.max_x == bad[i].max_x);
-        EXPECT_ROW(i, deneb_print_job_file_check_build_volume(&meta, TEXT_BUFFER(err)) != 0, strstr(err, bad[i].reason));
+        EXPECT_ROW(i, check_bounds(&meta, &err) != 0, strstr(err, bad[i].reason));
     }
 
     /* The names in the header that Cura writes for this printer. The size
@@ -6339,8 +6340,7 @@ static void test_build_volume_validation(void)
                             HEADER_XYZ(";PRINT.SIZE.MIN", "9.5", "9.5", "0.27")
                             "%s;END_OF_HEADER\nG0 X10 Y10\n", cura[i].max);
         EXPECT_RESULT(read_header(path, &meta), 0, meta.has_bounds && meta.min_x == 9.5f);
-        assert(deneb_print_job_file_check_build_volume(&meta, TEXT_BUFFER(err)) == cura[i].result);
-        ASSERT_ROW(i, !cura[i].reason || !strcmp(err, cura[i].reason));
+        EXPECT_ROW(i, check_bounds(&meta, &err) == cura[i].result, !cura[i].reason || !strcmp(err, cura[i].reason));
     }
 }
 static void expect_material_target(const deneb_material_workflow_t *wf, int selected, int accepted)

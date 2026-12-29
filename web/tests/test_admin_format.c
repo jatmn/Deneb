@@ -27,9 +27,8 @@ deneb_sd_state_t deneb_sd_format(uint64_t token, int lock)
 }
 
 /* One request through the handler and, as main.c does, its worker. */
-static int send(bool https, const char *method, const char *body)
-{
-    data[0] = 0;
+FIXTURE_MEASUREMENT(int send(bool https, const char *method, const char *body),
+    data[0] = 0,
     route_handler_t handle = !strcmp(method, "POST") ? api_admin_format_post : api_admin_format_put;
     http_response_t resp = admin_action(handle, https, ADMIN_NONE, method, body);
     if (resp.admin_action == ADMIN_FORMAT_OFFER) {
@@ -39,9 +38,8 @@ static int send(bool https, const char *method, const char *body)
         CHECK_THEN(deneb_background_action_share(LOCK) < 0 && format.lock >= 0, format_card(&resp));
     } else {
         assert(resp.admin_action == ADMIN_NONE);
-    }
-    return resp.status_code;
-}
+    },
+    resp.status_code)
 
 FIXTURE_PROBE(bool refused_format(const char *confirm, const char *expected),
     send(true, "PUT", confirm) == 409 &&

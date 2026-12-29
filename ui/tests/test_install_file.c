@@ -28,17 +28,15 @@ FIXTURE_SEQUENCE(void sign_bytes(const unsigned char *bytes, size_t length, cons
     memcpy(out + 32, label, strlen(label)))
 
 static int verify_calls;
-static bool verify_fake(void *context, int fd, uint64_t length, const uint8_t signature[64])
-{
-    ++verify_calls;
+FIXTURE_MEASUREMENT(bool verify_fake(void *context, int fd, uint64_t length, const uint8_t signature[64]),
+    ++verify_calls,
     unsigned char *copy = fixture_alloc(length ? length : 1);
     bool ok = install_read_at(fd, copy, length, 0);
     uint8_t expected[64];
     if (ok)
         sign_bytes(copy, length, context, expected);
-    free(copy);
-    return ok && !memcmp(expected, signature, 64);
-}
+    free(copy),
+    ok && !memcmp(expected, signature, 64))
 static const struct install_file_verifier trusted = {verify_fake, (void *)key};
 static const struct install_file_verifier other_key = {verify_fake, (void *)"other-key"};
 

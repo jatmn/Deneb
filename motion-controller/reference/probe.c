@@ -2,39 +2,18 @@
  * SPDX-License-Identifier: GPL-3.0-or-later */
 /* ATmega2560 simulation. Only the planner build permits virtual X steps. */
 #include "marlin_packet.h"
-#include <sim_avr.h>
-#include <sim_io.h>
-#include <avr_adc.h>
-#include <avr_ioport.h>
-#include <avr_twi.h>
-#include <avr_uart.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-
-#define IRQ(bus, index) avr_io_getirq(cpu, (bus), (index))
-static avr_t *cpu;
-static char reply[2048];
-static size_t used;
+#include <simavr/avr_twi.h>
+enum { REPLY_CAP = 2048 };
+#include "../fixture_simavr.h"
 
 #ifdef DENEB_TEST_PLANNER
 #include "flow_control.h"
 #include "motion_policy.h"
-#include <avr_eeprom.h>
+#include <simavr/avr_eeprom.h>
 #include <math.h>
 static unsigned pulses;
 static int counting;
 #endif
-
-static void output(avr_irq_t *irq, uint32_t value, void *param)
-{
-    (void)irq;
-    (void)param;
-    if (!value || value > 127 || used + 1 >= sizeof(reply))
-        exit(1);
-    if (value != '\r')
-        reply[used++] = (char)value;
-}
 
 static void unsafe(avr_irq_t *irq, uint32_t value, void *param)
 {
@@ -118,16 +97,7 @@ static void connect_board(void)
         avr_irq_register_notify(IRQ(AVR_IOCTL_IOPORT_GETIRQ(ports[i]), pins[i]), unsafe, counter);
     }
 
-    /* simavr 1.6 has only eight sample slots. Route the high bank
-     * to the low slots before any conversion, without changing flash. */
-    for (avr_io_t *io = cpu->io_port; io; io = io->next) {
-        if (strcmp(io->kind, "adc"))
-            continue;
-        avr_adc_t *adc = (avr_adc_t *)io;
-        for (int i = 0; i < 64; i++)
-            if (adc->muxmode[i].kind == ADC_MUX_SINGLE)
-                adc->muxmode[i].src &= 7;
-    }
+    map_adc();
     avr_irq_register_notify(IRQ(AVR_IOCTL_ADC_GETIRQ, ADC_IRQ_OUT_TRIGGER), supply, NULL);
     avr_irq_register_notify(IRQ(AVR_IOCTL_TWI_GETIRQ(0), TWI_IRQ_OUTPUT), sensor,
                             IRQ(AVR_IOCTL_TWI_GETIRQ(0), TWI_IRQ_INPUT));
@@ -136,16 +106,14 @@ static void connect_board(void)
         avr_ioctl(cpu, AVR_IOCTL_UART_SET_FLAGS(n), &flags);
     avr_irq_register_notify(IRQ(AVR_IOCTL_UART_GETIRQ('1'), UART_IRQ_OUTPUT), spi,
                             IRQ(AVR_IOCTL_UART_GETIRQ('1'), UART_IRQ_INPUT));
-    avr_irq_register_notify(IRQ(AVR_IOCTL_UART_GETIRQ('2'), UART_IRQ_OUTPUT), output, NULL);
+    avr_irq_register_notify(IRQ(AVR_IOCTL_UART_GETIRQ('2'), UART_IRQ_OUTPUT), receive, NULL);
 }
 
 static void run(unsigned cycles)
 {
     avr_cycle_count_t end = cpu->cycle + cycles;
     while (cpu->cycle < end) {
-        int state = avr_run(cpu);
-        if (state == cpu_Done || state == cpu_Crashed)
-            exit(1);
+        run_instruction();
     }
     if (strstr(reply, "Error:"))
         exit(1);
@@ -289,14 +257,7 @@ int main(int argc, char **argv)
     if (argc != 2 || (strcmp(argv[1], "stock") && strcmp(argv[1], "reference")))
         return 2;
     int stock = !strcmp(argv[1], "stock");
-    FILE *app = fopen(stock ? "stock.bin" : "reference.bin", "rb");
-    cpu = avr_make_mcu_by_name("atmega2560");
-    if (!app || !cpu || avr_init(cpu))
-        return 1;
-    cpu->frequency = 16000000;
-    cpu->vcc = cpu->avcc = cpu->aref = 5000;
-    cpu->codeend = fread(cpu->flash, 1, cpu->flashend + 1, app);
-    if (!feof(app) || ferror(app) || fclose(app))
+    if (load_mega(stock ? "stock.bin" : "reference.bin", NULL))
         return 1;
     connect_board();
     run(40000000);
