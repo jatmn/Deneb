@@ -197,8 +197,7 @@ static void test_material(void)
     run(29 * MINUTE + 50 * STEP);
     EXPECT_AFTER(material("unload", 210, 210), svc.gcode_queue_active);
     EXPECT_AFTER(run(30 * STEP), svc.gcode_queue_active && f.target[0] == 210);
-    while (svc.gcode_queue_active)
-        run(STEP);
+    ADVANCE_WHILE(fake_now_ms, svc.gcode_queue_active, run(STEP));
     CHECK_THEN(svc.status.manual_state == DENEB_MANUAL_COMPLETE, expect_off(0, 210, 0));
 
     /* The head may have been moved since, so it comes back to the front
@@ -214,8 +213,7 @@ static void test_material(void)
     double fed = f.fed;
     material("load", 210, 210);
     EXPECT_AFTER(run(MINUTE), svc.gcode_queue_active && f.target[0] == 210);
-    while (svc.gcode_queue_active)
-        run(STEP);
+    ADVANCE_WHILE(fake_now_ms, svc.gcode_queue_active, run(STEP));
     assert(svc.status.manual_state == DENEB_MANUAL_COMPLETE && !f.target[0]);
     assert(f.fed > fed + 100 && fake_find(&f, from, "M140 S0") == f.count);
     EXPECT_AFTER(run(60 * MINUTE), !report().heat_off_id && svc.status.state == DENEB_PRINT_STATE_IDLE);
@@ -241,8 +239,7 @@ static void test_material(void)
 static void test_restart(void)
 {
     FAKE_SESSION(fake_start());
-    f.target[0] = 200;
-    DRIVE_VALUE(f.target[1], 60, run(5 * STEP));
+    DRIVE_PAIR(f.target[0], 200, f.target[1], 60, run(5 * STEP));
     expect_off(5 * STEP, 200, 60);
 }
 

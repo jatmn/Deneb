@@ -106,11 +106,9 @@ void usb_media_lookup_fresh(void) { fresh_wanted = true; }
 usb_lookup_t usb_media_lookup(unsigned long long *drive)
 {
     fresh_lookup = fresh_wanted;
-    kept_drive = *drive;
-    fresh_wanted = false;
+    SAMPLE_PAIR(kept_drive, *drive, fresh_wanted, false);
     if (lose_once) {
-        lose_once = false;
-        DRIVE_VALUE(*drive, 0, return LOST);
+        DRIVE_PAIR(lose_once, false, *drive, 0, return LOST);
     }
     /* A late or failed lookup must never be used as evidence that a disk
      * is still present, even if the output holds the last valid sequence. */
@@ -1174,8 +1172,7 @@ int main(int argc, char **argv)
     /* A failed refresh leaves the previous card result visible. */
     EXPECT_SCREEN_WITH(fail_worker, true, select_row(7, -1, "settings.admin"), page_message("settings.save_failed"));
     EXPECT_FLAG(page_message("admin.card_idle"), true, !lv_obj_is_disabled(web));
-    fail_worker = false;
-    DRIVE_VALUE(media, DENEB_SD_READY, select_row(7, -1, "settings.admin"));
+    DRIVE_PAIR(fail_worker, false, media, DENEB_SD_READY, select_row(7, -1, "settings.admin"));
     wait_for_storage(web, "microSD ready on partition 2");
     media = DENEB_SD_CHANGED;
     EXPECT_SCREEN(select_row(7, -1, "settings.admin"), !page_text("microSD ready on partition 2"));

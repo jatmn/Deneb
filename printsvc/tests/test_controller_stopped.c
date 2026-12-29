@@ -389,8 +389,7 @@ static void test_no_false_alarm(void)
             install_job(fixture_format(lines, "%s%s%s%s", jobs[i].before, wait, jobs[i].after, wait));
             FAKE_SESSION(DRIVE_VALUE(idle, n, start(PRINT)));
             changes = jobs[i].changes;
-            f.slack = (n / 3 - 1) * 0.0625;
-            DRIVE_VALUE(f.travel, travel[n % 3], CHECK(run_to_end(PRINT)));
+            DRIVE_PAIR(f.slack, (n / 3 - 1) * 0.0625, f.travel, travel[n % 3], CHECK(run_to_end(PRINT)));
             CHECK(!changes || run_to_end(MOVE)); /* nothing can be told, so as usual */
             /* The next job does not take M501 back. */
             install_job(usual_job);

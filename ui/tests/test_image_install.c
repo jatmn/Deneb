@@ -394,8 +394,7 @@ static void after_copy(void)
 {
     if (!swap_after_copy)
         return;
-    swap_after_copy = 0;
-    write_raw_openwrt("usb/update.deneb");
+    DRIVE_VALUE(swap_after_copy, 0, write_raw_openwrt("usb/update.deneb"));
 }
 
 static void scan_stick(void)
@@ -548,8 +547,7 @@ static void check_refusals(void)
         /* Refused when the file is chosen... */
         DRIVE_VALUE(*busy_states[i], true, send_click(install_button));
         EXPECT_CLICK(ui.files[0], !ui.preparing && label_reads(ui.text, locale_get("install.busy")));
-        *busy_states[i] = false;
-        leave_installer();
+        DRIVE_VALUE(*busy_states[i], false, leave_installer());
         /* ...and when Install is tapped. */
         check_prepared_update();
         WITH_OVERRIDE(*busy_states[i], true, false, send_click(ui.confirm));

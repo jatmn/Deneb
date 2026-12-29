@@ -48,8 +48,7 @@ INTERCEPT_CALL(int, close, (int fd), (fd),
 
 static void watch_reads(size_t budget, int error, int interruptions)
 {
-    watch = true;
-    closed_seen = closed_wiped = false;
+    SAMPLE_PAIR(watch, true, closed_seen, closed_wiped = false);
     SAMPLE_PAIR(read_fd, -1, read_error, error);
     SAMPLE_PAIR(eintr_reads, interruptions, read_budget, budget);
     watched_len = 0;

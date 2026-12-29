@@ -280,8 +280,7 @@ static void test_command_dispatch_policy(void)
     const char *id = "11111111-2222-4333-8aaa-bbbbbbbbbbbb";
     deneb_job_lifecycle_start(&svc.status, "next.gcode", "Cura",
         "22222222-2222-4333-8aaa-bbbbbbbbbbbb", NULL, 0, 0);
-    svc.job_active = 1;
-    EXPECT_STALE(&svc, "CHECK_IDLE<{}", reply);
+    DRIVE_VALUE(svc.job_active, 1, EXPECT_STALE(&svc, "CHECK_IDLE<{}", reply));
     FOR_EACH_TEXT(verb, "PAUSE", "RESUME", "ABORT") {
         char *frame = fixture_text(96, "%s<{\"uuid\":\"%s\"}", verb, id);
         EXPECT_STALE(&svc, frame, reply);
@@ -667,8 +666,7 @@ static void test_status_frame(void)
     FIXTURE_STATUS(status);
     SAMPLE_FIELDS(status, flow_inflight, 2, flow_sent, 3);
     SAMPLE_FIELDS(status, flow_ack, 1, flow_resend, 4);
-    status.flow_reject = 5;
-    SAMPLE_FIELDS(status, job_queue_depth, 1, command_latency_ms, 9);
+    DRIVE_VALUE(status.flow_reject, 5, SAMPLE_FIELDS(status, job_queue_depth, 1, command_latency_ms, 9));
     SAMPLE_FIELDS(status, planner_starvation_count, 7, position_report_count, 8);
     SAMPLE_FIELDS(status, finish_drain_ticks, 9, finish_stable_reports, 3);
     fixture_format(status.flow_last_response, "Resend: \"7\"");
@@ -1076,8 +1074,7 @@ static void test_job_streamer_policy(void)
     deneb_flow_clear_inflight(&svc.flow);
 
     EXPECT_STREAM(1, svc.status.time_left == 90);
-    test_monotonic_ms = -1;
-    expect_finishing(&svc);
+    DRIVE_VALUE(test_monotonic_ms, -1, expect_finishing(&svc));
     EXPECT_SERVICE(&svc, svc.finish_cleanup_policy.count > 0, svc.finish_cleanup_index == 0);
 
     AFTER_OK(open_test_stream(&svc, path), start_test_stream(&svc, path, "stream-backpressure", false));
@@ -2118,8 +2115,7 @@ static void test_printer_status_response(void)
     SAMPLE_FIELDS(status, pos_x, 12.0f, pos_y, 34.0f);
     SAMPLE_FIELDS(status, pos_z, 5.5f, connected, 1);
     SAMPLE_FIELDS(status, is_printing, 1, is_paused, 0);
-    status.has_error = 0;
-    SAMPLE_FIELDS(status, native_active, 1, native_stop_allowed, 1);
+    DRIVE_VALUE(status.has_error, 0, SAMPLE_FIELDS(status, native_active, 1, native_stop_allowed, 1));
     SAMPLE_FIELDS(status, has_native_active, 1, has_native_stop_allowed, 1);
     SAMPLE_FIELDS(status, topcap_present, 1, topcap_temp_cur, 33.25f);
     status.firmware = "Apr 30 2020 12:57:04";
@@ -4376,8 +4372,7 @@ static void test_abort_clears_status(void)
         job_request_t job;
         if (latched) {
             deneb_print_service_init(&svc);
-            svc.job_active = 1;
-            printing_file(&svc, "cube.gcode");
+            DRIVE_VALUE(svc.job_active, 1, printing_file(&svc, "cube.gcode"));
             svc.abort_requested = 1;
         } else {
             /* Admission returns before preheat, so an immediate abort can run. */
@@ -5174,8 +5169,7 @@ static void test_unconfirmed_shutdown_stays_quiet(void)
             int wait = 250 << tries;
             char lost[128];
             if (answered > -2) {
-                wait = 30;
-                controller_refuse(peer, shutdown[2], number);
+                DRIVE_VALUE(wait, 30, controller_refuse(peer, shutdown[2], number));
                 poll_faulted(&svc);
             }
             if (tries == DENEB_FLOW_RESEND_ATTEMPT_LIMIT)
@@ -5456,8 +5450,7 @@ static void test_pause_rejects_periodic_position_report(void)
     FIXTURE_RESULT(uint8_t temperature, expect_controller_command(peer, "M105"), controller_quiet(peer));
     EXPECT_SERVICE(&svc, poll_after_ack(&svc, peer, temperature, NULL) > 0, svc.pause_position_probe_pending);
 
-    svc.pause_probe_deadline_ms = 1;
-    EXPECT_AFTER(deneb_print_service_poll_motion(&svc), svc.status.fault);
+    EXPECT_INPUT(svc.pause_probe_deadline_ms, 1, deneb_print_service_poll_motion(&svc), svc.status.fault);
     EXPECT_SHUTDOWN(svc, peer);
 }
 
@@ -5696,8 +5689,7 @@ static void test_status_frame_job_run_limit(void)
                               "", 60.0f, 205.0f);
     FIXTURE_RESULT(uint64_t id, status.job_run, id);
     fixture_format(run, ",\"jobRun\":\"%" PRIu64 "\"}", id);
-    status.state = DENEB_PRINT_STATE_PAUSED;
-    fixture_format(status.req, "%s", DENEB_PRINT_REQ_PAUSED);
+    DRIVE_VALUE(status.state, DENEB_PRINT_STATE_PAUSED, fixture_format(status.req, "%s", DENEB_PRINT_REQ_PAUSED));
     SAMPLE_FIELDS(status, resume_needs_stop, true, frame_light_pct, 100);
     FILL_RECORD(status.job_material, '"', sizeof(status.job_material) - 1, '\0');
     for (size_t f = 0; f < sizeof(files) / sizeof(files[0]); ++f) {
@@ -6039,8 +6031,7 @@ static void test_service_active_and_heating_status_probes(void)
     EXPECT_SERVICE(&svc, deneb_print_service_poll_motion(&svc) > 0, svc.heater_wait.active);
     EXPECT_SERVICE(&svc, svc.status.head_t_cur == 48.0f && svc.status.bed_t_cur == 40.0f, controller_quiet(peer));
 
-    svc.heater_wait.active = 0;
-    DRIVE_VALUE(svc.job_active, 1, poll_at_probe_deadline(&svc, peer, 80));
+    DRIVE_PAIR(svc.heater_wait.active, 0, svc.job_active, 1, poll_at_probe_deadline(&svc, peer, 80));
     EXPECT_AFTER(acknowledge_status_probes(peer, NULL), deneb_print_service_poll_motion(&svc) > 0);
 }
 
@@ -6843,8 +6834,7 @@ static void test_operation_observation(void)
     assert(payload.manual_id == UINT64_MAX);
     const uint32_t overdue = DENEB_MANUAL_TIMEOUT_MS + 10000;
     FIXTURE_BACKEND_STATE(state);
-    state.connected = true;
-    SAMPLE_FIELDS(state, manual_id, 4, manual_state, DENEB_MANUAL_RUNNING);
+    DRIVE_VALUE(state.connected, true, SAMPLE_FIELDS(state, manual_id, 4, manual_state, DENEB_MANUAL_RUNNING));
     assert(deneb_status_state_manual_result(&state, 4, 0) == DENEB_MANUAL_RUNNING);
     assert(deneb_status_state_manual_result(&state, 4, overdue) == DENEB_MANUAL_ERROR);
     state.manual_state = DENEB_MANUAL_COMPLETE;
@@ -6939,8 +6929,7 @@ static void test_pause_preparation_and_timeout(void)
     SAMPLE_FIELDS(svc, job_active, 1, status.state, DENEB_PRINT_STATE_PAUSED);
     svc.job_prepare_stage = 3; /* HEAT: resume must preserve the cold-bed gate. */
     SAMPLE_FIELDS(svc, paused_position_valid, 1, status.position_report_count, 1);
-    svc.paused_nozzle_setpoint = 180;
-    SAMPLE_FIELDS(svc.status, head_t_cur, 180, bed_t_cur, 20);
+    DRIVE_VALUE(svc.paused_nozzle_setpoint, 180, SAMPLE_FIELDS(svc.status, head_t_cur, 180, bed_t_cur, 20));
     deneb_heater_wait_start(&svc.paused_heater_wait, 50, 180, 1);
     AFTER_OK(RESUME_JOB(&svc, reply), confirm_resume(&svc, "M104 S180", "T0:180/180 B20/50@0\n", "T0:180/180 B50/50@0\n"));
     assert(svc.status.state == DENEB_PRINT_STATE_PREPARING);

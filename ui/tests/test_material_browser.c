@@ -476,8 +476,7 @@ static unsigned open_row(material_browser_t *b, const char *name, unsigned occur
             continue;
         if (b->depth == 2)
             return rows[i].index;
-        b->filter[b->depth++] = rows[i].index;
-        DRIVE_VALUE(b->page[b->depth], 0, return rows[i].index);
+        DRIVE_PAIR(b->filter[b->depth++], rows[i].index, b->page[b->depth], 0, return rows[i].index);
     }
     assert(!"row not found");
     return 0;

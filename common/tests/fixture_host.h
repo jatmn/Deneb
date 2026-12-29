@@ -7,6 +7,7 @@
 #include <assert.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <float.h>
 #include <inttypes.h>
 #include <limits.h>
 #include <pthread.h>
@@ -230,6 +231,16 @@ static inline int reply_clock_ms(struct timespec *out, int64_t ms)
 } while (0)
 #define RUN_STEPS(count, action) STEP_WHILE(count, true, action)
 
+/* These loops use simulated time for job deadlines. A stalled clock
+ * should fail at the first bad turn instead of hanging until CTest stops it. */
+#define ADVANCE_WHILE(clock, pending, step) do { \
+    while (pending) { \
+        const __typeof__(clock) before_ = (clock); \
+        step; \
+        CHECK_FIXTURE((clock) > before_, #step " while " #pending, #clock " advanced"); \
+    } \
+} while (0)
+
 /* Unlike STEP_WHILE, a completion deadline must inspect the result of
  * the last allowed step. A pending operation then fails without advancing. */
 #define POLL_UNTIL(limit, done, step, timeout) do { \
@@ -297,7 +308,8 @@ static inline int reply_clock_ms(struct timespec *out, int64_t ms)
     const __typeof__(value) requested_ = (value); \
     const long double applied_ = ((field) = requested_); \
     FAIL_FIXTURE_IF(applied_ != (long double)requested_, \
-                    "%s received %Lg instead of %Lg in %s\n", #field, applied_, (long double)requested_, label); \
+                    "%s received %.*Lg instead of %.*Lg in %s\n", #field, LDBL_DECIMAL_DIG, applied_, \
+                    LDBL_DECIMAL_DIG, (long double)requested_, label); \
 } while (0)
 
 /* A conditional simulated input has to fit its destination just as an
@@ -335,6 +347,13 @@ static inline int reply_clock_ms(struct timespec *out, int64_t ms)
 #define SAMPLE_PAIR(a, first, b, second) do { \
     CHECK_SAMPLE(a, first, "input paired with " #b); \
     CHECK_SAMPLE(b, second, "input paired with " #a); \
+} while (0)
+
+/* Injections for one action have to fit both sides of the simulation,
+ * for example a heater reading paired with the controller's timeout. */
+#define DRIVE_PAIR(a, first, b, second, event) do { \
+    SAMPLE_PAIR(a, first, b, second); \
+    event; \
 } while (0)
 
 /* Check both inputs before exercising their combined effect, such as

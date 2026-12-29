@@ -218,8 +218,7 @@ static void test_heat_off_screen(void)
     destroy_page(&screen_notice, page);
 
     /* An interrupted print comes first and does not swallow this one. */
-    state.heat_off_id = 3000;
-    state.print_interrupted = state.print_interrupted_known = true;
+    SAMPLE_FIELDS(state, heat_off_id, 3000, print_interrupted, state.print_interrupted_known = true);
     EXPECT_AFTER(page = screen_notice.create(), !strcmp(body_text(page, 0), locale_get("notice.interrupted_body")));
     send_click(dismiss_button(page));
     destroy_page(&screen_notice, page);

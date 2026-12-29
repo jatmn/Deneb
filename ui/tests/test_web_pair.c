@@ -173,12 +173,10 @@ int main(int argc, char **argv)
     assert(web_pair_consume(code));
 
     /* A code that arrives after the page has closed stays off the screen. */
-    hold = true;
-    DRIVE_VALUE(creating, false, tap("admin.pair"));
+    DRIVE_PAIR(hold, true, creating, false, tap("admin.pair"));
     SLEEP_WHILE(!creating, 1000);
     screen_mgr_pop();
-    hold = false;
-    STEP_WHILE(2000, access(DENEB_WEB_PAIR_PATH, F_OK), usleep(1000));
+    DRIVE_VALUE(hold, false, STEP_WHILE(2000, access(DENEB_WEB_PAIR_PATH, F_OK), usleep(1000)));
     EXPECT_AFTER(RUN_STEPS(20, tick()), !find_code(lv_screen_active(), other));
     EXPECT_AND_POP(request_code(OPEN_PAIRING, code), web_pair_consume(code));
 

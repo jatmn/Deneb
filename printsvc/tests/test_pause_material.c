@@ -513,8 +513,7 @@ static void test_lost_command(void)
         start_parked(0);
         size_t from = f.count;
         f.bad = commands[i / 2];
-        *(i % 2 ? &f.unheard : &f.lost) = 1;
-        open_change(230);
+        DRIVE_VALUE(*(i % 2 ? &f.unheard : &f.lost), 1, open_change(230));
         RUN_UNTIL(idle_change() && deneb_status_material_sample_ready(&svc.status), 100);
         assert(!action("load", 230));
         EXPECT_AFTER(RUN_UNTIL(svc.status.material_phase == DENEB_MATERIAL_PHASE_FEED, 100), !action("finish", 230));
@@ -540,8 +539,7 @@ static void test_gap(void)
         double fed = f.fed;
         CHECK_THEN(!action("load", 230), f.down_until = fake_now_ms + gaps[i].seconds * 1000);
         broken = gaps[i].cold;
-        while (fake_now_ms < f.down_until)
-            turn(50);
+        ADVANCE_WHILE(fake_now_ms, fake_now_ms < f.down_until, turn(50));
         SAMPLE_WHEN(broken, f.current[0], 200);
         assert(f.fed == fed && svc.status.manual_state == DENEB_MANUAL_RUNNING);
         if (gaps[i].ends) {

@@ -960,8 +960,7 @@ static void set_and_park(int target)
 /* Heats at the suggested value. */
 static void heat_nozzle(int target)
 {
-    observed.connected = true;
-    observed.nozzle_temp_set = observed.bed_temp_set = 0;
+    SAMPLE_FIELDS(observed, connected, true, nozzle_temp_set, observed.bed_temp_set = 0);
     SAMPLE_FIELDS(observed, material_sample_ms, 0, manual_state, DENEB_MANUAL_NONE);
     DRIVE_VALUE(observed.current_req[0], 0, expect_proposal(target));
     expect_move("set", target, 0);
@@ -1232,8 +1231,7 @@ static void check_resume_question(void)
     observed.connected = observed.is_paused = true;
     SAMPLE_FIELDS(observed, nozzle_temp_set, 0, bed_temp_set, 60);
     SAMPLE_FIELDS(observed, plate_id, 7, change_target, 210);
-    observed.manual_state = DENEB_MANUAL_NONE;
-    strcpy(observed.current_req, "Paused");
+    DRIVE_VALUE(observed.manual_state, DENEB_MANUAL_NONE, strcpy(observed.current_req, "Paused"));
     resume_result = DENEB_COMMAND_MATERIAL;
     for (int visit = 0; visit < 3; ++visit) {
         /* Twice the selected material, then one selected after another */
@@ -1526,8 +1524,7 @@ int main(int argc, char **argv)
     EXPECT_SCREEN(open_test_screen(&root_screen), root_refreshes == 1);
     EXPECT_SCREEN(advance_ui(250), root_refreshes == 2);
 
-    observed.connected = true;
-    DRIVE_VALUE(observed.time_left, 23, screen_mgr_push(&reading_screen));
+    DRIVE_PAIR(observed.connected, true, observed.time_left, 23, screen_mgr_push(&reading_screen));
     unsigned reads_on_reveal = state_reads;
     EXPECT_SCREEN(advance_ui(250), state_reads == reads_on_reveal);
     EXPECT_SCREEN(advance_ui(250), state_reads == reads_on_reveal + 1 && root_refreshes == 2);
@@ -1607,8 +1604,7 @@ int main(int argc, char **argv)
     show_steps(false);
     EXPECT_SCREEN(tap_key("material.unload_short"), lv_obj_is_disabled(load));
     screen_mgr_push(&screen_language);
-    observed.manual_state = DENEB_MANUAL_COMPLETE;
-    lv_tick_inc(DENEB_STATUS_STALE_MS);
+    DRIVE_VALUE(observed.manual_state, DENEB_MANUAL_COMPLETE, lv_tick_inc(DENEB_STATUS_STALE_MS));
     EXPECT_SCREEN(tick_count(1), lv_obj_is_disabled(load));
     EXPECT_SCREEN(publish_material_sample(), !lv_obj_is_disabled(load));
     click(LV_SYMBOL_LEFT);

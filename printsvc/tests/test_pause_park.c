@@ -724,8 +724,7 @@ static void test_home_offset(void)
             EXPECT_AFTER(fixture_format(frame, "GCODE<[\"%s\"]", jobs[i].manual), !IPC_REPLY(&svc, frame, reply));
             RUN_UNTIL(!svc.gcode_queue_active && !deneb_flow_inflight(&svc.flow));
         }
-        c.job_lines = c.logged = 0;
-        DRIVE_VALUE(*c.log, 0, send_job("", job));
+        DRIVE_PAIR(c.job_lines, c.logged = 0, *c.log, 0, send_job("", job));
         c.lose_line = jobs[i].lost;
         EXPECT_INPUT(svc.job_prepare_index, (size_t)jobs[i].without, print_lines(3), !c.lose_line);
         CHECK_THEN(jobs[i].without || !strncmp(c.log, prepare, strlen(prepare)), PAUSE_AND_WAIT());
@@ -770,8 +769,7 @@ static bool trouble_at(trouble_t what, bool resuming, int n)
     int lines = c.job_lines;
     if (resuming) {
         RUN_UNTIL(svc.status.state == DENEB_PRINT_STATE_PAUSED);
-        while (deneb_flow_inflight(&svc.flow))
-            step(NORMAL);
+        ADVANCE_WHILE(now_ms, deneb_flow_inflight(&svc.flow), step(NORMAL));
         resume_job();
     }
     SAMPLE_FIELDS(c, lose_reply, what == LOSE_REPLY ? n : 0, lose_command, what == LOSE_COMMAND ? n : 0);

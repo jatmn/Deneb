@@ -696,8 +696,7 @@ static void test_worst_case_status_event(struct status_stream *s)
     /* "pre_print" (9 bytes) is the longest label. It needs a native job in a
      * lifecycle request and leaves is_printing "false". A complete identity
      * ("complete" + "true") is as long as any other identity state. */
-    state.is_printing = false;
-    state.has_native_active = state.native_active = true;
+    SAMPLE_FIELDS(state, is_printing, false, has_native_active, state.native_active = true);
     fixture_format(state.current_req, "%s", DENEB_PRINT_REQ_PREPARE);
     state.has_error = state.is_paused = state.topcap_present = false;
     /* One byte short must preserve the core object. An exact fit must

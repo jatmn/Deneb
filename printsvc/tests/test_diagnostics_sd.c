@@ -537,8 +537,7 @@ static void exported_summary(void)
     deneb_command_t command = {.file = "/home/3D/Private part.gcode", .macro = "Private.gcode"};
     AFTER_OK(deneb_diagnostics_log_open(NULL), deneb_diagnostics_log_command(&command, 0, 3));
     deneb_diagnostics_log_status(&status, 1);
-    status.job_line_number = 42;
-    SAMPLE_FIELDS(status, state, DENEB_PRINT_STATE_ERROR, fault, true);
+    DRIVE_VALUE(status.job_line_number, 42, SAMPLE_FIELDS(status, state, DENEB_PRINT_STATE_ERROR, fault, true));
     status.error = deneb_error_from_marlin_line("Error:HEATER_ERROR:0");
     RUN_STEPS(4, deneb_diagnostics_log_status(&status, 1));
     status.error = deneb_error_from_marlin_line("Error:Unknown command: \"M117 Private note\"");

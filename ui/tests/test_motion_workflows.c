@@ -97,7 +97,9 @@ CHECKED_RESPONSE(int, backend_send_gcodes, (const char *const *lines, size_t cou
     fixture_format(sent_gcode, "%s", lines[1]), gcodes_rc)
 CHECKED_RESPONSE(int, backend_send_gcode, (const char *line), line && strlen(line) < sizeof(sent_gcode),
     strcpy(sent_gcode, line), 0)
-int backend_send_macro(const char *macro) { assert(macro && *macro); return macro_rc; }
+static const char *expected_macro;
+CHECKED_RESPONSE(int, backend_send_macro, (const char *macro),
+    macro && *macro && expected_macro && !strcmp(macro, expected_macro), expected_macro = NULL, macro_rc)
 OUTPUT_RESPONSE(int, backend_cancel_manual, (uint64_t operation), cancel_requested, operation, abort_rc)
 const char *locale_get(const char *key) { return key; }
 static uint32_t tick = 100;
@@ -424,10 +426,8 @@ static void test_material_heat_off(void)
         material_actions = 0;
         EXPECT_MOTION(request_heat(70 + stage), material_actions == 1 && workflow_state.target_sent);
         EXPECT_AFTER(report_operation(admitted_operation, DENEB_MANUAL_RUNNING), workflow_state.target_sent && workflow_state.moving);
-        observed.heat_off_id = 0;
-        strcpy(observed.current_req, DENEB_PRINT_REQ_MANUAL_HEATING);
-        observed.manual_state = DENEB_MANUAL_COMPLETE;
-        publish_hot_nozzle();
+        DRIVE_VALUE(observed.heat_off_id, 0, strcpy(observed.current_req, DENEB_PRINT_REQ_MANUAL_HEATING));
+        DRIVE_VALUE(observed.manual_state, DENEB_MANUAL_COMPLETE, publish_hot_nozzle());
         SAMPLE_PAIR(nozzle_holds_other, stage != HEATING, hotter_target, nozzle_holds_other ? 190 : 0);
         EXPECT_AFTER_IF(stage != HEATING,
             workflow_load_cb(NULL), hand_steps == DENEB_MATERIAL_WORKFLOW_OP_LOAD && material_actions == 1);
@@ -499,8 +499,7 @@ static void pause_print(void)
 {
     material_start(false);
     observed.is_paused = observed.native_active = true;
-    observed.plate_id = 7;
-    SAMPLE_FIELDS(observed, bed_temp_set, 60, change_target, 190);
+    DRIVE_VALUE(observed.plate_id, 7, SAMPLE_FIELDS(observed, bed_temp_set, 60, change_target, 190));
     strcpy(observed.current_req, "Paused");
     DRIVE_VALUE(set_in_pause, false, deneb_material_workflow_edit_target(&workflow_state, 180)); /* for the selected material */
     proposal_open = false;
@@ -512,8 +511,7 @@ static void pause_print(void)
 static void end_pause(void)
 {
     observed.is_paused = observed.native_active = false;
-    observed.plate_id = 0;
-    SAMPLE_FIELDS(observed, bed_temp_set, 0, change_target, 0);
+    DRIVE_VALUE(observed.plate_id, 0, SAMPLE_FIELDS(observed, bed_temp_set, 0, change_target, 0));
     observed.manual_state = DENEB_MANUAL_NONE;
     workflow_slider = NULL;
 }
@@ -653,8 +651,7 @@ static void test_material_ack_requires_token(void)
         }
         CHECK_THEN(observed.manual_id != request, EXPECT_MOTION(workflow_stop_cb(NULL), cancel_requested == request));
         EXPECT_AFTER(report_operation(request, DENEB_MANUAL_CANCELLED), !workflow_state.moving && !workflow_state.target_sent);
-        material_rc = 0;
-        DRIVE_VALUE(abort_rc, -1, deneb_material_workflow_set_target(&workflow_state, 190, 1));
+        DRIVE_PAIR(material_rc, 0, abort_rc, -1, deneb_material_workflow_set_target(&workflow_state, 190, 1));
         SAMPLE_PAIR(admitted_operation, 8 + i, observed.manual_state, DENEB_MANUAL_COMPLETE);
         DRIVE_VALUE(hand_steps, moves[i].steps, moves[i].tap(NULL));
         /* The ACK arrives ahead of the publication for the new operation. */
@@ -726,6 +723,19 @@ static void test_material_status_outage(uint64_t operation, bool complete, bool 
     }
 }
 
+/* A tap may send exactly one named macro and must write its own feedback. */
+static void expect_jog_macro(lv_event_cb_t tap, const char *file, int reply, const char *message)
+{
+    expected_macro = file;
+    macro_rc = reply;
+    if (reply > 0) {
+        shown_format[0] = '\0';
+        EXPECT_MOTION(tap(NULL), !strcmp(shown_format, message));
+    } else
+        expect_response(tap, message);
+    assert(!expected_macro);
+}
+
 static void test_jog_rejection_feedback(void)
 {
     jog_status_label = (lv_obj_t *)&timer_handle;
@@ -734,16 +744,15 @@ static void test_jog_rejection_feedback(void)
     observed.manual_state = DENEB_MANUAL_COMPLETE;
     EXPECT_RESPONSE_WITH(observed.plate_id, 42, home_xy_btn_cb, "level.plate");
     sent_gcode[0] = '\0';
-    EXPECT_MOTION(INPUT_STEP(shown_status, NULL, home_z_btn_cb(NULL)),
-                  !sent_gcode[0] && shown_status && !strcmp(shown_status, "level.plate"));
+    EXPECT_AFTER(expect_response(home_z_btn_cb, "level.plate"), !sent_gcode[0]);
     expect_response(bed_up_btn_cb, "level.plate");
-    DRIVE_VALUE(observed.plate_id, 0, EXPECT_RESPONSE_WITH(macro_rc, -1, home_xy_btn_cb, "jog.unconfirmed"));
+    observed.plate_id = 0;
+    expect_jog_macro(home_xy_btn_cb, "home_and_center_head.gcode", -1, "jog.unconfirmed");
 
     /* The service homed first, or cut the move off at the end of the axis. */
-    macro_rc = DENEB_COMMAND_HOMES_FIRST | DENEB_COMMAND_SHORTENED;
-    EXPECT_MOTION(bed_down_btn_cb(NULL), !strcmp(shown_format, "Z: jog.homes_end"));
-    macro_rc = DENEB_COMMAND_SHORTENED;
-    EXPECT_MOTION(bed_down_btn_cb(NULL), !strcmp(shown_format, "Z: jog.end"));
+    expect_jog_macro(bed_down_btn_cb, "move_buildplate_down.gcode",
+                     DENEB_COMMAND_HOMES_FIRST | DENEB_COMMAND_SHORTENED, "Z: jog.homes_end");
+    expect_jog_macro(bed_down_btn_cb, "move_buildplate_down.gcode", DENEB_COMMAND_SHORTENED, "Z: jog.end");
     current_step_idx = 2;
     FOR_FIXTURE_ROWS(i, jogs, (static const struct { const char *button, *line, *shown; int rc; }),
         {"X+", "G1 X50 F3000", "X: jog.end", DENEB_COMMAND_SHORTENED},
@@ -751,9 +760,11 @@ static void test_jog_rejection_feedback(void)
         {"Z-", "G1 Z-50 F3000", NULL, 0}
     ) {
         jog_event_data = jogs[i].button;
-        DRIVE_VALUE(gcodes_rc, jogs[i].rc, bed_up_btn_cb(NULL));
-        EXPECT_MOTION(jog_btn_cb(NULL), !strcmp(sent_gcode, jogs[i].line));
-        assert(jogs[i].shown ? !strcmp(shown_format, jogs[i].shown) : !*shown_status);
+        gcodes_rc = jogs[i].rc;
+        expect_jog_macro(bed_up_btn_cb, "move_buildplate_up.gcode", DENEB_COMMAND_SHORTENED, "Z: jog.end");
+        shown_format[0] = sent_gcode[0] = '\0';
+        EXPECT_MOTION(INPUT_STEP(shown_status, NULL, jog_btn_cb(NULL)), !strcmp(sent_gcode, jogs[i].line));
+        EXPECT_BRANCH(jogs[i].shown, !strcmp(shown_format, jogs[i].shown), shown_status && !*shown_status);
     }
     macro_rc = gcodes_rc = 0;
 }

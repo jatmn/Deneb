@@ -263,8 +263,7 @@ static void failures(void)
     DRIVE_VALUE(bad_axis, true, ram_checks_open(NULL));
     EXPECT_AFTER(acknowledge_link(), !view.timer && label_reads(view.prompt, "Check touch input"));
     ram_checks_close();
-    bad_axis = false;
-    pin(light, false);
+    DRIVE_VALUE(bad_axis, false, pin(light, false));
     EXPECT_AFTER(ram_checks_open(NULL), !view.timer && label_reads(view.prompt, "Check backlight"));
     ram_checks_close();
     pin(light, true);

@@ -324,8 +324,7 @@ static void test_transfer(void)
         "{\"job_id\":\"fixture\",\"job_name\":\"%0*d.ufp\","
         "\"job_instance_uuid\":\"" JOB_UUID "\",\"download_url\":\"https://fixture.invalid/private\"}",
         JOB_NAME_SIZE - 4, 0);
-    capture_size = 0;
-    EXPECT_AFTER(handle_print_request(&ws, message), fixture_missing("downloaded"));
+    EXPECT_INPUT(capture_size, 0, handle_print_request(&ws, message), fixture_missing("downloaded"));
     expect_response("print", "\"job_id\":\"fixture\"", "failed");
     CHECK_THEN(!setenv("PATH", "/nonexistent", 1) && !unlink("wget"), finish_replies(pid));
 }

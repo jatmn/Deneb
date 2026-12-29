@@ -532,8 +532,7 @@ static void check_ended_start(const printer_state_t idle)
         if (refusals[i].previous) {
             EXPECT_SCREEN(refresh_page(), names_start());
         }
-        observed.has_error = true;
-        DRIVE_VALUE(observed.file_refusal_id, refusals[i].reported, refresh_page());
+        DRIVE_PAIR(observed.has_error, true, observed.file_refusal_id, refusals[i].reported, refresh_page());
         observed = idle;
         return_to_print(false);
     }
@@ -842,8 +841,7 @@ FIXTURE_SEQUENCE(void write_archive(const char *model), model,
 
 static void begin_copy(bool pause)
 {
-    space_checks = 0;
-    atomic_store(&hold_copy, pause);
+    DRIVE_VALUE(space_checks, 0, atomic_store(&hold_copy, pause));
     atomic_store(&copy_waiting, false);
     if (!*selected_path)
         click("gear.ufp");

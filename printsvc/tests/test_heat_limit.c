@@ -104,8 +104,7 @@ static void test_slow_heaters(void)
     DRIVE_VALUE(f.current[FAKE_BED], 60, hold(29 * MINUTE, DENEB_PRINT_STATE_PREPARING));
     DRIVE_VALUE(f.current[FAKE_BED], 110, until_wait(FAKE_NOZZLE));
     hold(3 * MINUTE - 10 * STEP, DENEB_PRINT_STATE_PREPARING);
-    f.current[FAKE_BED] = 60;
-    DRIVE_VALUE(f.current[FAKE_NOZZLE], 210, until_wait(FAKE_BED));
+    DRIVE_PAIR(f.current[FAKE_BED], 60, f.current[FAKE_NOZZLE], 210, until_wait(FAKE_BED));
     EXPECT_AFTER(hold(29 * MINUTE, DENEB_PRINT_STATE_PREPARING), !fake_sent(&f, "G1 X10 Y10"));
     DRIVE_VALUE(f.current[FAKE_BED], 110, until("G1 X10 Y10"));
     stop();

@@ -174,8 +174,7 @@ int main(void)
     EXPECT_AFTER(wait_writer(), history_queue_retry(25) == revision + 1);
     EXPECT_AFTER(wait_writer(), writes == 2 && fcntl(last_pin, F_GETFD) < 0 && !history_queue_pending());
     assert(!history_queue_unconfirmed());
-    name[0] = 'f';
-    DRIVE_VALUE(result, DENEB_HISTORY_UNCERTAIN, queue_job(&job));
+    DRIVE_PAIR(name[0], 'f', result, DENEB_HISTORY_UNCERTAIN, queue_job(&job));
     EXPECT_AFTER(wait_writer(), history_queue_retry(30) == revision + 2);
     EXPECT_AFTER(wait_writer(), writes == 3 && !held);
     CHECK_THEN(history_queue_unconfirmed() && !history_queue_pending(), history_queue_begin());

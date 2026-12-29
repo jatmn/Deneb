@@ -371,8 +371,7 @@ static void next_upload(void)
 {
     api_print_upload_t upload;
     /* The card has room only once no leftover file is on it. */
-    leftovers_fill_card = true;
-    receive(&upload, "next", 0);
+    DRIVE_VALUE(leftovers_fill_card, true, receive(&upload, "next", 0));
     EXPECT_AFTER(leftovers_fill_card = false, api_upload_spool_publish(&upload) == UPLOAD_PUBLISHED);
     api_upload_spool_release(&upload);
     EXPECT_AFTER(expect_file(NEXT, "; next\n"), !unlink(NEXT));
@@ -560,15 +559,13 @@ int main(void)
 #endif
     /* The file fits at preflight but the reserve is gone after copying.
      * The commit wrapper aborts if any attempt reaches the print service. */
-    consume_space = true;
-    DRIVE_VALUE(free_blocks, RESERVE_BLOCKS + 1, stage(pair));
+    DRIVE_PAIR(consume_space, true, free_blocks, RESERVE_BLOCKS + 1, stage(pair));
     DRIVE_TEXT(partial, preparation.upload->request->upload_path, collect());
     EXPECT_AFTER(expect_status(pair[1], "507 Insufficient Storage"), fixture_missing(partial));
     assert(!rmdir(DENEB_PRINT_JOB_SPOOL_DIR));
 
     /* Disconnect once the worker has staged the file but before collection. */
-    consume_space = false;
-    DRIVE_VALUE(free_blocks, RESERVE_BLOCKS + 1, stage(pair));
+    DRIVE_PAIR(consume_space, false, free_blocks, RESERVE_BLOCKS + 1, stage(pair));
     fixture_format(partial, "%s", preparation.upload->request->upload_path);
     EXPECT_AFTER(close_client(pair[0]), preparation.upload->client_fd == -1 && atomic_load(&preparation.cancelled));
     EXPECT_TRANSITION(deneb_background_action_running("lock") && !access(partial, F_OK), collect(), fixture_missing(partial));

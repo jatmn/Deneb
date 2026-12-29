@@ -121,8 +121,7 @@ static void check_connect_timeout(void)
     /* A confirmed Disconnect also retires the failed Connect request. */
     send_click(connect_button);
     EXPECT_AFTER(refresh_status(), label_reads(status_label, "Request unconfirmed"));
-    run_worker = false;
-    DRIVE_VALUE(launch_result, 0, send_click(disconnect_button));
+    DRIVE_PAIR(run_worker, false, launch_result, 0, send_click(disconnect_button));
     EXPECT_CLICK(confirm_button, bridge_is_busy());
     EXPECT_AFTER(publish_status("state=disconnected\n"), !rmdir(DF_LOCK_DIR));
     EXPECT_AFTER(refresh_status(), label_reads(status_label, locale_get("digital_factory.status_disconnected")));

@@ -210,8 +210,7 @@ static void model_home_offset(const char *line)
         float before = m.offset[i];
         if (!word(line, "XYZ"[i], &m.offset[i]))
             continue;
-        m.told[i] = true;
-        SAMPLE_WHEN(m.offset[i] != 0, m.sound[i], false); /* the tracker does not wait for the G28 */
+        DRIVE_VALUE(m.told[i], true, SAMPLE_WHEN(m.offset[i] != 0, m.sound[i], false)); /* the tracker does not wait for the G28 */
         seen.cleared += before != 0 && m.offset[i] == 0;
     }
 }

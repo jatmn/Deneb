@@ -60,8 +60,8 @@ static void write_records(const char *path, unsigned int count, size_t width)
 {
     FIXTURE_OUTPUT(char line[1024], width > 8 && width <= sizeof(line));
     FILE *file = fixture_stream(path, "w");
+    FILL_RECORD(line, 'x', width - 1, '\n');
     for (unsigned int i = 0; i < count; i++) {
-        FILL_RECORD(line, 'x', width - 1, '\n');
         FIXTURE_RESULT(int n, snprintf(line, width, "L%05u ", i), n > 0 && (size_t)n < width);
         EXPECT_AFTER(line[n] = 'x', fwrite(line, 1, width, file) == width);
     }
@@ -198,33 +198,29 @@ static void test_clip_boundaries(void)
     close_primary(PRIMARY PREVIOUS);
 }
 
+static void fail_clip_write(const char *path, unsigned records, int fail_at, off_t truncate_to)
+{
+    write_records(path, records, 1000);
+    pwrite_calls = 0;
+    WITH_OVERRIDE(pwrite_fail_at, fail_at, 0,
+        EXPECT_AFTER(pwrite_fail_truncate_to = truncate_to, deneb_diagnostics_log_open(NULL) == 0));
+    pwrite_fail_truncate_to = -1;
+    EXPECT_FLAG(pwrite_calls >= fail_at, true, log_stat(path).st_size <= LIMIT / 2);
+    assert(log_stat(PRIMARY).st_size + log_stat(PRIMARY PREVIOUS).st_size <= LIMIT);
+    assert(!log_stat(FALLBACK).st_ino);
+    (void)first_record(path);
+    EXPECT_AFTER(deneb_diagnostics_log_close(), deneb_diagnostics_log_open(NULL) == 0);
+    (void)first_record(PRIMARY);
+    close_primary(PRIMARY PREVIOUS);
+    remove_log(FALLBACK);
+}
+
 static void test_clip_failure(void)
 {
-    FOR_FIXTURE_ROWS(i, cases, (static const struct {
-        const char *path;
-        unsigned int records;
-        int fail_at;
-        off_t truncate_to;
-    }),
-        { PRIMARY, 1200, 1, -1 },            /* above 1 MiB, nothing moved */
-        { PRIMARY, 900, 200, -1 },           /* part of the kept window moved */
-        { PRIMARY, 900, 200, 500000 },       /* moved, then shrunk externally */
-        { PRIMARY PREVIOUS, 700, 200, -1 },  /* previous generation */
-    ) {
-        write_records(cases[i].path, cases[i].records, 1000);
-        pwrite_calls = 0;
-        WITH_OVERRIDE(pwrite_fail_at, cases[i].fail_at, 0,
-            EXPECT_AFTER(pwrite_fail_truncate_to = cases[i].truncate_to, deneb_diagnostics_log_open(NULL) == 0));
-        pwrite_fail_truncate_to = -1;
-        EXPECT_FLAG(pwrite_calls >= cases[i].fail_at, true, log_stat(cases[i].path).st_size <= LIMIT / 2);
-        assert(log_stat(PRIMARY).st_size + log_stat(PRIMARY PREVIOUS).st_size <= LIMIT);
-        assert(!log_stat(FALLBACK).st_ino);
-        (void)first_record(cases[i].path);
-        EXPECT_AFTER(deneb_diagnostics_log_close(), deneb_diagnostics_log_open(NULL) == 0);
-        (void)first_record(PRIMARY);
-        close_primary(PRIMARY PREVIOUS);
-        remove_log(FALLBACK);
-    }
+    fail_clip_write(PRIMARY, 1200, 1, -1);            /* above 1 MiB, nothing moved */
+    fail_clip_write(PRIMARY, 900, 200, -1);           /* part of the kept window moved */
+    fail_clip_write(PRIMARY, 900, 200, 500000);       /* moved, then shrunk externally */
+    fail_clip_write(PRIMARY PREVIOUS, 700, 200, -1);  /* previous generation */
 
     /* A shrink before any record moved keeps the complete records left. */
     write_records(PRIMARY, 900, 1000);

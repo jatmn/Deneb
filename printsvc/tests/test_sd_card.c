@@ -18,14 +18,9 @@ static int fixture_sync(int fd);
 static int fixture_current(int fd, const char *name, struct stat *st, int flags);
 static int fixture_link(int from, const char *name, int to, const char *target, int flags);
 static ssize_t fixture_read(int fd, void *buf, size_t size);
-static int fixture_SYS_pidfd_open(pid_t pid, unsigned flags)
-{
-    return syscall(SYS_pidfd_open, pid, flags);
-}
-static int fixture_SYS_close_range(unsigned from, unsigned to, unsigned flags)
-{
-    return syscall(SYS_close_range, from, to, flags);
-}
+FIXTURE_PROBE(int fixture_SYS_pidfd_open(pid_t pid, unsigned flags), syscall(SYS_pidfd_open, pid, flags))
+FIXTURE_PROBE(int fixture_SYS_close_range(unsigned from, unsigned to, unsigned flags),
+    syscall(SYS_close_range, from, to, flags))
 static int fixture_SYS_umount2(const char *path, int flags);
 static int fixture_SYS_open_tree(int fd, const char *path, unsigned flags);
 static int fixture_SYS_statx(int fd, const char *path, int flags, unsigned mask, void *result);
@@ -126,7 +121,6 @@ static int format_close(int fd)
 static int block_ioctl(int fd, unsigned long request, ...);
 static deneb_sd_state_t short_scan(int fd, uint64_t bytes, int channel);
 #define ioctl block_ioctl
-#define fstat fixture_stat
 #define fsync format_sync
 #define pwrite format_pwrite
 #define execve format_mkfs
@@ -149,7 +143,6 @@ static deneb_sd_state_t short_scan(int fd, uint64_t bytes, int channel);
 
 #undef syscall
 #undef umount2
-#undef fstat
 
 static int swap_during_write;
 static int competing_writer;
@@ -596,8 +589,7 @@ static void stop_during_read(deneb_print_service_t *svc, const deneb_command_t *
     assert(!deneb_job_control_abort(svc, TEXT_BUFFER(reply)));
     /* No data or EOF arrives before cancellation releases the card. */
     SLEEP_WHILE(deneb_background_action_running(SD_LOCK), 1000);
-    assert(!close(admission_pipe[0]) && !close(admission_pipe[1]));
-    assert(!close(read_ready[0]) && !close(read_ready[1]));
+    CLOSE_FIXTURE_FDS(admission_pipe[0], admission_pipe[1], read_ready[0], read_ready[1]);
     assert(!svc->flow.sent_count);
 }
 
@@ -1292,6 +1284,9 @@ FIXTURE_SEQUENCE(void check_stalled_request(struct format_context *ctx), ctx,
 FIXTURE_PROBE(struct format_context locked_format(void),
     ((struct format_context){.lock = checked_fd(deneb_sd_format_lock()), .published = -1}))
 
+FIXTURE_READING(bool partition_fixture(struct format_context *ctx, const deneb_sd_layout_t *layout),
+    assert(format_ext4(ctx, SD_DETACH, 12, layout)), format_ext4(ctx, SD_PARTITION, 12, layout))
+
 static void check_format_timeout(void)
 {
     deneb_sd_info_t info = {.sectors = 7812500};
@@ -1307,8 +1302,7 @@ static void check_format_timeout(void)
             FIXTURE_OUTPUT(format_card_t card, format_snapshot(&card));
             EXPECT_AFTER(ctx.first = &card, !format_ext4(&ctx, SD_CHECK_ZERO, 12, &layout));
         } else {
-            assert(format_ext4(&ctx, SD_DETACH, 12, &layout));
-            assert(format_ext4(&ctx, SD_PARTITION, 12, &layout) == (stall >= CLOSE_PIN));
+            assert(partition_fixture(&ctx, &layout) == (stall >= CLOSE_PIN));
             if (stall >= FLUSH_VOLUME)
                 check_stalled_request(&ctx);
         }
@@ -1334,8 +1328,7 @@ static void check_format_timeout(void)
     }
     stall = NO_STALL;
     io_test->refreshes = io_test->formatted = 0;
-    FIXTURE_RESULT(struct format_context ctx, locked_format(), format_ext4(&ctx, SD_DETACH, 12, &layout));
-    assert(format_ext4(&ctx, SD_PARTITION, 12, &layout));
+    FIXTURE_RESULT(struct format_context ctx, locked_format(), partition_fixture(&ctx, &layout));
     assert(request_io(&ctx, IO_LOGS, makedev(179, 1), DENEB_MKFS_TIMEOUT_MS));
     assert(request_io(&ctx, IO_DATA, makedev(179, 2), DENEB_MKFS_TIMEOUT_MS));
     assert(io_test->formatted == (1 << 1 | 1 << 2));
@@ -1356,8 +1349,8 @@ static void check_marker_reread(void)
     assert(!mkdir(volume_path[1], 0700) && !mkdir(volume_path[2], 0700));
     assert(format_snapshot(&proposed) && !proposed.saved[0]);
     struct format_context ctx = locked_format();
-    EXPECT_AFTER(alarm(20), format_ext4(&ctx, SD_DETACH, 12, &layout));
-    CHECK_THEN(format_ext4(&ctx, SD_PARTITION, 12, &layout), atomic_store(marker_gate, -1));
+    EXPECT_AFTER(alarm(20), partition_fixture(&ctx, &layout));
+    atomic_store(marker_gate, -1);
     FIXTURE_CLOCK(start, CLOCK_MONOTONIC);
     assert(!(format_ext4(&ctx, SD_FINISH_IO, 12, &layout) &&
              format_ext4(&ctx, SD_MOUNT_BOTH, 12, &layout)));
@@ -1374,8 +1367,7 @@ static void check_marker_reread(void)
 
     /* The mount step must not read the card, even when the card stalls. */
     ctx = locked_format();
-    assert(format_ext4(&ctx, SD_DETACH, 12, &layout));
-    EXPECT_FLAG(format_ext4(&ctx, SD_PARTITION, 12, &layout), true, format_ext4(&ctx, SD_FINISH_IO, 12, &layout));
+    EXPECT_FLAG(partition_fixture(&ctx, &layout), true, format_ext4(&ctx, SD_FINISH_IO, 12, &layout));
     EXPECT_AFTER(atomic_store(marker_gate, -1), format_ext4(&ctx, SD_MOUNT_BOTH, 12, &layout));
     assert(atomic_exchange(marker_gate, 0) == -1);
     assert(ctx.published >= 0 && mounted == makedev(179, 2) && logs == makedev(179, 1));

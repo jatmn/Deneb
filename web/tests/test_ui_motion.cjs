@@ -152,7 +152,12 @@ const fault = {...idle, status: 'error', has_error: true, diagnostics: {
 context.localStorage = {getItem: () => null};
 loadScripts(context, 'i18n');
 const locales = path.join(__dirname, '../www/locales');
-const catalog = lang => require(path.join(locales, lang + '.json'));
+const catalogs = new Map(fs.readdirSync(locales).map(name => [name, fs.readFileSync(path.join(locales, name), 'utf8')]));
+const resources = new Map(Array.from(catalogs, ([name, text]) => [name, JSON.parse(text)]));
+const catalog = lang => resources.get(lang + '.json') ?? assert.fail('Missing Web locale ' + lang);
+function checkLabels(name, domain, label) {
+    assert.equal(new Set(Array.from(domain, label)).size, domain.size, name);
+}
 const english = catalog('en');
 context.Deneb.i18n.strings = english;
 checkStatusText(fault,
@@ -162,18 +167,14 @@ checkStatusText(fault,
 const advices = new Set(Array.from(fs.readFileSync(
     path.join(__dirname, '../../common/print/controller_fault.h'), 'utf8').matchAll(/"error\.(\w+)"/g), match => match[1]));
 assert.ok(advices.has('nozzle') && advices.has('other'));
-const catalogs = new Map();
-for (const name of fs.readdirSync(locales)) {
-    if (name.endsWith('.json')) catalogs.set(name, fs.readFileSync(path.join(locales, name), 'utf8'));
-    const strings = context.Deneb.i18n.strings = require(path.join(locales, name));
-    const seen = new Set();
-    for (const advice of advices) {
+for (const [name, strings] of resources) {
+    context.Deneb.i18n.strings = strings;
+    checkLabels(name, advices, advice => {
         assert.ok(strings['web.fault.' + advice], name + ' ' + advice);
         checkStatusText({...fault, diagnostics: {error_category: 'thermal', error_advice: advice}},
             {'fault-help': strings['web.fault.' + advice], 'fault-key': '', 'fault-detail': ''});
-        seen.add(fields['fault-help'].textContent);
-    }
-    assert.equal(seen.size, advices.size, name);
+        return fields['fault-help'].textContent;
+    });
 }
 context.Deneb.i18n.strings = english;
 // A newer printer may name advice this page has no text for.
@@ -253,13 +254,12 @@ for (const [name, source] of catalogs) {
     context.Deneb.i18n.strings = strings;
     ui.currentPage = 'control';
     // Every state the printer can report has a text of its own.
-    const named = new Set();
-    for (const status of states) {
+    const messages = new Set(Object.values(strings));
+    checkLabels(name, states, status => {
         ui.updateStatus({...idle, status});
-        assert.ok(Object.values(strings).includes(fields['status-text'].textContent), name + ' ' + status);
-        named.add(fields['status-text'].textContent);
-    }
-    assert.equal(named.size, states.size, name);
+        assert.ok(messages.has(fields['status-text'].textContent), name + ' ' + status);
+        return fields['status-text'].textContent;
+    });
     checkStatusText({...idle, plate_waiting: true, manual_action_allowed: true},
         {'motion-note': strings['web.control.motion_plate']});
     assert.ok(jog.disabled && !heat.disabled, name);
@@ -273,16 +273,15 @@ for (const [name, source] of catalogs) {
     checkStatusText(starting, {'status-text': strings['status.preparing']});
 
     ui.currentPage = 'about';
-    for (const [, key] of ui.pages.about().matchAll(/data-i18n="([^"]+)"/g)) assert.ok(strings[key], key);
-    const labels = ['about-identity', 'about-firmware', 'about-machine', 'about-pcb'];
-    for (const id of labels) assert.ok(ui.pages.about().includes('id="' + id + '"'));
-    addFields(labels);
+    const about = ui.pages.about();
+    for (const [, key] of about.matchAll(/data-i18n="([^"]+)"/g)) assert.ok(strings[key], key);
+    const labels = addFields(['about-identity', 'about-firmware', 'about-machine', 'about-pcb'], undefined, about);
     const report = {...idle, controller_identity: 'complete', machine_type: 'E2',
         firmware: 'Apr 30 2020 12:57:04', pcb_id: 4, pcb_id_valid: true};
     function checkAbout(data, key, ...values) {
         ui.updateStatus(data);
         assert.ok(strings[key], name);
-        assert.deepEqual(labels.map(id => fields[id].textContent), [strings[key], ...values], name);
+        assert.deepEqual(labels.map(field => field.textContent), [strings[key], ...values], name);
     }
     checkAbout(report, 'web.about.complete', report.firmware, 'E2', '4');
     // The stock controller can report the build and board without a machine type.

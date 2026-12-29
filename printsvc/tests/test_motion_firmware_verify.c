@@ -219,15 +219,12 @@ static void reply(controller_t *peer, peer_case_t fault, uint8_t status, const u
         SAMPLE_WHEN(fault == PEER_WRONG_MODEL && peer->identity == 2, body[2], 0x97);
         SAMPLE_PAIR(body[3], 0, len, 4);
     } else if (body[0] == 0x14) {
-        body[1] = 0;
-        CHECK_THEN(page, memcpy(body + 2, page, 256));
+        DRIVE_VALUE(body[1], 0, CHECK_THEN(page, memcpy(body + 2, page, 256)));
         SAMPLE_WHEN(fault == CHANGED_READ, body[2], body[2] ^ 1);
-        body[2 + 256] = status;
-        len = 256 + 3;
+        SAMPLE_PAIR(body[2 + 256], status, len, 256 + 3);
     }
     assert(len <= 256 + 3 && len + 6 <= sizeof(peer->frame));
-    frame[2] = (uint8_t)(len >> 8);
-    frame[3] = (uint8_t)len;
+    SAMPLE_PAIR(frame[2], (uint8_t)(len >> 8), frame[3], (uint8_t)len);
     frame[len + 5] = checksum(frame, len + 5);
     SAMPLE_WHEN(fault == PEER_CHECKSUM, frame[len + 5], frame[len + 5] ^ 1);
     write_exact(peer->fd, frame, fault == PEER_TRUNCATED ? 6 : 6 + len);

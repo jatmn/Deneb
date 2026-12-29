@@ -403,8 +403,7 @@ static void test_lost_light_command(void)
     /* Lose the manual Off reply, then the startup restoration reply.
      * In both cases the pending timer must stop until the user acts. */
     for (int startup = 0; startup <= 1; ++startup) {
-        light_calls = 0;
-        DRIVE_VALUE(lost_light_call, 1, frame_lighting_schedule_saved_apply());
+        DRIVE_PAIR(light_calls, 0, lost_light_call, 1, frame_lighting_schedule_saved_apply());
         if (!startup)
             send_click(page.off);
         advance_light_startup();

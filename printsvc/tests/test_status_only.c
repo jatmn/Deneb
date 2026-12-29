@@ -177,8 +177,7 @@ int main(void)
     EXPECT_MOTION_ERROR(&svc, svc.status.fault && svc.status.state == DENEB_PRINT_STATE_ERROR);
     expect_fault_snapshot(&svc.status, false, false);
     deneb_status_t partial = svc.status;
-    partial.head_report_count = 0;
-    partial.head_t_cur = partial.bed_t_cur = 0;
+    SAMPLE_FIELDS(partial, head_report_count, 0, head_t_cur, partial.bed_t_cur = 0);
     expect_fault_snapshot(&partial, true, false);
     expect_quiet(wire[1]);
     deneb_print_service_close(&svc);

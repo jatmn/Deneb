@@ -443,8 +443,7 @@ static void check_fault_poll(lv_display_t *display)
 
 static void check_job_details(lv_display_t *display)
 {
-    observed.time_total = 2147483647;
-    fixture_format(observed.job_material, "PETG");
+    DRIVE_VALUE(observed.time_total, 2147483647, fixture_format(observed.job_material, "PETG"));
     for (size_t i = 0; i < sizeof(languages) / sizeof(*languages); ++i) {
         show_language(display, i);
         lv_obj_t *values[] = {material_label, time_total_label, time_left_label};
@@ -839,8 +838,7 @@ int main(void)
     RUN_STEPS(2, EXPECT_SCREEN(INPUT_STEP(flush_delay, 250, screen_mgr_rebuild_stack()),
                                slow_pages == 1 && slow_renders == 1));
     lv_tick_inc(60000);
-    flush_delay = 250;
-    lv_obj_invalidate(lv_screen_active());
+    DRIVE_VALUE(flush_delay, 250, lv_obj_invalidate(lv_screen_active()));
     EXPECT_AFTER(lv_timer_handler(), slow_pages == 1 && slow_renders == 2);
     const screen_ops_t page = {.name = "private title", .create = slow_create};
     EXPECT_AND_POP(screen_mgr_push(&page), slow_pages == 2 && slow_renders == 2);

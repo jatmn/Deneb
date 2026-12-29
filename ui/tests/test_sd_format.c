@@ -211,8 +211,7 @@ static void check_confirm(deneb_sd_state_t result, const char *outcome)
 int main(void)
 {
     char *root = fixture_workdir("./sd-format");
-    next_token = 41;
-    start_maintenance_ui();
+    DRIVE_VALUE(next_token, 41, start_maintenance_ui());
 
     CHECK_FD_CASES(check_warning_and_disabled, check_cancel, check_late_offer, check_busy);
     check_replacement(&home);

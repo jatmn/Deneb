@@ -97,8 +97,7 @@ static void printing(deneb_status_t *status, const char *file, const char *uuid,
                      int total, int left)
 {
     deneb_status_init(status);
-    status->state = DENEB_PRINT_STATE_PRINTING;
-    SAMPLE_TEXT(*status, file, file, uuid, uuid);
+    DRIVE_VALUE(status->state, DENEB_PRINT_STATE_PRINTING, SAMPLE_TEXT(*status, file, file, uuid, uuid));
     fixture_format(status->source, "USB");
     SAMPLE_FIELDS(*status, time_total, total, time_left, left);
 }

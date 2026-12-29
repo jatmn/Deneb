@@ -428,8 +428,7 @@ static void fake_serve(fake_connect_t *f)
         if (f->busy_until && fake_now_ms < f->busy_until)
             break;
         if (f->busy_until) {
-            f->busy_until = 0;
-            DRIVE_VALUE(f->heard_ms, fake_now_ms, fake_write(f, f->held));
+            DRIVE_PAIR(f->busy_until, 0, f->heard_ms, fake_now_ms, fake_write(f, f->held));
         }
         if (f->read == f->len)
             break;
@@ -437,8 +436,7 @@ static void fake_serve(fake_connect_t *f)
     }
     f->len -= f->read;
     memmove(f->in, f->in + f->read, f->len);
-    f->read = 0;
-    SAMPLE_WHEN(f->busy_until && f->len > 127, f->len, 127);
+    DRIVE_VALUE(f->read, 0, SAMPLE_WHEN(f->busy_until && f->len > 127, f->len, 127));
     if (!f->busy_until)
         fake_watch(f);
 }
@@ -450,8 +448,7 @@ static void fake_restart(fake_connect_t *f)
     static const char started[] = "echo:Marlin started\n";
     while (controller_read(f->fd, f->wire, sizeof(f->wire))) {
     }
-    f->wired = 0;
-    memset(f->pos, 0, sizeof(f->pos));
+    DRIVE_VALUE(f->wired, 0, memset(f->pos, 0, sizeof(f->pos)));
     memset(f->goal, 0, sizeof(f->goal));
     memset(f->steps, 0, sizeof(f->steps));
     memset(f->offset, 0, sizeof(f->offset));
@@ -460,8 +457,7 @@ static void fake_restart(fake_connect_t *f)
     f->heard_ms = fake_now_ms;
     f->len = f->got = f->next = f->moves = 0;
     f->busy_until = 0;
-    f->target[FAKE_NOZZLE] = f->target[FAKE_BED] = 0;
-    fake_write(f, started);
+    DRIVE_VALUE(f->target[FAKE_NOZZLE], f->target[FAKE_BED] = 0, fake_write(f, started));
 }
 
 /* Heaters that work: the readings reach their targets at once. */

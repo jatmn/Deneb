@@ -157,10 +157,8 @@ static void check_startup(void)
 {
     assert(touch_sound_claim_startup() && !touch_sound_claim_startup());
     for (int i = -1; i <= 0; ++i) {
-        setting = i;
-        DRIVE_VALUE(startup, 1, play(SOUND_STARTUP));
-        setting = 1;
-        DRIVE_VALUE(startup, i, play(SOUND_STARTUP));
+        DRIVE_PAIR(setting, i, startup, 1, play(SOUND_STARTUP));
+        DRIVE_PAIR(setting, 1, startup, i, play(SOUND_STARTUP));
     }
     CHECK_THEN(!boards, measuring = true);
     for (drop = 0; drop <= 2; ++drop) {

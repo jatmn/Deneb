@@ -233,8 +233,7 @@ static void check_save(void)
     int start = checked_fd(deneb_pending_job_file_lock_empty_default());
     queue = QUEUE_TAKEN; request(SAVE, arg, 3);
     assert(!close(start));
-    queue = QUEUE_HELD;
-    assert(fixture_missing(SPOOL) || !card_entries(SPOOL));
+    DRIVE_VALUE(queue, QUEUE_HELD, assert(fixture_missing(SPOOL) || !card_entries(SPOOL)));
     WITH_OVERRIDE(no_space, true, false, request(SAVE, arg, 6));
     int lock = hold_exclusive(open(DENEB_PRINT_JOB_SPOOL_DIR, O_RDONLY | O_DIRECTORY));
     request(SAVE, arg, 3);

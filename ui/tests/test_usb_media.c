@@ -175,8 +175,7 @@ static int mock_SYS_fsopen(const char *type, unsigned flags)
 {
     EXPECT_STRING(type, "vfat", flags == FSOPEN_CLOEXEC);
     EXPECT_AFTER(source_fd = partition_fd, source_fd >= 0 && fcntl(source_fd, F_GETFD) >= 0);
-    readonly = !writable;
-    pending = SOURCE | UTF8 | UMASK | (readonly ? RO : 0);
+    SAMPLE_PAIR(readonly, !writable, pending, SOURCE | UTF8 | UMASK | (readonly ? RO : 0));
     return context_fd = checked_fd(open("/dev/null", O_RDONLY));
 }
 
@@ -541,8 +540,7 @@ static void fresh_child(enum drive_fault change)
     scan_mount = scan_disk = 0;
     mount_table = change == MOUNT_BUSY ? MOUNTED : ROOT;
     sequence_text = change == ABSENT_DISK ? NULL : "100\n";
-    sequence = 100;
-    volume_fd = -1;
+    SAMPLE_PAIR(sequence, 100, volume_fd, -1);
     syncs = moves = 0;
 }
 
@@ -727,8 +725,7 @@ static void check_import_failures(unsigned fds, struct text_reply *text,
         }
         EXPECT_WHEN(i == UNPLUG_AFTER_OPEN, !sequence_text);
         EXPECT_WHEN(i == SWAP_AFTER_READ, sequence_text && !strcmp(sequence_text, "101\n"));
-        fault = DRIVE_OK;
-        expect_unmounted(fds, loss || i == SWAP_DISK);
+        DRIVE_VALUE(fault, DRIVE_OK, expect_unmounted(fds, loss || i == SWAP_DISK));
     }
 }
 

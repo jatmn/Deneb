@@ -891,8 +891,7 @@ static void check_snapshot(void)
     review_sample(frame);
     FOR_FIXTURE_ROWS(i, errors, (const int), EACCES, EAGAIN)
         INPUT_STEP(lease_error, errors[i], refuse(frame));
-    lease_error = EOPNOTSUPP;
-    change_review = 1; /* Alter the copy without changing the source stat. */
+    SAMPLE_PAIR(lease_error, EOPNOTSUPP, change_review, 1); /* Alter the copy without changing the source stat. */
     EXPECT_AFTER(refuse(job), !change_review && svc.status.error.code == DENEB_ERROR_STORAGE);
     assert(accepted(frame) && svc.job_active && svc.job_stream.sealed);
     assert(pwrite(svc.job_stream.fd, "!", 1, 0) == -1 && errno == EPERM);

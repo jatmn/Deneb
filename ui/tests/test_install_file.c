@@ -74,8 +74,7 @@ static enum install_file_kind identify_from(const char *name, off_t fail_at)
 {
     int fd = open(name, O_RDONLY | O_CLOEXEC);
     FIXTURE_OUTPUT(struct stat st, fd >= 0 && !fstat(fd, &st));
-    fail_fd = fail_at < 0 ? -1 : fd;
-    fail_from = fail_at;
+    SAMPLE_PAIR(fail_fd, fail_at < 0 ? -1 : fd, fail_from, fail_at);
     enum install_file_kind kind = install_file_identify(fd, (uint64_t)st.st_size);
     DRIVE_VALUE(fail_fd, -1, return FIXTURE_REPLY(!close(fd), kind));
 }
