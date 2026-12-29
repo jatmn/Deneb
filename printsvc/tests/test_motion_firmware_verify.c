@@ -129,12 +129,10 @@ static int64_t read_reset_level(int fd, char expected)
 }
 
 /* A 20 ms pulse, allowing scheduling delays on the host. */
-static int64_t reset_pulse(int fd, bool high)
-{
-    int64_t start = read_reset_level(fd, high ? '1' : '0');
-    int64_t end = read_reset_level(fd, high ? '0' : '1');
-    return FIXTURE_REPLY(end - start >= 15 && end - start <= 1000, end);
-}
+FIXTURE_MEASUREMENT(int64_t reset_pulse(int fd, bool high),
+    int64_t start = read_reset_level(fd, high ? '1' : '0'),
+    int64_t end = read_reset_level(fd, high ? '0' : '1'),
+    FIXTURE_REPLY(end - start >= 15 && end - start <= 1000, end))
 
 static uint8_t checksum(const uint8_t *bytes, size_t len)
 {
@@ -206,8 +204,7 @@ static void reply(controller_t *peer, peer_case_t fault, uint8_t status, const u
     size_t len = 2;
     body[1] = status;
     if (body[0] == 0x01) {
-        if (fault == STALE_SIGNON)
-            frame[1] = 99;
+        SAMPLE_WHEN(fault == STALE_SIGNON, frame[1], 99);
         if (fault == NOISY_SIGNON)
             write_exact(peer->fd, "\0\xfe\n", 3);
         /* BAD_SIGNON claims eight bytes but supplies only four. */
@@ -219,16 +216,13 @@ static void reply(controller_t *peer, peer_case_t fault, uint8_t status, const u
     } else if (body[0] == 0x1b) {
         assert(body[4] == peer->identity && peer->identity < sizeof(chip));
         body[2] = chip[peer->identity++];
-        if (fault == PEER_IDENTITY)
-            body[2] = 0xff;
-        else SAMPLE_WHEN(fault == PEER_WRONG_MODEL && peer->identity == 2, body[2], 0x97);
-        body[3] = 0;
-        len = 4;
+        SAMPLE_WHEN(fault == PEER_IDENTITY, body[2], 0xff);
+        SAMPLE_WHEN(fault == PEER_WRONG_MODEL && peer->identity == 2, body[2], 0x97);
+        SAMPLE_PAIR(body[3], 0, len, 4);
     } else if (body[0] == 0x14) {
         body[1] = 0;
         CHECK_THEN(page, memcpy(body + 2, page, 256));
-        if (fault == CHANGED_READ)
-            body[2] ^= 1;
+        SAMPLE_WHEN(fault == CHANGED_READ, body[2], body[2] ^ 1);
         body[2 + 256] = status;
         len = 256 + 3;
     }
@@ -236,22 +230,18 @@ static void reply(controller_t *peer, peer_case_t fault, uint8_t status, const u
     frame[2] = (uint8_t)(len >> 8);
     frame[3] = (uint8_t)len;
     frame[len + 5] = checksum(frame, len + 5);
-    if (fault == PEER_CHECKSUM)
-        frame[len + 5] ^= 1;
+    SAMPLE_WHEN(fault == PEER_CHECKSUM, frame[len + 5], frame[len + 5] ^ 1);
     write_exact(peer->fd, frame, fault == PEER_TRUNCATED ? 6 : 6 + len);
 }
 
-static void expect_command(controller_t *peer, uint8_t op, peer_case_t fault, uint8_t status)
-{
-    expect_request(peer, op);
-    reply(peer, fault, status, NULL);
-}
+FIXTURE_SEQUENCE(void expect_command(controller_t *peer, uint8_t op, peer_case_t fault, uint8_t status),
+    peer && peer->fd >= 0,
+    expect_request(peer, op),
+    reply(peer, fault, status, NULL))
 
-static void expect_load_address(controller_t *peer, uint32_t word, uint8_t status)
-{
-    assert(peer->fd >= 0 && word_address(expect_request(peer, 0x06)) == word);
-    reply(peer, PEER_MATCH, status, NULL);
-}
+FIXTURE_ACTION(void expect_load_address(controller_t *peer, uint32_t word, uint8_t status),
+    peer && peer->fd >= 0 && word_address(expect_request(peer, 0x06)) == word,
+    reply(peer, PEER_MATCH, status, NULL))
 
 static void expect_page(controller_t *peer, uint32_t word, const uint8_t *page, size_t count,
                         bool slow_reply, uint8_t status)
@@ -386,8 +376,7 @@ static void simulate_repair(controller_t *peer, int reset_fd)
                 continue;
             break;
         case 0x1b:
-            if (repair.fault.other_chip == repair.resets)
-                fault = PEER_WRONG_MODEL;
+            SAMPLE_WHEN(repair.fault.other_chip == repair.resets, fault, PEER_WRONG_MODEL);
             break;
         case 0x06:
             CHECK_THEN(peer->identity == sizeof(chip), address = word_address(body) * 2);
@@ -398,8 +387,7 @@ static void simulate_repair(controller_t *peer, int reset_fd)
             if (repair_cut(++repair.reads, repair.fault.cut_read))
                 return;
             page = flash + address;
-            if (repair.reads == repair.fault.changed_read)
-                fault = CHANGED_READ;
+            SAMPLE_WHEN(repair.reads == repair.fault.changed_read, fault, CHANGED_READ);
             /* After a write in the same session the stock bootloader ends
              * a read with a leftover byte instead of its status. */
             status = written ? 0xff : 0;
@@ -631,8 +619,7 @@ static void simulate_bootloader(int fd, int reset_read_fd, const verifier_t *tes
         assert(flash[0x200] == 0xff && flash[0x201] == 0x55 && flash[0x202] == 0xaa);
     }
 
-    if (fault == PEER_MISMATCH)
-        flash[0x202] ^= 0x01;
+    SAMPLE_WHEN(fault == PEER_MISMATCH, flash[0x202], flash[0x202] ^ 0x01);
 
     if (stock) {
         /* No LEAVE between writing and the independent readback session. */
@@ -644,8 +631,7 @@ static void simulate_bootloader(int fd, int reset_read_fd, const verifier_t *tes
         expect_identity(peer, fault == SECOND_IDENTITY ? PEER_WRONG_MODEL : PEER_MATCH);
         if (fault == SECOND_IDENTITY)
             return;
-        if (fault == READBACK_PADDING)
-            flash[71816] ^= 1;
+        SAMPLE_WHEN(fault == READBACK_PADDING, flash[71816], flash[71816] ^ 1);
     }
 
     /* Both readback failures are on the final page. Never leave on failure. */

@@ -31,17 +31,13 @@ static inline void append_bytes(fixture_buffer_t *b, const void *p, size_t n)
     b->size += n;
 }
 
-static inline void store_be32(unsigned char *out, uint32_t value)
-{
-    uint32_t encoded = htonl(value);
-    memcpy(out, &encoded, sizeof(encoded));
-}
+FIXTURE_SEQUENCE(inline void store_be32(unsigned char *out, uint32_t value), out,
+    uint32_t encoded = htonl(value),
+    memcpy(out, &encoded, sizeof(encoded)))
 
-static inline void append_be32(fixture_buffer_t *b, uint32_t value)
-{
-    uint32_t encoded = htonl(value);
-    append_bytes(b, &encoded, sizeof(encoded));
-}
+FIXTURE_SEQUENCE(inline void append_be32(fixture_buffer_t *b, uint32_t value), b,
+    uint32_t encoded = htonl(value),
+    append_bytes(b, &encoded, sizeof(encoded)))
 
 FIXTURE_ACTION(inline void add_entry(const char *path), path,
     assert(!close(open(path, O_CREAT | O_EXCL | O_WRONLY, 0600))))

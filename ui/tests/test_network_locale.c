@@ -335,11 +335,10 @@ static void check_file_reads(void)
 }
 #endif
 
-static void expect_store(const char *package, const char *saved, const char *staged)
-{
-    EXPECT_FILE_TEXT(fixture_text(64, "config/%s", package), 1023, saved);
-    EXPECT_FILE_TEXT(fixture_text(64, "staged/%s", package), 1023, staged);
-}
+FIXTURE_SEQUENCE(void expect_store(const char *package, const char *saved, const char *staged),
+    package && saved && staged,
+    EXPECT_FILE_TEXT(fixture_text(64, "config/%s", package), 1023, saved),
+    EXPECT_FILE_TEXT(fixture_text(64, "staged/%s", package), 1023, staged))
 
 /* Fail to save each package in turn, then to change the running name. The
  * saved files stay as they were, also those saved before the failure. uci

@@ -935,12 +935,10 @@ static void check_material_import(unsigned fds)
 #define GUID_JOB "9d9527bf-7087-4f67-9fac-c79bb5816795"
 
 /* The parts are in a hidden folder, which the import skips. */
-static void zip(const char *archive, const char *members)
-{
+FIXTURE_SEQUENCE(void zip(const char *archive, const char *members), archive && members,
     FIXTURE_LINE(command, 1024, "cd .parts && \"" DENEB_TEST_CMAKE
-        "\" -E tar cf ../%s --format=zip %s", archive, members);
-    assert(!system(command));
-}
+        "\" -E tar cf ../%s --format=zip %s", archive, members),
+    assert(!system(command)))
 
 FIXTURE_ACTION(void count_member(void *context, const unsigned char *data, size_t size), context,
     CHECK_THEN(data && size, ++*(unsigned *)context))

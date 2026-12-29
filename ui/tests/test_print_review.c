@@ -844,11 +844,9 @@ int __wrap_fstatvfs(int fd, struct statvfs *fs)
     return 0;
 }
 
-static void write_archive(const char *model)
-{
-    put("3D/model.gcode", model);
-    assert(!system("\"" DENEB_TEST_CMAKE "\" -E tar cf usb/Parts/gear.ufp --format=zip 3D/model.gcode"));
-}
+FIXTURE_SEQUENCE(void write_archive(const char *model), model,
+    put("3D/model.gcode", model),
+    assert(!system("\"" DENEB_TEST_CMAKE "\" -E tar cf usb/Parts/gear.ufp --format=zip 3D/model.gcode")))
 
 static void begin_copy(bool pause)
 {

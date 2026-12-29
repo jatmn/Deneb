@@ -2,8 +2,6 @@
 #define _GNU_SOURCE
 #include "../../common/tests/fixture_fd.h"
 
-int __real_fsync(int fd);
-
 #ifdef DENEB_CONTROLLER_REPAIR
 /* The power goes at one step of the receipt's publication. */
 static void cut_power(const char *step)
@@ -39,7 +37,7 @@ WRAP_HOST_CALL(int, renameat2, int from, const char *old, int to, const char *na
 }
 #endif
 
-int __wrap_fsync(int fd)
+WRAP_HOST_CALL(int, fsync, int fd)
 {
     const char *fault = getenv("DENEB_TEST_FAIL_DIR_FSYNC");
     if (fault) {

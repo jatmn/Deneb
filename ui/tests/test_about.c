@@ -11,14 +11,11 @@ static int fragment;
 static const char *host_guid, *deneb_guid, *address;
 static int command_status;
 static uint16_t pixels[240][320];
-WRAP_HOST_CALL(ssize_t, read, int fd, void *data, size_t length)
-{
+INTERCEPT_CALL(ssize_t, read, (int fd, void *data, size_t length), (fd, data, length),
     if (fragment) {
         FAIL_SYSCALL_WHEN(++read_calls == 1, EINTR);
         SAMPLE_WHEN(length > 3, length, 3);
-    }
-    return __real_read(fd, data, length);
-}
+    })
 
 /* Keep the real shared identity selection and normalization in the test. */
 WRAP_HOST_CALL(FILE *, popen, const char *command, const char *mode)

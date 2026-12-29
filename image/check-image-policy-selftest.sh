@@ -49,6 +49,14 @@ seed_clean() {
     cp -a "$tmp/clean-rootfs" "$1"
 }
 
+# Each audit supplies its own expect_fail for the default root and inputs.
+# Apply one change to a fresh tree before requiring that exact rejection.
+reject_in_clean() {
+    seed_clean "$root"
+    "${@:3}"
+    expect_fail "$1" "$2"
+}
+
 # Stripped host executables for the policy and no-Python scans. Only the
 # fixed marker strings differ between these small binaries.
 marker_elf() {
@@ -442,7 +450,7 @@ expect_fail() {
     if (( $# > 4 )); then
         "${@:5}"
     fi
-    check_rejection "$1" "$2" bash "$checker" "${profile_args[@]}" --rootfs "$3" --manifest "$4"
+    check_rejection "$1" "$2" bash "$checker" "${profile_args[@]}" --rootfs "${3-$root}" --manifest "${4-$manifest}"
 }
 
 reject_missing_package() {
@@ -1012,12 +1020,6 @@ reject_ram_file /etc/rc.local  \
     'controller check named in a RAM image' 'controller check named in another file' write_line '/etc/init.d/deneb-controller-receipt boot'
 reject_ram_file /etc/rc.d/S99lighttpd 'unintended web server' 'unexpected startup link for lighttpd' ln -s ../init.d/lighttpd
 reject_ram 'missing status reader' 'expected a single startup link for deneb-printsvc' rm "$root/etc/rc.d/S94deneb-printsvc"
-
-# Run one mutation in isolation against the default RAM profile.
-reject_in_clean() {
-    seed_clean "$root"
-    reject_ram "$@"
-}
 
 reject_in_clean 'unrestricted print service' 'missing status-only RAM monitor' \
     cp "$tmp/wpa_clean" "$root/usr/bin/deneb-printsvc"

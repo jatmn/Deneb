@@ -3,12 +3,13 @@
 const assert = require('node:assert/strict');
 const {reportFailure, expectFields} = require('./service_fixture.cjs');
 const loadScripts = require('./load_scripts.cjs');
-const {atRoute, asyncRoute, delayedRequest, pendingReply, nextTurn,
+const {element, atRoute, asyncRoute, delayedRequest, pendingReply, nextTurn,
     expectNow, expectSettled, expectSequence, expectMatch} = loadScripts;
 const { Blob } = require('node:buffer');
 
 const fields = Object.create(null);
 const field = id => fields[id] ?? assert.fail('Missing page control: ' + id);
+const primary = row => row.childNodes[1];
 const location = {protocol: 'http:'};
 let confirmed = false, admin = false, usb = false, clicked = false, blob, revoked;
 let reply = {saved: true, reload: true};
@@ -89,7 +90,8 @@ const context = {
 };
 const client = loadScripts(context, 'ui', 'network').network;
 const {pages} = context.Deneb.ui;
-loadScripts.mountPage(fields, pages.jobs() + pages.settings() + pages.control(), () => ({hidden: true}));
+loadScripts.mountPage(fields, pages.jobs() + pages.settings() + pages.control(), tag =>
+    / id="(usb-list|stored-list|upload-result)"/.test(tag) ? Object.assign(element(), {hidden: true}) : {hidden: true});
 
 function recordPost(route, requests, respond) {
     context.Deneb.api.post = asyncRoute('/deneb/admin/' + route, body => {
@@ -111,19 +113,20 @@ async function decline(button, prompt, attempts) {
 // Each later save asks again and nothing is ever resent on its own.
 async function usbFolderRefresh(dir, seen, copies) {
     const usbList = field('usb-list'), result = field('usb-result');
-    const listing = context.Deneb.api.post, element = context.document.createElement;
+    const listing = context.Deneb.api.post;
     const nested = dir.name + '/Sub', card = field('usb-card');
-    let rows = [], drive = 'a', scan = '', copy = async () => ({saved: true, name: 'copy.gcode'});
+    const rows = usbList.childNodes;
+    let drive = 'a', scan = '', copy = async () => ({saved: true, name: 'copy.gcode'});
     const focusable = target => { target.focus = () => { context.document.activeElement = target; }; return target; };
-    context.document.createElement = () => focusable({setAttribute(key, value) { this[key] = value; }});
+    context.document.createElement = tag => focusable(element(tag));
     for (const id of ['usb-read', 'usb-up', 'usb-reload']) focusable(field(id));
-    usbList.appendChild = row => { rows.push(row); usbList.row = row; };
+    const previous = Object.getOwnPropertyDescriptor(usbList, 'textContent');
     Object.defineProperty(usbList, 'textContent', {configurable: true, get: () => '',
-        set(value) { assert.equal(value, ''); rows = []; }});
-    usbList.querySelector = selector => (assert.equal(selector, 'button'), rows.length ? rows[0].print : null);
+        set(value) { assert.equal(value, ''); rows.length = 0; }});
+    usbList.querySelector = selector => (assert.equal(selector, 'button'), rows.length ? primary(rows[0]) : null);
     context.document.body = {};
     card.contains = target => target === context.document.body || Object.values(fields).includes(target) ||
-        rows.some(row => row.print === target);
+        rows.some(row => primary(row) === target);
     const part = n => ({name: 'part' + n + '.gcode', bytes: 10, id: drive.repeat(64)});
     recordPost('usb', seen, body => {
         if (scan) throw Object.assign(new Error(), {rejected: true, reason: scan});
@@ -135,7 +138,7 @@ async function usbFolderRefresh(dir, seen, copies) {
     context.Deneb.api.put = (url, body) => { copies.push([url, body]); return copy(); };
     const reload = field('usb-reload'), active = () => context.document.activeElement;
     await client.usb(0, dir.name);
-    await rows[0].print.onclick();
+    await primary(rows[0]).onclick();
     expectSequence(await field('usb-next').onclick(), () => seen.slice(-3), ['0\n' + dir.name, '0\n' + nested, '8\n' + nested]);
     assert.equal(rows.length, 2);
     assert.ok(reload.hidden);
@@ -164,15 +167,15 @@ async function usbFolderRefresh(dir, seen, copies) {
         if (scan) return expectReload('web.usb.' + scan);
         assert.equal(rows.length, 2);
         assert.ok(reload.hidden);
-        assert.equal(active(), rows[0].print);
+        assert.equal(active(), primary(rows[0]));
     };
-    await pick(rows[1].print, 'web.usb.saved copy.gcode');
+    await pick(primary(rows[1]), 'web.usb.saved copy.gcode');
     drive = 'b';
     expectSettled(await refresh(), () => result.textContent, '9–10');
     assert.ok(!field('usb-prev').hidden && field('usb-next').hidden);
-    expectSettled(await decline(rows[1].print, 'web.usb.confirm\n' + nested + '/part9.gcode', copies), () => rows.length, 2);
+    expectSettled(await decline(primary(rows[1]), 'web.usb.confirm\n' + nested + '/part9.gcode', copies), () => rows.length, 2);
     copy = async () => { throw Object.assign(new Error(), {rejected: true, reason: 'exists'}); };
-    await pick(rows[1].print, 'web.usb.exists');
+    await pick(primary(rows[1]), 'web.usb.exists');
     // A changed or removed drive keeps Refresh until a page lists again.
     for (const reason of ['changed', 'absent']) {
         scan = reason;
@@ -182,7 +185,7 @@ async function usbFolderRefresh(dir, seen, copies) {
     drive = 'c';
     const count = copies.length;
     expectSettled(await refresh(), () => copies.length, count);
-    delete usbList.textContent;
+    Object.defineProperty(usbList, 'textContent', previous);
     delete usbList.querySelector;
     delete card.contains;
     delete context.document.activeElement;
@@ -290,11 +293,7 @@ async function run() {
     // announces the phase and the result.
     assert.match(client.uploadControls(), /<progress [^>]*aria-describedby="upload-bytes"><\/progress><p id="upload-bytes">/);
     assert.match(client.uploadControls(), /<p role="status" id="upload-result">/);
-    let announced = 0, announcement = '';
-    Object.defineProperty(field('upload-result'), 'textContent', {
-        get: () => announcement,
-        set: value => { announced++; announcement = value; }
-    });
+    const {said} = field('upload-result');
     async function checkVisibility(enabled, hidden) {
         client.show(enabled);
         await client.loadUpload();
@@ -539,13 +538,13 @@ async function run() {
     assert.deepEqual(transfers[0].headers, {'X-Deneb-Request': '1', Authorization: 'Bearer fixture',
         'Idempotency-Key': first});
     assert.equal(field('upload-result').textContent, 'web.upload.sending');
-    announced = 0;
+    const announced = said.length;
     for (const loaded of [10, 11]) {
         transfers[0].upload.onprogress({lengthComputable: true, loaded: loaded << 20, total: 40 << 20});
     }
     assert.equal(field('upload-progress').value, 27);
     assert.equal(field('upload-bytes').textContent, '11.0 / 40.0 MiB');
-    assert.equal(announced, 0);
+    assert.equal(said.length - announced, 0);
     // A cancel during the transfer says so. The printer deletes the partial
     // body, but one that arrived just before the cancel may still start.
     client.cancel();
@@ -627,22 +626,16 @@ async function run() {
     // Open saved uploads, page through them and confirm only the displayed file.
     const item = {name: '<part>.gcode', bytes: 123, id: '1'.repeat(64)};
     const list = field('stored-list');
-    list.appendChild = row => { list.row = row; };
-    context.document.createElement = () => ({setAttribute(key, value) { this[key] = value; }});
-    context.Deneb.ui.createJobsItem = (name, size) => ({
-        name, size, replaceChild(print) { this.print = print; },
-        appendChild(child) {
-            if (child.className === 'stored-info') this.info = child;
-            else if (child['aria-controls']) this.inspect = child;
-            else this.button = child;
-        }
-    });
+    context.document.createElement = element;
+    const row = () => list.lastChild.childNodes;
+    const reprint = () => primary(list.lastChild);
     const offsets = [];
     recordPost('files', offsets, offset =>
         offset === '0' ? {files: Array(8).fill(item), more: true} : {files: [item], more: false});
-    expectSettled(await client.files(0), () => list.row.name, item.name);
-    assert.equal(list.row.size, '123 B');
-    const inspect = list.row.inspect, info = list.row.info;
+    expectSettled(await client.files(0), () => row()[0].firstChild.textContent, item.name);
+    assert.equal(row()[0].lastChild.textContent, '123 B');
+    const [,,, inspect, info] = row();
+    assert.ok(inspect['aria-controls'] && info.className === 'stored-info');
     expectFields(inspect, {'aria-controls': info.id, 'aria-label': 'web.files.inspect ' + item.name,
         'aria-expanded': 'false'});
     assert(info.hidden);
@@ -708,13 +701,14 @@ async function run() {
     expectSettled(await detached, () => info.textContent, 'web.files.busy');
     context.Deneb.api.post = pageFiles;
 
-    context.document.querySelectorAll = selector => selector === '[data-reprint]' ? [list.row.print] : [];
+    context.document.querySelectorAll = selector => selector === '[data-reprint]' ?
+        list.childNodes.flatMap(row => row.childNodes.filter(child => 'data-reprint' in child)) : [];
     const idle = context.Deneb.ui.lastStatus;
     const refused = {...idle, status: 'error', has_error: true, print_start_allowed: true};
     function checkPrintButtons(status, allowed) {
         context.Deneb.ui.lastStatus = status;
         expectNow(() => client.updatePrintButtons(), () => field('upload-start').disabled, !allowed);
-        assert.equal(list.row.print.disabled, !allowed);
+        assert.equal(reprint().disabled, !allowed);
     }
     checkPrintButtons(refused, true);
     for (const change of [{print_start_allowed: false}, {print_start_allowed: undefined},
@@ -724,7 +718,7 @@ async function run() {
     idle.plate_waiting = true;
     checkPrintButtons(idle, false);
     const promptCount = questions.length;
-    expectSettled(await list.row.print.onclick(), () => questions.length, promptCount);
+    expectSettled(await reprint().onclick(), () => questions.length, promptCount);
     idle.plate_waiting = false;
     checkPrintButtons(idle, true);
     assert.ok(!field('stored-next').hidden);
@@ -743,14 +737,14 @@ async function run() {
         if (prints.length === 1) throw new Error('Lost response');
         return {accepted: true, replayed: true};
     };
-    expectSettled(await decline(list.row.print, 'web.upload.confirm\n' + item.name, prints), () => prints.length, 0);
-    expectSettled(await clickTwice(list.row.print), () => field('stored-result').textContent, 'web.files.check');
+    expectSettled(await decline(reprint(), 'web.upload.confirm\n' + item.name, prints), () => prints.length, 0);
+    expectSettled(await clickTwice(reprint()), () => field('stored-result').textContent, 'web.files.check');
     assert.equal(prints.length, 1);
     assert.deepEqual(prints[0].split('\n').slice(1), [item.id, item.name]);
-    expectSequence(await list.row.print.onclick(), () => prints, [prints[0], prints[0]]);
+    expectSequence(await reprint().onclick(), () => prints, [prints[0], prints[0]]);
     assert.equal(updates, 1);
     assert.equal(field('stored-result').textContent, 'web.upload.accepted');
-    const interrupted = list.row.print.onclick();
+    const interrupted = reprint().onclick();
     context.Deneb.ui.lastStatus.connected = false;
     expectSettled(await interrupted, () => prints.length, 2);
     context.Deneb.ui.lastStatus.connected = true;
@@ -760,7 +754,7 @@ async function run() {
     const issued = receipts.get(slot);
     assert.ok(issued && account.hidden);
     for (outcome of ['rejected', 'unknown', 'reservation_closed']) {
-        expectSettled(await list.row.print.onclick(), () => account.hidden, outcome !== 'reservation_closed');
+        expectSettled(await reprint().onclick(), () => account.hidden, outcome !== 'reservation_closed');
         if (outcome === 'rejected') assert.equal(field('stored-result').textContent, 'web.files.rejected');
     }
     assert.equal(receipts.get(slot), issued);
@@ -776,13 +770,13 @@ async function run() {
     assert.equal(prints.length, 5);
     context.Deneb.api.get = getJobs;
     outcome = undefined;
-    expectSettled(await list.row.print.onclick(), () => prints.length, 6);
+    expectSettled(await reprint().onclick(), () => prints.length, 6);
     assert.notEqual(prints.at(-1).split('\n')[0], issued);
     context.Deneb.api.post = listing;
-    await decline(list.row.button, 'web.files.confirm\n' + item.name, calls);
+    await decline(row()[2], 'web.files.confirm\n' + item.name, calls);
     reply = {deleted: true};
     storage = async () => ({free_bytes: 1234});
-    expectSequence(await list.row.button.onclick(), () => calls.at(-1), ['/deneb/admin/files', item.id + '\n' + item.name]);
+    expectSequence(await row()[2].onclick(), () => calls.at(-1), ['/deneb/admin/files', item.id + '\n' + item.name]);
     assert.equal(field('stored-result').textContent, 'web.files.deleted');
     assert.equal(client.space, 1234);
     context.Deneb.api.post = async () => { throw new Error(); };
@@ -792,7 +786,7 @@ async function run() {
     // import into a print, even when the reply is lost after committing.
     const seen = [], copies = [];
     const usbList = field('usb-list');
-    usbList.appendChild = row => { usbList.row = row; };
+    const usbAction = () => primary(usbList.lastChild);
     const result = field('usb-result');
     const dir = {folder: true, name: 'Pièces & 2'};
     recordPost('usb', seen, body => body === '0\n' ? {files: [dir], more: false} :
@@ -802,13 +796,13 @@ async function run() {
         return {saved: true, name: 'copy.gcode'};
     };
     await client.usb(0, '');
-    const open = expectFields(usbList.row.print, {textContent: 'web.usb.open'});
+    const open = expectFields(usbAction(), {textContent: 'web.usb.open'});
     await open.onclick();
     expectSettled(await open.onclick(), () => field('usb-path').textContent, '/' + dir.name);
     await field('usb-next').onclick();
     expectSequence(await field('usb-prev').onclick(), () => seen,
         ['0\n', '0\n' + dir.name, '8\n' + dir.name, '0\n' + dir.name]);
-    const save = usbList.row.print;
+    const save = usbAction();
     const relative = dir.name + '/' + item.name;
     await decline(save, 'web.usb.confirm\n' + relative, copies);
     context.Deneb.ui.lastStatus.connected = false;
@@ -823,7 +817,7 @@ async function run() {
             copies.push(reason);
             throw Object.assign(new Error(), {rejected: !!reason, reason});
         };
-        await usbList.row.print.onclick();
+        await usbAction().onclick();
         assert.equal(result.textContent, {space: 'web.upload.space', size: 'web.files.bounds_outside'}[reason] ||
             'web.usb.' + (reason || 'unknown'));
     }
@@ -839,7 +833,7 @@ async function run() {
         return pendingReply(saveSignal, 'timeout');
     });
     loadScripts(context, 'api');
-    const stalled = expectNow(() => usbList.row.print.onclick(), () => saveSignal);
+    const stalled = expectNow(() => usbAction().onclick(), () => saveSignal);
     expectNow(() => advance(29999), () => saveSignal.aborted, false);
     expectNow(() => advance(1), () => saveSignal.aborted, true);
     expectSettled(await stalled, () => result.textContent, 'web.usb.unknown');

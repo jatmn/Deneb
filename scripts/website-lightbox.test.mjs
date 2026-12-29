@@ -4,8 +4,10 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { test } from 'node:test';
 import vm from 'node:vm';
 
-const LIGHTBOX_SOURCE = readFileSync(new URL('../website/assets/js/lightbox.js', import.meta.url), 'utf8');
-const guide = readFileSync(new URL('../website/content/docs/touchscreen.md', import.meta.url), 'utf8');
+const lightbox = new vm.Script(readFileSync(new URL('../website/assets/js/lightbox.js', import.meta.url), 'utf8'));
+const page = name => readFileSync(new URL('../website/content/docs/' + name + '.md', import.meta.url), 'utf8');
+const builders = { wifi: page('wifi-setup'), eth: page('ethernet-setup') };
+const guide = page('touchscreen');
 
 class ClassList extends Set {
   contains(name) { return this.has(name); }
@@ -19,13 +21,13 @@ class ClassList extends Set {
 
 const append = (parent, ...args) => parent.appendChild(new FakeElement(...args));
 
-class FakeElement {
+class FakeElement extends EventTarget {
   constructor(tag, { class: className = '', hidden, value = '', href = '', ...attrs } = {}, text = '') {
+    super();
     this.tagName = tag.toUpperCase();
-    this.attributes = new Map();
+    this.attributes = new Map(Object.entries(attrs));
     this.children = [];
     this.parentNode = null;
-    this.listeners = new Map();
     this.style = {};
     this._text = text;
     this.className = className;
@@ -34,10 +36,9 @@ class FakeElement {
     this.open = false;
     this.value = value;
     this.href = href;
-    this.src = '';
-    this.alt = '';
+    this.src = attrs.src ?? '';
+    this.alt = attrs.alt ?? '';
     this.download = '';
-    for (const [key, attr] of Object.entries(attrs)) this.setAttribute(key, attr);
   }
 
   get className() { return [...this.classList].join(' '); }
@@ -46,8 +47,7 @@ class FakeElement {
   }
 
   get textContent() {
-    if (this.children.length === 0) return this._text;
-    return this._text + this.children.map((c) => c.textContent).join(' ');
+    return [this._text, ...this.children.flatMap(c => [c.textContent, c.tail])].filter(Boolean).join(' ');
   }
 
   set textContent(val) {
@@ -69,24 +69,13 @@ class FakeElement {
   }
 
   setAttribute(k, v) { this.attributes.set(k, String(v)); }
-  getAttribute(k) { return this.attributes.has(k) ? this.attributes.get(k) : null; }
+  getAttribute(k) { return this.attributes.has(k) ? this.attributes.get(k) ?? '' : null; }
 
-  addEventListener(type, fn) {
-    if (!this.listeners.has(type)) this.listeners.set(type, []);
-    this.listeners.get(type).push(fn);
-  }
-
-  dispatch(type, event = {}) {
-    const ev = {
-      target: this,
-      defaultPrevented: false,
-      preventDefault() { this.defaultPrevented = true; },
-      ...event,
-    };
-    for (const node of this.ancestors()) {
-      for (const fn of node.listeners.get(type) || []) fn(ev);
-    }
-    return ev;
+  dispatch(type, detail) {
+    const event = Object.assign(new Event(type, { bubbles: true, cancelable: true }), detail);
+    Object.defineProperty(event, 'target', { value: this });
+    for (const node of this.ancestors()) node.dispatchEvent(event);
+    return event;
   }
 
   matches(sel) {
@@ -110,30 +99,41 @@ class FakeElement {
     return null;
   }
 
-  *descendants() {
+  querySelectorAll(sel, found = []) {
     for (const child of this.children) {
-      yield child;
-      yield* child.descendants();
+      if (child.matches(sel)) found.push(child);
+      child.querySelectorAll(sel, found);
     }
+    return found;
   }
-
-  querySelectorAll(sel) { return [...this.descendants()].filter(node => node.matches(sel)); }
   querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
 
-  // The preview has static tags, double-quoted attributes and a single void tag, img.
-  // Use its own controls so a missing title or navigation button breaks the test.
+  // The preview and guides use static tags, double-quoted values and bare flags.
   set innerHTML(html) {
     this.children = [];
     const stack = [this];
-    for (const [, end, tag, source] of html.matchAll(/<(\/?)(\w+)([^>]*)>/g)) {
-      if (end) assert.equal(stack.pop().tagName, tag.toUpperCase());
-      else {
-        const child = append(stack.at(-1), tag, attributes(source));
-        if (tag !== 'img') stack.push(child);
+    for (const [, end, tag, source, text] of html.matchAll(/<(\/?)(\w+)([^>]*)>([^<]*)/g)) {
+      const visible = tag === 'pre' ? text : text.replace(/&amp;/g, '&').trim();
+      if (end) {
+        const node = stack.pop();
+        assert.equal(node.tagName, tag.toUpperCase());
+        node.tail = visible;
+      } else {
+        const attrs = Object.fromEntries(Array.from(source.matchAll(/\s([\w-]+)(?:="([^"]*)")?/g),
+          ([, key, value]) => [key, key === 'hidden' || value]));
+        const child = append(stack.at(-1), tag, attrs, visible);
+        if (child.matches('a.deneb-zoom'))
+          assert.ok(attrs.href && attrs['data-title'] !== undefined && attrs['data-caption'] !== undefined, source);
+        if (tag === 'option' && 'selected' in attrs) child.parentNode.value = child.value;
+        if (tag !== 'img' && tag !== 'input') stack.push(child);
       }
     }
     assert.equal(stack.length, 1);
-    assert.ok(this.querySelector('.deneb-zoom-shell'));
+    if (this.tagName === 'DIALOG') assert.ok(this.querySelector('.deneb-zoom-shell'));
+  }
+
+  controls(attr) {
+    return Object.fromEntries(this.querySelectorAll('[' + attr + ']').map(el => [el.getAttribute(attr), el]));
   }
 
   select() {}
@@ -150,9 +150,7 @@ function createHarness({ clipboard, hash = '', readyState = 'complete' } = {}) {
   const execCalls = [];
   const document = Object.assign(new FakeElement('html'), {
     readyState,
-    getElementById(id) {
-      return [...this.descendants()].find(node => node.getAttribute('id') === id) ?? null;
-    },
+    getElementById(id) { return this.querySelector('[id="' + id + '"]'); },
     createElement(tag) {
       const el = new FakeElement(tag);
       if (tag === 'dialog') {
@@ -185,9 +183,7 @@ function createHarness({ clipboard, hash = '', readyState = 'complete' } = {}) {
     navigator: clipboard ? { clipboard } : {},
   });
 
-  function boot() {
-    vm.runInContext(LIGHTBOX_SOURCE, context);
-  }
+  const boot = () => lightbox.runInContext(context);
 
   function flushTimers() {
     for (const timer of [...timers]) {
@@ -198,48 +194,37 @@ function createHarness({ clipboard, hash = '', readyState = 'complete' } = {}) {
   return { body: document.body, document, window, boot, flushTimers, downloads, execCalls };
 }
 
-function attributes(source) {
-  return Object.fromEntries(Array.from(source.matchAll(/(?:^|\s)([\w-]+)="([^"]*)"/g), ([, key, value]) => [key, value]));
-}
-
 function gallery(published = false) {
   const { body, boot } = createHarness();
-  const bar = append(body, 'div', { 'data-screen-filters': '' });
-  const groups = published ? Array.from(guide.matchAll(/data-filter="([^"]+)"/g), ([, name]) => [name, name])
-    : [['all', 'All', 'is-active'], ['printing', 'Printing'], ['settings', 'Settings']];
-  const buttons = {};
-  for (const [group, label, active] of groups) {
-    buttons[group] = append(bar, 'button', { 'data-filter': group, class: active }, label);
-  }
-  const search = append(bar, 'input', { 'data-screen-search': '' });
-  const count = append(body, 'span', { 'data-screen-count': '' });
-  const empty = !published && append(body, 'p', { 'data-screen-empty': '', hidden: true });
-  const catalog = append(body, 'div', { class: 'deneb-catalog' });
-  const articles = /<article class="deneb-screen" data-category="([^"]+)">([\s\S]*?)<\/article>/g;
-  const screens = published ? Array.from(guide.matchAll(articles), ([, category, inner]) => {
-    const [, source, zoom, after] = inner.match(/<a class="deneb-zoom" ([^>]*)>([\s\S]*?)<\/a>([\s\S]*)/);
-    const { href, 'data-title': title, 'data-caption': caption } = attributes(source);
-    assert.ok(href && title !== undefined && caption !== undefined, source);
-    // Only visible text participates in search. Keep attributes separate.
-    return [category, href, title, caption, visibleText(zoom), visibleText(after)];
-  }) : [
-    ['printing', '/images/screens/home.png', 'Home', 'Root menu'],
-    ['printing', '/images/screens/status.png', 'Status', 'Print progress'],
-    ['settings', '/images/screens/network.png', 'Network', 'Wi-Fi import'],
-  ];
-  const cards = screens.map(([category, href, title, caption, zoomText, after]) => {
-    const card = append(catalog, 'article', { class: 'deneb-screen', 'data-category': category });
-    const link = append(card, 'a', {
-      class: 'deneb-zoom', href, 'data-title': title, 'data-caption': caption,
-    }, zoomText);
-    append(link, 'img');
-    if (published) {
-      append(card, 'div', {}, after);
-    } else {
+  if (published) {
+    body.innerHTML = guide.match(/<div class="deneb-filter-bar"[\s\S]*?<\/article>\s*<\/div>/)[0];
+  } else {
+    const bar = append(body, 'div', { 'data-screen-filters': '' });
+    for (const [key, label] of [['all', 'All'], ['printing', 'Printing'], ['settings', 'Settings']])
+      append(bar, 'button', { 'data-filter': key, class: key === 'all' ? 'is-active' : '' }, label);
+    append(bar, 'input', { 'data-screen-search': '' });
+    append(body, 'span', { 'data-screen-count': '' });
+    append(body, 'p', { 'data-screen-empty': '', hidden: true });
+    const catalog = append(body, 'div', { class: 'deneb-catalog' });
+    for (const [category, href, title, caption] of [
+      ['printing', '/images/screens/home.png', 'Home', 'Root menu'],
+      ['printing', '/images/screens/status.png', 'Status', 'Print progress'],
+      ['settings', '/images/screens/network.png', 'Network', 'Wi-Fi import'],
+    ]) {
+      const card = append(catalog, 'article', { class: 'deneb-screen', 'data-category': category });
+      const link = append(card, 'a', { class: 'deneb-zoom', href, 'data-title': title, 'data-caption': caption });
+      append(link, 'img');
       append(card, 'h3', {}, title);
       append(card, 'p', {}, caption);
     }
-    return { card, link, href };
+  }
+  const buttons = body.querySelector('[data-screen-filters]').controls('data-filter');
+  const search = body.querySelector('[data-screen-search]');
+  const count = body.querySelector('[data-screen-count]');
+  const empty = body.querySelector('[data-screen-empty]');
+  const cards = body.querySelectorAll('.deneb-catalog .deneb-screen').map(card => {
+    const link = card.querySelector('a.deneb-zoom');
+    return { card, link, href: link.href };
   });
   boot();
   const dialog = body.children.find(c => c.tagName === 'DIALOG');
@@ -259,33 +244,23 @@ function networkForms(kinds, options) {
   const forms = { harness };
   for (const kind of kinds) forms[kind] = buildNetForm(harness.body, kind);
   harness.boot();
+  for (const kind of kinds) assert.equal(forms[kind].output.textContent, forms[kind].preview, kind);
   return forms;
 }
 
 function buildNetForm(body, kind) {
-  const root = append(body, 'div', { 'data-net-builder': kind });
-  const presets = {};
-  const presetNames = kind === 'wifi' ? ['wpa2', 'static', 'wpa3', 'open'] : ['static', 'full', 'dhcp'];
-  for (const name of presetNames) {
-    presets[name] = append(root, 'button', {
-      'data-preset': name,
-      class: name === presetNames[0] ? 'is-active' : '',
-      'aria-pressed': name === presetNames[0] ? 'true' : 'false',
-    }, name);
-  }
-
-  const fields = {};
-  const fieldDefs = kind === 'wifi'
-    ? { ssid: 'MyHomeWiFi', password: 'MySecretPassword', encryption: 'auto', country: 'US', hostname: '', ip: '', netmask: '', gateway: '', dns: '', ntp: '' }
-    : { hostname: '', ip: '192.168.1.100', netmask: '255.255.255.0', gateway: '192.168.1.1', dns: '8.8.8.8', ntp: '' };
-  for (const [name, value] of Object.entries(fieldDefs)) {
-    fields[name] = append(root, 'input', { 'data-field': name, value });
-  }
-
-  const copyBtn = append(root, 'button', { 'data-builder-copy': '', 'data-label': 'Copy' }, 'Copy');
-  const dlBtn = append(root, 'button', { 'data-builder-download': '' }, 'Download');
-  const output = append(root, 'pre', { 'data-builder-output': '' });
-  const status = append(root, 'p', { 'data-builder-status': '', hidden: true });
+  const section = append(body, 'section');
+  section.innerHTML = builders[kind].match(/<div class="deneb-builder" [\s\S]*?\n<\/div>/)[0];
+  const root = section.querySelector('[data-net-builder="' + kind + '"]');
+  const presets = root.controls('data-preset');
+  const fields = root.controls('data-field');
+  const copyBtn = root.querySelector('[data-builder-copy]');
+  const dlBtn = root.querySelector('[data-builder-download]');
+  const output = root.querySelector('[data-builder-output]');
+  const status = root.querySelector('[data-builder-status]');
+  // Require the first update to regenerate the guide's example, including its final newline.
+  const preview = output.textContent;
+  output.textContent = '';
   function edit(name, value, initial = {}) {
     for (const [key, preset] of Object.entries(initial)) fields[key].value = preset;
     fields[name].edit(value, name === 'encryption' ? 'change' : 'input');
@@ -304,7 +279,7 @@ function buildNetForm(body, kind) {
     for (const [text, present] of Object.entries(checks))
       assert.equal(output.textContent.includes(text), present, text);
   }
-  return { presets, fields, copyBtn, dlBtn, output, status, edit, expectDownload, expectBlocked, expectOutput };
+  return { presets, fields, copyBtn, dlBtn, output, preview, status, edit, expectDownload, expectBlocked, expectOutput };
 }
 
 test('lightbox opens, steps with prev/next and arrow keys, and hides nav for a single visible screen', () => {
@@ -377,10 +352,6 @@ test('gallery filter combines category and search query and handles both positiv
     assert.equal(g.empty.hidden, matches.length > 0);
   }
 });
-
-function visibleText(html) {
-  return html.replace(/<[^>]*>/g, ' ').replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim();
-}
 
 test('searching the published gallery for setup keeps every first-run screen in order and reachable in the lightbox', () => {
   const firstRun = [

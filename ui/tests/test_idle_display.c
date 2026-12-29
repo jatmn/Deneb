@@ -43,11 +43,9 @@ static uint16_t advance(uint32_t ms)
     return pixel;
 }
 
-static void press(lv_indev_t *device, bool down)
-{
-    DRIVE_VALUE(pressed, down, lv_indev_read(device));
-    advance(250);
-}
+FIXTURE_SEQUENCE(void press(lv_indev_t *device, bool down), device,
+    DRIVE_VALUE(pressed, down, lv_indev_read(device)),
+    advance(250))
 
 int main(void)
 {

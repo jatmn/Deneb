@@ -23,6 +23,7 @@ const LOCALE_PATH = '/api/v1/deneb/locale/test';
 const UPLOAD_PATH = '/cluster-api/v1/print_jobs';
 const AUTH_UPLOAD_PATH = '/api/v1/print_job';
 const boundary = 'deneb-host-upload';
+const multipart = 'multipart/form-data; boundary=' + boundary;
 const sockets = new Set();
 const withinDeadline = pollEvery(25, DEADLINE_MS);
 
@@ -166,16 +167,14 @@ function liveStatus(port, token) {
         let pending = '';
         response.setEncoding('utf8');
         response.on('data', (chunk) => {
-            pending += chunk;
-            let end;
-            while ((end = pending.indexOf('\n\n')) !== -1) {
-                const event = pending.slice(0, end);
+            const frames = (pending + chunk).split('\n\n');
+            pending = frames.pop();
+            for (const event of frames) {
                 if (event === 'event: ping\ndata: 1') client.ping = true;
                 if (event.startsWith('data: ')) {
                     client.lastEvent = event;
                     client.events++;
                 }
-                pending = pending.slice(end + 2);
             }
         });
         response.on('error', (error) => { client.error = error; });
@@ -192,13 +191,17 @@ function field(name, value, padding = '') {
         '"\r\n\r\n' + value + '\r\n';
 }
 
-function multipartPayload(body, filename) {
-    return Buffer.concat([
+// Split the immutable archive once. Each attempt gets a fresh transport,
+// deadline and headers, including chunked and concurrent retries.
+function multipartUpload(body, filename) {
+    const payload = Buffer.concat([
         Buffer.from(field('owner', 'Cura') + '--' + boundary + '\r\nContent-Disposition: form-data; name="file"; filename="' + filename +
             '"\r\nContent-Type: application/octet-stream\r\n\r\n'),
         body,
         Buffer.from('\r\n--' + boundary + '--\r\n')
     ]);
+    const split = Math.floor(payload.length / 2);
+    return {payload, first: payload.subarray(0, split), rest: payload.subarray(split)};
 }
 
 function upFilteredRgbaPng(width, height, colors) {
@@ -246,10 +249,8 @@ function expectUpload(reply, code, message) {
     return expectFields(expectJson(reply, code, reply.data), {message});
 }
 
-function startUpload(port, body, filename, { chunked = false, declaredLength } = {}) {
-    const payload = multipartPayload(body, filename);
-    const split = Math.floor(payload.length / 2);
-    const headers = { 'Content-Type': 'multipart/form-data; boundary=' + boundary,
+function startUpload(port, {payload, first, rest}, { chunked = false, declaredLength } = {}) {
+    const headers = { 'Content-Type': multipart,
         ...(chunked ? { 'Transfer-Encoding': 'chunked' } :
             { 'Content-Length': declaredLength ?? payload.length })
     };
@@ -257,9 +258,9 @@ function startUpload(port, body, filename, { chunked = false, declaredLength } =
         'Upload response deadline exceeded');
     // Cancellation rejects the client request before its response is awaited.
     result.catch(() => {});
-    req.write(payload.subarray(0, split));
+    req.write(first);
     return {
-        finish: () => finish(payload.subarray(split)),
+        finish: () => finish(rest),
         cancel: () => req.destroy(),
         reset: () => req.socket.resetAndDestroy()
     };
@@ -275,12 +276,8 @@ function startSocketPost(apiSocket, pathname, contentType, firstBody, restBody, 
     return stagedRequest(apiSocket, Buffer.concat([Buffer.from(headers), firstBody]), restBody);
 }
 
-function startSocketUpload(apiSocket, archive, filename,
-    { pathname = UPLOAD_PATH, authorizations = [] } = {}) {
-    const payload = multipartPayload(archive, filename);
-    const split = Math.floor(payload.length / 2);
-    return startSocketPost(apiSocket, pathname, 'multipart/form-data; boundary=' + boundary,
-        payload.subarray(0, split), payload.subarray(split), authorizations);
+function startSocketUpload(apiSocket, {first, rest}, { pathname = UPLOAD_PATH, authorizations = [] } = {}) {
+    return startSocketPost(apiSocket, pathname, multipart, first, rest, authorizations);
 }
 
 function expectStatusLine(reply, pattern) {
@@ -470,10 +467,11 @@ async function testProxy({root, temp, spool, pendingJob, apiSocket, start, launc
             assert.equal(JSON.parse(rejection.split('\r\n\r\n')[1]).outcome, 'rejected');
         }
 
-        const interrupted = startUpload(port, archive, 'interrupted.ufp');
+        const part = filename => multipartUpload(archive, filename);
+        const interrupted = startUpload(port, part('interrupted.ufp'));
         await withinDeadline('Partial multipart data did not reach the API', uploadedBodyExists);
         await responsive('during incomplete upload');
-        expectUpload(await startUpload(port, archive, 'over-budget.ufp', {
+        expectUpload(await startUpload(port, part('over-budget.ufp'), {
             declaredLength: 50 * 1024 * 1024
         }).finish(), 500, 'Upload failed');
         interrupted.cancel();
@@ -486,7 +484,7 @@ async function testProxy({root, temp, spool, pendingJob, apiSocket, start, launc
             'An interrupted upload reached print storage');
 
         armExtraction();
-        const cancelled = startUpload(port, archive, 'cancelled-finalization.ufp');
+        const cancelled = startUpload(port, part('cancelled-finalization.ufp'));
         // lighttpd registers a client socket for events only once it has to
         // wait for request data. If the whole request is already buffered at
         // its first read, the socket is never registered and the reset below
@@ -527,12 +525,13 @@ async function testProxy({root, temp, spool, pendingJob, apiSocket, start, launc
         assert.deepEqual(fs.readdirSync(spool), []);
 
         fs.writeFileSync(failExtraction, '');
-        const failedExtraction = await startUpload(port, archive, 'failed-extraction.ufp').finish();
+        const failedExtraction = await startUpload(port, part('failed-extraction.ufp')).finish();
         fs.rmSync(failExtraction);
         expectUpload(failedExtraction, 400, 'Failed to extract UFP model.gcode');
         for (const dir of [spool, temp]) assert.deepEqual(fs.readdirSync(dir), []);
 
-        const complete = startUpload(port, archive, 'completed.ufp');
+        const completed = part('completed.ufp');
+        const complete = startUpload(port, completed);
         await withinDeadline('Second partial upload did not reach the API', uploadedBodyExists);
         await responsive('during the subsequent upload');
         armExtraction();
@@ -553,7 +552,7 @@ async function testProxy({root, temp, spool, pendingJob, apiSocket, start, launc
         assert.deepEqual(fs.readdirSync(temp).sort(), pendingFiles);
 
         // The proxy still translates chunked requests for the Content-Length API.
-        const chunkedRetry = startUpload(port, archive, 'completed.ufp', { chunked: true });
+        const chunkedRetry = startUpload(port, completed, { chunked: true });
         await responsive('during a chunked multipart upload');
         const duplicate = expectUpload(await chunkedRetry.finish(), 200, 'Print job already queued');
         assert.equal(duplicate.uuid, response.uuid);
@@ -564,7 +563,7 @@ async function testProxy({root, temp, spool, pendingJob, apiSocket, start, launc
         const blocker = fs.openSync(spool, 'wx', 0o600);
         try {
             fs.closeSync(blocker);
-            expectUpload(await startUpload(port, archive, 'completed.ufp').finish(), 500, 'Failed to save file');
+            expectUpload(await startUpload(port, completed).finish(), 500, 'Failed to save file');
             assert.deepEqual(JSON.parse(fs.readFileSync(pendingJob, 'utf8')), pending);
             assert.deepEqual(fs.readdirSync(temp).sort(), pendingFiles);
         } finally {
@@ -573,15 +572,15 @@ async function testProxy({root, temp, spool, pendingJob, apiSocket, start, launc
         }
         assert.equal(fs.readFileSync(path.join(spool, 'completed.gcode'), 'utf8'), gcode);
 
-        expectQueued(await startSocketUpload(apiSocket, archive, 'completed.ufp').finish());
+        expectQueued(await startSocketUpload(apiSocket, completed).finish());
 
         // Change from Open Access while a Web job is being prepared and
         // a Cura job is still being received. Only Cura may finish.
         armExtraction();
-        const previous = startSocketUpload(apiSocket, archive, 'previous.ufp', { pathname: AUTH_UPLOAD_PATH });
+        const previous = startSocketUpload(apiSocket, part('previous.ufp'), { pathname: AUTH_UPLOAD_PATH });
         const discarded = previous.finish();
         const previousPid = await blockedExtractor();
-        const cura = startSocketUpload(apiSocket, archive, 'completed.ufp');
+        const cura = startSocketUpload(apiSocket, completed);
         await withinDeadline('Cura body did not reach the API', () =>
             receiveBodies(api.pid).length === 2);
         const password = randomBytes(16).toString('hex');
@@ -618,7 +617,7 @@ async function testProxy({root, temp, spool, pendingJob, apiSocket, start, launc
         const token = sessionToken(await login.finish());
         const bearer = 'Bearer ' + token;
         const authorizedUpload = (authorizations) => startSocketUpload(
-            apiSocket, archive, 'completed.ufp', { pathname: AUTH_UPLOAD_PATH, authorizations });
+            apiSocket, completed, { pathname: AUTH_UPLOAD_PATH, authorizations });
 
         // Keep all eight API slots occupied while REST and SSE use the proxy.
         const uploads = [
@@ -700,7 +699,7 @@ async function testProxy({root, temp, spool, pendingJob, apiSocket, start, launc
 
         await assertResponsive(port, streams(token), advanceStatus, 'before API restart');
         armExtraction();
-        void startUpload(port, archive, 'shutdown-finalization.ufp').finish();
+        void startUpload(port, part('shutdown-finalization.ufp')).finish();
         const terminatingPid = await blockedExtractor();
         api.kill('SIGTERM');
         await withinDeadline('API shutdown left an active extractor', () =>
@@ -722,7 +721,7 @@ async function testProxy({root, temp, spool, pendingJob, apiSocket, start, launc
         for (const client of afterRestart) client.close();
         await withinDeadline('Restarted stack did not return to idle', () => atBaseline(restarted));
 
-        const pendingBodyAtExit = startSocketUpload(apiSocket, archive, 'incomplete.ufp');
+        const pendingBodyAtExit = startSocketUpload(apiSocket, part('incomplete.ufp'));
         await withinDeadline('No body received before abrupt exit', () => receiveBodies(restarted.pid).length === 1);
         const stopped = once(restarted, 'close');
         assert.ok(restarted.kill('SIGKILL'));
@@ -769,7 +768,7 @@ async function testThumbnailUploads({root, temp, spool, pendingJob, apiSocket, s
         const before = fs.fstatSync(original, { bigint: true });
         // Deny queue registration after UFP extraction and publication.
         fs.mkdirSync(pendingJob + '.lock');
-        expectStatusLine(await startSocketUpload(apiSocket, archive, 'large-preview.ufp').finish(),
+        expectStatusLine(await startSocketUpload(apiSocket, multipartUpload(archive, 'large-preview.ufp')).finish(),
             /^HTTP\/1\.1 503 Service Unavailable\r\n/);
         assert.deepEqual(fs.readdirSync(spool), ['large-preview.gcode']);
         assert.equal(fs.readFileSync(original, 'utf8'), previous);
@@ -781,7 +780,7 @@ async function testThumbnailUploads({root, temp, spool, pendingJob, apiSocket, s
     assert.equal(fs.existsSync(path.join(root, 'accepted-commands')), false);
     fs.rmdirSync(pendingJob + '.lock');
     async function publish(name, payload) {
-        const response = expectStatusLine(await startSocketUpload(apiSocket, payload, name + '.ufp').finish(),
+        const response = expectStatusLine(await startSocketUpload(apiSocket, multipartUpload(payload, name + '.ufp')).finish(),
             /^HTTP\/1\.1 201 Created\r\n/);
         const {uuid} = JSON.parse(response.slice(response.indexOf('\r\n\r\n') + 4));
         assert.match(uuid, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
@@ -845,20 +844,19 @@ async function testThumbnailUploads({root, temp, spool, pendingJob, apiSocket, s
     assert.equal(fs.existsSync(thumbnailPath), false);
     await preview(late.uuid);
     // No publication for Web or Digital Factory uploads, even on UUID reuse.
-    const image = makeArchive([upFilteredRgbaPng(2, 2, [0xff0000ff])]);
+    const image = multipartUpload(makeArchive([upFilteredRgbaPng(2, 2, [0xff0000ff])]), 'mixed-preview.ufp');
     for (const route of [UPLOAD_PATH + '/', AUTH_UPLOAD_PATH, UPLOAD_PATH]) {
         fs.rmSync(pendingJob);
         const prefix = field('job_instance_uuid', id) +
             (route === UPLOAD_PATH ? field('cloud_job_id', 'cloud-job') : '');
-        expectStatusLine(await startSocketPost(apiSocket, route, 'multipart/form-data; boundary=' + boundary,
-            Buffer.from(prefix), multipartPayload(image, 'mixed-preview.ufp')).finish(), /^HTTP\/1\.1 201 Created\r\n/);
+        expectStatusLine(await startSocketPost(apiSocket, route, multipart,
+            Buffer.from(prefix), image.payload).finish(), /^HTTP\/1\.1 201 Created\r\n/);
         assert.equal(JSON.parse(fs.readFileSync(pendingJob))[0].uuid, id);
         await preview(id, '/preview_image', route === UPLOAD_PATH + '/' ? 200 : 404);
     }
 }
 
 async function testMultipartFileRange({root, temp, spool, pendingJob, apiSocket, start}) {
-    const contentType = 'multipart/form-data; boundary=' + boundary;
     await start('deneb-api multipart socket did not start');
     const headers = Buffer.from(field('cloud_job_id', 'cloud-fixture', ' \t') + '--' + boundary +
         '\r\nContent-Disposition: form-data; name="file"; filename="range.gcode"\r\n\r\n');
@@ -870,7 +868,7 @@ async function testMultipartFileRange({root, temp, spool, pendingJob, apiSocket,
         field('job_instance_uuid', 'aaaaaaaa-bbbb-4ccc-adef-1234567890ab') + field('owner', 'Cura') +
         '--' + boundary + '-- \t');
 
-    const post = (first, last) => startSocketPost(apiSocket, UPLOAD_PATH, contentType, first, last).finish();
+    const post = (first, last) => startSocketPost(apiSocket, UPLOAD_PATH, multipart, first, last).finish();
     expectStatusLine(await post(headers, gcode), /^HTTP\/1\.1 400 Bad Request\r\n/);
     assert.deepEqual(fs.readdirSync(temp), []);
 

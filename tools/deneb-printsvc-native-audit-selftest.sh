@@ -38,17 +38,34 @@ expect_failure() {
 
 # Give each rejection its own copy. Only the edit runs inside it, so an
 # edit failure stops the test before the audit can see a partial fixture.
-# reject_copy NAME LABEL MODE TEMPLATE COMMAND [ARG ...]
+# reject_copy MODE TEMPLATE LABEL_PREFIX CASE COMMAND [ARG ...]
 reject_copy() {
-    fixture="$TMP_DIR/$1"
-    cp -R "$4" "$fixture"
+    template=$2
+    label=$3$4
+    fixture="$TMP_DIR/$label"
+    cp -R "$template" "$fixture"
     (
         cd "$fixture"
         shift 4
         "$@"
     )
-    expect_failure "$2" "$3" "$fixture"
+    expect_failure "$label" "$1" "$fixture"
 }
+
+# Read the unmodified copy once, including when several patterns must go.
+# Each additional pattern has its own -e, even for text starting with '-'.
+omit_lines() {
+    file=$1
+    shift
+    grep -v -e "$@" "$template/$file" > "$file"
+}
+
+append_lines() {
+    file=$1
+    shift
+    printf '%s\n' "$@" >> "$file"
+}
+
 if [ "$suite" = integration ]; then return; fi
 
 RUNTIME_INVENTORY="${SCRIPT_DIR}/deneb-python-runtime-inventory.sh"
@@ -282,30 +299,11 @@ write_valid_source "$VALID_SOURCE"
 accept_fixture source --source "$VALID_SOURCE"
 
 reject_source() {
-    label="rejects_source_$1"
-    shift
-    reject_copy "$label" "$label" --source "$VALID_SOURCE" "$@"
+    reject_copy --source "$VALID_SOURCE" rejects_source_ "$@"
 }
 
 reject_package() {
-    label="rejects_$1"
-    shift
-    reject_copy "$label" "$label" --package-dir "$VALID" "$@"
-}
-
-omit_lines() {
-    file=$1
-    shift
-    for pattern; do
-        grep -v -e "$pattern" "$file" > "$file.tmp"
-        mv "$file.tmp" "$file"
-    done
-}
-
-append_lines() {
-    file=$1
-    shift
-    printf '%s\n' "$@" >> "$file"
+    reject_copy --package-dir "$VALID" rejects_ "$@"
 }
 
 add_python_bridge() {
@@ -340,9 +338,8 @@ reject_source installer_web_enable_gate append_lines ui/installer/update.sh "uci
 
 move_release_step_last() {
     file=tools/build-update-release.sh
-    grep -v -e "$1" "$file" > "$file.tmp"
-    grep -e "$1" "$file" >> "$file.tmp"
-    mv "$file.tmp" "$file"
+    omit_lines "$file" "$1"
+    grep -e "$1" "$template/$file" >> "$file"
 }
 
 # Change one release rule at a time so an earlier refusal cannot mask it.
@@ -364,7 +361,7 @@ reject_source baseline_without_ack omit_lines tools/deneb-printsvc-stock-baselin
 reject_source baseline_without_restore omit_lines tools/deneb-printsvc-stock-baseline.sh 'restore_native'
 reject_source missing_installer_selftest omit_lines ui/installer/update.sh 'deneb-printsvc-native-audit-selftest'
 reject_source missing_installer_web_restart omit_lines ui/installer/update.sh \
-    '/etc/init.d/deneb-api restart' '/etc/init.d/deneb-web restart'
+    '/etc/init.d/deneb-api restart' -e '/etc/init.d/deneb-web restart'
 reject_source missing_runtime_inventory rm -f tools/deneb-python-runtime-inventory.sh
 reject_source runtime_inventory_no_shim omit_lines tools/deneb-python-runtime-inventory.sh 'DENEB_COORDINATOR_DISABLED'
 
@@ -376,13 +373,13 @@ reject_package missing_baseline_helper rm -f deneb-printsvc-stock-baseline
 reject_package baseline_without_ack omit_lines deneb-printsvc-stock-baseline 'DENEB_PRINTSVC_STOCK_BASELINE_OK'
 reject_package missing_physical_gate omit_lines deneb-printsvc-smoke 'physical-safety-gate'
 reject_package missing_physical_bundle_gate omit_lines deneb-printsvc-smoke 'physical-bundle-safety-gate'
-reject_package missing_prehome_gate omit_lines deneb-printsvc-smoke 'guarded_prehome' 'pre_physical_home'
+reject_package missing_prehome_gate omit_lines deneb-printsvc-smoke 'guarded_prehome' -e 'pre_physical_home'
 reject_package missing_physical_plan omit_lines deneb-printsvc-smoke 'physical_safety_plan' \
-    'axes=\$axes required_home=\$required_home travel=\$travel stop_conditions=\$stop_conditions'
+    -e 'axes=\$axes required_home=\$required_home travel=\$travel stop_conditions=\$stop_conditions'
 reject_package missing_safe_fixtures omit_lines deneb-printsvc-smoke \
-    'write_active_fixture' 'write_preheat_abort_fixture' 'write_representative_fixture'
+    'write_active_fixture' -e 'write_preheat_abort_fixture' -e 'write_representative_fixture'
 reject_package missing_abort_wait omit_lines deneb-printsvc-smoke \
-    'wait_for_abort_idle' 'DENEB_PRINTSVC_SMOKE_ABORT_SETTLE_TIMEOUT'
+    'wait_for_abort_idle' -e 'DENEB_PRINTSVC_SMOKE_ABORT_SETTLE_TIMEOUT'
 reject_package missing_cli_selftest rm -f deneb-printsvc-cli-selftest
 reject_package missing_init_selftest rm -f deneb-printsvc-init-selftest
 reject_package host_validation_script touch deneb-stock-menu-prune-selftest

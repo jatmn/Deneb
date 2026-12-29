@@ -101,7 +101,7 @@ static void check_stop(double nozzle, double cut, double flow)
     for (int turns = 0, complete = 0; !complete; ++turns) {
         put_format(path, "w", "M190 S60\nM109 S%g\nM83\nG1 X90 Y90 Z10 E1500 F9000\n"
                               "M221 S%g\n", nozzle, flow);
-        EXPECT_AFTER(fake_start(), !IPC_REPLY(&svc, "JOB<{\"file\":\"finish.gcode\"}", reply));
+        FAKE_SESSION(EXPECT_AFTER(fake_start(), !IPC_REPLY(&svc, "JOB<{\"file\":\"finish.gcode\"}", reply)));
         for (int i = 0; i < 400 && !svc.finish_cleanup_pending; ++i) {
             fake_turn(50);
             fake_heat(&f);
@@ -119,7 +119,6 @@ static void check_stop(double nozzle, double cut, double flow)
             assert(!strcmp(f.log[f.count - 1], "M84") && !f.relative && !f.relative_e);
         }
         EXPECT_FLAG(fabs(f.fed - 1500) < 0.001, true, !complete || !f.flow); /* the next job starts with all of it */
-        fake_stop();
     }
     assert(pulled == (nozzle >= 190));
 }
@@ -157,9 +156,8 @@ int main(void)
         {.x = 110, .y = 105, .nozzle = 205, .after = "M104 S0\n", .kept = true},
         {.x = 110, .y = 105, .nozzle = 215, .after = "M104 S0\n"},
     ) {
-        fake_start();
+        FAKE_SESSION(fake_start());
         DRIVE_VALUE(f.idle_loss, 19, check_job(&cases[i]));
-        fake_stop();
     }
     check_next_job();
     for (double flow = 80; flow <= 120; flow += 20) {

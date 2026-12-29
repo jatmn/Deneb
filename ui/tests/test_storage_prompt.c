@@ -42,12 +42,10 @@ static const char *finish_page(void)
     return notice;
 }
 
-static const char *scan_device_files(bool refresh)
-{
-    discard_device_page();
-    queue_device_page(refresh);
-    return finish_page();
-}
+FIXTURE_MEASUREMENT(const char *scan_device_files(bool refresh),
+    discard_device_page(),
+    queue_device_page(refresh),
+    finish_page())
 
 static void check_slow_page(void)
 {

@@ -7,12 +7,10 @@ enum { MINUTE = 60000, STEP = 1000 };
 static const char path[] = "manual.gcode";
 
 /* What the touchscreen and the Web API read from the service. */
-static deneb_backend_status_state_t report(void)
-{
-    static deneb_backend_status_state_t seen;
-    EXPECT_AFTER(fake_observe(&svc, &seen, NULL), seen.heat_off_id == svc.status.heat_off_id);
-    return seen;
-}
+FIXTURE_MEASUREMENT(deneb_backend_status_state_t report(void),
+    static deneb_backend_status_state_t seen,
+    EXPECT_AFTER(fake_observe(&svc, &seen, NULL), seen.heat_off_id == svc.status.heat_off_id),
+    seen)
 
 /* Writes of f.bad that fail in the serial port of the printer. */
 static int broken_writes;
@@ -38,11 +36,9 @@ static void run(long long ms)
     }
 }
 
-static void set(const char *line)
-{
-    fake_send_ok(&svc, fixture_text(64, "GCODE<[\"%s\"]", line));
-    run(5 * STEP);
-}
+FIXTURE_SEQUENCE(void set(const char *line), line,
+    fake_send_ok(&svc, fixture_text(64, "GCODE<[\"%s\"]", line)),
+    run(5 * STEP))
 
 enum initial_heat { COLD = 0, NOZZLE = 1, BED = 2 };
 
@@ -81,7 +77,7 @@ static void expect_off(long long idle, double nozzle, double bed)
 
 static void test_targets(void)
 {
-    start(NOZZLE);
+    FAKE_SESSION(start(NOZZLE));
     expect_off(5 * STEP, 200, 0);
 
     /* The notice stays while nothing happens, and a new target ends it. */
@@ -102,7 +98,6 @@ static void test_targets(void)
     /* In one request these are a queue, but still no use of the heat. */
     EXPECT_AFTER(set("M106 S100\",\"M142 w50"), svc.status.manual_state == DENEB_MANUAL_COMPLETE);
     EXPECT_AFTER(expect_off(20 * MINUTE + 20 * STEP, 200, 60), report().heat_off_id > first);
-    fake_stop();
 }
 
 /* Off means that the controller says so, whatever got lost on the way. */
@@ -112,7 +107,7 @@ static void test_confirmation(void)
         {"M140 S0", 0, 0, 1}, {"M104 S0", 0, 0, 3}, {"M140 S0", 1, 0, 0}, {"M104 S0", 2, 0, 0},
         {"M140 S0", 0, 1, 0}, {"M104 S0", 0, 1, 0}, {NULL, 5, 0, 0}, {NULL, 0, 6, 0}
     ) {
-        start(NOZZLE | BED);
+        FAKE_SESSION(start(NOZZLE | BED));
         run(30 * MINUTE - 6 * STEP);
         f.bad = trouble[i].bad;
         SAMPLE_FIELDS(f, lost, trouble[i].lost, unheard, trouble[i].unheard);
@@ -120,19 +115,17 @@ static void test_confirmation(void)
         EXPECT_STATE_AFTER(&svc, !f.target[0] && !f.target[1] && report().heat_off_id, IDLE);
         /* The printer works as before. */
         EXPECT_AFTER(set("M140 S50"), f.target[1] == 50 && !report().heat_off_id);
-        fake_stop();
     }
 
     /* No answer at all: an error, and never a word about heaters that are
      * off. In silence the controller turns them off by itself. */
-    start(BED);
+    FAKE_SESSION(start(BED));
     f.bad = NULL;
     f.lost = 100000;
     EXPECT_AFTER(run(30 * MINUTE + 60 * STEP), svc.status.state == DENEB_PRINT_STATE_ERROR && !svc.status.heat_off_id);
     assert(!strcmp(svc.status.error.category, "serial"));
     unsigned sent = svc.flow.sent_count;
     EXPECT_AFTER(run(10 * MINUTE), svc.flow.sent_count == sent && !svc.status.heat_off_id);
-    fake_stop();
 }
 
 /* A command starts the time again if the controller will heat for it. Only a
@@ -175,7 +168,7 @@ static void test_commands(void)
             expect = i % 2 ? REFUSED : expect == FILE_USE ? USE : OTHER;
         char frame[128], reply[256];
         int rc;
-        start(NOZZLE | BED);
+        FAKE_SESSION(start(NOZZLE | BED));
         run(29 * MINUTE);
         if (i % 2) {
             fixture_format(frame, "GCODE<[\"%s\"]", line);
@@ -188,14 +181,13 @@ static void test_commands(void)
         bool on = f.target[0] || f.target[1];
         FAIL_FIXTURE_IF((rc != 0) != (expect == REFUSED) || on != (expect == USE) || on == !!svc.status.heat_off_id,
                         "%s %s: rc %d on %d\n", i % 2 ? "manual" : "macro", line, rc, on);
-        fake_stop();
     }
 }
 
 /* Pushing filament through the hot nozzle is use, however long it takes. */
 static void test_material(void)
 {
-    start(COLD);
+    FAKE_SESSION(start(COLD));
     material("set", 210, 0);
     run(29 * MINUTE);
     material("set", 210, 210);
@@ -242,17 +234,15 @@ static void test_material(void)
     run(29 * MINUTE);
     set("M106 S0\",\"M104 S210");
     expect_off(5 * STEP, 210, 0);
-    fake_stop();
 }
 
 /* Heaters that are on without a command that this service knows of. */
 static void test_restart(void)
 {
-    fake_start();
+    FAKE_SESSION(fake_start());
     f.target[0] = 200;
     DRIVE_VALUE(f.target[1], 60, run(5 * STEP));
     expect_off(5 * STEP, 200, 60);
-    fake_stop();
 }
 
 /* A job owns its heaters, also through a long pause. Its heat ends the notice. */

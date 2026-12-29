@@ -18,12 +18,10 @@ static int send_frame(const char *frame, const char *expected)
     return result;
 }
 
-static bool ready(void)
-{
-    unsigned before = svc.flow.sent_count;
-    int rc = send_frame("CHECK_COLD<{}", NULL);
-    return FIXTURE_REPLY(svc.flow.sent_count == before, !rc);
-}
+FIXTURE_MEASUREMENT(bool ready(void),
+    unsigned before = svc.flow.sent_count,
+    int rc = send_frame("CHECK_COLD<{}", NULL),
+    FIXTURE_REPLY(svc.flow.sent_count == before, !rc))
 
 static void start_probe(void)
 {

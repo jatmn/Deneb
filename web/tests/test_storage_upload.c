@@ -195,8 +195,7 @@ static void check_ufp_space(unsigned blocks, bool enough)
     EXPECT_AFTER(fputs("\r\n--body--\r\n", file), !fclose(file));
     CHECK_THEN(!mkdir("card", 0700), storage_fd = checked_fd(open("card", O_RDONLY | O_DIRECTORY | O_CLOEXEC)));
     api_print_upload_t upload;
-    free_blocks = blocks;
-    extracts = 0;
+    SAMPLE_PAIR(free_blocks, blocks, extracts, 0);
     receive(&upload, "multipart", enough ? 400 : 507);
     assert(extracts == (enough ? 1u : 0u));
     EXPECT_AFTER(api_upload_spool_release(&upload), !close(storage_fd) && !unlink("multipart"));
@@ -364,11 +363,8 @@ static void check_failed_restore(bool during_publish)
     EXPECT_FLAG(during_publish ? !unlink(JOB) : !rmdir(JOB), true, !rmdir(DENEB_PRINT_JOB_SPOOL_DIR) && !rmdir("card"));
 }
 
-static void open_card(void)
-{
-    assert(!mkdir("card", 0700) && !mkdir(DENEB_PRINT_JOB_SPOOL_DIR, 0755));
-    storage_fd = checked_fd(open("card", O_RDONLY | O_DIRECTORY | O_CLOEXEC));
-}
+FIXTURE_ACTION(void open_card(void), !mkdir("card", 0700) && !mkdir(DENEB_PRINT_JOB_SPOOL_DIR, 0755),
+    storage_fd = checked_fd(open("card", O_RDONLY | O_DIRECTORY | O_CLOEXEC)))
 
 #define OLD_JOB "; old\n"
 #define NEW_JOB "; replacement\n"

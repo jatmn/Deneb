@@ -450,8 +450,7 @@ bool __wrap_usb_media_publish(const atomic_bool *cancel, usb_print_mount_t *rece
     publish_cancel = cancel;
     DRIVE_VALUE(publishing, true, assert(!pthread_cond_broadcast(&mount_moved)));
     WAIT_WHILE_LOCKED(mount_lock, mount_moved, hold_publish);
-    named = true;
-    publishing = false;
+    SAMPLE_PAIR(named, true, publishing, false);
     bool refreshed = !stale_mount;
     return FIXTURE_REPLY(!pthread_mutex_unlock(&mount_lock), refreshed);
 }
@@ -546,12 +545,10 @@ static bool heater_tap(lv_obj_t *button, const char *lines)
     return enabled;
 }
 
-static lv_obj_t *open_heater_cards(const char *nozzle, const char *bed)
-{
-    screen_mgr_push(&screen_temp);
-    FIXTURE_RESULT(lv_obj_t *target, visible_label(nozzle), target && (!bed || visible_label(bed)));
-    return lv_obj_get_parent(lv_obj_get_parent(lv_obj_get_parent(target)));
-}
+FIXTURE_MEASUREMENT(lv_obj_t *open_heater_cards(const char *nozzle, const char *bed),
+    screen_mgr_push(&screen_temp),
+    FIXTURE_RESULT(lv_obj_t *target, visible_label(nozzle), target && (!bed || visible_label(bed))),
+    lv_obj_get_parent(lv_obj_get_parent(lv_obj_get_parent(target))))
 
 /* Heating by hand must not lock the page that ends it. */
 static void check_temperature_actions(void)

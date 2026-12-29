@@ -98,8 +98,7 @@ int main(void)
     EXPECT_OVERRIDE(state.connected, false, true, send(true, "POST", "prepare") == 409);
     supported = false;
     FIXTURE_RESULT(int before, offers, send(true, "POST", "prepare") == 409 && offers == before);
-    supported = true;
-    EXPECT_AFTER(next_token = 0, send(true, "POST", "prepare") == 409); /* no eligible card */
+    EXPECT_SAMPLES(supported, true, next_token, 0, send(true, "POST", "prepare") == 409); /* no eligible card */
     DRIVE_VALUE(next_token, 7, prepare(confirm));
     int upload = deneb_background_action_share(LOCK);
     assert(upload >= 0 && refused_format(confirm, "rejected") && !formats);

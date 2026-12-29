@@ -5,12 +5,47 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 
-// Keep the caller's browser state across later script loads and client reloads.
+// Compile once per process. Run anew for each page or reload in its own VM.
+const scripts = Object.create(null);
 module.exports = function loadScripts(browser, ...files) {
     if (!vm.isContext(browser)) vm.createContext(browser);
-    for (const file of files)
-        vm.runInContext(fs.readFileSync(path.join(__dirname, '../www/js', file + '.js'), 'utf8'), browser);
+    for (const file of files) {
+        scripts[file] ??= new vm.Script(fs.readFileSync(path.join(__dirname, '../www/js', file + '.js'), 'utf8'));
+        scripts[file].runInContext(browser);
+    }
     return browser.Deneb;
+};
+
+// Keep childNodes live across clears and record each live region announcement.
+// Controls mounted from markup retain the page's own attributes and roles.
+module.exports.element = function element(tag, write = () => {}) {
+    const attributes = tag?.startsWith('<') ? Object.fromEntries(Array.from(tag.matchAll(/ ([\w-]+)="([^"]*)"/g),
+        ([, attribute, value]) => [attribute, value])) : null;
+    let width;
+    return {
+        tag, childNodes: [], said: [], value: attributes ? '' : undefined,
+        get firstChild() { return this.childNodes[0]; },
+        get lastChild() { return this.childNodes.at(-1); },
+        get textContent() { return this.said.length ? this.said.at(-1) : ''; },
+        set textContent(value) { write(); this.childNodes.length = 0; this.said.push(value); },
+        style: {
+            get width() { return width; },
+            set width(value) { write(); width = value; }
+        },
+        appendChild(child) { write(); this.childNodes.push(child); },
+        replaceChild(child, old) {
+            const index = this.childNodes.indexOf(old);
+            assert.notEqual(index, -1, 'replaceChild needs an attached child');
+            write();
+            this.childNodes[index] = child;
+        },
+        setAttribute(name, value) {
+            if (attributes) attributes[name] = String(value);
+            else this[name] = value;
+        },
+        getAttribute(name) { return attributes ? attributes[name] ?? null : this[name]; },
+        removeAttribute(name) { delete (attributes || this)[name]; }
+    };
 };
 
 // Navigation replaces just the page's controls. A data-id is not an id.

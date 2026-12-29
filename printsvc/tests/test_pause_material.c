@@ -137,11 +137,8 @@ static void heat(int target)
     assert(svc.status.state == DENEB_PRINT_STATE_PAUSED && f.target[0] == target);
 }
 
-static void move(const char *name)
-{
-    assert(name && !action(name, (int)svc.status.head_t_set));
-    EXPECT_AFTER(RUN_UNTIL(idle_change(), 500), svc.status.manual_state == DENEB_MANUAL_COMPLETE);
-}
+FIXTURE_ACTION(void move(const char *name), name && !action(name, (int)svc.status.head_t_set),
+    EXPECT_AFTER(RUN_UNTIL(idle_change(), 500), svc.status.manual_state == DENEB_MANUAL_COMPLETE))
 
 /* The change has ended: paused, cold, and the plate still warm. */
 static void check_ended(void)
@@ -174,10 +171,8 @@ typedef struct {
 static double tip;    /* where the filament has filled the nozzle */
 static held_t before; /* as Pause left it */
 
-static held_t held(void)
-{
-    return (held_t){f.pos[FAKE_E], f.flow, f.feeder_limit, tip - f.fed, f.relative, f.relative_e};
-}
+FIXTURE_PROBE(held_t held(void),
+    ((held_t){f.pos[FAKE_E], f.flow, f.feeder_limit, tip - f.fed, f.relative, f.relative_e}))
 
 static void same(held_t a, held_t b)
 {
@@ -474,10 +469,7 @@ static void test_link_lost(void)
 
         reach(moment);
         replace_fixture_fd(open("/dev/null", O_WRONLY), svc.serial.fd);
-        for (int i = 0; i < 2; ++i) {
-            AFTER_DELAY(fake_now_ms, 50, (void)deneb_print_service_poll_motion(&svc));
-            (void)deneb_print_service_poll_job(&svc);
-        }
+        RUN_STEPS(2, fake_poll(50));
         assert(svc.status.state == DENEB_PRINT_STATE_ERROR && !svc.job_active);
         CHECK_THEN(svc.status.manual_state != DENEB_MANUAL_RUNNING, end());
 
@@ -698,8 +690,7 @@ static void test_service_restart(void)
         bool feeding = moment == UNLOADING || moment == LOADING;
         double fed = f.fed;
         EXPECT_INPUT(f.cut, feeding ? 100 : 0, RUN_UNTIL(!svc.startup_heat_off, 50), fabs(f.fed - fed) == f.cut); /* the rest of the move is dropped */
-        f.cut = 0;
-        fed = f.fed;
+        SAMPLE_PAIR(f.cut, 0, fed, f.fed);
         assert(!f.target[0] && !f.target[1] && fake_find(&f, from, "M401") < f.count);
         assert(!svc.job_active && !svc.status.fault && svc.status.plate_id);
         EXPECT_UNSENT(submit("RESUME<{}"), "no active print");

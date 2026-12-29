@@ -27,11 +27,14 @@
 /* A call to a fixture probe is not a check on its own. Make the compiler
  * diagnose an observation that is discarded instead of tested or stored.
  * Keep a typed function and evaluate its arguments only once. */
-#define FIXTURE_READING(signature, read_sample, expression) \
+#define FIXTURE_MEASUREMENT(signature, prepare, read_sample, expression) \
     static __attribute__((warn_unused_result)) signature { \
+        prepare; \
         read_sample; \
         return (expression); \
     }
+#define FIXTURE_READING(signature, read_sample, expression) \
+    FIXTURE_MEASUREMENT(signature, (void)0, read_sample, (expression))
 #define FIXTURE_PROBE(signature, expression) FIXTURE_READING(signature, (void)0, expression)
 
 /* Require the resources that an action will use before it can change
@@ -45,12 +48,10 @@
 #define FIXTURE_ACTION(signature, ready, action) FIXTURE_SEQUENCE(signature, ready, (void)0, action)
 
 /* Each motion fixture starts its own repeatable stream in [0, 1). */
-static inline double fixture_sample(void)
-{
-    static unsigned long long seed = 1;
-    seed = seed * 6364136223846793005ull + 1442695040888963407ull;
-    return (double)(seed >> 40) / (1 << 24);
-}
+FIXTURE_MEASUREMENT(inline double fixture_sample(void),
+    static unsigned long long seed = 1,
+    seed = seed * 6364136223846793005ull + 1442695040888963407ull,
+    (double)(seed >> 40) / (1 << 24))
 
 /* Strip the grouping parentheses from a parameter list or table type. */
 #define FIXTURE_UNPACK(...) __VA_ARGS__
@@ -327,6 +328,11 @@ static inline int reply_clock_ms(struct timespec *out, int64_t ms)
     CHECK_SAMPLE(b, second, "input paired with " #a); \
 } while (0)
 
+/* Check both inputs before exercising their combined effect, such as
+ * a simulated device failure at a particular synchronization count. */
+#define EXPECT_SAMPLES(a, first, b, second, effect) \
+    EXPECT_AFTER(SAMPLE_PAIR(a, first, b, second), effect)
+
 /* Install two related readings on the same report, in order. Retain the
  * field names and check the representation of each reading separately. */
 #define SAMPLE_FIELDS(report, a, first, b, second) do { \
@@ -418,14 +424,11 @@ static inline int reply_clock_ms(struct timespec *out, int64_t ms)
 #define EXPECT_TEXT_EQ(field, expected) do { \
     const char *fixture_actual = (field); \
     const char *fixture_wanted = (expected); \
-    if (strcmp(fixture_actual, fixture_wanted)) { \
-        size_t offset = 0; \
-        while (fixture_actual[offset] && fixture_actual[offset] == fixture_wanted[offset]) \
-            ++offset; \
-        fprintf(stderr, "%s:%d: %s: %s differs from %s at byte %zu\n", \
-                __FILE__, __LINE__, __func__, #field, #expected, offset); \
-        abort(); \
-    } \
+    size_t offset = 0; \
+    while (fixture_actual[offset] && fixture_actual[offset] == fixture_wanted[offset]) \
+        ++offset; \
+    FAIL_FIXTURE_IF(fixture_actual[offset] != fixture_wanted[offset], \
+                    "%s differs from %s at byte %zu\n", #field, #expected, offset); \
 } while (0)
 #define EXPECT_STRING(field, expected, effect) do { \
     EXPECT_TEXT_EQ(field, expected); \
@@ -492,15 +495,11 @@ static inline int reply_clock_ms(struct timespec *out, int64_t ms)
 
 /* Declare local endpoints and sample clocks where the test installs its
  * syscall overrides. Only expose the result after a successful call. */
-#define FIXTURE_PIPE(name) \
-    int name[2]; \
-    assert(pipe(name) == 0)
+#define FIXTURE_PIPE(name) FIXTURE_OUTPUT(int name[2], pipe(name) == 0)
 #define FIXTURE_SOCKET_PAIR(name, type) \
-    int name[2]; \
-    assert(socketpair(AF_UNIX, (type), 0, name) == 0)
+    FIXTURE_OUTPUT(int name[2], socketpair(AF_UNIX, (type), 0, name) == 0)
 #define FIXTURE_CLOCK(name, clock_id) \
-    struct timespec name; \
-    assert(clock_gettime((clock_id), &(name)) == 0)
+    FIXTURE_OUTPUT(struct timespec name, clock_gettime((clock_id), &(name)) == 0)
 
 /* Only use for known open descriptors. Some negative tests deliberately
  * close unused slots, which can already be empty. */
@@ -673,11 +672,9 @@ FIXTURE_READING(inline pid_t fixture_fork(void),
     pid_t name = fixture_fork(); \
     for (; name == 0; _exit(125))
 
-static inline void expect_child_exit(pid_t pid, int code)
-{
-    FIXTURE_OUTPUT(int status, waitpid(pid, &status, 0) == pid);
-    assert(WIFEXITED(status) && WEXITSTATUS(status) == code);
-}
+FIXTURE_SEQUENCE(inline void expect_child_exit(pid_t pid, int code), pid > 0,
+    FIXTURE_OUTPUT(int status, waitpid(pid, &status, 0) == pid),
+    assert(WIFEXITED(status) && WEXITSTATUS(status) == code))
 
 /* A scripted refusal must stay negative. A stale request or missing
  * lease represented by zero would silently simulate a successful reply. */
@@ -688,11 +685,9 @@ static inline void expect_child_exit(pid_t pid, int code)
 } while (0)
 
 /* System call doubles return -1 and expose the injected error to the caller. */
-static inline int fail_syscall(int error)
-{
-    errno = error;
-    return -1;
-}
+FIXTURE_READING(inline int fail_syscall(int error),
+    errno = error,
+    -1)
 
 /* The match can count calls or inspect a descriptor. Resolve it once,
  * before evaluating the error for the chosen device. */
@@ -724,20 +719,15 @@ static inline int fixture_descriptor(int fd, const char *operation, const char *
  * unsuccessful close still consumes the handle. Never retry it. */
 #define FINISH_HANDLE(handle, check) do { \
     CHECK_FIXTURE((check), "before closing " #handle, #check); \
-    if (_Generic((handle), int: close, FILE *: fclose)(handle) != 0) { \
-        perror(__FILE__ ": closing " #handle " after " #check); \
-        abort(); \
-    } \
+    FAIL_FIXTURE_IF(_Generic((handle), int: close, FILE *: fclose)(handle) != 0, \
+                    "closing %s after %s: %s\n", #handle, #check, strerror(errno)); \
 } while (0)
 
 /* Inspect a result while its fixture still exists. Report which check
  * owned the file if removing it fails. */
 #define CHECK_AND_UNLINK(path, check) do { \
     CHECK_FIXTURE((check), "before unlinking " #path, #check); \
-    if (unlink(path) != 0) { \
-        perror(__FILE__ ": unlinking " #path " after " #check); \
-        abort(); \
-    } \
+    FAIL_FIXTURE_IF(unlink(path) != 0, "unlinking %s after %s: %s\n", #path, #check, strerror(errno)); \
 } while (0)
 
 /* Keep short writes visible, including on streams with injected errors. */

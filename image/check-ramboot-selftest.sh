@@ -50,7 +50,7 @@ if [ "$#" -ne 6 ] || [ "$1" != "-I" ] || [ "$2" != "dtb" ] || \
     printf 'fake-dtc: expected: -I dtb -O dts -- FILE (got: %s)\n' "$*" >&2
     exit 2
 fi
-tail -c +41 -- "$6"
+exec tail -c +41 -- "$6"
 EOF
 chmod +x "$fake_dtc"
 

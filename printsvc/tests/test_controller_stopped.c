@@ -192,7 +192,7 @@ static void test_stopped_before(void)
     for (size_t work = 0; work < WORKS; ++work) {
         for (int late = 0; late <= 200; late += 40) {
             for (idle = 0; idle < 8; ++idle) {
-                start(work);
+                FAKE_SESSION(start(work));
                 fake_halt(&f);
                 DRIVE_VALUE(f.late, late, CHECK(!run_to_end(work) && !said_done));
                 check_noticed();
@@ -200,7 +200,6 @@ static void test_stopped_before(void)
                 /* A print does not heat. Material heats until the second of two regular
                  * requests, and one comes each second. */
                 CHECK(hot_turns <= (work < MOVE ? 0 : 75));
-                fake_stop();
             }
         }
         idle = 0;
@@ -226,7 +225,7 @@ static void test_stops_and_reports(void)
         /* The controller stops in any turn of the work. */
         unsigned found = 0;
         for (int when = 1; when <= all; when += 1 + all / 150) {
-            DRIVE_VALUE(idle, when % 17, start(work));
+            FAKE_SESSION(DRIVE_VALUE(idle, when % 17, start(work)));
             f.travel = when % 3 * 30;
             alone = work < MOVE && when % 2 ? last_line : NULL;
             stop_turn = when;
@@ -236,7 +235,6 @@ static void test_stops_and_reports(void)
             } else {
                 CHECK(!differs() && arrived(end));
             }
-            fake_stop();
         }
         idle = 0;
         CHECK(found > 0);
@@ -246,29 +244,26 @@ static void test_stops_and_reports(void)
         for (unsigned first = 1; first <= reports; first += 1 + reports / 60) {
             /* A pause waits a minute for a lost one, and then ends the print. */
             for (unsigned some = 1; some <= 4 && work != PARK && work != SWAP; some += 3) {
-                start(work);
+                FAKE_SESSION(start(work));
                 f.lose_report = first;
                 DRIVE_VALUE(f.lose_reports, some, CHECK(run_to_end(work) && f.count == count && arrived(end)));
-                fake_stop();
             }
         }
         for (int stopped = 0; stopped < 2; ++stopped) {
-            start(work);
+            FAKE_SESSION(start(work));
             if (stopped)
                 fake_halt(&f);
             f.lose_report = 1;
             DRIVE_VALUE(f.lose_reports, -1U, CHECK(!run_to_end(work) && !noticed() && !said_done));
             CHECK(svc.status.fault && svc.status.error.code == DENEB_ERROR_SERIAL);
             CHECK(turns < 4000);
-            fake_stop();
         }
 
         /* One wrong report between correct ones must be harmless. */
         for (unsigned bad = 1; bad <= reports; bad += 1 + reports / 100) {
-            start(work);
+            FAKE_SESSION(start(work));
             DRIVE_VALUE(f.bad_report, bad, CHECK(run_to_end(work)));
             CHECK(f.count == count && !memcmp(want, f.log, count * sizeof(want[0])));
-            fake_stop();
         }
     }
 }
@@ -278,7 +273,7 @@ static void test_stops_in_a_pause(void)
 {
     enum { PAUSE, RESUME, CHANGE, KINDS };
     for (int kind = 0; kind < KINDS * 8; ++kind) {
-        DRIVE_VALUE(turn_ms, 5 + kind / KINDS * 10, start(PARK));
+        FAKE_SESSION(DRIVE_VALUE(turn_ms, 5 + kind / KINDS * 10, start(PARK)));
         if (!setjmp(ended)) {
             pause_at_move(kind % KINDS == PAUSE);
             if (kind % KINDS != PAUSE) {
@@ -294,7 +289,6 @@ static void test_stops_in_a_pause(void)
         }
         CHECK(!said_done);
         check_noticed();
-        fake_stop();
     }
     turn_ms = 20;
 }
@@ -307,7 +301,7 @@ static void test_stops_in_the_finish(void)
     for (int lost = 0; lost < 20; ++lost) {
         for (turn_ms = 5; turn_ms <= 80; turn_ms += 5) {
             volatile unsigned before = UINT_MAX;
-            start(PRINT);
+            FAKE_SESSION(start(PRINT));
             if (!setjmp(ended)) {
                 if (lost % 7 == 3) {
                     print(); /* the end of another one tells nothing about this one */
@@ -322,7 +316,6 @@ static void test_stops_in_the_finish(void)
             }
             CHECK(before <= f.reports && f.reports - before <= 2 + f.lose_reports);
             check_noticed();
-            fake_stop();
         }
     }
     turn_ms = 20;
@@ -332,7 +325,7 @@ static void test_damaged_reports(void)
 {
     /* A damaged one shows neither a move nor a stop. */
     for (const char *axis = "XYZ"; *axis; ++axis) {
-        start(HOME);
+        FAKE_SESSION(start(HOME));
         if (!setjmp(ended)) {
             by_hand(works[HOME].frame);
             fake_halt(&f);
@@ -342,22 +335,20 @@ static void test_damaged_reports(void)
                     works[*axis == 'Y' ? MOVE_Y : MOVE_Z].frame);
         }
         CHECK(svc.status.fault && !noticed() && !said_done);
-        fake_stop();
     }
     /* A command that moves no axis does not wait for one. */
-    start(MOVE);
+    FAKE_SESSION(start(MOVE));
     SAMPLE_FIELDS(f, lose_report, 1, lose_reports, -1U);
     if (setjmp(ended))
         fail(__FILE__, __LINE__, "fault on G90 without a report");
     by_hand("GCODE<[\"G90\"]");
-    fake_stop();
 }
 
 /* What a position cannot show: too short a move, and X that homes at 0. It counts as
  * done, and the next longer move ends with the fault. */
 static void test_short_moves(void)
 {
-    start(HOME);
+    FAKE_SESSION(start(HOME));
     if (!setjmp(ended)) {
         by_hand(works[HOME].frame);
         fake_halt(&f);
@@ -369,7 +360,6 @@ static void test_short_moves(void)
     }
     CHECK(!said_done);
     check_noticed();
-    fake_stop();
 }
 
 /* What a controller that works can report. Each work ends as usual. */
@@ -396,7 +386,7 @@ static void test_no_false_alarm(void)
     ) {
         for (int n = 0; n < 9; ++n) {
             install_job(fixture_format(lines, "%s%s%s%s", jobs[i].before, wait, jobs[i].after, wait));
-            DRIVE_VALUE(idle, n, start(PRINT));
+            FAKE_SESSION(DRIVE_VALUE(idle, n, start(PRINT)));
             changes = jobs[i].changes;
             f.slack = (n / 3 - 1) * 0.0625;
             DRIVE_VALUE(f.travel, travel[n % 3], CHECK(run_to_end(PRINT)));
@@ -404,17 +394,15 @@ static void test_no_false_alarm(void)
             /* The next job does not take M501 back. */
             install_job(usual_job);
             CHECK(!changes || strcmp(changes, "M501") || run_to_end(PRINT));
-            fake_stop();
         }
     }
     idle = 0;
     for (size_t work = 0; work < WORKS; ++work) {
         /* Zero travel and on-time reports are the reference above. */
         for (int n = 1; n < 4; ++n) {
-            start(work);
+            FAKE_SESSION(start(work));
             SAMPLE_FIELDS(f, no_count, n == 3, travel, travel[n % 3]);
             DRIVE_VALUE(f.late, n == 1 ? 200 : 0, CHECK(run_to_end(work) == (n < 3) && !noticed()));
-            fake_stop();
         }
     }
     /* All reports end too early, and none shows then that the moves were made. */
@@ -422,23 +410,21 @@ static void test_no_false_alarm(void)
         for (size_t work = 0; work < WORKS; ++work) {
             if (work == PARK || work == SWAP || (work == MATERIAL && cut % 10))
                 continue;
-            start(work);
+            FAKE_SESSION(start(work));
             f.cut_report = cut;
             bool finished = run_to_end(work);
             CHECK(!noticed() && (finished ? cut > 50 : cut < 62 && !said_done));
-            fake_stop();
         }
-        start(HOME);
+        FAKE_SESSION(start(HOME));
         fake_halt(&f);
         DRIVE_VALUE(f.cut_report, cut, CHECK(!run_to_end(HOME) && !said_done));
-        fake_stop();
     }
 }
 
 /* A person switches it off and on, or sends M999. The same service goes on. */
 static void test_works_again(void)
 {
-    start(PRINT);
+    FAKE_SESSION(start(PRINT));
     fake_halt(&f);
     CHECK(!run_to_end(PRINT));
     check_noticed();
@@ -446,7 +432,6 @@ static void test_works_again(void)
     RUN_STEPS(200, turn());
     svc.status.fault = 0;
     DRIVE_VALUE(svc.status.state, DENEB_PRINT_STATE_IDLE, CHECK(run_to_end(MOVE) && run_to_end(PRINT)));
-    fake_stop();
 }
 
 int main(void)

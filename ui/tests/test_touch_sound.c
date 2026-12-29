@@ -140,8 +140,7 @@ static void check_late_wake(int64_t delay, int64_t rise, int pulses)
     const int64_t start = 999999990, period = 370370, on = period / 10;
     const int released = closed;
     SAMPLE_PAIR(edges, waits = 0, lag, delay);
-    lag_wait = 2;
-    logging = true;
+    SAMPLE_PAIR(lag_wait, 2, logging, true);
     DRIVE_VALUE(now, start, play(SOUND_SLIDER));
     SAMPLE_PAIR(logging, false, lag_wait, 0);
     assert(edges == 2 * pulses && !high && closed == released + 1 && releases == closed);

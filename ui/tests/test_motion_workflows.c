@@ -327,12 +327,10 @@ static void report_operation(uint64_t id, deneb_manual_state_t state)
     DRIVE_VALUE(observed.manual_id, id, report_motion(state));
 }
 
-static void expect_response(lv_event_cb_t tap, const char *message)
-{
-    tap(NULL);
+FIXTURE_SEQUENCE(void expect_response(lv_event_cb_t tap, const char *message), tap && message,
+    tap(NULL),
     FAIL_FIXTURE_IF(strcmp(shown_status, message),
-                    "Button: expected %s, got %s\n", message, shown_status);
-}
+                    "Button: expected %s, got %s\n", message, shown_status))
 
 /* The simulated status or admission result is visible to this tap and
  * remains in effect for later taps until the next report. */
@@ -557,8 +555,7 @@ static void test_material_paused(void)
     EXPECT_MOTION(INPUT_STEP(observed.manual_id, 101, workflow_update()), !strcmp(shown_status, "material.replace"));
     start_move(load_filament, 102, 0);
     SAMPLE_FIELDS(observed, manual_id, 102, nozzle_temp_set, 0);
-    material_loads = 0;
-    nozzle_holds_other = true;
+    SAMPLE_PAIR(material_loads, 0, nozzle_holds_other, true);
     EXPECT_AFTER(workflow_update(), !strcmp(shown_status, "material.loaded_check") && !workflow_state.target_sent);
     workflow_load_cb(NULL); /* Done: only now the new material counts */
     assert(material_loads == 1 && !nozzle_holds_other && !load_unconfirmed);
@@ -574,8 +571,7 @@ static void test_material_paused_suggestion(void)
         {0, 190, 205}, {240, 190, 240}, {0, 230, 230}, {240, 230, 240}, {220, 250, 250},
     ) {
         pause_print();
-        observed.change_target = cases[i].print;
-        old_temp = cases[i].old;
+        SAMPLE_PAIR(observed.change_target, cases[i].print, old_temp, cases[i].old);
         DRIVE_TEXT(old_guid, old_temp ? "old" : "", propose_temperature());
         poll_material_temperature();
         EXPECT_MOTION(workflow_update(), !proposal_open && workflow_state.target_temp_c == cases[i].expected);
@@ -654,8 +650,7 @@ static void test_material_ack_requires_token(void)
         hand_steps = moves[i].steps; /* already read */
         SAMPLE_PAIR(single_step, hand_steps == DENEB_MATERIAL_WORKFLOW_OP_NONE, change_recorded, !single_step);
         expected_material = moves[i].action;
-        observed.manual_id = 50;
-        admitted_operation = 0; /* no reply token */
+        SAMPLE_PAIR(observed.manual_id, 50, admitted_operation, 0); /* no reply token */
         abort_rc = 0;
         material_rc = moves[i].steps == DENEB_MATERIAL_WORKFLOW_OP_LOAD ? 0 : DENEB_COMMAND_UNCONFIRMED;
         unsigned before = material_actions;
@@ -703,8 +698,7 @@ enum { STOP_RETRY, LEAVE_AFTER_COMPLETE, LEAVE_BEFORE_COMPLETE };
 static void test_material_stop_race(int route)
 {
     start_running_unload(20 + (uint64_t)route);
-    abort_rc = -1;
-    observed.manual_state = DENEB_MANUAL_COMPLETE;
+    SAMPLE_PAIR(abort_rc, -1, observed.manual_state, DENEB_MANUAL_COMPLETE);
     EXPECT_MOTION(stop_or_leave(route == LEAVE_BEFORE_COMPLETE), cancel_requested == admitted_operation);
     if (route != LEAVE_BEFORE_COMPLETE) {
         assert(!workflow_state.moving && workflow_state.target_sent);

@@ -563,6 +563,12 @@ sanitize_summary_value() {
     printf '%s' "$1" | tr -d '\r\n"' | sed 's/[^A-Za-z0-9_.:-]/_/g'
 }
 
+# A summary uses the last field on the first matching line. Stop there
+# even if the value is empty or a later record has a different status.
+first_value() {
+    printf '%s' "$1" | sed -n "/.*$2.*/ { s//\\1/p; q; }"
+}
+
 extract_json_field() {
     case "$3" in
         string) pattern='"\([^"]*\)"' ;;
@@ -570,42 +576,29 @@ extract_json_field() {
         bool) pattern='\(true\|false\)' ;;
         *) return 1 ;;
     esac
-    value="$(printf '%s' "$1" |
-        sed -n "s/.*\"$2\"[[:space:]]*:[[:space:]]*$pattern.*/\\1/p" |
-        head -n 1)"
+    value="$(first_value "$1" "\"$2\"[[:space:]]*:[[:space:]]*$pattern")"
     sanitize_summary_value "$value"
 }
 
 extract_json_position_z() {
-    raw="$1"
-
-    value="$(printf '%s' "$raw" |
-        sed -n 's/.*"position"[[:space:]]*:{[^}]*"z"[[:space:]]*:[[:space:]]*\(-\{0,1\}[0-9][0-9.]*\).*/\1/p' |
-        head -n 1)"
+    value="$(first_value "$1" '"position"[[:space:]]*:{[^}]*"z"[[:space:]]*:[[:space:]]*\(-\{0,1\}[0-9][0-9.]*\)')"
     sanitize_summary_value "$value"
 }
 
 positive_number_value() {
-    value="$1"
-    awk -v value="$value" 'BEGIN { exit !(value + 0 > 0) }' 2>/dev/null
+    awk -v value="$1" 'BEGIN { exit !(value + 0 > 0) }' 2>/dev/null
 }
 
 number_at_least_value() {
-    value="$1"
-    minimum="$2"
-    awk -v value="$value" -v minimum="$minimum" \
+    awk -v value="$1" -v minimum="$2" \
         'BEGIN { exit !(value + 0 >= minimum + 0) }' 2>/dev/null
 }
 
 extract_status_value() {
     raw="$1"
-    value="$(printf '%s' "$raw" |
-        sed -n 's/.*"status"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' |
-        head -n 1)"
+    value="$(first_value "$raw" '"status"[[:space:]]*:[[:space:]]*"\([^"]*\)"')"
     if [ -z "$value" ]; then
-        value="$(printf '%s' "$raw" |
-            sed -n 's/.*status[[:space:]]*:[[:space:]]*\([A-Za-z_][A-Za-z0-9_-]*\).*/\1/p' |
-            head -n 1)"
+        value="$(first_value "$raw" 'status[[:space:]]*:[[:space:]]*\([A-Za-z_][A-Za-z0-9_-]*\)')"
     fi
     if [ -z "$value" ]; then
         value="$(printf '%s' "$raw" | tr -d '\r\n" ' |
@@ -823,17 +816,21 @@ read_response() {
 api_get_step() {
     label="$1"
     body_file="/tmp/deneb-printsvc-smoke-$3.$$"
-    say "$label: GET $2"
-    http_get_capture "$2" "$body_file"
+    say "$label: GET ${4-}$2"
+    http_get_capture_base "${4-$API_BASE}" "$2" "$body_file"
     rc=$?
     read_response "$body_file"
-    if [ "$2" = /printer/status ]; then
+    if [ "$3" = status ]; then
         status_value="$(extract_status_value "$raw_body")"
         say "$label rc=$rc status=${status_value:-unknown}"
         summary "phase=$label kind=api method=GET path=$2 rc=$rc status=${status_value:-unknown} body=${body_value:-unknown}"
     else
         say "$label rc=$rc body=${body_value:-unknown}"
-        summary "phase=$label kind=api method=GET path=$2 rc=$rc body=${body_value:-unknown}"
+        case "$3:${5-}" in
+            client:optional) summary "optional_phase=$label kind=client-get method=GET path=$2 optional_rc=$rc body=${body_value:-unknown}" ;;
+            client:*) summary "phase=$label kind=client-get method=GET path=$2 rc=$rc body=${body_value:-unknown}" ;;
+            *) summary "phase=$label kind=api method=GET path=$2 rc=$rc body=${body_value:-unknown}" ;;
+        esac
     fi
     return "$rc"
 }
@@ -848,26 +845,6 @@ printer_root_step() {
 
 route_step() {
     api_get_step "$1" /deneb/print_backend route
-}
-
-client_get_step() {
-    label="$1"
-    base="$2"
-    path="$3"
-    required="${4:-required}"
-    body_file="/tmp/deneb-printsvc-smoke-client.$$"
-
-    say "$label: GET ${base}${path}"
-    http_get_capture_base "$base" "$path" "$body_file"
-    rc=$?
-    read_response "$body_file"
-    say "$label rc=$rc body=${body_value:-unknown}"
-    if [ "$required" = "optional" ]; then
-        summary "optional_phase=$label kind=client-get method=GET path=$path optional_rc=$rc body=${body_value:-unknown}"
-    else
-        summary "phase=$label kind=client-get method=GET path=$path rc=$rc body=${body_value:-unknown}"
-    fi
-    return "$rc"
 }
 
 digital_factory_status_step() {
@@ -890,21 +867,22 @@ digital_factory_status_step() {
 }
 
 client_proof() {
-    rc=0
+    # Each step sets rc. A later success must not hide a required failure.
+    client_rc=0
 
     say "===== client proof ====="
     summary "snapshot=client-proof"
-    route_step "client-deneb-route" || rc=1
-    status_step "client-um-status" || rc=1
-    printer_root_step "client-um-printer" || rc=1
-    client_get_step "client-um-print-job" "$API_BASE" /print_job optional || true
-    client_get_step "client-um-system" "$API_BASE" /system || rc=1
-    client_get_step "client-cura-printers" "$CLUSTER_API_BASE" /printers || rc=1
-    client_get_step "client-cura-print-jobs" "$CLUSTER_API_BASE" /print_jobs || rc=1
-    client_get_step "client-cura-materials" "$CLUSTER_API_BASE" /materials || rc=1
-    digital_factory_status_step "client-digital-factory-status" || rc=1
-    summary "phase=client-proof-complete rc=$rc"
-    return "$rc"
+    route_step "client-deneb-route" || client_rc=1
+    status_step "client-um-status" || client_rc=1
+    printer_root_step "client-um-printer" || client_rc=1
+    api_get_step "client-um-print-job" /print_job client "$API_BASE" optional || true
+    api_get_step "client-um-system" /system client "$API_BASE" || client_rc=1
+    api_get_step "client-cura-printers" /printers client "$CLUSTER_API_BASE" || client_rc=1
+    api_get_step "client-cura-print-jobs" /print_jobs client "$CLUSTER_API_BASE" || client_rc=1
+    api_get_step "client-cura-materials" /materials client "$CLUSTER_API_BASE" || client_rc=1
+    digital_factory_status_step "client-digital-factory-status" || client_rc=1
+    summary "phase=client-proof-complete rc=$client_rc"
+    return "$client_rc"
 }
 
 firmware_proof() {

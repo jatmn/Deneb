@@ -39,24 +39,19 @@ WRAP_HOST_CALL(ssize_t, read, int fd, void *buf, size_t count)
     return n;
 }
 
-WRAP_HOST_CALL(int, close, int fd)
-{
+INTERCEPT_CALL(int, close, (int fd), (fd),
     if (watch && fd == read_fd) {
         SAMPLE_PAIR(closed_seen, true, closed_wiped, true);
         for (size_t i = 0; i < watched_len; i++)
             SAMPLE_WHEN(watched_buf[i], closed_wiped, false);
-    }
-    return __real_close(fd);
-}
+    })
 
 static void watch_reads(size_t budget, int error, int interruptions)
 {
     watch = true;
     closed_seen = closed_wiped = false;
-    read_fd = -1;
-    read_error = error;
-    eintr_reads = interruptions;
-    read_budget = budget;
+    SAMPLE_PAIR(read_fd, -1, read_error, error);
+    SAMPLE_PAIR(eintr_reads, interruptions, read_budget, budget);
     watched_len = 0;
     watched_buf = NULL;
 }

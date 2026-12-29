@@ -76,11 +76,9 @@ static const char second_id[] = "33333333-2222-4333-8aaa-bbbbbbbbbbbb";
 
 static const char interrupted[] = "\"state\":\"interrupted\"";
 
-static const char *record_text(const char *path)
-{
-    static char text[16384];
-    return read_fixture_text(path, TEXT_BUFFER(text));
-}
+FIXTURE_READING(const char *record_text(const char *path),
+    static char text[16384],
+    read_fixture_text(path, TEXT_BUFFER(text)))
 
 FIXTURE_PROBE(bool no_interruption_logged(void),
     fixture_missing(DENEB_HISTORY_NAME) || !strstr(record_text(DENEB_HISTORY_NAME), DENEB_PRINT_RECORD_STATE))

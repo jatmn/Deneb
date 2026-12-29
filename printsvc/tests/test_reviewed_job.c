@@ -80,8 +80,7 @@ WRAP_HOST_CALL(ssize_t, pread, int fd, void *buf, size_t n, off_t pos)
         return FIXTURE_REPLY(!pthread_mutex_unlock(&lock), fail_syscall(EIO));
     }
     if (block_read && n != 4096) {
-        block_read = 0;
-        EXPECT_AFTER(entered = 1, !pthread_cond_signal(&gate));
+        EXPECT_SAMPLES(block_read, 0, entered, 1, !pthread_cond_signal(&gate));
         assert(!pthread_mutex_unlock(&lock));
         /* No writer supplies data. Stop must interrupt this read. */
         ssize_t result;
@@ -144,11 +143,9 @@ static void refuse(const char *frame)
     EXPECT_STATE_AFTER(&svc, NO_JOB_STARTED(), IDLE);
 }
 
-static void expect_refusal(const char *frame, const char *detail)
-{
-    refuse(frame);
-    EXPECT_TEXT_EQ(svc.status.error.detail, detail);
-}
+FIXTURE_SEQUENCE(void expect_refusal(const char *frame, const char *detail), frame && detail,
+    refuse(frame),
+    EXPECT_TEXT_EQ(svc.status.error.detail, detail))
 
 /* End a long comment just before a chunk boundary, then split a command
  * across it. The job must stay interruptible without starting preparation. */
@@ -261,12 +258,10 @@ static void check_file_refusal(const char *job)
     EXPECT_AFTER(acknowledge(id, DENEB_COMMAND_STALE), svc.status.error.code == DENEB_ERROR_STORAGE);
 }
 
-static int published_start_allowed(const deneb_status_t *status)
-{
-    deneb_backend_status_state_t state = published_status(status);
-    assert(state.has_error && !strcmp(state.error_detail, status->error.detail));
-    return deneb_status_state_print_start_allowed(&state);
-}
+FIXTURE_MEASUREMENT(int published_start_allowed(const deneb_status_t *status),
+    deneb_backend_status_state_t state = published_status(status),
+    assert(state.has_error && !strcmp(state.error_detail, status->error.detail)),
+    deneb_status_state_print_start_allowed(&state))
 
 static int dispatch_upload(const deneb_pending_job_t *upload, deneb_start_attempt_t attempt,
                            const char *error)
@@ -544,12 +539,10 @@ static void check_interrupted_upload(void)
     unlink("deneb-print-history.json");
 }
 
-static void restart(const char *job)
-{
-    char reply[256];
+FIXTURE_SEQUENCE(void restart(const char *job), job,
+    char reply[256],
     CHECK_DURING_WAIT(IPC_REPLY(&svc, job, reply), 1000,
-                      strstr(reply, "previous file check still stopping"));
-}
+                      strstr(reply, "previous file check still stopping")))
 
 static void check_thumbnails(void)
 {
@@ -579,8 +572,7 @@ static void check_thumbnails(void)
 
     /* A small file without an image still starts and leaves no stage. */
     EXPECT_AFTER(fixture(1), !rename("sample.gcode", "sample.ufp"));
-    no_thumbnail = 1;
-    EXPECT_AFTER(staged[0] = 0, accepted(job) && svc.job_active && svc.status.time_total == 42);
+    EXPECT_SAMPLES(no_thumbnail, 1, staged[0], 0, accepted(job) && svc.job_active && svc.status.time_total == 42);
     EXPECT_FLAG(staged[0] && fixture_missing(staged), true, fixture_missing(active));
     no_thumbnail = 0;
     AFTER_OK(unlink("sample.ufp"), reset_job_fixture(&svc));

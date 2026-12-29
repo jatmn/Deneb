@@ -314,12 +314,10 @@ static int fixture_SYS_umount2(const char *path, int flags)
     return 0;
 }
 
-static int fixture_current(int fd, const char *name, struct stat *st, int flags)
-{
-    int result = fstatat(fd, name, st, flags);
-    SAMPLE_WHEN(!result && mounted && fixture_at(st, SD_DATA), st->st_dev, mounted);
-    return result;
-}
+FIXTURE_MEASUREMENT(int fixture_current(int fd, const char *name, struct stat *st, int flags),
+    int result = fstatat(fd, name, st, flags),
+    SAMPLE_WHEN(!result && mounted && fixture_at(st, SD_DATA), st->st_dev, mounted),
+    result)
 
 static int fixture_sync(int fd)
 {
@@ -342,13 +340,11 @@ static int fixture_link(int from, const char *name, int to, const char *target, 
 /* A reader records its PID when it reaches the simulated card. A late
  * worker can drop the request after its caller stops waiting. Only a
  * caller that gave up needs to ask again. Its alarm bounds the wait. */
-static pid_t await_marker_reader(bool retry)
-{
-    pid_t reader;
+FIXTURE_MEASUREMENT(pid_t await_marker_reader(bool retry),
+    pid_t reader,
     CHECK_DURING_WAIT((reader = atomic_load(marker_gate)) < 0, 1000,
-                      !retry || layout_marker(makedev(179, 0)) == MARKER_UNKNOWN);
-    return reader;
-}
+                      !retry || layout_marker(makedev(179, 0)) == MARKER_UNKNOWN),
+    reader)
 
 static void check_marker_exit(void)
 {
@@ -579,14 +575,11 @@ void __wrap_deneb_print_job_file_clear_active_thumbnail(void) {}
 
 static int admission_pipe[2], read_ready[2];
 static atomic_size_t stall_size;
-WRAP_HOST_CALL(ssize_t, pread, int fd, void *buf, size_t size, off_t offset)
-{
+INTERCEPT_CALL(ssize_t, pread, (int fd, void *buf, size_t size, off_t offset), (fd, buf, size, offset),
     if (size && size == atomic_load(&stall_size)) {
         EXPECT_AFTER(atomic_store(&stall_size, 0), write(read_ready[1], "x", 1) == 1);
         return read(admission_pipe[0], buf, size);
-    }
-    return __real_pread(fd, buf, size, offset);
-}
+    })
 
 static int accept_small(deneb_print_service_t *svc, const deneb_command_t *cmd,
                         char *reply, size_t size)

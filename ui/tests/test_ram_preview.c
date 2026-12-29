@@ -214,11 +214,9 @@ static const char *setup_text(void)
     return lv_label_get_text(caption_of(child_at(card, 0)));
 }
 
-static void step(const char *message, int button)
-{
-    EXPECT_FLAG(deneb_setup_active(), true, strstr(setup_text(), message));
-    send_click(child_at(page_child(-1), button));
-}
+FIXTURE_SEQUENCE(void step(const char *message, int button), message,
+    EXPECT_FLAG(deneb_setup_active(), true, strstr(setup_text(), message)),
+    send_click(child_at(page_child(-1), button)))
 
 static int locale_dir = -1, work_dir = -1;
 static const char *const translations[] = {"nl", "de", "fr", "zh-Hans", "en-pirate", "en-1337"};
@@ -243,19 +241,15 @@ static void check_setup_text(const char *key)
     screen_mgr_rebuild_stack();
 }
 
-static void select_row(unsigned rows, int row, const char *name)
-{
-    FIXTURE_RESULT(lv_obj_t *content, layout_page(), lv_obj_get_child_count(content) == rows);
-    EXPECT_CLICK(child_at(content, row), showing(name));
-}
+FIXTURE_SEQUENCE(void select_row(unsigned rows, int row, const char *name), name,
+    FIXTURE_RESULT(lv_obj_t *content, layout_page(), lv_obj_get_child_count(content) == rows),
+    EXPECT_CLICK(child_at(content, row), showing(name)))
 
 /* A title label directly followed by its value in the same column. */
-static bool page_pair(const char *title, const char *value)
-{
-    lv_obj_t *heading = find_widget(layout_page(), &lv_label_class, title, false);
-    lv_obj_t *next = heading ? lv_obj_get_sibling(heading, 1) : NULL;
-    return next && lv_obj_check_type(next, &lv_label_class) && label_reads(next, value);
-}
+FIXTURE_MEASUREMENT(bool page_pair(const char *title, const char *value),
+    lv_obj_t *heading = find_widget(layout_page(), &lv_label_class, title, false),
+    lv_obj_t *next = heading ? lv_obj_get_sibling(heading, 1) : NULL,
+    next && lv_obj_check_type(next, &lv_label_class) && label_reads(next, value))
 
 /* Only the picker fixture has access to an approved catalog. */
 static bool catalog_present, catalog_busy, fail_growth;
@@ -959,11 +953,9 @@ static void check_thumbnail_exit(void)
     assert(!close(pair[0]) && !close(pair[1]));
 }
 
-static void expect_update_result(lv_obj_t *scan, const char *expected)
-{
-    POLL_SCREEN(5000, &screen_update, lv_obj_is_disabled(scan));
-    EXPECT_FLAG(page_text(expected), true, page_message("update.disabled"));
-}
+FIXTURE_SEQUENCE(void expect_update_result(lv_obj_t *scan, const char *expected), scan && expected,
+    POLL_SCREEN(5000, &screen_update, lv_obj_is_disabled(scan)),
+    EXPECT_FLAG(page_text(expected), true, page_message("update.disabled")))
 
 FIXTURE_SEQUENCE(void check_update_scan(lv_obj_t *scan, const char *expected), scan && expected,
     send_click(scan),

@@ -160,8 +160,9 @@ int main(void)
 EOF
 cc -O2 -I"$repo_root/ui/src/drivers" -o "$work_dir/map" "$work_dir/map.c"
 # shellcheck disable=SC2016  # The loop runs in the helper's shell.
-run dash eval 'x=0; while [ $x -le 319 ]; do y=$((x * 239 / 319)); echo "$x $y $(panel_raw $x $y)"; x=$((x + 1)); done
-    y=0; while [ $y -le 239 ]; do x=$((319 - y * 319 / 239)); echo "$x $y $(panel_raw $x $y)"; y=$((y + 1)); done' > "$work_dir/points"
+run dash eval 'point() { printf "%s %s " "$1" "$2"; panel_raw "$1" "$2"; }
+    x=0; while [ $x -le 319 ]; do point "$x" "$((x * 239 / 319))"; x=$((x + 1)); done
+    y=0; while [ $y -le 239 ]; do point "$((319 - y * 319 / 239))" "$y"; y=$((y + 1)); done' > "$work_dir/points"
 "$work_dir/map" < "$work_dir/points" || fail "the helper's calibration disagrees with touch_driver.h"
 
 # A frame with every 16-bit value pattern that matters: each channel's

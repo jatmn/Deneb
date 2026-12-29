@@ -70,12 +70,10 @@ static void check_panel_sample(bool ready)
 }
 
 /* What the panel is told that the running operation does */
-static int panel_phase(void)
-{
-    deneb_backend_status_state_t panel = {0};
-    panel_read(&panel, PANEL_FRAME_SIZE);
-    return FIXTURE_REPLY(!panel.material_phase || panel.manual_state == DENEB_MANUAL_RUNNING, panel.material_phase);
-}
+FIXTURE_MEASUREMENT(int panel_phase(void),
+    deneb_backend_status_state_t panel = {0},
+    panel_read(&panel, PANEL_FRAME_SIZE),
+    FIXTURE_REPLY(!panel.material_phase || panel.manual_state == DENEB_MANUAL_RUNNING, panel.material_phase))
 
 /* What the controller has received since the last call */
 static const char *sent_lines(void)

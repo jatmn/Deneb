@@ -31,7 +31,7 @@ static void valid_replies(void)
     assert(parse_text("none\n200", "1.0.0", stable) == DENEB_RELEASE_NONE && !stable[0]);
     assert(parse_text("none\n\n200", "1.0.0", stable) == DENEB_RELEASE_NONE && !stable[0]);
     /* "none" needs no installed version. */
-    assert(parse_text("none\n200", NULL, stable) == DENEB_RELEASE_NONE);
+    assert(parse_text("none\n200", NULL, stable) == DENEB_RELEASE_NONE && !stable[0]);
     EXPECT_TEXT_RESULT(stable, DENEB_RELEASE_NEWER, "1.2.3", parse_text("1.2.3\n200", "1.0.0", stable));
     EXPECT_TEXT_RESULT(stable, DENEB_RELEASE_NEWER, "1.2.3", parse_text("1.2.3\n\n200", "1.0.0", stable));
     EXPECT_TEXT_RESULT(stable, DENEB_RELEASE_CURRENT, "0.0.1", parse_text("0.0.1\n200", "0.0.1", stable));
@@ -109,39 +109,33 @@ static void expect_comparison(const char *version, const char *installed, deneb_
                     "stable %s installed %s: %d\n", version, installed, (int)result);
 }
 
+static void expect_order(const char *newer, const char *older)
+{
+    expect_comparison(newer, older, DENEB_RELEASE_NEWER);
+    expect_comparison(older, newer, DENEB_RELEASE_CURRENT);
+}
+
 static void comparisons(void)
 {
-    FOR_FIXTURE_ROWS(i, cases, (static const struct {
-        const char *stable, *installed;
-        deneb_release_result_t result;
-    }),
-        {"1.2.3", "1.2.3", DENEB_RELEASE_CURRENT},
-        {"1.2.4", "1.2.3", DENEB_RELEASE_NEWER},
-        {"1.3.0", "1.2.3", DENEB_RELEASE_NEWER},
-        {"2.0.0", "1.2.3", DENEB_RELEASE_NEWER},
-        {"1.2.2", "1.2.3", DENEB_RELEASE_CURRENT},
-        {"1.1.9", "1.2.3", DENEB_RELEASE_CURRENT},
-        {"0.9.9", "1.2.3", DENEB_RELEASE_CURRENT},
-        /* Numeric, not text, order in every component. */
-        {"1.10.0", "1.9.0", DENEB_RELEASE_NEWER},
-        {"1.9.0", "1.10.0", DENEB_RELEASE_CURRENT},
-        {"10.0.0", "9.0.0", DENEB_RELEASE_NEWER},
-        {"1.2.10", "1.2.9", DENEB_RELEASE_NEWER},
-        {"1.2.9", "1.2.10", DENEB_RELEASE_CURRENT},
-        /* A higher later component cannot outweigh an earlier one. */
-        {"2.0.0", "1.999999.999999", DENEB_RELEASE_NEWER},
-        {"1.999999.999999", "2.0.0", DENEB_RELEASE_CURRENT},
-        {"1.3.0", "1.2.999999", DENEB_RELEASE_NEWER},
-        {"1.2.999999", "1.3.0", DENEB_RELEASE_CURRENT},
-        /* Limits. */
-        {"999999.999999.999999", "999999.999999.999999", DENEB_RELEASE_CURRENT},
-        {"999999.999999.999999", "999999.999999.999998", DENEB_RELEASE_NEWER},
-        {"0.0.2", "0.0.1", DENEB_RELEASE_NEWER},
-        {"0.0.1", "0.0.2", DENEB_RELEASE_CURRENT},
-        {"0.1.0", "0.0.999999", DENEB_RELEASE_NEWER},
-        {"1.0.0", "0.999999.999999", DENEB_RELEASE_NEWER},
-    )
-        expect_comparison(cases[i].stable, cases[i].installed, cases[i].result);
+    expect_comparison("1.2.3", "1.2.3", DENEB_RELEASE_CURRENT);
+    FOR_EACH_TEXT(newer, "1.2.4", "1.3.0", "2.0.0")
+        expect_comparison(newer, "1.2.3", DENEB_RELEASE_NEWER);
+    FOR_EACH_TEXT(older, "1.2.2", "1.1.9", "0.9.9")
+        expect_comparison(older, "1.2.3", DENEB_RELEASE_CURRENT);
+
+    /* Numeric, not text, order in every component. */
+    expect_order("1.10.0", "1.9.0");
+    expect_comparison("10.0.0", "9.0.0", DENEB_RELEASE_NEWER);
+    expect_order("1.2.10", "1.2.9");
+    /* A higher later component cannot outweigh an earlier one. */
+    expect_order("2.0.0", "1.999999.999999");
+    expect_order("1.3.0", "1.2.999999");
+    /* Limits. */
+    expect_comparison("999999.999999.999999", "999999.999999.999999", DENEB_RELEASE_CURRENT);
+    expect_comparison("999999.999999.999999", "999999.999999.999998", DENEB_RELEASE_NEWER);
+    expect_order("0.0.2", "0.0.1");
+    expect_comparison("0.1.0", "0.0.999999", DENEB_RELEASE_NEWER);
+    expect_comparison("1.0.0", "0.999999.999999", DENEB_RELEASE_NEWER);
 
     /* Builds without a release version cannot be ordered: the test build
      * names of image/version.sh, a bare commit, 0.0.0 and broken text. */

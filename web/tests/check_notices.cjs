@@ -29,7 +29,7 @@ module.exports = async function checkNotices(root, request, web, token) {
         document: {
             addEventListener() {},
             getElementById: id => fields[id],
-            createElement: tag => ({tag, setAttribute(key, value) { this[key] = value; }})
+            createElement: loadScripts.element
         },
         window: {Promise, AbortController, location: {hash: '#/jobs', protocol: 'https:'}},
         setTimeout, clearTimeout,
@@ -48,15 +48,11 @@ module.exports = async function checkNotices(root, request, web, token) {
         }
     }, 'api', 'ui', 'network', 'app', 'i18n');
     Deneb.i18n.strings = require('../www/locales/en.json');
-    loadScripts.mountPage(fields, Deneb.ui.pages.jobs(), () => ({}),
+    loadScripts.mountPage(fields, Deneb.ui.pages.jobs(), loadScripts.element,
         id => !id.startsWith('jobs-') || id === 'jobs-notices');
     let card = fields['jobs-notices'];
     const result = fields['notice-result'];
-    const rows = [];
-    Object.assign(fields['notice-list'], {appendChild(el) { rows.push(el); }});
-    Object.defineProperties(fields['notice-list'], {
-        firstChild: {get: () => rows[0]}, textContent: {set() { rows.length = 0; }}
-    });
+    const rows = fields['notice-list'].childNodes;
     const network = Deneb.network;
     async function refresh(hidden) {
         await network.loadNotices(Deneb.api.get('/deneb/config'));

@@ -491,12 +491,10 @@ finished: ;
 
 /* Hostile and unusual framing for the Check for update reply. Each reply is
  * parsed in place in a buffer as large as the command's own. */
-static int release_fixture(const char *reply, size_t size, char output[RELEASE_BODY_LIMIT + 4])
-{
-    FIXTURE_OUTPUT(static char response[RELEASE_HEADER_LIMIT + RELEASE_BODY_LIMIT + 1], size < sizeof(response));
-    memcpy(response, reply, size);
-    return release_response(response, size, output);
-}
+FIXTURE_MEASUREMENT(int release_fixture(const char *reply, size_t size, char output[RELEASE_BODY_LIMIT + 4]),
+    FIXTURE_OUTPUT(static char response[RELEASE_HEADER_LIMIT + RELEASE_BODY_LIMIT + 1], size < sizeof(response)),
+    memcpy(response, reply, size),
+    release_response(response, size, output))
 
 static void test_release_framing(void)
 {

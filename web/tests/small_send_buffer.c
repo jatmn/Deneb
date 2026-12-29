@@ -89,14 +89,11 @@ WRAP_HOST_CALL(void, freeifaddrs, struct ifaddrs *list)
 WRAP_RESPONSE(ssize_t, getrandom, (void *buf, size_t len, unsigned flags),
     !unlink("short-random-read") ? 0 : __real_getrandom(buf, len, flags))
 
-WRAP_HOST_CALL(int, upload_finish, upload_receipt_t *claim, upload_result_t result)
-{
+INTERCEPT_CALL(int, upload_finish, (upload_receipt_t *claim, upload_result_t result), (claim, result),
     if (result == UPLOAD_REGISTERED && !unlink("fail-receipt-save")) {
         close(claim->fd);
         claim->fd = -1; /* inject a failure after registration */
-    }
-    return __real_upload_finish(claim, result);
-}
+    })
 
 FAIL_WORKER_START_WHEN(unlink("fail-worker-start") == 0)
 
@@ -141,12 +138,9 @@ bool __wrap_deneb_reset_restart(void)
 
 /* The panel hides the Web pages after the worker started, just before
  * the next admin lock. The hide takes that lock itself, then releases it. */
-WRAP_HOST_CALL(int, deneb_background_action_exclusive, const char *path)
-{
+INTERCEPT_CALL(int, deneb_background_action_exclusive, (const char *path), (path),
     if (!strcmp(path, "./tmp/deneb-admin.lock") && !unlink("hide-pages-at-admin-lock"))
-        require_fixture(deneb_web_pages_set(false));
-    return __real_deneb_background_action_exclusive(path);
-}
+        require_fixture(deneb_web_pages_set(false)))
 
 WRAP_HOST_CALL(const printer_state_t *, backend_zmq_get_state, void)
 {

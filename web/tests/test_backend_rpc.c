@@ -84,22 +84,19 @@ STUB_CALLBACK(api_http_set_body, (http_response_t *resp, const char *data, size_
     resp && published_preview && data == (const char *)published_preview->bmp && len == sizeof(published_preview->bmp),
     INPUT_STEP(resp->body, (char *)published_preview->bmp, resp->body_len = len))
 
-static void expect_preview(const char *uuid, bool available)
-{
-    FIXTURE_OUTPUT(http_response_t response = {0}, api_print_job_cura_preview(uuid, &response) == available);
-    assert(response.body_len == (available ? BMP_HEADER + PIXEL_BYTES : 0));
-}
+FIXTURE_SEQUENCE(void expect_preview(const char *uuid, bool available), uuid,
+    FIXTURE_OUTPUT(http_response_t response = {0}, api_print_job_cura_preview(uuid, &response) == available),
+    assert(response.body_len == (available ? BMP_HEADER + PIXEL_BYTES : 0)))
 
 static void expire_status(void)
 {
     EXPECT_AFTER(state.last_update_ms -= DENEB_STATUS_STALE_MS, !backend_zmq_poll() && !state.connected);
 }
 
-static void check_preview_after(void *pub, const char *status, const char *uuid, bool available)
-{
-    EXPECT_POSITIVE(zmq_send(pub, status, strlen(status), 0), !backend_zmq_poll());
-    expect_preview(uuid, available);
-}
+FIXTURE_SEQUENCE(void check_preview_after(void *pub, const char *status, const char *uuid, bool available),
+    pub && status && uuid,
+    EXPECT_POSITIVE(zmq_send(pub, status, strlen(status), 0), !backend_zmq_poll()),
+    expect_preview(uuid, available))
 
 static void test_preview_lifetime(void *pub)
 {
@@ -279,11 +276,9 @@ static void check_material(struct status_stream *s, const char *fields, const ch
     }
 }
 
-static void publish_manual_until(void *pub, deneb_manual_state_t manual_state)
-{
+FIXTURE_ACTION(void publish_manual_until(void *pub, deneb_manual_state_t manual_state), pub,
     publish_until(pub, fixture_text(128, MANUAL_STATUS "\"manualState\":%d}",
-        (int)manual_state), manual_state);
-}
+        (int)manual_state), manual_state))
 
 /* Print job summaries read the configured nozzle diameter. */
 STUB_CALLBACK(deneb_print_profile_read_loaded_nozzle_id, (char *out, size_t out_sz), !out_sz || out,
@@ -299,12 +294,10 @@ STUB_CALLBACK(deneb_print_profile_material_details, (const char *guid STUB_UNUSE
 STUB_CALLBACK(api_http_set_body_str, (http_response_t *resp, const char *str), resp && str,
     CHECK_THEN((resp->body = strdup(str)), resp->body_len = strlen(str)))
 
-static char *get_jobs_body(void)
-{
-    http_response_t response = {.status_code = 200};
-    api_deneb_print_jobs_get(&(http_request_t){0}, &response);
-    return FIXTURE_REPLY(response.status_code == 200 && response.body, response.body);
-}
+FIXTURE_MEASUREMENT(char *get_jobs_body(void),
+    http_response_t response = {.status_code = 200},
+    api_deneb_print_jobs_get(&(http_request_t){0}, &response),
+    FIXTURE_REPLY(response.status_code == 200 && response.body, response.body))
 
 #define IDLE_JOB MANUAL_STATUS "\"req\":\"Idle\",\"denebActive\":false," \
     "\"denebStopAllowed\":false,\"file\":\"none\",\"denebState\":\"idle\""
@@ -1092,11 +1085,8 @@ static const struct {
      "{\"status\":\"error\"}", "{\"message\":\"Failed to send motion command\"}", 503}
 };
 
-static void close_rpc_socket(void)
-{
-    assert(rpc_sock && !zmq_close(rpc_sock));
-    rpc_sock = NULL;
-}
+FIXTURE_ACTION(void close_rpc_socket(void), rpc_sock && !zmq_close(rpc_sock),
+    rpc_sock = NULL)
 
 static void *serve_moves(void *peer)
 {

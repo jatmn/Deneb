@@ -61,9 +61,10 @@ expect_pass() {
 }
 
 expect_fail() {
-    local name=$1 dir=$2 want=$3
-    shift 3
-    expect_exit 1 "$name" --rootfs "$dir" "$@"
+    local name=$1 want=$2
+    shift 2
+    if (( ! $# )); then set -- "${paths[@]}"; fi
+    expect_exit 1 "$name" --rootfs "$root" "$@"
     grep -Fq -- "$want" "$tmp/err" || fail_check "$name" "expected the message: $want"
     if grep -Fq 'PASS' "$tmp/out"; then
         fail_check "$name" 'printed PASS with a finding'
@@ -81,9 +82,8 @@ expect_pass 'clean root filesystem, trailing slash' "$root/" "${paths[@]}"
 
 reject_mode() {
     local name=$1 path=$2 mode=$3
-    seed_clean "$root"
-    chmod "$mode" "$root$path"
-    expect_fail "$name" "$root" "FAIL [mode]: $path is writable by its group or by everyone (mode $mode)" "${paths[@]}"
+    reject_in_clean "$name" "FAIL [mode]: $path is writable by its group or by everyone (mode $mode)" \
+        chmod "$mode" "$root$path"
 }
 reject_mode 'group-writable file' /etc/banner 664
 grep -Fq 'Build again with --clean' "$tmp/err" || { echo 'FAIL: no advice for a mode finding' >&2; exit 1; }
@@ -94,7 +94,7 @@ mkdir "$root/tmp"
 chmod 1777 "$root/tmp"
 expect_pass 'sticky directory everyone may write' "$root" "${paths[@]}"
 chmod 777 "$root/tmp"
-expect_fail 'directory everyone may write, no sticky bit' "$root" 'FAIL [mode]: /tmp is writable by its group or by everyone (mode 777)' "${paths[@]}"
+expect_fail 'directory everyone may write, no sticky bit' 'FAIL [mode]: /tmp is writable by its group or by everyone (mode 777)'
 chmod 1775 "$root/tmp"
 expect_pass 'sticky directory its group may write' "$root" "${paths[@]}"
 
@@ -105,17 +105,16 @@ reject_mode 'group-writable top directory' / 775
 
 # More findings than the script lists one by one are still all counted.
 seed_clean "$root"
-for i in $(seq 1 25); do
-    printf 'x\n' > "$root/etc/f$i"
-    chmod 664 "$root/etc/f$i"
-done
-expect_fail 'many group-writable files' "$root" 'FAIL [mode]: 5 more such paths' "${paths[@]}"
+writable=("$root"/etc/f{1..25})
+printf 'x\n' | tee "${writable[@]}" >/dev/null
+chmod 664 "${writable[@]}"
+expect_fail 'many group-writable files' 'FAIL [mode]: 5 more such paths'
 grep -Fq 'FAIL: 25 trace(s) of the build machine' "$tmp/err" || { echo 'FAIL: wrong count for many findings' >&2; exit 1; }
 
 seed_clean "$root"
 printf 'ELF\000%s/build_dir/gcc/libstdc++-v3/src/debug.cc\000tail' "$build_a" > "$root/usr/lib/libstdc++.so.6"
 chmod 644 "$root/usr/lib/libstdc++.so.6"
-expect_fail 'build path in a binary file' "$root" 'FAIL [build-path]: /usr/lib/libstdc++.so.6 holds the path of a build directory' "${paths[@]}"
+expect_fail 'build path in a binary file' 'FAIL [build-path]: /usr/lib/libstdc++.so.6 holds the path of a build directory'
 
 write_banner() {
     printf '%b' "$1" > "$root/etc/banner"
@@ -123,9 +122,8 @@ write_banner() {
 }
 
 # The second path counts as much as the first.
-seed_clean "$root"
-write_banner "built in $build_b\n"
-expect_fail 'second build path in a text file' "$root" 'FAIL [build-path]: /etc/banner holds the path of a build directory' "${paths[@]}"
+reject_in_clean 'second build path in a text file' 'FAIL [build-path]: /etc/banner holds the path of a build directory' \
+    write_banner "built in $build_b\n"
 expect_pass 'that file with only the first path given' "$root" --build-path "$build_a"
 
 # A path counts as whole components. The text after it decides.
@@ -137,7 +135,7 @@ write_banner 'made by /blder and /bld-2 and /bld.old and /bld+x and /bld~\n'
 expect_pass 'longer names that start like the work directory' "$root" "${short[@]}"
 reject_banner() {
     write_banner "$2"
-    expect_fail "$1" "$root" 'FAIL [build-path]: /etc/banner' "${short[@]}"
+    expect_fail "$1" 'FAIL [build-path]: /etc/banner' "${short[@]}"
 }
 reject_banner 'path after an option letter' 'cc -I/bld/include x.c\n'
 reject_banner 'path at the end of a line' 'dir=/bld\n'
@@ -155,31 +153,28 @@ seed_clean "$root"
 write_banner '/bXild/c++/[x]/a|b/$HOME/(y)/f and /b.ild/c/[x]/a|b/$HOME/(y)/f and /b.ild/c++/x/a|b/$HOME/(y)/f\n'
 expect_pass 'text that a pattern would match and the path does not' "$root" "${odd[@]}"
 write_banner "see $odd_path/f\n"
-expect_fail 'path with pattern characters' "$root" 'FAIL [build-path]: /etc/banner' "${odd[@]}"
+expect_fail 'path with pattern characters' 'FAIL [build-path]: /etc/banner' "${odd[@]}"
 
 # A file outside the root filesystem is searched for build paths too.
 seed_clean "$root"
 printf 'ELF\000debug\000.\000arch/mips/vdso/vgettimeofday.c\000' > "$tmp/vdso.so.dbg"
 expect_pass 'clean extra file' "$root" "${paths[@]}" --file "$tmp/vdso.so.dbg"
 printf 'ELF\000debug\000%s/build_dir/linux\000' "$build_a" > "$tmp/vdso.so.dbg"
-expect_fail 'build path in an extra file' "$root" "FAIL [build-path]: $tmp/vdso.so.dbg holds the path of a build directory" "${paths[@]}" --file "$tmp/vdso.so.dbg"
+expect_fail 'build path in an extra file' "FAIL [build-path]: $tmp/vdso.so.dbg holds the path of a build directory" "${paths[@]}" --file "$tmp/vdso.so.dbg"
 printf 'clean\n' > "$tmp/other.dbg"
-expect_fail 'build path in the second extra file' "$root" "FAIL [build-path]: $tmp/vdso.so.dbg" "${paths[@]}" --file "$tmp/other.dbg" --file "$tmp/vdso.so.dbg"
-expect_fail 'missing extra file' "$root" 'file to search does not exist' "${paths[@]}" --file "$tmp/no-such-file"
+expect_fail 'build path in the second extra file' "FAIL [build-path]: $tmp/vdso.so.dbg" "${paths[@]}" --file "$tmp/other.dbg" --file "$tmp/vdso.so.dbg"
+expect_fail 'missing extra file' 'file to search does not exist' "${paths[@]}" --file "$tmp/no-such-file"
 
 # Both kinds are reported in one run.
-seed_clean "$root"
-write_banner "built in $build_a\n" 664
-expect_fail 'mode and build path together' "$root" 'FAIL [build-path]: /etc/banner holds the path of a build directory' "${paths[@]}"
+reject_in_clean 'mode and build path together' 'FAIL [build-path]: /etc/banner holds the path of a build directory' \
+    write_banner "built in $build_a\n" 664
 grep -Fq 'FAIL [mode]: /etc/banner' "$tmp/err" || { echo 'FAIL: mode finding missing next to a build path' >&2; exit 1; }
 grep -Fq 'FAIL: 2 trace(s) of the build machine' "$tmp/err" || { echo 'FAIL: wrong count for two findings' >&2; exit 1; }
 
 # A file the check cannot read must not pass. Root reads every file, so
 # this case needs an ordinary user.
 if [ "$(id -u)" -ne 0 ]; then
-    seed_clean "$root"
-    chmod 000 "$root/etc/banner"
-    expect_fail 'unreadable file' "$root" 'could not read every file' "${paths[@]}"
+    reject_in_clean 'unreadable file' 'could not read every file' chmod 000 "$root/etc/banner"
 fi
 
 seed_clean "$root"

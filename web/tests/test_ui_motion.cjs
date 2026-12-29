@@ -33,13 +33,10 @@ for (const input of pairInputs) assert.ok(/maxlength="(\d+)"/.exec(input)[1] >= 
  * the same status. Keep the newest position when returning from another tab. */
 const jog = {disabled: true};
 const heat = {disabled: false};
-let announcements = 0;
+const announcements = loadScripts.element();
 const fields = {
     'status-dot': {},
-    'status-text': {
-        get textContent() { return this.value; },
-        set textContent(value) { this.value = value; announcements++; }
-    },
+    'status-text': announcements,
     'motion-pos-x': {},
     'pause-print-btn': {},
     'resume-print-btn': {},
@@ -79,7 +76,7 @@ checkStatusText({...idle, pos_x: 12}, {'motion-pos-x': '12.0'});
 assert.equal(heat.disabled, false);
 assert.equal(jog.disabled, false);
 checkStatusText({...idle, pos_x: 13, manual_action_allowed: false}, {'motion-pos-x': '13.0'});
-assert.equal(announcements, 1);
+assert.equal(announcements.said.length, 1);
 assert.equal(jog.disabled, true);
 ui.currentPage = 'settings';
 checkStatusText({...idle, status: 'paused', pos_x: 14}, {'status-text': 'paused', 'motion-pos-x': '13.0'});
@@ -331,23 +328,7 @@ for (const name of catalogs) {
 // Only the visible current job changes on a status event. Count writes, not
 // just equal output, so a renderer that rebuilds the row fails this test.
 let writes = 0;
-function element() {
-    let text = '';
-    let width;
-    return {
-        childNodes: [],
-        get firstChild() { return this.childNodes[0]; },
-        get textContent() { return text; },
-        set textContent(value) { writes++; this.childNodes = []; text = value; },
-        style: {
-            get width() { return width; },
-            set width(value) { writes++; width = value; }
-        },
-        appendChild(child) { writes++; this.childNodes.push(child); },
-        setAttribute(name, value) { this[name] = value; },
-        getAttribute(name) { return this[name]; }
-    };
-}
+const element = () => loadScripts.element(undefined, () => { writes++; });
 function checkNoWrites(status) {
     writes = 0;
     checkStatus(status, () => writes, 0);
@@ -855,12 +836,7 @@ async function checkRecovery(app) {
     // refuse the jog too, not move by the step from before.
     const stepField = Object.assign(fields['motion-step-input'] = element(), {value: '10'});
     const described = fields['motion-distance'] = element();
-    const alerts = fields['error-text'] = {
-        said: [],
-        get textContent() { return this.said.at(-1) ?? ''; },
-        set textContent(text) { this.said.push(text); },
-        removeAttribute() {}
-    };
+    const alerts = fields['error-text'] = loadScripts.element();
     const shown = fields['error-notice'] = {hidden: true, style: {}};
     const limits = app.i18n.t('web.control.step_invalid');
     const press = () => { ui.newError = false; app.jog('X', 1); };
@@ -1950,11 +1926,7 @@ async function jobsLogin() {
     assert.deepEqual(errors, ['web.login.failed']);
 
     const wait = elements['login-wait'] = {};
-    const notices = [];
-    elements['login-status'] = {
-        get textContent() { return notices.at(-1) || ''; },
-        set textContent(value) { notices.push(value); }
-    };
+    const {said: notices} = elements['login-status'] = loadScripts.element();
     app.i18n.t = (key, fallback) => key === 'web.login.wait' ? fallback : key;
     let elapsed = 0, retries = 0, tick;
     client.performance = {now: () => elapsed};
@@ -2089,18 +2061,8 @@ jobsLogin().catch(reportFailure);
 // Drive the real Settings and setup handlers. Each password message uses the
 // page language and follows a switch while it shows.
 async function passwordMessages() {
-    const node = (tag = '') => {
-        const attributes = Object.fromEntries(Array.from(tag.matchAll(/ ([\w-]+)="([^"]*)"/g),
-            ([, attribute, value]) => [attribute, value]));
-        return {
-            textContent: '', value: '',
-            setAttribute(name, value) { attributes[name] = String(value); },
-            getAttribute(name) { return attributes[name] ?? null; },
-            removeAttribute(name) { delete attributes[name]; }
-        };
-    };
     // The error is outside the pages and stays on every one.
-    const notice = {hidden: true, style: {}}, error = node();
+    const notice = {hidden: true, style: {}}, error = loadScripts.element('<span>');
     const shown = () => notice.hidden || notice.style.visibility ? [] : [error.textContent];
     const elements = {};
     let reply;
@@ -2130,7 +2092,7 @@ async function passwordMessages() {
     const text = (lang, key) => catalog(lang)[key];
     // The page templates own the elements and their live regions.
     function open(name) {
-        loadScripts.mountPage(elements, app.ui.pages[name](), node);
+        loadScripts.mountPage(elements, app.ui.pages[name](), loadScripts.element);
     }
     const refused = () => answer(503, {outcome: 'rejected', message: 'Access unchanged'});
     function changePassword(outcome) {

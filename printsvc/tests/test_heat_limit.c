@@ -13,12 +13,10 @@ static const char path[] = "heat.gcode", settings[] = "settings";
 static deneb_backend_status_state_t seen;
 
 /* What the touchscreen and the Web API read from the service. */
-static const char *report(void)
-{
-    static deneb_status_transition_t change;
-    fake_observe(&svc, &seen, &change);
-    return change.completion_label;
-}
+FIXTURE_MEASUREMENT(const char *report(void),
+    static deneb_status_transition_t change,
+    fake_observe(&svc, &seen, &change),
+    change.completion_label)
 
 static void start(const char *text, const char *targets)
 {
@@ -27,7 +25,7 @@ static void start(const char *text, const char *targets)
     fake_start();
     CHECK_THEN(!mkdir(settings, 0700) && deneb_plate_restore(&svc, settings), deneb_status_state_init(&seen));
     fake_send_ok(&svc, fixture_format(frame, "JOB<{\"file\":\"%s\",\"uuid\":\"" JOB_UUID "\"%s}", path, targets));
-    (void)report();
+    assert(!*report());
 }
 
 static void stop(void)
@@ -76,7 +74,7 @@ static void expect_reason(const char *key, const char *category, const char *det
     char clear[64];
     assert(seen.plate_id && !deneb_status_state_print_start_allowed(&seen));
     fake_send_ok(&svc, fixture_format(clear, "PLATE_CLEAR<{\"id\":\"%" PRIu64 "\"}", seen.plate_id));
-    (void)report();
+    assert(!*report());
     assert(!seen.has_error && deneb_status_state_print_start_allowed(&seen) &&
            deneb_status_state_heater_allowed(&seen));
     stop();

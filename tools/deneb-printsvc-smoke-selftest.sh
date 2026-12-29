@@ -485,12 +485,20 @@ for axis in Z205.0 Z206.8 Z187.1 X190.1 Y-1; do
     expect_failure "fixture_axis_$axis" check_fixture_axes "$TMP_DIR/bad-axis.gcode"
 done
 
-# Run only the state check with synthetic API replies and no printer.
+# Check proof and pause results with synthetic API replies and no printer.
 (
     sed -n -e '/^delayed_snapshot() {$/,/^}$/p' \
+        -e '/^route_step() {$/,/^}$/p' -e '/^printer_root_step() {$/,/^}$/p' \
+        -e '/^client_proof() {$/,/^}$/p' \
         -e '/^run_pause_resume() {$/,/^}$/p' "$SMOKE" >"$TMP_DIR/pause-check.sh"
     # shellcheck disable=SC1091
     . "$TMP_DIR/pause-check.sh"
+    # A successful Digital Factory check used to hide a failed system read.
+    export API_BASE=local CLUSTER_API_BASE=cluster
+    say() { :; }
+    summary() { result=$1; }
+    digital_factory_status_step() { rc=0; }
+    api_get_step() { [ "$2" != "$missing" ]; }
     sleep() { :; }
     snapshot() { :; }
     api_step() { printf '%s\n' "$1" >>"$TMP_DIR/actions"; }
@@ -501,6 +509,12 @@ done
             [ "$observed" != failed ]
         fi
     }
+    missing=/system
+    expect_failure client_proof_retains_failed_system_read client_proof
+    [ "$result" = "phase=client-proof-complete rc=1" ]
+    missing=/print_job
+    client_proof
+    [ "$result" = "phase=client-proof-complete rc=0" ]
     for observed in pausing idle error failed; do
         : >"$TMP_DIR/actions"
         expect_failure "pause_status_$observed" run_pause_resume

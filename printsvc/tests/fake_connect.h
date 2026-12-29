@@ -483,10 +483,8 @@ static size_t fake_find(const fake_connect_t *f, size_t from, const char *comman
 FIXTURE_PROBE(bool fake_sent(const fake_connect_t *f, const char *command),
     fake_find(f, 0, command) < f->count)
 
-static void fake_send_ok(deneb_print_service_t *svc, const char *frame)
-{
-    assert(!send_ipc_frame(svc, frame));
-}
+FIXTURE_ACTION(void fake_send_ok(deneb_print_service_t *svc, const char *frame), svc && frame,
+    assert(!send_ipc_frame(svc, frame)))
 
 /* Use the same payload and transition code that the touchscreen reads. */
 static void fake_observe(const deneb_print_service_t *svc, deneb_backend_status_state_t *state,
@@ -525,17 +523,29 @@ static void fake_start(void)
     f.fd = wire[1];
 }
 
-/* One turn of the main loop, then the controller's answers. */
-static void fake_turn(long long ms)
-{
-    AFTER_DELAY(fake_now_ms, ms, (void)deneb_print_service_poll_motion(&svc));
-    (void)deneb_print_service_poll_job(&svc);
-    fake_serve(&f);
-}
+FIXTURE_PROBE(bool fake_link_open(void), f.fd >= 0 && f.fd != svc.serial.fd)
 
-FIXTURE_SEQUENCE(void fake_stop(void), f.fd >= 0 && f.fd != svc.serial.fd,
+/* A restart or a broken wire can interrupt a turn between the service
+ * polls and the controller reading the next packet. */
+FIXTURE_SEQUENCE(void fake_poll(long long ms), ms >= 0,
+    AFTER_DELAY(fake_now_ms, ms, (void)deneb_print_service_poll_motion(&svc)),
+    (void)deneb_print_service_poll_job(&svc))
+
+FIXTURE_SEQUENCE(void fake_turn(long long ms), fake_link_open(),
+    fake_poll(ms),
+    fake_serve(&f))
+
+FIXTURE_SEQUENCE(void fake_stop(void), fake_link_open(),
     EXPECT_AFTER(deneb_print_service_close(&svc), svc.serial.fd < 0 && !svc.serial_ready && svc.job_stream.fd < 0),
     AFTER_OK(close(f.fd), f.fd = -1))
+
+/* A replay owns one service and peer until its block ends, including on
+ * continue. Keep explicit stops when switching peers within one replay. */
+FIXTURE_ACTION(inline void release_fake_peer(const int *peer), *peer == f.fd, fake_stop())
+
+#define FAKE_SESSION(setup) \
+    setup; \
+    const int fake_peer __attribute__((cleanup(release_fake_peer))) = FIXTURE_REPLY(fake_link_open(), f.fd)
 
 #ifdef FAKE_WORK_FILE
 /* Packet loss and silent stops interrupt the same job controls. Each test
@@ -557,17 +567,13 @@ FIXTURE_SEQUENCE(void install_job(const char *text), text && *text,
 
 FIXTURE_ACTION(void start_print(void), job, request(fixture_text(64, "JOB<{\"file\":\"%s\"}", FAKE_WORK_FILE)))
 
-static void print(void)
-{
-    start_print();
-    UNTIL(svc.status.state == DENEB_PRINT_STATE_COMPLETE);
-}
+FIXTURE_SEQUENCE(void print(void), fake_link_open(),
+    start_print(),
+    UNTIL(svc.status.state == DENEB_PRINT_STATE_COMPLETE))
 
-static void print_to_move(void)
-{
-    start_print();
-    UNTIL(fake_sent(&f, "G1 X40 Y40 E2"));
-}
+FIXTURE_SEQUENCE(void print_to_move(void), fake_link_open(),
+    start_print(),
+    UNTIL(fake_sent(&f, "G1 X40 Y40 E2")))
 
 static void pause_at_move(bool stop_before_park)
 {
@@ -578,11 +584,9 @@ static void pause_at_move(bool stop_before_park)
     UNTIL(svc.status.state == DENEB_PRINT_STATE_PAUSED);
 }
 
-static void resume_print(void)
-{
-    request("RESUME<{}");
-    UNTIL(svc.status.state == DENEB_PRINT_STATE_COMPLETE);
-}
+FIXTURE_SEQUENCE(void resume_print(void), fake_link_open(),
+    request("RESUME<{}"),
+    UNTIL(svc.status.state == DENEB_PRINT_STATE_COMPLETE))
 #endif
 
 #ifdef FAKE_EMPTY_QUEUE

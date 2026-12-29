@@ -51,14 +51,11 @@ int __wrap_fstatvfs(int fd, struct statvfs *fs)
     return 0;
 }
 
-WRAP_HOST_CALL(ssize_t, write, int fd, const void *buf, size_t n)
-{
+INTERCEPT_CALL(ssize_t, write, (int fd, const void *buf, size_t n), (fd, buf, n),
     if (fd == STDOUT_FILENO)
         assert(root < 0);
     else if (short_write)
-        --n;
-    return __real_write(fd, buf, n);
-}
+        --n)
 
 #define LIST "--web-usb-list"
 #define SAVE "--web-usb-save"

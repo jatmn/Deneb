@@ -21,12 +21,10 @@
 
 /* Optional searches can return NULL. Check required positions before
  * measuring a widget or interpreting a disabled state. */
-static inline lv_obj_t *child_at(lv_obj_t *parent, int32_t index)
-{
-    lv_obj_t *child = parent ? lv_obj_get_child(parent, index) : NULL;
-    FAIL_FIXTURE_IF(!child, "missing child %d of %p\n", (int)index, (void *)parent);
-    return child;
-}
+FIXTURE_MEASUREMENT(inline lv_obj_t *child_at(lv_obj_t *parent, int32_t index),
+    lv_obj_t *child = parent ? lv_obj_get_child(parent, index) : NULL,
+    FAIL_FIXTURE_IF(!child, "missing child %d of %p\n", (int)index, (void *)parent),
+    child)
 
 FIXTURE_PROBE(inline lv_obj_t *row_item(lv_obj_t *page, int32_t row, int32_t index),
     child_at(child_at(page, row), index))
@@ -52,11 +50,9 @@ static inline void move_slider(lv_obj_t *slider, int32_t value)
     CHECK_THEN(lv_slider_get_value(slider) == value, lv_obj_send_event(slider, LV_EVENT_VALUE_CHANGED, NULL));
 }
 
-static inline lv_obj_t *laid_out(lv_obj_t *widget)
-{
-    CHECK_THEN(widget, lv_obj_update_layout(widget));
-    return widget;
-}
+FIXTURE_READING(inline lv_obj_t *laid_out(lv_obj_t *widget),
+    CHECK_THEN(widget, lv_obj_update_layout(widget)),
+    widget)
 
 static inline lv_obj_t *layout_page(void)
 {
@@ -99,19 +95,15 @@ FIXTURE_SEQUENCE(inline void close_panel(lv_display_t *display), display,
     lv_display_delete(display),
     stop_graphics())
 
-static inline int32_t text_width(const char *text, const lv_font_t *font)
-{
-    lv_point_t size;
-    lv_text_get_size(&size, text, font, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
-    return FIXTURE_REPLY(size.x > 0 && size.y > 0, size.x);
-}
+FIXTURE_MEASUREMENT(inline int32_t text_width(const char *text, const lv_font_t *font),
+    lv_point_t size,
+    lv_text_get_size(&size, text, font, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE),
+    FIXTURE_REPLY(size.x > 0 && size.y > 0, size.x))
 
-static inline lv_area_t widget_bounds(const lv_obj_t *widget)
-{
-    lv_area_t box;
-    lv_obj_get_coords(widget, &box);
-    return box;
-}
+FIXTURE_MEASUREMENT(inline lv_area_t widget_bounds(const lv_obj_t *widget),
+    lv_area_t box,
+    lv_obj_get_coords(widget, &box),
+    box)
 
 static inline lv_area_t panel_bounds(const lv_obj_t *widget, int32_t top)
 {
@@ -214,10 +206,7 @@ FIXTURE_PROBE(inline lv_obj_t *active_button(const char *key), visible_button(lo
 FIXTURE_ACTION(inline void send_click(lv_obj_t *target), target,
     lv_obj_send_event(target, LV_EVENT_CLICKED, NULL))
 
-#define EXPECT_CLICK(target, effect) do { \
-    send_click(target); \
-    assert((effect) && "after clicking " #target); \
-} while (0)
+#define EXPECT_CLICK(target, effect) EXPECT_AFTER(send_click(target), effect)
 
 /* Report the injected value together with the button that consumed it. */
 #define EXPECT_CLICK_WITH(target, field, value, effect) \

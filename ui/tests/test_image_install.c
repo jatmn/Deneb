@@ -168,6 +168,8 @@ static enum image_install_verdict judge(const char *name, int usign_status, cons
     return verdict;
 }
 
+#define FIXTURE_BUILD "0.0.0-test+319359d207d3"
+
 static void check_versions(void)
 {
     EXPECT_EACH_TEXT(arg, install_file_version_compare("1.2.0", arg) == 1, "1.2.1", "1.10.0");
@@ -175,7 +177,7 @@ static void check_versions(void)
     assert(install_file_version_compare("1.2.0", "1.2.0") == 0);
     assert(install_file_version_compare("1.10.0", "1.9.0") == -1);
     assert(install_file_version_compare("2.0.0", "1.999999.999999") == -1);
-    FOR_EACH_TEXT(rejected, "abcdef012345", "0.0.0-test+319359d207d3", "0.0.0-test+319359d207d3.dirty",
+    FOR_EACH_TEXT(rejected, "abcdef012345", FIXTURE_BUILD, FIXTURE_BUILD ".dirty",
                             "1.2", "1.02.0", "1.2.3-rc", "", "1000000.0.0") {
         assert(install_file_version_compare(rejected, "1.2.0") == INSTALL_FILE_VERSION_INVALID);
         assert(install_file_version_compare("1.2.0", rejected) == INSTALL_FILE_VERSION_INVALID);
@@ -184,8 +186,8 @@ static void check_versions(void)
     /* image/version.sh: a release is valid and not 0.0.0; a test build is
      * 0.0.0-test+ and 12 lowercase hex digits, then .dirty or nothing. */
     assert(install_file_version_release("1.2.0") && install_file_version_release("0.0.1"));
-    assert(!install_file_version_release("0.0.0") && !install_file_version_release("0.0.0-test+319359d207d3"));
-    EXPECT_EACH_TEXT(arg, install_file_version_test(arg), "0.0.0-test+319359d207d3", "0.0.0-test+319359d207d3.dirty");
+    assert(!install_file_version_release("0.0.0") && !install_file_version_release(FIXTURE_BUILD));
+    EXPECT_EACH_TEXT(arg, install_file_version_test(arg), FIXTURE_BUILD, FIXTURE_BUILD ".dirty");
     FOR_EACH_TEXT(other_version, "0.0.0-test+319359d207d", "0.0.0-test+319359d207d3a", "0.0.0-test+319359D207D3",
                                  "0.0.0-test+319359d207d3-dirty", "0.0.0-test+319359d207d3.dirty.dirty",
                                  "1.2.3-test+319359d207d3", "0.0.0-test+", "1.2.0")
@@ -193,7 +195,7 @@ static void check_versions(void)
     /* The version file: one version and a newline, as image/version.sh
      * writes and reads it. */
     char version[INSTALL_FILE_VERSION_SIZE];
-    FOR_EACH_TEXT(file_entry, "1.2.0\n", "0.0.0-test+319359d207d3\n", "0.0.0-test+319359d207d3.dirty\n") {
+    FOR_EACH_TEXT(file_entry, "1.2.0\n", FIXTURE_BUILD "\n", FIXTURE_BUILD ".dirty\n") {
         EXPECT_AFTER(write_text("version", file_entry), install_file_read_version("version", version));
         assert(strlen(version) + 1 == strlen(file_entry) && !strncmp(version, file_entry, strlen(version)));
     }
@@ -224,7 +226,7 @@ static void check_web_versions(void)
                       "\"newer\":1,\"same\":1,\"older\":1,\"unordered\":1}");
     const char *unordered = "{\"signed\":4,\"bad_signature\":0,\"wrong_board\":1,\"stock\":0,\"raw\":0,\"legacy\":0,"
                             "\"newer\":0,\"same\":0,\"older\":0,\"unordered\":4}";
-    FOR_EACH_TEXT(version, "0.0.0-test+319359d207d3.dirty\n", "1.02.0\n") {
+    FOR_EACH_TEXT(version, FIXTURE_BUILD ".dirty\n", "1.02.0\n") {
         write_text("version", version);
         web_scan(true, KEEP_USIGN, 0, unordered);
     }
@@ -303,21 +305,19 @@ static void check_verdicts(void)
     assert(judge("usb/update.deneb", 0, "1.10.0", "2022.4.5") == IMAGE_INSTALL_CONTROLLER);
     assert(judge("usb/update.deneb", 1, "1.10.0", "2022.4.4") == IMAGE_INSTALL_BAD_SIGNATURE);
 #else
-    assert(judge("usb/update.deneb", 0, "1.3.0", "2022.4.4") == IMAGE_INSTALL_NOT_NEWER);
-    assert(judge("usb/update.deneb", 0, "1.10.0", "2022.4.4") == IMAGE_INSTALL_NOT_NEWER);
+    EXPECT_EACH_TEXT(os, judge("usb/update.deneb", 0, os, "2022.4.4") == IMAGE_INSTALL_NOT_NEWER, "1.3.0", "1.10.0");
 #endif
     /* A test build, named 0.0.0-test+COMMIT by image/version.sh, has no
      * release version to order. */
-    FOR_EACH_TEXT(unversioned_text, "0.0.0-test+319359d207d3", "0.0.0-test+319359d207d3.dirty",
+    FOR_EACH_TEXT(unversioned_text, FIXTURE_BUILD, FIXTURE_BUILD ".dirty",
                                     "abcdef012345", "0.0.0", "", NULL)
         assert(judge("usb/update.deneb", 0, unversioned_text, "2022.4.4") == IMAGE_INSTALL_NO_VERSION);
     /* Newer controller firmware: the image cannot program it yet. */
-    assert(judge("usb/update.deneb", 0, "1.2.0", "2022.4.3") == IMAGE_INSTALL_CONTROLLER);
-    assert(judge("usb/update.deneb", 0, "1.2.0", "2022.4.5") == IMAGE_INSTALL_CONTROLLER);
+    EXPECT_EACH_TEXT(fw, judge("usb/update.deneb", 0, "1.2.0", fw) == IMAGE_INSTALL_CONTROLLER, "2022.4.3", "2022.4.5");
     /* A test image signs as 0.0.0, older than every release. */
     write_update("usb/test-build.deneb", printer_profile, "0.0.0");
     assert(judge("usb/test-build.deneb", 0, "0.0.1", "2022.4.4") == IMAGE_INSTALL_NOT_NEWER);
-    assert(judge("usb/test-build.deneb", 0, "0.0.0-test+319359d207d3", "2022.4.4") == IMAGE_INSTALL_NO_VERSION);
+    assert(judge("usb/test-build.deneb", 0, FIXTURE_BUILD, "2022.4.4") == IMAGE_INSTALL_NO_VERSION);
     AFTER_OK(unlink("usb/test-build.deneb"), write_update("usb/other.deneb", "ultimaker_other", "1.3.0"));
     EXPECT_EACH_TEXT(arg, judge("usb/other.deneb", 0, arg, "2022.4.4") == IMAGE_INSTALL_WRONG_BOARD, "1.2.0", "1.10.0");
     write_raw_openwrt("usb/openwrt.bin");
@@ -521,7 +521,7 @@ static void check_installed_version(void)
     write_text("version", "1.10.0\n");
     expect_refused_update(IMAGE_INSTALL_NOT_NEWER, NULL);
 #endif
-    FOR_EACH_TEXT(version, "0.0.0-test+319359d207d3\n", "0.0.0-test+319359d207d3.dirty\n", "0.0.0\n",
+    FOR_EACH_TEXT(version, FIXTURE_BUILD "\n", FIXTURE_BUILD ".dirty\n", "0.0.0\n",
                   "1.2.0", "1.2.0\n\n", "v1.2.0\n", "", NULL) {
         if (version)
             write_text("version", version);

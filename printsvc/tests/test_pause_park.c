@@ -393,11 +393,9 @@ static void print_reference(const char *job)
     end();
 }
 
-static void start_with_reference(const char *job)
-{
-    print_reference(job);
-    replay();
-}
+FIXTURE_SEQUENCE(void start_with_reference(const char *job), job,
+    print_reference(job),
+    replay())
 
 static void finish_and_compare(void)
 {

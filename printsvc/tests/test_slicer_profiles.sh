@@ -62,13 +62,13 @@ render() {
     case $template in
         *\"*) fail "quote in template" ;;
     esac
-    printf '%s\n' "$template" | awk -v diameter="$diameter" -v type="$type" '
+    awk -v diameter="$diameter" -v type="$type" -v bed="$bed" -v nozzle="$nozzle" '
         # A brace left in the result fails the check below.
-        function chain(body,    lead, parts, alts, rest, n, m, k, a, e, value, found) {
+        function chain(body,    lead, parts, rest, n, k, e, value, found) {
             lead = "filament_type[initial_extruder]=~/"
             value = ""
             found = 0
-            n = split(body, parts, "{elsif ")
+            n = split(body, parts, /[{]elsif /)
             for (k = 1; k <= n; k++) {
                 if (substr(parts[k], 1, length(lead)) != lead)
                     return "{"
@@ -76,12 +76,9 @@ render() {
                 e = index(rest, "/}")
                 if (!e || substr(rest, 1, e - 1) !~ /^[A-Z]+([|][A-Z]+)*$/)
                     return "{"
-                m = split(substr(rest, 1, e - 1), alts, "|")
-                for (a = 1; a <= m; a++) {
-                    if (!found && alts[a] == type) {
-                        value = substr(rest, e + 2)
-                        found = 1
-                    }
+                if (!found && type ~ ("^(" substr(rest, 1, e - 1) ")$")) {
+                    value = substr(rest, e + 2)
+                    found = 1
                 }
             }
             return value
@@ -99,20 +96,29 @@ render() {
             line = out line
             gsub(/[{]nozzle_diameter[[]initial_extruder[]][}]/, diameter, line)
             gsub(/[{]initial_extruder[}]/, "0", line)
+            gsub(/\\n/, "\n", line)
+            gsub(/[[](first_layer_bed_temperature|bed_temperature_initial_layer_single)[]]/, bed, line)
+            gsub(/[[](first_layer_temperature|nozzle_temperature_initial_layer)[]]/, nozzle, line)
+            if (line ~ /[][{}\\]/)
+                exit 1
             print line
-        }' | sed 's/\\n/\
-/g' | sed "s/\\[first_layer_bed_temperature\\]/$bed/g;
-               s/\\[first_layer_temperature\\]/$nozzle/g;
-               s/\\[bed_temperature_initial_layer_single\\]/$bed/g;
-               s/\\[nozzle_temperature_initial_layer\\]/$nozzle/g" >"$out"
-    if grep -q '[][{}\\]' "$out"; then
-        fail "unreplaced placeholder or escape in template"
-    fi
+        }' >"$out" <<EOF || fail "unreplaced placeholder or escape in template"
+$template
+EOF
 }
 
+printf 'G21\nG90\nM82\nG92 E0\nG1 Z0.2 F720\n' >"$tmp/setup.gcode"
+printf 'G1 X100 Y100 E1 F1200\n' >"$tmp/move.gcode"
+# Enough moves to put the settings in a later block of the scan.
 awk 'BEGIN { for (i = 1; i <= 400; i++)
     printf "G1 X%d Y%d E%.2f F1200\n", 100 + i % 2 * 10, 100 + int(i / 20), i * 0.33 }' \
     >"$tmp/moves.gcode"
+
+# Simulate optional slicer output with a complete 16x16 RGB PNG.
+# The top eight rows are red, the bottom eight blue.
+printf '%s\n' '; thumbnail begin 16x16 112' \
+    '; iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAGklEQVR4nGP4z8BAEiJN9agGYjUM' \
+    '; SkeNPA0Aker/AYCSZqUAAAAASUVORK5CYII=' '; thumbnail end' >"$tmp/thumbnail"
 
 # Render the start G-code for one filament type and read the job as the
 # touchscreen review does. Both slicers end a file with their settings,
@@ -122,11 +128,7 @@ check_review() {
     render "$start" 60 210 "$tmp/start.gcode" "$diameter" "$type"
     render "$end" 60 210 "$tmp/end.gcode" "$diameter" "$type"
     {
-        cat "$tmp/start.gcode"
-        printf 'G21\nG90\nM82\nG92 E0\nG1 Z0.2 F720\n'
-        # Enough moves to put the settings in a later block of the scan.
-        cat "$tmp/moves.gcode"
-        cat "$tmp/end.gcode"
+        cat "$tmp/start.gcode" "$tmp/setup.gcode" "$tmp/moves.gcode" "$tmp/end.gcode"
         printf '; start_gcode = %s\n; end_gcode = %s\n' "$start" "$end"
     } >"$tmp/review.gcode"
     "$tool" --absolute-profile "$tmp/review.gcode" >/dev/null ||
@@ -146,21 +148,10 @@ check_templates() {
         "$tool" "$tmp/end.gcode" >/dev/null || fail "$label end G-code at $temps"
         # Assemble the job without a preview. Set units and positioning
         # after the start G-code, then add one extrusion and the end G-code.
-        {
-            cat "$tmp/start.gcode"
-            printf 'G21\nG90\nM82\nG92 E0\nG1 Z0.2 F720\nG1 X100 Y100 E1 F1200\n'
-            cat "$tmp/end.gcode"
-        } >"$tmp/job.gcode"
+        cat "$tmp/start.gcode" "$tmp/setup.gcode" "$tmp/move.gcode" "$tmp/end.gcode" >"$tmp/job.gcode"
         "$tool" --absolute-profile "$tmp/job.gcode" >/dev/null ||
             fail "$label assembled job at $temps"
-        # Simulate optional slicer output with a complete 16x16 RGB PNG.
-        # The top eight rows are red, the bottom eight blue.
-        {
-            printf '%s\n' '; thumbnail begin 16x16 112' \
-                '; iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAGklEQVR4nGP4z8BAEiJN9agGYjUM' \
-                '; SkeNPA0Aker/AYCSZqUAAAAASUVORK5CYII=' '; thumbnail end'
-            cat "$tmp/job.gcode"
-        } >"$tmp/preview.gcode"
+        cat "$tmp/thumbnail" "$tmp/job.gcode" >"$tmp/preview.gcode"
         "$tool" --absolute-profile "$tmp/preview.gcode" >/dev/null ||
             fail "$label preflight with thumbnail at $temps"
         "$preview" "$tmp/preview.gcode" "$tmp/job.gcode" ||

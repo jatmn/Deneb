@@ -184,8 +184,7 @@ FIXTURE_PROBE(bool attempt(void), session_main(2, args) == 0)
 
 static void expect_probe_failure(unsigned failed_sync, const char *expected)
 {
-    syncs = 0;
-    EXPECT_AFTER(fail_sync = failed_sync, !fflush(stdout));
+    EXPECT_SAMPLES(syncs, 0, fail_sync, failed_sync, !fflush(stdout));
     int saved = dup(STDOUT_FILENO);
     FIXTURE_RESULT(FILE *result, tmpfile(), saved >= 0 && result && dup2(fileno(result), STDOUT_FILENO) == STDOUT_FILENO);
     assert(session_main(2, args) == 1 && !fflush(stdout));
@@ -223,8 +222,7 @@ static void session_tests(void)
     const char *orphan = LOGS "/." DENEB_SD_LOG_NAME ".00.tmp";
     /* If the directory becomes shared after staging, neither publish
      * nor unlink by name. Leave the staged bytes for recovery. */
-    syncs = 0;
-    EXPECT_AFTER(expose_dir = true, !attempt() && syncs == 1 && fixture_missing(CURRENT));
+    EXPECT_SAMPLES(syncs, 0, expose_dir, true, !attempt() && syncs == 1 && fixture_missing(CURRENT));
     EXPECT_AFTER(expose_dir = false, contains(orphan, "event=storage_probe"));
     assert(!chmod(LOGS, 0700) && !unlink(orphan));
     assert(!close(open(orphan, O_WRONLY | O_CREAT | O_EXCL, 0600)));
@@ -246,8 +244,7 @@ static void session_tests(void)
     EXPECT_INPUT(replace_dir, true, expect_probe_failure(0, "log_probe=unconfirmed\n"), access(CURRENT, F_OK));
     CHECK_THEN(!rmdir(LOGS) && !rename("old-dir", LOGS), replace_dir = false);
     EXPECT_INPUT(stale_at, checks + 2, expect_probe_failure(0, "log_probe=unconfirmed\n"), !ready);
-    ready = true;
-    EXPECT_AFTER(syncs = 0, attempt() && syncs == 3 && contains(CURRENT, "event=storage_probe"));
+    EXPECT_SAMPLES(ready, true, syncs, 0, attempt() && syncs == 3 && contains(CURRENT, "event=storage_probe"));
     assert(!unlink(CURRENT));
 
     /* The production writer syncs the directory at publish, even without
@@ -415,13 +412,11 @@ static void service_shutdown(void)
     CHECK_THEN(!rename("receipt", "removed"), blocked_reason = "No matching controller firmware receipt");
     EXPECT_AFTER(check_blocked_start(argv), !rename("removed", "receipt"));
     CHECK_THEN(!unlink("settings/plate-occupied") && !rmdir("settings"), blocked_reason = NULL);
-    fail_queue = false;
-    EXPECT_AFTER(ready = false, !deneb_diagnostics_log_open(NULL));
+    EXPECT_SAMPLES(fail_queue, false, ready, false, !deneb_diagnostics_log_open(NULL));
     finish_writer();
     assert(!fflush(stderr) && contains("startup", "cannot save diagnostics") && access(CURRENT, F_OK));
     assert(!contains("startup", "microSD diagnostics writable"));
-    ready = true;
-    EXPECT_AFTER(dry_run = true, !service_main(2, argv) && !deneb_sd_log_running());
+    EXPECT_SAMPLES(ready, true, dry_run, true, !service_main(2, argv) && !deneb_sd_log_running());
     CHECK_THEN(motion_opens == 1 && !unlink("receipt"), wait_for(&writer_done));
     assert(!fflush(stderr) && dup2(saved, STDERR_FILENO) >= 0 && !close(saved));
     assert(contains("startup", "microSD diagnostics writable") && !unlink("startup"));
@@ -477,8 +472,7 @@ static void receiver_recovery(void)
 {
     unsigned descriptors = open_fds(), before = starts;
     deneb_status_t status = {0};
-    test_time = 300;
-    fail_receive = 2; /* Lose the status after receiving log_open. */
+    SAMPLE_PAIR(test_time, 300, fail_receive, 2); /* Lose the status after receiving log_open. */
     assert(!deneb_diagnostics_log_open(NULL));
     test_time = 355; /* An unchanged status would normally be suppressed until 415. */
     deneb_diagnostics_log_status(&status, 0);

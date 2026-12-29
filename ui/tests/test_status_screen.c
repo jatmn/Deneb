@@ -77,17 +77,14 @@ ssize_t __wrap_sendto(int fd STUB_UNUSED, const void *buf, size_t len, int flags
     return (ssize_t)len;
 }
 
-static void flush_frame(lv_display_t *display, const lv_area_t *area STUB_UNUSED, uint8_t *pixels STUB_UNUSED)
-{
-    COUNT_EVENT(flushes, lv_tick_inc(flush_delay));
-    DRIVE_VALUE(flush_delay, 0, lv_display_flush_ready(display));
-}
+FIXTURE_SEQUENCE(void flush_frame(lv_display_t *display, const lv_area_t *area STUB_UNUSED, uint8_t *pixels STUB_UNUSED),
+    display,
+    COUNT_EVENT(flushes, lv_tick_inc(flush_delay)),
+    DRIVE_VALUE(flush_delay, 0, lv_display_flush_ready(display)))
 
-static void tick(lv_display_t *display)
-{
-    advance_ui(250);
-    lv_refr_now(display);
-}
+FIXTURE_SEQUENCE(void tick(lv_display_t *display), display,
+    advance_ui(250),
+    lv_refr_now(display))
 
 /* Look up the requested label after the refresh has rebuilt the page. */
 #define EXPECT_TICK_LABEL(display, label, expected) do { \
@@ -279,12 +276,10 @@ static lv_obj_t *open_refusal(void)
     return FIXTURE_REPLY(lv_obj_get_y(ack) + lv_obj_get_height(ack) <= lv_obj_get_content_height(page), ack);
 }
 
-static lv_obj_t *acknowledge_refusal(int result)
-{
-    lv_obj_t *ack = open_refusal();
-    DRIVE_VALUE(ack_result, result, send_click(ack));
-    return ack;
-}
+FIXTURE_MEASUREMENT(lv_obj_t *acknowledge_refusal(int result),
+    lv_obj_t *ack = open_refusal(),
+    DRIVE_VALUE(ack_result, result, send_click(ack)),
+    ack)
 
 static void check_refusal(lv_display_t *display)
 {
@@ -326,12 +321,10 @@ static void check_refusal(lv_display_t *display)
 
 
 /* One pass of the panel loop, then the pages' own refresh. */
-static bool poll_fault(lv_display_t *display)
-{
-    bool moved = fault_screen_poll(screen_mgr_current_name());
-    tick(display);
-    return moved;
-}
+FIXTURE_MEASUREMENT(bool poll_fault(lv_display_t *display),
+    bool moved = fault_screen_poll(screen_mgr_current_name()),
+    tick(display),
+    moved)
 
 static lv_indev_state_t finger = LV_INDEV_STATE_RELEASED;
 FIXTURE_ACTION(void read_finger(lv_indev_t *input STUB_UNUSED, lv_indev_data_t *data), data,

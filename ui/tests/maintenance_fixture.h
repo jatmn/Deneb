@@ -28,18 +28,14 @@ static inline void start_maintenance_ui(void)
     open_test_screen(&home);
 }
 
-static inline void write_fixture(const char *name, const void *bytes, size_t length)
-{
-    assert(name && length <= SSIZE_MAX && (bytes || !length));
-    int fd = open(name, O_CREAT | O_WRONLY | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0600);
-    fixture_write_fd(fd, bytes, length);
-}
+FIXTURE_SEQUENCE(inline void write_fixture(const char *name, const void *bytes, size_t length),
+    name && length <= SSIZE_MAX && (bytes || !length),
+    int fd = open(name, O_CREAT | O_WRONLY | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0600),
+    fixture_write_fd(fd, bytes, length))
 
-static inline void script(const char *name, const char *body)
-{
-    char *text = fixture_text(1024, "#!/bin/sh\n%s", body);
-    EXPECT_AFTER(write_fixture(name, text, strlen(text)), !chmod(name, 0700));
-}
+FIXTURE_SEQUENCE(inline void script(const char *name, const char *body), name && body,
+    char *text = fixture_text(1024, "#!/bin/sh\n%s", body),
+    EXPECT_AFTER(write_fixture(name, text, strlen(text)), !chmod(name, 0700)))
 
 #ifdef DENEB_RESET_INPUT
 static inline void button(int value, unsigned elapsed)

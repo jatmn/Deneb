@@ -68,11 +68,9 @@ int __wrap_getifaddrs(struct ifaddrs **all)
 }
 void __wrap_freeifaddrs(struct ifaddrs *all) { assert(all); }
 
-static void await_result(const char *key)
-{
-    const char *done = locale_get(key);
-    EXPECT_AFTER(STEP_WHILE(100, !visible_label(done), tick_after_worker(10000, 210)), visible_label(done));
-}
+FIXTURE_SEQUENCE(void await_result(const char *key), key,
+    const char *done = locale_get(key),
+    EXPECT_AFTER(STEP_WHILE(100, !visible_label(done), tick_after_worker(10000, 210)), visible_label(done)))
 
 FIXTURE_ACTION(void wait_ms(int ms), ms > 0 && ms % 100 == 0,
     RUN_STEPS(ms / 100, advance_ui(100)))

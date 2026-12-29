@@ -22,13 +22,13 @@ done
 accept_fixture source --source "$VALID_SOURCE"
 
 reject_edit() {
-    reject_copy "$1" "rejects_$1" --source "$VALID_SOURCE" edit_source "$@"
+    reject_copy --source "$VALID_SOURCE" rejects_ "$1" edit_source "$@"
 }
 edit_source() {
     case $3 in
-        append) printf '%s\n' "$4" >> "$2" ;;
+        append) append_lines "$2" "$4" ;;
         replace) printf '%s\n' "$4" > "$2" ;;
-        omit) sed "/$4/d" "$VALID_SOURCE/$2" > "$2" ;;
+        omit) omit_lines "$2" "$4" ;;
         append_fn) printf 'const char *bad_%s(void) { return %s; }\n' "$4" "$5" >> "$2" ;;
         sed) sed "$4" "$VALID_SOURCE/$2" > "$2" ;;
         *) echo "Unknown fixture edit: $3" >&2; exit 1 ;;
