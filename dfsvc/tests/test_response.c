@@ -217,8 +217,7 @@ static void test_plate_removal(void)
     assert(build_status_response(out, sizeof(out)));
     assert(strstr(out, "\"status\":\"printing\"") && strstr(out, "\"print_jobs\":[]"));
     assert(!df_printer_is_idle());
-    assert(!df_printer_is_idle());
-    assert(df_printer_is_idle());
+    EXPECT_FLAG(df_printer_is_idle(), false, df_printer_is_idle());
     CHECK_THEN(df_printer_is_idle(), finish_replies(pid));
 }
 
@@ -277,8 +276,7 @@ static int fixture_ssl_write(mbedtls_ssl_context *ssl STUB_UNUSED, const unsigne
 
 static psa_status_t fixture_generate_random(uint8_t *out, size_t len)
 {
-    assert(len == 4);
-    ++masks;
+    CHECK_THEN(len == 4, ++masks);
     for (size_t i = 0; i < len; i++)
         out[i] = (uint8_t)(17 * masks + 41 * i);
     return PSA_SUCCESS;
@@ -403,8 +401,7 @@ static void check_update_rpc(void *peer)
     assert(strstr(target, "coordinator::digitalfactory::handling@execute|D") == target);
     assert(zmq_msg_recv(&message, peer, 0) > 0 && !zmq_msg_more(&message));
     mp_reader_t payload = {zmq_msg_data(&message), zmq_msg_size(&message), 0};
-    assert(!mp_skip_value(&payload) && payload.pos == payload.len);
-    assert(!zmq_msg_close(&message));
+    EXPECT_FLAG(!mp_skip_value(&payload) && payload.pos == payload.len, true, !zmq_msg_close(&message));
 }
 
 static void test_firmware_action(void)
@@ -594,6 +591,5 @@ int main(void)
     test_action_confirmation();
     test_printer_rename();
     test_firmware_action();
-    assert(chdir("/") == 0 && rmdir(dir) == 0);
-    return 0;
+    return finish_workdir("/", dir, NULL);
 }

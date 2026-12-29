@@ -91,6 +91,14 @@ static void expect_status(uint32_t at, bool can_connect, bool can_disconnect,
     EXPECT_PATH_INFO("uci-calls", calls, calls.st_size == lookup_calls);
 }
 
+#define EXPECT_BLOCKED_DISCONNECT(commands) \
+    EXPECT_CLICK(confirm_button, lv_obj_is_disabled(confirm_button) && manual_commands == (commands))
+
+#define EXPECT_REPORT(report, at, connect, disconnect, text, calls) do { \
+    write_file(DF_STATUS_FILE, report); \
+    expect_status(at, connect, disconnect, text, calls); \
+} while (0)
+
 static void check_connect_timeout(void)
 {
     assert(setenv("PATH", ".:/bin:/usr/bin", 1) == 0);
@@ -187,13 +195,11 @@ int main(int argc, char **argv)
     assert(display && locale_init("en") == 0 && df_create());
     const char *unknown = locale_get("digital_factory.unknown");
     expect_status(1000, true, false, unknown, 1);
-    write_file(DF_STATUS_FILE, "old_state=connected\n");
-    expect_status(1100, true, false, unknown, 1);
+    EXPECT_REPORT("old_state=connected\n", 1100, true, false, unknown, 1);
     assert(unlink(DF_STATUS_FILE) == 0);
 
     assert(manual_commands == 0);
-    write_file(DF_STATUS_FILE, "status=error reason=timeout\n");
-    expect_status(1300, true, false, "Request unconfirmed", 1);
+    EXPECT_REPORT("status=error reason=timeout\n", 1300, true, false, "Request unconfirmed", 1);
     assert(label_reads(lv_obj_get_child(connect_button, 0), "Retry connection"));
     EXPECT_CLICK(connect_button, manual_commands == 1);
     expect_status(1400, false, false, locale_get("digital_factory.requesting_pin"), 1);
@@ -201,8 +207,7 @@ int main(int argc, char **argv)
     lv_obj_delete(df_screen);
     EXPECT_AFTER(df_destroy(), df_create());
     expect_status(1500, false, false, locale_get("digital_factory.request_running"), 1);
-    write_file(DF_STATUS_FILE, "state=enter_pin\n");
-    expect_status(1700, false, false, "Request unconfirmed", 1);
+    EXPECT_REPORT("state=enter_pin\n", 1700, false, false, "Request unconfirmed", 1);
     assert(strcmp(lv_label_get_text(info_label), "Enter in Digital Factory"));
     write_file(DF_STATUS_FILE, "accepted=1 state=enter_pin pin=4321\r\nstate=connected\n");
     assert(rmdir(DF_LOCK_DIR) == 0);
@@ -235,18 +240,15 @@ int main(int argc, char **argv)
 
     /* A changed report invalidates the offer even if the status changes back. */
     send_click(disconnect_button);
-    write_file(DF_STATUS_FILE, "state=reconnecting\n");
-    expect_status(9000, true, true, locale_get("digital_factory.status_reconnecting"), 1);
+    EXPECT_REPORT("state=reconnecting\n", 9000, true, true, locale_get("digital_factory.status_reconnecting"), 1);
     write_live_report();
-    EXPECT_CLICK(confirm_button,
-                 lv_obj_is_disabled(confirm_button) && manual_commands == 2);
+    EXPECT_BLOCKED_DISCONNECT(2);
     send_click(cancel_button);
 
     /* The lock can arrive after the last refresh and before the tap. */
     send_click(disconnect_button);
     assert(mkdir(DF_LOCK_DIR, 0700) == 0);
-    EXPECT_CLICK(confirm_button,
-                 lv_obj_is_disabled(confirm_button) && manual_commands == 2);
+    EXPECT_BLOCKED_DISCONNECT(2);
     write_file(DF_STATUS_FILE, "");
     send_click(cancel_button);
     expect_status(9500, false, false, locale_get("digital_factory.request_running"), 1);
@@ -266,8 +268,7 @@ int main(int argc, char **argv)
     /* A cached binding alone cannot authorize a disconnect. */
     send_click(disconnect_button);
     assert(unlink("binding") == 0);
-    EXPECT_CLICK(confirm_button,
-                 lv_obj_is_disabled(confirm_button) && manual_commands == 2);
+    EXPECT_BLOCKED_DISCONNECT(2);
     send_click(cancel_button);
     write_file("binding", "bound");
     expect_status(25000, true, true, unknown, 6);
@@ -282,8 +283,7 @@ int main(int argc, char **argv)
     assert(bridge_is_busy());
 
     /* Redirecting the command output clears the marker before UCI is updated. */
-    write_file(DF_STATUS_FILE, "");
-    expect_status(27000, false, false, pending, 7);
+    EXPECT_REPORT("", 27000, false, false, pending, 7);
 
     assert(unlink("binding") == 0);
     write_file(DF_STATUS_FILE, "state=disconnected\n");

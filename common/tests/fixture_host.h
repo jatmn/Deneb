@@ -370,8 +370,7 @@ checked_text(char *out, size_t size, const char *format, ...)
     va_start(args, format);
     int length = vsnprintf(out, size, format, args);
     va_end(args);
-    assert(length >= 0 && (size_t)length < size);
-    return out;
+    return FIXTURE_REPLY(length >= 0 && (size_t)length < size, out);
 }
 
 /* Scratch text lives until the end of the calling block. Use fixture_format
@@ -382,8 +381,7 @@ checked_text(char *out, size_t size, const char *format, ...)
 /* Some callers also need the emitted byte count for the next write. */
 static inline int fixture_count(int length, size_t size)
 {
-    assert(length > 0 && (size_t)length < size);
-    return length;
+    return FIXTURE_REPLY(length > 0 && (size_t)length < size, length);
 }
 
 #define fixture_length(array, ...) \
@@ -426,14 +424,21 @@ static inline void prepend_tools(const char *dir, const char *path)
 
 static inline char *checked_dir(char *dir)
 {
-    assert(dir);
-    return dir;
+    return FIXTURE_REPLY(dir, dir);
 }
 
 static inline char *enter_workdir(char *dir)
 {
-    assert(!chdir(dir));
-    return dir;
+    return FIXTURE_REPLY(!chdir(dir), dir);
+}
+
+/* A successful fixture must leave no files behind. Absolute workdirs
+ * exit via "/", relative ones via "..". Remove any last file inside. */
+static inline int finish_workdir(const char *parent, const char *dir, const char *last_file)
+{
+    EXPECT_WHEN(last_file, !unlink(last_file));
+    CLEAN_PATHS({chdir, parent}, {rmdir, dir});
+    return 0;
 }
 
 static inline pid_t fixture_fork(void)
@@ -485,8 +490,7 @@ static inline int fixture_descriptor(int fd, const char *operation, const char *
 {
     if (fd < 0)
         fprintf(stderr, "%s:%d: %s returned %d\n", file, line, operation, fd);
-    assert(fd >= 0);
-    return fd;
+    return FIXTURE_REPLY(fd >= 0, fd);
 }
 
 /* Diagnose delayed I/O errors separately from the final operation. An
@@ -537,8 +541,7 @@ static inline FILE *fixture_scratch(void)
 /* Acquire the competing writer before asking the service to use the resource. */
 static inline int hold_exclusive(int fd)
 {
-    assert(fd >= 0 && !flock(fd, LOCK_EX | LOCK_NB));
-    return fd;
+    return FIXTURE_REPLY(fd >= 0 && !flock(fd, LOCK_EX | LOCK_NB), fd);
 }
 
 static inline FILE *fixture_stream(const char *path, const char *mode)

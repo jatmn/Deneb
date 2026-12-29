@@ -512,8 +512,7 @@ static void select_during_pause(void)
     EXPECT_SCREEN(screen_print.refresh(), label_reads(preview_label, "match.gcode"));
     FOR_EACH_TEXT(other, "print.pause", "print.resume", "print.stop", "menu.material")
         assert(!shown(locale_get(other)));
-    observed.is_paused = false;
-    EXPECT_SCREEN(screen_print.refresh(), !strcmp(selected_path, "usb/match.gcode"));
+    EXPECT_SCREEN_WITH(observed.is_paused, false, screen_print.refresh(), !strcmp(selected_path, "usb/match.gcode"));
 }
 
 static void open_file(const char *name)
@@ -642,8 +641,7 @@ static void check_ended_start(void)
         start_file("match.gcode");
         observed.is_printing = !paused;
         observed.is_paused = paused;
-        EXPECT_SCREEN(INPUT_STEP(observed.connected, false, refresh_page()), names_start());
-        observed.connected = true;
+        EXPECT_SCREEN_OVERRIDE(observed.connected, false, true, refresh_page(), names_start());
         EXPECT_AFTER(refresh_page(), showing("menu.status") && screen_mgr_depth() == depth);
         assert(!started.timer);
         observed = idle;
@@ -654,8 +652,7 @@ static void check_ended_start(void)
     for (int cleared = 0; cleared <= 1; ++cleared) {
         observed.has_error = true;
         start_file("match.gcode");
-        EXPECT_SCREEN(INPUT_STEP(observed.has_error, !cleared, refresh_page()), names_start());
-        observed.has_error = cleared;
+        EXPECT_SCREEN_OVERRIDE(observed.has_error, !cleared, cleared, refresh_page(), names_start());
         observed.is_printing = !cleared;
         EXPECT_AFTER(refresh_page(), showing(cleared ? "menu.print" : "menu.status"));
         assert(!cleared || !shown(starting));
@@ -687,8 +684,7 @@ static void change_material_first(const char *file, const char *before, const ch
     unsigned sent = sent_jobs;
     click(locale_get("print.start"));
     EXPECT_SCREEN(click(locale_get("material.change")), showing("menu.material"));
-    assert(screen_mgr_depth() == depth + 1 && preview_fd < 0);
-    write_text("material", after);
+    CHECK_THEN(screen_mgr_depth() == depth + 1 && preview_fd < 0, write_text("material", after));
     EXPECT_SCREEN(click(LV_SYMBOL_LEFT), showing("print.review") && !strcmp(selected_path, file));
     EXPECT_BUTTON("print.start", !shown(locale_get("menu.material")) && !shown(locale_get("material.change")));
     assert(shown(locale_get("status.nozzle")));
@@ -806,8 +802,7 @@ static void check_folders(const char *pla)
     CHECK_THEN(!unlink("usb/Parts") && !rename("usb/moved", "usb/Parts"), click(locale_get("print.review")));
     EXPECT_BUTTON("print.start", sent_jobs == before + 1 && !strcmp(selected_path, "usb/Parts/Blue/match.gcode"));
     EXPECT_SCREEN(click_and_wait_for_files(LV_SYMBOL_UP), !selected_path[0] && shown("Blue"));
-    EXPECT_SCREEN(click_and_wait_for_files(LV_SYMBOL_UP), shown("Parts") && !shown(LV_SYMBOL_UP));
-    screen_mgr_pop();
+    EXPECT_AND_POP(click_and_wait_for_files(LV_SYMBOL_UP), shown("Parts") && !shown(LV_SYMBOL_UP));
     assert(!unlink("usb/link") && !unlink("usb/Parts/Blue/match.gcode"));
     assert(!unlink("usb/Parts/Blue/model.ufp") && !rmdir("usb/Parts/Blue") && !rmdir("usb/Parts"));
 }
@@ -829,8 +824,7 @@ static void check_hidden(void)
 
     hidden_folder = hidden_file = 0;
     open_print_files(NULL);
-    assert(file_count == visible + 2 && shown("System Volume Information") && shown("hidden.gcode"));
-    screen_mgr_pop();
+    CHECK_AND_POP(file_count == visible + 2 && shown("System Volume Information") && shown("hidden.gcode"));
 
     for (int i = 0; i < 2; ++i) {
         unreadable = inode(i ? "usb/System Volume Information" : "usb/hidden.gcode");
@@ -1056,8 +1050,7 @@ static void check_plain_copy(void)
 {
     unsigned before = sent_jobs;
     const char *path = DENEB_PRINT_JOB_SPOOL_DIR "/Macro Lens Cap.gcode";
-    assert(!mkdir("local", 0700) && !mkdir("usb/Parts", 0700));
-    write_text("receipt", "approved");
+    CHECK_THEN(!mkdir("local", 0700) && !mkdir("usb/Parts", 0700), write_text("receipt", "approved"));
     FIXTURE_RESULT(FILE *file, fopen("usb/Parts/Macro Lens Cap.gcode", "w"), file && fputs("G1 X1\n", file) >= 0);
     EXPECT_RANGE(int, i, 0, 24000, fputs("G1 X2\n", file) >= 0);
     AFTER_OK(fclose(file), open_print_files("Parts"));
@@ -1101,8 +1094,7 @@ static void check_saved_jobs(void)
 {
     unsigned before = sent_jobs;
     const char *path = DENEB_PRINT_JOB_SPOOL_DIR "/Macro Lens Cap.gcode";
-    assert(!mkdir("local", 0700) && !mkdir(DENEB_PRINT_JOB_SPOOL_DIR, 0700));
-    write_text("receipt", "accepted");
+    CHECK_THEN(!mkdir("local", 0700) && !mkdir(DENEB_PRINT_JOB_SPOOL_DIR, 0700), write_text("receipt", "accepted"));
     write_text(path, "G1 X1\n");
     write_text(DENEB_PRINT_JOB_SPOOL_DIR "/.temp.gcode", "G1 X1\n");
     write_text(DENEB_PRINT_JOB_SPOOL_DIR "/file.ufp", "archive");
@@ -1154,8 +1146,7 @@ static void check_saved_jobs(void)
     review_file_row("Macro Lens Cap.gcode");
     check_unconfirmed_material();
     before += 2;
-    EXPECT_SCREEN(click_and_wait_for_files(LV_SYMBOL_USB), !*selected_path && shown("nozzle.gcode"));
-    screen_mgr_pop();
+    EXPECT_AND_POP(click_and_wait_for_files(LV_SYMBOL_USB), !*selected_path && shown("nozzle.gcode"));
     assert(!unlink("receipt") && !unlink("old-receipt") && !unlink("previous"));
     assert(!unlink(DENEB_PRINT_JOB_SPOOL_DIR "/link.gcode"));
     assert(!unlink(DENEB_PRINT_JOB_SPOOL_DIR "/.temp.gcode"));
@@ -1250,8 +1241,7 @@ static void replace_before_delete(const char *name, const char *path, const char
 static void check_delete(void)
 {
     unsigned before = sent_jobs, checks = idle_checks;
-    assert(!mkdir("local", 0700) && !mkdir(DENEB_PRINT_JOB_SPOOL_DIR, 0700));
-    write_text("receipt", "accepted");
+    CHECK_THEN(!mkdir("local", 0700) && !mkdir(DENEB_PRINT_JOB_SPOOL_DIR, 0700), write_text("receipt", "accepted"));
     write_text(KEEP, "G1 X1\n;TIME:60\n");
     write_text(BRACKET, "G1 X1\n");
 
@@ -1396,8 +1386,7 @@ static void check_pages(const char *dir)
                "'-q -P '*' set " DENEB_PROFILE_NOZZLE_MATERIAL_KEY "=') : > staged ;;\n"
                "'-q -p '*' commit " DENEB_PROFILE_CONFIG "') mv staged older ;;\n"
                "*) exit 1 ;;\nesac\n");
-    assert(!chmod("uci", 0700));
-    write_text("material", pla);
+    AFTER_OK(chmod("uci", 0700), write_text("material", pla));
     write_text("nozzle", "0.4\n");
     write_text("older", "");
     assert(!mkdir("usb", 0700));

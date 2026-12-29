@@ -78,11 +78,9 @@ static const char *logd_message(const char *line)
 static void check_log_header(void)
 {
     FIXTURE_OUTPUT(char header[64], ui_watch_log_header(header, sizeof(header), 1234, 0) == 36);
-    assert(!strcmp(header, "<28>Jan  1 00:00:00 deneb-ui[1234]: "));
-    assert(!strcmp(logd_message(header), "deneb-ui[1234]: "));
+    EXPECT_STRING(header, "<28>Jan  1 00:00:00 deneb-ui[1234]: ", !strcmp(logd_message(header), "deneb-ui[1234]: "));
     assert(ui_watch_log_header(header, sizeof(header), 12, 1767225599) > 0);
-    assert(!strcmp(header, "<28>Dec 31 23:59:59 deneb-ui[12]: "));
-    assert(!strcmp(logd_message(header), "deneb-ui[12]: "));
+    EXPECT_STRING(header, "<28>Dec 31 23:59:59 deneb-ui[12]: ", !strcmp(logd_message(header), "deneb-ui[12]: "));
     assert(strcmp(logd_message("<28>deneb-ui[1234]: slow page 300 ms"), "deneb-ui[1234]: slow page 300 ms"));
 }
 
@@ -258,8 +256,7 @@ uint32_t lv_timer_handler(void)
         return 3;
     }
     if (first_poll_cost_ms > 50 && status_polls == 1) {
-        assert(now_ms - start_ms == first_poll_cost_ms);
-        assert(sleeps == 0);
+        EXPECT_FLAG(now_ms - start_ms == first_poll_cost_ms, true, sleeps == 0);
     }
     return lvgl_delay_ms;
 }

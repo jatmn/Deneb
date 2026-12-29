@@ -239,8 +239,7 @@ static void check_shutdown(const char *line)
     static const char *const lines[] = {"M401", "M104 S0", "M140 S0"};
     if (svc.status.state != DENEB_PRINT_STATE_ERROR || (!c.shutdown && strcmp(line, lines[0])))
         return;
-    assert(!strcmp(line, c.shutdown < 3 ? lines[c.shutdown] : "M105"));
-    c.shutdown += c.shutdown < 3;
+    CHECK_THEN(!strcmp(line, c.shutdown < 3 ? lines[c.shutdown] : "M105"), c.shutdown += c.shutdown < 3);
 }
 
 static void controller_run(void)
@@ -329,8 +328,7 @@ static void start_service(void)
     c.nozzle = c.bed = 20;
     c.flow = 1;
     c.released = true;
-    assert(!socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0, wire));
-    c.fd = wire[1];
+    AFTER_OK(socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0, wire), c.fd = wire[1]);
     init_with_controller(&svc, wire[0]);
 }
 
@@ -390,8 +388,7 @@ static void resume_job(void)
 /* A job line can arrive in the same turn that motion returns to printing. */
 static void transition(int turn, bool allow_fault)
 {
-    assert(turn < 20000);
-    now_ms += 50;
+    CHECK_THEN(turn < 20000, now_ms += 50);
     c.nozzle = toward(c.nozzle, c.nozzle_target > 0 ? c.nozzle_target : 20, 10, 2);
     (void)deneb_print_service_poll_motion(&svc);
     assert(allow_fault || svc.status.state != DENEB_PRINT_STATE_ERROR);
@@ -476,8 +473,7 @@ static void check_pause(float lift_to, float pulled_back)
     assert(fabsf(c.most_filament - at[E] - pulled_back) < 0.001f);
     assert(c.nozzle_target == 0 && svc.status.head_t_set == 0 && c.bed_target == 60);
     assert(svc.status.bed_t_set == 60 && !c.released && !c.stop_count);
-    assert(c.lowest_travel >= lift_to - 0.001f);
-    assert(c.lowest_travel >= fminf(c.printed + 10, 205) - 0.001f);
+    EXPECT_FLAG(c.lowest_travel >= lift_to - 0.001f, true, c.lowest_travel >= fminf(c.printed + 10, 205) - 0.001f);
 }
 
 #define HEAT "M140 S60\nM109 S210\n"
@@ -876,8 +872,7 @@ static bool trouble_at(trouble_t what, bool resuming, int n)
     } else if (c.fd < 0) {
         /* Closed right after the last reply: the step itself is complete,
          * and the next command finds out. */
-        assert(c.job_lines == lines);
-        assert(!request("ABORT", reply, sizeof(reply)));
+        EXPECT_RESULT(c.job_lines, lines, !request("ABORT", reply, sizeof(reply)));
         RUN_UNTIL(svc.status.state == DENEB_PRINT_STATE_ERROR);
         check_fault(lines);
     } else if (hit) {

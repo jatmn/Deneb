@@ -198,14 +198,26 @@ static inline void send_click(lv_obj_t *target)
 #define CHECK_SCREEN(condition, when, expected) do { \
     if (!(condition)) { \
         const char *page_name = screen_mgr_current_name(); \
-        fprintf(stderr, "%s:%d: %s on screen %s (depth %d), expected %s\n", \
-                __FILE__, __LINE__, when, page_name ? page_name : "(unnamed)", screen_mgr_depth(), expected); \
+        fprintf(stderr, "%s:%d: %s: %s on screen %s (depth %d), expected %s\n", \
+                __FILE__, __LINE__, __func__, when, page_name ? page_name : "(unnamed)", screen_mgr_depth(), expected); \
         abort(); \
     } \
 } while (0)
 #define EXPECT_SCREEN(action, effect) do { \
     action; \
     CHECK_SCREEN((effect), "after " #action, #effect); \
+} while (0)
+#define EXPECT_SCREEN_WITH(field, value, action, effect) \
+    EXPECT_SCREEN(INPUT_STEP(field, value, action), effect)
+#define EXPECT_SCREEN_OVERRIDE(field, value, reset, action, effect) do { \
+    EXPECT_SCREEN_WITH(field, value, action, effect); \
+    (field) = (reset); \
+} while (0)
+
+/* Check the page reached by a last interaction before leaving it. */
+#define EXPECT_AND_POP(action, effect) do { \
+    EXPECT_SCREEN(action, effect); \
+    screen_mgr_pop(); \
 } while (0)
 #define CHECK_AND_POP(check) do { \
     CHECK_SCREEN((check), "before pop", #check); \

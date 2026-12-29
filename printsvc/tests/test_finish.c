@@ -141,8 +141,7 @@ static void check_stop(double nozzle, double cut, double flow)
             assert(fake_find(&f, stop, "M401") < f.count);
             assert(!strcmp(f.log[f.count - 1], "M84") && !f.relative && !f.relative_e);
         }
-        assert(fabs(f.fed - 1500) < 0.001);
-        assert(!complete || !f.flow); /* the next job starts with all of it */
+        EXPECT_FLAG(fabs(f.fed - 1500) < 0.001, true, !complete || !f.flow); /* the next job starts with all of it */
         fake_stop(&f, &svc);
     }
     assert(pulled == (nozzle >= 190));
@@ -188,6 +187,5 @@ int main(void)
         check_stop(210, 4, flow);
         check_stop(180, 0, flow);
     }
-    assert(!unlink(path) && !chdir("..") && !rmdir(dir));
-    return 0;
+    return finish_workdir("..", dir, path);
 }

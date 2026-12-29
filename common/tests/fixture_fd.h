@@ -44,8 +44,7 @@ static inline unsigned count_fd_entries(bool include_dot_entries)
             ++count;
     }
     assert(!errno);
-    assert(!closedir(dir));
-    return count;
+    return FIXTURE_REPLY(!closedir(dir), count);
 }
 
 static inline void put_at(int dir, const char *name, const char *text)

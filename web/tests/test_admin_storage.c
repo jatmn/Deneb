@@ -17,11 +17,9 @@ int api_auth_is_setup_complete(void) { return 1; }
 
 int deneb_sd_acquire_action(deneb_sd_lease_t *lease, bool enroll)
 {
-    assert(!enroll);
-    ++acquisitions;
+    CHECK_THEN(!enroll, ++acquisitions);
     if (lease_result) return lease_result;
-    assert(volume < 0);
-    volume = checked_fd(open(".", O_RDONLY | O_DIRECTORY | O_CLOEXEC));
+    CHECK_THEN(volume < 0, volume = checked_fd(open(".", O_RDONLY | O_DIRECTORY | O_CLOEXEC)));
     lease->volume = volume;
     lease->lock = open(".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     return FIXTURE_REPLY(lease->lock >= 0 && !flock(lease->lock, LOCK_SH | LOCK_NB), 0);
@@ -97,8 +95,7 @@ static void check_files(void)
     during_read = NORMAL;
     select_file(&resp);
     api_print_upload_t saved = { .volume_fd = open(".", O_RDONLY | O_DIRECTORY), .spool_fd = -1 };
-    assert(saved.volume_fd >= 0);
-    assert(api_admin_prepare_reprint(resp.file_request, &saved, &resp));
+    EXPECT_FLAG(saved.volume_fd >= 0, true, api_admin_prepare_reprint(resp.file_request, &saved, &resp));
     assert(api_upload_spool_reprint_current(&saved));
     /* The public path still reaches the same file through this alias,
      * but the spool is no longer the directory we locked by that name. */
@@ -127,8 +124,7 @@ static void check_files(void)
     FIXTURE_RESULT(int job, open(".", O_DIRECTORY | O_RDONLY), job >= 0 && !flock(job, LOCK_SH));
     for (int attempt = 0; attempt < 3; ++attempt) {
         if (attempt == 1) {
-            assert(!close(job));
-            approved = false;
+            AFTER_OK(close(job), approved = false);
         } else if (attempt == 2) {
             approved = true;
             EXPECT_RESULT(rename("receipt", "old"), 0, !close(open("receipt", O_CREAT | O_WRONLY, 0600)));
@@ -154,8 +150,7 @@ static void check_files(void)
 #define LEFTOVER DENEB_PRINT_JOB_SPOOL_NAME "/.upload-abc123"
 int __wrap_fstatvfs(int fd, struct statvfs *fs)
 {
-    assert(volume >= 0 && fd == volume);
-    ++readings;
+    CHECK_THEN(volume >= 0 && fd == volume, ++readings);
     if (stat_error) return -1;
     /* An interrupted upload uses the last free blocks. */
     unsigned available = access(LEFTOVER "/job", F_OK) ? free_blocks : 0;

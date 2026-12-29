@@ -39,8 +39,7 @@ ssize_t __wrap_sendto(int fd STUB_UNUSED, const void *buf, size_t len, int flags
     memcpy(line, (const char *)buf + header, len - (size_t)header);
     line[len - (size_t)header] = '\0';
     assert(sscanf(line, "slow command %u ms%n", &elapsed, &end) == 1 && elapsed >= 250);
-    assert(end > 0 && !line[end]);
-    slow_commands++;
+    CHECK_THEN(end > 0 && !line[end], slow_commands++);
     return (ssize_t)len;
 }
 #endif
@@ -80,8 +79,7 @@ static const struct {
 void api_http_set_body(http_response_t *resp, const char *data, size_t len)
 {
     assert(published_preview && data == (const char *)published_preview->bmp);
-    assert(len == sizeof(published_preview->bmp));
-    resp->body = (char *)published_preview->bmp;
+    CHECK_THEN(len == sizeof(published_preview->bmp), resp->body = (char *)published_preview->bmp);
     resp->body_len = len;
 }
 
@@ -808,8 +806,7 @@ static void test_worst_case_status_event(void)
     backend_zmq_get_printer_status_response(&response);
     response.profile.material_guid = DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID;
     assert(deneb_printer_status_response_format_um_root(&response, rest, sizeof(rest)) > 0);
-    assert(strstr(rest, "\"job_run\":\"18446744073709551615\","));
-    state = saved;
+    CHECK_THEN(strstr(rest, "\"job_run\":\"18446744073709551615\","), state = saved);
     backend_route = saved_route;
 }
 
@@ -1146,8 +1143,7 @@ static void *serve_cancel(void *peer)
         "{\"status\":\"stale\",\"message\":\"Printer is busy\"}",
         "{\"status\":\"ok\",\"message\":\"idle\"}"
     ) {
-        expect_frame(peer, "CHECK_IDLE<{}");
-        assert(deneb_pending_job_file_lock(DENEB_PENDING_JOB_PATH) < 0);
+        EXPECT_AFTER((expect_frame(peer, "CHECK_IDLE<{}")), deneb_pending_job_file_lock(DENEB_PENDING_JOB_PATH) < 0);
         assert(zmq_send(peer, reply, strlen(reply), 0) >= 0);
     }
 #ifndef TEST_WEB_BACKEND
@@ -1414,6 +1410,5 @@ int main(void)
 #ifndef TEST_WEB_BACKEND
     assert(slow_commands == 1); /* A second timeout inside the minute stays quiet. */
 #endif
-    assert(chdir("/") == 0 && rmdir(dir) == 0);
-    return 0;
+    return finish_workdir("/", dir, NULL);
 }

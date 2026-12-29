@@ -138,10 +138,8 @@ int main(void)
     touch_sound_t sound = 0;
 
     /* A tap, including jitter below the scroll limit, plays one tap. */
-    assert(gesture((lv_point_t){40, 30}, (lv_point_t){40, 30}, 0, &sound) == 1);
-    assert(sound == SOUND_TAP && clicks == 1);
-    assert(gesture((lv_point_t){40, 30}, (lv_point_t){44, 33}, 3, &sound) == 1);
-    assert(sound == SOUND_TAP && clicks == 2);
+    EXPECT_RESULT(gesture((lv_point_t){40, 30}, (lv_point_t){40, 30}, 0, &sound), 1, sound == SOUND_TAP && clicks == 1);
+    EXPECT_RESULT(gesture((lv_point_t){40, 30}, (lv_point_t){44, 33}, 3, &sound), 1, sound == SOUND_TAP && clicks == 2);
 
     /* Dragging a list row scrolls the list and plays one swipe, not a tap. */
     assert(lv_obj_get_scroll_y(list) == 0);

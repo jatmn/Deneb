@@ -134,8 +134,7 @@ static void test_controller_identity(void)
     assert(recv(peer, startup, sizeof(startup), MSG_WAITALL) == sizeof(startup));
     report(peer, "FIRMWARE_NAME:Marlin\nok\nok\nok\n");
     EXPECT_MOTION_PROGRESS(&svc, !strcmp(svc.status.firmware, "Marlin") && !svc.status.pcb_id_valid);
-    assert(svc.firmware_probe_pending);
-    svc.firmware_probe_ticks = 19;
+    CHECK_THEN(svc.firmware_probe_pending, svc.firmware_probe_ticks = 19);
     EXPECT_AFTER(svc.gcode_queue_active = 1, deneb_print_service_poll_motion(&svc) == 0);
     expect_quiet(peer);
     EXPECT_AFTER(svc.gcode_queue_active = 0, deneb_print_service_poll_motion(&svc) == 0);

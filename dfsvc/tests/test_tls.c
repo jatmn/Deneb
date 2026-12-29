@@ -206,8 +206,7 @@ static void serve_websocket(test_tls_server_t *server)
         size_t used = 0;
         while (!strstr(request, "\r\n\r\n")) {
             assert(used < sizeof(request) - 1);
-            assert(mbedtls_ssl_read(&ssl, (uint8_t *)request + used, 1) == 1);
-            request[++used] = '\0';
+            CHECK_THEN(mbedtls_ssl_read(&ssl, (uint8_t *)request + used, 1) == 1, request[++used] = '\0');
         }
         if (server->release_reply) {
             assert(!strcmp(request,
@@ -216,8 +215,7 @@ static void serve_websocket(test_tls_server_t *server)
             const uint8_t *data = (const uint8_t *)server->release_reply;
             int size = (int)strlen(server->release_reply);
             assert(mbedtls_ssl_write(&ssl, data, 10) == 10);
-            assert(mbedtls_ssl_write(&ssl, data + 10, size - 10) == size - 10);
-            assert(!mbedtls_ssl_close_notify(&ssl));
+            EXPECT_RESULT(mbedtls_ssl_write(&ssl, data + 10, size - 10), size - 10, !mbedtls_ssl_close_notify(&ssl));
             goto done;
         }
         const char key_header[] = "Sec-WebSocket-Key: ";
@@ -415,8 +413,7 @@ static void assert_session_end(ws_client_t *client, unsigned cycle)
     int rc;
     do {
         assert(monotonic_ms() < deadline);
-        assert(ws_wait_readable(client, 1000) == 1);
-        rc = ws_read_text(client, message, sizeof(message));
+        CHECK_THEN(ws_wait_readable(client, 1000) == 1, rc = ws_read_text(client, message, sizeof(message)));
     } while (rc == WS_READ_IDLE);
     assert(rc == 0 && !strcmp(message, expected));
     if (cycle > PEER_DISCONNECT_CYCLES) {

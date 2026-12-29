@@ -334,8 +334,7 @@ static bool repair_cut(int command, int count)
 {
     if (command != count)
         return false;
-    assert(kill(repair.verifier, SIGKILL) == 0);
-    return true;
+    return FIXTURE_REPLY(kill(repair.verifier, SIGKILL) == 0, true);
 }
 
 /* Answer a repair like the stock bootloader, on flash that keeps its
@@ -367,8 +366,7 @@ static void simulate_repair(int fd, int reset_fd)
                 repair.held = true;
                 continue;
             }
-            assert(level == '0' && repair.held);
-            repair.held = false;
+            CHECK_THEN(level == '0' && repair.held, repair.held = false);
             if (clock_ms(CLOCK_MONOTONIC) - held_since > repair.longest_hold)
                 repair.longest_hold = clock_ms(CLOCK_MONOTONIC) - held_since;
             ++repair.resets;
@@ -395,8 +393,7 @@ static void simulate_repair(int fd, int reset_fd)
             break;
         case 0x1b: {
             const uint8_t bytes[] = { 0x1e, 0x98, 0x01 };
-            assert(body[4] == identity && identity < 3);
-            answer[2] = bytes[identity++];
+            CHECK_THEN(body[4] == identity && identity < 3, answer[2] = bytes[identity++]);
             if (repair.fault.other_chip == repair.resets && identity == 2)
                 answer[2] = 0x97;
             answer_len = 4;
@@ -513,8 +510,7 @@ static void simulate_bootloader(int fd, sim_mode_t mode, int reset_read_fd,
         int64_t t0 = read_reset_level(reset_read_fd, high ? '1' : '0');
         int64_t t1 = read_reset_level(reset_read_fd, high ? '0' : '1');
         /* 20 ms pulse with allowance for scheduling on a shared runner. */
-        assert(t1 - t0 >= 15 && t1 - t0 <= 1000);
-        reset_released_ms = t1;
+        CHECK_THEN(t1 - t0 >= 15 && t1 - t0 <= 1000, reset_released_ms = t1);
     }
 
     if (mode == SIM_PTY_READ_RETRY_NOISE || probe) {
@@ -1056,8 +1052,7 @@ static void run_pty_case(const pty_fixture_t *peer, const char *fail_dir_fsync,
         simulate_bootloader(master, sim_mode, peer->reset ? reset_pipe[0] : -1,
                             peer->image, sim_mode >= SIM_INSTALLED_VERIFY ? peer->dir : peer->cache);
         if (sim_mode == SIM_PTY_DISCONNECT) {
-            assert(close(master) == 0);
-            master = -1;
+            AFTER_OK(close(master), master = -1);
         }
     }
 

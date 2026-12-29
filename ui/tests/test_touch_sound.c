@@ -215,18 +215,19 @@ static void check_startup(void)
     boards = chips = claims = highs = releases = closed = setting = 0;
 }
 
+#define EXPECT_TAP_WITH(field, value, reset, effect) do { \
+    EXPECT_AFTER(INPUT_STEP(field, value, play(SOUND_TAP)), effect); \
+    (field) = (reset); \
+} while (0)
+
 int main(void)
 {
     check_startup();
     play(SOUND_TAP);
-    EXPECT_AFTER(INPUT_STEP(setting, -1, play(SOUND_TAP)), !boards);
-    setting = 1;
-    EXPECT_AFTER(INPUT_STEP(other_board, true, play(SOUND_TAP)), boards == 1 && !chips);
-    other_board = false;
-    EXPECT_AFTER(INPUT_STEP(other_bank, true, play(SOUND_TAP)), chips == 3 && !claims);
-    other_bank = false;
-    EXPECT_AFTER(INPUT_STEP(busy, true, play(SOUND_TAP)), claims == 1 && !highs && !releases);
-    busy = false;
+    EXPECT_TAP_WITH(setting, -1, 1, !boards);
+    EXPECT_TAP_WITH(other_board, true, false, boards == 1 && !chips);
+    EXPECT_TAP_WITH(other_bank, true, false, chips == 3 && !claims);
+    EXPECT_TAP_WITH(busy, true, false, claims == 1 && !highs && !releases);
     check(SOUND_TAP, 416667, 2);
     check(SOUND_SWIPE, 333333, 2);
     check(SOUND_SLIDER, 370370, 10);
@@ -240,8 +241,7 @@ int main(void)
     check_late_wake(370370 + 10000, 3 * 370370, 214);
     check_late_wake(370370 + 50000, 3 * 370370, 214);
     highs = 0;
-    EXPECT_AFTER(INPUT_STEP(late, true, play(SOUND_TAP)), highs == 1 && !high && closed == 4);
-    late = false;
+    EXPECT_TAP_WITH(late, true, false, highs == 1 && !high && closed == 4);
     EXPECT_AFTER(INPUT_STEP(interrupted, true, play(SOUND_TAP)), !high && closed == 5);
 
     interrupted = false;

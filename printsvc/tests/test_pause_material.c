@@ -77,8 +77,7 @@ static void print(const char *job)
     put(path, job);
     snprintf(frame, sizeof(frame), "JOB<{\"file\":\"%s\",\"uuid\":\"" UUID "\"}", path);
     first = f.count;
-    assert(!submit(frame));
-    changing = opened = false;
+    CHECK_THEN(!submit(frame), changing = opened = false);
 }
 
 /* The next job, after somebody has cleared the plate */
@@ -146,8 +145,7 @@ static bool idle_change(void)
 
 static void open_change(int target)
 {
-    assert(!action("set", target));
-    changing = opened = true;
+    AFTER_OK(action("set", target), changing = opened = true);
 }
 
 static void heat(int target)
@@ -168,8 +166,7 @@ static void check_ended(void)
 {
     assert(svc.status.state == DENEB_PRINT_STATE_PAUSED && !svc.status.fault);
     assert(svc.park.stage == DENEB_PARK_PARKED && svc.job_active);
-    assert(!f.target[0] && !svc.status.head_t_set && f.target[1] == 60);
-    changing = false;
+    CHECK_THEN(!f.target[0] && !svc.status.head_t_set && f.target[1] == 60, changing = false);
 }
 
 
@@ -408,8 +405,7 @@ static void reach(moment_t moment)
     RUN_UNTIL(svc.status.material_phase == DENEB_MATERIAL_PHASE_FEED, 20);
     turn(5000);
     if (moment == CLOSING) {
-        assert(!action("finish", 230));
-        tip = f.fed;
+        AFTER_OK(action("finish", 230), tip = f.fed);
         RUN_UNTIL(svc.park.stage == DENEB_PARK_CLOSING, 20);
     }
 }
@@ -598,8 +594,7 @@ static void test_gap(void)
         heat(230);
         f.each = 40; /* the answers come one after the other */
         double fed = f.fed;
-        assert(!action("load", 230));
-        f.down_until = fake_now_ms + gaps[i].seconds * 1000;
+        AFTER_OK(action("load", 230), f.down_until = fake_now_ms + gaps[i].seconds * 1000);
         broken = gaps[i].cold;
         while (fake_now_ms < f.down_until)
             turn(50);
@@ -814,6 +809,5 @@ int main(void)
 #ifndef DENEB_IMAGE_STORAGE
     assert(!unlink(DENEB_PENDING_JOB_PATH ".lock"));
 #endif
-    assert(!unlink("uci") && !chdir("..") && !rmdir(dir));
-    return 0;
+    return finish_workdir("..", dir, "uci");
 }

@@ -34,16 +34,14 @@ static const char *lost_after; /* The card is lost once this file is saved. */
 /* The reply the USB child would send. It waits until the test lets it go. */
 usb_import_result_t usb_import_materials(usb_material_import_t *result)
 {
-    assert(!pthread_equal(pthread_self(), ui_thread));
-    assert(!pthread_mutex_lock(&lock));
+    EXPECT_RESULT(pthread_equal(pthread_self(), ui_thread), 0, !pthread_mutex_lock(&lock));
     ++reads;
     reading = true;
     assert(!pthread_cond_broadcast(&changed));
     WAIT_WHILE_LOCKED(lock, changed, !released);
     *result = next_reply;
     reading = released = false;
-    assert(!pthread_cond_broadcast(&changed));
-    assert(!pthread_mutex_unlock(&lock));
+    EXPECT_RESULT(pthread_cond_broadcast(&changed), 0, !pthread_mutex_unlock(&lock));
     return result->status;
 }
 

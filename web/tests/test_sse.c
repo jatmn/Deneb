@@ -208,8 +208,7 @@ int main(void)
     sse_register_client(slow[0], status_revision);
     char fill[4096] = {0};
     while (write(slow[0], fill, sizeof(fill)) > 0) {}
-    assert(errno == EAGAIN || errno == EWOULDBLOCK);
-    ++status_revision;
+    CHECK_THEN(errno == EAGAIN || errno == EWOULDBLOCK, ++status_revision);
     EXPECT_AFTER(sse_push_status(now + SSE_PUSH_INTERVAL_MS), sse_client_count == 0);
     CHECK_THEN(fcntl(slow[0], F_GETFD) == -1 && errno == EBADF, close(slow[1]));
 

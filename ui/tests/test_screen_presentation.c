@@ -379,8 +379,7 @@ static void show_steps(bool load)
         CHECK_THEN(!visible_label(steps), click(name));
         /* A person can change the filament now, and then leave. */
         assert(*nozzle_guid);
-        lv_obj_t *text = visible_label(steps);
-        assert(text && !active_label("temp.set"));
+        FIXTURE_RESULT(lv_obj_t *text, visible_label(steps), text && !active_label("temp.set"));
         lv_obj_t *back = visible_button(locale_get("setup.back"));
         EXPECT_AFTER(lv_obj_update_layout(back), lv_obj_get_x(back) == x && lv_obj_get_x(visible_button(name)) != x);
         assert(lv_obj_get_height(text) <= lv_obj_get_content_height(lv_obj_get_parent(text)));
@@ -434,8 +433,7 @@ static void check_diagnostics_usb_export(void)
     deneb_remote_attempt("/cluster-api/v1/print_jobs/", "DELETE", false);
     deneb_remote_attempt("/api/v1/print_job", "POST", true);
     EXPECT_SCREEN(tick_count(3), visible_label("Cura API DELETE"));
-    assert(visible_label("Job POST"));
-    assert(active_label("lan.denied"));
+    EXPECT_FLAG(visible_label("Job POST"), true, active_label("lan.denied"));
     CHECK_AND_UNLINK(DENEB_ACTIVITY_PATH, active_label("lan.routed"));
     EXPECT_SCREEN(tick_count(3), !visible_label("Job POST"));
     check_lan_heights();
@@ -575,8 +573,7 @@ static bool heater_tap(lv_obj_t *button, const char *lines)
 static lv_obj_t *open_heater_cards(const char *nozzle, const char *bed)
 {
     screen_mgr_push(&screen_temp);
-    lv_obj_t *target = visible_label(nozzle);
-    assert(target && (!bed || visible_label(bed)));
+    FIXTURE_RESULT(lv_obj_t *target, visible_label(nozzle), target && (!bed || visible_label(bed)));
     return lv_obj_get_parent(lv_obj_get_parent(lv_obj_get_parent(target)));
 }
 
@@ -596,8 +593,7 @@ static void check_temperature_actions(void)
     lv_obj_t *slider = lv_obj_get_child(lv_obj_get_child(cards, 1), -2);
     lv_slider_set_value(slider, 55, LV_ANIM_OFF);
     lv_obj_send_event(slider, LV_EVENT_VALUE_CHANGED, NULL);
-    EXPECT_AFTER(observed.connected = true, heater_tap(nozzle, "M104 S160") && heater_tap(bed, "M140 S55"));
-    screen_mgr_pop();
+    EXPECT_AND_POP(observed.connected = true, heater_tap(nozzle, "M104 S160") && heater_tap(bed, "M140 S55"));
 
     cards = open_heater_cards("160\u00b0C", "40\u00b0C");
     nozzle = lv_obj_get_child(lv_obj_get_child(cards, 0), -1);
@@ -680,8 +676,7 @@ static void check_temperature_actions(void)
     CHECK_AND_POP(heater_tap(cooldown, off));
     observed.manual_id = cooldown_id;
     observed.manual_state = DENEB_MANUAL_RUNNING;
-    EXPECT_AFTER(cards = open_heater_cards("175\u00b0C", "45\u00b0C"), !heater_tap(lv_obj_get_child(cards, 3), ""));
-    screen_mgr_pop();
+    EXPECT_AND_POP(cards = open_heater_cards("175\u00b0C", "45\u00b0C"), !heater_tap(lv_obj_get_child(cards, 3), ""));
     observed.manual_state = DENEB_MANUAL_ERROR;
     cards = open_heater_cards("175\u00b0C", "45\u00b0C");
     caption = lv_obj_get_child(lv_obj_get_child(cards, 3), 0);
@@ -1079,8 +1074,7 @@ static void start_load(int target)
     heat_nozzle(target);
     start_feeder(true, target);
     /* The service can still be on its way to the front: nothing to end yet. */
-    lv_obj_t *done = visible_button(locale_get("material.done"));
-    assert(lv_obj_is_disabled(done));
+    FIXTURE_RESULT(lv_obj_t *done, visible_button(locale_get("material.done")), lv_obj_is_disabled(done));
     EXPECT_READING(material_phase, DENEB_MATERIAL_PHASE_PARK, lv_obj_is_disabled(done));
     EXPECT_FLAG(active_label("material.parking"), true, !active_label("material.load_running"));
     unsigned sent = material_requests;
@@ -1189,8 +1183,7 @@ static void check_material_change(void)
     observed.is_printing = false;
     EXPECT_READING(plate_id, 7, active_label("level.plate"));
     assert(lv_obj_is_disabled(visible_button(locale_get("temp.set"))));
-    observed.plate_id = 0;
-    EXPECT_SCREEN(expect_proposal(210), active_label("material.choose_first"));
+    EXPECT_SCREEN_WITH(observed.plate_id, 0, expect_proposal(210), active_label("material.choose_first"));
     click(LV_SYMBOL_LEFT);
     open_material_action(pla_guid, abs_guid, "material.load_change");
 
@@ -1217,8 +1210,7 @@ static void check_material_change(void)
     nozzle_save_result = -1;
     EXPECT_TAP(locale_get("material.done"), nozzle_saves == 2 && active_label("settings.save_failed"));
     expect_proposal(250);
-    nozzle_save_result = 0;
-    EXPECT_SCREEN(click(locale_get("material.done")), nozzle_saves == 3 && !*nozzle_guid);
+    EXPECT_SCREEN_WITH(nozzle_save_result, 0, click(locale_get("material.done")), nozzle_saves == 3 && !*nozzle_guid);
     assert(active_label("material.loaded"));
     assert(lv_obj_is_disabled(visible_button(locale_get("material.load_short"))));
     EXPECT_AFTER(expect_proposal(210), material_requests == 17);
@@ -1715,8 +1707,7 @@ int main(int argc, char **argv)
     assert(lv_obj_get_width(lv_obj_get_child(format, 0)) <= lv_obj_get_width(format));
     card_token++;
     EXPECT_SCREEN(click(locale_get("storage.use")), card_accepts == 1 && card == DENEB_SD_CHANGED);
-    assert(active_label("storage.failed"));
-    assert(!active_label("admin.format"));
+    EXPECT_FLAG(active_label("storage.failed"), true, !active_label("admin.format"));
     CHECK_THEN(!active_label("storage.use"), click(LV_SYMBOL_REFRESH));
     EXPECT_SCREEN(click(locale_get("storage.use")), card_accepts == 2 && card == DENEB_SD_READY);
     assert(!active_label("storage.use"));

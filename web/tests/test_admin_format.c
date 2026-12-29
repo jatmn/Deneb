@@ -50,8 +50,7 @@ int deneb_sd_format_lock(void)
 
 deneb_sd_state_t deneb_sd_format(uint64_t token, int lock)
 {
-    assert(token == next_offer);
-    ++formats;
+    CHECK_THEN(token == next_offer, ++formats);
     /* The caller's descriptor holds the lock: no job or upload starts. */
     int probe = deneb_background_action_share(LOCK);
     if (probe < 0 && lock >= 0 && !flock(lock, LOCK_EX | LOCK_NB))
@@ -110,8 +109,7 @@ int main(void)
     assert(send(false, "POST", "prepare") == 403 && !offers);
     EXPECT_AFTER(prepare(confirm), send(false, "PUT", confirm) == 403 && !formats);
     EXPECT_AFTER(setup_complete = false, send(true, "POST", "prepare") == 403);
-    assert(send(true, "PUT", confirm) == 403 && !formats);
-    setup_complete = true;
+    CHECK_THEN(send(true, "PUT", confirm) == 403 && !formats, setup_complete = true);
 
     /* No confirmation, a malformed or wrong one, or a reused one. */
     EXPECT_AFTER(prepare(confirm), send(true, "PUT", "") == 400 && send(true, "PUT", "yes") == 400);
@@ -136,8 +134,7 @@ int main(void)
     EXPECT_OVERRIDE(printing, true, false, send(true, "PUT", confirm) == 409 && outcome("rejected") && !formats);
     prepare(confirm);
     EXPECT_AFTER(aborting = true, send(true, "PUT", confirm) == 409 && !formats);
-    assert(send(true, "POST", "prepare") == 409);
-    aborting = false;
+    CHECK_THEN(send(true, "POST", "prepare") == 409, aborting = false);
     EXPECT_OVERRIDE(state.connected, false, true, send(true, "POST", "prepare") == 409);
     supported = false;
     FIXTURE_RESULT(int before, offers, send(true, "POST", "prepare") == 409 && offers == before);
@@ -153,8 +150,7 @@ int main(void)
      * released and nothing runs. */
     prepare(confirm);
     EXPECT_AFTER(print_at_lock = true, send(true, "PUT", confirm) == 409 && outcome("rejected") && !formats);
-    assert(!deneb_background_action_running(LOCK));
-    print_at_lock = printing = false;
+    CHECK_THEN(!deneb_background_action_running(LOCK), print_at_lock = printing = false);
 
     /* Manual work passed admission after the last idle publication. A
      * busy service or a lost reply must spend the token without erasing. */
@@ -188,6 +184,5 @@ int main(void)
     /* A failed format reports failure, not success. */
     result = DENEB_SD_NO_VOLUME;
     EXPECT_AFTER(prepare(confirm), send(true, "PUT", confirm) == 503 && formats == 2 && held == 2);
-    assert(!unlink(LOCK) && !chdir("..") && !rmdir(root));
-    return 0;
+    return finish_workdir("..", root, LOCK);
 }

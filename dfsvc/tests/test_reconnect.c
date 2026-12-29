@@ -208,8 +208,7 @@ int main(void)
     connect_requested = false;
     EXPECT_AFTER(publish_request(output, bridge, "other::service"),
         ws_wait_readable_or_command(&idle_ws, input, input, 500, &want_connect, &connect_requested) == 1);
-    assert(want_connect && !connect_requested);
-    assert(read(sv[0], data, 1) == 1);
+    EXPECT_FLAG(want_connect && !connect_requested, true, read(sv[0], data, 1) == 1);
 
     /* The HTTP upgrade can also leave the first frame in the client buffer. */
     EXPECT_AFTER(idle_ws.upgrade_tail_len = 2,
@@ -242,8 +241,7 @@ int main(void)
         assert(!flock(report, LOCK_SH | LOCK_NB) && !close(report));
 #endif
         reconnect_cycles(input, output);
-        assert(!unlink(g_test_status_file) && !rmdir(directory));
-        g_test_status_file[0] = '\0';
+        CHECK_THEN(!unlink(g_test_status_file) && !rmdir(directory), g_test_status_file[0] = '\0');
     }
 
     zmq_close(output);

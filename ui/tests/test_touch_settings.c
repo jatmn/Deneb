@@ -52,8 +52,7 @@ static void wait_readback(int expected, bool warning)
         lv_area_t text = widget_bounds(lv_obj_get_child(chosen, 0));
         FIXTURE_RESULT(lv_area_t bounds, widget_bounds(chosen), mark.x2 < text.x1 && text.x2 < bounds.x2);
     }
-    lv_obj_t *message = active_label("settings.save_unconfirmed");
-    assert((message != NULL) == warning);
+    FIXTURE_RESULT(lv_obj_t *message, active_label("settings.save_unconfirmed"), (message != NULL) == warning);
     if (message)
         visible(message);
     EXPECT_WHEN(expected == -1 && !warning, active_label("diagnostics.unknown"));
@@ -138,19 +137,16 @@ int main(int argc, char **argv)
     lv_display_t *display = create_panel();
     setup_test_display(display, finish_frame);
     AFTER_OK(locale_init("en"), open_test_screen(&screen_settings));
-    EXPECT_SCREEN(open_and_check("settings.startup_sound", 0), access(STARTUP, F_OK));
-    screen_mgr_pop();
+    EXPECT_AND_POP(open_and_check("settings.startup_sound", 0), access(STARTUP, F_OK));
     EXPECT_SCREEN(open_and_check("settings.touch_sound", 0), !writes && access(RECORD, F_OK));
 
-    hold = true;
-    EXPECT_SCREEN(tap_enabled(button("diagnostics.on")), lv_obj_is_disabled(button("diagnostics.off")));
+    EXPECT_SCREEN_WITH(hold, true, tap_enabled(button("diagnostics.on")), lv_obj_is_disabled(button("diagnostics.off")));
     send_click(button("diagnostics.off"));
     screen_mgr_pop();
     /* The pending sound write must not block or populate the other page. */
     EXPECT_SCREEN(open_and_check("settings.job_warnings", 0), access(WARNINGS, F_OK));
     choose_and_check("job_warnings.reject", 1, false);
-    EXPECT_AFTER(check_record(1), access(RECORD, F_OK));
-    screen_mgr_pop();
+    EXPECT_AND_POP(check_record(1), access(RECORD, F_OK));
     open_page("settings.touch_sound");
     EXPECT_SCREEN(INPUT_STEP(hold, false, wait_readback(1, false)), writes == 1);
 
@@ -162,8 +158,7 @@ int main(int argc, char **argv)
     reopen_page(0);
     put(RECORD, "invalid");
     reopen_page(-1);
-    EXPECT_SCREEN(choose_and_check("diagnostics.off", 0, false), writes == 4);
-    screen_mgr_pop();
+    EXPECT_AND_POP(choose_and_check("diagnostics.off", 0, false), writes == 4);
 
     /* Neither a damaged preference nor a link to Touch sounds grants consent. */
     put(STARTUP, "1\nX");

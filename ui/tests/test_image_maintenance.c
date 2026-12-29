@@ -208,8 +208,7 @@ static void check_usb_kinds(void)
         INSTALL_FILE_STOCK_ULTIMAKER, INSTALL_FILE_RAW_OPENWRT, INSTALL_FILE_LEGACY_DENEB_PACKAGE,
     )
         every |= 1 << all[i] << KIND_SHIFT;
-    assert(scan_result_valid(every));
-    atomic_store(&result, every);
+    CHECK_THEN(scan_result_valid(every), atomic_store(&result, every));
     screen_update.refresh();
     text = lv_label_get_text(found);
     char *line = fixture_text(96, "USB install files  6\n%s\n%s", locale_get("update.signed"),
@@ -282,8 +281,7 @@ static bool simulate(enum reset_step step, uint64_t card)
 static void attempt_refused(void)
 {
     EXPECT_CLICK(dialog.confirm, !dialog.card && dialog.lock < 0 && next_step == SSH_OFF);
-    assert(!access(DENEB_SETUP_DIR "/setup-v1.complete", F_OK));
-    send_click(dialog.cancel);
+    CHECK_THEN(!access(DENEB_SETUP_DIR "/setup-v1.complete", F_OK), send_click(dialog.cancel));
 }
 
 static void check_button(void)
@@ -298,8 +296,7 @@ static void check_button(void)
     button(1, 5000);
     lv_tick_inc(250);
     EXPECT_SCREEN(hold_and_release(6050), screen_mgr_depth() == depth);
-    EXPECT_SCREEN(INPUT_STEP(printing, true, hold_and_release(6050)), screen_mgr_depth() == depth);
-    printing = false;
+    EXPECT_SCREEN_OVERRIDE(printing, true, false, hold_and_release(6050), screen_mgr_depth() == depth);
     EXPECT_SCREEN(hold_and_release(6050), screen_mgr_depth() == depth + 1 && dialog.card && !next_step);
     EXPECT_SCREEN(hold_and_release(6050), screen_mgr_depth() == depth + 1 && !next_step);
     EXPECT_CLICK(dialog.cancel, screen_mgr_depth() == depth && !dialog.card);
@@ -326,8 +323,7 @@ static void check_refusals(void)
         screen_mgr_push(&screen_factory_reset);
         WITH_OVERRIDE(*blocked[i], true, false, attempt_refused());
     }
-    EXPECT_SCREEN(INPUT_STEP(busy, true, screen_mgr_push(&screen_factory_reset)), !dialog.card);
-    busy = false;
+    EXPECT_SCREEN_OVERRIDE(busy, true, false, screen_mgr_push(&screen_factory_reset), !dialog.card);
     attempt_refused();
     screen_mgr_push(&screen_factory_reset);
     WITH_OVERRIDE(busy, true, false, attempt_refused());

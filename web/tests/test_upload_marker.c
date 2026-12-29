@@ -227,8 +227,7 @@ static void expect_no_wait(int read)
 static void *run_api(void *unused)
 {
     char *args[] = {"deneb-api", NULL};
-    assert(!deneb_api_main(1, args));
-    return unused;
+    return FIXTURE_REPLY(!deneb_api_main(1, args), unused);
 }
 
 /* The API's own loop, with a card that is busy for the upload's worker and
@@ -324,6 +323,5 @@ int main(void)
     assert(!unlink(DENEB_PENDING_JOB_PATH ".lock"));
     for (size_t i = sizeof(dirs) / sizeof(dirs[0]); i--;)
         assert(!rmdir(dirs[i]));
-    assert(!chdir("..") && !rmdir(tmp));
-    return 0;
+    return finish_workdir("..", tmp, NULL);
 }

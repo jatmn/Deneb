@@ -145,16 +145,13 @@ int __wrap_setsockopt(int fd, int level, int option, const void *value, socklen_
     const struct ip_mreqn *request = value;
     if (option == IP_ADD_MEMBERSHIP) {
         assert(!joined && request->imr_multiaddr.s_addr == inet_addr("224.0.0.251"));
-        assert(request->imr_ifindex == (now >= 11000 && now < 26000 ? 3 : 2));
-        joined = request->imr_ifindex;
+        CHECK_THEN(request->imr_ifindex == (now >= 11000 && now < 26000 ? 3 : 2), joined = request->imr_ifindex);
         joins++;
     } else if (option == IP_DROP_MEMBERSHIP) {
-        assert(joined == request->imr_ifindex);
-        joined = 0;
+        CHECK_THEN(joined == request->imr_ifindex, joined = 0);
         drops++;
     } else {
-        assert(joined == request->imr_ifindex && joined > 0);
-        outgoing = request->imr_address;
+        CHECK_THEN(joined == request->imr_ifindex && joined > 0, outgoing = request->imr_address);
         interface_sets++;
     }
     return 0;
@@ -175,8 +172,7 @@ int __wrap_select(int nfds, fd_set *readfds, fd_set *writefds,
     assert(deadline > now && deadline - now <= (joined ? 5000 : 1000));
     if (query_index < sizeof(query_times) / sizeof(query_times[0]) &&
         query_times[query_index] <= deadline) {
-        assert(readfds && FD_ISSET(FIXTURE_SOCKET, readfds));
-        now = query_times[query_index];
+        CHECK_THEN(readfds && FD_ISSET(FIXTURE_SOCKET, readfds), now = query_times[query_index]);
         pending_query = true;
         return 1;
     }
@@ -260,8 +256,7 @@ ssize_t __wrap_sendto(int fd, const void *data, size_t size, int flags,
 int main(void)
 {
     /* What deneb-mdns.init passes while neither setting is saved. */
-    assert(setenv("DENEB_MDNS_MACHINE", "", 1) == 0);
-    assert(setenv("DENEB_MDNS_FIRMWARE", "", 1) == 0);
+    EXPECT_RESULT(setenv("DENEB_MDNS_MACHINE", "", 1), 0, setenv("DENEB_MDNS_FIRMWARE", "", 1) == 0);
     EXPECT_RESULT(deneb_mdns_main(), 0, sent == sizeof(expected_sends) / sizeof(expected_sends[0]));
     EXPECT_RESULT(address_reads, route_reads, route_reads == 74 && joins == 4 && drops == 3);
     assert(interface_sets == 10 && builds == interface_sets + 2); /* Two goodbyes. */

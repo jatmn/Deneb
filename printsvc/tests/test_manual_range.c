@@ -101,8 +101,7 @@ static void expect_homing(size_t from, const char *const *lines)
 {
     for (; from < f.count; ++from)
         if (!strncmp(f.log[from], "G28", 3)) {
-            assert(*lines && !strcmp(f.log[from], *lines));
-            ++lines;
+            CHECK_THEN(*lines && !strcmp(f.log[from], *lines), ++lines);
         }
     assert(!*lines);
 }
@@ -177,8 +176,7 @@ static void job(const char *lines)
     for (int i = 0; i < 2000 && svc.status.state != DENEB_PRINT_STATE_COMPLETE; ++i) {
         fake_turn(&f, &svc, 20);
         if (!strcmp(f.log[f.count - 1], "G0 X105 Y0 F9000")) {
-            assert(at_position(105, 0, 207) && !f.swept);
-            parked = true;
+            CHECK_THEN(at_position(105, 0, 207) && !f.swept, parked = true);
         }
     }
     assert(svc.status.state == DENEB_PRINT_STATE_COMPLETE && parked);
@@ -238,8 +236,7 @@ static void test_plate_first(void)
 static void test_api_position(void)
 {
     EXPECT_AFTER(power_on(), api("{\"z\":10}") == HOMES);
-    HOMED(0, "G28 Z");
-    assert(at_position(100, 120, 10) && f.feed == 9000);
+    EXPECT_AFTER(HOMED(0, "G28 Z"), at_position(100, 120, 10) && f.feed == 9000);
     assert(api("{\"x\":105.25,\"y\":12.345,\"z\":100.004,\"speed\":12.5}") == HOMES);
     assert(at_position(105.25, 12.345, 100.004) && f.feed == 750);
     size_t from = f.count;
@@ -397,8 +394,7 @@ static void test_macros_after_mode(void)
             memcpy(place[relative], f.at, sizeof(place[0]));
             fake_stop(&f, &svc);
         }
-        assert(!memcmp(place[0], place[1], sizeof(place[0])));
-        moving += moves;
+        CHECK_THEN(!memcmp(place[0], place[1], sizeof(place[0])), moving += moves);
     }
     assert(!closedir(dir) && moving >= 10);
 }
@@ -600,8 +596,7 @@ static void test_level(void)
     power_on();
     FIXTURE_RESULT(uint64_t id, level(DENEB_BUILDPLATE_LEVEL_STEP_1, 0), id);
     EXPECT_AFTER(HOMED(0, "G28 Z", "G28 X Y"), at_position(122, 216, 0.1));
-    assert((id = level(DENEB_BUILDPLATE_LEVEL_STEP_2, id)));
-    assert(at_position(222, 40, 0.1));
+    EXPECT_FLAG((id = level(DENEB_BUILDPLATE_LEVEL_STEP_2, id)), true, at_position(222, 40, 0.1));
     /* After a restart of the controller the next step is refused. */
     fake_restart(&f);
     run(5);

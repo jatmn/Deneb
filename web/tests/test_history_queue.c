@@ -62,8 +62,7 @@ int deneb_sd_acquire_ready(deneb_sd_lease_t *lease)
 }
 void deneb_sd_release(deneb_sd_lease_t *lease)
 {
-    assert(held == lease && !close(lease->volume));
-    held = NULL;
+    CHECK_THEN(held == lease && !close(lease->volume), held = NULL);
     approved_volume = -1;
 }
 int deneb_print_history_append_leased(const deneb_sd_lease_t *lease,
@@ -114,12 +113,10 @@ static void stalled_writer(deneb_print_history_entry_t *job)
 {
     /* A synchronous append, a second writer, or waiting on the writer
      * during shutdown would deadlock this test or trip the lease checks. */
-    assert(!pthread_mutex_lock(&card_gate));
-    result = DENEB_HISTORY_UNCERTAIN;
+    AFTER_OK(pthread_mutex_lock(&card_gate), result = DENEB_HISTORY_UNCERTAIN);
     int before = writes;
     int pin = queue_job(job);
-    WAIT_HISTORY(atomic_load(&appending));
-    assert(history_queue_flushing() && history_queue_pending() == 1);
+    EXPECT_AFTER(WAIT_HISTORY(atomic_load(&appending)), history_queue_flushing() && history_queue_pending() == 1);
     for (int i = 0; i < 16; ++i) {
         history_queue_retry(200 + i * 5);
         queue_job(job);
@@ -204,8 +201,7 @@ int main(void)
     history_queue_finish(&job);
     EXPECT_AFTER(wait_writer(), writes == 3 && fcntl(last_pin, F_GETFD) < 0);
     CHECK_THEN(history_queue_unconfirmed() && history_queue_approval_dropped() == 1, history_queue_finish(&job)); /* No receipt pinned at job start. */
-    assert(history_queue_approval_dropped() == 2 && !history_queue_pending());
-    present = false;
+    CHECK_THEN(history_queue_approval_dropped() == 2 && !history_queue_pending(), present = false);
     queue_job(&job);
     history_queue_close();
     EXPECT_AFTER(wait_writer(), !history_queue_pending() && !history_queue_unconfirmed());
@@ -221,8 +217,7 @@ int main(void)
         EXPECT_WHEN(i >= 16, fcntl(oldest[i - 16], F_GETFD) < 0);
         assert(history_queue_overflow_dropped() == (i < 16 ? 0u : (unsigned)i - 15));
     }
-    assert(history_queue_pending() == 16 && writes == 3);
-    present = true;
+    CHECK_THEN(history_queue_pending() == 16 && writes == 3, present = true);
     result = 0;
     for (int i = 0; i < 16; ++i) {
         history_queue_retry(40 + i * 5);

@@ -230,8 +230,7 @@ static void test_resume_last_reading(bool loses_target)
             fake_turn(&f, &svc, STEP);
         }
         bool stopped = svc.status.state == DENEB_PRINT_STATE_ABORTING;
-        assert(stopped == (svc.status.head_t_cur < 209 && svc.status.head_report_target > 209));
-        cold += stopped;
+        CHECK_THEN(stopped == (svc.status.head_t_cur < 209 && svc.status.head_report_target > 209), cold += stopped);
         unconfirmed += svc.status.state == DENEB_PRINT_STATE_ERROR;
         resumed += svc.status.state == DENEB_PRINT_STATE_PRINTING;
         stop();
@@ -280,6 +279,5 @@ int main(void)
     test_resume_last_reading(false);
     test_resume_last_reading(true);
     test_lost_file();
-    assert(!chdir("..") && !rmdir(dir));
-    return 0;
+    return finish_workdir("..", dir, NULL);
 }

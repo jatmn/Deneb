@@ -28,8 +28,7 @@ static pthread_mutex_t retiring = PTHREAD_MUTEX_INITIALIZER;
 
 static void wait_for_retirement(void *unused STUB_UNUSED)
 {
-    assert(!pthread_mutex_lock(&retiring));
-    assert(!pthread_mutex_unlock(&retiring));
+    EXPECT_RESULT(pthread_mutex_lock(&retiring), 0, !pthread_mutex_unlock(&retiring));
 }
 
 static int block_read, entered, stalled[2], change_review;
@@ -61,8 +60,7 @@ WRAP_HOST_CALL(int, deneb_print_job_file_extract_ufp_thumbnail_fd, int source, i
     if (no_thumbnail)
         return __real_deneb_print_job_file_extract_ufp_thumbnail_fd(source, output);
     assert(write(output, "pixels", 6) == 6);
-    assert(!pthread_mutex_lock(&lock));
-    ++extracts;
+    AFTER_OK(pthread_mutex_lock(&lock), ++extracts);
     assert(!pthread_cond_signal(&gate));
     int block = block_decode;
     assert(!pthread_mutex_unlock(&lock));
@@ -84,13 +82,11 @@ WRAP_HOST_CALL(ssize_t, pread, int fd, void *buf, size_t n, off_t pos)
 {
     assert(!pthread_mutex_lock(&lock));
     if (fail_digest_read && n == 32 && --fail_digest_read == 0) {
-        assert(!pthread_mutex_unlock(&lock));
-        return fail_syscall(EIO);
+        return FIXTURE_REPLY(!pthread_mutex_unlock(&lock), fail_syscall(EIO));
     }
     if (block_read && n != 4096) {
         block_read = 0;
-        entered = 1;
-        assert(!pthread_cond_signal(&gate));
+        EXPECT_AFTER(entered = 1, !pthread_cond_signal(&gate));
         assert(!pthread_mutex_unlock(&lock));
         /* No writer supplies data. Stop must interrupt this read. */
         ssize_t result;
@@ -449,8 +445,7 @@ static void check_queued_upload(void)
     dispatch_upload(&other, start.attempt, "invalid or expired queue start");
     fail_start = 1;
     dispatch_upload(&upload, start.attempt, "cannot start print file check");
-    assert(published_start_allowed(&svc.status));
-    fail_start = 0;
+    CHECK_THEN(published_start_allowed(&svc.status), fail_start = 0);
     dispatch_upload(&upload, start.attempt, "invalid or expired queue start");
     EXPECT_AFTER(deneb_pending_job_file_release_claim(fd, &start), !close(fd));
     EXPECT_AFTER(deneb_print_service_poll_job(&svc), deneb_pending_job_file_has_conflict_default());
@@ -485,8 +480,7 @@ static void check_queued_upload(void)
     /* Even the same clock sample, UUID, filename and tracker are insufficient. */
     EXPECT_AFTER(hold_deadline = 1, !deneb_pending_job_publish_start(&upload, &fd, &attempt));
     EXPECT_RESULT(submit_upload(&upload, attempt), 0, finish_check() < 0 && !close(fd));
-    assert(!deneb_pending_job_publish_start(&upload, &fd, &attempt) && !close(fd));
-    hold_deadline = 0;
+    CHECK_THEN(!deneb_pending_job_publish_start(&upload, &fd, &attempt) && !close(fd), hold_deadline = 0);
     assert(svc.upload.attempt.high != attempt.high || svc.upload.attempt.low != attempt.low);
     EXPECT_AFTER(deneb_print_service_poll_job(&svc), !deneb_pending_job_file_load_pending_default(&current));
     assert(current.tracker == upload.tracker && !strcmp(current.uuid, upload.uuid));
@@ -617,13 +611,11 @@ static void check_thumbnails(void)
     block_decode = 1;
     EXPECT_RESULT(pipe(stalled), 0, !IPC_REPLY(&svc, job, reply));
     assert(!pthread_mutex_lock(&lock));
-    WAIT_WHILE_LOCKED(lock, gate, !extracts);
-    assert(svc.job_check && !access(staged, F_OK));
+    EXPECT_AFTER(WAIT_WHILE_LOCKED(lock, gate, !extracts), svc.job_check && !access(staged, F_OK));
     EXPECT_ACCEPTED(&svc, "ABORT<{}", reply, !svc.job_active && fixture_missing(active));
     char cancelled[sizeof(staged)];
     strcpy(cancelled, staged);
-    block_decode = 0;
-    assert(!pthread_mutex_unlock(&lock));
+    EXPECT_AFTER(block_decode = 0, !pthread_mutex_unlock(&lock));
 
     restart(job);
     assert(!close(stalled[0]) && !close(stalled[1]));
@@ -884,8 +876,7 @@ static void check_admission(void)
     EXPECT_AFTER(contend_after_stat = 1, deneb_print_service_poll_job(&svc) < 0);
     assert(!contend_after_stat && !svc.job_active && !svc.flow.sent_count && svc.job_stream.fd < 0);
     assert(svc.status.error.code == DENEB_ERROR_STORAGE && published_start_allowed(&svc.status));
-    assert(!svc.status.plate_id && !rmdir("settings"));
-    svc.plate_directory = NULL;
+    CHECK_THEN(!svc.status.plate_id && !rmdir("settings"), svc.plate_directory = NULL);
     assert(!truncate("sample.gcode", 5));
 
     /* Losing the lease must fail closed even without a competing open. */
@@ -902,8 +893,7 @@ static void check_admission(void)
     int changed = open("sample.gcode", O_WRONLY);
     FINISH_HANDLE(changed, changed >= 0 && pwrite(changed, "9", 1, original.st_size - 2) == 1);
     EXPECT_RESULT(deneb_gcode_stream_next(&svc.job_stream, line, sizeof(line)), 1, !strcmp(line, "G1 X1"));
-    assert(deneb_gcode_stream_next(&svc.job_stream, line, sizeof(line)) < 0);
-    mask_times = 0;
+    CHECK_THEN(deneb_gcode_stream_next(&svc.job_stream, line, sizeof(line)) < 0, mask_times = 0);
     reset_service();
 
     EXPECT_AFTER(long_fixture("G100 ;private comment\r\n  M117 G11 M401\n;G10 M290\nG280\nM73 P5\n"
@@ -1001,8 +991,7 @@ static void check_snapshot(void)
     expect_refusal(frame, "reviewed print file changed");
     assert(!truncate("sample.gcode", 2 * 1024 * 1024 + 1));
     EXPECT_AFTER(refuse(job), strstr(svc.status.error.detail, "require file lease support"));
-    assert(!svc.flow.sent_count);
-    lease_error = 0;
+    CHECK_THEN(!svc.flow.sent_count, lease_error = 0);
 }
 
 #ifdef DENEB_IMAGE_STORAGE
@@ -1043,8 +1032,7 @@ static void check_saved_job(void)
     refuse(frame);
     assert(!close(copy));
     /* Dispatched first, the start wins and the copy sees a busy printer. */
-    assert(!IPC_REPLY(&svc, frame, reply));
-    copy = deneb_pending_job_file_lock_empty_default();
+    AFTER_OK(IPC_REPLY(&svc, frame, reply), copy = deneb_pending_job_file_lock_empty_default());
     assert(copy >= 0 && IPC_REPLY(&svc, "CHECK_IDLE<{}", reply) < 0);
     assert(!close(copy) && !unlink(DENEB_PENDING_JOB_PATH ".lock"));
     assert(!finish_check() && svc.job_active && !strcmp(svc.status.source, "SD"));
@@ -1117,6 +1105,5 @@ int main(void)
     assert(!unlink("sample.gcode") && !close(fd));
     EXPECT_RESULT(deneb_gcode_stream_next(&svc.job_stream, line, sizeof(line)), 1, !strcmp(line, "M105"));
     deneb_print_service_close(&svc);
-    assert(!unlink("old.gcode") && !chdir("/") && !rmdir(directory));
-    return 0;
+    return finish_workdir("/", directory, "old.gcode");
 }

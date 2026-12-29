@@ -309,8 +309,7 @@ static void check_occupied_plate(void)
     }
     assert(!action("set", 0, 210));
     EXPECT_AFTER(ack(), strstr(sent_lines(), "M104 S0") && !svc.status.head_t_set);
-    assert(action("set", 210, 0) < 0 && !*sent_lines());
-    svc.plate_restore_failed = false;
+    CHECK_THEN(action("set", 210, 0) < 0 && !*sent_lines(), svc.plate_restore_failed = false);
 }
 
 /* A load ends with a short retract and a cold nozzle, at the planned end or
@@ -408,8 +407,7 @@ int main(int argc, char **argv)
     /* A nozzle that is too hot does not hold up filament as a cold one does. */
     assert(deneb_material_temperature_ready(208, 210) && !deneb_material_temperature_ready(207.9f, 210));
     assert(deneb_material_temperature_ready(235, 210) && !deneb_material_temperature_ready(235.1f, 210));
-    assert(deneb_material_temperature_ready(262.1f, 260));
-    assert(!deneb_material_temperature_ready(261, 261));
+    EXPECT_FLAG(deneb_material_temperature_ready(262.1f, 260), true, !deneb_material_temperature_ready(261, 261));
     assert(!deneb_material_temperature_ready(210, NAN));
     measured("T0:213/210@0 B25/0@0\n");
     check_panel_sample(true);
@@ -481,8 +479,7 @@ int main(int argc, char **argv)
         drain();
         measured("T0:210/210\n");
     }
-    assert(!action("load", 210, 210));
-    svc.status.material_sample_ms -= DENEB_STATUS_STALE_MS;
+    AFTER_OK(action("load", 210, 210), svc.status.material_sample_ms -= DENEB_STATUS_STALE_MS);
     assert(deneb_gcode_control_poll(&svc) < 0 && !deneb_flow_inflight(&svc.flow));
     assert(!svc.gcode_queue_active && svc.status.manual_state == DENEB_MANUAL_ERROR);
     /* Also when only the move itself is left to send */

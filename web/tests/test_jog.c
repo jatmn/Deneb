@@ -76,8 +76,7 @@ int main(void)
         fixture_format(expected, "{\"macro\":\"deneb_material\",\"action\":\"%s\","
                                  "\"target\":210,\"previous\":210,\"request\":\"%s\"}", action, id);
         EXPECT_AFTER(lost = i, submit_jog(id) == (lost ? 503 : 200));
-        assert(!strcmp(frame, expected) && calls == i + 1);
-        assert(submit_jog(id) == 409 && calls == i + 1);
+        EXPECT_FLAG(!strcmp(frame, expected) && calls == i + 1, true, submit_jog(id) == 409 && calls == i + 1);
     }
     return 0;
 }

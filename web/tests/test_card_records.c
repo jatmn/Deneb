@@ -85,8 +85,7 @@ int deneb_sd_acquire_ready(deneb_sd_lease_t *lease)
 void deneb_sd_release(deneb_sd_lease_t *lease)
 {
     if (lease->volume >= 0) {
-        assert(!close(lease->volume));
-        lease->volume = -1;
+        AFTER_OK(close(lease->volume), lease->volume = -1);
         --readers;
     }
 }
@@ -103,8 +102,7 @@ bool deneb_sd_lease_current(const deneb_sd_lease_t *lease)
     if (action == OTHER_WRITER) {
         /* This point is after the parent's read, before its publication. */
         FIXTURE_CHILD(child) {
-            assert(!close(lease->volume));
-            readers = 0;
+            AFTER_OK(close(lease->volume), readers = 0);
             deneb_print_history_entry_t other = {.name = "other.gcode"};
             _exit(deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, &other) < 0 ? 0 : 1);
         }
@@ -127,8 +125,7 @@ bool deneb_sd_lease_current(const deneb_sd_lease_t *lease)
     }
     if (swap_directory) {
         assert(!rename("card/" DENEB_MATERIAL_CATALOG_NAME, "old"));
-        assert(!mkdir("card/" DENEB_MATERIAL_CATALOG_NAME, 0700));
-        swap_directory = false;
+        AFTER_OK(mkdir("card/" DENEB_MATERIAL_CATALOG_NAME, 0700), swap_directory = false);
     }
     return !removed;
 }
@@ -169,8 +166,7 @@ static void scratch_failure_tests(const deneb_print_history_entry_t *entry)
             scratch_replacement = replacements[i];
             fail_stage_stat = true;
             saw_lookup_error = false;
-            assert(deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, entry) < 0);
-            failed_stage = -1;
+            CHECK_THEN(deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, entry) < 0, failed_stage = -1);
             EXPECT_FLAG(saw_lookup_error, fail_stage_lookup, !fail_stage_stat && fixture_missing(HISTORY));
             if (scratch_replacement) {
                 EXPECT_AFTER(check_file(changed_path, scratch_replacement), !unlink(changed_path));
@@ -265,8 +261,7 @@ static void history_tests(const deneb_print_history_entry_t *entry)
     stat_error = true;
     assert(deneb_print_history_read_default_array_or_empty(out, sizeof(out)) == DENEB_HISTORY_UNAVAILABLE);
     assert(strstr(out, entry->name));
-    assert(deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, entry) < 0);
-    stat_error = false;
+    CHECK_THEN(deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, entry) < 0, stat_error = false);
     /* Simulate repeated interrupted writes without assuming ownership of
      * any file the operator already has on the card. */
     history_slots(STAGE, ".tmp", true);
@@ -323,8 +318,7 @@ static void check_builtin_list(const char *body)
         const deneb_print_profile_material_choice_t *choice = deneb_print_profile_material_choice(i);
         int n = snprintf(record, sizeof(record), "%s{\"guid\":\"%s\",\"version\":%d}",
                          i ? "," : "", choice->guid, choice->version);
-        assert(!strncmp(body + length, record, n));
-        length += n;
+        CHECK_THEN(!strncmp(body + length, record, n), length += n);
     }
     assert(!strcmp(body + length, "]"));
 }
@@ -465,8 +459,7 @@ static void profile_quota_tests(void)
     assert(!save_profile(1)); /* Last free entry, even with an interrupted import. */
     EXPECT_AFTER(check_file(scratch, "partial"), !unlink(scratch));
     put_text("upload", "wx", "<GUID>bbbbbbbb-0000-0000-0000-000000000001</GUID><version>1</version>");
-    assert(store_upload(1) < 0);
-    assert(!save_profile(2)); /* Existing entries still accept updates. */
+    EXPECT_NEGATIVE(store_upload(1), !save_profile(2)); /* Existing entries still accept updates. */
     assert(save_profile(1) < 0);
     for (unsigned i = 0; i < DENEB_MATERIAL_CARD_LIMIT - 1; ++i) {
         EXPECT_AFTER(snprintf(path, sizeof(path), "card/" DENEB_MATERIAL_CATALOG_NAME "/%032x.json", i), !unlink(path));
@@ -513,8 +506,7 @@ static void profile_version_tests(void)
 {
     const char *alias = "card/" DENEB_MATERIAL_CATALOG_NAME "/" ALIAS_GUID ".json";
     int dir = hold_exclusive(open("card/" DENEB_MATERIAL_CATALOG_NAME, O_RDONLY | O_DIRECTORY));
-    assert(save_profile(2) < 0 && !close(dir));
-    assert(!save_profile(2));
+    EXPECT_FLAG(save_profile(2) < 0 && !close(dir), true, !save_profile(2));
     assert(!save_profile(2)); /* equal-version retry */
     assert(save_profile(1) < 0);
     EXPECT_AFTER(put_text(alias, "wx", "{\"guid\":\"" ALIAS_GUID "\",\"version\":7}"), save_profile(3) < 0);
@@ -527,8 +519,7 @@ static void profile_version_tests(void)
     assert(!unlink(RECORD));
     put_text(alias, "wx", "{\"guid\":\"" ALIAS_GUID "\",\"version\":1,"
                           "\"brand\":\"First\",\"type\":\"PLA\",\"color\":\"Blue\"}");
-    assert(!save_profile(1) && fixture_missing(RECORD));
-    assert(!deneb_material_catalog_lookup(GUID, &saved));
+    EXPECT_FLAG(!save_profile(1) && fixture_missing(RECORD), true, !deneb_material_catalog_lookup(GUID, &saved));
     assert(!strcmp(saved.guid, ALIAS_GUID) && saved.version == 1 && !saved.brand[0]);
     assert(!save_profile(2) && fixture_missing(RECORD));
     CHECK_THEN(save_profile(1) < 0, check_file(alias, "{\"guid\":\"" ALIAS_GUID "\",\"version\":2}"));

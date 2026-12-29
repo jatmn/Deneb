@@ -199,8 +199,7 @@ int main(int argc, char **argv)
     hold = false;
     STEP_WHILE(2000, access(DENEB_WEB_PAIR_PATH, F_OK), usleep(1000));
     EXPECT_AFTER(RUN_STEPS(20, tick()), !find_code(lv_screen_active(), other));
-    EXPECT_SCREEN(request_code(OPEN_PAIRING, code), web_pair_consume(code));
-    screen_mgr_pop();
+    EXPECT_AND_POP(request_code(OPEN_PAIRING, code), web_pair_consume(code));
 
     /* A failure in any language shows no code, and the next attempt works. */
     FOR_FIXTURE_ROWS(i, languages, (const char *), "en", "de", "fr", "nl", "zh-Hans", "en-pirate", "en-1337") {

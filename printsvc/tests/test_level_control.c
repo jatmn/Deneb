@@ -172,8 +172,7 @@ int main(void)
     assert(svc.status.manual_id == first && svc.status.manual_state == DENEB_MANUAL_COMPLETE);
     EXPECT_AFTER(svc.status.plate_id = 92, step(&svc, 1, first) < 0 && !svc.gcode_queue_active);
     EXPECT_AFTER(cancel(&svc), svc.status.manual_state == DENEB_MANUAL_CANCELLED);
-    assert(svc.status.plate_id == 92 && !svc.next_level_step);
-    svc.status.plate_id = 0;
+    CHECK_THEN(svc.status.plate_id == 92 && !svc.next_level_step, svc.status.plate_id = 0);
     EXPECT_FLAG(svc.flow.sent_count == sent && !svc.abort_cleanup_pending, true, step(&svc, 1, first) < 0);
 
     run_level_step(&svc, 0, 0, false);

@@ -299,6 +299,5 @@ int main(void)
     test_material();
     test_restart();
     test_job();
-    assert(!unlink("uci") && !chdir("..") && !rmdir(dir));
-    return 0;
+    return finish_workdir("..", dir, "uci");
 }

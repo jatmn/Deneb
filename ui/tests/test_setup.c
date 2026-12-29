@@ -489,14 +489,12 @@ static void test_light_recovery(void)
     check_light_warning(page, "Save unconfirmed. Choose On or Off.");
     assert(lv_slider_get_value(page.slider) == 63);
     deneb_frame_light_state_t saved;
-    assert(!deneb_frame_light_read_saved_state(&saved) && !saved.enabled && saved.brightness == 47);
-    screen_mgr_pop();
+    CHECK_AND_POP(!deneb_frame_light_read_saved_state(&saved) && !saved.enabled && saved.brightness == 47);
 }
 
 static void fail_retry(mode_t type)
 {
-    fail_sync = type;
-    EXPECT_SCREEN(click(-1, "Try again"), !fail_sync && !setup_complete() && deneb_setup_active());
+    EXPECT_SCREEN_WITH(fail_sync, type, click(-1, "Try again"), !fail_sync && !setup_complete() && deneb_setup_active());
 }
 
 static void interrupt_retry(mode_t type)
@@ -557,14 +555,12 @@ static void test_setup(void)
         expect_presence("deneb.system.language", failures[i].committed);
         assert(!unlink(failures[i].flag));
     }
-    EXPECT_CLICK(lv_obj_get_child(languages, 1), !strcmp(locale_current(), "nl"));
-    screen_mgr_pop();
+    EXPECT_AND_POP(send_click(lv_obj_get_child(languages, 1)), !strcmp(locale_current(), "nl"));
     check_storage_message(media, "4 GB minimum");
     check_storage_message(DENEB_SD_READ_ONLY, "another microSD card");
     check_storage_message(DENEB_SD_CHANGED, "Card changed");
     check_storage_message(DENEB_SD_EMPTY, "cannot prepare");
-    inserted = 100;
-    EXPECT_AFTER(check_storage_message(DENEB_SD_CHANGED, "keep its files"), !confirmations);
+    EXPECT_SCREEN_WITH(inserted, 100, check_storage_message(DENEB_SD_CHANGED, "keep its files"), !confirmations);
     supported = true;
     click(-1, "Next");
     check_setup_reformat(true);
@@ -618,8 +614,7 @@ static void test_setup(void)
     assert(!unlink("fail-commit"));
     int writer = hold_exclusive(open(".uci/deneb", O_RDWR | O_CLOEXEC));
     review_nozzle(button, true, "Save failed");
-    assert(!close(writer));
-    put(".uci/deneb", "another writer");
+    AFTER_OK(close(writer), put(".uci/deneb", "another writer"));
     review_nozzle(button, true, "Save failed");
     CHECK_THEN(!unlink(".uci/deneb") && !rmdir(".uci"), review_nozzle(button, true, "0.6 mm"));
     /* Another writer changed the setting during review. Do not overwrite it. */

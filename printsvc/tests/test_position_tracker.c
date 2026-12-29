@@ -619,8 +619,7 @@ static void test_arcs(void)
         float to[4] = {0, 0, 1, 1};
         CHECK_THEN(word(arc, 'X', &to[X]) && word(arc, 'Y', &to[Y]), deneb_position_tracker_sent(&t, arc));
         bool skips = !arc_lines(arc, start, to), sure = !t.doubt[E];
-        assert(skips ? !sure : sure || close_call(arc, start, to, &(bool){false}));
-        certain += sure;
+        CHECK_THEN(skips ? !sure : sure || close_call(arc, start, to, &(bool){false}), certain += sure);
         skipped += skips;
     }
     assert(certain > 5000 && skipped > 1000);

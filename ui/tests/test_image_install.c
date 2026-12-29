@@ -503,8 +503,8 @@ static void check_offer(void)
     /* A refused signature offers nothing. */
     usign_exits(1);
     assert(!unlink("usb/omega2.bin"));
-    EXPECT_AFTER(scan_and_wait(scan_button, 5000, REQUIRE_COUNT), offered_count == 0 && lv_obj_is_disabled(install_button));
-    screen_mgr_pop();
+    EXPECT_AND_POP(scan_and_wait(scan_button, 5000, REQUIRE_COUNT),
+                   offered_count == 0 && lv_obj_is_disabled(install_button));
     usign_exits(0);
     stock_payload();
 }
@@ -534,8 +534,7 @@ static void check_prepared_update(void)
 {
     assert(prepare_choice(index_of("update.deneb")) == IMAGE_INSTALL_UPDATE);
     FIXTURE_RESULT(const char *text, lv_label_get_text(ui.text), strstr(text, "1.3.0") && strstr(text, "2022.4.4"));
-    assert(label_reads(ui.confirm_label, locale_get("install.confirm")));
-    assert(!access(DENEB_INSTALL_FILE, F_OK));
+    EXPECT_FLAG(label_reads(ui.confirm_label, locale_get("install.confirm")), true, !access(DENEB_INSTALL_FILE, F_OK));
 }
 
 /* The installer reads the installed version from the image's version
@@ -552,10 +551,8 @@ static void check_installed_version(void)
     leave_installer();
     write_text("version", "1.3.0\n");
 #ifdef DENEB_IMAGE_INSTALL_RECOVERY
-    assert(prepare_choice(index_of("update.deneb")) == IMAGE_INSTALL_REINSTALL);
-    assert(!lv_obj_is_disabled(ui.confirm));
-    assert(label_reads(ui.confirm_label, "Reinstall"));
-    leave_installer();
+    EXPECT_RESULT(prepare_choice(index_of("update.deneb")), IMAGE_INSTALL_REINSTALL, !lv_obj_is_disabled(ui.confirm));
+    CHECK_THEN(label_reads(ui.confirm_label, "Reinstall"), leave_installer());
 #else
     expect_refused_update(IMAGE_INSTALL_NOT_NEWER, NULL);
     write_text("version", "1.10.0\n");
@@ -772,8 +769,7 @@ static void check_swap_before_copy(void)
     write_update("usb/update.deneb", "ultimaker_um2-connect", "1.2.0");
 #ifdef DENEB_IMAGE_INSTALL_RECOVERY
     assert(prepare_choice(index_of("update.deneb")) == IMAGE_INSTALL_REINSTALL);
-    assert(label_reads(ui.confirm_label, "Reinstall"));
-    leave_installer();
+    CHECK_THEN(label_reads(ui.confirm_label, "Reinstall"), leave_installer());
 #else
     expect_refused_update(IMAGE_INSTALL_NOT_NEWER, "install.not_newer");
 #endif
@@ -848,8 +844,7 @@ static void check_disabled(void)
     assert(prepare_choice(index_of("omega2.bin")) == IMAGE_INSTALL_STOCK);
     assert(lv_color_eq(lv_obj_get_style_text_color(ui.text, 0), lv_color_hex(UI_COLOR_DANGER)));
     CHECK_THEN(lv_obj_is_disabled(ui.confirm), send_click(ui.confirm));
-    EXPECT_SCREEN(leave_installer(), sysupgrade_calls() == 0);
-    screen_mgr_pop();
+    EXPECT_AND_POP(leave_installer(), sysupgrade_calls() == 0);
 }
 #endif
 
@@ -934,14 +929,12 @@ static void check_install_locales(void)
 #endif
         check_confirmation(IMAGE_INSTALL_STOCK, "install.confirm_stock", NULL, NULL);
         refuse("install.not_started");
-        EXPECT_AFTER(lv_refr_now(NULL), lv_obj_get_y2(ui.text) < lv_obj_get_y(executor ? ui.confirm : ui.notice));
-        screen_mgr_pop();
+        EXPECT_AND_POP(lv_refr_now(NULL), lv_obj_get_y2(ui.text) < lv_obj_get_y(executor ? ui.confirm : ui.notice));
 
         screen_mgr_push(&screen_image_installing);
         EXPECT_SCREEN(lv_refr_now(NULL), lv_obj_get_y(installing_status) >= 0);
         lv_label_set_text(installing_status, locale_get("install.failed"));
-        EXPECT_SCREEN(lv_refr_now(NULL), lv_obj_get_y(installing_status) >= 0);
-        screen_mgr_pop();
+        EXPECT_AND_POP(lv_refr_now(NULL), lv_obj_get_y(installing_status) >= 0);
     }
     assert(!locale_set("en"));
 }

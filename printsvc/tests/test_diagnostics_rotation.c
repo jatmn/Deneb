@@ -23,8 +23,7 @@ static off_t pread_truncate_to = -1;
 WRAP_HOST_CALL(ssize_t, pread, int fd, void *buf, size_t count, off_t offset)
 {
     if (pread_truncate_to >= 0) {
-        assert(ftruncate(fd, pread_truncate_to) == 0);
-        pread_truncate_to = -1;
+        CHECK_THEN(ftruncate(fd, pread_truncate_to) == 0, pread_truncate_to = -1);
     }
     return __real_pread(fd, buf, count, offset);
 }
@@ -40,8 +39,7 @@ WRAP_HOST_CALL(ssize_t, pwrite, int fd, const void *buf, size_t count, off_t off
 
 int __wrap_clock_gettime(clockid_t clock_id, struct timespec *time)
 {
-    assert(clock_id == CLOCK_MONOTONIC);
-    time->tv_sec = fixture_seconds;
+    CHECK_THEN(clock_id == CLOCK_MONOTONIC, time->tv_sec = fixture_seconds);
     time->tv_nsec = 0;
     return 0;
 }
@@ -222,8 +220,7 @@ static void test_clip_boundaries(void)
     assert(deneb_diagnostics_log_open(NULL) == 0);
     struct stat active = log_stat(PRIMARY);
     struct stat previous = log_stat(PRIMARY PREVIOUS);
-    assert(active.st_size <= LIMIT / 2 && previous.st_size <= LIMIT / 2);
-    assert(first_record(PRIMARY) == 376);
+    EXPECT_FLAG(active.st_size <= LIMIT / 2 && previous.st_size <= LIMIT / 2, true, first_record(PRIMARY) == 376);
     assert(first_record(PRIMARY PREVIOUS) == 176);
     close_primary(PRIMARY PREVIOUS);
 }
@@ -288,8 +285,7 @@ static struct rlimit limit_writes(rlim_t size)
 {
     FIXTURE_OUTPUT(struct rlimit saved, getrlimit(RLIMIT_FSIZE, &saved) == 0);
     struct rlimit limit = { .rlim_cur = size, .rlim_max = saved.rlim_max };
-    assert(setrlimit(RLIMIT_FSIZE, &limit) == 0);
-    return saved;
+    return FIXTURE_REPLY(setrlimit(RLIMIT_FSIZE, &limit) == 0, saved);
 }
 
 static void test_write_failure(void)

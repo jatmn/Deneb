@@ -201,12 +201,10 @@ static void check_languages(const char *locales)
 static void test_setup_wifi(const char *locales)
 {
     lv_obj_t *top = lv_layer_top();
-    lv_obj_t *name = visible_label("Set up Wi-Fi");
-    assert(name && lv_obj_is_disabled(lv_obj_get_parent(name)));
+    FIXTURE_RESULT(lv_obj_t *name, visible_label("Set up Wi-Fi"), name && lv_obj_is_disabled(lv_obj_get_parent(name)));
     setup_ready = true;
     check_languages(locales);
-    EXPECT_SCREEN(INPUT_STEP(idle, false, click("network.setup_wifi")), !lv_obj_get_child_count(top));
-    idle = true;
+    EXPECT_SCREEN_OVERRIDE(idle, false, true, click("network.setup_wifi"), !lv_obj_get_child_count(top));
     click("network.setup_wifi");
     tap(LV_SYMBOL_CLOSE);
     enter_name();
@@ -218,8 +216,7 @@ static void test_setup_wifi(const char *locales)
     /* A notice can cover Network without destroying it. */
     enter_name();
     static const screen_ops_t notice = { .name = "notice.title", .create = empty_page };
-    EXPECT_OPEN(notice, !lv_obj_get_child_count(top));
-    screen_mgr_pop();
+    EXPECT_AND_POP(screen_mgr_push(&notice), !lv_obj_get_child_count(top));
     review_wifi();
     EXPECT_SCREEN(screen_mgr_replace(&screen_network), !lv_obj_get_child_count(top));
     review_wifi();
@@ -316,9 +313,8 @@ int main(int argc, char **argv)
     EXPECT_AFTER(click("network.disconnect_wifi"), screen_mgr_depth() == 1 && access("committed-mode", F_OK));
     assert(active_label("install.busy"));
     idle = true;
-    shown_ssid = "Previous network";
-    EXPECT_SCREEN(click("network.disconnect_wifi"), visible_label(shown_ssid));
-    shown_ssid = saved;
+    EXPECT_SCREEN_OVERRIDE(shown_ssid, "Previous network", saved,
+                           click("network.disconnect_wifi"), visible_label(shown_ssid));
     click("network.disconnect_wifi");
     EXPECT_AFTER(await_result("network.forget_failed"), access("committed-mode", F_OK) && access("reloaded", F_OK));
     RUN_STEPS(2, click("network.disconnect_wifi"));

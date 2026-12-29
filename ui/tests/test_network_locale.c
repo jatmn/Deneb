@@ -34,8 +34,7 @@ static bool fail_ntp_restart;
 
 static void hold_worker(void)
 {
-    assert(!pthread_equal(pthread_self(), ui_thread));
-    assert(!pthread_mutex_lock(&worker_lock));
+    EXPECT_RESULT(pthread_equal(pthread_self(), ui_thread), 0, !pthread_mutex_lock(&worker_lock));
     worker_waiting = true;
     assert(!pthread_cond_signal(&worker_cond));
     WAIT_WHILE_LOCKED(worker_lock, worker_cond, !worker_released);
@@ -102,8 +101,7 @@ WRAP_RESPONSE(int, gethostname, (char *name, size_t size),
 
 int __wrap_sethostname(const char *name, size_t length)
 {
-    assert(!pthread_equal(pthread_self(), ui_thread));
-    assert(length == strlen(name) && length < sizeof(running_name));
+    EXPECT_RESULT(pthread_equal(pthread_self(), ui_thread), 0, length == strlen(name) && length < sizeof(running_name));
     if (fail_hostname)
         return -1;
     memcpy(running_name, name, length + 1);
@@ -517,8 +515,7 @@ int main(void)
     read_store("config", "network", before);
     const char edit[] = EXPECTED_ETH ".metric=7\n";
     for (int concurrent = 0; concurrent <= 1; ++concurrent) {
-        assert(!unlink("uci-calls"));
-        put(concurrent ? "concurrent" : "staged/network", edit);
+        AFTER_OK(unlink("uci-calls"), put(concurrent ? "concurrent" : "staged/network", edit));
         run_action(reset_eth_cb, "Failed to save Ethernet config");
         expect_store("network", before, edit);
         FOR_EACH_TEXT(command, "commit", "revert", "reload")
@@ -533,8 +530,7 @@ int main(void)
         "drop-" EXPECTED_ETH ".dns=",
         "fail-changes", "fail-" EXPECTED_ETH ".proto=dhcp", "fail-" EXPECTED_ETH ".hostname=", "fail-network"
     ) {
-        assert(!unlink("uci-calls"));
-        put(failure_point, "");
+        AFTER_OK(unlink("uci-calls"), put(failure_point, ""));
         run_action(reset_eth_cb, "Failed to save Ethernet config");
         expect_store("network", before, "");
         if (!strncmp(failure_point, "drop-", 5))
@@ -569,8 +565,7 @@ int main(void)
     assert(!eth_setup_is_static());
     fail_network_reload = false;
 
-    assert(!unlink("uci-calls"));
-    put("eth.txt", "hostname=fixture\n");
+    AFTER_OK(unlink("uci-calls"), put("eth.txt", "hostname=fixture\n"));
     run_action(import_eth_cb, "Ethernet set to DHCP");
     FOR_EACH_TEXT(change, "2|set|" EXPECTED_ETH ".proto=dhcp\n", "2|set|" EXPECTED_ETH ".netmask=\n",
         "2|set|" EXPECTED_ETH ".gateway=\n", "2|set|" EXPECTED_ETH ".dns=\n")
