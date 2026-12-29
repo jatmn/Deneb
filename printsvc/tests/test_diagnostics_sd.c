@@ -173,6 +173,7 @@ WRAP_HOST_CALL(int, fsync, int fd)
     return __real_fsync(fd);
 }
 
+static const char first_probe[] = DENEB_SD_LOG_HEADER "event=storage_probe component=deneb-printsvc\n";
 static char *args[] = {"deneb-storage-session", "--use-existing", "extra", NULL};
 
 FIXTURE_PROBE(bool attempt(void), session_main(2, args) == 0)
@@ -224,14 +225,13 @@ static void session_tests(void)
     EXPECT_AFTER(expose_dir = false, contains(orphan, "event=storage_probe"));
     assert(!chmod(LOGS, 0700) && !unlink(orphan));
     assert(!close(open(orphan, O_WRONLY | O_CREAT | O_EXCL, 0600)));
-    const off_t probe_size = sizeof("event=storage_probe component=deneb-printsvc\n") - 1;
+    const off_t probe_size = sizeof(first_probe) - sizeof(DENEB_SD_LOG_HEADER);
     for (unsigned i = 1; i <= 3; i++) {
         expect_probe_failure(i, i == 1 ? "log_probe=failed\n" : "log_probe=unconfirmed\n");
         if (i == 1) {
             assert(fixture_missing(CURRENT));
         } else {
-            assert(contains(CURRENT, "event=storage_probe"));
-            assert(bytes(CURRENT) == (off_t)sizeof(DENEB_SD_LOG_HEADER) - 1 + probe_size);
+            EXPECT_FILE_TEXT(CURRENT, sizeof(first_probe), first_probe);
             EXPECT_WHEN(i == 2, !unlink(CURRENT));
         }
     }
@@ -676,8 +676,9 @@ int main(void)
         EXPECT_FLAG(!attempt() && !bytes(slots[i]) && !unlink(slots[i]), true, access(CURRENT, F_OK));
         /* An exported log line can match the old component filter. */
         static const char unrelated[] = "event=log_open component=deneb-printsvc\nprivate notes";
-        EXPECT_AFTER(put_text(slots[i], "wx", unrelated), !attempt() && bytes(slots[i]) == sizeof(unrelated) - 1);
-        EXPECT_FLAG(contains(slots[i], "private notes") && !unlink(slots[i]), true, access(CURRENT, F_OK));
+        EXPECT_AFTER(put_text(slots[i], "wx", unrelated), !attempt());
+        EXPECT_FILE_TEXT(slots[i], sizeof(unrelated), unrelated);
+        assert(!unlink(slots[i]) && access(CURRENT, F_OK));
         EXPECT_RESULT(symlink("../../unrelated", slots[i]), 0, !attempt() && !unlink(slots[i]));
         /* A valid record still must not authorize writing a second name. */
         static const char original[] = DENEB_SD_LOG_HEADER "event=log_open component=deneb-printsvc\n";
@@ -701,7 +702,7 @@ int main(void)
         assert(bytes("retained") == before && !unlink("retained"));
         EXPECT_RESULT(mkfifo(slots[i], 0600), 0, !attempt() && !unlink(slots[i]));
         EXPECT_RESULT(rename("unrelated", slots[i]), 0, !attempt() && !rename(slots[i], "unrelated"));
-        assert(bytes("unrelated") == 9 && contains("unrelated", "not a log"));
+        EXPECT_FILE_TEXT("unrelated", 10, "not a log");
     }
     assert(!unlink("unrelated"));
 
@@ -763,9 +764,7 @@ int main(void)
 #endif
     assert(attempt());
 #ifdef DENEB_STORAGE_SESSION
-    const char rotated[] = DENEB_SD_LOG_HEADER "event=storage_probe component=deneb-printsvc\n";
-    assert(bytes(CURRENT) == (off_t)sizeof(rotated) - 1);
-    EXPECT_FILE_TEXT(CURRENT, sizeof(rotated), rotated);
+    EXPECT_FILE_TEXT(CURRENT, sizeof(first_probe), first_probe);
 #endif
     assert(bytes(CURRENT) > 0 && bytes(CURRENT) <= GENERATION);
     assert(bytes(PREVIOUS) == GENERATION && contains(PREVIOUS, "event=log_open"));

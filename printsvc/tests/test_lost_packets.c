@@ -70,20 +70,19 @@ static void turn(void)
     SAMPLE_WHEN(deneb_flow_inflight(&svc.flow) > most, most, deneb_flow_inflight(&svc.flow));
 }
 
-/* Only trouble that ends the work may lead to a fault. */
+/* A muted reply or a timed interruption can end the work. */
 static void stop_at_fault(void)
 {
     if (svc.status.state == DENEB_PRINT_STATE_ERROR) {
-        CHECK(trouble.happens);
+        CHECK(trouble.mute || trouble.happens);
         longjmp(ended, 1);
     }
 }
 
 static void request(const char *frame)
 {
-    char reply[256];
     stop_at_fault();
-    CHECK(!IPC_REPLY(&svc, frame, reply));
+    CHECK(!send_ipc_frame(&svc, frame));
 }
 
 static void damage_packets(unsigned copies, size_t byte, unsigned char bits)
@@ -119,7 +118,7 @@ static void pause_print(void)
 {
     pause_at_move(false);
     RUN_STEPS(20, turn());
-    CHECK(trouble.happens || (f.at[FAKE_X] == 5 && f.at[FAKE_Y] == 10 && !f.target[FAKE_NOZZLE]));
+    CHECK(trouble.mute || trouble.happens || (f.at[FAKE_X] == 5 && f.at[FAKE_Y] == 10 && !f.target[FAKE_NOZZLE]));
     resume_print();
 }
 
@@ -376,14 +375,14 @@ static void test_fault_in_long_command(void)
 
 /* The controller reports a fault. One command after the other from then on is
  * lost, or damaged in each of its bytes, and so may be the next copies of it. */
-static void check_fault(void (*reach)(void))
+static void check_fault(void (*reach)(int), int phase)
 {
     static const size_t flushed[] = {127, 0, 9};
     FOR_FIXTURE_ROWS(i, commands, (static const char *const), "M401", "M104 S0", "M140 S0", "M105") {
         size_t size = 1;
         for (size_t hit = 0; hit <= size; ++hit) {
             size_t mix = i + hit;
-            DRIVE_VALUE(trouble.copies, 0, reach());
+            DRIVE_VALUE(trouble.copies, 0, reach(phase));
             trouble.work = f.bad = commands[i];
             f.copies = trouble.copies = 1 + (unsigned)(mix % 3);
             f.hit_byte = trouble.byte = hit ? hit - 1 : 0;
@@ -404,16 +403,14 @@ static void check_fault(void (*reach)(void))
 
 /* What the print has sent before the fault: all of it has arrived, or the last
  * line is lost or damaged. */
-static int missing;
-static void reach_line(void)
+static void reach_line(int missing)
 {
     interrupt_move(missing != 0, 6, missing == 2 ? 0x04 : 0);
     UNTIL(missing ? !f.copies : fake_sent(&f, interrupted_move));
 }
 
 /* The service has just started. It may not know the controller's number yet. */
-static int early;
-static void reach_start(void)
+static void reach_start(int early)
 {
     begin();
     RUN_STEPS(early, turn());
@@ -422,12 +419,12 @@ static void reach_start(void)
 static void test_fault(void)
 {
     step = 50;
-    for (missing = 0; missing < 3; ++missing)
-        check_fault(reach_line);
+    for (int missing = 0; missing < 3; ++missing)
+        check_fault(reach_line, missing);
     FOR_FIXTURE_ROWS(i, numbers, (static const unsigned), 0, 1, 2, 3, 230) {
         first = numbers[i];
-        for (early = 0; early < 4; ++early)
-            check_fault(reach_start);
+        for (int early = 0; early < 4; ++early)
+            check_fault(reach_start, early);
     }
     SAMPLE_PAIR(first, 230, step, 10);
 }
@@ -436,9 +433,9 @@ static void test_fault(void)
  * and then nothing that could restart its own timeout. */
 static void test_fault_while_busy(void)
 {
-    for (missing = 0; missing < 3; ++missing) {
+    for (int missing = 0; missing < 3; ++missing) {
         for (int minutes = 0; minutes <= 10; ++minutes) {
-            DRIVE_VALUE(step, 10, reach_line());
+            DRIVE_VALUE(step, 10, reach_line(missing));
             fake_write(&f, "Error:HEATER_ERROR:0\n");
             f.busy_until = fake_now_ms + 100 + minutes * 60000;
             unsigned before = f.packets, sent = 0;
@@ -467,11 +464,10 @@ static void test_shutdown_with_late_answers(void)
 {
     static const int late[] = {30, 90, 200, 400, 1000};
     for (int kind = 0; kind < 4; ++kind) {
-        missing = 1 + kind % 2;
         for (size_t i = 0; i < sizeof(late) / sizeof(late[0]); ++i) {
             /* One moment in each wait before a repeat is enough. */
             for (int when = 0; when < 3 * late[i] + 700; when += DENEB_FLOW_RESEND_QUIET_MS) {
-                DRIVE_VALUE(trouble.when, 0, reach_line());
+                DRIVE_VALUE(trouble.when, 0, reach_line(1 + kind % 2));
                 f.late = late[i];
                 if (kind >= 2) {
                     f.moves = 15;
@@ -499,8 +495,7 @@ static void test_shutdown_gives_up(void)
 {
     static const char *const never[] = {"M401", "M104 S0", "M140 S0", "M105", NULL};
     for (size_t i = 0; i < 2 * sizeof(never) / sizeof(never[0]); ++i) {
-        missing = 0;
-        DRIVE_VALUE(step, 50, reach_line());
+        DRIVE_VALUE(step, 50, reach_line(0));
         unsigned before = f.packets;
         f.bad = never[i / 2];
         damage_packets(f.bad ? 1000000 : 0, i % 2 ? 5 : 0, i % 2 ? 0x04 : 0);
@@ -538,10 +533,6 @@ static void restart(void)
     fake_restart(&f);
 }
 
-static void nothing(void)
-{
-}
-
 /* The answer to each command gets lost, or only the report in it, or only the
  * acknowledgement. The controller has taken the command already. Three reports are
  * needed and not asked for again, and without them the print ends: the position
@@ -555,7 +546,7 @@ static void test_every_answer(size_t work, unsigned answers)
     size_t finish = 3;
     while (finish <= expected_count && memcmp(expected + finish - 3, heaters_off, sizeof(heaters_off)))
         ++finish;
-    trouble.happens = nothing;
+    CHECK(!trouble.when && !trouble.happens);
     for (int part = FAKE_ALL; part <= FAKE_ACK; ++part) {
         unsigned faults = 0, careful = 0;
         trouble.part = part;
@@ -580,7 +571,6 @@ static void test_every_answer(size_t work, unsigned answers)
         CHECK(careful == (part == FAKE_ACK ? 0 : reports[work][1]));
     }
     trouble.part = FAKE_ALL;
-    trouble.happens = NULL;
 }
 
 static void cut(void)

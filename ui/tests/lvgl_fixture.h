@@ -92,11 +92,24 @@ FIXTURE_SEQUENCE(inline void close_panel(lv_display_t *display), display,
     lv_display_delete(display),
     stop_graphics())
 
+static inline int32_t text_width(const char *text, const lv_font_t *font)
+{
+    lv_point_t size;
+    lv_text_get_size(&size, text, font, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+    return FIXTURE_REPLY(size.x > 0 && size.y > 0, size.x);
+}
+
 static inline lv_area_t widget_bounds(const lv_obj_t *widget)
 {
     lv_area_t box;
     lv_obj_get_coords(widget, &box);
     return box;
+}
+
+static inline lv_area_t panel_bounds(const lv_obj_t *widget, int32_t top)
+{
+    lv_area_t box = widget_bounds(widget);
+    return FIXTURE_REPLY(box.x1 >= 0 && box.x2 < 320 && box.y1 >= top && box.y2 < 240, box);
 }
 
 FIXTURE_PROBE(inline bool showing(const char *name), !strcmp(screen_mgr_current_name(), name))
@@ -237,6 +250,22 @@ FIXTURE_ACTION(inline void send_click(lv_obj_t *target), target,
 #define EXPECT_LABEL(label, text, effect) EXPECT_STRING(lv_label_get_text(label), text, effect)
 #define EXPECT_OPEN(screen, effect) EXPECT_SCREEN(screen_mgr_push(&(screen)), effect)
 #define EXPECT_LAYOUT(object, effect) EXPECT_SCREEN(lv_obj_update_layout(object), effect)
+
+/* Both mismatch pages share this comparison. Only network jobs look up
+ * the installed material on a worker. USB reviews must already know it. */
+static inline void conflict_row(const char *type, const char *loaded, const char *target, void (*poll)(void))
+{
+    lv_obj_t *line = lv_obj_get_parent(require_visible(type));
+    WIDGET_PAIR(line, left, 1, right, 2);
+    if (poll)
+        STEP_WHILE(3000, !label_reads(left, loaded),
+                   EXPECT_AFTER(poll(), lv_obj_get_parent(require_visible(type)) == line && child_at(line, 1) == left));
+    EXPECT_AFTER(lv_obj_update_layout(line), lv_obj_get_parent(require_visible(type)) == line);
+    assert(child_at(line, 1) == left && child_at(line, 2) == right);
+    EXPECT_LABEL(left, loaded, label_reads(right, target));
+    assert(lv_obj_get_x(left) == lv_obj_get_x(require_visible("Installed")));
+    assert(lv_obj_get_x(right) == lv_obj_get_x(require_visible("File requires")));
+}
 
 FIXTURE_ACTION(inline void tap_enabled(lv_obj_t *button), button && !lv_obj_is_disabled(button), send_click(button))
 

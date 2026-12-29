@@ -2,10 +2,9 @@
 /* Text drawn on the touchscreen comes from the locale catalogs. This reads
  * the UI sources and fails on English written straight into the code, which
  * no language file can replace. */
-#undef NDEBUG
+#include "../../common/tests/fixture_host.h"
 #include "../src/locale.c"
 
-#include <assert.h>
 #include <ctype.h>
 #include <dirent.h>
 
@@ -70,17 +69,18 @@ static bool stub_only(const char *directive, size_t length)
            !strstr(line, "!defined(BACKEND_COMM_STUB)") && !strstr(line, "||");
 }
 
-/* Report each string literal that reads as text, is not a locale key and is
- * not the argument of a call that never draws. Returns how many were found. */
-static int scan(const char *name, const char *code)
+/* Scan a writable copy. Count literals that read as text, are not locale keys and are
+ * outside calls that never draw. Report each one on its original source line. */
+static int scan(const char *name, char *code)
 {
-    enum { DEPTH = 64 };
-    char calls[DEPTH][48] = {""}, word[48] = "", literal[512];
-    bool stub[DEPTH] = {false};
+    enum { DEPTH = 64, LITERAL_LIMIT = 512 };
+    bool ignored[DEPTH + 1] = {false};
+    char word[48] = "";
+    bool stub[DEPTH + 1] = {false};
     int depth = 0, nesting = 0, line = 1, found = 0;
     bool line_start = true;
 
-    for (const char *p = code; *p;) {
+    for (char *p = code; *p;) {
         if (*p == '\n') {
             line++;
             line_start = true;
@@ -94,7 +94,7 @@ static int scan(const char *name, const char *code)
         } else if (p[0] == '/' && p[1] == '/') {
             p += strcspn(p, "\n");
         } else if (*p == '#' && line_start) {
-            const char *directive = p + 1 + strspn(p + 1, " \t");
+            char *directive = p + 1 + strspn(p + 1, " \t");
             if (!strncmp(directive, "define", 6) && (directive[6] == ' ' || directive[6] == '\t')) {
                 /* A macro can hold a label that a later call draws. Skip the
                  * name and read its replacement text as code. */
@@ -103,33 +103,28 @@ static int scan(const char *name, const char *code)
                 line_start = false;
                 continue;
             }
-            const char *end = p;
+            char *end = p;
             while (*end && (*end != '\n' || end[-1] == '\\')) line += *end++ == '\n';
             if (!strncmp(directive, "if", 2)) {
                 assert(nesting < DEPTH);
-                stub[nesting++] = stub_only(directive, (size_t)(end - directive));
+                stub[nesting + 1] = stub_only(directive, (size_t)(end - directive)) || stub[nesting];
+                nesting++;
             } else if (!strncmp(directive, "el", 2)) {
-                assert(nesting > 0);
-                stub[nesting - 1] = false;
+                CHECK_THEN(nesting > 0, stub[nesting] = stub[nesting - 1]);
             } else if (!strncmp(directive, "endif", 5)) {
-                assert(nesting > 0);
-                nesting--;
+                CHECK_THEN(nesting > 0, nesting--);
             }
             p = end;
         } else if (*p == '\'' || *p == '"') {
             char quote = *p++;
-            size_t used = 0;
+            char *literal = p;
             for (; *p != quote; ++p) {
-                assert(*p && *p != '\n' && used + 2 < sizeof(literal));
-                if (*p == '\\') literal[used++] = *p++;
-                literal[used++] = *p;
+                assert(*p && *p != '\n' && p - literal + 2 < LITERAL_LIMIT);
+                if (*p == '\\') CHECK_THEN(p[1], p++);
             }
-            literal[used] = '\0';
-            p++;
-            bool hidden = false;
-            for (int i = 0; i < nesting; ++i) hidden |= stub[i];
-            if (quote == '"' && !hidden && reads_as_text(literal) && find_default(literal) < 0 &&
-                !LISTED(allowed, literal) && !(depth && LISTED(not_drawn, calls[depth - 1]))) {
+            *p++ = '\0';
+            if (quote == '"' && !stub[nesting] && reads_as_text(literal) && find_default(literal) < 0 &&
+                !LISTED(allowed, literal) && !ignored[depth]) {
                 fprintf(stderr, "%s:%d: \"%s\" is English in the source. Give it a key in "
                         "ui/src/locale.c and ui/locales/*.json and draw locale_get(key), "
                         "or add it to allowed[] in ui/tests/test_display_text.c with the reason.\n",
@@ -141,7 +136,7 @@ static int scan(const char *name, const char *code)
         } else if (isalpha((unsigned char)*p) || *p == '_') {
             size_t length = 0;
             while (isalnum((unsigned char)p[length]) || p[length] == '_') length++;
-            snprintf(word, sizeof(word), "%.*s", (int)length, p);
+            COPY_RECORD(word, p, length < sizeof(word) ? length : 0, '\0');
             p += length;
             line_start = false;
         } else {
@@ -152,8 +147,7 @@ static int scan(const char *name, const char *code)
                 continue;
             }
             if (*p == '(') {
-                assert(depth < DEPTH);
-                snprintf(calls[depth++], sizeof(calls[0]), "%s", word);
+                CHECK_THEN(depth < DEPTH, ignored[++depth] = LISTED(not_drawn, word));
             } else if (*p == ')' && depth) {
                 depth--;
             } else if (*p == ';') {
@@ -170,35 +164,33 @@ static int scan(const char *name, const char *code)
 
 static int scan_directory(const char *path)
 {
-    DIR *directory = opendir(path);
-    assert(directory);
+    FIXTURE_RESULT(DIR *directory, opendir(path), directory);
     int found = 0, files = 0;
-    for (struct dirent *entry; (entry = readdir(directory));) {
+    struct dirent *entry;
+    for (errno = 0; (entry = readdir(directory)); errno = 0) {
         size_t length = strlen(entry->d_name);
         if (length < 3 || (strcmp(entry->d_name + length - 2, ".c") && strcmp(entry->d_name + length - 2, ".h")) ||
             LISTED(skipped_files, entry->d_name))
             continue;
-        char name[512];
-        assert(snprintf(name, sizeof(name), "%s/%s", path, entry->d_name) < (int)sizeof(name));
-        FILE *file = fopen(name, "r");
-        assert(file && !fseek(file, 0, SEEK_END));
-        long size = ftell(file);
-        char *code = malloc((size_t)size + 1);
-        assert(size > 0 && code && !fseek(file, 0, SEEK_SET));
-        assert(fread(code, 1, (size_t)size, file) == (size_t)size && !fclose(file));
+        char *name = fixture_text(512, "%s/%s", path, entry->d_name);
+        FIXTURE_RESULT(FILE *file, fixture_stream(name, "r"), !fseek(file, 0, SEEK_END));
+        FIXTURE_RESULT(long size, ftell(file), size > 0);
+        FIXTURE_RESULT(char *code, fixture_alloc((size_t)size + 1), !fseek(file, 0, SEEK_SET));
+        FINISH_HANDLE(file, fread(code, 1, (size_t)size, file) == (size_t)size);
+        FAIL_FIXTURE_IF(memchr(code, 0, (size_t)size), "embedded NUL in %s\n", name);
         code[size] = '\0';
         found += scan(name, code);
         free(code);
         files++;
     }
-    assert(!closedir(directory) && files);
+    assert(!errno && !closedir(directory) && files);
     return found;
 }
 
 int main(int argc, char **argv)
 {
     /* The check itself: three lines hold English to draw, the rest do not. */
-    static const char sample[] =
+    static char sample[] =
         "/* \"Comment text\" */\n"
         "#include \"Some Header.h\"\n"
         "#define MARKER \"/etc/deneb/setup-v1.complete\"\n"
@@ -222,8 +214,7 @@ int main(int argc, char **argv)
     assert(reads_as_text("CONTROLLER") && reads_as_text("Tap   %u ms") && !reads_as_text("%d / 3"));
 
     assert(argc == 2);
-    char screens[512];
-    assert(snprintf(screens, sizeof(screens), "%s/screens", argv[1]) < (int)sizeof(screens));
+    char *screens = fixture_text(512, "%s/screens", argv[1]);
     int found = scan_directory(argv[1]) + scan_directory(screens);
     assert(found == 0);
     return 0;

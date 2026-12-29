@@ -703,22 +703,10 @@ static void pump_timers(void)
     advance_ui(50);
 }
 
-/* The page asks the settings for the installed material on its own thread. */
-static void check_row(const char *type, const char *loaded, const char *target)
-{
-    lv_obj_t *line = lv_obj_get_parent(require_visible(type));
-    lv_obj_t *left = lv_obj_get_child(line, 1), *right = lv_obj_get_child(line, 2);
-    STEP_WHILE(3000, left && strcmp(lv_label_get_text(left), loaded), pump_timers());
-    EXPECT_AFTER(lv_obj_update_layout(line), left && label_reads(left, loaded));
-    assert(right && label_reads(right, target));
-    assert(lv_obj_get_x(left) == lv_obj_get_x(require_visible("Installed")));
-    assert(lv_obj_get_x(right) == lv_obj_get_x(require_visible("File requires")));
-}
-
 FIXTURE_SEQUENCE(void open_conflict(const char *type, const char *loaded, const char *target),
     type && loaded && target,
     screen_mgr_push(&screen_print_conflict),
-    check_row(type, loaded, target))
+    conflict_row(type, loaded, target, pump_timers))
 
 static void settings_hold(const char *selected, const char *nozzle)
 {
@@ -770,9 +758,9 @@ static void check_unconfirmed_conflict(void)
         for (int n = 0; n < 3; ++n) {
             lv_obj_t *item = child_at(actions, n), *label = caption_of(item);
             const lv_font_t *font = lv_obj_get_style_text_font(label, 0);
-            lv_point_t size, word;
-            lv_text_get_size(&size, lv_label_get_text(label), font, 0, 0,
-                             lv_obj_get_content_width(label), LV_TEXT_FLAG_NONE);
+            int32_t width = lv_obj_get_content_width(label);
+            lv_point_t size;
+            lv_text_get_size(&size, lv_label_get_text(label), font, 0, 0, width, LV_TEXT_FLAG_NONE);
             assert(lv_obj_get_height(label) >= size.y && size.y <= 2 * lv_font_get_line_height(font));
             lv_obj_get_coords(item, &above);
             lv_obj_get_coords(label, &text);
@@ -780,10 +768,8 @@ static void check_unconfirmed_conflict(void)
             CHECK_THEN(!n || above.x1 > below.x2, below = above);
             /* No word is cut in two. */
             char *words = fixture_text(64, "%s", lv_label_get_text(label));
-            for (char *w = strtok(words, " "); w; w = strtok(NULL, " ")) {
-                lv_text_get_size(&word, w, font, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
-                assert(word.x <= lv_obj_get_content_width(label));
-            }
+            for (char *w = strtok(words, " "); w; w = strtok(NULL, " "))
+                assert(text_width(w, font) <= width);
         }
         screen_mgr_pop();
     }
@@ -807,7 +793,7 @@ static void check_unconfirmed_conflict(void)
         "\"origin_name\":\"Unknown\",\"target_id\":\"x\",\"target_name\":\"%s\"}", longest);
     queue_with_material(imported_guid, "", 5, nozzle, named);
     EXPECT_OPEN(screen_print_conflict, visible_label("Unknown"));
-    check_row("Material", imported_name, longest);
+    conflict_row("Material", imported_name, longest, pump_timers);
     lv_obj_t *installed = scrolling_material(imported_name);
     CHECK_THEN(installed != scrolling_material(longest), screen_mgr_pop());
     queue_with_material(pla_guid, pla_guid, 5, unconfirmed_pla, NULL);
@@ -836,7 +822,7 @@ static void check_invalid_conflict(void)
     assert(plan.kind == DENEB_PENDING_JOB_ACTION_NONE);
 
     open_conflict("Nozzle", "Unknown", "Unknown");
-    check_row("Material", "Unknown", "Unknown");
+    conflict_row("Material", "Unknown", "Unknown", pump_timers);
     FIXTURE_RESULT(lv_obj_t *button, visible_button("Continue Anyway"), lv_obj_is_disabled(button));
     EXPECT_CLICK(button, visible_label("Invalid job details. Cancel only."));
     EXPECT_RESULT(print_conflict_close_if_answered(), 0, starts == previous_starts && aborts == previous_aborts);
@@ -919,7 +905,7 @@ static void test_print_conflict(void)
 
     queue_fixture(2, nozzle, material);
     open_conflict("Material", "Generic PLA", "PETG");
-    EXPECT_AFTER(check_row("Nozzle", "0.4 mm", "0.6 mm"), visible_label("Test.gcode"));
+    EXPECT_AFTER(conflict_row("Nozzle", "0.4 mm", "0.6 mm", pump_timers), visible_label("Test.gcode"));
     lv_area_t bounds = widget_bounds(visible_button("Continue Anyway"));
     assert(bounds.y2 < 240 && bounds.x2 < 320 && bounds.y1 > 160);
     queue_fixture(2, material, NULL);
@@ -1173,10 +1159,9 @@ static void check_material_change(void)
     const deneb_print_profile_material_choice_t *material, *longest = NULL;
     int32_t width = 0;
     for (size_t i = 0; (material = deneb_print_profile_material_choice(i)); ++i) {
-        lv_point_t size;
-        lv_text_get_size(&size, material->label, &deneb_font_12, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
-        if (size.x > width) {
-            width = size.x;
+        int32_t length = text_width(material->label, &deneb_font_12);
+        if (length > width) {
+            width = length;
             longest = material;
         }
     }
@@ -1515,15 +1500,15 @@ static void check_change_before_start(void)
         pump_timers();
     await_selection();
     pump_timers();
-    EXPECT_SCREEN(check_row("Material", "Unknown", "Generic PLA"), active_label("print_conflict.check_loaded"));
+    EXPECT_SCREEN(conflict_row("Material", "Unknown", "Generic PLA", pump_timers), active_label("print_conflict.check_loaded"));
     EXPECT_AFTER(tap_key("material.change"), showing(screen_material.name));
     settings_hold(abs_guid, "");
     EXPECT_SCREEN(click(LV_SYMBOL_LEFT), print_conflict_has_pending());
     screen_mgr_push(&screen_print_conflict);
     RUN_STEPS(5, pump_timers());
-    check_row("Material", "Unknown", "Generic PLA");
+    conflict_row("Material", "Unknown", "Generic PLA", pump_timers);
     release_selection();
-    EXPECT_SCREEN(check_row("Material", "Generic ABS", "Generic PLA"), !active_label("print_conflict.check_loaded"));
+    EXPECT_SCREEN(conflict_row("Material", "Generic ABS", "Generic PLA", pump_timers), !active_label("print_conflict.check_loaded"));
     assert(atomic_load(&selections) == reads + 2);
     EXPECT_SCREEN(screen_mgr_pop(), deneb_pending_job_file_clear_default() == 0);
 

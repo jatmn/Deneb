@@ -59,7 +59,7 @@ static int command(const char *frame)
 static int macro(const char *lines)
 {
     char reply[256];
-    put("range.gcode", lines);
+    fixture_write_fd(open("range.gcode", O_WRONLY | O_CREAT | O_TRUNC, 0666), lines, strlen(lines));
     EXPECT_AFTER((void)deneb_gcode_control_run_file(&svc, "range.gcode", TEXT_BUFFER(reply)), !remove("range.gcode"));
     run(30);
     return reply_result(reply);
@@ -378,23 +378,22 @@ static void test_macros_after_mode(void)
     assert(!closedir(dir) && moving >= 10);
 }
 
-static void random_line(char *line, size_t size)
+static size_t random_line(char *line, size_t size)
 {
     static const char *const fixed[] = {
         "G90", "G91", "G90", "G91", "G28", "G28 X", "G28 Y", "G28 Z", "G28 X Y", "G28 X0 Z0",
         "M84", "M84 X", "M18 Y", "M84 Z", "M84 X Z", "M84 E", "M107"
     };
     size_t pick = (size_t)(fixture_sample() * 2 * sizeof(fixed) / sizeof(fixed[0]));
-    if (pick < sizeof(fixed) / sizeof(fixed[0])) {
-        snprintf(line, size, "%s", fixed[pick]);
-        return;
-    }
-    size_t len = (size_t)snprintf(line, size, fixture_sample() < 0.5 ? "G0" : "G1");
+    if (pick < sizeof(fixed) / sizeof(fixed[0]))
+        return fixture_count(snprintf(line, size, "%s", fixed[pick]), size);
+    size_t len = fixture_count(snprintf(line, size, fixture_sample() < 0.5 ? "G0" : "G1"), size);
     /* No E: a macro that moves filament is refused. */
     for (const char *axis = "XYZ"; *axis; ++axis)
         if (fixture_sample() < 0.4)
-            len += (size_t)snprintf(line + len, size - len, " %c%.2f", *axis,
-                                    fixture_sample() * 340 - 60);
+            len += fixture_count(snprintf(line + len, size - len, " %c%.2f", *axis, fixture_sample() * 340 - 60),
+                                 size - len);
+    return len;
 }
 
 /* Where the head and the plate should be, by the rules alone. */
@@ -462,13 +461,15 @@ static void test_random_requests(void)
         RUN_TABLE(i, f.homed, SAMPLE_WHEN(!f.homed[i], f.at[i], fixture_sample() * end[i]));
 
         bool relative = want.relative, ready = p->ready;
-        char lines[256] = "";
+        char lines[256];
+        size_t used = 0;
         for (int count = 1 + (int)(fixture_sample() * 4); count > 0; --count) {
-            size_t len = strlen(lines);
-            random_line(lines + len, sizeof(lines) - len - 1);
-            place_after(&want, lines + len);
-            strcat(lines, "\n");
+            size_t n = random_line(lines + used, sizeof(lines) - used - 1);
+            place_after(&want, lines + used);
+            used += n;
+            lines[used++] = '\n';
         }
+        lines[used] = 0;
         f.count = 0;
         FIXTURE_RESULT(int result, macro(lines), result >= 0);
         notes |= (unsigned)result;

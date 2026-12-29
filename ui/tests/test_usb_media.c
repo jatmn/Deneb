@@ -713,7 +713,7 @@ static void swap_file(void)
 static void expect_text_import(const char *name, struct text_reply *reply, int status, size_t length, unsigned fds)
 {
     fresh_child(DRIVE_OK);
-    EXPECT_RESULT(read_text(name, reply), status, reply->length == length);
+    EXPECT_RESULT(read_text(name, reply), status, reply->status == status && reply->length == length);
     expect_unmounted(fds, true);
 }
 
@@ -728,7 +728,7 @@ static void check_import_failures(unsigned fds, struct text_reply *text,
         bool loss = i == UNPLUG_AFTER_OPEN || i == SWAP_AFTER_READ;
         int expected = loss ? USB_IMPORT_FAILED : i == MOUNT_BUSY ? USB_IMPORT_BUSY : USB_IMPORT_NO_DRIVE;
         if (text) {
-            assert(read_text("wifi.txt", text) == expected && !text->length);
+            assert(read_text("wifi.txt", text) == expected && text->status == expected && !text->length);
             if (loss)
                 EXPECT_RANGE(size_t, j, 0, sizeof(text->data), !text->data[j]);
         } else {
@@ -813,11 +813,10 @@ static void check_text_import(void)
     char text[USB_IMPORT_TEXT_MAX + 1];
     FIXTURE_OUTPUT(size_t length, usb_import_text("wifi.txt", text, sizeof(text), &length) == USB_IMPORT_OK);
     assert(length == sizeof(wifi) - 1 && !strcmp(text, wifi) && !text_pending);
-    assert(usb_import_text("inside.txt", text, sizeof(text), &length) == USB_IMPORT_INVALID &&
-           !length && !text[0] && !text_pending);
-    assert(usb_import_text("absent.txt", text, sizeof(text), &length) == USB_IMPORT_NO_FILE &&
-           !text_pending);
-    assert(usb_import_text("../secret", text, sizeof(text), &length) == USB_IMPORT_INVALID);
+    FOR_EACH_TEXT(name, "inside.txt", "absent.txt", "../secret") {
+        usb_import_result_t rejected = !strcmp(name, "absent.txt") ? USB_IMPORT_NO_FILE : USB_IMPORT_INVALID;
+        EXPECT_RESULT(usb_import_text(name, text, sizeof(text), &length), rejected, !length && !text[0] && !text_pending);
+    }
     EXPECT_RESULT(usb_import_text("wifi.txt", text, USB_IMPORT_TEXT_MAX, &length), USB_IMPORT_FAILED, open_fds() == fds);
 
     EXPECT_EACH_TEXT(file_entry, !unlink(file_entry), "wifi.txt", "eth.txt", "limit.txt", "large.txt", "../secret",
@@ -851,10 +850,8 @@ FIXTURE_SEQUENCE(void scan_materials(usb_material_import_t *reply), reply,
     fresh_child(DRIVE_OK),
     EXPECT_AFTER(read_materials(reply), reply->status == USB_IMPORT_OK))
 
-static void check_material_import(void)
+static void check_material_import(unsigned fds)
 {
-    char *dir = fixture_workdir("./materials");
-    unsigned fds = open_import_tree();
     static usb_material_import_t reply;
 
     /* Labels, aliases by GUID case, the depth limit and ignored names. */
@@ -932,9 +929,6 @@ static void check_material_import(void)
     AFTER_OK(mkdir("crowd", 0700), numbered_files("crowd/%05d", 0, USB_IMPORT_MATERIAL_ENTRIES, 0600, "", 0));
     EXPECT_AFTER(scan_materials(&reply), reply.refused >= 1);
     expect_unmounted(fds, true);
-    import_tree = false;
-    assert(!close(usb_file) && !chdir(".."));
-    assert(!system(fixture_text(160, "rm -rf -- '%s' catalog", dir + 2)));
 }
 
 #define GUID_NEW "50361850-7d30-404d-943e-a3166dc11be2"
@@ -960,10 +954,8 @@ static void check_archive_members(int fd, unsigned limit, int result, bool exhau
     EXPECT_WHEN(exhausted, !entries);
 }
 
-static void check_material_archives(void)
+static void check_material_archives(unsigned fds)
 {
-    char *dir = fixture_workdir("./archives");
-    unsigned fds = open_import_tree();
     assert(!mkdir(".parts", 0700) && !mkdir(".parts/Materials", 0700) && !mkdir(".parts/3D", 0700));
     static usb_material_import_t reply;
 
@@ -1035,10 +1027,14 @@ static void check_material_archives(void)
         ;
     CHECK_THEN(last > 0 && pwrite(fd, "XX", 2, last) == 2, check_archive_members(fd, 7, -1, false));
     assert(!close(fd));
+}
 
+static void run_material_import(const char *dir, void (*check)(unsigned), bool catalog)
+{
+    check(open_import_tree());
     import_tree = false;
     assert(!close(usb_file) && !chdir(".."));
-    assert(!system(fixture_text(160, "rm -rf -- '%s'", dir + 2)));
+    assert(!system(fixture_text(160, "rm -rf -- '%s'%s", dir + 2, catalog ? " catalog" : "")));
 }
 
 int main(int argc, char **argv)
@@ -1109,6 +1105,7 @@ int main(int argc, char **argv)
     CHECK_THEN(!fclose(other) && open_fds() == before_scan && !close(usb_file), check_export());
     check_publish();
     check_text_import();
-    check_material_import();
-    EXPECT_AFTER(check_material_archives(), !fclose(device));
+    run_material_import(fixture_workdir("./materials"), check_material_import, true);
+    run_material_import(fixture_workdir("./archives"), check_material_archives, false);
+    assert(!fclose(device));
 }

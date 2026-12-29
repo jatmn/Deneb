@@ -116,10 +116,9 @@ int main(void)
         EXPECT_OVERRIDE(svc.last_ui_request, startup - UINT64_C(5000000001), startup,
             send_request(&svc, 0, 0, startup - UINT64_C(5000000000)) < 0);
     }
-    assert(send_ipc_frame(&svc, "MACRO<{\"macro\":\"buildplate_level_step1.gcode\"}") < 0);
-    assert(send_ipc_frame(&svc, "MACRO<{\"macro\":\"buildplate_level_step1.gcode\",\"request\":\"4\"}") < 0);
-    assert(send_ipc_frame(&svc,
-        "MACRO<{\"macro\":\"buildplate_level_step1.gcode\",\"request\":\"18446744073709551615\"}") < 0);
+    EXPECT_EACH_TEXT(suffix,
+        send_ipc_frame(&svc, fixture_text(128, "MACRO<{\"macro\":\"buildplate_level_step1.gcode\"%s}", suffix)) < 0,
+        "", ",\"request\":\"4\"", ",\"request\":\"18446744073709551615\"");
     assert(step(&svc, 1, 4) < 0);
     /* A cached clear screen cannot start a new home on an occupied plate.
      * Clearing it later must not make the rejected request replayable. */
@@ -136,7 +135,7 @@ int main(void)
     FIXTURE_RESULT(uint64_t first, svc.status.manual_id, step(&svc, 1, first) < 0);
     EXPECT_AFTER(cancel(&svc), !svc.gcode_queue_active && svc.abort_cleanup_pending);
     deneb_backend_status_state_t panel = {0};
-    FIXTURE_OUTPUT(char frame[1536], deneb_status_serialize_payload(&svc.status, frame, sizeof(frame)) > 0);
+    FIXTURE_OUTPUT(char frame[1536], STATUS_PAYLOAD(&svc.status, frame) > 0);
     assert(!deneb_status_state_apply_json(&panel, NULL, frame, NULL, 0, NULL, 0));
     assert(!panel.is_printing && !panel.native_active && !panel.native_stop_allowed);
     assert(panel.manual_id == first && panel.manual_state == DENEB_MANUAL_CANCELLING);

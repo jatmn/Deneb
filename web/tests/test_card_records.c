@@ -512,8 +512,7 @@ int main(void)
     CHECK_THEN(!save_profile(1), catalog_response_tests());
     entry.name = "next.gcode";
     EXPECT_AFTER(removed = true, append_history(NORMAL, &entry));
-    assert(access(HISTORY ".tmp", F_OK) && save_profile(2));
-    EXPECT_AFTER(READ_HISTORY(out), !strcmp(out, "[]") && !readers);
+    EXPECT_TRANSITION(access(HISTORY ".tmp", F_OK) && save_profile(2), READ_HISTORY(out), !strcmp(out, "[]") && !readers);
     DRIVE_VALUE(removed, false, READ_HISTORY(out));
     assert(strstr(out, "first.gcode") && !strstr(out, "next.gcode"));
     assert(strstr(out, "\"started_at\":\"1970-01-01T00:00:01Z\""));

@@ -9,12 +9,15 @@
     POLL_UNTIL(5000, (stop_at_fault(), (condition)), turn(), fail(__FILE__, __LINE__, "timeout: " #condition))
 #include "fake_connect.h"
 
+#define PREHEAT "M190 S60\nM109 S210\n"
+#define APPROACH "G0 X20 Y20 Z0.3 F9000\n"
 static const char last_line[] = "G1 X50 Y30 E4";
 static const char usual_job[] =
-    "M190 S60\nM109 S210\nM82\nG92 E0\nG0 X20 Y20 Z0.3 F9000\nG1 X40 Y20 E1 F1500\n"
+    PREHEAT "M82\nG92 E0\n" APPROACH "G1 X40 Y20 E1 F1500\n"
     "G1 X40 Y40 E2\nG1 X20 Y40 E3\nG0 X30 Y30 Z0.6 F9000\nG1 X50 Y30 E4\n";
 
 static const char *work_name;
+static bool reload_uci = true; /* reset after a swap, including faults */
 static const char *job = usual_job;
 static int turns, stop_turn;  /* the controller stops itself in this one, or never if 0 */
 static int hot_turns;         /* so many with a heater on and with a move left out */
@@ -65,9 +68,8 @@ static void stop_at_fault(void)
 
 static void request(const char *frame)
 {
-    char reply[256];
     stop_at_fault();
-    if (IPC_REPLY(&svc, frame, reply)) {
+    if (send_ipc_frame(&svc, frame)) {
         CHECK(f.stopped); /* the heater that it needs is off */
         longjmp(ended, 1);
     }
@@ -80,8 +82,7 @@ static void material(const char *action, int target)
                                    (int)svc.status.head_t_set, deneb_manual_request_now()));
     request(fixture_format(frame, "MACRO<%s", payload));
     UNTIL(svc.status.manual_state != DENEB_MANUAL_RUNNING && !svc.pause_position_probe_pending);
-    for (int i = 0; i < 100; ++i) /* a fresh temperature */
-        turn();
+    RUN_STEPS(100, turn()); /* a fresh temperature */
 }
 
 static void change_material(int target)
@@ -131,7 +132,10 @@ static void start(size_t work)
 {
     work_name = works[work].name;
     fake_start(&f, &svc);
-    fake_settings(DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID);
+    if (reload_uci) {
+        fake_settings(DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID);
+        reload_uci = false;
+    }
     for (int i = 0; i < 3; ++i) /* where the last work has ended */
         f.pos[i] = f.goal[i] = f.steps[i] = (double[]){105, 110, 100}[i];
     f.homed[0] = f.homed[1] = f.homed[2] = true;
@@ -154,6 +158,7 @@ static bool run_to_end(size_t work)
         if (work == SWAP) {
             change_material(215);
             fake_settings("");
+            reload_uci = true;
         }
         resume_print();
     } else if (work == MATERIAL) {
@@ -274,8 +279,6 @@ static void test_stops_in_a_pause(void)
 {
     enum { PAUSE, RESUME, CHANGE, KINDS };
     for (int kind = 0; kind < KINDS * 8; ++kind) {
-        static volatile bool went_on; /* the service said that it had done it */
-        went_on = false;
         DRIVE_VALUE(turn_ms, 5 + kind / KINDS * 10, start(PARK));
         if (!setjmp(ended)) {
             pause_at_move(kind % KINDS == PAUSE);
@@ -288,9 +291,9 @@ static void test_stops_in_a_pause(void)
                     material("set", 215);
                 }
             }
-            went_on = true;
+            fail(__FILE__, __LINE__, "pause continued after stop");
         }
-        CHECK(!went_on && !said_done);
+        CHECK(!said_done);
         check_noticed();
         fake_stop(&f, &svc);
     }
@@ -304,7 +307,7 @@ static void test_stops_in_the_finish(void)
 {
     for (int lost = 0; lost < 20; ++lost) {
         for (turn_ms = 5; turn_ms <= 80; turn_ms += 5) {
-            static unsigned before;
+            volatile unsigned before = UINT_MAX;
             start(PRINT);
             if (!setjmp(ended)) {
                 if (lost % 7 == 3) {
@@ -318,7 +321,7 @@ static void test_stops_in_the_finish(void)
                 DRIVE_VALUE(f.lose_reports, lost > 0, UNTIL(fake_sent(&f, "M84")));
                 DRIVE_VALUE(before, f.reports, UNTIL(svc.status.state == DENEB_PRINT_STATE_COMPLETE));
             }
-            CHECK(f.reports - before <= 2 + f.lose_reports);
+            CHECK(before <= f.reports && f.reports - before <= 2 + f.lose_reports);
             check_noticed();
             fake_stop(&f, &svc);
         }
@@ -345,7 +348,8 @@ static void test_damaged_reports(void)
     /* A command that moves no axis does not wait for one. */
     start(MOVE);
     SAMPLE_FIELDS(f, lose_report, 1, lose_reports, -1U);
-    CHECK(!setjmp(ended));
+    if (setjmp(ended))
+        fail(__FILE__, __LINE__, "fault on G90 without a report");
     by_hand("GCODE<[\"G90\"]");
     fake_stop(&f, &svc);
 }
@@ -381,15 +385,15 @@ static void test_no_false_alarm(void)
     }),
         {usual_job, ""},
         /* Another origin, home offsets and relative moves */
-        {"M190 S60\nM109 S210\nG0 X20 Y20 Z0.3 F9000\nM400\nG92 X0 Y0\n", "G1 X40 Y40 E1 F1500\n"},
-        {"M190 S60\nM109 S210\nG0 X20 Y20 Z0.3 F9000\nG92 Z5\n", "G1 X40 Y40 Z5.2 E1 F1500\n"},
-        {"M190 S60\nM109 S210\nM206 X1 Y-220 Z-207\nG0 X20 Y20 Z0.3 F9000\n", "G91\nG1 X0.01 Y0.01\n"},
+        {PREHEAT APPROACH "M400\nG92 X0 Y0\n", "G1 X40 Y40 E1 F1500\n"},
+        {PREHEAT APPROACH "G92 Z5\n", "G1 X40 Y40 Z5.2 E1 F1500\n"},
+        {PREHEAT "M206 X1 Y-220 Z-207\n" APPROACH, "G91\nG1 X0.01 Y0.01\n"},
         /* The controller skips this arc, but reports its end. */
-        {"M190 S60\nM109 S210\nG0 X20 Y20 Z0.3 F9000\nG2 X50 Y20 R20\n", "G1 X40 Y40 E1 F1500\n"},
-        {"M190 S60\nM109 S210\nG0 X20 Y20 Z0.3 F9000\nG2 X20 Y50 R20\n", ""},
+        {PREHEAT APPROACH "G2 X50 Y20 R20\n", "G1 X40 Y40 E1 F1500\n"},
+        {PREHEAT APPROACH "G2 X20 Y50 R20\n", ""},
         /* These can change the steps for a millimeter, or are not known. */
-        {"M190 S60\nM109 S210\nM501\nG0 X20 Y20 Z0.3 F9000\n", "G1 X40 Y40 E1 F1500\n", "M501"},
-        {"M190 S60\nM109 S210\nM42 P3 S1\nG0 X20 Y20 Z0.3 F9000\n", "", "M42 P3 S1"},
+        {PREHEAT "M501\n" APPROACH, "G1 X40 Y40 E1 F1500\n", "M501"},
+        {PREHEAT "M42 P3 S1\n" APPROACH, "", "M42 P3 S1"},
     ) {
         for (int n = 0; n < 9; ++n) {
             job = fixture_format(lines, "%s%s%s%s", jobs[i].before, wait, jobs[i].after, wait);

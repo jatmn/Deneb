@@ -70,7 +70,7 @@ int main(void)
         "T0:49.96/0@0 B50.04/0@0\n"
     ) {
         sample(rounded[i], true);
-        FIXTURE_OUTPUT(char payload[1536], deneb_status_serialize_payload(&svc.status, payload, sizeof(payload)) > 0);
+        FIXTURE_OUTPUT(char payload[1536], STATUS_PAYLOAD(&svc.status, payload) > 0);
         EXPECT_FRAGMENTS(payload, "\"headTcur\":50.0,", "\"bedTcur\":50.0,");
         assert(ready() == (i == 0));
     }

@@ -149,9 +149,9 @@ static void expect_refusal(const char *frame, const char *detail)
  * across it. The job must stay interruptible without starting preparation. */
 static void long_fixture(const char *tail)
 {
-    FIXTURE_RESULT(FILE *f, fopen("sample.gcode", "w"), f && fputs("G1 X1\n;", f) >= 0);
-    EXPECT_RANGE(int, i, 7, 65533, fputc('x', f) != EOF);
-    FINISH_HANDLE(f, fputc('\n', f) != EOF && fputs(tail, f) >= 0);
+    FIXTURE_BYTES(static char, padding, 65533 - 7, 'x');
+    FILE *f = fixture_stream("sample.gcode", "w");
+    FINISH_HANDLE(f, fprintf(f, "G1 X1\n;%.*s\n%s", (int)sizeof(padding), padding, tail) == 65534 + (int)strlen(tail));
 }
 
 static int finish_check(void)
@@ -187,20 +187,11 @@ static void acknowledge(uint64_t id, int expected)
     EXPECT_AFTER(check_ack_reply(id, expected), !svc.flow.sent_count && !svc.job_active && !svc.job_prepare_stage);
 }
 
-/* The record is written on its own thread. */
-static void settle_record(long long now_ms, long long wall_s)
-{
-    do {
-        deneb_print_service_poll_record(&svc, now_ms, wall_s);
-        usleep(200);
-    } while (svc.record.pass);
-}
-
 static deneb_backend_status_state_t published_status(const deneb_status_t *status)
 {
     char frame[1536], retained[128] = "";
     FIXTURE_BACKEND_STATE(state);
-    assert(deneb_status_serialize_frame(status, TEXT_BUFFER(frame)) > 0);
+    STATUS_FRAME(status, frame);
     APPLY_SNAPSHOT(state, frame + 6, retained, 42);
     return state;
 }
@@ -222,7 +213,7 @@ static void check_file_refusal(const char *job)
     refuse(job);
     FIXTURE_RESULT(uint64_t id, observe().file_refusal_id, id && id != first);
     acknowledge(first, DENEB_COMMAND_STALE);
-    int n = deneb_status_serialize_frame(&svc.status, TEXT_BUFFER(frame));
+    int n = STATUS_FRAME(&svc.status, frame);
     assert(n > 0 && strstr(frame, "\"fileRefusalId\":\""));
     char *field = strstr(frame, "\"fileRefusalId\":");
     FOR_EACH_TEXT(bad_value, "0", "1", "\"0\"", "\"01\"", "\"+1\"", "\"1x\"", "\"1",
@@ -339,11 +330,15 @@ static int claim_continue(deneb_pending_job_t *upload, deneb_pending_job_file_t 
     return FIXTURE_REPLY(!deneb_pending_job_file_claim(fd, plan), fd);
 }
 
+#define TRACKED_UPLOAD(name, id, number) \
+    FIXTURE_PENDING_JOB(name, "sample.gcode"); \
+    fixture_format(name.uuid, "%s", id); \
+    CHECK_SAMPLE(name.tracker, number, id)
+
 static void check_queued_upload(void)
 {
-    FIXTURE_PENDING_JOB(upload, "sample.gcode");
-    strcpy(upload.uuid, "86ab818f-15e4-42e8-9dc7-16e18d2c2880");
-    DRIVE_VALUE(upload.tracker, 42, check_upload_fields(&upload));
+    TRACKED_UPLOAD(upload, "86ab818f-15e4-42e8-9dc7-16e18d2c2880", 42);
+    check_upload_fields(&upload);
     deneb_start_attempt_t attempt;
     /* A Connect quick stop split across reads must reject the entire
      * job, even after the submitter received its checking reply. */
@@ -359,7 +354,7 @@ static void check_queued_upload(void)
         assert(checking.is_printing && !checking.file_refusal_id);
 #ifndef DENEB_IMAGE_STORAGE
         svc.record.dir = ".";
-        settle_record(1000, 1700000000);
+        settle_service(&svc, 1000, 1700000000);
         assert(svc.record.tracking && !access(DENEB_PRINT_RECORD_ACTIVE, F_OK));
 #endif
         EXPECT_WHEN(!busy, !close(fd));
@@ -378,7 +373,7 @@ static void check_queued_upload(void)
         assert(state.file_refusal_id && state.has_error && !state.is_printing);
 #ifndef DENEB_IMAGE_STORAGE
         acknowledge(state.file_refusal_id, DENEB_COMMAND_STALE);
-        settle_record(2000, 1700000001);
+        settle_service(&svc, 2000, 1700000001);
         assert(!svc.record.tracking && access(DENEB_PRINT_RECORD_ACTIVE, F_OK));
 #endif
         acknowledge(state.file_refusal_id, 0);
@@ -500,17 +495,15 @@ static void restart_service(void)
 static void check_interrupted_upload(void)
 {
     enum { RELEASED, BUSY, REPLACED, WAITING, RUNNING, CASES };
-    FIXTURE_PENDING_JOB(upload, "sample.gcode");
+    TRACKED_UPLOAD(upload, "5b0c2f5e-7c1d-4c64-9d7a-0a8c1e6f2b31", 100);
     deneb_pending_job_file_t current;
     deneb_start_attempt_t attempt;
     int fd;
-    strcpy(upload.uuid, "5b0c2f5e-7c1d-4c64-9d7a-0a8c1e6f2b31");
-    upload.tracker = 100;
     long_fixture("G1 X3\n");
     restart_service();
     for (int kind = 0; kind < CASES; ++kind) {
         COUNT_EVENT(upload.tracker, start_upload(&upload));
-        EXPECT_AFTER(settle_record(1000, 1700000000), svc.record.tracking && !access(DENEB_PRINT_RECORD_ACTIVE, F_OK));
+        EXPECT_AFTER(settle_service(&svc, 1000, 1700000000), svc.record.tracking && !access(DENEB_PRINT_RECORD_ACTIVE, F_OK));
         EXPECT_AFTER(restart_service(), deneb_pending_job_file_has_pending_default());
         deneb_pending_job_t other = upload;
         ++other.tracker;
@@ -524,7 +517,7 @@ static void check_interrupted_upload(void)
             start_upload(&other);
         }
         for (int poll = 0; poll < 3; ++poll) {
-            settle_record(2000 + poll, 1700000060);
+            settle_service(&svc, 2000 + poll, 1700000060);
             assert(access(DENEB_PRINT_RECORD_INTERRUPTED, F_OK) == (kind == RUNNING ? -1 : 0));
             assert(svc.status.print_interrupted == (kind != RUNNING));
             if (kind == BUSY && poll == 1) {
@@ -538,7 +531,7 @@ static void check_interrupted_upload(void)
         if (kind == RELEASED || kind == BUSY) {
             /* Only once: a later entry with the same UUID is a new job. */
             assert(!deneb_pending_job_publish_start(&other, &fd, &attempt) && !close(fd));
-            EXPECT_AFTER(settle_record(3000, 1700000120), deneb_pending_job_file_has_pending_default());
+            EXPECT_AFTER(settle_service(&svc, 3000, 1700000120), deneb_pending_job_file_has_pending_default());
         }
         DRIVE_VALUE(upload.tracker, other.tracker, AFTER_OK(deneb_pending_job_file_clear_default(), restart_service()));
     }
@@ -557,7 +550,7 @@ static void restart(const char *job)
 static void check_thumbnails(void)
 {
     const char *job = "JOB<{\"file\":\"sample.ufp\",\"uuid\":\"thumbnail\"}";
-    char reply[256], pixels[16];
+    char reply[256];
     EXPECT_AFTER(long_fixture("G11\n"), !rename("sample.gcode", "sample.ufp"));
     EXPECT_ACCEPTED(&svc, job, reply, svc.job_check && finish_check() < 0);
     assert(!extracts && fixture_missing(active));
@@ -573,8 +566,7 @@ static void check_thumbnails(void)
     EXPECT_AFTER(restart(job), !close(stalled[0]) && !close(stalled[1]));
     EXPECT_FLAG(fixture_missing(cancelled), true, svc.job_check && fixture_missing(active));
     EXPECT_SERVICE(&svc, !finish_check() && svc.job_active && extracts == 2, fixture_missing(staged));
-    FILE *f = fopen(active, "rb");
-    EXPECT_FLAG(f && fread(pixels, 1, sizeof(pixels), f) == 6 && !fclose(f), true, !memcmp(pixels, "pixels", 6));
+    EXPECT_FILE_TEXT(active, 16, "pixels");
     reset_job_fixture(&svc);
     EXPECT_ACCEPTED(&svc, job, reply, svc.job_check && fixture_missing(active));
     EXPECT_AFTER(svc.status.head_t_set = 175, finish_check() < 0 && !svc.job_active && extracts == 3);
@@ -635,8 +627,7 @@ static void check_plate(void)
     WITH_OVERRIDE(svc.finish_cleanup_pending, 1, 0, refuse(clear));
     svc.status.state = DENEB_PRINT_STATE_COMPLETE;
     EXPECT_ACCEPTED(&svc, clear, reply, !svc.status.plate_id && access("settings/plate-occupied", F_OK));
-    assert(!svc.flow.sent_count);
-    EXPECT_AFTER(ROUND_TRIP_STATUS(svc.status, payload, state, retained, 43), !state.plate_id);
+    EXPECT_TRANSITION(!svc.flow.sent_count, ROUND_TRIP_STATUS(svc.status, payload, state, retained, 43), !state.plate_id);
     EXPECT_AFTER(fixture(1), accepted(job) && svc.status.plate_id);
     AFTER_OK(IPC_REPLY(&svc, "ABORT<{}", reply), refuse(clear));
     deneb_print_service_close(&svc);
@@ -801,9 +792,7 @@ static void check_admission(void)
 
     /* Keep the cancelled reader in cleanup until a real Continue has
      * been refused, released its claim and survived the idle poll. */
-    FIXTURE_PENDING_JOB(queued, "sample.gcode");
-    strcpy(queued.uuid, "86ab818f-15e4-42e8-9dc7-16e18d2c2880");
-    queued.tracker = 123;
+    TRACKED_UPLOAD(queued, "86ab818f-15e4-42e8-9dc7-16e18d2c2880", 123);
     deneb_pending_job_file_t current;
     deneb_pending_job_action_plan_t plan;
     int fd = claim_continue(&queued, &current, &plan);
@@ -890,7 +879,7 @@ static void check_admission(void)
     deneb_status_t stopped = svc.status;
     EXPECT_AFTER(stopped.plate_id = 1, !published_start_allowed(&stopped));
     EXPECT_AFTER(stopped.plate_id = 0, published_start_allowed(&stopped));
-    FIXTURE_OUTPUT(char payload[4096], deneb_status_serialize_payload(&svc.status, payload, sizeof(payload)) > 0);
+    FIXTURE_OUTPUT(char payload[4096], STATUS_PAYLOAD(&svc.status, payload) > 0);
     assert(strstr(payload, "\"denebErrorDetail\":\"print job lost write protection\""));
     FINISH_HANDLE(wire[0], !strstr(payload, "jobWarning"));
     reset_job_fixture(&svc);

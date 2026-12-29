@@ -220,8 +220,7 @@ int main(void)
     EXPECT_AFTER(touch_sound_start(), running && closed == 5);
     EXPECT_AFTER(touch_sound_submit(SOUND_TAP), !sem_wait(&entered));
     for (int i = 0; i < 100; ++i) touch_sound_submit(SOUND_SWIPE);
-    assert(!sem_post(&resume));
-    EXPECT_AFTER(touch_sound_stop(), !running && closed == 6 && second - first == 416667);
+    EXPECT_TRANSITION(!sem_post(&resume), touch_sound_stop(), !running && closed == 6 && second - first == 416667);
     /* Stop during the first pulse. The line must go low and be released. */
     SAMPLE_PAIR(pause_worker, false, pause_on_high, true);
     DRIVE_VALUE(highs, 0, touch_sound_start());

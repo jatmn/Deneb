@@ -332,23 +332,31 @@ static double place(int axis)
     return m.relative ? to - m.at[axis] : to;
 }
 
-static void add_axes(char *line, size_t size, unsigned axes, bool fine)
+#define PICK_LINE(lines) lines[pick(sizeof(lines) / sizeof(*(lines)))]
+
+static void move_axes(int code, unsigned axes, bool fine)
 {
+    static const char *const centers[] = {"", " R10", " I10", " J-10", " I3 J4", " I0 J0"};
+    FIXTURE_MESSAGE(line, 96, used, "G%d", code);
     static const double feed[] = {-6.5, -2, 0, 0.5, 1, 2, 6.5};
     for (int i = X; i <= E; i++) {
-        size_t n = strlen(line);
         double value = i == E ? feed[pick(7)] + (m.relative || m.relative_e ? 0 : m.at[E]) :
                        place(i);
         if (fine && i < Z) /* next to the start of an arc */
             value = (pick(21) - 10) / 2000.0 + (m.relative ? 0 : m.at[i]);
-        if (axes >> i & 1)
-            snprintf(line + n, size - n, " %c%.4f", "XYZE"[i], value);
+        if (axes >> i & 1) {
+            size_t room = sizeof(line) - used;
+            used += fixture_count(snprintf(line + used, room, " %c%.4f", "XYZE"[i], value), room);
+        }
     }
+    if (code >= 2)
+        checked_text(line + used, sizeof(line) - used, "%s", PICK_LINE(centers));
+    run(line);
 }
 
-static void random_line(char *line, size_t size)
+static void random_command(void)
 {
-    static const char *const centers[] = {"", " R10", " I10", " J-10", " I3 J4", " I0 J0"};
+    char line[96];
     static const char *const homes[] = {"G28", "G28", "G28", "G28 X", "G28 Y", "G28 Z",
                                         "G28 X Y", "G28 X0 Z", "G28 X10", "G28 Z20"};
     static const char *const others[] = {
@@ -357,31 +365,27 @@ static void random_line(char *line, size_t size)
         "M221", "M221 S50", "M221 S120"
     };
     int kind = pick(23);
-    *line = '\0';
     if (kind < 9) {
-        snprintf(line, size, "G%d", pick(2));
-        add_axes(line, size, pick(3) ? 7 + 8 * pick(2) : pick(16), false);
+        int code = pick(2);
+        move_axes(code, pick(3) ? 7 + 8 * pick(2) : pick(16), false);
     } else if (kind < 14) {
-        snprintf(line, size, "G%d", 2 + pick(2));
-        add_axes(line, size, pick(4) ? 3 + 8 * pick(2) : pick(16), pick(3) == 0);
-        size_t n = strlen(line);
-        snprintf(line + n, size - n, "%s", centers[pick(6)]);
+        int code = 2 + pick(2);
+        move_axes(code, pick(4) ? 3 + 8 * pick(2) : pick(16), pick(3) == 0);
     } else if (kind < 15) {
-        snprintf(line, size, "%s", homes[pick(10)]);
+        run(PICK_LINE(homes));
     } else if (kind < 18) {
         int axis = pick(3) ? E : pick(3);
         double value = axis == E ? pick(3) * 5 : pick(2) ? m.planned[axis] : pick(200);
-        snprintf(line, size, "G92 %c%.4f", "XYZE"[axis], value);
-        if (!pick(8))
-            snprintf(line, size, "G92 X%.4f Z%.4f E0", m.at[X], m.at[Z]);
+        run(pick(8) ? fixture_format(line, "G92 %c%.4f", "XYZE"[axis], value)
+                    : fixture_format(line, "G92 X%.4f Z%.4f E0", m.at[X], m.at[Z]));
     } else if (kind < 19) {
-        snprintf(line, size, "%s", offsets[pick(7)]);
+        run(PICK_LINE(offsets));
     } else if (kind < 21) {
         /* What a retract pulled back, and up to 0.002 mm more or less. */
         double value = (m.may_fed - m.fed) * 100 / m.flow + (pick(401) - 200) / 100000.0;
-        snprintf(line, size, "G1 E%.6f", value + (moves_relative(E) ? 0 : m.at[E]));
+        run(fixture_format(line, "G1 E%.6f", value + (moves_relative(E) ? 0 : m.at[E])));
     } else {
-        snprintf(line, size, "%s", others[pick(21)]);
+        run(PICK_LINE(others));
     }
 }
 
@@ -479,7 +483,6 @@ static void test_prime(void)
 
 static void test_random_programs(void)
 {
-    char line[96];
     memset(&seen, 0, sizeof(seen));
     for (int n = 0; n < 50000; n++) {
         begin(pick(2));
@@ -492,8 +495,7 @@ static void test_random_programs(void)
                 seen.primes++;
                 continue;
             }
-            random_line(line, sizeof(line));
-            run(line);
+            random_command();
         }
     }
     printf("%ld commands, %ld trusted, %ld of them clear, %ld arcs skipped, %ld doubtful, "

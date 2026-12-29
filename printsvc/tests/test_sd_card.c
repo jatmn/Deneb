@@ -217,22 +217,21 @@ static int fixture_stat(int fd, struct stat *st)
 {
     int result = fstat(fd, st);
     struct stat data;
-    if (!result && fake_disk && S_ISREG(st->st_mode) && fixture_at(st, SD_DEVICE)) {
-        SAMPLE_FIELDS(*st, st_mode, S_IFBLK | 0600, st_rdev, makedev(179, 0));
-        disk_fd = fd;
-    }
     SAMPLE_WHEN(!result && mounted && S_ISDIR(st->st_mode) && fixture_at(st, SD_DATA), st->st_dev, mounted);
-    const char *devices[] = {NULL, SD_DEVICE "p1", SD_DEVICE "p2"};
-    const char *folders[] = {"", "/deneb-uploads", "/deneb-logs"};
-    for (unsigned i = 1; !result && i <= 2; ++i) {
+    const char *devices[] = {SD_DEVICE, SD_DEVICE "p1", SD_DEVICE "p2"};
+    for (unsigned i = fake_disk ? 0 : 1; !result && i <= 2; ++i) {
         if (S_ISREG(st->st_mode) && fixture_at(st, devices[i])) {
-            SAMPLE_FIELDS(*st, st_mode, S_IFBLK | 0600, st_rdev, makedev(179, wrong_device ? 9 : i));
+            SAMPLE_FIELDS(*st, st_mode, S_IFBLK | 0600, st_rdev, makedev(179, i && wrong_device ? 9 : i));
+            SAMPLE_WHEN(!i, disk_fd, fd);
+            break;
         }
-        if (S_ISDIR(st->st_mode) && !access(devices[i], F_OK)) {
+        if (i && S_ISDIR(st->st_mode) && !access(devices[i], F_OK)) {
             const char *root = mounted == makedev(179, i) ? SD_DATA : volume_path[i];
-            for (unsigned j = 0; j < 3; ++j) {
-                if (!lstat(fixture_text(128, "%s%s", root, folders[j]), &data) && st->st_ino == data.st_ino)
+            FOR_EACH_TEXT(folder, "", "/deneb-uploads", "/deneb-logs") {
+                if (!lstat(fixture_text(128, "%s%s", root, folder), &data) && st->st_ino == data.st_ino) {
                     st->st_dev = makedev(179, i);
+                    break;
+                }
             }
         }
     }
@@ -760,8 +759,7 @@ static void check_maintenance(void)
     EXPECT_RESULT(deneb_sd_acquire_ready(&upload), DENEB_SD_LEASE_UNAVAILABLE, upload.lock == -1 && upload.volume == -1);
     /* Whatever the card looks like meanwhile, do not advise to take it out. */
     EXPECT_AFTER(identity(CID, 'c'), deneb_sd_inspect(NULL, false) == DENEB_SD_CHANGED);
-    assert(deneb_sd_report() == DENEB_SD_UNKNOWN);
-    EXPECT_AFTER(identity(CID, 'b'), !deneb_background_action_seal(maintenance));
+    EXPECT_TRANSITION(deneb_sd_report() == DENEB_SD_UNKNOWN, identity(CID, 'b'), !deneb_background_action_seal(maintenance));
     assert(!close(maintenance));
     /* A reset owner exited. Neither enrollment nor a ready-only upload
      * may use this otherwise healthy card until a new boot. */

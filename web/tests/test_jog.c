@@ -1,15 +1,9 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-#include "../../common/tests/fixture_host.h"
-#include "../src/api_admin.c"
+#define ADMIN_REPLY_CAP 192
+#include "admin_action_fixture.h"
 
-static printer_state_t state;
-static char data[192], frame[192];
+static char frame[192];
 static int calls, lost, refusal_reply;
-
-int api_auth_is_setup_complete(void) { return 1; }
-const printer_state_t *backend_zmq_get_state(void) { return &state; }
-STUB_CALLBACK(api_http_set_body_str, (http_response_t *resp STUB_UNUSED, const char *str),
-    strlen(str) < sizeof(data), strcpy(data, str))
 
 int backend_zmq_send_command(const char *verb, const char *payload)
 {
@@ -21,17 +15,8 @@ int backend_zmq_send_command(const char *verb, const char *payload)
     return lost ? -1 : 0;
 }
 
-static int send_action(void (*handle)(const http_request_t *, http_response_t *),
-                       const char *method, const char *body)
-{
-    http_request_t req = {.image_https = 1, .content_type = "text/plain"};
-    /* The settings worker may be busy. These requests do not need it. */
-    http_response_t resp = {.status_code = 200, .admin_action = ADMIN_BUSY};
-    fixture_format(req.method, "%s", method);
-    DRIVE_VALUE(req.body_len, (int)strlen(fixture_format(req.body, "%s", body)), handle(&req, &resp));
-    return resp.status_code;
-}
-
+/* The settings worker may be busy. These requests do not need it. */
+#define send_action(handle, method, body) admin_action(handle, true, ADMIN_BUSY, method, body).status_code
 #define acknowledge(body) send_action(api_admin_ack_file_refusal, "POST", body)
 #define prepare_jog(body) send_action(api_jog_prepare, "POST", body)
 #define submit_jog(body) send_action(api_jog_submit, "PUT", body)
@@ -42,9 +27,7 @@ static void test_file_refusal(void)
     state = (printer_state_t){.connected = true, .file_refusal_id = UINT64_MAX};
     assert(acknowledge(id) == 409);
     state.has_error = true;
-    assert(acknowledge("18446744073709551616") == 400);
-    assert(acknowledge("0") == 400 && acknowledge("01") == 400);
-    assert(acknowledge(" 1") == 400 && acknowledge("9\n") == 400);
+    EXPECT_EACH_TEXT(invalid, acknowledge(invalid) == 400, "18446744073709551616", "0", "01", " 1", "9\n");
     assert(acknowledge("18446744073709551614") == 409);
     EXPECT_OVERRIDE(state.connected, false, true, acknowledge(id) == 409);
     EXPECT_OVERRIDE(state.native_active, true, false, acknowledge(id) == 409 && !calls);

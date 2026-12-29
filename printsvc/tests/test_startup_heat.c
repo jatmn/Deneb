@@ -61,7 +61,7 @@ static bool looks_ready(void)
     char payload[1536], retained[128] = "";
     FIXTURE_BACKEND_STATE(s);
     EXPECT_AFTER(deneb_print_service_refresh_diagnostics(&svc), !svc.status.pause_unavailable);
-    assert(deneb_status_serialize_payload(&svc.status, TEXT_BUFFER(payload)) > 0);
+    STATUS_PAYLOAD(&svc.status, payload);
     assert(!deneb_status_state_apply_json(&s, NULL, payload, TEXT_BUFFER(retained), NULL, 1));
     const char *label = deneb_print_status_label_with_req(
         s.connected, s.has_error, s.is_paused, s.is_printing, s.current_req, s.native_active);

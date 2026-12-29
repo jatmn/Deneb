@@ -40,16 +40,22 @@ static void run(long long ms)
     }
 }
 
-static void start(void)
-{
-    fake_start(&f, &svc);
-    EXPECT_AFTER(run(3 * STEP), svc.status.state == DENEB_PRINT_STATE_IDLE && !report().heat_off_id);
-}
-
 static void set(const char *line)
 {
     fake_send_ok(&svc, fixture_text(64, "GCODE<[\"%s\"]", line));
     run(5 * STEP);
+}
+
+enum initial_heat { COLD = 0, NOZZLE = 1, BED = 2 };
+
+static void start(unsigned heaters)
+{
+    fake_start(&f, &svc);
+    EXPECT_AFTER(run(3 * STEP), svc.status.state == DENEB_PRINT_STATE_IDLE && !report().heat_off_id);
+    if (heaters & NOZZLE)
+        set("M104 S200");
+    if (heaters & BED)
+        set("M140 S60");
 }
 
 static void material(const char *action, int target, int previous)
@@ -77,8 +83,7 @@ static void expect_off(long long idle, double nozzle, double bed)
 
 static void test_targets(void)
 {
-    start();
-    set("M104 S200");
+    start(NOZZLE);
     expect_off(5 * STEP, 200, 0);
 
     /* The notice stays while nothing happens, and a new target ends it. */
@@ -109,9 +114,7 @@ static void test_confirmation(void)
         {"M140 S0", 0, 0, 1}, {"M104 S0", 0, 0, 3}, {"M140 S0", 1, 0, 0}, {"M104 S0", 2, 0, 0},
         {"M140 S0", 0, 1, 0}, {"M104 S0", 0, 1, 0}, {NULL, 5, 0, 0}, {NULL, 0, 6, 0}
     ) {
-        start();
-        set("M104 S200");
-        set("M140 S60");
+        start(NOZZLE | BED);
         run(30 * MINUTE - 6 * STEP);
         f.bad = trouble[i].bad;
         SAMPLE_FIELDS(f, lost, trouble[i].lost, unheard, trouble[i].unheard);
@@ -124,8 +127,7 @@ static void test_confirmation(void)
 
     /* No answer at all: an error, and never a word about heaters that are
      * off. In silence the controller turns them off by itself. */
-    start();
-    set("M140 S60");
+    start(BED);
     f.bad = NULL;
     f.lost = 100000;
     EXPECT_AFTER(run(30 * MINUTE + 60 * STEP), svc.status.state == DENEB_PRINT_STATE_ERROR && !svc.status.heat_off_id);
@@ -179,9 +181,7 @@ static void test_commands(void)
         int expect = i % 2 ? command[i / 2].manual : command[i / 2].macro;
         char frame[128], reply[256];
         int rc;
-        start();
-        set("M104 S200");
-        set("M140 S60");
+        start(NOZZLE | BED);
         run(29 * MINUTE);
         if (i % 2) {
             fixture_format(frame, "GCODE<[\"%s\"]", line);
@@ -201,7 +201,7 @@ static void test_commands(void)
 /* Pushing filament through the hot nozzle is use, however long it takes. */
 static void test_material(void)
 {
-    start();
+    start(COLD);
     material("set", 210, 0);
     run(29 * MINUTE);
     material("set", 210, 210);
@@ -266,8 +266,7 @@ static void test_job(void)
 {
     FIXTURE_RESULT(FILE *file, fopen(path, "w"), file && fputs("M140 S60\nM104 S200\nM190 S60\nM109 S200\n", file) >= 0);
     EXPECT_RANGE(int, i, 0, 400, fputs("G1 X20\nG1 X10\n", file) >= 0);
-    AFTER_OK(fclose(file), start());
-    set("M104 S200");
+    AFTER_OK(fclose(file), start(NOZZLE));
     expect_off(5 * STEP, 200, 0);
     fake_send_ok(&svc, "JOB<{\"file\":\"manual.gcode\",\"uuid\":\"12345678-1234-4123-8123-123456789abc\"}");
     STEP_WHILE(60, fake_find(&f, 0, "G1 X20") == f.count, run(STEP));

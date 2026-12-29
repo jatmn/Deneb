@@ -14,6 +14,7 @@ static psa_status_t fixture_generate_random(uint8_t *out, size_t len);
 #undef psa_generate_random
 #undef mbedtls_ssl_write
 #include "../../common/tests/fixture_file.h"
+#include "../../common/tests/fixture_fd.h"
 #include "digital_factory_transfer.h"
 
 #ifdef DENEB_IMAGE_STORAGE
@@ -57,43 +58,36 @@ static pid_t serve_replies(const local_reply_t *replies, size_t count)
         int fd = checked_fd(accept(server, NULL, NULL));
         char request[1024] = "";
         size_t used = 0;
-        while (!strstr(request, "\r\n\r\n")) {
+        char *body;
+        while (!(body = strstr(request, "\r\n\r\n"))) {
             FIXTURE_RESULT(ssize_t n, read(fd, request + used, sizeof(request) - 1 - used), n > 0);
             used += (size_t)n;
-            request[used] = '\0';
         }
         char *start = fixture_text(128, "%s %s HTTP/1.1\r\n", reply->method, reply->path);
         assert(strncmp(request, start, strlen(start)) == 0);
+        body += 4;
         bool upload = !strcmp(reply->method, "POST");
-        if (upload || !strcmp(reply->method, "PUT")) {
-            char *body = strstr(request, "\r\n\r\n") + 4;
-            size_t header = (size_t)(body - request);
-            size_t got = upload ? used - header : strlen(body);
-            size_t want = 6; /* PUT sends "resume" */
-            if (upload) {
 #ifdef DENEB_IMAGE_STORAGE
-                assert(deneb_df_transfer_read() == DENEB_DF_TRANSFER_RECEIVING);
+        if (upload) assert(deneb_df_transfer_read() == DENEB_DF_TRANSFER_RECEIVING);
 #endif
-                FIXTURE_RESULT(const char *length, strstr(request, "Content-Length: "), length);
-                want = strtoul(length + strlen("Content-Length: "), NULL, 10);
-            } else
-                assert(got <= want);
-            assert(want < sizeof(request) - header);
-            while (got < want) {
-                FIXTURE_RESULT(ssize_t n, read(fd, body + got, want - got), n > 0);
-                got += (size_t)n;
-            }
-            EXPECT_BRANCH(upload, strstr(request, ";TIME:1"), !memcmp(body, "resume", 6));
-        }
+        FIXTURE_RESULT(const char *length, strstr(request, "Content-Length: "), length && length < body);
+        size_t want = strtoul(length + strlen("Content-Length: "), NULL, 10);
+        size_t header_size = (size_t)(body - request);
+        assert(used - header_size <= want && want < sizeof(request) - header_size);
+        read_exact(fd, request + used, header_size + want - used);
+        if (upload)
+            assert(strstr(body, ";TIME:1"));
+        else if (!strcmp(reply->method, "PUT"))
+            assert(want == 6 && !memcmp(body, "resume", 6));
+        else
+            assert(want == 0);
 
-        FIXTURE_MESSAGE(header, 1024, n, "HTTP/1.1 %d Fixture\r\n"
-            "Connection: close\r\nContent-Type: application/json\r\n",
-            reply->status);
         size_t body_size = strlen(reply->body);
-        if (!reply->close_delimited)
-            n += snprintf(header + n, sizeof(header) - (size_t)n, "cOnTeNt-LeNgTh: %zu\r\n",
-                          body_size + (size_t)reply->length_delta);
-        EXPECT_FLAG(n > 0 && (size_t)n < sizeof(header), true, socket_write_all(fd, header, (size_t)n) == 0);
+        const char *length_field = reply->close_delimited ? "" :
+            fixture_text(64, "cOnTeNt-LeNgTh: %zu\r\n", body_size + reply->length_delta);
+        FIXTURE_MESSAGE(header, 1024, n, "HTTP/1.1 %d Fixture\r\n"
+            "Connection: close\r\nContent-Type: application/json\r\n%s", reply->status, length_field);
+        assert(socket_write_all(fd, header, (size_t)n) == 0);
         usleep(1000);
         assert(socket_write_all(fd, "\r\n", 2) == 0);
         /* A declared oversize can be rejected before the peer sends its body. */
@@ -148,49 +142,34 @@ static void make_array(char *out, size_t length, char fill)
     memcpy(out + length - 2, "\"]", 3);
 }
 
-/* A rejected printer array falls back immediately. An oversized jobs
- * response needs one further read after both arrays have arrived. */
-static void status_reply(char out[static 8192], const char *printers, const char *jobs,
-                         const char *fallback)
-{
-    local_reply_t replies[3] = {{"GET", PRINTERS, 200, printers, 0, false}};
-    size_t count = 1;
-    if (jobs)
-        replies[count++] = (local_reply_t){"GET", JOBS, 200, jobs, 0, false};
-    if (fallback)
-        replies[count++] = (local_reply_t){"GET", STATUS, jobs ? 200 : 503, fallback, 0, false};
-    pid_t pid = serve_replies(replies, count);
-    CHECK_THEN(build_status_response(out, 8192), finish_replies(pid));
-}
-
-static void test_status_json(void)
+static void test_status_and_plate_removal(void)
 {
     const char format[] = "{\"payload\":{\"print_jobs\":%s,\"printers\":%s,"
                           "\"recently_completed\":[]},\"type\":\"status_response\"}";
-    char out[8192], expected[8192], printers[4097], jobs[8192];
-    status_reply(out, " \t[1]", "null", NULL);
-    EXPECT_POSITIVE(snprintf(expected, sizeof(expected), format, "[]", "[1]"), strcmp(out, expected) == 0);
-
-    size_t exact_jobs = sizeof(out) - 1 - 4095 -
-                        (size_t)fixture_length(expected, format, "", "");
+    char out[8192], expected[8192], printers[4096], jobs[4096];
+    size_t exact_jobs = sizeof(out) - 1 - 4095 - (size_t)fixture_length(expected, format, "", "");
     make_array(printers, 4095, 'p');
     make_array(jobs, exact_jobs, 'j');
-    status_reply(out, printers, jobs, NULL);
-    EXPECT_RESULT(fixture_length(expected, format, jobs, printers), sizeof(out) - 1, !strcmp(out, expected));
+    char over_printers[4097], over_jobs[4097];
+    make_array(over_jobs, exact_jobs + 1, 'j');
+    make_array(over_printers, 4096, 'p');
 
-    make_array(jobs, exact_jobs + 1, 'j');
-    EXPECT_AFTER(status_reply(out, printers, jobs, "paused"), strstr(out, "\"status\":\"printing\""));
-    assert(strstr(out, "\"print_jobs\":[]"));
-
-    make_array(printers, 4096, 'p');
-    EXPECT_AFTER(status_reply(out, printers, NULL, "unavailable"), strstr(out, "\"status\":\"unreachable\""));
-}
-
-static void test_plate_removal(void)
-{
+    /* The peer must see a fallback after both arrays on job overflow,
+     * but before any job request on printer overflow. Then test cleanup. */
+    const char *printing = "[{\"status\":\"printing\"}]";
+    const char *cleanup = "[{\"status\":\"wait_cleanup\",\"uuid\":\"" JOB_UUID "\"}]";
     const local_reply_t replies[] = {
-        {"GET", PRINTERS, 200, "[{\"status\":\"printing\"}]", 0, false},
-        {"GET", JOBS, 200, "[{\"status\":\"wait_cleanup\",\"uuid\":\"" JOB_UUID "\"}]", 0, false},
+        {"GET", PRINTERS, 200, " \t[1]", 0, false},
+        {"GET", JOBS, 200, "null", 0, false},
+        {"GET", PRINTERS, 200, printers, 0, false},
+        {"GET", JOBS, 200, jobs, 0, false},
+        {"GET", PRINTERS, 200, printers, 0, false},
+        {"GET", JOBS, 200, over_jobs, 0, false},
+        {"GET", STATUS, 200, "paused", 0, false},
+        {"GET", PRINTERS, 200, over_printers, 0, false},
+        {"GET", STATUS, 503, "unavailable", 0, false},
+        {"GET", PRINTERS, 200, printing, 0, false},
+        {"GET", JOBS, 200, cleanup, 0, false},
         {"GET", PRINTERS, 503, "", 0, false},
         {"GET", STATUS, 200, "\"printing\"", 0, false},
         {"GET", STATUS, 200, "\"printing\"", 0, false},
@@ -199,10 +178,19 @@ static void test_plate_removal(void)
         {"GET", STATUS, 200, "idle", 0, false},
     };
     pid_t pid = serve_replies(replies, sizeof(replies) / sizeof(replies[0]));
-    FIXTURE_OUTPUT(char out[4096], build_status_response(out, sizeof(out)));
-    assert(strstr(out, replies[0].body) && strstr(out, replies[1].body));
+    assert(build_status_response(out, sizeof(out)));
+    EXPECT_POSITIVE(snprintf(expected, sizeof(expected), format, "[]", "[1]"), strcmp(out, expected) == 0);
+    assert(build_status_response(out, sizeof(out)));
+    EXPECT_RESULT(fixture_length(expected, format, jobs, printers), sizeof(out) - 1, !strcmp(out, expected));
     assert(build_status_response(out, sizeof(out)));
     EXPECT_FRAGMENTS(out, "\"status\":\"printing\"", "\"print_jobs\":[]");
+    assert(build_status_response(out, sizeof(out)) && strstr(out, "\"status\":\"unreachable\""));
+
+    char plate[4096];
+    assert(build_status_response(plate, sizeof(plate)));
+    assert(strstr(plate, printing) && strstr(plate, cleanup));
+    assert(build_status_response(plate, sizeof(plate)));
+    EXPECT_FRAGMENTS(plate, "\"status\":\"printing\"", "\"print_jobs\":[]");
     assert(!df_printer_is_idle());
     EXPECT_FLAG(df_printer_is_idle(), false, df_printer_is_idle());
     CHECK_THEN(df_printer_is_idle(), finish_replies(pid));
@@ -547,8 +535,7 @@ int main(void)
     test_local_http();
     test_coalesced_reply(false);
     test_coalesced_reply(true);
-    test_status_json();
-    test_plate_removal();
+    test_status_and_plate_removal();
 #ifdef DENEB_IMAGE_STORAGE
     test_transfer_lifetime();
 #endif

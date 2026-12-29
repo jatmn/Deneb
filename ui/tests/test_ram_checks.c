@@ -161,7 +161,7 @@ static void check_widths(void)
     static const char *const languages[] = {"en", "nl", "de", "fr", "zh-Hans", "en-pirate", "en-1337"};
     /* The default is a full-width check.* line at 16 px. The back button
      * allows 6 px padding on either side. */
-    static const struct { const lv_font_t *font; int width; const char *keys[8]; } limits[] = {
+    static const struct line { const lv_font_t *font; int width; const char *keys[8]; } limits[] = {
         {&deneb_font_12, 308 - 115, {"preview.home", "preview.status_only"}},
         {&deneb_font_14, 115 - 12, {"preview.run_checks"}},
         {&deneb_font_12, 304, {"temp.auto_off"}},
@@ -171,37 +171,34 @@ static void check_widths(void)
                                "check.button", "check.hold_time", "check.idle"}},
         {&deneb_font_14, 146 - 12, {"check.back"}},
     };
+    const struct line *style[EN_DEFAULT_COUNT] = {0};
+    for (size_t row = 0; row < sizeof(limits) / sizeof(*limits); ++row) {
+        const char *const *keys = limits[row].keys;
+        for (size_t k = 0; k < sizeof(limits[row].keys) / sizeof(*keys) && keys[k]; ++k) {
+            FIXTURE_RESULT(int slot, find_default(keys[k]), slot >= 0 && slot < EN_DEFAULT_COUNT && !style[slot]);
+            CHECK_THEN(!strcmp(keys[k], en_defaults[slot].key), style[slot] = &limits[row]);
+        }
+    }
     lv_obj_t *label = lv_label_create(lv_screen_active());
     int measured = 0;
     for (size_t i = 0; i < sizeof(languages) / sizeof(*languages); ++i) {
         EXPECT_RESULT(locale_set(languages[i]), 0, !strcmp(languages[i], "en") || catalog);
         for (int j = 0; j < EN_DEFAULT_COUNT; ++j) {
             const char *key = en_defaults[j].key;
-            const lv_font_t *font = &deneb_font_16;
-            int room = !strncmp(key, "check.", 6) ? 320 : 0;
-            for (size_t row = 0; row < sizeof(limits) / sizeof(*limits); ++row) {
-                const char *const *keys = limits[row].keys;
-                for (size_t k = 0; k < sizeof(limits[row].keys) / sizeof(*keys) && keys[k]; ++k) {
-                    if (!strcmp(key, keys[k])) {
-                        font = limits[row].font;
-                        room = limits[row].width;
-                    }
-                }
-            }
-            if (!room)
+            if (!style[j] && strncmp(key, "check.", 6))
                 continue;
+            int room = style[j] ? style[j]->width : 320;
             char value[192];
             /* Tap counts have one digit. A time can use all 180 seconds of a run.
              * A line without two numbers reports the unused values. The text is complete. */
             const char *number = strstr(key, "touch_s") || strstr(key, "_stage") ? "5" : "180000";
             locale_format_ss(value, sizeof(value), key, number, number);
-            lv_obj_set_style_text_font(label, font, 0);
+            lv_obj_set_style_text_font(label, style[j] ? style[j]->font : &deneb_font_16, 0);
             lv_label_set_text(label, value);
             lv_obj_update_layout(label);
-            if (lv_obj_get_width(label) > room)
-                fprintf(stderr, "%s %s: %d px of %d\n", languages[i], key,
-                        (int)lv_obj_get_width(label), room);
-            CHECK_THEN(lv_obj_get_width(label) <= room, measured++);
+            int width = lv_obj_get_width(label);
+            FAIL_FIXTURE_IF(width > room, "%s %s: %d px of %d\n", languages[i], key, width, room);
+            measured++;
         }
     }
     CHECK_THEN(measured == 7 * (44 + 4), lv_obj_delete(label));

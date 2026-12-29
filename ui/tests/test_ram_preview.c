@@ -227,9 +227,11 @@ static const char *const translations[] = {"nl", "de", "fr", "zh-Hans", "en-pira
 
 /* LOCALE_DIR is the working directory. Load a catalog from the source tree,
  * then return to the fixture directory. */
-FIXTURE_ACTION(void language(const char *code),
-    code && !fchdir(locale_dir) && !locale_set(code) && !fchdir(work_dir),
-    assert(!strcmp(code, "en") || strcmp(locale_get("menu.status"), "Home")))
+static void language(const char *code)
+{
+    assert(code && !fchdir(locale_dir) && !locale_set(code) && !fchdir(work_dir));
+    assert(!strcmp(code, "en") || strcmp(locale_get("menu.status"), "Home"));
+}
 
 /* The preview's own setup text follows the language and fits. */
 static void check_setup_text(const char *key)
@@ -478,7 +480,7 @@ FIXTURE_ACTION(void scan_with_held_reader(lv_obj_t *button), button,
 } while (0)
 
 FIXTURE_ACTION(void expect_test_listing(lv_obj_t *list), list,
-    EXPECT_SCREEN(finish_scan(), showing("menu.print") && has_text(list, "test.gcode")))
+    EXPECT_SCREEN(finish_scan(), showing("menu.print") && child_at(front_page(), 1) == list && find_label(list, "test.gcode")))
 
 /* A late lookup queues the review. An ordinary tap starts its child. */
 static void select_for_review(lv_obj_t *list, int row, lv_obj_t *review, bool late)
@@ -747,13 +749,13 @@ static void check_usb_review(void)
     EXPECT_REFRESH(USB_LOOKUP_READY, scanning && !retry_listing && !page_message("update.incomplete"));
     WITH_OVERRIDE(second_drive, 999, 0,
         EXPECT_SCREEN(screen_print.refresh(), kept_drive == mount_id && listed_drive == mount_id));
-    EXPECT_SCREEN(finish_scan(), has_text(list, "test.gcode") && !page_message("update.incomplete"));
+    EXPECT_AFTER(expect_test_listing(list), !page_message("update.incomplete"));
     /* The same for a Refresh whose own lookup fails. A second Refresh
      * during the next late lookup says that it is scanning again. */
     EXPECT_USB_TAP(LOST, refresh, retry_listing && !scanning && !has_text(list, "test.gcode"));
     CHECK_THEN(incomplete_notice(), EXPECT_USB_TAP(LATE, refresh, retry_listing && scanning_notice()));
     EXPECT_REFRESH(USB_LOOKUP_READY, scanning);
-    EXPECT_SCREEN(finish_scan(), has_text(list, "test.gcode") && !page_message("update.incomplete"));
+    EXPECT_AFTER(expect_test_listing(list), !page_message("update.incomplete"));
     /* A second drive does not disturb a scan. Another Refresh that stops the
      * scan finds it, whether the lookup answers at once or late. */
     for (int late = 0; late < 2; ++late) {
@@ -775,7 +777,7 @@ static void check_usb_review(void)
     /* The operator asked for no other drive, so a second one is no answer. */
     EXPECT_SCREEN(INPUT_STEP(second_drive, 999, refresh_print_with(USB_LOOKUP_READY)), kept_drive == mount_id);
     assert(scanning_notice());
-    EXPECT_SCREEN(finish_scan(), has_text(list, "test.gcode") && !page_message("update.incomplete"));
+    EXPECT_AFTER(expect_test_listing(list), !page_message("update.incomplete"));
     /* Review during a late lookup is kept too. A lookup that fails drops
      * it, with the rows that can no longer be trusted, and says so. */
     EXPECT_SCREEN(select_for_review(list, 0, review, true), retry_review && !scanning && selected_idx == 0);
@@ -845,7 +847,7 @@ static void check_usb_review(void)
     EXPECT_SCREEN(INPUT_STEP(lose_once, true, screen_review.refresh()), !lose_once && showing("menu.print"));
     EXPECT_FLAG(!page_text("test.gcode") && retry_listing && !scanning, true, page_message("update.incomplete"));
     EXPECT_SCREEN(screen_print.refresh(), scanning && !page_message("update.incomplete"));
-    EXPECT_SCREEN(finish_scan(), has_text(list, "test.gcode") && !page_message("update.incomplete"));
+    EXPECT_AFTER(expect_test_listing(list), !page_message("update.incomplete"));
     EXPECT_SCREEN(select_for_review(list, 0, review, false), showing("print.review"));
     EXPECT_SCREEN(INPUT_STEP(usb_present, false, screen_review.refresh()), showing("menu.print"));
     assert(!page_text("test.gcode"));

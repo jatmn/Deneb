@@ -144,39 +144,40 @@ void lv_label_set_text(lv_obj_t *obj, const char *text)
 /* Only an open page reads its labels again. */
 char *lv_label_get_text(const lv_obj_t *obj) { (void)obj; abort(); }
 
-/* A required command matches the whole record. Search for ordered
- * fragments for rename and for forbidden commands regardless of options. */
-static bool uci_log_matches(bool exact, const char *const *calls)
+/* Observe the complete command log at the same point as the UI result.
+ * Frame each exact match with newlines, even for the first command. */
+static char *calls;
+static void read_calls(void)
 {
-    FILE *file = fixture_stream("uci-calls", "r");
-    char line[256];
-    while (fgets(line, sizeof(line), file)) {
-        assert(strchr(line, '\n') && !strstr(line, WRONG_ETH "."));
-        if (*calls && (exact ? !strcmp(line, *calls) : strstr(line, *calls) != NULL))
-            calls++;
+    free(calls);
+    FIXTURE_OUTPUT(struct stat log, !stat("uci-calls", &log) && (uintmax_t)log.st_size <= SIZE_MAX - 2);
+    calls = fixture_alloc((size_t)log.st_size + 2);
+    calls[0] = '\n';
+    read_fixture_text("uci-calls", calls + 1, (size_t)log.st_size + 1);
+    assert(strlen(calls + 1) == (size_t)log.st_size && !strstr(calls, WRONG_ETH "."));
+    for (const char *line = calls + 1; *line;) {
+        size_t n = strcspn(line, "\n");
+        CHECK_THEN(n < 255 && line[n], line += n + 1);
     }
-    return FIXTURE_REPLY(!ferror(file) && !fclose(file), !*calls);
 }
-
-FIXTURE_ACTION(void expect_uci_call(const char *line), line,
-    assert(uci_log_matches(true, (const char *[]){line, NULL})))
-
-FIXTURE_ACTION(void expect_no_uci_call(const char *part), part,
-    assert(!uci_log_matches(false, (const char *[]){part, NULL})))
 
 /* Every call logged by an import that saves and uses a new name. The
  * network restart sends that name to DHCP, so it comes last. */
 static void expect_rename(const char *name, const char *interface)
 {
-    const char *const calls[] = {
+    const char *log = calls;
+    FOR_EACH_TEXT(command,
         fixture_text(256, "sethostname %s\n", name),
         fixture_text(256, "3|set|ultimaker.option.printer_name=%s\n", name),
         fixture_text(256, "3|set|system.@system[0].hostname=%s\n", name),
         fixture_text(256, "3|set|%s.hostname=%s\n", interface, name),
         "3|commit|ultimaker\n", "3|commit|system\n", "3|commit|network\n",
-        "/etc/init.d/network restart", NULL
-    };
-    EXPECT_FLAG(uci_log_matches(false, calls), true, !strcmp(running_name, name) && !strcmp(shown_hostname, name));
+        "/etc/init.d/network restart") {
+        const char *found = strstr(log, command);
+        FAIL_FIXTURE_IF(!found, "Missing or out-of-order rename command %s\n", command);
+        log = strchr(found, '\n') + 1;
+    }
+    assert(!strcmp(running_name, name) && !strcmp(shown_hostname, name));
 }
 
 static void start(void (*event)(lv_event_t *))
@@ -199,6 +200,7 @@ static void finish(const char *expected)
     SAMPLE_PAIR(shown[0], 0, shown_hostname[0], 0);
     EXPECT_AFTER(active_callback((lv_timer_t *)&timer_token), !active_callback && !network_busy());
     assert(strcmp(shown, expected) == 0);
+    read_calls();
 }
 
 FIXTURE_SEQUENCE(void run_action(void (*event)(lv_event_t *), const char *message), event && message,
@@ -334,10 +336,6 @@ static void check_file_reads(void)
 }
 #endif
 
-FIXTURE_READING(bool uci_called(const char *operation, const char *package),
-    const char *line = fixture_text(64, "3|%s|%s\n", operation, package),
-    uci_log_matches(true, (const char *[]){line, NULL}))
-
 static void expect_store(const char *package, const char *saved, const char *staged)
 {
     EXPECT_FILE_TEXT(fixture_text(64, "config/%s", package), 1023, saved);
@@ -362,11 +360,11 @@ static void check_failed_save(void (*import)(lv_event_t *), const char *key,
         }
         AFTER_OK(unlink("uci-calls"), run_action(import, locale_get(key)));
         for (size_t i = 0; i < count; i++) {
-            assert(uci_called("commit", packages[i]) == (!fail_hostname && i <= failed));
-            assert(uci_called("import", packages[i]) == (!fail_hostname && i < failed));
+            assert(!!strstr(calls, fixture_text(64, "\n3|commit|%s\n", packages[i])) == (!fail_hostname && i <= failed));
+            assert(!!strstr(calls, fixture_text(64, "\n3|import|%s\n", packages[i])) == (!fail_hostname && i < failed));
             expect_store(packages[i], before[i], "");
         }
-        expect_no_uci_call("restart");
+        REJECT_FRAGMENTS(calls, "restart");
         assert(!strcmp(running_name, "fixture") && !strcmp(shown_hostname, "fixture"));
         assert(fail_hostname || !unlink(flag));
     }
@@ -438,28 +436,26 @@ int main(void)
     assert(locale_init("en") == 0);
     EXPECT_AFTER(start(import_wifi_cb), locale_set("fixture") == 0);
     finish("New Wi-Fi Fixture Network");
-    expect_no_uci_call("hostname");
-    EXPECT_AFTER(expect_no_uci_call("ultimaker"), uci_called("commit", "wireless") && uci_called("commit", "network"));
+    REJECT_FRAGMENTS(calls, "hostname", "ultimaker");
+    EXPECT_FRAGMENTS(calls, "\n3|commit|wireless\n", "\n3|commit|network\n");
     assert(!strcmp(running_name, "deneb") && !strcmp(shown_hostname, "deneb"));
 
     run_action(import_eth_cb, "New Ethernet 192.0.2.80");
     /* Only the station and wired client, never an access point or DHCP server. */
-    FOR_EACH_TEXT(change, "dhcp.", ".mode", "wireless.ap.disabled='0'")
-        expect_no_uci_call(change);
-    expect_uci_call("2|set|wireless.radio0.country=CA\n");
-    expect_uci_call("2|set|wireless.sta.ssid=Fixture Network\n");
-    expect_uci_call("2|set|wireless.sta.key=Bob's $guest key\n");
+    REJECT_FRAGMENTS(calls, "dhcp.", ".mode", "wireless.ap.disabled='0'");
+    EXPECT_FRAGMENTS(calls, "\n2|set|wireless.radio0.country=CA\n",
+                     "\n2|set|wireless.sta.ssid=Fixture Network\n",
+                     "\n2|set|wireless.sta.key=Bob's $guest key\n");
     /* wifi.txt has no hostname, so a name the owner chose stays. */
-    expect_no_uci_call("network.wwan.hostname");
-    expect_uci_call("2|set|" EXPECTED_ETH ".ipaddr=192.0.2.80\n");
-    expect_uci_call("2|set|" EXPECTED_ETH ".netmask=255.255.255.0\n");
-    expect_uci_call("2|set|" EXPECTED_ETH ".gateway=192.0.2.1\n");
+    REJECT_FRAGMENTS(calls, "network.wwan.hostname");
+    EXPECT_FRAGMENTS(calls, "\n2|set|" EXPECTED_ETH ".ipaddr=192.0.2.80\n",
+                     "\n2|set|" EXPECTED_ETH ".netmask=255.255.255.0\n",
+                     "\n2|set|" EXPECTED_ETH ".gateway=192.0.2.1\n");
     expect_rename("fixture", EXPECTED_ETH);
-    expect_uci_call("2|add_list|" EXPECTED_ETH ".dns=192.0.2.53\n");
-    expect_uci_call("2|add_list|" EXPECTED_ETH ".dns=192.0.2.54\n");
+    EXPECT_FRAGMENTS(calls, "\n2|add_list|" EXPECTED_ETH ".dns=192.0.2.53\n",
+                     "\n2|add_list|" EXPECTED_ETH ".dns=192.0.2.54\n");
     char status[80];
-    assert(eth_setup_is_static());
-    EXPECT_AFTER(eth_setup_get_status(status, sizeof(status)), !strcmp(status, "wire (static)"));
+    EXPECT_TRANSITION(eth_setup_is_static(), eth_setup_get_status(status, sizeof(status)), !strcmp(status, "wire (static)"));
 
     /* Neither a preexisting interface edit nor one staged during the reset
      * should be saved or discarded by the touchscreen. */
@@ -470,8 +466,7 @@ int main(void)
         AFTER_OK(unlink("uci-calls"), put(concurrent ? "concurrent" : "staged/network", edit));
         run_action(reset_eth_cb, "Failed to save Ethernet config");
         expect_store("network", before, edit);
-        FOR_EACH_TEXT(command, "commit", "revert", "reload")
-            expect_no_uci_call(command);
+        REJECT_FRAGMENTS(calls, "commit", "revert", "reload");
         EXPECT_WHEN(concurrent, !unlink("concurrent"));
         put("staged/network", "");
     }
@@ -486,26 +481,24 @@ int main(void)
         run_action(reset_eth_cb, "Failed to save Ethernet config");
         expect_store("network", before, "");
         if (!strncmp(failure_point, "drop-", 5))
-            expect_no_uci_call("commit");
+            REJECT_FRAGMENTS(calls, "commit");
         if (!strcmp(failure_point, "lost-commit"))
-            expect_uci_call("2|commit|network\n");
-        expect_no_uci_call("restart");
-        EXPECT_AFTER(expect_no_uci_call("reload"), !unlink(failure_point));
+            EXPECT_FRAGMENTS(calls, "\n2|commit|network\n");
+        REJECT_FRAGMENTS(calls, "restart", "reload");
+        assert(!unlink(failure_point));
     }
 
     AFTER_OK(unlink("uci-calls"), start(reset_eth_cb));
     reset_eth_cb(NULL); /* A second tap cannot replace the pending job. */
     finish("Ethernet reset to DHCP");
     EXPECT_AFTER(read_fixture_text("config/network", after, 1023), strstr(after, EXPECTED_ETH ".proto=dhcp\n"));
-    assert(!eth_setup_is_static());
-    EXPECT_AFTER(eth_setup_get_status(status, sizeof(status)), !strcmp(status, "wire (DHCP)"));
-    expect_uci_call("2|set|" EXPECTED_ETH ".hostname=\n");
-    expect_uci_call("2|set|" EXPECTED_ETH ".ipaddr=\n");
-    expect_uci_call("2|commit|network\n");
-    expect_no_uci_call("uci commit");
-    expect_uci_call("/etc/init.d/network reload >/dev/null 2>&1\n");
-    expect_no_uci_call("restart");
-
+    EXPECT_TRANSITION(!eth_setup_is_static(), eth_setup_get_status(status, sizeof(status)), !strcmp(status, "wire (DHCP)"));
+    EXPECT_FRAGMENTS(calls, "\n2|set|" EXPECTED_ETH ".hostname=\n",
+                     "\n2|set|" EXPECTED_ETH ".ipaddr=\n",
+                     "\n2|commit|network\n");
+    REJECT_FRAGMENTS(calls, "uci commit");
+    EXPECT_FRAGMENTS(calls, "\n/etc/init.d/network reload >/dev/null 2>&1\n");
+    REJECT_FRAGMENTS(calls, "restart");
     /* A fixed address need not have a gateway, DNS or a hostname. */
     put("config/network", "installed\n");
     put("eth.txt", "ip=192.0.2.81\n");
@@ -516,9 +509,8 @@ int main(void)
 
     AFTER_OK(unlink("uci-calls"), put("eth.txt", "hostname=fixture\n"));
     run_action(import_eth_cb, "Ethernet set to DHCP");
-    FOR_EACH_TEXT(change, "2|set|" EXPECTED_ETH ".proto=dhcp\n", "2|set|" EXPECTED_ETH ".netmask=\n",
-        "2|set|" EXPECTED_ETH ".gateway=\n", "2|set|" EXPECTED_ETH ".dns=\n")
-        expect_uci_call(change);
+    EXPECT_FRAGMENTS(calls, "\n2|set|" EXPECTED_ETH ".proto=dhcp\n", "\n2|set|" EXPECTED_ETH ".netmask=\n",
+                     "\n2|set|" EXPECTED_ETH ".gateway=\n", "\n2|set|" EXPECTED_ETH ".dns=\n");
 
     put("wifi.txt", "ssid=Fixture Network\nhostname=Workshop\n");
     run_action(import_wifi_cb, "New Wi-Fi Fixture Network");
@@ -574,6 +566,7 @@ int main(void)
     finish("New Wi-Fi off");
     locale_deinit();
 
+    free(calls);
     assert(unlink("fixture.json") == 0 && unlink("eth.txt") == 0 && unlink("wifi.txt") == 0);
     EXPECT_RANGE(size_t, i, 0, 4, !unlink(saved[i]) && !unlink(staged[i]));
     assert(!rmdir("config") && !rmdir("staged"));

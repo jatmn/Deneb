@@ -115,7 +115,8 @@ FIXTURE_ACTION(void held_back(const char *reason, int result), reason,
 /* Print until the controller has this line, then pause. */
 static void pause_after(const char *line)
 {
-    EXPECT_AFTER(RUN_UNTIL(fake_find(&f, first, line) < f.count, 20), !submit("PAUSE<{}"));
+    size_t next = first;
+    EXPECT_AFTER(RUN_UNTIL((next = fake_find(&f, next, line)) < f.count, 20), !submit("PAUSE<{}"));
     no_resume("pause/resume already pending", -1);
     EXPECT_AFTER(RUN_UNTIL(svc.status.state == DENEB_PRINT_STATE_PAUSED, 50), !f.target[0] && f.target[1] == 60);
 }
@@ -138,8 +139,11 @@ static void heat(int target)
     assert(svc.status.state == DENEB_PRINT_STATE_PAUSED && f.target[0] == target);
 }
 
-FIXTURE_ACTION(void move(const char *name), name && !action(name, (int)svc.status.head_t_set),
-    EXPECT_AFTER(RUN_UNTIL(idle_change(), 500), svc.status.manual_state == DENEB_MANUAL_COMPLETE))
+static void move(const char *name)
+{
+    assert(name && !action(name, (int)svc.status.head_t_set));
+    EXPECT_AFTER(RUN_UNTIL(idle_change(), 500), svc.status.manual_state == DENEB_MANUAL_COMPLETE);
+}
 
 /* The change has ended: paused, cold, and the plate still warm. */
 static void check_ended(void)
@@ -192,7 +196,7 @@ static void park_after(const char *line)
 }
 
 FIXTURE_READING(bool reported(const char *field),
-    FIXTURE_OUTPUT(char frame[2048], deneb_status_serialize_payload(&svc.status, frame, sizeof(frame)) > 0),
+    FIXTURE_OUTPUT(char frame[2048], STATUS_PAYLOAD(&svc.status, frame) > 0),
     strstr(frame, field))
 
 typedef enum { NO_CHANGE, RUN_OUT, WHOLE, EARLY, TWICE, ONLY_HEAT } change_t;
@@ -293,21 +297,19 @@ static deneb_backend_status_state_t seen(void)
 
 static void test_refused(void)
 {
-    static const char *const raw[] = {"M104 S215", "G28", "G1 E5 F60", "M221 S100", "M400"};
-    char frame[64];
     start(JOB);
     RUN_UNTIL(fake_find(&f, 0, "G1 X110 E10") < f.count, 20);
     EXPECT_UNSENT(action("set", 215), "busy");
     EXPECT_AFTER(pause_after("G1 X110 E10"), reported("\"changeTarget\":210") && !reported("needsLoad"));
-    assert(seen().is_paused && seen().change_target == 210 && !seen().needs_load);
+    deneb_backend_status_state_t panel = seen();
+    assert(panel.is_paused && panel.change_target == 210 && !panel.needs_load);
     EXPECT_UNSENT(action("set", 209), "target below the one of the print");
     EXPECT_UNSENT(action("load", 0), "material action unavailable");
     EXPECT_UNSENT(action("feed", 0), "material action unavailable");
     for (int hot = 0; hot < 2; ++hot) {
-        for (size_t i = 0; i < sizeof(raw) / sizeof(*raw); ++i) {
-            fixture_format(frame, "GCODE<[\"%s\"]", raw[i]);
+        FOR_EACH_TEXT(frame, "GCODE<[\"M104 S215\"]", "GCODE<[\"G28\"]", "GCODE<[\"G1 E5 F60\"]",
+                             "GCODE<[\"M221 S100\"]", "GCODE<[\"M400\"]")
             EXPECT_AFTER(EXPECT_UNSENT(submit(frame), ""), !strstr(reply, "bad command"));
-        }
         if (!hot)
             heat(210);
     }
@@ -531,7 +533,7 @@ static void test_lost_command(void)
         RUN_UNTIL(idle_change() && deneb_status_material_sample_ready(&svc.status), 100);
         assert(!action("load", 230));
         EXPECT_AFTER(RUN_UNTIL(svc.status.material_phase == DENEB_MATERIAL_PHASE_FEED, 100), !action("finish", 230));
-        RUN_UNTIL(fake_find(&f, from, "M401") < f.count, 20);
+        RUN_UNTIL((from = fake_find(&f, from, "M401")) < f.count, 20);
         DRIVE_VALUE(tip, f.fed, RUN_UNTIL(idle_change(), 100));
         CHECK_THEN(!f.lost && !f.unheard && svc.status.manual_state == DENEB_MANUAL_COMPLETE, check_ended());
         complete();
@@ -661,10 +663,7 @@ static void settle_record(void)
 {
 #ifndef DENEB_IMAGE_STORAGE
     svc.record.dir = ".";
-    do {
-        deneb_print_service_poll_record(&svc, fake_now_ms, 1700000000);
-        usleep(200);
-    } while (svc.record.pass);
+    settle_service(&svc, fake_now_ms, 1700000000);
 #endif
 }
 

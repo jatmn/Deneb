@@ -515,7 +515,7 @@ static void fake_observe(const deneb_print_service_t *svc, deneb_backend_status_
                          deneb_status_transition_t *change)
 {
     deneb_backend_status_state_t before = *state;
-    FIXTURE_OUTPUT(char frame[2048], deneb_status_serialize_payload(&svc->status, frame, sizeof(frame)) > 0);
+    FIXTURE_OUTPUT(char frame[2048], STATUS_PAYLOAD(&svc->status, frame) > 0);
     assert(!deneb_status_state_apply_json(state, &before, frame, NULL, 0, NULL, 1));
     EXPECT_WHEN(change, !deneb_status_state_transition_from_pair(change, &before, state));
 }

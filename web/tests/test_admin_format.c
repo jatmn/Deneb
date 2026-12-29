@@ -3,21 +3,17 @@
  * or block device is touched; the maintenance lock is a real file in a
  * private temporary directory. Session authentication runs in the router
  * before these handlers and is covered by test_image_https.cjs. */
-#include "../../common/tests/fixture_host.h"
-#include "../src/api_admin.c"
+#define ADMIN_REPLY_CAP 256
+#include "admin_action_fixture.h"
 #include "background_action.h"
 
 #define LOCK "format.lock"
 
-static printer_state_t state;
-static char data[256];
-static bool setup_complete = true, supported = true, printing, aborting, print_at_lock;
+static bool supported = true, printing, aborting, print_at_lock;
 static int offers, formats, held, idle_reply;
 static uint64_t next_offer = 7;
 static deneb_sd_state_t result = DENEB_SD_READY;
 
-int api_auth_is_setup_complete(void) { return setup_complete; }
-const printer_state_t *backend_zmq_get_state(void) { return &state; }
 int backend_zmq_print_start_allowed(void) { return state.connected && !printing; }
 int backend_zmq_has_active_job(void) { return printing; }
 int backend_zmq_send_command(const char *cmd, const char *args)
@@ -28,8 +24,6 @@ int backend_zmq_send_command(const char *cmd, const char *args)
 STUB_RESPONSE(int, deneb_status_state_has_abort_context,
     (const deneb_backend_status_state_t *s STUB_UNUSED, int inflight STUB_UNUSED),
     aborting)
-STUB_CALLBACK(api_http_set_body_str, (http_response_t *resp STUB_UNUSED, const char *str),
-    strlen(str) < sizeof(data), strcpy(data, str))
 
 bool deneb_sd_format_supported(void) { return supported; }
 
@@ -62,25 +56,18 @@ deneb_sd_state_t deneb_sd_format(uint64_t token, int lock)
 /* One request through the handler and, as main.c does, its worker. */
 static int send(bool https, const char *method, const char *body)
 {
-    http_request_t req = {.image_https = https, .content_type = "text/plain"};
-    http_response_t resp = {.status_code = 200};
-    fixture_format(req.method, "%s", method);
-    req.body_len = (int)strlen(fixture_format(req.body, "%s", body));
     data[0] = 0;
-    if (!strcmp(method, "POST"))
-        api_admin_format_post(&req, &resp);
-    else
-        api_admin_format_put(&req, &resp);
-    if (resp.admin_action == ADMIN_FORMAT) {
+    route_handler_t handle = !strcmp(method, "POST") ? api_admin_format_post : api_admin_format_put;
+    http_response_t resp = admin_action(handle, https, ADMIN_NONE, method, body);
+    if (resp.admin_action == ADMIN_FORMAT_OFFER) {
+        offer_format_card(&resp);
+    } else if (resp.admin_action == ADMIN_FORMAT) {
         /* The event loop already holds the lock before the worker runs. */
         assert(deneb_background_action_share(LOCK) < 0 && format.lock >= 0);
-    }
-    if (resp.admin_action == ADMIN_FORMAT_OFFER)
-        offer_format_card(&resp);
-    else if (resp.admin_action == ADMIN_FORMAT)
         format_card(&resp);
-    else
+    } else {
         assert(resp.admin_action == ADMIN_NONE);
+    }
     return resp.status_code;
 }
 
@@ -110,8 +97,8 @@ int main(void)
     CHECK_THEN(send(true, "PUT", confirm) == 403 && !formats, setup_complete = true);
 
     /* No confirmation, a malformed or wrong one, or a reused one. */
-    EXPECT_AFTER(prepare(confirm), send(true, "PUT", "") == 400 && send(true, "PUT", "yes") == 400);
-    assert(send(true, "PUT", "0123456789ABCDEF0123456789abcdef") == 400);
+    prepare(confirm);
+    EXPECT_EACH_TEXT(invalid, send(true, "PUT", invalid) == 400, "", "yes", "0123456789ABCDEF0123456789abcdef");
     assert(send(true, "POST", "format") == 400 && !formats);
     prepare(confirm);
     memcpy(other, confirm, sizeof(other));
@@ -160,15 +147,10 @@ int main(void)
 
     /* A worker that never starts gives the lock back. */
     prepare(confirm);
-    {
-        http_request_t req = {.image_https = true, .content_type = "text/plain", .method = "PUT"};
-        http_response_t resp = {.status_code = 200};
-        fixture_format(req.body, "%s", confirm);
-        DRIVE_VALUE(req.body_len, 32, api_admin_format_put(&req, &resp));
-        assert(resp.admin_action == ADMIN_FORMAT && deneb_background_action_running(LOCK));
-        api_admin_abandon(&resp);
-        assert(!deneb_background_action_running(LOCK) && format.lock < 0 && !format.confirmed);
-    }
+    http_response_t resp = admin_action(api_admin_format_put, true, ADMIN_NONE, "PUT", confirm);
+    assert(resp.admin_action == ADMIN_FORMAT && deneb_background_action_running(LOCK));
+    api_admin_abandon(&resp);
+    assert(!deneb_background_action_running(LOCK) && format.lock < 0 && !format.confirmed);
     assert(send(true, "PUT", confirm) == 409 && !formats);
 
     /* Success: the owner runs exactly once, under the lock, then the lock

@@ -295,26 +295,25 @@ done:
     mbedtls_ssl_ticket_free(&tickets);
 }
 
-static void expect_buffered_frame(ws_client_t *client, const char *expected)
-{
-    EXPECT_RESULT(mbedtls_net_poll(&client->net, MBEDTLS_NET_POLL_READ, 0), 0, ws_wait_readable(client, 250) == 1);
-    char message[16];
-    EXPECT_TEXT_FROM(message, 0, expected, ws_read_text, client);
-}
-
 static void assert_buffered_frames(ws_client_t *client)
 {
     assert(upgrade_reads <= 4);
-    char message[16];
-    assert(mbedtls_net_poll(&client->net, MBEDTLS_NET_POLL_READ, 0) == 0);
-    EXPECT_RESULT(ws_wait_readable(client, 250), 1, ws_read_text(client, TEXT_BUFFER(message)) == 1);
-    expect_buffered_frame(client, "ok");
-    assert(ws_send_control(client, 0x9, NULL, 0) == 0);
-    EXPECT_RESULT(ws_wait_readable(client, 1000), 1, ws_read_text(client, TEXT_BUFFER(message)) == 1);
-    expect_buffered_frame(client, "one");
-    expect_buffered_frame(client, "two");
-    assert(ws_send_control(client, 0x9, NULL, 0) == 0);
-    EXPECT_RESULT(ws_wait_readable(client, 1000), 1, ws_read_text(client, TEXT_BUFFER(message)) == 1);
+    /* Only request another pong after draining the buffered frames. */
+    FOR_FIXTURE_ROWS(i, frames, (const struct { bool ping; const char *text; }),
+        {false, NULL}, {false, "ok"}, {true, NULL}, {false, "one"}, {false, "two"}, {true, NULL}) {
+        bool ping = frames[i].ping;
+        if (ping)
+            assert(ws_send_control(client, 0x9, NULL, 0) == 0);
+        else
+            assert(mbedtls_net_poll(&client->net, MBEDTLS_NET_POLL_READ, 0) == 0);
+        assert(ws_wait_readable(client, ping ? 1000 : 250) == 1);
+        FIXTURE_BYTES(char, message, 16, '!');
+        const char *expected = frames[i].text;
+        EXPECT_RESULT(ws_read_text(client, TEXT_BUFFER(message)), expected ? 0 : 1,
+                      !expected || memchr(message, 0, sizeof(message)));
+        if (expected)
+            EXPECT_TEXT_EQ(message, expected);
+    }
 }
 
 static void check_confirmation(ws_client_t *client, unsigned budget_ms)

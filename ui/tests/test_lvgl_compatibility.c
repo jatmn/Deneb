@@ -8,16 +8,16 @@ static void test_memory_paths(void)
 {
     char data[] = "Deneb";
     lv_fs_path_ex_t path;
-    void *buffer = NULL;
-    uint32_t size = 0;
-
-    lv_fs_make_path_from_buffer(&path, 'A', data, sizeof(data), "bin");
-    EXPECT_RESULT(lv_fs_get_buffer_from_path(&path, &buffer, &size), LV_RESULT_OK, buffer == data);
-    assert(size == sizeof(data));
-
-    lv_fs_make_path_from_buffer(&path, 'A', data, sizeof(data), NULL);
-    EXPECT_RESULT(lv_fs_get_buffer_from_path(&path, &buffer, &size), LV_RESULT_OK, buffer == data);
-    assert(size == sizeof(data));
+    void *buffer;
+    uint32_t size;
+    FOR_EACH_TEXT(ext, "bin", NULL) {
+        lv_fs_make_path_from_buffer(&path, 'A', data, sizeof(data), ext);
+        EXPECT_BRANCH(ext, strstr(path.path, ".bin"), !strchr(path.path, '.'));
+        buffer = NULL;
+        size = 0;
+        EXPECT_RESULT(lv_fs_get_buffer_from_path(&path, &buffer, &size), LV_RESULT_OK, buffer == data);
+        assert(size == sizeof(data));
+    }
 
     path = (lv_fs_path_ex_t){.path = "A:123"};
     EXPECT_RESULT(lv_fs_get_buffer_from_path(&path, &buffer, &size), LV_RESULT_INVALID, buffer == NULL);
@@ -29,8 +29,7 @@ static void test_array_copy_and_growth(void)
     const uint32_t values[] = {0x11223344, 0x55667788};
     lv_array_t copy = {0};
     FIXTURE_OUTPUT(lv_array_t array, lv_array_init(&array, 2, sizeof(values[0])) == LV_RESULT_OK);
-    assert(lv_array_push_back(&array, &values[0]) == LV_RESULT_OK);
-    assert(lv_array_push_back(&array, &values[1]) == LV_RESULT_OK);
+    EXPECT_TABLE(i, values, lv_array_push_back(&array, &values[i]) == LV_RESULT_OK);
     EXPECT_AFTER(lv_array_copy(&copy, &array), lv_array_concat(&array, &copy) == LV_RESULT_OK);
     assert(lv_array_size(&array) == 4);
     for (uint32_t i = 0; i < lv_array_size(&array); ++i) {
