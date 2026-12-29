@@ -77,13 +77,9 @@ done
 
 check_patch() {
     local expected=$1 actual=outside
+    if (( $# > 2 )); then printf '%b' "$3" > "$tmp/one.patch"; fi
     archive_patch_reaches_host_tools "$tmp/one.patch" && actual=reaches
     [[ $actual == "$expected" ]] || fail "expected $expected for $2"
-}
-
-check_diff() {
-    printf '%b' "$2" > "$tmp/one.patch"
-    check_patch "${3:-reaches}" "$1"
 }
 
 # Exercise each path in its own patch. Preserve the literal components,
@@ -114,9 +110,9 @@ check_paths reaches '' package package/../tools/Makefile target/linux/ramips/ima
 write_patch "$tmp/one.patch" package/Makefile tools/Makefile package/base-files/Makefile
 check_patch reaches "a patch to a package and to tools/"
 # A new file and a deleted file name /dev/null on one side.
-check_diff "package files added and deleted" \
-    '--- /dev/null\n+++ b/package/new/Makefile\n@@ -0,0 +1 @@\n+new\n--- a/package/old/Makefile\n+++ /dev/null\n@@ -1 +0,0 @@\n-old\n' outside
-check_diff "added file under tools/" \
+check_patch outside "package files added and deleted" \
+    '--- /dev/null\n+++ b/package/new/Makefile\n@@ -0,0 +1 @@\n+new\n--- a/package/old/Makefile\n+++ /dev/null\n@@ -1 +0,0 @@\n-old\n'
+check_patch reaches "added file under tools/" \
     '--- /dev/null\n+++ b/tools/new/Makefile\n@@ -0,0 +1 @@\n+new\n'
 # A patch as "git format-patch" writes it.
 package=package/network/services/hostapd/Makefile
@@ -138,20 +134,20 @@ PATCH
 } > "$tmp/one.patch"
 check_patch outside "a git format-patch for a package"
 # File times after the name, as "diff -u" writes them.
-check_diff "package patch with file times in the headers" \
-    '--- a/package/Makefile\t2026-01-01 00:00:00\n+++ b/package/Makefile\t2026-01-02 00:00:00\n@@ -1 +1 @@\n-old\n+new\n' outside
+check_patch outside "package patch with file times in the headers" \
+    '--- a/package/Makefile\t2026-01-01 00:00:00\n+++ b/package/Makefile\t2026-01-02 00:00:00\n@@ -1 +1 @@\n-old\n+new\n'
 # A removed line that looks like a file header can only add a path.
-check_diff "a removed line resembling a tools/ header" \
+check_patch reaches "a removed line resembling a tools/ header" \
     '--- a/package/Makefile\n+++ b/package/Makefile\n@@ -1,2 +1 @@\n--- a/tools/Makefile\n keep\n'
 # Treat patches with unreadable or ambiguous paths as host changes.
-check_diff "an empty patch" ''
-check_diff "a patch without file headers" 'no file header here\n'
-check_diff "a rename" 'diff --git a/package/a b/package/b\nsimilarity index 100%\nrename from package/a\nrename to package/b\n'
-check_diff "a diff --git line with spaces in a name" 'diff --git a/package/a file b/package/a file\n--- a/package/a file\n+++ b/package/a file\n@@ -1 +1 @@\n-old\n+new\n'
-check_diff "a binary patch" 'diff --git a/package/a.bin b/package/a.bin\nGIT binary patch\nliteral 0\n'
-check_diff "a mode change under tools/" 'diff --git a/tools/run.sh b/tools/run.sh\nold mode 100644\nnew mode 100755\n'
-check_diff "a patch with an Index line" 'Index: package/Makefile\n--- a/package/Makefile\n+++ b/package/Makefile\n@@ -1 +1 @@\n-old\n+new\n'
-check_diff "a context diff" '*** a/package/Makefile\n--- b/package/Makefile\n***************\n*** 1 ****\n! old\n--- 1 ----\n! new\n'
+check_patch reaches "an empty patch" ''
+check_patch reaches "a patch without file headers" 'no file header here\n'
+check_patch reaches "a rename" 'diff --git a/package/a b/package/b\nsimilarity index 100%\nrename from package/a\nrename to package/b\n'
+check_patch reaches "a diff --git line with spaces in a name" 'diff --git a/package/a file b/package/a file\n--- a/package/a file\n+++ b/package/a file\n@@ -1 +1 @@\n-old\n+new\n'
+check_patch reaches "a binary patch" 'diff --git a/package/a.bin b/package/a.bin\nGIT binary patch\nliteral 0\n'
+check_patch reaches "a mode change under tools/" 'diff --git a/tools/run.sh b/tools/run.sh\nold mode 100644\nnew mode 100755\n'
+check_patch reaches "a patch with an Index line" 'Index: package/Makefile\n--- a/package/Makefile\n+++ b/package/Makefile\n@@ -1 +1 @@\n-old\n+new\n'
+check_patch reaches "a context diff" '*** a/package/Makefile\n--- b/package/Makefile\n***************\n*** 1 ****\n! old\n--- 1 ----\n! new\n'
 
 # The identity of the tools leaves out the patches that do not reach them;
 # the identity of the build tree leaves out none.
@@ -372,25 +368,22 @@ for kept in "$checkout/.config" "$checkout/files/etc/example"; do
 done
 
 # 7. Exercise build.sh refusals before any fetch.
-expect_build_refusal() {
-    require_rejection "image/build.sh did not refuse $1" "$2" "$3" -q bash "$script_dir/build.sh" "${@:4}"
-}
 build_dirs=(--work-dir "$tmp/b-work" --output-dir "$tmp/b-out")
+expect_build_refusal() {
+    require_rejection "image/build.sh did not refuse $1" "$2" "$3" -q bash "$script_dir/build.sh" "${build_dirs[@]}" "${@:4}"
+}
 for dir in b-work b-out; do
-    expect_build_refusal "--host-cache inside $dir" 1 'must not overlap' "${build_dirs[@]}" --host-cache "$tmp/$dir/cache"
-    expect_build_refusal "--build-cache inside $dir" 1 'must not overlap' "${build_dirs[@]}" --build-cache "$tmp/$dir/tree"
+    expect_build_refusal "--host-cache inside $dir" 1 'must not overlap' --host-cache "$tmp/$dir/cache"
+    expect_build_refusal "--build-cache inside $dir" 1 'must not overlap' --build-cache "$tmp/$dir/tree"
 done
-expect_build_refusal '--host-cache that is --output-dir' 1 'must not overlap' "${build_dirs[@]}" --host-cache "$tmp/b-out"
-expect_build_refusal "one directory for both archives" 1 'must be different directories' \
-    "${build_dirs[@]}" --host-cache "$tmp/b-cache" --build-cache "$tmp/b-cache"
-expect_build_refusal "--incremental without --build-cache" 2 'needs --build-cache' \
-    "${build_dirs[@]}" --incremental
+expect_build_refusal '--host-cache that is --output-dir' 1 'must not overlap' --host-cache "$tmp/b-out"
+expect_build_refusal "one directory for both archives" 1 'must be different directories' --host-cache "$tmp/b-cache" --build-cache "$tmp/b-cache"
+expect_build_refusal "--incremental without --build-cache" 2 'needs --build-cache' --incremental
 
 # The download cache is kept outside the work directory, which a build
 # cleans.
 for inside in "$tmp/b-work" "$tmp/b-work/cache" "$tmp/b-work/dl"; do
-    expect_build_refusal "--dl-dir $inside inside the work directory" 1 'must not be --work-dir .* or inside it' \
-        "${build_dirs[@]}" --dl-dir "$inside"
+    expect_build_refusal "--dl-dir $inside inside the work directory" 1 'must not be --work-dir .* or inside it' --dl-dir "$inside"
     [ ! -e "$inside" ] || fail "image/build.sh created the refused --dl-dir $inside"
 done
 
@@ -453,7 +446,7 @@ expect_failure "a patch that does not apply did not stop the preparation" co_pre
 
 mkdir -p "$tmp/b-stopped"
 : > "$tmp/b-stopped/$ARCHIVE_EXTRACT_MARKER"
-expect_build_refusal "a work directory with a stopped restore" 1 'stopped while it restored an archive' \
-    --work-dir "$tmp/b-stopped" --output-dir "$tmp/b-out"
+build_dirs=(--work-dir "$tmp/b-stopped" --output-dir "$tmp/b-out")
+expect_build_refusal "a work directory with a stopped restore" 1 'stopped while it restored an archive'
 
 printf 'image/build-archives.sh self-test passed\n'

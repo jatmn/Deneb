@@ -701,16 +701,19 @@ static void test_error_mapping(void)
     error = expect_marlin_error("Error:Unknown command: M9999", DENEB_ERROR_COMMAND);
 }
 
+/* Check opposite sides of one decision, in the specified order. */
+#define EXPECT_BOUNDARY(probe, first_allowed, first, next) \
+    EXPECT_FLAG(probe first, first_allowed, !!(probe next) != (first_allowed))
+
 static void test_print_control_contract(void)
 {
     assert(deneb_print_control_phase_name(DENEB_PRINT_PHASE_PREPARING) != NULL);
     assert(strcmp(deneb_print_control_phase_name(DENEB_PRINT_PHASE_PREPARING), DENEB_PRINT_PHASE_NAME_PRE_PRINT) == 0);
     assert(strcmp(deneb_print_control_action_command(DENEB_PRINT_ACTION_ABORT), DENEB_COMMAND_VERB_ABORT) == 0);
     assert(deneb_print_control_phase_active(DENEB_PRINT_PHASE_PREPARING));
-    assert(deneb_print_control_phase_stop_allowed(DENEB_PRINT_PHASE_PREPARING));
-    assert(deneb_print_control_phase_stop_allowed(DENEB_PRINT_PHASE_PRINTING));
-    assert(!deneb_print_control_phase_stop_allowed(DENEB_PRINT_PHASE_IDLE));
-    assert(!deneb_print_control_phase_stop_allowed(DENEB_PRINT_PHASE_COMPLETE));
+    EXPECT_RANGE(int, phase, DENEB_PRINT_PHASE_IDLE, DENEB_PRINT_PHASE_MANUAL_HEATING + 1,
+        !!deneb_print_control_phase_stop_allowed(phase) == (phase == DENEB_PRINT_PHASE_MANUAL_HEATING ||
+            (phase >= DENEB_PRINT_PHASE_PREPARING && phase <= DENEB_PRINT_PHASE_PAUSED)));
 }
 
 FIXTURE_SEQUENCE(void expect_pause_resume(deneb_status_t status, bool repeat), status.job_run,
@@ -1743,8 +1746,7 @@ static void test_print_state_rules(void)
     assert(deneb_print_file_is_transient(DENEB_PRINT_MACRO_MOVE_BUILDPLATE_UP));
     EXPECT_FLAG(deneb_print_active_time(120, 60), true, !deneb_print_active_time(120, 0));
     assert(deneb_print_temp_target_ready(0.0f, 0.0f, 1.0f));
-    assert(deneb_print_temp_target_ready(198.2f, 200.0f, 2.0f));
-    assert(!deneb_print_temp_target_ready(197.0f, 200.0f, 2.0f));
+    EXPECT_BOUNDARY(deneb_print_temp_target_ready, true, (198.2f, 200.0f, 2.0f), (197.0f, 200.0f, 2.0f));
     assert(deneb_print_temp_targets_ready(59.2f, 60.0f, 199.3f, 200.0f));
     assert(deneb_print_temp_targets_ready(0.0f, 0.0f, 199.3f, 200.0f));
     assert(deneb_print_temp_targets_ready(59.2f, 60.0f, 0.0f, 0.0f));
@@ -1769,8 +1771,7 @@ static void test_print_state_rules(void)
     assert(DENEB_PRINT_MATERIAL_MIN_MOVE_TEMP_C == 170.0f);
     assert(DENEB_PRINT_MATERIAL_READY_TOLERANCE_C == 2.0f);
     assert(!deneb_print_material_move_ready(210.0f, 160.0f));
-    assert(!deneb_print_material_move_ready(207.0f, 210.0f));
-    assert(deneb_print_material_move_ready(208.0f, 210.0f));
+    EXPECT_BOUNDARY(deneb_print_material_move_ready, false, (207.0f, 210.0f), (208.0f, 210.0f));
     assert(deneb_print_is_cluster_guid("506c9f0d-e3aa-4bd4-b2d2-23e2425b1aa9"));
     const char *upper = "506C9F0D-E3AA-4BD4-B2D2-23E2425B1AA9";
     EXPECT_TEXT_EQ(deneb_print_cluster_job_uuid_or_default(upper), upper);
@@ -1934,8 +1935,7 @@ static void test_print_state_rules(void)
     EXPECT_AFTER(deneb_print_stop_guard_init(&stop_guard, 3000), deneb_print_stop_guard_begin(&stop_guard, 1000));
     EXPECT_RESULT(deneb_print_stop_guard_begin(&stop_guard, 1500), 0, deneb_print_stop_guard_inflight(&stop_guard, 3999));
     EXPECT_RESULT(deneb_print_stop_guard_begin(&stop_guard, 3999), 0, deneb_print_stop_guard_begin(&stop_guard, 4000));
-    assert(deneb_print_stop_guard_inflight(&stop_guard, 6999));
-    assert(!deneb_print_stop_guard_inflight(&stop_guard, 7000));
+    EXPECT_BOUNDARY(deneb_print_stop_guard_inflight, true, (&stop_guard, 6999), (&stop_guard, 7000));
     assert(deneb_print_stop_guard_begin(&stop_guard, 7001));
     EXPECT_AFTER(deneb_print_stop_guard_clear(&stop_guard), !deneb_print_stop_guard_inflight(&stop_guard, 7002));
 }
@@ -2335,10 +2335,8 @@ static void test_gcode_command_helpers(void)
     assert(deneb_gcode_valid_position_value('Y', DENEB_GCODE_MAX_POSITION_Y_MM));
     assert(deneb_gcode_valid_position_value('Z', DENEB_GCODE_MAX_POSITION_Z_MM));
     assert(!deneb_gcode_valid_position_value('E', 1.0f));
-    assert(deneb_gcode_valid_move_speed(DENEB_GCODE_DEFAULT_MOVE_SPEED_MM_S));
-    assert(!deneb_gcode_valid_move_speed(0.000001f)); /* F0 */
-    assert(deneb_gcode_valid_move_speed(0.0001f));
-    assert(!deneb_gcode_valid_move_speed(DENEB_GCODE_MAX_MOVE_SPEED_MM_S + 1.0f));
+    EXPECT_BOUNDARY(deneb_gcode_valid_move_speed, true, (DENEB_GCODE_DEFAULT_MOVE_SPEED_MM_S), (0.000001f)); /* F0 */
+    EXPECT_BOUNDARY(deneb_gcode_valid_move_speed, true, (0.0001f), (DENEB_GCODE_MAX_MOVE_SPEED_MM_S + 1.0f));
 
     EXPECT_TEXT(value, "G1 X10 F3000", deneb_gcode_format_jog, 'X', 10.0f);
     EXPECT_TEXT(value, "G1 Y-1 F3000", deneb_gcode_format_jog, 'Y', -1.0f);
@@ -3851,8 +3849,7 @@ static void test_print_job_file_metadata(void)
         strcmp(upload_plan.filename, "upload.gcode") == 0);
     EXPECT_TEXT_EQ(upload_plan.dest_path, DENEB_PRINT_JOB_SPOOL_DIR "/upload.gcode");
     CHECK_RETURN(deneb_print_job_file_upload_storage_plan("cube.gcode", NULL), !=, 0);
-    assert(deneb_print_job_file_has_extension("print.UFP", ".ufp"));
-    assert(!deneb_print_job_file_has_extension("print.gcode", ".ufp"));
+    EXPECT_BOUNDARY(deneb_print_job_file_has_extension, true, ("print.UFP", ".ufp"), ("print.gcode", ".ufp"));
     EXPECT_TEXT(safe, "print.gcode", deneb_print_job_file_replace_extension, "print.UFP", ".gcode");
     EXPECT_RESULT(deneb_print_job_file_replace_extension("a.ufp", ".gcode", safe, 8), 0,
         strcmp(safe, "a.gcode") == 0);
@@ -3966,8 +3963,7 @@ static void test_material_catalog_helpers(void)
     EXPECT_EACH_TEXT(other, !deneb_material_catalog_file_is_candidate(other), "profile.txt", "profile", "", NULL);
     EXPECT_TEXT(tag_value, "abc",
         deneb_material_catalog_copy_tag_value, "<GUID> abc </GUID>", "GUID");
-    assert(deneb_material_catalog_guid_is_safe(sample_profile_guid));
-    assert(!deneb_material_catalog_guid_is_safe("../bad-guid"));
+    EXPECT_BOUNDARY(deneb_material_catalog_guid_is_safe, true, (sample_profile_guid), ("../bad-guid"));
 
     EXPECT_RESULT(mkdir(import_dir, 0755), 0, mkdir(import_nested_dir, 0755) == 0);
     write_catalog_xml(import_path, "7");
@@ -5752,8 +5748,7 @@ static void test_controller_identity_states(void)
     CHECK_IDENTITY("", "E2", 0, PARTIAL);
     CHECK_IDENTITY("", "", 1, PARTIAL);
     CHECK_IDENTITY("b", "", 1, PARTIAL);
-    assert(!deneb_printer_status_response_identity_complete("b", "E2", 0));
-    assert(deneb_printer_status_response_identity_complete("b", "E2", 1));
+    EXPECT_BOUNDARY(deneb_printer_status_response_identity_complete, false, ("b", "E2", 0), ("b", "E2", 1));
 }
 
 /* A Connect identity line that arrives after the bounded M115 retries have

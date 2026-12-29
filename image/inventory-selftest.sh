@@ -201,17 +201,14 @@ collect() { result="$1" bash "$here/inventory.sh" --collect ./apk installed-root
 collect 0 > build/packages.json
 cp query.json original
 if collect 1 >/dev/null; then exit 1; fi
+# A missing or empty license label also needs a specific diagnostic.
 for filter in '[]' '{}' '.,.' '.[0].name="bad name"' '.[0].version="bad version"' \
               '.[1:]' '. + [.[0]]' '.[0].version="2"' '.[0].arch=null' \
-              '. + [{name:"extra",version:"1",arch:"all"}]'; do
-    jq "$filter" original > query.json
-    if collect 0 >/dev/null 2>&1; then exit 1; fi
-done
-# A missing or empty license label stops the build.
-for filter in 'del(.[0].license)' '.[0].license=""' '.[0].license=null'; do
+              '. + [{name:"extra",version:"1",arch:"all"}]' \
+              'del(.[0].license)' '.[0].license=""' '.[0].license=null'; do
     jq "$filter" original > query.json
     if collect 0 >/dev/null 2>collect.log; then exit 1; fi
-    grep -Fq 'missing license for libstdcpp6' collect.log
+    if [[ $filter == *'.license'* ]]; then grep -Fq 'missing license for libstdcpp6' collect.log; fi
 done
 cp original query.json
 # Source records: recipes that answer OpenWrt's var.NAME query, upstream
@@ -277,7 +274,12 @@ sources_for all-query.json all-packages.json > all-sources.json
 jq -e --slurpfile expected records.json \
     '. == ($expected[0] | map({name, recipe, archive, sha256, changed}) | sort_by(.name))' all-sources.json >/dev/null
 reject_sources() {
-    if sources_for "${3:-bad-query.json}" "${4:-all-packages.json}" >/dev/null 2>sources.log ||
+    local query=all-query.json
+    if [[ -n ${3-} ]]; then
+        query="bad-query.json"
+        jq "$3" all-query.json > "$query"
+    fi
+    if sources_for "$query" "${4:-all-packages.json}" >/dev/null 2>sources.log ||
        ! grep -Fq -- "$2" sources.log; then
         fail "Expected source rejection: $1, $2" sources.log
     fi
@@ -285,37 +287,36 @@ reject_sources() {
 for case in 'del(.[1].origin)|missing origin' '.[1].origin="/private/src"|private origin' \
             '.[1].origin="feeds/base/../x"|parent origin' '.[1:]|missing package' \
             '. + [{name:"extra",origin:"feeds/base/x"}]|extra package'; do
-    jq "${case%|*}" all-query.json > bad-query.json
-    reject_sources "${case#*|}" 'installed origins disagree with packages.json'
+    reject_sources "${case#*|}" 'installed origins disagree with packages.json' "${case%|*}"
 done
-jq '.[1].origin="feeds/other/utils/busybox"' all-query.json > bad-query.json
-reject_sources 'unknown feed' 'unknown origin for busybox'
-jq '.[1].origin="feeds/base/utils/absent"' all-query.json > bad-query.json
-reject_sources 'absent recipe' 'no recipe for busybox'
+reject_sources 'unknown feed' 'unknown origin for busybox' '.[1].origin="feeds/other/utils/busybox"'
+reject_sources 'absent recipe' 'no recipe for busybox' '.[1].origin="feeds/base/utils/absent"'
 recipe package/utils/broken
 echo "include \$(TOPDIR)/absent.mk" >> srcwork/package/utils/broken/Makefile
-jq '.[1].origin="feeds/base/utils/broken"' all-query.json > bad-query.json
-reject_sources 'broken recipe' 'cannot read the recipe of busybox'
-jq '.[9].name="libfoo"' all-query.json > bad-query.json
+reject_sources 'broken recipe' 'cannot read the recipe of busybox' '.[1].origin="feeds/base/utils/broken"'
 jq '(.[] | select(.name == "libc")).name = "libfoo"' all-packages.json > bad-packages.json
-reject_sources 'unknown toolchain package' 'no toolchain recipe for libfoo' bad-query.json bad-packages.json
-mv srcwork/dl/linux-6.1.tar.xz saved-archive
-reject_sources 'missing archive' 'missing upstream archive linux-6.1.tar.xz for kernel' all-query.json
-ln -s ../../saved-archive srcwork/dl/linux-6.1.tar.xz
-reject_sources 'linked archive' 'missing upstream archive linux-6.1.tar.xz for kernel' all-query.json
-rm srcwork/dl/linux-6.1.tar.xz
-mv saved-archive srcwork/dl/linux-6.1.tar.xz
-cp srcwork/dl/busybox-1.1.tar.bz2 saved-archive
-echo changed > srcwork/dl/busybox-1.1.tar.bz2
-reject_sources 'changed archive' 'upstream archive busybox-1.1.tar.bz2 for busybox does not match its recipe hash' all-query.json
-mv saved-archive srcwork/dl/busybox-1.1.tar.bz2
-cp srcwork/package/system/fstools/Makefile saved-recipe
-sed -i 's/^PKG_MIRROR_HASH:=.*/PKG_MIRROR_HASH:=skip/' srcwork/package/system/fstools/Makefile
-reject_sources 'unpinned snapshot' 'for fstools does not match its recipe hash' all-query.json
-mv saved-recipe srcwork/package/system/fstools/Makefile
+reject_sources 'unknown toolchain package' 'no toolchain recipe for libfoo' '.[9].name="libfoo"' bad-packages.json
+kernel_archive=srcwork/dl/linux-6.1.tar.xz
+mv "$kernel_archive" saved-archive
+reject_sources 'missing archive' 'missing upstream archive linux-6.1.tar.xz for kernel'
+ln -s ../../saved-archive "$kernel_archive"
+reject_sources 'linked archive' 'missing upstream archive linux-6.1.tar.xz for kernel'
+mv -fT saved-archive "$kernel_archive"
+# Give each content fault its own copy of the original input.
+reject_changed() {
+    local file=$1
+    cp "$file" saved-input
+    sed "$2" saved-input > "$file"
+    "${@:3}"
+    mv saved-input "$file"
+}
+reject_changed srcwork/dl/busybox-1.1.tar.bz2 's/.*/changed/' reject_sources 'changed archive' \
+    'upstream archive busybox-1.1.tar.bz2 for busybox does not match its recipe hash'
+reject_changed srcwork/package/system/fstools/Makefile 's/^PKG_MIRROR_HASH:=.*/PKG_MIRROR_HASH:=skip/' \
+    reject_sources 'unpinned snapshot' 'for fstools does not match its recipe hash'
 mkdir srcwork/feeds/packages/net/other
 ln -sfn ../../../feeds/packages/net/other srcwork/package/feeds/packages/lighttpd
-reject_sources 'moved feed link' 'feed recipe for lighttpd does not resolve' all-query.json
+reject_sources 'moved feed link' 'feed recipe for lighttpd does not resolve'
 ln -sfn ../../../feeds/packages/net/lighttpd srcwork/package/feeds/packages/lighttpd
 sources_for all-query.json all-packages.json | cmp all-sources.json -
 # The build artifact records the two fixture packages.
@@ -338,9 +339,7 @@ with_checksums() {
 # Every independent metadata fault starts with the default RAM profile.
 cp build/build-metadata.txt default-metadata
 reject_metadata() {
-    sed "$1" default-metadata > build/build-metadata.txt
-    with_checksums reject_new "${@:2}"
-    cp default-metadata build/build-metadata.txt
+    reject_changed build/build-metadata.txt "$1" with_checksums reject_new "${@:2}"
 }
 reject_new no_sums
 reject_metadata "s/^deneb_commit=.*/deneb_commit=$unrelated/" unrelated
@@ -362,11 +361,9 @@ for file in "$ram" "$manifest" openwrt.config build-metadata.txt sources.json; d
     # Change a byte without changing the size so the hash must detect it.
     printf X | dd of="build/$file" conv=notrunc status=none
     reject_new "stale-$file" "missing, duplicate or mismatched build checksum for $file"
-    rm "build/$file"
-    ln -s ../backup "build/$file"
+    ln -sf ../backup "build/$file"
     reject_new "symlink-$file"
-    rm "build/$file"
-    mv backup "build/$file"
+    mv -fT backup "build/$file"
 done
 for rev in openwrt openwrt_packages_feed lvgl; do
     reject_metadata "s/^${rev}_commit=.*/${rev}_commit=$commit/" "wrong-$rev"
@@ -627,12 +624,10 @@ for key in avr_probe device; do
 done
 reject_metadata 's/^ramboot_image=.*/ramboot_image=other.bin/' wrong_name "$image_error"
 reject_metadata 's/^ramboot_bytes=.*/ramboot_bytes=1/' wrong_size "$image_error"
-cp build/openwrt.config original.config
-sed -i '/DEVICE_/d' build/openwrt.config
-with_checksums reject_new missing_device 'missing TARGET_ramips_mt76x8_DEVICE_ultimaker_um2-connect in the resolved build configuration'
-sed '/ROOTFS_INITRAMFS/d' original.config > build/openwrt.config
-with_checksums reject_new missing_initramfs 'missing TARGET_ROOTFS_INITRAMFS in the resolved build configuration'
-mv original.config build/openwrt.config
+reject_changed build/openwrt.config '/DEVICE_/d' with_checksums reject_new missing_device \
+    'missing TARGET_ramips_mt76x8_DEVICE_ultimaker_um2-connect in the resolved build configuration'
+reject_changed build/openwrt.config '/ROOTFS_INITRAMFS/d' with_checksums reject_new missing_initramfs \
+    'missing TARGET_ROOTFS_INITRAMFS in the resolved build configuration'
 reject_metadata "\$a\\interactive_ram=0" duplicate_flag 'missing, duplicate or invalid interactive_ram'
 sed -i '/^ethernet_ram=/d' build/build-metadata.txt
 test_revision "$before_ethernet"

@@ -566,10 +566,9 @@ static void check_plate(void)
     /* Simulate a separate service that has lost all in-memory state. */
     EXPECT_AFTER(reset_job_fixture(&svc), deneb_plate_restore(&svc, "settings"));
     CHECK_THEN(svc.status.plate_id && svc.status.plate_id != token, refuse(clear));
-    refuse("PLATE_CLEAR<{}");
-    refuse("PLATE_CLEAR<{\"id\":\"18446744073709551616\"}");
-    refuse("PLATE_CLEAR<{\"id\":\"01\"}");
-    refuse(job);
+    FOR_EACH_TEXT(request, "PLATE_CLEAR<{}", "PLATE_CLEAR<{\"id\":\"18446744073709551616\"}",
+                  "PLATE_CLEAR<{\"id\":\"01\"}", job)
+        refuse(request);
     ROUND_TRIP_STATUS(svc.status, payload, state, retained, 42);
     EXPECT_FLAG(state.plate_id == svc.status.plate_id && state.plate_id, true, !state.plate_job_uuid[0]);
     fixture_format(clear, "PLATE_CLEAR<{\"id\":\"%" PRIu64 "\"}", state.plate_id);

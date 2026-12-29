@@ -8,10 +8,12 @@ tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 # Distinguish missing fields (usage) from malformed data and execution errors.
 reject() {
-    local status=0 expected=$1 reason=$2
+    local status=0 expected=$1 reason=$2 message
     shift 2
     ( "$@" ) 2>"$tmp/error" || status=$?
-    if [[ $status != "$expected" ]] || ! grep -Fq -- "$reason" "$tmp/error"; then
+    # read -d '' succeeds on a NUL. Require text through EOF.
+    if [[ $status != "$expected" ]] || IFS= read -r -d '' message < "$tmp/error" ||
+        [[ $message != *"$reason"* ]]; then
         cat "$tmp/error" >&2
         fail "expected exit $expected with $reason (got $status) from: $*"
     fi
@@ -74,18 +76,28 @@ tar -czf stock.img ./omega2.bin
 outer=$(sha256sum < stock.img)
 raw=$(sha256sum < omega2.bin)
 stock=("$tmp" "$(stat -c %s stock.img)" "${outer%% *}" 21233843 "${raw%% *}" "$(crc32 omega2.bin)")
+
+report() {
+    local final=$1 interval=$2
+    shift 2
+    "$@" > log
+    [[ -z $interval ]] || grep -Fxq -- "$interval" log
+    [[ $(tail -n1 log) == "$final" ]]
+}
+
+changed='payload=changed_to_stock Previous firmware payload differed. Boot unverified.'
+same='payload=unchanged Stock already matched. No write shown.'
+trailer_only='payload=trailer_only Stock prefix already matched. Payload changes confined to the 179-byte trailer. Boot unverified.'
 flash=("${stock[@]}" --compare-flash stock.img before.bin after.bin)
 preboot=("${stock[@]}" --compare-preboot stock.img before.bin after.bin)
 truncate -s 33554432 before.bin after.bin
 dd if=omega2.bin of=after.bin bs=65536 seek=5 conv=notrunc status=none
 put_byte after.bin $((0x1490000)) O
 put_byte after.bin $((0x1f80000 - 1)) V
-verify_archive "${flash[@]}" > log
-[[ $(tail -n1 log) == 'prefix=changed_to_stock Previous firmware prefix differed. Boot unverified.' ]]
+report 'prefix=changed_to_stock Previous firmware prefix differed. Boot unverified.' '' verify_archive "${flash[@]}"
 cp after.bin before.bin
 put_byte before.bin $((0x1490000)) B
-verify_archive "${flash[@]}" > log
-[[ $(tail -n1 log) == 'prefix=unchanged Stock already matched. No write shown.' ]]
+report 'prefix=unchanged Stock already matched. No write shown.' '' verify_archive "${flash[@]}"
 
 compare=(compare_flash "$tmp" before.bin after.bin)
 sequence=("${compare[@]}" --compare-sequence stock preboot.bin)
@@ -102,18 +114,14 @@ reject_sequence() {
 # beyond the payload also changes, outside either comparison's scope.
 put_byte after.bin $((0x1490000)) T
 put_byte after.bin $((0x1490000 + 179)) P
-verify_archive "${preboot[@]}" > log
-grep -Fxq 'Protected regions unchanged. All 21233843 payload bytes match stock. Capture time unverified.' log
-trailer_only='payload=trailer_only Stock prefix already matched. Payload changes confined to the 179-byte trailer. Boot unverified.'
-[[ $(tail -n1 log) == "$trailer_only" ]]
+report "$trailer_only" 'Protected regions unchanged. All 21233843 payload bytes match stock. Capture time unverified.' \
+    verify_archive "${preboot[@]}"
 put_byte before.bin $((0x1490000)) T
-verify_archive "${preboot[@]}" > log
-[[ $(tail -n1 log) == 'payload=unchanged Stock already matched. No write shown.' ]]
+report "$same" '' verify_archive "${preboot[@]}"
 
 # Changing only the last trailer byte leaves the stock prefix intact.
 put_byte before.bin $((0x1490000 + 178)) X
-"${compare[@]}" --compare-preboot > log
-[[ $(tail -n1 log) == "$trailer_only" ]]
+report "$trailer_only" '' "${compare[@]}" --compare-preboot
 # A failed read must never be classified as a change.
 (
     cmp() {
@@ -137,16 +145,14 @@ put_byte before.bin $((0x1490000 + 178)) X
 put_byte before.bin $((0x1490000 - 1)) X
 for marker in X Z; do
     put_byte before.bin $((0x1490000 + 178)) "$marker"
-    "${compare[@]}" --compare-preboot > log
-    [[ $(tail -n1 log) == 'payload=changed_to_stock Previous firmware payload differed. Boot unverified.' ]]
+    report "$changed" '' "${compare[@]}" --compare-preboot
 done
 put_byte before.bin $((0x1490000 - 1)) K
 cp before.bin after.bin
 for offset in 0 89 178; do
     put_byte after.bin "$((0x1490000 + offset))" X
     reject 1 'readback firmware payload differs' "${compare[@]}" --compare-preboot
-    "${compare[@]}" --compare-flash > log
-    [[ $(tail -n1 log) == 'prefix=unchanged Stock already matched. No write shown.' ]]
+    report 'prefix=unchanged Stock already matched. No write shown.' '' "${compare[@]}" --compare-flash
     restore_byte before.bin after.bin "$((0x1490000 + offset))"
 done
 echo 'PASS: preboot comparison includes exactly the full stock payload'
@@ -155,24 +161,19 @@ echo 'PASS: preboot comparison includes exactly the full stock payload'
 cp before.bin preboot.bin
 put_byte before.bin $((0x148ffff)) X
 put_byte after.bin $((0x1490000 + 178)) X
-verify_archive "${stock[@]}" --compare-sequence stock.img before.bin preboot.bin after.bin > log
-grep -Fxq 'PREBOOT to AFTER  trailer=changed overlay_tail=unchanged' log
-[[ $(tail -n1 log) == 'payload=changed_to_stock Previous firmware payload differed. Boot unverified.' ]]
+report "$changed" 'PREBOOT to AFTER  trailer=changed overlay_tail=unchanged' \
+    verify_archive "${stock[@]}" --compare-sequence stock.img before.bin preboot.bin after.bin
 
 restore_byte preboot.bin before.bin $((0x148ffff))
 put_byte before.bin $((0x1490000 + 178)) X
 put_byte after.bin $((0x1f80000 - 1)) X
-"${sequence[@]}" > log
-grep -Fxq 'PREBOOT to AFTER  trailer=changed overlay_tail=changed' log
-[[ $(tail -n1 log) == "$trailer_only" ]]
+report "$trailer_only" 'PREBOOT to AFTER  trailer=changed overlay_tail=changed' "${sequence[@]}"
 restore_byte preboot.bin before.bin $((0x1490000 + 178))
 cp preboot.bin after.bin
 "${sequence[@]}" > log
 grep -Fxq 'PREBOOT to AFTER  trailer=unchanged overlay_tail=unchanged' log
 put_byte after.bin $((0x1490000 + 179)) X
-"${sequence[@]}" > log
-grep -Fxq 'PREBOOT to AFTER  trailer=unchanged overlay_tail=changed' log
-[[ $(tail -n1 log) == 'payload=unchanged Stock already matched. No write shown.' ]]
+report "$same" 'PREBOOT to AFTER  trailer=unchanged overlay_tail=changed' "${sequence[@]}"
 
 reject_offset() {
     put_byte "$capture.bin" "$1" X

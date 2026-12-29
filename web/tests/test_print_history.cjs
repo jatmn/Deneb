@@ -39,6 +39,7 @@ function assertNewest(history, last) {
     assert.equal(id(history.at(-1)), last);
     for (let i = 1; i < history.length; i++)
         assert.equal(id(history[i]), id(history[i - 1]) + 1);
+    return history;
 }
 
 async function main() {
@@ -52,7 +53,7 @@ async function main() {
         {...process.env, DENEB_HISTORY_TEST_RENAME: mode}, {captureOutput: true, children});
     try {
         fs.mkdirSync(directory);
-        fs.writeFileSync(path.join(root, 'web-auth.conf'), 'setup_complete=1\nauth_disabled=1\n');
+        writeFixture(root, 'web-auth.conf', 'setup_complete=1\nauth_disabled=1\n');
         const limit = Number(execFileSync(writerBinary, ['limit'], { cwd: root, encoding: 'utf8' }));
         start(apiBinary, [], 'normal');
         await withinDeadline('API socket did not start', () => fs.existsSync(socket));
@@ -94,8 +95,7 @@ async function main() {
         assert.equal((await writer.done).code, 0, writer.log);
         assert.ok(observed > 1, 'API observed atomically published history during writes');
         let contents = fs.readFileSync(historyFile, 'utf8');
-        let history = JSON.parse(contents);
-        assertNewest(history, 519);
+        let history = assertNewest(JSON.parse(contents), 519);
         assert.ok(id(history[0]) > 0, 'Retention evicted the oldest records');
         assert.deepEqual((await getJobs(socket)).history, history);
 
@@ -110,8 +110,7 @@ async function main() {
         assert.ok(Buffer.byteLength(contents) > 65536);
         const legacyFile = writeFixture(directory, 'legacy-history.json', contents, { flag: 'wx', mode: 0o640 });
         fs.renameSync(legacyFile, historyFile);
-        history = (await getJobs(socket)).history;
-        assertNewest(history, 1399);
+        history = assertNewest((await getJobs(socket)).history, 1399);
         assert.deepEqual(history, legacy.slice(-history.length));
         const firstRetained = id(history[0]) - 1000;
         assert.ok(Buffer.byteLength('[' + records.slice(firstRetained - 1).join(',\n') + ']') > limit);
@@ -119,8 +118,7 @@ async function main() {
         expectSettled(await publish(1400), fileMode, 0o640 & ~process.umask());
         contents = fs.readFileSync(historyFile, 'utf8');
         assert.ok(Buffer.byteLength(contents) <= limit);
-        history = JSON.parse(contents);
-        assertNewest(history, 1400);
+        history = assertNewest(JSON.parse(contents), 1400);
         assert.deepEqual(history.slice(0, -1), legacy.slice(-(history.length - 1)));
         assert.deepEqual((await getJobs(socket)).history, history);
 

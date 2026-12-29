@@ -109,12 +109,10 @@ require_host_tools() {
 
 # Invalid combinations must fail before any build, even with an empty cache.
 reject_build() {
-    local failure=$1 expected=$2
-    shift 2
     if [[ ${!#} == --build-cache ]]; then
         set -- "$@" "$tmp/tree"
     fi
-    require_rejection "$failure" '' "$expected" -Fq bash "$script_dir/build.sh" "$@" --jobs 0
+    require_rejection "$1" '' "$2" -Fq bash "$script_dir/build.sh" "${@:3}" --jobs 0
 }
 
 if [[ ${BASH_SOURCE[0]:-$0} != "$0" ]]; then
@@ -480,8 +478,7 @@ expect_fail() {
 reject_missing_package() {
     local original=$packages packages="$tmp/missing.manifest"
     grep -v "^$2 " "$original" > "$packages"
-    write_notices "$root" "$packages"
-    expect_fail "$1" "required package missing from manifest: $2"
+    expect_fail "$1" "required package missing from manifest: $2" write_notices "$root" "$packages"
     write_notices "$root" "$original"
 }
 
@@ -514,10 +511,13 @@ remove_marker() {
     fi
 }
 
-reject_markers() {
+# With a diagnostic, test each edit in isolation. Otherwise stage the whole feature.
+image_markers() {
     local part
+    local -a edit=("$2")
+    if [[ -n $1 ]]; then edit=(reject_path "$1" "$2"); fi
     for part in "${@:3}"; do
-        reject_path "$1" "$2" "${part#*|}" "$root/${part%%|*}"
+        "${edit[@]}" "${part#*|}" "$root/${part%%|*}"
     done
 }
 
@@ -545,8 +545,8 @@ printf '%s\n' /etc/init.d/deneb-printsvc /usr/bin/deneb-{printsvc,storage-sessio
 expect_pass "interactive RAM with status-only controller"
 # The bundled wget offers only TLS 1.2 without certificate checks.
 reject_path 'missing "MinProtocol" => "TLSv1.2"' sed -i '/"MinProtocol" => "TLSv1.2"/d' "$web_conf"
-reject_markers 'writable or named USB mount in the RAM preview' append_line 'usr/bin/deneb-ui|--usb-export' 'usr/bin/deneb-ui|--usb-publish'
-reject_markers 'USB import in the RAM preview' append_line 'usr/bin/deneb-ui|--usb-read' 'usr/bin/deneb-ui|--usb-materials'
+image_markers 'writable or named USB mount in the RAM preview' append_line 'usr/bin/deneb-ui|--usb-export' 'usr/bin/deneb-ui|--usb-publish'
+image_markers 'USB import in the RAM preview' append_line 'usr/bin/deneb-ui|--usb-read' 'usr/bin/deneb-ui|--usb-materials'
 install -m0755 "$script_dir/../tools/sample-image-services.sh" "$preview/usr/bin/deneb-sample-services"
 expect_fail "sampler outside wired preview" "unexpected manual service sampler"
 wired="$tmp/wired"
@@ -586,12 +586,6 @@ echo 'setup-v1.complete /tmp/deneb-admin.lock' > "$installed/usr/bin/deneb-ui"
 printf '%s\n' /usr/bin/usign /usr/share/deneb/update-key.pub >> "$installed/usr/bin/deneb-ui"
 # A feature lists its file and the complete line it contributes. Stage the
 # same inputs that each omission below removes from an otherwise valid image.
-stage_markers() {
-    local part
-    for part in "${@:2}"; do
-        append_line "${part#*|}" "$1/${part%%|*}"
-    done
-}
 diag_summary='{"schema":2,"deneb":"%s"'
 diagnostics=(
     "usr/bin/deneb-ui|$diag_summary" 'usr/bin/deneb-ui|--usb-export'
@@ -600,7 +594,7 @@ diagnostics=(
     "www/deneb/assets/0123abcd.js|return Deneb.api.get('/deneb/admin/diagnostics')"
 )
 mkdir -p "$installed/www/deneb/assets" "$installed/mnt/sda1"
-stage_markers "$installed" "${diagnostics[@]}"
+image_markers '' append_line "${diagnostics[@]}"
 printf '%s\n' --usb-publish --usb-read --usb-materials >> "$installed/usr/bin/deneb-ui"
 printf '%s\n' '/usr/share/deneb/motion-controller/stock/cygnus-marlin.hex' \
     '# Deneb printsvc microSD diagnostics v1' > "$installed/usr/bin/deneb-printsvc"
@@ -717,7 +711,7 @@ reject_path "unexpected startup link for deneb-api" ln -s ../init.d/deneb-api "$
 reject_path "expected installed print service" append_line '--status-only' "$installed/usr/bin/deneb-printsvc"
 reject_path "expected installed setup" append_line 'Read-only RAM preview' "$installed/usr/bin/deneb-api"
 # Each piece of the diagnostics export is required on its own.
-reject_markers "missing installed diagnostics export" remove_marker "${diagnostics[@]}"
+image_markers "missing installed diagnostics export" remove_marker "${diagnostics[@]}"
 reject_path "missing installed diagnostics export" rm -r "$installed/www/deneb/assets"
 expect_pass "installed diagnostics export restored"
 # Each part of the release check fails the default image on its own.
@@ -728,7 +722,7 @@ release_parts=(
     "www/deneb/assets/0123abcd.js|'/deneb/admin/release'"
     'www/deneb/assets/0123abcd.js|<section class="card" id="release-card" hidden>'
 )
-reject_markers "release check in an image" append_line "${release_parts[@]}"
+image_markers "release check in an image" append_line "${release_parts[@]}"
 # The explicit installed profile must have all parts together.
 enabled="$tmp/enabled"
 cp -a "$installed" "$enabled"
@@ -739,10 +733,10 @@ release_parts+=(
     'etc/ssl/certs/ca-certificates.crt|fixture CA bundle'
     'www/deneb/index.html|<script src="assets/0123abcd.js"></script>'
 )
-stage_markers "$enabled" "${release_parts[@]}"
+root="$enabled" image_markers '' append_line "${release_parts[@]}"
 expect_fail "RAM release check" "usage:" use_image "$preview" "$imf" --interactive-ram --release-check
 expect_pass "complete installed manual check" use_image "$enabled" "$imf" --installed-rootfs --release-check
-reject_markers "missing release check" remove_marker "${release_parts[@]}"
+image_markers "missing release check" remove_marker "${release_parts[@]}"
 use_image "$installed" "$imf" --installed-rootfs
 # app.js still looks for the card and reads the config flag; that passes.
 asset="$installed/www/deneb/assets/0123abcd.js"
@@ -763,7 +757,7 @@ import_error="installed USB imports outside the USB media owner"
 for missing in --usb-read --usb-materials; do
     reject_path "$import_error" remove_marker "$missing" -x "$ui_binary"
 done
-reject_markers "$import_error" append_line 'usr/bin/deneb-ui|/mnt/usb' 'usr/bin/deneb-ui|/media/usb'
+image_markers "$import_error" append_line 'usr/bin/deneb-ui|/mnt/usb' 'usr/bin/deneb-ui|/media/usb'
 expect_pass "installed USB imports restored"
 # The update scan needs usign, a well-formed trusted key and both in use.
 key="$installed/usr/share/deneb/update-key.pub"
@@ -842,8 +836,7 @@ rm "$inventory"
 reject_path "storage session in startup link" ln -s /usr/bin/deneb-storage-session "$preview/etc/rc.d/S50storage"
 reject_path "storage session in startup file" write_line 'deneb-storage-session --use-existing' "$preview/etc/rc.local"
 cp "$tmp/wpa_clean" "$preview/usr/bin/deneb-printsvc"
-write_notices "$preview" "$manifest"
-packages=$manifest expect_fail "control service on preview" "missing status-only RAM monitor"
+packages=$manifest expect_fail "control service on preview" "missing status-only RAM monitor" write_notices "$preview" "$manifest"
 use_image "$tmp/rootfs" "$manifest"
 seed_clean "$root"
 # Early matches must still pass when the package list exceeds a pipe buffer.
@@ -982,8 +975,7 @@ for action in reset reboot failsafe; do
 done
 for pkg in kmod-gpio-button-hotplug kmod-button-hotplug kmod-pwm-mediatek-ramips; do
     { cat "$manifest"; printf '%s - 1\n' "$pkg"; } > "$tmp/bad.manifest"
-    write_notices "$root" "$tmp/bad.manifest"
-    packages="$tmp/bad.manifest" expect_fail "$pkg" "forbidden package installed in manifest: $pkg"
+    packages="$tmp/bad.manifest" expect_fail "$pkg" "forbidden package installed in manifest: $pkg" write_notices "$root" "$tmp/bad.manifest"
 done
 
 for support in AP Mesh; do
