@@ -30,6 +30,7 @@ int test_clock_gettime(clockid_t id, struct timespec *ts);
 #undef sysconf
 #undef fopen
 #undef clock_gettime
+#include "log_fixture.h"
 
 static char *statm;
 static unsigned samples;
@@ -51,17 +52,11 @@ void test_syslog(int level STUB_UNUSED, const char *format STUB_UNUSED, ...)
  * Each one carries the deneb-ui identity, PID and daemon.warning. */
 static bool logged(const char *expected)
 {
-    char tag[32], line[160];
-    int size = snprintf(tag, sizeof(tag), "deneb-ui[%d]: ", (int)getpid());
+    char line[160];
     ssize_t n = recv(log_fd, line, sizeof(line) - 1, MSG_DONTWAIT);
     if (!expected)
         return n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK);
-    if (n < 20 + size)
-        return false;
-    line[n] = '\0';
-    /* logd keeps what follows the priority and the 16-byte timestamp. */
-    return !memcmp(line, "<28>", 4) && line[19] == ' ' &&
-           !memcmp(line + 20, tag, (size_t)size) && !strcmp(line + 20 + size, expected);
+    return n >= 0 && ui_warning_is(line, (size_t)n, expected);
 }
 
 /* What OpenWrt logd stores as the message: after the priority it drops a

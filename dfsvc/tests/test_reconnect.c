@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-#include "../../common/tests/fixture_host.h"
+#include "../../common/tests/fixture_file.h"
 #include <zmq.h>
 
 static char g_test_status_file[256];
@@ -84,9 +84,7 @@ static void *delayed_publish_thread(void *arg)
 static int check_status_write(int state, const char *expected)
 {
     write_status_file(state, "");
-    FILE *fp = fopen(g_test_status_file, "rb");
-    FIXTURE_OUTPUT(char report[128] = "", fp && fread(report, 1, sizeof(report), fp) == strlen(expected));
-    assert(!ferror(fp) && !fclose(fp) && !strcmp(report, expected));
+    EXPECT_FILE_TEXT(g_test_status_file, 128, expected);
     return g_status_close_count;
 }
 

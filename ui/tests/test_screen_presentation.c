@@ -113,7 +113,26 @@ WRAP_HOST_CALL(int, pthread_create, pthread_t *thread, const pthread_attr_t *att
 
 static pthread_t display_thread;
 static atomic_bool hold_selection;
-static atomic_uint selections;
+static atomic_uint selections, held_read;
+static unsigned expected_read;
+
+static void hold_next_selection(void)
+{
+    expected_read = atomic_load(&selections) + 1;
+    assert(!atomic_exchange(&hold_selection, true));
+}
+
+static void await_selection(void)
+{
+    CHECK_DURING_WAIT(atomic_load(&held_read) < expected_read, 1000, atomic_load(&workers));
+    assert(atomic_load(&held_read) == expected_read);
+}
+
+static void release_selection(void)
+{
+    assert(atomic_load(&held_read) == expected_read && atomic_load(&selections) == expected_read);
+    assert(atomic_exchange(&hold_selection, false));
+}
 
 /* However long the machine takes. A held lookup ends only with its hold. */
 static void finish_lookups(void)
@@ -143,8 +162,13 @@ int __wrap_deneb_print_profile_read_materials(deneb_print_profile_materials_t *o
 {
     check_reader();
     SAMPLE_TEXT(*out, selected, selected_guid, older, nozzle_guid);
-    DRIVE_TEXT(out->confirmed, *nozzle_guid ? "" : selected_guid, atomic_fetch_add(&selections, 1));
-    SLEEP_WHILE(atomic_load(&hold_selection), 1000);
+    fixture_format(out->confirmed, "%s", *nozzle_guid ? "" : selected_guid);
+    unsigned read = atomic_fetch_add(&selections, 1) + 1;
+    if (atomic_load(&hold_selection)) {
+        atomic_store(&held_read, read);
+        SLEEP_WHILE(atomic_load(&hold_selection), 1000);
+        atomic_store(&held_read, 0);
+    }
     return atomic_load(&settings_unreadable) ? deneb_print_profile_parse_materials(NULL, out) : 0;
 }
 
@@ -1429,10 +1453,11 @@ static void check_change_taken_over(void)
 
     /* The page was open before the first status, and the settings answer late. */
     SAMPLE_FIELDS(observed, is_paused, false, manual_state, DENEB_MANUAL_NONE);
-    atomic_store(&hold_selection, true);
+    hold_next_selection();
     screen_mgr_push(&screen_material_workflow);
+    await_selection();
     DRIVE_VALUE(observed.is_paused, true, end_move());
-    atomic_store(&hold_selection, false);
+    release_selection();
     finish_lookups();
     leave_hot();
 
@@ -1553,10 +1578,11 @@ static void check_change_before_start(void)
      * the change is not shown after it. */
     queue_with_material(pla_guid, "", 8, unconfirmed_pla, NULL);
     unsigned reads = atomic_load(&selections);
-    atomic_store(&hold_selection, true);
+    hold_next_selection();
     screen_mgr_push(&screen_print_conflict);
     while (atomic_load(&selections) == reads)
         pump_timers();
+    await_selection();
     pump_timers();
     EXPECT_SCREEN(check_row("Material", "Unknown", "Generic PLA"), active_label("print_conflict.check_loaded"));
     EXPECT_AFTER(click_key("material.change"), showing(screen_material.name));
@@ -1565,7 +1591,7 @@ static void check_change_before_start(void)
     screen_mgr_push(&screen_print_conflict);
     RUN_STEPS(5, pump_timers());
     check_row("Material", "Unknown", "Generic PLA");
-    atomic_store(&hold_selection, false);
+    release_selection();
     EXPECT_SCREEN(check_row("Material", "Generic ABS", "Generic PLA"), !active_label("print_conflict.check_loaded"));
     assert(atomic_load(&selections) == reads + 2);
     EXPECT_SCREEN(screen_mgr_pop(), deneb_pending_job_file_clear_default() == 0);
@@ -1676,9 +1702,9 @@ int main(int argc, char **argv)
     /* A read may outlive its page. Pending Set cannot heat, even if a
      * click is delivered directly. An operator edit beats a late result. */
     settings_hold(abs_guid, "");
-    atomic_store(&hold_selection, true);
+    hold_next_selection();
     click_key("material.move");
-    SLEEP_WHILE(!atomic_load(&selections), 1000);
+    await_selection();
     FIXTURE_RESULT(lv_obj_t *set, active_button("temp.set"), lv_obj_is_disabled(set));
     send_click(set);
     adjust_material_target(205);
@@ -1686,7 +1712,7 @@ int main(int argc, char **argv)
     expect_proposal(205);
     click(LV_SYMBOL_LEFT);
     open_material_action("1CBFAEB3-1906-4B26-B2E7-6F777A8C197A", "", "material.load_change");
-    atomic_store(&hold_selection, false);
+    release_selection();
     EXPECT_AFTER(expect_proposal(245), atomic_load(&selections) == 2 && !material_requests);
     EXPECT_AFTER(set_and_park(245), showing(screen_material_workflow.name));
     lv_obj_t *load = active_button("material.load_short");
@@ -1737,12 +1763,13 @@ int main(int argc, char **argv)
     observed.current_req[0] = 0;
     /* A stalled settings read must eventually leave the original
      * manual target available. It cannot heat or revise the fallback. */
-    atomic_store(&hold_selection, true);
+    hold_next_selection();
     click_key("material.move");
-    SLEEP_WHILE(atomic_load(&selections) < 4, 1000);
+    await_selection();
+    assert(atomic_load(&selections) >= 4);
     tick_count(3);
     expect_proposal(210);
-    atomic_store(&hold_selection, false);
+    release_selection();
     tick_count(1);
     EXPECT_AFTER(expect_proposal(210), material_requests == 7);
     click(LV_SYMBOL_LEFT);

@@ -293,14 +293,12 @@ static void check_save(void)
     stage_lookup_fails = true; request(SAVE, arg, 1); stage_lookup_fails = false;
     assert(strays(SPOOL, NULL, STAGE_JOB) + strays("local", NULL, NULL) == 0);
     for (size_t i = 0; i < sizeof(kept) / sizeof(*kept); ++i) {
-        FILE *file = fopen(kept[i], "r");
-        assert(file && fgets(reply, sizeof(reply), file) && !strcmp(reply, "G1 X9\n") && !fclose(file));
+        EXPECT_TEXT_EQ(read_fixture_text(kept[i], reply, sizeof(reply)), "G1 X9\n");
         assert(!unlink(kept[i]));
     }
     AFTER_OK(rmdir(SPOOL "/.upload-web123"), request(SAVE, arg, 5));
     assert(!unlink("usb/Parts/青/gear.GCODE"));
-    FILE *file = fopen(saved, "r");
-    CHECK_AND_UNLINK(saved, file && fgets(reply, sizeof(reply), file) && !strcmp(reply, "G1 X2\n") && !fclose(file));
+    CHECK_AND_UNLINK(saved, !strcmp(read_fixture_text(saved, reply, sizeof(reply)), "G1 X2\n"));
     AFTER_OK(mkdir("3D", 0700), put("3D/model.gcode", "G1 X3\n"));
     assert(!system("\"" DENEB_TEST_CMAKE "\" -E tar cf usb/Parts/青/Macro-Lens.ufp --format=zip 3D/model.gcode"));
     select_job(arg, "Macro-Lens.ufp");

@@ -157,50 +157,43 @@ void lv_label_set_text(lv_obj_t *obj, const char *text)
 /* Only an open page reads its labels again. */
 char *lv_label_get_text(const lv_obj_t *obj) { (void)obj; abort(); }
 
-/* Required commands match the entire call. Forbidden fragments also
- * catch calls with a different option count, package or value. */
-static bool uci_log_contains(const char *text, bool exact)
+/* A required command matches the whole record. Search for ordered
+ * fragments for rename and for forbidden commands regardless of options. */
+static bool uci_log_matches(bool exact, const char *const *calls)
 {
     FILE *file = fixture_stream("uci-calls", "r");
     char line[256];
-    bool found = false;
     while (fgets(line, sizeof(line), file)) {
-        assert(!strstr(line, WRONG_ETH "."));
-        if (exact ? !strcmp(line, text) : strstr(line, text) != NULL)
-            found = true;
+        assert(strchr(line, '\n') && !strstr(line, WRONG_ETH "."));
+        if (*calls && (exact ? !strcmp(line, *calls) : strstr(line, *calls) != NULL))
+            calls++;
     }
-    return FIXTURE_REPLY(!ferror(file) && !fclose(file), found);
+    return FIXTURE_REPLY(!ferror(file) && !fclose(file), !*calls);
 }
 
 static void expect_uci_call(const char *line)
 {
-    assert(uci_log_contains(line, true));
+    assert(uci_log_matches(true, (const char *[]){line, NULL}));
 }
 
 static void expect_no_uci_call(const char *part)
 {
-    assert(!uci_log_contains(part, false));
+    assert(!uci_log_matches(false, (const char *[]){part, NULL}));
 }
 
 /* Every call logged by an import that saves and uses a new name. The
  * network restart sends that name to DHCP, so it comes last. */
-static void expect_rename(const char *name, const char *dhcp_option)
+static void expect_rename(const char *name, const char *interface)
 {
     const char *const calls[] = {
-        "sethostname %s\n", "3|set|ultimaker.option.printer_name=%s\n",
-        "3|set|system.@system[0].hostname=%s\n", dhcp_option,
+        fixture_text(256, "sethostname %s\n", name),
+        fixture_text(256, "3|set|ultimaker.option.printer_name=%s\n", name),
+        fixture_text(256, "3|set|system.@system[0].hostname=%s\n", name),
+        fixture_text(256, "3|set|%s.hostname=%s\n", interface, name),
         "3|commit|ultimaker\n", "3|commit|system\n", "3|commit|network\n",
-        "/etc/init.d/network restart"
+        "/etc/init.d/network restart", NULL
     };
-    FILE *file = fixture_stream("uci-calls", "r");
-    char line[256], expected[256];
-    size_t next = 0;
-    while (next < sizeof(calls) / sizeof(*calls) && fgets(line, sizeof(line), file)) {
-        snprintf(expected, sizeof(expected), calls[next], name);
-        if (strstr(line, expected))
-            next++;
-    }
-    assert(!fclose(file) && next == sizeof(calls) / sizeof(*calls));
+    assert(uci_log_matches(false, calls));
     assert(!strcmp(running_name, name) && !strcmp(shown_hostname, name));
 }
 
@@ -369,14 +362,13 @@ static void check_file_reads(void)
 
 static bool uci_called(const char *operation, const char *package)
 {
-    return uci_log_contains(fixture_text(64, "3|%s|%s\n", operation, package), true);
+    const char *line = fixture_text(64, "3|%s|%s\n", operation, package);
+    return uci_log_matches(true, (const char *[]){line, NULL});
 }
 
 static void read_store(const char *directory, const char *package, char text[1024])
 {
-    FILE *file = fixture_stream(fixture_text(64, "%s/%s", directory, package), "r");
-    FIXTURE_RESULT(size_t length, fread(text, 1, 1023, file), length < 1023 && !fclose(file));
-    text[length] = '\0';
+    read_fixture_text(fixture_text(64, "%s/%s", directory, package), text, 1023);
 }
 
 static void expect_store(const char *package, const char *saved, const char *staged)
@@ -498,7 +490,7 @@ int main(void)
     expect_uci_call("2|set|" EXPECTED_ETH ".ipaddr=192.0.2.80\n");
     expect_uci_call("2|set|" EXPECTED_ETH ".netmask=255.255.255.0\n");
     expect_uci_call("2|set|" EXPECTED_ETH ".gateway=192.0.2.1\n");
-    expect_rename("fixture", "3|set|" EXPECTED_ETH ".hostname=%s\n");
+    expect_rename("fixture", EXPECTED_ETH);
     expect_uci_call("2|add_list|" EXPECTED_ETH ".dns=192.0.2.53\n");
     expect_uci_call("2|add_list|" EXPECTED_ETH ".dns=192.0.2.54\n");
     char status[80];
@@ -568,7 +560,7 @@ int main(void)
 
     put("wifi.txt", "ssid=Fixture Network\nhostname=Workshop\n");
     run_action(import_wifi_cb, "New Wi-Fi Fixture Network");
-    expect_rename("Workshop", "3|set|network.wwan.hostname=%s\n");
+    expect_rename("Workshop", "network.wwan");
     run_action(import_eth_cb, "Ethernet set to DHCP");
     put("wifi.txt", "ssid=Fixture Network\nhostname=Refused\n");
     put("eth.txt", "ip=192.0.2.80\nhostname=Refused\n");

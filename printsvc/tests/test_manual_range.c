@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 /* Manual moves over the serial link: from a known place, inside the machine. */
+#include "../../common/tests/fixture_file.h"
 #include "fake_connect.h"
 #include "buildplate_level.h"
 #include "gcode_command.h"
@@ -374,8 +375,7 @@ static void test_macros_after_mode(void)
         if (!strstr(entry->d_name, ".gcode"))
             continue;
         snprintf(path, sizeof(path), "%s/%s", DENEB_MACRO_SOURCE, entry->d_name);
-        FILE *file = fixture_stream(path, "r");
-        EXPECT_AFTER(lines[fread(lines, 1, sizeof(lines) - 1, file)] = '\0', feof(file) && !fclose(file));
+        read_fixture_text(path, lines, sizeof(lines) - 1);
         for (int relative = 0; relative < 2; ++relative) {
             EXPECT_AFTER(power_on(), command("GCODE<[\"G90\",\"G1 X50 Y60 Z70 F6000\"]") == HOMES);
             assert(command(relative ? "GCODE<[\"G91\"]" : "GCODE<[\"G90\"]") == 0);

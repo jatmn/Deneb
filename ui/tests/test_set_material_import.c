@@ -127,9 +127,8 @@ static void review_action(bool confirm)
 
 static bool recorded_old_material(void)
 {
-    char lines[256] = "";
-    FILE *file = fopen("attempted", "r");
-    assert(file && fread(lines, 1, sizeof(lines) - 1, file) && !fclose(file));
+    char lines[256];
+    assert(*read_fixture_text("attempted", lines, sizeof(lines) - 1));
     return strstr(lines, DENEB_PROFILE_NOZZLE_MATERIAL_KEY "=" DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID);
 }
 
@@ -213,8 +212,7 @@ int main(void)
 
     /* A second import can finish after the user chooses a color. The check
      * mark hides the current-material summary, never the import error. */
-    FILE *uci = fopen("uci", "wx");
-    assert(uci && fprintf(uci, "#!/bin/sh\n"
+    install_uci(fixture_text(1024, "#!/bin/sh\n"
                           "if [ \"$2 $3\" = 'get %s' ]; then exec /bin/cat selected; fi\n"
                           "if [ \"$2\" = show ]; then\n"
                           "  echo \"$3=section\"\n"
@@ -227,8 +225,7 @@ int main(void)
                           "*) exit 1 ;;\nesac\n",
                           DENEB_PROFILE_MATERIAL_KEY,
                           DENEB_PROFILE_MATERIAL_KEY, reply.records[1].guid,
-                          DENEB_PROFILE_CONFIG, reply.records[1].guid) > 0);
-    assert(!fclose(uci) && !chmod("uci", 0700));
+                          DENEB_PROFILE_CONFIG, reply.records[1].guid));
     start_import(&(usb_material_import_t){.status = USB_IMPORT_FAILED});
     send_click(lv_obj_get_child(material_list, 1)); /* Sample, after Generic */
     send_click(lv_obj_get_child(material_list, 0));  /* PETG */

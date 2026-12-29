@@ -209,8 +209,7 @@ static ssize_t fixture_read(int fd, void *buf, size_t size)
 static void identity(const char *path, char digit)
 {
     char text[34];
-    memset(text, digit, 32);
-    text[32] = '\n';
+    FILL_RECORD(text, digit, 32, '\n');
     text[33] = '\0';
     put(path, text);
 }

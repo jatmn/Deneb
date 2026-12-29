@@ -89,12 +89,12 @@ WRAP_RESPONSE(long long, deneb_service_context_monotonic_ms, (void),
 #define write_text_fixture(path, text) put_text(path, "wb", text)
 #define write_fixture(path, ...) put_format(path, "wb", __VA_ARGS__)
 
-static const char valid_bounds[] =
-    ";PRINT.MIN.X:0\n;PRINT.MIN.Y:0\n;PRINT.MIN.Z:0\n"
-    ";PRINT.MAX.X:200\n;PRINT.MAX.Y:180\n;PRINT.MAX.Z:100\n";
-static const char oversized_bounds[] =
-    ";PRINT.MIN.X:0\n;PRINT.MIN.Y:0\n;PRINT.MIN.Z:0\n"
-    ";PRINT.MAX.X:224\n;PRINT.MAX.Y:180\n;PRINT.MAX.Z:100\n";
+/* Keep the numbers as text. These include deliberately malformed readings. */
+#define HEADER_XYZ(prefix, x, y, z) prefix ".X:" x "\n" prefix ".Y:" y "\n" prefix ".Z:" z "\n"
+#define BOUNDS_FROM_ZERO(x, y, z) HEADER_XYZ(";PRINT.MIN", "0", "0", "0") HEADER_XYZ(";PRINT.MAX", x, y, z)
+
+static const char valid_bounds[] = BOUNDS_FROM_ZERO("200", "180", "100");
+static const char oversized_bounds[] = BOUNDS_FROM_ZERO("224", "180", "100");
 static const char partial_bounds[] =
     ";PRINT.MIN.X:0\n;PRINT.MAX.X:200\n;PRINT.MAX.Y:180\n";
 
@@ -141,6 +141,13 @@ WRAP_HOST_CALL(void, deneb_gcode_stream_close, deneb_gcode_stream_t *stream)
                     "%s=%g, %s=%g, expected %g and %g\n", #first, actual_first, #second, actual_second, \
                     (double)(a), (double)(b)); \
 } while (0)
+
+/* These fixtures feed several reports through the same parser state. */
+static void expect_report(deneb_status_t *status, const char *line, deneb_status_parse_result_t expected)
+{
+    deneb_status_parse_result_t result = deneb_status_parse_marlin_line(status, line);
+    FAIL_FIXTURE_IF(result != expected, "report %s parsed as %d, expected %d\n", line, result, expected);
+}
 
 static void test_command_parse(void)
 {
@@ -352,7 +359,7 @@ static void test_standalone_heat(void)
     CHECK_THEN(IPC_REPLY(&svc, "PAUSE<{}", reply) < 0, deneb_flow_clear_inflight(&svc.flow));
     EXPECT_ACCEPTED(&svc, "GCODE<[\"M104 S0\"]", reply, svc.status.state == DENEB_PRINT_STATE_IDLE);
     deneb_flow_clear_inflight(&svc.flow);
-    assert(deneb_status_parse_marlin_line(&svc.status, "T0:25/0 B25/40@0") == DENEB_PARSE_TEMPERATURE);
+    expect_report(&svc.status, "T0:25/0 B25/40@0", DENEB_PARSE_TEMPERATURE);
     /* The observed bed target blocks admission before status refresh, too. */
     EXPECT_REFUSED(&svc, job, reply, strstr(reply, "stop manual heating") && !svc.job_active);
     deneb_gcode_control_refresh_manual_status(&svc);
@@ -644,20 +651,23 @@ static void expect_missing_readings(const deneb_status_t *status, bool nozzle, b
     assert(payload.nozzle_temp_cur == status->head_t_cur && payload.bed_temp_cur == status->bed_t_cur);
 }
 
+static void expect_readings(deneb_status_t *status, const char *line, bool nozzle_missing, bool bed_missing)
+{
+    expect_report(status, line, DENEB_PARSE_TEMPERATURE);
+    expect_missing_readings(status, nozzle_missing, bed_missing);
+}
+
 static void test_first_temperature_reports(void)
 {
     deneb_status_t status;
     EXPECT_AFTER(deneb_status_init(&status), !status.fault);
     expect_missing_readings(&status, true, true);
-    assert(deneb_status_parse_marlin_line(&status, "ok T:0 /0") == DENEB_PARSE_TEMPERATURE);
-    expect_missing_readings(&status, false, true);
-    assert(deneb_status_parse_marlin_line(&status, "B:21 /0") == DENEB_PARSE_TEMPERATURE);
-    expect_missing_readings(&status, false, false);
+    expect_readings(&status, "ok T:0 /0", false, true);
+    expect_readings(&status, "B:21 /0", false, false);
 
     deneb_status_init(&status);
     expect_missing_readings(&status, true, true);
-    assert(deneb_status_parse_marlin_line(&status, "ok B:0 /0") == DENEB_PARSE_TEMPERATURE);
-    expect_missing_readings(&status, true, false);
+    expect_readings(&status, "ok B:0 /0", true, false);
     DRIVE_VALUE(status.fault, true, expect_missing_readings(&status, true, false));
 }
 
@@ -932,10 +942,7 @@ static void test_job_control_policy(void)
     assert(strstr(reply, "no active print to abort") != NULL);
     EXPECT_SERVICE(&svc, !svc.abort_requested, deneb_flow_inflight(&svc.flow) == 0);
 
-    write_build_volume_fixture(
-        path,
-        ";PRINT.MIN.X:0\n;PRINT.MIN.Y:0\n;PRINT.MIN.Z:0\n"
-        ";PRINT.MAX.X:223.1\n;PRINT.MAX.Y:180\n;PRINT.MAX.Z:100\n");
+    write_build_volume_fixture(path, BOUNDS_FROM_ZERO("223.1", "180", "100"));
     EXPECT_AFTER(snprintf(frame, sizeof(frame), "JOB<{\"file\":\"%s\"}", path), deneb_command_parse(frame, &cmd) == 0);
     EXPECT_NEGATIVE(SUBMIT_JOB(&svc, &cmd, reply), strstr(reply, "build volume") != NULL);
     CHECK_THEN(strstr(reply, "X max 223 mm, got 223.1 mm"), expect_job_idle(&svc));
@@ -2589,33 +2596,28 @@ static void test_gcode_command_helpers(void)
         char want[64];
         float n = numbers[i].value;
         snprintf(want, sizeof(want), "G1 X%s F3000", numbers[i].text);
-        assert(!deneb_gcode_format_jog('X', n, value, sizeof(value)) && !strcmp(value, want));
+        EXPECT_TEXT(value, want, deneb_gcode_format_jog, 'X', n);
         snprintf(want, sizeof(want), "G1 E%s F%s", numbers[i].text, numbers[i].text);
-        assert(!deneb_gcode_format_extrude(n, n, value, sizeof(value)) && !strcmp(value, want));
+        EXPECT_TEXT(value, want, deneb_gcode_format_extrude, n, n);
         assert(deneb_gcode_format_extrude(n, n, value, strlen(want)) != 0);
         fixture_format(want, "G1 X%s Y%s Z%s F750", numbers[i].text, numbers[i].text,
                              numbers[i].text);
-        assert(!deneb_gcode_format_absolute_position(1, n, 1, n, 1, n, 12.5f, value,
-                                                     sizeof(value)) && !strcmp(value, want));
+        EXPECT_TEXT(value, want, deneb_gcode_format_absolute_position, 1, n, 1, n, 1, n, 12.5f);
     }
     assert(deneb_gcode_format_jog('X', NAN, value, sizeof(value)) != 0);
     assert(deneb_gcode_format_jog('X', INFINITY, value, sizeof(value)) != 0);
     {
         deneb_gcode_motion_plan_t plan;
 
-        assert(deneb_gcode_plan_motion_from_json(
-                   "{\"axis\":\"x\",\"distance\":5}", &plan) ==
-               DENEB_GCODE_MOTION_PLAN_OK);
-        assert(plan.kind == DENEB_GCODE_MOTION_PLAN_JOG);
+        EXPECT_RESULT(deneb_gcode_plan_motion_from_json("{\"axis\":\"x\",\"distance\":5}", &plan),
+                      DENEB_GCODE_MOTION_PLAN_OK, plan.kind == DENEB_GCODE_MOTION_PLAN_JOG);
         EXPECT_STRING(plan.jog.lines[0], DENEB_GCODE_RELATIVE_MODE, strcmp(plan.jog.lines[1], "G1 X5 F3000") == 0);
         assert(strcmp(plan.jog.lines[2], DENEB_GCODE_ABSOLUTE_MODE) == 0);
 
-        assert(deneb_gcode_plan_motion_from_json(
-                   "{\"x\":12,\"y\":34.5,\"speed\":150}", &plan) ==
-               DENEB_GCODE_MOTION_PLAN_OK);
-        assert(plan.kind == DENEB_GCODE_MOTION_PLAN_ABSOLUTE_POSITION);
-        assert(strcmp(plan.absolute_lines[0], DENEB_GCODE_ABSOLUTE_MODE) == 0);
-        assert(strcmp(plan.absolute_lines[1], "G1 X12 Y34.5 F9000") == 0);
+        EXPECT_RESULT(deneb_gcode_plan_motion_from_json("{\"x\":12,\"y\":34.5,\"speed\":150}", &plan),
+                      DENEB_GCODE_MOTION_PLAN_OK, plan.kind == DENEB_GCODE_MOTION_PLAN_ABSOLUTE_POSITION);
+        EXPECT_STRING(plan.absolute_lines[0], DENEB_GCODE_ABSOLUTE_MODE,
+                      !strcmp(plan.absolute_lines[1], "G1 X12 Y34.5 F9000"));
 
         FOR_FIXTURE_ROWS(i, errors, (static const struct { const char *json; int error; const char *response; }),
             {"{\"axis\":\"E\",\"distance\":5}", DENEB_GCODE_MOTION_PLAN_ERR_JOG_SHAPE,
@@ -2861,8 +2863,7 @@ static void test_diagnostics_export_redaction_and_bound(void)
     memset(state.firmware, 'f', sizeof(state.firmware) - 1);
     memset(state.machine_type, 'm', sizeof(state.machine_type) - 1);
     memset(state.error_key, 'k', sizeof(state.error_key) - 1);
-    memset(state.error_detail, 'd', sizeof(state.error_detail) - 1);
-    state.error_detail[sizeof(state.error_detail) - 1] = '\0';
+    FILL_RECORD(state.error_detail, 'd', sizeof(state.error_detail) - 1, '\0');
     state.flow_sent = state.flow_ack = state.flow_resend = state.flow_reject = INT_MIN;
     char version[256];
     FILL_RECORD(version, 'v', sizeof(version) - 1, '\0');
@@ -4509,14 +4510,6 @@ static void test_system_language_helpers(void)
                                                      sizeof(cmd)) != 0);
 }
 
-static void read_diagnostics(const char *path, char *buf, size_t size)
-{
-    FILE *f = fixture_stream(path, "rb");
-    size_t n = fread(buf, 1, size - 1, f);
-    EXPECT_RESULT(ferror(f), 0, fclose(f) == 0);
-    buf[n] = '\0';
-}
-
 #define FIXTURE_JOB_LOG(path, status, job) \
     remove(path); \
     FIXTURE_STATUS(status); \
@@ -4548,7 +4541,7 @@ static void test_diagnostics_log_side_by_side_fields(void)
     deneb_diagnostics_log_command(&cmd, 0, 7);
     deneb_diagnostics_log_close();
 
-    read_diagnostics(path, buf, sizeof(buf));
+    read_fixture_text(path, buf, sizeof(buf));
     EXPECT_FRAGMENTS(buf,
         "event=status", "stock.req=\"JOB\"", "stock.file=\"cube.gcode\"",
         "stock.firmware=\"Apr 30 2020\"", "stock.machineType=\"E2\"",
@@ -4587,7 +4580,7 @@ static void test_diagnostics_log_throttles_hot_path_counters(void)
     deneb_diagnostics_log_status(&status, 0);
     deneb_diagnostics_log_close();
 
-    read_diagnostics(path, buf, sizeof(buf));
+    read_fixture_text(path, buf, sizeof(buf));
 
     const char marker[] = "event=status";
     FIXTURE_RESULT(const char *first, strstr(buf, marker), first);
@@ -6013,19 +6006,18 @@ static void test_status_parser(void)
     }
     EXPECT_FLAG(status.topcap_present, true, status.topcap_t_cur > 33.0f && status.topcap_t_cur < 34.0f);
 
-    assert(deneb_status_parse_marlin_line(&status, "ok B0") == DENEB_PARSE_NO_MATCH);
+    expect_report(&status, "ok B0", DENEB_PARSE_NO_MATCH);
     assert(status.bed_t_cur > 25.0f && status.bed_t_cur < 26.0f);
 
-    assert(deneb_status_parse_marlin_line(&status, "X:1.00 Y:2.00 Z:3.00 E:4.00 R0:-3.50 Count X:80 Y:160 Z:1200") == DENEB_PARSE_POSITION);
+    expect_report(&status, "X:1.00 Y:2.00 Z:3.00 E:4.00 R0:-3.50 Count X:80 Y:160 Z:1200", DENEB_PARSE_POSITION);
     EXPECT_FLAG(status.x == 1.0f && status.y == 2.0f && status.z == 3.0f && status.e == 4.0f, true, status.r0 == -3.5f);
     assert(status.position_report_count == 1);
-    assert(deneb_status_parse_marlin_line(&status, "X:1.25Y:2.50Z:3.75E:-1.50 count X:9Y:8Z:7")
-           == DENEB_PARSE_POSITION);
+    expect_report(&status, "X:1.25Y:2.50Z:3.75E:-1.50 count X:9Y:8Z:7", DENEB_PARSE_POSITION);
     assert(status.x == 1.25f && status.y == 2.5f && status.z == 3.75f && status.e == -1.5f);
-    assert(deneb_status_parse_marlin_line(&status, "X:2Y:3Z:4E:") == DENEB_PARSE_NO_MATCH);
+    expect_report(&status, "X:2Y:3Z:4E:", DENEB_PARSE_NO_MATCH);
     assert(status.position_report_count == 2 && status.x == 1.25f);
 
-    assert(deneb_status_parse_marlin_line(&status, "ok FIRMWARE_NAME:Marlin 1.1.0 SOURCE_CODE_URL:https://example.invalid") == DENEB_PARSE_VERSION);
+    expect_report(&status, "ok FIRMWARE_NAME:Marlin 1.1.0 SOURCE_CODE_URL:https://example.invalid", DENEB_PARSE_VERSION);
     assert(strcmp(status.firmware, "Marlin 1.1.0") == 0);
 
     FOR_EACH_TEXT(rejected,
@@ -6047,17 +6039,17 @@ static void test_status_parser(void)
         "MACHINE_TYPE:E2 PCB_ID:4 BUILD:\"01234567890123456789012345678901"
         "23456789012345678901234567890123\""
     ) {
-        assert(deneb_status_parse_marlin_line(&status, rejected) == DENEB_PARSE_NO_MATCH);
+        expect_report(&status, rejected, DENEB_PARSE_NO_MATCH);
         assert(!status.pcb_id_valid && status.pcb_id == 0 && !status.machine_type[0]);
         assert(strcmp(status.firmware, "Marlin 1.1.0") == 0);
     }
-    assert(deneb_status_parse_marlin_line(&status, "echo: MACHINE_TYPE: E2 PCB_ID:\t4 BUILD: \"Apr 30 2020 12:57:04\"") == DENEB_PARSE_VERSION);
-    assert(deneb_status_parse_marlin_line(&status, "FIRMWARE_NAME:Marlin") == DENEB_PARSE_VERSION);
+    expect_report(&status, "echo: MACHINE_TYPE: E2 PCB_ID:\t4 BUILD: \"Apr 30 2020 12:57:04\"", DENEB_PARSE_VERSION);
+    expect_report(&status, "FIRMWARE_NAME:Marlin", DENEB_PARSE_VERSION);
     EXPECT_STRING(status.machine_type, "E2", status.pcb_id == 4);
     EXPECT_FLAG(status.pcb_id_valid, true, strcmp(status.firmware, "Apr 30 2020 12:57:04") == 0);
-    assert(deneb_status_parse_marlin_line(&status, "Error:Line Number is not Last Line Number+1") == DENEB_PARSE_NO_MATCH);
+    expect_report(&status, "Error:Line Number is not Last Line Number+1", DENEB_PARSE_NO_MATCH);
     assert(status.state != DENEB_PRINT_STATE_ERROR);
-    assert(deneb_status_parse_marlin_line(&status, "Error:Printer halted") == DENEB_PARSE_FAULT);
+    expect_report(&status, "Error:Printer halted", DENEB_PARSE_FAULT);
     assert(status.state == DENEB_PRINT_STATE_ERROR);
 }
 
@@ -6079,13 +6071,12 @@ static void test_status_frame_job_run_limit(void)
     status.state = DENEB_PRINT_STATE_PAUSED;
     snprintf(status.req, sizeof(status.req), "%s", DENEB_PRINT_REQ_PAUSED);
     SAMPLE_FIELDS(status, resume_needs_stop, true, frame_light_pct, 100);
-    memset(status.job_material, '"', sizeof(status.job_material) - 1);
-    status.job_material[sizeof(status.job_material) - 1] = '\0';
+    FILL_RECORD(status.job_material, '"', sizeof(status.job_material) - 1, '\0');
     for (size_t f = 0; f < sizeof(files) / sizeof(files[0]); ++f) {
         FILL_RECORD(status.file, '"', files[f], '\0');
         for (size_t w = 0; w < sizeof(status.job_warning); ++w) {
-            memset(status.job_warning, '"', w);
-            SAMPLE_FIELDS(status, job_warning[w], '\0', job_run, 0);
+            FILL_RECORD(status.job_warning, '"', w, '\0');
+            status.job_run = 0;
             int a = deneb_status_serialize_frame(&status, without, sizeof(without));
             status.job_run = id;
             FIXTURE_RESULT(int b, deneb_status_serialize_frame(&status, with, sizeof(with)), a > 0 && b >= a);
@@ -6112,7 +6103,7 @@ static void test_home_distance_parser(void)
     char frame[1536];
 
     FIXTURE_STATUS(status);
-    assert(deneb_status_parse_marlin_line(&status, "G28 home-distance X:0.12 Y:-0.25 Z:1.50") == DENEB_PARSE_HOME_DISTANCE);
+    expect_report(&status, "G28 home-distance X:0.12 Y:-0.25 Z:1.50", DENEB_PARSE_HOME_DISTANCE);
     EXPECT_FLAG(status.home_distance_valid, true, status.home_x > 0.11f && status.home_x < 0.13f);
     EXPECT_FLAG(status.home_y < -0.24f && status.home_y > -0.26f, true, status.home_z > 1.49f && status.home_z < 1.51f);
     EXPECT_FRAME(&status, frame, strstr(frame, "\"homeDistanceValid\":true") != NULL);
@@ -6298,8 +6289,7 @@ static void test_service_firmware_probe_retries_until_bounded(void)
         int peer = start_controller_fixture(&svc);
         svc.firmware_probe_pending = 1;
         if (mode == IDENTIFIED) {
-            assert(deneb_status_parse_marlin_line(&svc.status,
-                " MACHINE_TYPE:E2 PCB_ID:4 BUILD:\"Apr 30 2020\"") == DENEB_PARSE_VERSION);
+            expect_report(&svc.status, " MACHINE_TYPE:E2 PCB_ID:4 BUILD:\"Apr 30 2020\"", DENEB_PARSE_VERSION);
         } else {
             SAMPLE_FIELDS(svc, firmware_probe_attempts, mode == RETRY ? 1 : 6, firmware_probe_ticks, 19);
         }
@@ -6352,23 +6342,18 @@ static void test_controller_identity_states(void)
     assert_api_identity(&status, "", "", 0, 0, DENEB_CONTROLLER_IDENTITY_UNKNOWN);
 
     /* Partial: a generic banner names firmware but not the machine or board. */
-    assert(deneb_status_parse_marlin_line(&status,
-        "FIRMWARE_NAME:Marlin SOURCE_CODE_URL:example") == DENEB_PARSE_VERSION);
+    expect_report(&status, "FIRMWARE_NAME:Marlin SOURCE_CODE_URL:example", DENEB_PARSE_VERSION);
     assert_api_identity(&status, "Marlin", "", 0, 0,
                         DENEB_CONTROLLER_IDENTITY_PARTIAL);
 
     /* Populated: the Connect line supplies all three together. */
-    assert(deneb_status_parse_marlin_line(&status,
-        " MACHINE_TYPE:E2 PCB_ID:4 BUILD:\"Jan 01 2000 00:00:00\"") ==
-        DENEB_PARSE_VERSION);
+    expect_report(&status, " MACHINE_TYPE:E2 PCB_ID:4 BUILD:\"Jan 01 2000 00:00:00\"", DENEB_PARSE_VERSION);
     assert_api_identity(&status, "Jan 01 2000 00:00:00", "E2", 4, 1,
                         DENEB_CONTROLLER_IDENTITY_COMPLETE);
 
     /* Later partial reports cannot downgrade a complete report. */
-    assert(deneb_status_parse_marlin_line(&status,
-        " PCB_ID:4 BUILD:\"Apr  4 2022 13:13:25\"") == DENEB_PARSE_VERSION);
-    assert(deneb_status_parse_marlin_line(&status, "FIRMWARE_NAME:Marlin") ==
-           DENEB_PARSE_VERSION);
+    expect_report(&status, " PCB_ID:4 BUILD:\"Apr  4 2022 13:13:25\"", DENEB_PARSE_VERSION);
+    expect_report(&status, "FIRMWARE_NAME:Marlin", DENEB_PARSE_VERSION);
     assert_api_identity(&status, "Jan 01 2000 00:00:00", "E2", 4, 1,
                         DENEB_CONTROLLER_IDENTITY_COMPLETE);
 
@@ -6905,13 +6890,11 @@ static void test_build_volume_validation(void)
     }
     EXPECT_AFTER(meta.max_y = 220, deneb_print_job_file_check_build_volume(&meta, NULL, 0) == 0);
 
-    EXPECT_AFTER(meta.bounds_invalid = 1, deneb_print_job_file_check_build_volume(&meta, err, sizeof(err)) != 0);
-    assert(strstr(err, "invalid") != NULL);
-    meta.bounds_invalid = 0;
+    WITH_OVERRIDE(meta.bounds_invalid, 1, 0,
+        EXPECT_NONZERO(deneb_print_job_file_check_build_volume(&meta, err, sizeof(err)), strstr(err, "invalid")));
 
-    EXPECT_AFTER(meta.bounds_field_mask = 0x0f, deneb_print_job_file_check_build_volume(&meta, err, sizeof(err)) != 0);
-    assert(strstr(err, "incomplete") != NULL);
-    meta.bounds_field_mask = 0x3f;
+    WITH_OVERRIDE(meta.bounds_field_mask, 0x0f, 0x3f,
+        EXPECT_NONZERO(deneb_print_job_file_check_build_volume(&meta, err, sizeof(err)), strstr(err, "incomplete")));
 
     FOR_FIXTURE_ROWS(i, invalid_headers, (static const struct {
         const char *path, *header;
@@ -6921,14 +6904,11 @@ static void test_build_volume_validation(void)
         const char *reason;
     }),
         {"/tmp/deneb-build-volume-meta-test.gcode",
-         ";PRINT.MIN.X:0\n;PRINT.MIN.Y:0\n;PRINT.MIN.Z:0\n"
-         ";PRINT.MAX.X:223.5\n;PRINT.MAX.Y:220\n;PRINT.MAX.Z:205\n", 0x3f, 0, 223.5f, "X max"},
+         BOUNDS_FROM_ZERO("223.5", "220", "205"), 0x3f, 0, 223.5f, "X max"},
         {"/tmp/deneb-build-volume-nan-test.gcode",
-         ";PRINT.MIN.X:0\n;PRINT.MIN.Y:0\n;PRINT.MIN.Z:0\n"
-         ";PRINT.MAX.X:223\n;PRINT.MAX.Y:nan\n;PRINT.MAX.Z:205\n", 0x3f, 0, 223, "invalid"},
+         BOUNDS_FROM_ZERO("223", "nan", "205"), 0x3f, 0, 223, "invalid"},
         {"/tmp/deneb-build-volume-malformed-test.gcode",
-         ";PRINT.MIN.X:0\n;PRINT.MIN.Y:0\n;PRINT.MIN.Z:0\n"
-         ";PRINT.MAX.X:223\n;PRINT.MAX.Y:abc\n;PRINT.MAX.Z:205\n", 0x2f, 1, 223, "invalid"},
+         BOUNDS_FROM_ZERO("223", "abc", "205"), 0x2f, 1, 223, "invalid"},
         {"/tmp/deneb-build-volume-partial-test.gcode", partial_bounds, 0x19, 0, 200, "incomplete"},
     ) {
         const char *path = invalid_headers[i].path;
@@ -6936,18 +6916,18 @@ static void test_build_volume_validation(void)
         ASSERT_ROW(i, meta.has_bounds && meta.bounds_field_mask == invalid_headers[i].mask);
         ASSERT_ROW(i, meta.bounds_invalid == invalid_headers[i].malformed);
         ASSERT_ROW(i, meta.max_x == invalid_headers[i].max_x);
-        ASSERT_ROW(i, deneb_print_job_file_check_build_volume(&meta, err, sizeof(err)) != 0);
-        ASSERT_ROW(i, strstr(err, invalid_headers[i].reason));
+        EXPECT_ROW(i, deneb_print_job_file_check_build_volume(&meta, err, sizeof(err)) != 0,
+                   strstr(err, invalid_headers[i].reason));
         remove(path);
     }
 
     /* The names in the header that Cura writes for this printer. The size
      * comes after the material, nozzle and time. */
     FOR_FIXTURE_ROWS(i, cura, (static const struct { const char *max; int result; const char *reason; }),
-        {";PRINT.SIZE.MAX.X:223\n;PRINT.SIZE.MAX.Y:220\n;PRINT.SIZE.MAX.Z:205\n", 0, NULL},
-        {";PRINT.SIZE.MAX.X:310\n;PRINT.SIZE.MAX.Y:215\n;PRINT.SIZE.MAX.Z:50.2\n", -1,
+        {HEADER_XYZ(";PRINT.SIZE.MAX", "223", "220", "205"), 0, NULL},
+        {HEADER_XYZ(";PRINT.SIZE.MAX", "310", "215", "50.2"), -1,
          "model exceeds build volume: X max 223 mm, got 310 mm"},
-        {";PRINT.SIZE.MAX.X:200\n;PRINT.SIZE.MAX.Y:200\n;PRINT.SIZE.MAX.Z:300\n", -1,
+        {HEADER_XYZ(";PRINT.SIZE.MAX", "200", "200", "300"), -1,
          "model exceeds build volume: Z max 205 mm, got 300 mm"},
         {";PRINT.SIZE.MAX.X:200\n", -1, "model build-volume metadata is incomplete"},
     ) {
@@ -6955,7 +6935,7 @@ static void test_build_volume_validation(void)
         write_fixture(path, ";START_OF_HEADER\n;FLAVOR:Griffin\n"
                             ";EXTRUDER_TRAIN.0.MATERIAL.GUID:506c9f0d-e3aa-4bd4-b2d2-23e2425b1aa9\n"
                             ";EXTRUDER_TRAIN.0.NOZZLE.DIAMETER:0.4\n;PRINT.TIME:72\n;PRINT.GROUPS:1\n"
-                            ";PRINT.SIZE.MIN.X:9.5\n;PRINT.SIZE.MIN.Y:9.5\n;PRINT.SIZE.MIN.Z:0.27\n"
+                            HEADER_XYZ(";PRINT.SIZE.MIN", "9.5", "9.5", "0.27")
                             "%s;END_OF_HEADER\nG0 X10 Y10\n", cura[i].max);
         deneb_print_job_file_metadata_init(&meta);
         EXPECT_RESULT(deneb_print_job_file_metadata_load(path, &meta), 0, meta.has_bounds && meta.min_x == 9.5f);

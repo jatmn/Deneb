@@ -518,10 +518,8 @@ static void test_printer_rename(void)
         handle_printer_action_request(NULL, &ws, request);
         EXPECT_AFTER(check_action_status(i == 0), !strcmp(running_name, i == 0 ? EXPECTED_NAME : "Before"));
         for (int j = 0; j < 3; ++j) {
-            char saved[8] = "";
-            FILE *config = fopen(packages[j], "r");
-            assert(config && fgets(saved, sizeof(saved), config) && !fclose(config));
-            assert(!strcmp(saved, i == 0 ? "new\n" : "old\n") && !unlink(packages[j]));
+            EXPECT_FILE_TEXT(packages[j], 8, i == 0 ? "new\n" : "old\n");
+            assert(!unlink(packages[j]));
         }
         char calls[512] = "";
         FILE *log = fopen("calls", "a+");

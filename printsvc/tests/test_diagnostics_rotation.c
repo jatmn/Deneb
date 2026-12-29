@@ -259,8 +259,7 @@ static void test_clip_failure(void)
 static void test_oversize_in_place(void)
 {
     char line[1000];
-    memset(line, 'x', sizeof(line));
-    line[sizeof(line) - 1] = '\n';
+    FILL_RECORD(line, 'x', sizeof(line) - 1, '\n');
     FILE *legacy = fixture_stream(PRIMARY, "w");
     EXPECT_RANGE(unsigned int, i, 0, 1200, fwrite(line, 1, sizeof(line), legacy) == sizeof(line));
     memcpy(line, "most recent complete fault", sizeof("most recent complete fault") - 1);

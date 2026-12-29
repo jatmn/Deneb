@@ -2,6 +2,7 @@
 #include "../../common/tests/fixture_host.h"
 #include "../src/screens/screen_status.c"
 #include "command_format.h"
+#include "log_fixture.h"
 #include "lvgl_fixture.h"
 #ifndef DENEB_STATUS_ONLY
 #include "../src/screens/screen_error.c"
@@ -69,17 +70,11 @@ static lv_obj_t *slow_create(void)
 ssize_t __wrap_sendto(int fd STUB_UNUSED, const void *buf, size_t len, int flags,
                       const struct sockaddr *to STUB_UNUSED, socklen_t size STUB_UNUSED)
 {
-    char prefix[32], line[80];
-    int tag = snprintf(prefix, sizeof(prefix), "deneb-ui[%d]: ", (int)getpid());
-    FIXTURE_RESULT(int header, 20 + tag, !flags && len > (size_t)header && len - (size_t)header < sizeof(line));
-    /* Priority, the 16-byte timestamp logd drops, then the tag. */
-    assert(!memcmp(buf, "<28>", 4) && ((const char *)buf)[19] == ' ');
-    assert(!memcmp((const char *)buf + 20, prefix, (size_t)tag));
-    COPY_RECORD(line, (const char *)buf + header, len - (size_t)header, '\0');
-    if (!strcmp(line, "slow render 250 ms"))
+    assert(!flags);
+    if (ui_warning_is(buf, len, "slow render 250 ms"))
         slow_renders++;
     else {
-        assert(!strcmp(line, "slow page 250 ms"));
+        assert(ui_warning_is(buf, len, "slow page 250 ms"));
         slow_pages++;
     }
     return (ssize_t)len;

@@ -153,9 +153,7 @@ static void save_wpa3(const char *result)
 
 static void saved_mode(const char *expected)
 {
-    FILE *mode = fopen("committed-mode", "r");
-    char result[16];
-    assert(mode && fgets(result, sizeof(result), mode) && !strcmp(result, expected) && !fclose(mode));
+    EXPECT_FILE_TEXT("committed-mode", 16, expected);
 }
 
 

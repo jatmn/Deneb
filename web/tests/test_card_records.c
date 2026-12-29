@@ -35,10 +35,7 @@ static const char *scratch_replacement;
 
 static void check_file(const char *path, const char *text)
 {
-    char buf[256];
-    FILE *file = fopen(path, "r");
-    FIXTURE_RESULT(size_t len, strlen(text), file && len <= sizeof(buf) && fread(buf, 1, len, file) == len);
-    EXPECT_RESULT(memcmp(buf, text, len), 0, fgetc(file) == EOF && !ferror(file) && !fclose(file));
+    EXPECT_FILE_TEXT(path, 257, text);
 }
 
 static void find_one(const char *pattern)

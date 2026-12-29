@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-#include "../../common/tests/fixture_file.h"
+#include "settings_fixture.h"
 #include "../src/locale.c"
 
 #include <ctype.h>
@@ -171,9 +171,7 @@ static void check_catalog(const char *code)
 {
     static char text[MAX_FILE_SIZE];
     char *name = fixture_text(32, "%s.json", code);
-    FILE *file = fixture_stream(name, "r");
-    size_t size = fread(text, 1, sizeof(text), file);
-    CHECK_THEN(size > 0 && size < sizeof(text) && feof(file) && !fclose(file), text[size] = '\0');
+    assert(*read_fixture_text(name, text, sizeof(text)));
 
     int faults = 0;
     for (int i = 0; i < EN_DEFAULT_COUNT; i++) {

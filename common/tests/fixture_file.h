@@ -4,6 +4,21 @@
 
 #include "fixture_host.h"
 
+/* Read one complete text fixture. A NUL or a truncated read could
+ * otherwise hide extra bytes after the expected text. */
+static inline char *read_fixture_text(const char *path, char *text, size_t limit)
+{
+    FILE *file = fixture_stream(path, "r");
+    size_t n = fread(text, 1, limit, file);
+    FINISH_HANDLE(file, n < limit && feof(file) && !ferror(file));
+    FAIL_FIXTURE_IF(memchr(text, '\0', n), "embedded NUL in %s\n", path);
+    text[n] = '\0';
+    return text;
+}
+
+#define EXPECT_FILE_TEXT(path, capacity, expected) \
+    EXPECT_TEXT_EQ(read_fixture_text(path, (char[capacity]){0}, capacity), expected)
+
 static inline void put_text(const char *path, const char *mode, const char *text)
 {
     FIXTURE_RESULT(FILE *file, fixture_stream(path, mode), fputs(text, file) >= 0 && !fclose(file));

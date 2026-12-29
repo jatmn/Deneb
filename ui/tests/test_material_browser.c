@@ -362,11 +362,15 @@ static void use_path(bool here)
     assert(getcwd(directory, sizeof(directory)) && !setenv("PATH", here ? directory : "/dev/null", 1));
 }
 
-static void read_uci_log(char *actual, size_t size)
+/* NULL leaves the nozzle record alone and "" explicitly clears it. */
+static void expect_material_save(const char *guid, const char *nozzle, bool commit)
 {
-    FILE *file = fixture_stream("uci.log", "r");
-    size_t n = fread(actual, 1, size, file);
-    CHECK_THEN(n && n < size && feof(file) && !ferror(file) && !fclose(file), actual[n] = '\0');
+    char expected[256];
+    const char *record = nozzle ? fixture_text(96, "-P set deneb.system.nozzle_material_guid=%s\n", nozzle) : "";
+    fixture_format(expected, "-P set deneb.system.material_guid=%s\n%s%s",
+                   guid, record, commit ? "-p commit deneb\n" : "");
+    EXPECT_FILE_TEXT("uci.log", 256, expected);
+    assert(!unlink("uci.log"));
 }
 
 static void test_material_save(const material_browser_t *b, const deneb_material_record_t *entry)
@@ -438,18 +442,13 @@ static void test_material_save(const material_browser_t *b, const deneb_material
         EXPECT_RESULT(browser_save(b, entry, selected, false), writes[i].result,
                       !strcmp(selected, writes[i].fault ? DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID : entry->guid));
         CHECK_THEN(!leases, alarm(0));
-        FILE *file = fopen("last_dir", "r");
-        FIXTURE_OUTPUT(char delta[128], file && fgets(delta, sizeof(delta), file) && !fclose(file));
+        char delta[128];
+        read_fixture_text("last_dir", delta, sizeof(delta));
         EXPECT_AFTER(delta[strcspn(delta, "\n")] = '\0', *delta && fixture_missing(delta));
         assert(!unlink("last_dir"));
-        char actual[256], expected[256];
-        read_uci_log(actual, sizeof(actual));
         /* The old selection stays known as the material in the nozzle. */
-        fixture_format(expected, "-P set deneb.system.material_guid=%s\n%s", id,
-                                 writes[i].commit ?
-                                 "-P set deneb.system.nozzle_material_guid="
-                                 DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID "\n-p commit deneb\n" : "");
-        CHECK_AND_UNLINK("uci.log", !strcmp(actual, expected));
+        expect_material_save(id, writes[i].commit ? DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID : NULL,
+                             writes[i].commit);
         EXPECT_WHEN(writes[i].fault, !unlink(writes[i].fault));
     }
     deneb_material_record_t invalid = *entry;
@@ -536,20 +535,14 @@ static void up_to_brands(material_browser_t *b)
     memset(b->page, 0, sizeof(b->page));
 }
 
-/* Check every command and carry the committed selection into the next
- * review. NULL leaves the nozzle record alone and "" explicitly clears it. */
+/* Carry the committed selection into the next review. */
 static void save_choice(material_browser_t *b, unsigned row, deneb_material_guid_t selected,
                         bool confirmed, const char *nozzle)
 {
     const deneb_material_record_t *next = &b->entries[row];
     EXPECT_AFTER(put("selected", selected), !browser_save(b, next, selected, confirmed) && !leases);
     assert(!strcmp(selected, next->guid));
-    char actual[256], expected[256], record[96] = "";
-    if (nozzle)
-        snprintf(record, sizeof(record), "-P set deneb.system.nozzle_material_guid=%s\n", nozzle);
-    fixture_format(expected, "-P set deneb.system.material_guid=%s\n%s-p commit deneb\n",
-                             next->guid, record);
-    EXPECT_AFTER(read_uci_log(actual, sizeof(actual)), !strcmp(actual, expected) && !unlink("uci.log"));
+    expect_material_save(next->guid, nozzle, true);
 }
 
 /* Brands, then types, then colors, each alphabetical without regard to
@@ -638,10 +631,9 @@ static void test_grouping_and_order(void)
 
 static void check_identity_record(const char *guid)
 {
-    char path[100], data[128] = {0}, expected[128];
-    snprintf(path, sizeof(path), "profiles/%s.json", guid);
-    FIXTURE_RESULT(FILE *file, fopen(path, "r"), file && fread(data, 1, sizeof(data) - 1, file) && !fclose(file));
-    assert(!strcmp(data, fixture_format(expected, "{\"guid\":\"%s\",\"version\":1}", guid)) && !leases);
+    char data[128];
+    read_fixture_text(fixture_text(100, "profiles/%s.json", guid), data, sizeof(data) - 1);
+    assert(!strcmp(data, fixture_text(128, "{\"guid\":\"%s\",\"version\":1}", guid)) && !leases);
 }
 
 static void write_incomplete(unsigned number, char suffix, const char *name)

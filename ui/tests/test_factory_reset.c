@@ -9,6 +9,7 @@
 #include "../../common/tests/fixture_host.h"
 #include "../src/screens/screen_image_reset.c"
 #include "maintenance_fixture.h"
+#include "settings_fixture.h"
 #include "sd_card.h"
 #include "usb_stage_fixture.h"
 
@@ -24,13 +25,8 @@ deneb_sd_state_t deneb_sd_inspect(deneb_sd_info_t *out, bool check_empty STUB_UN
 
 static bool same(const char *path, const char *text)
 {
-    char data[128] = "";
-    FILE *f = fopen(path, "r");
-    if (!f)
-        return false;
-    size_t n = fread(data, 1, sizeof(data) - 1, f);
-    fclose(f);
-    return n == strlen(text) && !memcmp(data, text, n);
+    char data[128];
+    return !strcmp(read_fixture_text(path, data, sizeof(data) - 1), text);
 }
 
 static bool exists(const char *path)
