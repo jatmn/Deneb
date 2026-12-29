@@ -147,10 +147,8 @@ int main(int argc, char **argv)
     deneb_guid = "F10DB942-D39B-4666-B2B1-6302C7CD58F9";
     WITH_OVERRIDE(host_guid, "00000000-0000-0000-0000-021122334455", NULL, check_id(host_guid, true));
     check_id("f10db942-d39b-4666-b2b1-6302c7cd58f9", true);
-    host_guid = DENEB_PRINTER_DEFAULT_GUID;
-    check_id(address, false);
-    host_guid = "00000000-0000-0000-0000-021122334455-extra";
-    check_id(address, false);
+    FOR_EACH_TEXT(invalid, DENEB_PRINTER_DEFAULT_GUID, "00000000-0000-0000-0000-021122334455-extra")
+        INPUT_STEP(host_guid, invalid, check_id(address, false));
     host_guid = deneb_guid = NULL;
     check_id(address, false);
     address = NULL;

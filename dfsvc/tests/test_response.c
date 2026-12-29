@@ -356,8 +356,7 @@ static void test_masked_frames(void)
         size_t length = lengths[i];
         for (size_t j = 0; j < length; j++)
             text[j] = (char)('a' + j % 26);
-        text[length] = '\0';
-        EXPECT_AFTER(capture_size = largest_write = 0, ws_send_text(&ws, text) == 0);
+        EXPECT_INPUT(text[length], '\0', capture_size = largest_write = 0, ws_send_text(&ws, text) == 0);
         size_t mask_offset = length < 126 ? 2 : 4;
         assert(captured[0] == 0x81 && (captured[1] & 0x80));
         assert((captured[1] & 0x7f) == (length < 126 ? length : 126));
@@ -369,8 +368,7 @@ static void test_masked_frames(void)
                    (uint8_t)text[j]);
     }
 
-    text[65535] = 'x';
-    EXPECT_AFTER(capture_size = 0, ws_send_text(&ws, text) == -1 && !capture_size && masks == 5);
+    EXPECT_INPUT(text[65535], 'x', capture_size = 0, ws_send_text(&ws, text) == -1 && !capture_size && masks == 5);
     text[8191] = '\0';
     EXPECT_AFTER(fail_after = 1555, ws_send_text(&ws, text) == -1 && capture_size == fail_after && masks == 6);
 }

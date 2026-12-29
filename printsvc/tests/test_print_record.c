@@ -626,8 +626,7 @@ static void test_close(void)
             end_slow_card();
         else
             card_answers_ms = card == STUCK ? 1000000 : 3000;
-        waited_ms = 0;
-        EXPECT_AFTER(deneb_print_record_tracker_close(&t, &status, 3000, 1700000002), !t.pass);
+        EXPECT_INPUT(waited_ms, 0, deneb_print_record_tracker_close(&t, &status, 3000, 1700000002), !t.pass);
         assert(card == STUCK || !t.clear_pending);
         assert(card == STUCK || exists(DENEB_PRINT_RECORD_ACTIVE) == (card == RUNNING));
         /* A card that never answers holds up the end for a limited time. */

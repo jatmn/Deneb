@@ -319,15 +319,14 @@ static void test_position_lost(void)
 
     /* A restarted service knows nothing about the controller's position. */
     assert(jog('Z', -1) == 0);
-    int fd = svc.serial.fd;
-    init_with_controller(&svc, fd);
+    init_with_controller(&svc, svc.serial.fd);
     run(500); /* the first probe agrees on the packet number again */
     assert(jog('Z', -1) == HOMES);
 
     /* A fault leaves the motors as they were. */
     WITH_OVERRIDE(svc.status.fault, 1, 0, run(5));
     svc.status.state = DENEB_PRINT_STATE_IDLE;
-    EXPECT_AFTER(INPUT_STEP(svc.status.manual_state, DENEB_MANUAL_COMPLETE, run(5)), jog('Z', -1) == HOMES);
+    EXPECT_INPUT(svc.status.manual_state, DENEB_MANUAL_COMPLETE, run(5), jog('Z', -1) == HOMES);
     fake_stop(&f, &svc);
 }
 

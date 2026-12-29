@@ -71,8 +71,7 @@ static void test_event_wait(void)
                                  .upload_path = UPLOAD_FD_PREFIX "17" };
     uploads[0].request = &request;
     EXPECT_AFTER(uploads[0].last_progress_ms = now - UPLOAD_IDLE_TIMEOUT_MS + 350, next_wait_ms(now, 1) == 350);
-    sse_client_count = 1;
-    EXPECT_AFTER(sse_last_push_ms = now - 50, next_wait_ms(now, 1) == SSE_PUSH_INTERVAL_MS - 50);
+    EXPECT_INPUT(sse_client_count, 1, sse_last_push_ms = now - 50, next_wait_ms(now, 1) == SSE_PUSH_INTERVAL_MS - 50);
     EXPECT_AFTER(sse_client_count = 0, next_wait_ms(now + 350, 1) == 0);
 
     EXPECT_AFTER(uploads[0].preparation_order = 1, next_wait_ms(now, -1) == -1);
@@ -173,7 +172,7 @@ int main(void)
     /* An over-capacity connection must have no unowned server descriptor. */
     CHECK_THEN(fcntl(peers[MAX_SSE_CLIENTS][0], F_GETFD) == -1 && errno == EBADF, close(peers[MAX_SSE_CLIENTS][1]));
 
-    EXPECT_AFTER(INPUT_STEP(now, monotonic_ms(), sse_push_status(now)), snapshot_requests == 1);
+    EXPECT_INPUT(now, monotonic_ms(), sse_push_status(now), snapshot_requests == 1);
     assert_event(peers[0][1], status_event);
     for (int i = 1; i < MAX_SSE_CLIENTS; ++i)
         assert_quiet(peers[i][1]); /* These peers already received the initial revision. */

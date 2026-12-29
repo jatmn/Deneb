@@ -1118,10 +1118,9 @@ static void check_update_info(void)
     identity = USB_LOOKUP_READY;
     expect_update_result(scan, deneb_found(1));
     /* A late confirmation keeps the count. A new disk withdraws it. */
-    identity = LATE;
-    RUN_STEPS(20, EXPECT_SCREEN(screen_update.refresh(), !fresh_lookup && kept_drive == mount_id &&
-                                page_text(deneb_found(1))));
-    identity = USB_LOOKUP_READY;
+    WITH_OVERRIDE(identity, LATE, USB_LOOKUP_READY,
+        RUN_STEPS(20, EXPECT_SCREEN(screen_update.refresh(), !fresh_lookup && kept_drive == mount_id &&
+                                page_text(deneb_found(1)))));
     ++mount_id;
     EXPECT_SCREEN(screen_update.refresh(), page_message("update.incomplete"));
     /* A helper that the lookup gave up on ends the scan at once, before

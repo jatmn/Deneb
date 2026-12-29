@@ -50,8 +50,7 @@ int main(void)
     EXPECT_AFTER(report_stall(now + 60000), poll(&event, 1, 0) == 0);
 
     /* Block the main thread until the real observer reports the stall. */
-    now = monotonic_ms();
-    EXPECT_AFTER(ui_watchdog_start(), poll(&event, 1, 10000) == 1);
+    EXPECT_INPUT(now, monotonic_ms(), ui_watchdog_start(), poll(&event, 1, 10000) == 1);
     assert(monotonic_ms() - now >= 3000);
     ui_watchdog_expect(monotonic_ms());
     EXPECT_AFTER(ui_watchdog_stop(), wake == -1);

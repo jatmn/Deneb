@@ -41,8 +41,7 @@ int main(void)
     const void *top_edge = lv_draw_buf_goto_xy(&frame, WIDTH / 2, 0);
     uint16_t pixel;
 
-    fail_mask_allocation = true;
-    EXPECT_AFTER(lv_draw_sw_border(&task, &border, &area), !fail_mask_allocation);
+    EXPECT_INPUT(fail_mask_allocation, true, lv_draw_sw_border(&task, &border, &area), !fail_mask_allocation);
     EXPECT_AFTER(memcpy(&pixel, top_edge, sizeof(pixel)), pixel == 0);
 
     lv_draw_sw_border(&task, &border, &area);

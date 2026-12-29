@@ -85,8 +85,7 @@ WRAP_HOST_CALL(ssize_t, pread, int fd, void *buf, size_t n, off_t pos)
         return FIXTURE_REPLY(!pthread_mutex_unlock(&lock), fail_syscall(EIO));
     }
     if (block_read && n != 4096) {
-        block_read = 0;
-        EXPECT_AFTER(entered = 1, !pthread_cond_signal(&gate));
+        EXPECT_INPUT(block_read, 0, entered = 1, !pthread_cond_signal(&gate));
         assert(!pthread_mutex_unlock(&lock));
         /* No writer supplies data. Stop must interrupt this read. */
         ssize_t result;
@@ -256,14 +255,13 @@ static void check_file_refusal(const char *job)
 
     EXPECT_AFTER(svc.status.fault = true, !observe().file_refusal_id);
     EXPECT_AFTER(acknowledge(id, DENEB_COMMAND_STALE), svc.status.fault);
-    svc.status.fault = false;
-    EXPECT_AFTER(svc.status.head_t_set = 175, !observe().file_refusal_id);
+    EXPECT_INPUT(svc.status.fault, false, svc.status.head_t_set = 175, !observe().file_refusal_id);
     EXPECT_AFTER(acknowledge(id, DENEB_COMMAND_STALE), svc.status.head_t_set == 175);
     svc.status.head_t_set = 0;
     EXPECT_AFTER(svc.status.manual_state = DENEB_MANUAL_RUNNING, !observe().file_refusal_id);
     EXPECT_AFTER(acknowledge(id, DENEB_COMMAND_STALE), svc.status.manual_state == DENEB_MANUAL_RUNNING);
     svc.status.manual_state = DENEB_MANUAL_NONE;
-    EXPECT_AFTER(INPUT_STEP(svc.heater_wait.active, 1, acknowledge(id, DENEB_COMMAND_STALE)), svc.heater_wait.active);
+    EXPECT_INPUT(svc.heater_wait.active, 1, acknowledge(id, DENEB_COMMAND_STALE), svc.heater_wait.active);
     svc.heater_wait.active = 0;
     svc.status.state = DENEB_PRINT_STATE_COMPLETE;
     strcpy(svc.status.req, DENEB_PRINT_REQ_COMPLETE);
@@ -631,8 +629,7 @@ static void check_thumbnails(void)
 
     /* A small file without an image still starts and leaves no stage. */
     EXPECT_AFTER(fixture(1), !rename("sample.gcode", "sample.ufp"));
-    no_thumbnail = 1;
-    EXPECT_AFTER(staged[0] = 0, accepted(job) && svc.job_active && svc.status.time_total == 42);
+    EXPECT_INPUT(no_thumbnail, 1, staged[0] = 0, accepted(job) && svc.job_active && svc.status.time_total == 42);
     EXPECT_FLAG(staged[0] && fixture_missing(staged), true, fixture_missing(active));
     no_thumbnail = 0;
     AFTER_OK(unlink("sample.ufp"), reset_service());
@@ -712,8 +709,7 @@ static void check_policy_retry(int deferred)
     FIXTURE_RESULT(uint64_t previous, observe().file_refusal_id, previous);
     deneb_status_t blocked = svc.status;
     EXPECT_AFTER(blocked.fault = 1, !published_start_allowed(&blocked));
-    blocked = svc.status;
-    EXPECT_AFTER(blocked.state = DENEB_PRINT_STATE_ERROR, !published_start_allowed(&blocked));
+    EXPECT_INPUT(blocked, svc.status, blocked.state = DENEB_PRINT_STATE_ERROR, !published_start_allowed(&blocked));
     blocked = svc.status;
     blocked.error = deneb_error_make(DENEB_ERROR_COMMAND, svc.status.error.detail);
     assert(!published_start_allowed(&blocked));
@@ -971,10 +967,8 @@ static void check_snapshot(void)
     char frame[512], line[64];
     long_fixture("G1 X2\n");
     review_sample(frame);
-    lease_error = EACCES;
-    refuse(frame);
-    lease_error = EAGAIN;
-    refuse(frame);
+    FOR_FIXTURE_ROWS(i, errors, (const int), EACCES, EAGAIN)
+        INPUT_STEP(lease_error, errors[i], refuse(frame));
     lease_error = EOPNOTSUPP;
     change_review = 1; /* Alter the copy without changing the source stat. */
     EXPECT_AFTER(refuse(job), !change_review && svc.status.error.code == DENEB_ERROR_STORAGE);

@@ -148,7 +148,7 @@ static int fake_wait(clockid_t clock, int flags, const struct timespec *ts, stru
 static void check(touch_sound_t gesture, int period, int duty)
 {
     highs = 0;
-    EXPECT_AFTER(INPUT_STEP(now, 999999990, play(gesture)), second - first == period && pulse == period / duty);
+    EXPECT_INPUT(now, 999999990, play(gesture), second - first == period && pulse == period / duty);
     EXPECT_FLAG(now - first <= 80000000 && now - first > 79000000, true, releases == closed && !high);
 }
 
@@ -193,8 +193,7 @@ static void check_startup(void)
     for (drop = 0; drop <= 2; ++drop) {
         startup = setting = 1;
         notes = highs = 0;
-        now = 999999990;
-        EXPECT_AFTER(play(SOUND_STARTUP), !high && releases == closed && closed == drop + 1);
+        EXPECT_INPUT(now, 999999990, play(SOUND_STARTUP), !high && releases == closed && closed == drop + 1);
         if (drop) {
             assert(notes == 1);
             continue;
@@ -242,7 +241,7 @@ int main(void)
     check_late_wake(370370 + 50000, 3 * 370370, 214);
     highs = 0;
     EXPECT_TAP_WITH(late, true, false, highs == 1 && !high && closed == 4);
-    EXPECT_AFTER(INPUT_STEP(interrupted, true, play(SOUND_TAP)), !high && closed == 5);
+    EXPECT_INPUT(interrupted, true, play(SOUND_TAP), !high && closed == 5);
 
     interrupted = false;
     highs = 0;

@@ -138,8 +138,7 @@ int main(void)
     EXPECT_OVERRIDE(state.connected, false, true, send(true, "POST", "prepare") == 409);
     supported = false;
     FIXTURE_RESULT(int before, offers, send(true, "POST", "prepare") == 409 && offers == before);
-    supported = true;
-    EXPECT_AFTER(next_offer = 0, send(true, "POST", "prepare") == 409); /* no eligible card */
+    EXPECT_INPUT(supported, true, next_offer = 0, send(true, "POST", "prepare") == 409); /* no eligible card */
     next_offer = 7;
     prepare(confirm);
     int upload = deneb_background_action_share(LOCK);

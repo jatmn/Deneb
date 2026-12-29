@@ -85,8 +85,7 @@ int main(void)
     EXPECT_AFTER(sample(cold, true), ready());
     EXPECT_AFTER(queue = DENEB_PENDING_JOB_UNTRACKED, !ready());
     EXPECT_AFTER(queue = DENEB_PENDING_JOB_TRACKED, !ready());
-    queue = DENEB_PENDING_JOB_ABSENT;
-    EXPECT_AFTER(svc.status.manual_state = DENEB_MANUAL_RUNNING, !ready());
+    EXPECT_INPUT(queue, DENEB_PENDING_JOB_ABSENT, svc.status.manual_state = DENEB_MANUAL_RUNNING, !ready());
     EXPECT_AFTER(svc.status.manual_state = DENEB_MANUAL_CANCELLING, !ready());
     svc.status.manual_state = DENEB_MANUAL_COMPLETE;
 #define BLOCKED(field, value) do { svc.field = value; assert(!ready()); svc.field = 0; } while (0)

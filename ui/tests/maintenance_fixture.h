@@ -45,8 +45,7 @@ static inline void script(const char *name, const char *body)
 #ifdef DENEB_RESET_INPUT
 static inline void button(int value, unsigned elapsed)
 {
-    const char *text = value == 1 ? "1\n" : value == 0 ? "0\n" : "?\n";
-    write_fixture(DENEB_RESET_INPUT, text, 2);
+    write_fixture(DENEB_RESET_INPUT, value == 1 ? "1\n" : value == 0 ? "0\n" : "?\n", 2);
     for (unsigned i = 0; i < elapsed; i += 50) {
         lv_tick_inc(50);
         sample_reset(NULL);

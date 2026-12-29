@@ -259,8 +259,7 @@ static void change(change_t kind)
         } else {
             EXPECT_AFTER(RUN_UNTIL(f.fed == fed + 180, 50), reported("\"needsLoad\":true"));
         }
-        tip = f.fed;
-        EXPECT_AFTER(RUN_UNTIL(svc.park.stage == DENEB_PARK_CLOSING, 500), !reported("needsLoad"));
+        EXPECT_INPUT(tip, f.fed, RUN_UNTIL(svc.park.stage == DENEB_PARK_CLOSING, 500), !reported("needsLoad"));
         no_resume("material change in progress", DENEB_COMMAND_CHANGING);
         EXPECT_AFTER(RUN_UNTIL(idle_change(), 500), svc.status.manual_state == DENEB_MANUAL_COMPLETE);
     }
@@ -533,8 +532,7 @@ static void test_no_replay(void)
 {
     start_parked();
     heat(230);
-    f.bad = "G1 E180 F60";
-    EXPECT_AFTER(f.lost = 1, !action("load", 230));
+    EXPECT_INPUT(f.bad, "G1 E180 F60", f.lost = 1, !action("load", 230));
     RUN_UNTIL(!f.lost, 50);
     double fed = f.fed;
     CHECK_THEN(!cancel(), fake_answer(&f, "", 'r', f.next));
@@ -608,8 +606,7 @@ static void test_gap(void)
             change(RUN_OUT);
         } else {
             RUN_UNTIL(f.fed == fed + 180, 50);
-            tip = f.fed;
-            EXPECT_AFTER(RUN_UNTIL(idle_change(), 500), svc.status.manual_state == DENEB_MANUAL_COMPLETE);
+            EXPECT_INPUT(tip, f.fed, RUN_UNTIL(idle_change(), 500), svc.status.manual_state == DENEB_MANUAL_COMPLETE);
             check_ended();
         }
         f.each = 0;
@@ -646,7 +643,7 @@ static void test_cold(void)
         if (late) {
             RUN_UNTIL(svc.status.material_phase == DENEB_MATERIAL_PHASE_FEED, 20);
             broken = true;
-            EXPECT_AFTER(INPUT_STEP(f.current[0], 160, RUN_STEPS(10, turn(1000))), !action("finish", 230));
+            EXPECT_INPUT(f.current[0], 160, RUN_STEPS(10, turn(1000)), !action("finish", 230));
         } else {
             svc.status.head_t_cur = 180;
         }
@@ -749,8 +746,7 @@ static void test_service_restart(void)
         EXPECT_UNSENT(action("set", 235), wait);
         bool feeding = moment == UNLOADING || moment == LOADING;
         double fed = f.fed;
-        f.cut = feeding ? 100 : 0;
-        EXPECT_AFTER(RUN_UNTIL(!svc.startup_heat_off, 50), fabs(f.fed - fed) == f.cut); /* the rest of the move is dropped */
+        EXPECT_INPUT(f.cut, feeding ? 100 : 0, RUN_UNTIL(!svc.startup_heat_off, 50), fabs(f.fed - fed) == f.cut); /* the rest of the move is dropped */
         f.cut = 0;
         fed = f.fed;
         assert(!f.target[0] && !f.target[1] && fake_find(&f, from, "M401") < f.count);

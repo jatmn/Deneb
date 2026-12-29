@@ -90,9 +90,7 @@ static void check_files(void)
     assert(file >= 0 && write(file, ";test", 5) == 5 && !close(file));
     FIXTURE_INIT(http_response_t, resp, api_http_response_init);
     select_file(&resp);
-    during_read = FILE_CHANGED;
-    inspect(resp.file_request, 409);
-    during_read = NORMAL;
+    WITH_OVERRIDE(during_read, FILE_CHANGED, NORMAL, inspect(resp.file_request, 409));
     select_file(&resp);
     api_print_upload_t saved = { .volume_fd = open(".", O_RDONLY | O_DIRECTORY), .spool_fd = -1 };
     EXPECT_FLAG(saved.volume_fd >= 0, true, api_admin_prepare_reprint(resp.file_request, &saved, &resp));
@@ -222,12 +220,9 @@ int main(void)
     assert(access(LEFTOVER, F_OK) && !rmdir(DENEB_PRINT_JOB_SPOOL_NAME));
     assert(!chdir("..") && !rmdir(root));
     WITH_OVERRIDE(stat_error, true, false, check_storage(258, NULL));
-    lease_result = DENEB_SD_LEASE_ABSENT;
-    check_storage(258, NULL);
-    lease_result = DENEB_SD_LEASE_UNAVAILABLE;
-    check_storage(258, NULL);
-    lease_result = DENEB_SD_LEASE_READ_ONLY;
-    check_storage(258, NULL);
+    FOR_FIXTURE_ROWS(i, refusals, (const int),
+        DENEB_SD_LEASE_ABSENT, DENEB_SD_LEASE_UNAVAILABLE, DENEB_SD_LEASE_READ_ONLY)
+        INPUT_STEP(lease_result, refusals[i], check_storage(258, NULL));
     /* A refused reading names the card's state for the browser, but not a
      * first card, which the upload itself still accepts. */
     FOR_FIXTURE_ROWS(i, cards, (static const struct { deneb_sd_state_t state; const char *reason; }),

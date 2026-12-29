@@ -145,8 +145,7 @@ static void replacement_retry(deneb_print_history_entry_t job)
     replace_receipt();
     history_queue_begin();
     int replacement = last_pin;
-    job.uuid = "B";
-    EXPECT_AFTER(history_queue_finish(&job), history_queue_pending() == 2 && original != replacement);
+    EXPECT_INPUT(job.uuid, "B", history_queue_finish(&job), history_queue_pending() == 2 && original != replacement);
     assert(fcntl(original, F_GETFD) >= 0 && fcntl(replacement, F_GETFD) >= 0);
 
     /* Retry with both pins live. Only the replacement's job can be saved. */
@@ -184,7 +183,7 @@ int main(void)
     unsigned revision = history_queue_retry(10);
     wait_writer();
     present = true;
-    EXPECT_AFTER(INPUT_STEP(result, -1, history_queue_retry(11)), !writes);
+    EXPECT_INPUT(result, -1, history_queue_retry(11), !writes);
     history_queue_retry(15);
     EXPECT_AFTER(wait_writer(), writes == 1 && !held && history_queue_pending() == 1);
     EXPECT_AFTER(result = 0, history_queue_retry(20) == revision);

@@ -289,8 +289,7 @@ static void test_job_material(void *pub, uint64_t *previous)
         const char *event = checked_event(previous, i < 3 || !state.connected, __func__);
 
         char rest[DENEB_PRINTER_ROOT_CAP];
-        size_t n = read_rest(rest);
-        size_t full = backend_zmq_add_job_material(rest, sizeof(rest), n);
+        size_t full = backend_zmq_add_job_material(rest, sizeof(rest), read_rest(rest));
         assert(full == strlen(rest) && rest[full - 1] == '}');
         FOR_EACH_TEXT(view, rest, event + strlen("data: ")) {
             expect_string(view, "job_material", 40, expected);
@@ -561,8 +560,7 @@ static void test_missing_readings(void *pub, uint64_t *previous)
         assert(deneb_printer_status_response_format_um_root(&response, rest, sizeof(rest)) > 0);
         assert(strstr(rest, "\"bed\":{\"temperature\":{\"current\":0.0,"));
         assert(strstr(rest, "\"hotend\":{\"id\":\"0.4\",\"serial\":\"\",\"temperature\":{\"current\":0.0,"));
-        const char *event = next_event(previous, __func__);
-        expect_missing_flags(event, nozzle, bed);
+        expect_missing_flags(next_event(previous, __func__), nozzle, bed);
         expect_missing_flags(rest, nozzle, bed);
         expect_part_routes(nozzle, bed);
     }

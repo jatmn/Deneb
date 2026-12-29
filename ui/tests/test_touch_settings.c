@@ -58,8 +58,7 @@ static void wait_readback(int expected, bool warning)
     EXPECT_WHEN(expected == -1 && !warning, active_label("diagnostics.unknown"));
     /* The page reads the setting by itself, and its text needs no scrolling. */
     assert(!active_label("admin.refresh"));
-    lv_obj_t *page = lv_obj_get_parent(lv_obj_get_parent(on));
-    assert(!lv_obj_get_scroll_bottom(lv_obj_get_child(page, 0)));
+    assert(!lv_obj_get_scroll_bottom(lv_obj_get_child(lv_obj_get_parent(lv_obj_get_parent(on)), 0)));
     bool melody = showing("settings.startup_sound");
     assert((jobs ? deneb_reject_job_warnings() :
             melody ? deneb_startup_sound_enabled() : deneb_touch_sound_enabled()) == expected);

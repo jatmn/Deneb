@@ -210,28 +210,26 @@ BUILD_ARCHIVE_FORMAT=$((BUILD_ARCHIVE_FORMAT - 1))
 
 # 2. A work directory as the tools and toolchain stages leave it.
 work="$tmp/work"
-mkdir -p "$work/build_dir/host/m4-1.4.19" \
-    "$work/build_dir/toolchain-test/gcc-14.3.0/objects" \
-    "$work/staging_dir/host/bin" "$work/staging_dir/host/stamp" \
-    "$work/staging_dir/toolchain-test/bin" "$work/staging_dir/toolchain-test/stamp"
-# Record the expected archive membership when creating each required file.
-# Build outputs that must be excluded are written separately.
+# The build tree must retain each required host file and link. Add its
+# target files to the same list as the build progresses.
+required_files=()
 required_file() {
-    local -n entries=$1
-    entries+=("$2")
-    printf '%s' "${3-}" > "$work/$2"
+    mkdir -p "$work/${1%/*}"
+    printf '%s' "${2-}" > "$work/$1"
+    required_files+=("$1")
 }
-shared_files=()
-host_files=()
-required_file shared_files build_dir/host/m4-1.4.19/.built
-required_file shared_files build_dir/toolchain-test/gcc-14.3.0/.built
+required_file build_dir/host/m4-1.4.19/.built
+required_file build_dir/toolchain-test/gcc-14.3.0/.built
+mkdir -p "$work/build_dir/toolchain-test/gcc-14.3.0/objects"
 printf 'not a stamp\n' > "$work/build_dir/toolchain-test/gcc-14.3.0/.config"
 printf 'object\n' > "$work/build_dir/toolchain-test/gcc-14.3.0/objects/large.o"
-ln -s gcc-14.3.0 "$work/build_dir/toolchain-test/gcc-link"
-required_file host_files staging_dir/host/bin/tool $'tool\n'
-required_file host_files staging_dir/host/stamp/.m4_installed
-required_file shared_files staging_dir/toolchain-test/bin/cc $'compiler\n'
-required_file host_files staging_dir/toolchain-test/stamp/.gcc_installed
+required_file staging_dir/toolchain-test/bin/cc $'compiler\n'
+gcc_link=build_dir/toolchain-test/gcc-link
+ln -s gcc-14.3.0 "$work/$gcc_link"
+required_files+=("$gcc_link")
+required_file staging_dir/host/bin/tool $'tool\n'
+required_file staging_dir/host/stamp/.m4_installed
+required_file staging_dir/toolchain-test/stamp/.gcc_installed
 
 expect_state() {
     local state
@@ -243,29 +241,29 @@ cache="$tmp/cache"
 mkdir -p "$cache"
 expect_state "$cache" host-tools "$identity" missing
 
-# Both archives must include the toolchain stamps and compiler, reject
-# a different identity and leave only their tar and identity files.
+# Check the archive identity, directory and members. Each forbidden
+# pattern is followed by its failure message.
 check_archive() {
-    local dir=$1 kind=$2 wanted
+    local dir=$1 kind=$2 wanted members
     shift 2
     expect_state "$dir" "$kind" "$identity" usable
     expect_state "$dir" "$kind" "$other_identity" different
     [[ -z $(find "$dir" -mindepth 1 ! -name "$kind.tar" ! -name "$kind.id") ]] || fail "extra $kind files"
     members=$(tar -tf "$dir/$kind.tar")
-    for wanted in "${shared_files[@]}" "$@"; do
+    for wanted in "${required_files[@]}"; do
         grep -Fxq "$wanted" <<< "$members" || fail "$kind archive lacks $wanted"
+    done
+    while (( $# )); do
+        if grep -Eq "$1" <<< "$members"; then
+            fail "$2"
+        fi
+        shift 2
     done
 }
 
-exclude_members() {
-    if grep -Eq "$1" <<< "$members"; then
-        fail "$2"
-    fi
-}
-
 host_tools_archive_write "$work" "$cache" "$identity" || fail "writing the archive failed"
-check_archive "$cache" host-tools build_dir/toolchain-test/gcc-link "${host_files[@]}"
-exclude_members 'large\.o|gcc-14\.3\.0/\.config' "archive holds toolchain build files that are not stamps"
+check_archive "$cache" host-tools \
+    'large\.o|gcc-14\.3\.0/\.config' "archive holds toolchain build files that are not stamps"
 
 # An archive without its identity file is incomplete.
 mkdir -p "$tmp/cache-incomplete"
@@ -316,20 +314,17 @@ expect_state "$cache" host-tools "$identity" different
 # 5. The build tree archive: a finished build on top of the tools above,
 # with the key pair OpenWrt makes for it and a copy of the private key where
 # the archive would pick it up.
-mkdir -p "$work/build_dir/target-test/linux-test/linux-6.12/include/config" \
-    "$work/build_dir/target-test/dropbear-2025" \
-    "$work/staging_dir/target-test/stamp" "$work/staging_dir/target-test/usr/lib"
+mkdir -p "$work/staging_dir/target-test"
 printf 'private\n' > "$work/private-key.pem"
 printf 'public\n' > "$work/public-key.pem"
 printf 'private\n' > "$work/staging_dir/target-test/private-key.pem"
-tree_files=()
-required_file tree_files build_dir/target-test/linux-test/linux-6.12/.prepared_0123
-required_file tree_files build_dir/target-test/linux-test/linux-6.12/include/config/EXAMPLE
+required_file build_dir/target-test/linux-test/linux-6.12/.prepared_0123
+required_file build_dir/target-test/linux-test/linux-6.12/include/config/EXAMPLE
 printf 'file list\n' > "$work/build_dir/target-test/linux-test/linux-6.12/.dep_files"
-required_file tree_files build_dir/target-test/linux-test/linux-6.12/built-in.a $'kernel object\n'
-required_file tree_files build_dir/target-test/dropbear-2025/.built
-required_file tree_files staging_dir/target-test/stamp/.dropbear_installed
-required_file tree_files staging_dir/target-test/usr/lib/libexample.so $'library\n'
+required_file build_dir/target-test/linux-test/linux-6.12/built-in.a $'kernel object\n'
+required_file build_dir/target-test/dropbear-2025/.built
+required_file staging_dir/target-test/stamp/.dropbear_installed
+required_file staging_dir/target-test/usr/lib/libexample.so $'library\n'
 
 tree_cache="$tmp/tree-cache"
 mkdir -p "$tree_cache"
@@ -337,12 +332,11 @@ expect_failure "a build without built packages produced a build tree archive" bu
 expect_state "$tree_cache" build-tree "$identity" missing
 [ -z "$(find "$tree_cache" -mindepth 1)" ] || fail "a failed build tree write left files behind"
 
-mkdir -p "$work/bin/targets/test"
-required_file tree_files bin/targets/test/image.bin $'image\n'
+required_file bin/targets/test/image.bin $'image\n'
 build_tree_archive_write "$work" "$tree_cache" "$identity" || fail "writing the build tree archive failed"
-check_archive "$tree_cache" build-tree "${tree_files[@]}"
-exclude_members 'large\.o|\.dep_files' "build tree archive holds toolchain objects or the kernel file list"
-exclude_members '(^|/)private-key\.pem$|^public-key\.pem$' "build tree archive holds the key pair of the build"
+check_archive "$tree_cache" build-tree \
+    'large\.o|\.dep_files' "build tree archive holds toolchain objects or the kernel file list" \
+    '(^|/)private-key\.pem$|^public-key\.pem$' "build tree archive holds the key pair of the build"
 
 # 6. Restore the build tree into a fresh checkout with a feed and a download
 # directory. Every stamp in the archive is given one time, later than the

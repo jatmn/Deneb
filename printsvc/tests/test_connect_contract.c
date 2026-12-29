@@ -100,9 +100,8 @@ static void check_packet(char **field)
     char *ack = field[3];
     CHECK(strlen(ack) == 7 && ack[0] == 'o');
     char saved = ack[6];
-    ack[6] = saved == '0' ? '1' : '0';
-    CHECK_REPLY(&flow, ack, NULL, < 0, deneb_flow_inflight(&flow) == 1 && !flow.controller_free_space_known);
-    ack[6] = saved;
+    WITH_OVERRIDE(ack[6], saved == '0' ? '1' : '0', saved,
+        CHECK_REPLY(&flow, ack, NULL, < 0, deneb_flow_inflight(&flow) == 1 && !flow.controller_free_space_known));
     CHECK_REPLY(&flow, ack, NULL, == 1, flow.controller_free_space == 15 && deneb_flow_inflight(&flow) == 0);
     CHECK(flow.ack_count == 1);
     CHECK_REPLY(&flow, ack, NULL, == 0, flow.ack_count == 1 && deneb_flow_inflight(&flow) == 0);

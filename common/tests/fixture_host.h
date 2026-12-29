@@ -213,6 +213,9 @@ static inline double fixture_sample(void)
     event; \
 } while (0)
 
+#define EXPECT_INPUT(field, value, event, effect) \
+    EXPECT_AFTER(INPUT_STEP(field, value, event), effect)
+
 /* Limit a simulated condition to one event. Supply the reset value explicitly:
  * some events consume the condition. Use a stable field and a step that falls
  * through to the reset. Check the effect while the override is still active. */

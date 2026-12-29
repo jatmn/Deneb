@@ -141,8 +141,7 @@ static void test_fixture(void)
     uint8_t edge[32];
     memset(edge, 0, sizeof(edge));
     edge[0] = 0x0a;
-    edge[31] = 0xf0;
-    EXPECT_AFTER(tls_fingerprint_format(edge, text), strlen(text) == TLS_FINGERPRINT_TEXT_SIZE - 1);
+    EXPECT_INPUT(edge[31], 0xf0, tls_fingerprint_format(edge, text), strlen(text) == TLS_FINGERPRINT_TEXT_SIZE - 1);
     assert(!strncmp(text, "0A:00", 5) && !strcmp(text + strlen(text) - 5, "00:F0"));
     assert(text[23] == '\n' && text[47] == '\n' && text[71] == '\n' && text[22] != ':');
 }

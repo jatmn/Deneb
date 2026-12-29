@@ -138,7 +138,7 @@ static void test_start(void)
 
         /* A print was cut short and the planner is still full. */
         start(startup_numbers[i], 210, 60);
-        EXPECT_AFTER(INPUT_STEP(f.moves, 15, wait_off(2000)), f.count == 3 && !f.moves);
+        EXPECT_INPUT(f.moves, 15, wait_off(2000), f.count == 3 && !f.moves);
         check_ready_and_stop();
     }
 }
@@ -193,8 +193,7 @@ static void test_loss_at_the_limit(void)
         svc.last_status_probe_ms = 0; /* the next request is due now */
         f.bad = bad[i / 2];
         f.lost = i % 2 ? 0 : 1;
-        f.unheard = i % 2;
-        EXPECT_AFTER(fake_turn(&f, &svc, 10), !svc.heat_off.tries && f.target[FAKE_NOZZLE] == 210);
+        EXPECT_INPUT(f.unheard, i % 2, fake_turn(&f, &svc, 10), !svc.heat_off.tries && f.target[FAKE_NOZZLE] == 210);
         wait_off(20000);
         check_ready_and_stop();
     }

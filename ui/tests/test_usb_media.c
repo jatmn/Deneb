@@ -196,8 +196,7 @@ static long mock_syscall(long call, ...)
                 readonly = 1;
             } else if (!strcmp(key, "source")) {
                 assert(op == FSCONFIG_SET_STRING && !source_set);
-                char *expected = fixture_text(48, "/proc/self/fd/%d", source_fd);
-                assert(!strcmp(va_arg(args, const char *), expected));
+                assert(!strcmp(va_arg(args, const char *), fixture_text(48, "/proc/self/fd/%d", source_fd)));
                 source_set = 1;
             } else if (!strcmp(key, "utf8")) {
                 EXPECT_FLAG(op == FSCONFIG_SET_STRING && !utf8_set, true, !strcmp(va_arg(args, const char *), "1"));
@@ -507,8 +506,7 @@ static void check_identity_timeout(void)
         }
     }
     /* Freeing either slot must allow a new lookup while the other stays held. */
-    held_pid = 0;
-    EXPECT_AFTER(expect_identity(100), retired_identity == second_pid && identity_pid != second_pid);
+    EXPECT_INPUT(held_pid, 0, expect_identity(100), retired_identity == second_pid && identity_pid != second_pid);
     second_pid = 0;
     assert(!close(open("absent", O_CREAT | O_EXCL | O_WRONLY, 0600)));
     EXPECT_AFTER(expect_identity(0), !retired_identity && !unlink("absent"));
@@ -666,7 +664,7 @@ static void check_publish(void)
 
     /* With no device, an empty mount point permits local jobs. A stale
      * mount at the same path must never count as an empty mount point. */
-    EXPECT_AFTER(INPUT_STEP(no_partition, true, fresh_child(ROOT)), !publish_mount() && !moves);
+    EXPECT_INPUT(no_partition, true, fresh_child(ROOT), !publish_mount() && !moves);
     EXPECT_AFTER(fresh_child(MOUNTED), publish_mount() && !moves);
     no_partition = false;
 
@@ -695,7 +693,7 @@ static void check_publish(void)
     publishing = false;
 
     /* Detaching never waits for the drive and always replaces the old name. */
-    EXPECT_AFTER(INPUT_STEP(detaches, 0, usb_media_unpublish()), detaches == 1);
+    EXPECT_INPUT(detaches, 0, usb_media_unpublish(), detaches == 1);
     atomic_bool cancel = false;
     usb_print_mount_t receipt;
     EXPECT_FLAG(usb_media_publish(&cancel, &receipt), true, usb_media_print_current(&receipt, usb_file));
@@ -1137,9 +1135,8 @@ int main(int argc, char **argv)
     assert(disk_sequence() == 100 && !usb_media_id(-1) && !usb_media_id(usb_file));
     EXPECT_AFTER(check_hidden(fileno(other)), partition_fd == -1);
     const char *good = sys_path;
-    sys_path = "/sys/devices/platform/host0/target0";
-    assert(!disk_sequence() && !usb_media_root("100", path, sizeof(path)));
-    sys_path = good;
+    EXPECT_OVERRIDE(sys_path, "/sys/devices/platform/host0/target0", good,
+        !disk_sequence() && !usb_media_root("100", path, sizeof(path)));
     FOR_EACH_TEXT(sequence_line, NULL, "0\n", "-1\n", "1\n2\n", "1x\n", "18446744073709551616\n")
         EXPECT_AFTER(sequence_text = sequence_line, !disk_sequence());
     sequence_text = "100\n";

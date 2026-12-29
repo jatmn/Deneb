@@ -121,9 +121,8 @@ int main(void)
     uint64_t startup = svc.last_ui_request;
     /* Advance the apparent age without sleeping in the host test. */
     if (startup > DENEB_MANUAL_REQUEST_BIT + UINT64_C(5000000001)) {
-        svc.last_ui_request = startup - UINT64_C(5000000001);
-        assert(send_request(&svc, 0, 0, startup - UINT64_C(5000000000)) < 0);
-        svc.last_ui_request = startup;
+        EXPECT_OVERRIDE(svc.last_ui_request, startup - UINT64_C(5000000001), startup,
+            send_request(&svc, 0, 0, startup - UINT64_C(5000000000)) < 0);
     }
     assert(send_ipc_frame(&svc, "MACRO<{\"macro\":\"buildplate_level_step1.gcode\"}") < 0);
     assert(send_ipc_frame(&svc, "MACRO<{\"macro\":\"buildplate_level_step1.gcode\",\"request\":\"4\"}") < 0);

@@ -592,7 +592,7 @@ int main(void)
     assert(!unlink(DENEB_ACTIVITY_PATH));
     setup_complete = 1;
 #endif
-    EXPECT_AFTER(INPUT_STEP(storage, DENEB_SD_MISSING, start(pair)), !find_upload(pair[0]));
+    EXPECT_INPUT(storage, DENEB_SD_MISSING, start(pair), !find_upload(pair[0]));
     expect_status(pair[1], "503 Service Unavailable");
 
     /* A browser cancel closes the connection mid-body. The partial body is

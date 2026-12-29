@@ -167,8 +167,7 @@ static void reply(int fd, uint8_t sequence, const uint8_t *data, size_t len,
     frame[5 + len] = checksum(frame, 5 + len);
     if (scenario == PEER_CHECKSUM)
         frame[5 + len] ^= 1;
-    size_t send_size = scenario == PEER_TRUNCATED ? 6 : 6 + len;
-    write_exact(fd, frame, send_size);
+    write_exact(fd, frame, scenario == PEER_TRUNCATED ? 6 : 6 + len);
 }
 
 static void expect_load_address(int fd, uint8_t sequence, uint32_t word, uint8_t status)
@@ -625,8 +624,7 @@ static void simulate_bootloader(int fd, sim_mode_t mode, int reset_read_fd,
 
     for (uint32_t page = 0; page < expected_pages; ++page) {
         uint32_t byte_addr = page * 256u;
-        uint32_t word = byte_addr / 2u;
-        expect_load_address(fd, seq, word, 0);
+        expect_load_address(fd, seq, byte_addr / 2u, 0);
         ++seq;
 
         uint8_t got_seq = 0;
@@ -701,8 +699,7 @@ static void simulate_bootloader(int fd, sim_mode_t mode, int reset_read_fd,
         int64_t high = read_reset_level(reset_read_fd, '1');
         int64_t released = read_reset_level(reset_read_fd, '0');
         assert(released - high >= 15 && released - high <= 1000);
-        seq = 1;
-        EXPECT_AFTER(expect_sign_on(fd, &seq, "AVRISP_2", false), clock_ms(CLOCK_REALTIME) - released >= 135);
+        EXPECT_INPUT(seq, 1, expect_sign_on(fd, &seq, "AVRISP_2", false), clock_ms(CLOCK_REALTIME) - released >= 135);
         expect_enter_progmode(fd, &seq);
         expect_signature_reads(fd, &seq, mode == SIM_STOCK_SECOND_IDENTITY ?
                                PEER_WRONG_MODEL : PEER_MATCH);
@@ -961,8 +958,7 @@ static void configure_pty_raw(int fd)
     /* Preset distinct standard RX/TX speeds so configure_tty() must clear CIBAUD too. */
     tio.c_cflag &= ~(tcflag_t)(CSIZE | PARENB | CBAUD | CIBAUD);
     tio.c_cflag |= (tcflag_t)(CS8 | B19200 | (B9600 << IBSHIFT));
-    tio.c_ispeed = 9600;
-    EXPECT_AFTER(tio.c_ospeed = 19200, ioctl(fd, TCSETS2, &tio) == 0);
+    EXPECT_INPUT(tio.c_ispeed, 9600, tio.c_ospeed = 19200, ioctl(fd, TCSETS2, &tio) == 0);
 }
 
 static int open_test_pty(const char **slave_name, int *shared_slave)

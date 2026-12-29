@@ -207,8 +207,7 @@ static bool attempt(void)
 
 static void expect_probe_failure(unsigned failed_sync, const char *expected)
 {
-    syncs = 0;
-    EXPECT_AFTER(fail_sync = failed_sync, !fflush(stdout));
+    EXPECT_INPUT(syncs, 0, fail_sync = failed_sync, !fflush(stdout));
     int saved = dup(STDOUT_FILENO);
     FILE *result = tmpfile();
     assert(saved >= 0 && result && dup2(fileno(result), STDOUT_FILENO) == STDOUT_FILENO);
@@ -250,8 +249,7 @@ static void session_tests(void)
     const char *orphan = LOGS "/." DENEB_SD_LOG_NAME ".00.tmp";
     /* If the directory becomes shared after staging, neither publish
      * nor unlink by name. Leave the staged bytes for recovery. */
-    syncs = 0;
-    EXPECT_AFTER(expose_dir = true, !attempt() && syncs == 1 && fixture_missing(CURRENT));
+    EXPECT_INPUT(syncs, 0, expose_dir = true, !attempt() && syncs == 1 && fixture_missing(CURRENT));
     EXPECT_AFTER(expose_dir = false, contains(orphan, "event=storage_probe"));
     assert(!chmod(LOGS, 0700) && !unlink(orphan));
     assert(!close(open(orphan, O_WRONLY | O_CREAT | O_EXCL, 0600)));
@@ -273,12 +271,10 @@ static void session_tests(void)
     replace_log = true;
     EXPECT_AFTER(expect_probe_failure(0, "log_probe=unconfirmed\n"), !bytes(CURRENT) && !unlink("old.log"));
     EXPECT_AFTER(replace_log = false, !attempt() && !bytes(CURRENT) && !unlink(CURRENT));
-    replace_dir = true;
-    EXPECT_AFTER(expect_probe_failure(0, "log_probe=unconfirmed\n"), access(CURRENT, F_OK));
+    EXPECT_INPUT(replace_dir, true, expect_probe_failure(0, "log_probe=unconfirmed\n"), access(CURRENT, F_OK));
     CHECK_THEN(!rmdir(LOGS) && !rename("old-dir", LOGS), replace_dir = false);
-    EXPECT_AFTER(INPUT_STEP(stale_at, checks + 2, expect_probe_failure(0, "log_probe=unconfirmed\n")), !ready);
-    ready = true;
-    EXPECT_AFTER(syncs = 0, attempt() && syncs == 3 && contains(CURRENT, "event=storage_probe"));
+    EXPECT_INPUT(stale_at, checks + 2, expect_probe_failure(0, "log_probe=unconfirmed\n"), !ready);
+    EXPECT_INPUT(ready, true, syncs = 0, attempt() && syncs == 3 && contains(CURRENT, "event=storage_probe"));
     assert(!unlink(CURRENT));
 
     /* The production writer syncs the directory at publish, even without
@@ -457,13 +453,11 @@ static void service_shutdown(void)
     assert(!rename("removed", "receipt"));
     assert(!unlink("settings/plate-occupied") && !rmdir("settings"));
     blocked_reason = NULL;
-    fail_queue = false;
-    EXPECT_AFTER(ready = false, !deneb_diagnostics_log_open(NULL));
+    EXPECT_INPUT(fail_queue, false, ready = false, !deneb_diagnostics_log_open(NULL));
     finish_writer();
     assert(!fflush(stderr) && contains("startup", "cannot save diagnostics") && access(CURRENT, F_OK));
     assert(!contains("startup", "microSD diagnostics writable"));
-    ready = true;
-    EXPECT_AFTER(dry_run = true, !service_main(2, argv) && !deneb_sd_log_running());
+    EXPECT_INPUT(ready, true, dry_run = true, !service_main(2, argv) && !deneb_sd_log_running());
     CHECK_THEN(motion_opens == 1 && !unlink("receipt"), wait_for(&writer_done));
     assert(!fflush(stderr) && dup2(saved, STDERR_FILENO) >= 0 && !close(saved));
     assert(contains("startup", "microSD diagnostics writable") && !unlink("startup"));
@@ -479,15 +473,14 @@ static void queue_recovery(void)
     test_time = 100;
     unsigned before = starts;
     EXPECT_AFTER(fail_queue = true, deneb_diagnostics_log_open(NULL) < 0);
-    test_time = 159;
-    EXPECT_AFTER(deneb_diagnostics_log_status(&status, 0), starts == before + 1 && !deneb_sd_log_running());
-    test_time = 160;
-    EXPECT_AFTER(deneb_diagnostics_log_command(&command, 0, 1), starts == before + 2 && !deneb_sd_log_running());
-    fail_queue = false;
-    test_time = 219;
-    EXPECT_AFTER(deneb_diagnostics_log_status(&status, 0), starts == before + 2 && !deneb_sd_log_running());
-    test_time = 220;
-    EXPECT_AFTER(deneb_diagnostics_log_command(&command, 0, 1), starts == before + 3 && deneb_sd_log_running());
+    FOR_FIXTURE_ROWS(i, retries, (const struct { int status_at, command_at; unsigned started; bool running; }),
+        {159, 160, 1, false}, {219, 220, 2, true}) {
+        if (i) fail_queue = false;
+        EXPECT_INPUT(test_time, retries[i].status_at, deneb_diagnostics_log_status(&status, 0),
+                     starts == before + retries[i].started && !deneb_sd_log_running());
+        EXPECT_INPUT(test_time, retries[i].command_at, deneb_diagnostics_log_command(&command, 0, 1),
+                     starts == before + retries[i].started + 1 && !!deneb_sd_log_running() == retries[i].running);
+    }
 
     /* A rejected packet must leave this same status eligible immediately.
      * A successful retry must restore the usual heartbeat suppression. */
@@ -529,7 +522,7 @@ static void receiver_recovery(void)
     deneb_diagnostics_log_status(&status, 0);
     EXPECT_AFTER(wait_for(&writer_done), !fail_receive && !deneb_sd_log_running());
     assert(contains(CURRENT, "event=log_open") && !contains(CURRENT, "event=status"));
-    EXPECT_AFTER(INPUT_STEP(test_time, 359, deneb_diagnostics_log_status(&status, 0)), starts == before + 1);
+    EXPECT_INPUT(test_time, 359, deneb_diagnostics_log_status(&status, 0), starts == before + 1);
     test_time = 360;
     EXPECT_AFTER(deneb_diagnostics_log_status(&status, 0), starts == before + 2 && deneb_sd_log_running());
     EXPECT_AFTER(finish_writer(), contains(CURRENT, "event=status") && !unlink(CURRENT));

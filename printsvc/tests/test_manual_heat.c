@@ -120,8 +120,7 @@ static void test_confirmation(void)
         f.bad = trouble[i].bad;
         f.lost = trouble[i].lost;
         f.unheard = trouble[i].unheard;
-        broken_writes = trouble[i].broken;
-        EXPECT_AFTER(run(40 * STEP), !f.lost && !f.unheard && !broken_writes);
+        EXPECT_INPUT(broken_writes, trouble[i].broken, run(40 * STEP), !f.lost && !f.unheard && !broken_writes);
         EXPECT_STATE_AFTER(&svc, !f.target[0] && !f.target[1] && report().heat_off_id, IDLE);
         /* The printer works as before. */
         EXPECT_AFTER(set("M140 S50"), f.target[1] == 50 && !report().heat_off_id);

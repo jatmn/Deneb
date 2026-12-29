@@ -86,7 +86,7 @@ static void write_live_report(void)
 static void expect_status(uint32_t at, bool can_connect, bool can_disconnect,
                           const char *label, off_t lookup_calls)
 {
-    EXPECT_AFTER(INPUT_STEP(tick, at, refresh_status()), lv_obj_is_disabled(connect_button) == !can_connect);
+    EXPECT_INPUT(tick, at, refresh_status(), lv_obj_is_disabled(connect_button) == !can_connect);
     EXPECT_FLAG(lv_obj_is_disabled(disconnect_button), !can_disconnect, label_reads(status_label, label));
     EXPECT_PATH_INFO("uci-calls", calls, calls.st_size == lookup_calls);
 }

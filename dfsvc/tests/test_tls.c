@@ -674,9 +674,8 @@ int main(int argc, char **argv)
     unsigned initial = count_fd_entries(false);
     FOR_FIXTURE_ROWS(i, budgets, (const unsigned), 3 * READ_MS, 5 * READ_MS, DF_WS_PING_TIMEOUT_MS) {
         server.confirmation_ms = budgets[i];
-        server.version = MBEDTLS_SSL_VERSION_TLS1_3;
-        EXPECT_AFTER(assert_connection(&server, "localhost", argv[3]), count_fd_entries(false) == initial);
-        server.version = MBEDTLS_SSL_VERSION_TLS1_2;
+        WITH_OVERRIDE(server.version, MBEDTLS_SSL_VERSION_TLS1_3, MBEDTLS_SSL_VERSION_TLS1_2,
+            EXPECT_AFTER(assert_connection(&server, "localhost", argv[3]), count_fd_entries(false) == initial));
         EXPECT_AFTER(assert_connection(&server, "localhost", argv[3]), count_fd_entries(false) == initial);
     }
     server.confirmation_ms = 0;

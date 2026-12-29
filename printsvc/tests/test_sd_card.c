@@ -755,7 +755,7 @@ static void check_replacement(void)
     token = deneb_sd_offer_replacement();
     EXPECT_AFTER(mounted = 0, token && deneb_sd_accept_replacement(token) == DENEB_SD_UNKNOWN);
     assert(!deneb_sd_offer_replacement());
-    EXPECT_AFTER(INPUT_STEP(mounted, makedev(179, 2), put(P2 "/ro", "1")), !deneb_sd_offer_replacement());
+    EXPECT_INPUT(mounted, makedev(179, 2), put(P2 "/ro", "1"), !deneb_sd_offer_replacement());
     put(P2 "/ro", "0");
 
     /* A swap on either side of the prompt invalidates the confirmation. */
@@ -1159,12 +1159,12 @@ static void check_removed_card(void)
     assert(mounted == data && logs == makedev(179, 1) && !access(SD_DATA "/keep", F_OK));
 
     /* Another card still needs its confirmation, which works again. */
-    EXPECT_AFTER(INPUT_STEP(mounted, left, identity(CID, 'e')), !deneb_sd_offer_replacement() && mounted == left);
+    EXPECT_INPUT(mounted, left, identity(CID, 'e'), !deneb_sd_offer_replacement() && mounted == left);
     assert(deneb_sd_prepare() == DENEB_SD_CHANGED && !mounted && !logs);
     FIXTURE_RESULT(uint64_t token, deneb_sd_offer_replacement(), token && !mounted);
     assert(deneb_sd_accept_replacement(token) == DENEB_SD_READY && mounted == data && logs);
 
-    EXPECT_AFTER(INPUT_STEP(mounted, left, identity(CID, 'd')), deneb_sd_prepare() == DENEB_SD_CHANGED && !mounted);
+    EXPECT_INPUT(mounted, left, identity(CID, 'd'), deneb_sd_prepare() == DENEB_SD_CHANGED && !mounted);
     token = deneb_sd_offer_replacement();
     assert(token && deneb_sd_accept_replacement(token) == DENEB_SD_READY && mounted == data);
 
@@ -1523,7 +1523,7 @@ static void prepare_until_stalled(model_t *model, const char *sequence)
 {
     io_test->refreshes = io_test->formatted = 0;
     io_test->stalled = io_test->release = false;
-    EXPECT_AFTER(INPUT_STEP(model->calls, 0, prepare_card(sequence)), await_stall() && deneb_sd_format_lock() < 0);
+    EXPECT_INPUT(model->calls, 0, prepare_card(sequence), await_stall() && deneb_sd_format_lock() < 0);
 }
 
 static void check_first_setup(void)
@@ -1650,8 +1650,7 @@ static void check_format(void)
     assert(log_dir >= 0 && deneb_sd_log_partition_current(&lease, log_dir));
     assert(!deneb_sd_log_partition_current(&lease, lease.volume));
     EXPECT_AFTER(logs = makedev(8, 1), !deneb_sd_log_partition_current(&lease, log_dir));
-    logs = makedev(179, 1);
-    EXPECT_AFTER(put(P1 "/size", "2097151"), !deneb_sd_log_partition_current(&lease, log_dir));
+    EXPECT_INPUT(logs, makedev(179, 1), put(P1 "/size", "2097151"), !deneb_sd_log_partition_current(&lease, log_dir));
     put(P1 "/size", "2097152");
     EXPECT_AFTER(put(P2 "/start", "2099201"), !deneb_sd_log_partition_current(&lease, log_dir));
     put(P2 "/start", "2099200");

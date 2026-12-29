@@ -340,9 +340,7 @@ static void check_reader(void)
         {25, 3}, {24, 16}, {28, 1},
     ) {
         unsigned char *field = &red.data[damage[i].offset], was = *field;
-        *field = damage[i].byte;
-        reject_block(&red, 116, 0, 78);
-        *field = was;
+        WITH_OVERRIDE(*field, damage[i].byte, was, reject_block(&red, 116, 0, 78));
     }
     /* 4096 x 4096 RGB exceeds the scanline budget. */
     unsigned char original[8];
@@ -653,8 +651,7 @@ static void check_ended_start(void)
         observed.has_error = true;
         start_file("match.gcode");
         EXPECT_SCREEN_OVERRIDE(observed.has_error, !cleared, cleared, refresh_page(), names_start());
-        observed.is_printing = !cleared;
-        EXPECT_AFTER(refresh_page(), showing(cleared ? "menu.print" : "menu.status"));
+        EXPECT_INPUT(observed.is_printing, !cleared, refresh_page(), showing(cleared ? "menu.print" : "menu.status"));
         assert(!cleared || !shown(starting));
         observed = idle;
         if (!cleared)

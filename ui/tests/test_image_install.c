@@ -268,9 +268,8 @@ static void check_copy_failures(void)
     int fd = image_install_private();
     FIXTURE_RESULT(int source, open("usb/update.deneb", O_RDONLY | O_CLOEXEC), fd >= 0 && source >= 0);
     /* The stick stops answering partway through. */
-    fail_fd = source;
-    EXPECT_AFTER(fail_from = (off_t)payload / 2, image_install_copy(source, fd, NULL) == IMAGE_INSTALL_COPY_FAILED);
-    fail_fd = -1;
+    WITH_OVERRIDE(fail_fd, source, -1,
+        EXPECT_AFTER(fail_from = (off_t)payload / 2, image_install_copy(source, fd, NULL) == IMAGE_INSTALL_COPY_FAILED));
     assert(file_size(DENEB_INSTALL_FILE) == 0);
     /* A cancelled copy. */
     FIXTURE_RESULT(atomic_bool cancel, true, image_install_copy(source, fd, &cancel) == IMAGE_INSTALL_COPY_FAILED);
@@ -472,8 +471,7 @@ static enum image_install_verdict prepare_choice(int index)
 /* The scan's words for a kind, after "Refused: ". */
 static bool refused_with(const char *key)
 {
-    char *text = fixture_text(160, "%s%s", locale_get("update.refused"), locale_get(key));
-    return label_reads(ui.text, text);
+    return label_reads(ui.text, fixture_text(160, "%s%s", locale_get("update.refused"), locale_get(key)));
 }
 
 static void leave_installer(void)

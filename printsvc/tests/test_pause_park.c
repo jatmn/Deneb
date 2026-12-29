@@ -515,7 +515,7 @@ static void test_every_line(const char *job, int first)
         int moves = c.move_count;
         EXPECT_AFTER(RUN_STEPS(200, step()), c.move_count == moves && c.nozzle < 25);
         resume_job();
-        EXPECT_AFTER(INPUT_STEP(c.most_filament, c.job[c.job_lines - 1].to[E], wait_resumed()), c.nozzle >= 200);
+        EXPECT_INPUT(c.most_filament, c.job[c.job_lines - 1].to[E], wait_resumed(), c.nozzle >= 200);
         finish_and_compare();
     }
 }
@@ -791,7 +791,7 @@ static void test_home_offset(void)
         *c.log = 0;
         send_job("", job);
         c.lose_line = jobs[i].lost;
-        EXPECT_AFTER(INPUT_STEP(svc.job_prepare_index, (size_t)jobs[i].without, print_lines(3)), !c.lose_line);
+        EXPECT_INPUT(svc.job_prepare_index, (size_t)jobs[i].without, print_lines(3), !c.lose_line);
         assert(jobs[i].without || !strncmp(c.log, prepare, strlen(prepare)));
         PAUSE_AND_WAIT();
         check_pause(jobs[i].parks ? 15 : 0, 16.5f);
@@ -966,7 +966,7 @@ static void test_parked(void)
 static void test_lost_line(void)
 {
     start(FAULT_JOB);
-    EXPECT_AFTER(INPUT_STEP(c.lose_line, "G1 X110 Y100 E1 F1500", print_lines(2)), !c.lose_line);
+    EXPECT_INPUT(c.lose_line, "G1 X110 Y100 E1 F1500", print_lines(2), !c.lose_line);
     PAUSE_AND_WAIT();
     check_pause(15, 16.5f);
     resume_and_wait();

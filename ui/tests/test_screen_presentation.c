@@ -547,8 +547,7 @@ static void check_temperature_readings(void)
     lv_obj_update_layout(limit);
     FIXTURE_RESULT(lv_area_t area, widget_bounds(limit), area.x1 >= 8 && area.x2 <= 311 && area.y2 <= 235);
 
-    observed.connected = false;
-    EXPECT_AFTER(check_readings(nozzle, bed, "--", "--"), label_reads(target, "0\u00b0C"));
+    EXPECT_INPUT(observed.connected, false, check_readings(nozzle, bed, "--", "--"), label_reads(target, "0\u00b0C"));
     observed.connected = observed.has_error = true;
     observed.nozzle_temp_missing = observed.bed_temp_missing = true;
     observed.nozzle_temp_cur = observed.bed_temp_cur = 0;
@@ -657,9 +656,8 @@ static void check_temperature_actions(void)
     assert(find_label(cards, locale_get("temp.nozzle")));
     assert(!strstr(lv_label_get_text(caption), locale_get("print.unconfirmed")));
 
-    observed.manual_state = DENEB_MANUAL_RUNNING;
-    assert(!heater_tap(nozzle, "") && !heater_tap(bed, "") && !heater_tap(cooldown, ""));
-    observed.manual_state = DENEB_MANUAL_COMPLETE;
+    EXPECT_OVERRIDE(observed.manual_state, DENEB_MANUAL_RUNNING, DENEB_MANUAL_COMPLETE,
+        !heater_tap(nozzle, "") && !heater_tap(bed, "") && !heater_tap(cooldown, ""));
     snprintf(observed.current_req, sizeof(observed.current_req), "Printing");
     observed.is_printing = true;
     assert(!heater_tap(nozzle, "") && !heater_tap(bed, "") && !heater_tap(cooldown, ""));
@@ -741,8 +739,7 @@ static void pump_timers(void)
 /* The page asks the settings for the installed material on its own thread. */
 static void check_row(const char *type, const char *loaded, const char *target)
 {
-    lv_obj_t *label = require_label(lv_screen_active(), type);
-    lv_obj_t *line = lv_obj_get_parent(label);
+    lv_obj_t *line = lv_obj_get_parent(require_label(lv_screen_active(), type));
     lv_obj_t *left = lv_obj_get_child(line, 1), *right = lv_obj_get_child(line, 2);
     STEP_WHILE(3000, left && strcmp(lv_label_get_text(left), loaded), pump_timers());
     EXPECT_AFTER(lv_obj_update_layout(line), left && label_reads(left, loaded));
@@ -1477,9 +1474,7 @@ static void check_change_taken_over(void)
     expect_move("set", 0, 230);
     click(locale_get("material.stop"));
     EXPECT_AFTER(tick_count(2), lv_obj_is_disabled(visible_button(locale_get("material.stop"))));
-    observed.nozzle_temp_set = 0;
-    tick_count(1);
-    observed.nozzle_temp_set = 230; /* a change that is new to this page */
+    WITH_OVERRIDE(observed.nozzle_temp_set, 0, 230, tick_count(1)); /* a change that is new to this page */
     tick_count(1);
     leave_hot();
     observed = before;

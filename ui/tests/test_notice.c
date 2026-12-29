@@ -178,8 +178,7 @@ static void test_interrupted_screen(void)
     int cwd = open(".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     FINISH_HANDLE(cwd, cwd >= 0 && !deneb_print_record_save(cwd, DENEB_PRINT_RECORD_INTERRUPTED, &record));
     assert(!notice_screen_pending());
-    state.print_interrupted = true;
-    EXPECT_AFTER(state.print_interrupted_known = true, !notice_screen_pending()); /* Only with a live service. */
+    EXPECT_INPUT(state.print_interrupted, true, state.print_interrupted_known = true, !notice_screen_pending()); /* Only with a live service. */
     EXPECT_AFTER(state.connected = true, notice_screen_pending());
 
     lv_obj_t *page = screen_notice.create();
@@ -200,11 +199,9 @@ static void test_interrupted_screen(void)
     /* A failed tap cannot dismiss the notice while the link is down or
      * the service is still reading the card after reconnecting. */
     EXPECT_AFTER(page = screen_notice.create(), !notice_screen_close_if_cleared());
-    state.connected = false;
-    EXPECT_AFTER(state.print_interrupted = false, !notice_screen_close_if_cleared());
+    EXPECT_INPUT(state.connected, false, state.print_interrupted = false, !notice_screen_close_if_cleared());
     send_reply(dismiss_button(page), -1, 3, 1);
-    state.print_interrupted_known = false;
-    EXPECT_AFTER(state.connected = true, !notice_screen_close_if_cleared());
+    EXPECT_INPUT(state.print_interrupted_known, false, state.connected = true, !notice_screen_close_if_cleared());
     send_reply(dismiss_button(page), -1, 4, 1);
     /* A confirmed clear closes the notice without another command. */
     EXPECT_AFTER(state.print_interrupted_known = true, notice_screen_close_if_cleared());
@@ -222,8 +219,7 @@ static void test_interrupted_screen(void)
 static void test_heat_off_screen(void)
 {
     EXPECT_AFTER(sends = pops = 0, !notice_screen_pending());
-    state.heat_off_id = 1000;
-    EXPECT_AFTER(state.connected = false, !notice_screen_pending());
+    EXPECT_INPUT(state.heat_off_id, 1000, state.connected = false, !notice_screen_pending());
     EXPECT_AFTER(state.connected = true, notice_screen_pending());
     lv_obj_t *page = screen_notice.create();
     assert(!strcmp(body_text(page, 0), locale_get("notice.heat_off_body")));
@@ -337,7 +333,7 @@ static void test_plate(void)
     assert(label_reads(msg, locale_get("status.wait")));
     EXPECT_CLICK(btn, !sends && !plate_screen_poll("plate.title") && pops == 1);
     state.connected = true;
-    EXPECT_AFTER(INPUT_STEP(state.last_update_ms, lv_tick_get(), screen_plate.refresh()), !lv_obj_is_disabled(btn));
+    EXPECT_INPUT(state.last_update_ms, lv_tick_get(), screen_plate.refresh(), !lv_obj_is_disabled(btn));
     expected_cmd = "PLATE_CLEAR";
     expected_args = "{\"id\":\"18446744073709551614\"}";
     send_reply(btn, -1, 1, 1);
