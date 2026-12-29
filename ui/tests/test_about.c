@@ -29,9 +29,7 @@ WRAP_HOST_CALL(FILE *, popen, const char *command, const char *mode)
                                                        "cat /sys/class/net/apcli0/address 2>/dev/null"), address);
     if (value)
         assert(fprintf(f, "%s\n", value) > 0);
-    else if (strstr(command, "uci ")) {
-        CHECK_THEN(fputs("uci: Entry not found\n", f) >= 0, command_status = 1 << 8);
-    }
+    else REQUIRE_BEFORE_IF(strstr(command, "uci "), fputs("uci: Entry not found\n", f) >= 0, command_status = 1 << 8);
     rewind(f);
     return f;
 }

@@ -1,5 +1,8 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-#include "../../common/tests/fixture_host.h"
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
+#include "../../common/tests/fixture_fd.h"
 #include "usb_import.h"
 #include "usb_media.h"
 #include "sd_card.h"
@@ -7,7 +10,7 @@
 #include "usb_stage_fixture.h"
 #include "fat_fixture.h"
 #include "pending_job_file.h"
-#include <dirent.h>
+#include <ftw.h>
 #include <sys/statvfs.h>
 
 /* Stand in for the detached mount and approved card. The child has no
@@ -98,8 +101,10 @@ static void request(char *cmd, const char *arg, int code)
     DRIVE_VALUE(reply[n], 0, FINISH_HANDLE(channel[0], !read(channel[0], reply, 1)));
 }
 
-static const char *listed_id(void)
+static const char *listed_id(const char *escaped_name)
 {
+    const char *prefix = fixture_text(192, "{\"files\":[{\"name\":\"%s\",\"bytes\":", escaped_name);
+    assert(!strncmp(reply, prefix, strlen(prefix)));
     FIXTURE_RESULT(const char *id, strstr(reply, "\"id\":\""), id);
     id += 6;
     return FIXTURE_REPLY(strspn(id, "0123456789abcdef") == 64 && id[64] == '"', id);
@@ -107,7 +112,7 @@ static const char *listed_id(void)
 
 FIXTURE_SEQUENCE(void select_job(char arg[194], const char *name), arg && name,
     request(LIST, "0\nParts/青", 0),
-    checked_text(arg, 194, "%.64s\nParts/青/%s", listed_id(), name))
+    checked_text(arg, 194, "%.64s\nParts/青/%s", listed_id(name), name))
 
 static void expect_full_page(const char *field, bool more)
 {
@@ -129,23 +134,20 @@ static void check_list(void)
     char too_long[132] = "0\n";
     memset(too_long + 2, 'a', 128);
     DRIVE_VALUE(too_long[130], 0, request(LIST, too_long, 4));
-    put("usb/wifi.json", "secret");
-    put("usb/notes.txt", "private");
-    put("usb/.private.gcode", "private");
-    put("usb/x\377.ufp", "?");
-    put("usb/no.gcode.bak", "private");
-    put("usb/home_and_center_head.gcode", "internal");
-    put("usb/MOVE_BUILDPLATE_DOWN.ufp", "internal");
-    put("usb/empty.gcode", "");
+    FOR_FIXTURE_ROWS(i, excluded, (const struct { const char *name, *text; }),
+        {"usb/wifi.json", "secret"}, {"usb/notes.txt", "private"}, {"usb/.private.gcode", "private"},
+        {"usb/x\377.ufp", "?"}, {"usb/no.gcode.bak", "private"},
+        {"usb/home_and_center_head.gcode", "internal"}, {"usb/MOVE_BUILDPLATE_DOWN.ufp", "internal"},
+        {"usb/empty.gcode", ""})
+        put(excluded[i].name, excluded[i].text);
     assert(!symlink("Parts", "usb/link") && !symlink("wifi.json", "usb/link.gcode"));
     AFTER_OK(mkfifo("usb/pipe.gcode", 0600), request(LIST, "0\n", 0));
     assert(!strcmp(reply, "{\"files\":[{\"name\":\"Parts\",\"folder\":true}],\"more\":false}"));
     request(LIST, "0\nlink", 4);
     request(LIST, "0\nParts", 0);
     assert(!strcmp(reply, "{\"files\":[{\"name\":\"青\",\"folder\":true}],\"more\":false}"));
-    EXPECT_EACH_TEXT(file, !unlink(file), "usb/wifi.json","usb/notes.txt","usb/.private.gcode","usb/x\377.ufp",
-        "usb/home_and_center_head.gcode","usb/MOVE_BUILDPLATE_DOWN.ufp",
-        "usb/no.gcode.bak","usb/empty.gcode","usb/link","usb/link.gcode","usb/pipe.gcode");
+    EXPECT_TABLE(i, excluded, !unlink(excluded[i].name));
+    EXPECT_EACH_TEXT(file, !unlink(file), "usb/link", "usb/link.gcode", "usb/pipe.gcode");
 
     /* The touchscreen list agrees: a .ufp counts by its saved .gcode
      * name. One folder and seven ordinary names fill exactly one page. */
@@ -183,24 +185,17 @@ static void check_list(void)
  * The paths checked below must account for the whole tree. */
 #define SPOOL DENEB_PRINT_JOB_SPOOL_DIR
 #define STAGED "local/" DENEB_PRINT_JOB_USB_STAGE_NAME "/" DENEB_PRINT_JOB_USB_STAGE_FILE
-static unsigned card_entries(const char *folder)
-{
-    FIXTURE_RESULT(DIR *dir, opendir(folder), dir);
-    unsigned count = 0;
-    errno = 0;
-    for (struct dirent *entry; (entry = readdir(dir));) {
-        if (!strcmp(entry->d_name, ".") || !strcmp(entry->d_name, ".."))
-            continue;
-        FIXTURE_LINE(name, 256, "%s/%s", folder, entry->d_name);
-        FIXTURE_OUTPUT(struct stat st, !lstat(name, &st));
-        assert(S_ISDIR(st.st_mode) || S_ISREG(st.st_mode));
-        ++count;
-        if (S_ISDIR(st.st_mode))
-            count += card_entries(name);
-        errno = 0;
-    }
-    return FIXTURE_REPLY(!errno && !closedir(dir), count);
-}
+
+static unsigned card_count;
+FIXTURE_MEASUREMENT(int count_entry(const char *name, const struct stat *st, int type, struct FTW *path),
+    FAIL_FIXTURE_IF(strlen(name) >= 256 || !(type == FTW_D || (path->level && type == FTW_F && S_ISREG(st->st_mode))),
+                    "unexpected card entry %s (type %d)\n", name, type),
+    ADVANCE_WHEN(path->level, card_count, 1),
+    0)
+
+FIXTURE_READING(unsigned card_entries(const char *folder),
+    card_count = 0,
+    FIXTURE_REPLY(!nftw(folder, count_entry, 4, FTW_PHYS), card_count))
 
 static void check_save(void)
 {
@@ -238,8 +233,7 @@ static void check_save(void)
     int start = checked_fd(deneb_pending_job_file_lock_empty_default());
     queue = QUEUE_TAKEN; request(SAVE, arg, 3);
     assert(!close(start));
-    queue = QUEUE_HELD;
-    assert(fixture_missing(SPOOL) || !card_entries(SPOOL));
+    DRIVE_VALUE(queue, QUEUE_HELD, assert(fixture_missing(SPOOL) || !card_entries(SPOOL)));
     WITH_OVERRIDE(no_space, true, false, request(SAVE, arg, 6));
     int lock = hold_exclusive(open(DENEB_PRINT_JOB_SPOOL_DIR, O_RDONLY | O_DIRECTORY));
     request(SAVE, arg, 3);
@@ -296,8 +290,8 @@ static void check_save(void)
 static void check_root(void)
 {
     CHECK_THEN(!rmdir("usb/Parts/青") && !rmdir("usb/Parts"), put("usb/a\"b.gcode", "G1 X7\n"));
-    EXPECT_AFTER(request(LIST, "0\n", 0), strstr(reply, "\"name\":\"a\\\"b.gcode\""));
-    char *arg = fixture_text(194, "%.64s\na\"b.gcode", listed_id());
+    request(LIST, "0\n", 0);
+    char *arg = fixture_text(194, "%.64s\na\"b.gcode", listed_id("a\\\"b.gcode"));
     EXPECT_AFTER(request(SAVE, arg, 0), !strcmp(reply, "{\"saved\":true,\"name\":\"a\\\"b.gcode\"}"));
     assert(!unlink("usb/a\"b.gcode") && !unlink(DENEB_PRINT_JOB_SPOOL_DIR "/a\"b.gcode"));
     assert(!rmdir(DENEB_PRINT_JOB_SPOOL_DIR));
@@ -312,9 +306,7 @@ int main(void)
     request(LIST, "0\n", 3);
     assert(!mkdir("local", 0700) && !mkdir("usb/Parts", 0700) && !mkdir("usb/Parts/青", 0700));
     WITH_OVERRIDE(busy, true, false, request(LIST, "0\n", 3));
-    check_list();
-    check_save();
-    check_root();
+    CHECK_FD_CASES(check_list, check_save, check_root);
     CLEAN_PATHS({unlink, "receipt"}, {unlink, "pending.json.lock"}, {rmdir, "local"}, {rmdir, "usb"},
                 {chdir, ".."}, {rmdir, dir});
     return 0;

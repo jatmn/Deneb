@@ -28,14 +28,14 @@ bad_digest=("${fixture[@]}")
 bad_digest[2]=$(printf '%064d' 0)
 reject verify_archive "${bad_digest[@]}" 352441c2 "$tmp/test.img"
 # Distinguish missing fields (usage) from a rejection by check_ram.
-reject_ram() {
-    local status=0 expected=$1 reason=$2
-    shift 2
-    ( verify_archive "${ram[@]}" "$@" ) 2>"$tmp/error" || status=$?
-    if [[ $status != "$expected" ]] || ! grep -Fq "$reason" "$tmp/error"; then
-        fail "expected verifier exit $expected with $reason (got $status)"
+reject_archive() {
+    local status=0 expected=$1 reason=$2 error=$3 message=$4
+    ( verify_archive "${@:5}" ) 2>"$error" || status=$?
+    if [[ $status != "$expected" ]] || ! grep -Fq "$reason" "$error"; then
+        fail "${message:-expected verifier exit $expected with $reason (got $status)}"
     fi
 }
+reject_ram() { reject_archive "$1" "$2" "$tmp/error" '' "${ram[@]}" "${@:3}"; }
 reject_ram 2 'usage:' 352441c2 "$sha"
 reject_ram 2 'usage:' 3 352441c2
 reject_ram 2 'usage:' 3 352441c2 "$sha" extra
@@ -65,7 +65,8 @@ echo 'PASS: recovery file and exact CRC-32 and SHA-256 checks'
 # A synthetic stock payload, with markers on both sides of the overlay
 # boundary. Never use or retain any printer data in this test.
 cd "$tmp"
-put_byte() { printf %s "$3" | dd of="$1" bs=1 seek="$2" conv=notrunc status=none; }
+put_byte() { dd of="$1" bs=1 count=1 seek="$2" conv=notrunc status=none <<< "$3"; }
+restore_byte() { dd if="$1" of="$2" bs=1 count=1 skip="$3" seek="$3" conv=notrunc status=none; }
 truncate -s 21233843 omega2.bin
 put_byte omega2.bin 21233663 K
 put_byte omega2.bin 21233664 T
@@ -140,31 +141,31 @@ for marker in X Z; do
     [[ $(tail -n1 log) == 'payload=changed_to_stock Previous firmware payload differed. Boot unverified.' ]]
 done
 put_byte before.bin $((0x1490000 - 1)) K
+cp before.bin after.bin
 for offset in 0 89 178; do
-    cp before.bin after.bin
     put_byte after.bin "$((0x1490000 + offset))" X
     reject_dump 'readback firmware payload differs' --compare-preboot
     compare_flash "$tmp" before.bin after.bin --compare-flash > log
     [[ $(tail -n1 log) == 'prefix=unchanged Stock already matched. No write shown.' ]]
+    restore_byte before.bin after.bin "$((0x1490000 + offset))"
 done
 echo 'PASS: preboot comparison includes exactly the full stock payload'
 
 # At this point before.bin matches stock. Vary the two intervals independently.
 cp before.bin preboot.bin
-cp preboot.bin after.bin
 put_byte before.bin $((0x148ffff)) X
 put_byte after.bin $((0x1490000 + 178)) X
 verify_archive "${stock[@]}" --compare-sequence stock.img before.bin preboot.bin after.bin > log
 grep -Fxq 'PREBOOT to AFTER  trailer=changed overlay_tail=unchanged' log
 [[ $(tail -n1 log) == 'payload=changed_to_stock Previous firmware payload differed. Boot unverified.' ]]
 
-cp preboot.bin before.bin
+restore_byte preboot.bin before.bin $((0x148ffff))
 put_byte before.bin $((0x1490000 + 178)) X
 put_byte after.bin $((0x1f80000 - 1)) X
 compare_sequence > log
 grep -Fxq 'PREBOOT to AFTER  trailer=changed overlay_tail=changed' log
 [[ $(tail -n1 log) == "$trailer_only" ]]
-cp preboot.bin before.bin
+restore_byte preboot.bin before.bin $((0x1490000 + 178))
 cp preboot.bin after.bin
 compare_sequence > log
 grep -Fxq 'PREBOOT to AFTER  trailer=unchanged overlay_tail=unchanged' log
@@ -197,7 +198,6 @@ rm preboot.bin
 echo 'PASS: full preboot payload, post-boot prefix and overlay changes across three captures'
 
 for offset in 0 0x30000 0x4ffff 0x50000 0x148ffff 0x1f80000 0x1ffffff; do
-    cp before.bin after.bin
     put_byte after.bin "$((offset))" X
     if ((offset < 0x50000)); then
         reject_both 'bootloader, environment or factory data differs'
@@ -206,6 +206,7 @@ for offset in 0 0x30000 0x4ffff 0x50000 0x148ffff 0x1f80000 0x1ffffff; do
     else
         reject_both 'user partition differs'
     fi
+    restore_byte before.bin after.bin "$((offset))"
 done
 for bytes in 33554431 33554433; do
     truncate -s "$bytes" after.bin
@@ -221,11 +222,8 @@ for mode in --compare-flash --compare-preboot --compare-sequence; do
     expected=2
     if [[ $mode == --compare-sequence ]]; then expected=3; fi
     for count in "$((expected - 1))" "$((expected + 1))"; do
-        status=0
-        ( verify_archive "${stock[@]}" "$mode" stock.img "${dumps[@]:0:count}" ) 2>error || status=$?
-        if [[ $status != 2 ]] || ! grep -Fq 'usage:' error; then
-            fail "$mode expected usage for $count dump arguments"
-        fi
+        reject_archive 2 'usage:' error "$mode expected usage for $count dump arguments" \
+            "${stock[@]}" "$mode" stock.img "${dumps[@]:0:count}"
     done
 done
 for mode in --compare-flash --compare-preboot; do

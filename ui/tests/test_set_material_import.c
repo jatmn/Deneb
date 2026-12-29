@@ -44,8 +44,7 @@ usb_import_result_t usb_import_materials(usb_material_import_t *result)
 
 int deneb_sd_acquire(deneb_sd_lease_t *lease)
 {
-    assert(pthread_equal(pthread_self(), ui_thread));
-    RETURN_ERROR_IF(lease_fails, -1);
+    CHECK_THEN(pthread_equal(pthread_self(), ui_thread), RETURN_ERROR_IF(lease_fails, -1));
     lease->volume = checked_fd(open(".", O_RDONLY | O_DIRECTORY | O_CLOEXEC));
     COUNT_EVENT(leases, return 0);
 }
@@ -68,12 +67,10 @@ static void release_reply(void)
 
 FIXTURE_PROBE(const char *shown(void), lv_label_get_text(status_label))
 
-static void start_import(const usb_material_import_t *reply)
-{
-    next_reply = *reply;
+FIXTURE_SEQUENCE(void start_import(const usb_material_import_t *reply), reply,
+    next_reply = *reply,
     EXPECT_AFTER(import_material_cb(NULL), import_timer && !strcmp(shown(), locale_get("material.importing")));
-    WITH_FIXTURE_LOCK(lock, WAIT_WHILE_LOCKED(lock, changed, !reading));
-}
+    WITH_FIXTURE_LOCK(lock, WAIT_WHILE_LOCKED(lock, changed, !reading)))
 
 /* Tap Import, let the child answer, and run the save timer once. */
 static void import_once(const usb_material_import_t *reply)
@@ -81,8 +78,7 @@ static void import_once(const usb_material_import_t *reply)
     start_import(reply);
     EXPECT_AFTER(save_usb_materials(import_timer), import_timer && atomic_load(&import_state) == IMPORT_READING);
     EXPECT_AFTER(release_reply(), atomic_load(&import_state) == IMPORT_READ);
-    save_usb_materials(import_timer);
-    assert(!import_timer && atomic_load(&import_state) == IMPORT_IDLE && !leases);
+    EXPECT_AFTER(save_usb_materials(import_timer), !import_timer && atomic_load(&import_state) == IMPORT_IDLE && !leases);
     EXPECT_RANGE(size_t, i, 0, sizeof(import_reply), !((const unsigned char *)&import_reply)[i]);
 }
 
@@ -280,8 +276,7 @@ int main(void)
     reply.records[0] = sample(7, "Sample", 1);
     reply.records[1] = sample(8, "Sample", 1);
     WITH_OVERRIDE(lost_after, "profiles/10000000-0000-0000-0000-000000000007.json", NULL, import_once(&reply));
-    char none[] = "0";
-    assert(!locale_format_s(expected, sizeof(expected), "material.import_stopped_fmt", none));
+    FIXTURE_RESULT(char none[], "0", !locale_format_s(expected, sizeof(expected), "material.import_stopped_fmt", none));
     assert(!strcmp(shown(), expected) && !saved(8));
 
     /* One import at a time. */

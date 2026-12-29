@@ -30,9 +30,8 @@ static unsigned hidden_uploads(bool files)
     unsigned count = 0;
     DIR *dir = opendir(DENEB_PRINT_JOB_SPOOL_DIR);
     for (struct dirent *e; dir && (e = readdir(dir));) {
-        char *path = fixture_text(512, DENEB_PRINT_JOB_SPOOL_DIR "/%s/job", e->d_name);
         if (e->d_name[0] == '.' && strcmp(e->d_name, ".") && strcmp(e->d_name, "..") &&
-            (!files || !access(path, F_OK)))
+            (!files || !access(fixture_text(512, DENEB_PRINT_JOB_SPOOL_DIR "/%s/job", e->d_name), F_OK)))
             ++count;
     }
     if (dir) closedir(dir);
@@ -106,8 +105,7 @@ static void expect_status(int fd, const char *status)
 {
     /* Collection has already written the complete status line. */
     FIXTURE_MESSAGE(line, 1024, n, "HTTP/1.1 %s\r\n", status);
-    char buf[sizeof(line)];
-    assert(recv(fd, buf, n, MSG_WAITALL | MSG_DONTWAIT) == n && !memcmp(buf, line, n));
+    FIXTURE_OUTPUT(char buf[sizeof(line)], recv(fd, buf, n, MSG_WAITALL | MSG_DONTWAIT) == n && !memcmp(buf, line, n));
     EXPECT_RESULT(close(fd), 0, !deneb_background_action_running("lock"));
 }
 
@@ -178,8 +176,7 @@ static void receive(api_print_upload_t *upload, const char *path, int expected_e
     atomic_bool cancelled = false;
     FIXTURE_INIT(http_response_t, resp, api_http_response_init);
     int rc = api_print_job_prepare_upload("body", path, upload, &resp, &cancelled);
-    assert(expected_error ? rc < 0 && resp.status_code == expected_error : rc == 0);
-    free(resp.body);
+    CHECK_THEN(expected_error ? rc < 0 && resp.status_code == expected_error : rc == 0, free(resp.body));
 }
 
 static void check_ufp_space(unsigned blocks, bool enough)
@@ -196,8 +193,7 @@ static void check_ufp_space(unsigned blocks, bool enough)
     CHECK_THEN(!mkdir("card", 0700), storage_fd = checked_fd(open("card", O_RDONLY | O_DIRECTORY | O_CLOEXEC)));
     api_print_upload_t upload;
     SAMPLE_PAIR(free_blocks, blocks, extracts, 0);
-    receive(&upload, "multipart", enough ? 400 : 507);
-    assert(extracts == (enough ? 1u : 0u));
+    EXPECT_AFTER(receive(&upload, "multipart", enough ? 400 : 507), extracts == (enough ? 1u : 0u));
     EXPECT_AFTER(api_upload_spool_release(&upload), !close(storage_fd) && !unlink("multipart"));
     assert(!rmdir(DENEB_PRINT_JOB_SPOOL_DIR) && !rmdir("card"));
 }
@@ -374,8 +370,7 @@ static void next_upload(void)
 {
     api_print_upload_t upload;
     /* The card has room only once no leftover file is on it. */
-    leftovers_fill_card = true;
-    receive(&upload, "next", 0);
+    DRIVE_VALUE(leftovers_fill_card, true, receive(&upload, "next", 0));
     EXPECT_AFTER(leftovers_fill_card = false, api_upload_spool_publish(&upload) == UPLOAD_PUBLISHED);
     api_upload_spool_release(&upload);
     EXPECT_AFTER(expect_file(NEXT, "; next\n"), !unlink(NEXT));
@@ -397,8 +392,7 @@ static void check_interrupted(enum crash step, bool existing)
         crash_at(ROLLED_BACK);
         _exit(1);
     }
-    expect_child_exit(api, 0);
-    assert(!access("replacement", F_OK));
+    EXPECT_AFTER(expect_child_exit(api, 0), !access("replacement", F_OK));
     const char *saved = step == PUBLISHED ? NEW_JOB : existing ? OLD_JOB : NULL;
     assert(hidden_uploads(false) == (step != BEFORE_FOLDER));
     assert(hidden_uploads(true) == ((step >= PARTIAL_FILE && step <= STAGED) ||
@@ -564,15 +558,13 @@ int main(void)
 #endif
     /* The file fits at preflight but the reserve is gone after copying.
      * The commit wrapper aborts if any attempt reaches the print service. */
-    consume_space = true;
-    DRIVE_VALUE(free_blocks, RESERVE_BLOCKS + 1, stage(pair));
+    DRIVE_PAIR(consume_space, true, free_blocks, RESERVE_BLOCKS + 1, stage(pair));
     DRIVE_TEXT(partial, preparation.upload->request->upload_path, collect());
     EXPECT_AFTER(expect_status(pair[1], "507 Insufficient Storage"), fixture_missing(partial));
     assert(!rmdir(DENEB_PRINT_JOB_SPOOL_DIR));
 
     /* Disconnect once the worker has staged the file but before collection. */
-    consume_space = false;
-    DRIVE_VALUE(free_blocks, RESERVE_BLOCKS + 1, stage(pair));
+    DRIVE_PAIR(consume_space, false, free_blocks, RESERVE_BLOCKS + 1, stage(pair));
     fixture_format(partial, "%s", preparation.upload->request->upload_path);
     EXPECT_AFTER(close_client(pair[0]), preparation.upload->client_fd == -1 && atomic_load(&preparation.cancelled));
     EXPECT_TRANSITION(deneb_background_action_running("lock") && !access(partial, F_OK), collect(), fixture_missing(partial));

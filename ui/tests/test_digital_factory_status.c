@@ -18,10 +18,8 @@ static uint32_t read_tick(void)
 
 WRAP_HOST_CALL(int, system, const char *command)
 {
-    assert(bridge_is_busy());
-    REJECT_FRAGMENTS(command, " enable", " start", "deneb-df-pair-request");
-    const char *api = strstr(command, "/usr/bin/deneb-api");
-    assert(api && !strstr(api + 1, "/usr/bin/deneb-api"));
+    CHECK_THEN(bridge_is_busy(), REJECT_FRAGMENTS(command, " enable", " start", "deneb-df-pair-request"));
+    FIXTURE_RESULT(const char *api, strstr(command, "/usr/bin/deneb-api"), api && !strstr(api + 1, "/usr/bin/deneb-api"));
     if (strstr(command, "/usr/bin/deneb-api digital-factory connect ")) {
         REJECT_FRAGMENTS(command, "uci", "/etc/init.d/", "digital-factory disconnect ");
         EXPECT_TEXT_EQ(api, "/usr/bin/deneb-api digital-factory connect --timeout 35; then mkdir lock.unconfirmed; fi) &");
@@ -76,13 +74,11 @@ static void write_live_report(void)
     live_report = hold_exclusive(open(DF_STATUS_FILE, O_RDONLY | O_CLOEXEC));
 }
 
-static void expect_status(uint32_t at, bool can_connect, bool can_disconnect,
-                          const char *label, off_t lookup_calls)
-{
-    EXPECT_INPUT(tick, at, refresh_status(), lv_obj_is_disabled(connect_button) == !can_connect);
+FIXTURE_SEQUENCE(void expect_status(uint32_t at, bool can_connect, bool can_disconnect,
+        const char *label, off_t lookup_calls), label && connect_button && disconnect_button,
+    EXPECT_INPUT(tick, at, refresh_status(), lv_obj_is_disabled(connect_button) == !can_connect),
     EXPECT_FLAG(lv_obj_is_disabled(disconnect_button), !can_disconnect, label_reads(status_label, label));
-    EXPECT_PATH_INFO("uci-calls", calls, calls.st_size == lookup_calls);
-}
+    EXPECT_PATH_INFO("uci-calls", calls, calls.st_size == lookup_calls))
 
 #define EXPECT_BLOCKED_DISCONNECT(commands) \
     EXPECT_CLICK(confirm_button, lv_obj_is_disabled(confirm_button) && manual_commands == (commands))
@@ -116,16 +112,14 @@ static void check_connect_timeout(void)
         else
             publish_status("state=enter_pin pin=4321\n");
         EXPECT_AFTER(refresh_status(), label_reads(status_label, i ? "Connected" : "PIN: 4321"));
-        assert(lv_obj_is_disabled(connect_button) == (i != 0));
-        publish_status("state=reconnecting\n");
+        CHECK_THEN(lv_obj_is_disabled(connect_button) == (i != 0), publish_status("state=reconnecting\n"));
         EXPECT_AFTER(refresh_status(), label_reads(status_label, locale_get("digital_factory.status_reconnecting")));
     }
 
     /* A confirmed Disconnect also retires the failed Connect request. */
     send_click(connect_button);
     EXPECT_AFTER(refresh_status(), label_reads(status_label, "Request unconfirmed"));
-    run_worker = false;
-    DRIVE_VALUE(launch_result, 0, send_click(disconnect_button));
+    DRIVE_PAIR(run_worker, false, launch_result, 0, send_click(disconnect_button));
     EXPECT_CLICK(confirm_button, bridge_is_busy());
     EXPECT_AFTER(publish_status("state=disconnected\n"), !rmdir(DF_LOCK_DIR));
     EXPECT_AFTER(refresh_status(), label_reads(status_label, locale_get("digital_factory.status_disconnected")));

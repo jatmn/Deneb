@@ -4,26 +4,20 @@
 #include "../../common/tests/fixture_host.h"
 #include "release_check.h"
 
-static deneb_release_result_t parse(const char *reply, size_t length, const char *installed,
-                                    char stable[DENEB_RELEASE_SIZE])
-{
-    memset(stable, 'x', DENEB_RELEASE_SIZE);
-    return deneb_release_parse(reply, length, installed, stable);
-}
+FIXTURE_READING(deneb_release_result_t parse(const char *reply, size_t length, const char *installed,
+                                              char stable[DENEB_RELEASE_SIZE]),
+    memset(stable, 'x', DENEB_RELEASE_SIZE),
+    deneb_release_parse(reply, length, installed, stable))
 
-static deneb_release_result_t parse_text(const char *reply, const char *installed,
-                                         char stable[DENEB_RELEASE_SIZE])
-{
-    return parse(reply, strlen(reply), installed, stable);
-}
+FIXTURE_PROBE(deneb_release_result_t parse_text(const char *reply, const char *installed,
+                                                char stable[DENEB_RELEASE_SIZE]),
+    parse(reply, strlen(reply), installed, stable))
 
 /* A refused reply shows no version. */
-static void refused(const char *reply, size_t length)
-{
-    char stable[DENEB_RELEASE_SIZE];
+FIXTURE_SEQUENCE(void refused(const char *reply, size_t length), length <= INT_MAX,
+    char stable[DENEB_RELEASE_SIZE],
     FAIL_FIXTURE_IF(parse(reply, length, "1.0.0", stable) != DENEB_RELEASE_FAILED || stable[0],
-                    "accepted reply of %zu bytes: %.*s\n", length, (int)length, reply ? reply : "(null)");
-}
+                    "accepted reply of %zu bytes: %.*s\n", length, (int)length, reply ? reply : "(null)"))
 
 static void valid_replies(void)
 {
@@ -100,20 +94,15 @@ static void hostile_replies(void)
     refused(edge, 40);
 }
 
-static void expect_comparison(const char *version, const char *installed, deneb_release_result_t expected)
-{
-    char reply[40], stable[DENEB_RELEASE_SIZE];
-    int n = fixture_length(reply, "%s\n200", version);
-    deneb_release_result_t result = parse(reply, (size_t)n, installed, stable);
-    FAIL_FIXTURE_IF(result != expected || !memchr(stable, 0, sizeof(stable)) || strcmp(stable, version),
-                    "stable %s installed %s: %d\n", version, installed, (int)result);
-}
+FIXTURE_SEQUENCE(void expect_comparison(const char *version, const char *installed, deneb_release_result_t expected),
+    version && strlen(version) < DENEB_RELEASE_SIZE,
+    FIXTURE_MESSAGE(reply, 40, n, "%s\n200", version),
+    char stable[DENEB_RELEASE_SIZE];
+    EXPECT_TEXT_RESULT(stable, expected, version, parse(reply, (size_t)n, installed, stable)))
 
-static void expect_order(const char *newer, const char *older)
-{
-    expect_comparison(newer, older, DENEB_RELEASE_NEWER);
-    expect_comparison(older, newer, DENEB_RELEASE_CURRENT);
-}
+FIXTURE_SEQUENCE(void expect_order(const char *newer, const char *older), newer && older && strcmp(newer, older),
+    expect_comparison(newer, older, DENEB_RELEASE_NEWER),
+    expect_comparison(older, newer, DENEB_RELEASE_CURRENT))
 
 static void comparisons(void)
 {

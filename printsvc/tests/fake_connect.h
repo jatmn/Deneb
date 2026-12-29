@@ -259,7 +259,7 @@ static void fake_write(fake_connect_t *f, const char *text)
         CHECK_THEN(f->on_way < sizeof(f->way) / sizeof(f->way[0]), f->way[f->on_way].due = fake_now_ms + f->late);
         DRIVE_TEXT(f->way[f->on_way++].text, text, return);
     }
-    assert(write(f->fd, text, strlen(text)) == (ssize_t)strlen(text));
+    controller_report(f->fd, text);
 }
 
 static void fake_answer(fake_connect_t *f, const char *report, char code, unsigned number)
@@ -269,8 +269,7 @@ static void fake_answer(fake_connect_t *f, const char *report, char code, unsign
                           15 - (f->moves ? f->moves : f->moving));
     unsigned check = deneb_crc8((const unsigned char *)reply, 5);
     if (code == 'r' && f->bent) {
-        f->bent--;
-        check ^= 1;
+        ADVANCE_THEN(f->bent, -1, check ^= 1);
     }
     fixture_format(line, "%s\n%s%02X\n", report, reply, check);
     if (code == 'o' && f->mute && f->taken == f->mute) {
@@ -292,8 +291,7 @@ static void fake_refuse(fake_connect_t *f, const char *reason, unsigned a, unsig
     char report[128];
     fixture_format(report, "\nProtoError:%s%u%s\n", reason, a, b < 256 ? fixture_text(5, ",%u", b) : "");
     if (f->garbled) {
-        f->garbled--;
-        *strchr(report, ':') = '?';
+        ADVANCE_THEN(f->garbled, -1, *strchr(report, ':') = '?');
     }
     f->got = 0;
     f->read += f->flushed < f->len - f->read ? f->flushed : f->len - f->read;
@@ -310,11 +308,9 @@ static void fake_take(fake_connect_t *f, const char *line)
     char report[128];
     unsigned number = f->next;
     f->next = (f->next + 1) % 255;
-    f->taken++;
-    f->heard_ms = fake_now_ms;
-    if (strcmp(line, "M105") && strcmp(line, "M114") && strcmp(line, "M115")) {
-        CHECK_THEN(f->count < sizeof(f->log) / sizeof(f->log[0]), fixture_format(f->log[f->count++], "%s", line));
-    }
+    COUNT_EVENT(f->taken, f->heard_ms = fake_now_ms);
+    REQUIRE_BEFORE_IF(strcmp(line, "M105") && strcmp(line, "M114") && strcmp(line, "M115"),
+        f->count < sizeof(f->log) / sizeof(f->log[0]), fixture_format(f->log[f->count++], "%s", line));
     if (!strncmp(line, "M203", 4))
         (void)fake_word(line, 'E', &f->feeder_limit);
     bool slow = fake_waits(line);
@@ -370,9 +366,9 @@ static void fake_byte(fake_connect_t *f, unsigned char byte)
 /* Carry the packets of the service to it, except for what gets lost. */
 static void fake_carry(fake_connect_t *f)
 {
-    ssize_t n;
-    while ((n = read(f->fd, f->wire + f->wired, sizeof(f->wire) - f->wired)) > 0) {
-        f->wired += (size_t)n;
+    size_t n;
+    while ((n = controller_read(f->fd, f->wire + f->wired, sizeof(f->wire) - f->wired))) {
+        f->wired += n;
         for (;;) {
             size_t start = 0;
             while (start < f->wired && f->wire[start] == 0xff)
@@ -380,16 +376,15 @@ static void fake_carry(fake_connect_t *f)
             if (f->wired < start + 2 || f->wired < start + f->wire[start + 1] + 4u)
                 break;
             size_t size = f->wire[start + 1], all = start + size + 4;
-            unsigned char *packet = f->wire + start - 2;
+            unsigned char *packet = FIXTURE_REPLY(start >= 2, f->wire + start - 2);
             char line[256];
-            CHECK_THEN(start >= 2, COPY_RECORD(line, packet + 4, size, '\0'));
+            COPY_RECORD(line, packet + 4, size, '\0');
             bool lost = fake_loses(f, &f->lost, line);
             f->packets++;
             bool hit = !f->hit ? f->bad && !strcmp(line, f->bad) :
                 f->packets == f->hit || (f->packets > f->hit && packet[2] == f->hit_number);
             if (hit && f->copies) {
-                f->copies--;
-                SAMPLE_FIELDS(*f, hit_number, packet[2], hit_size, size + 6);
+                ADVANCE_THEN(f->copies, -1, SAMPLE_FIELDS(*f, hit_number, packet[2], hit_size, size + 6));
                 lost |= !f->hit_bits;
                 packet[f->hit_byte % (size + 6)] ^= f->hit_bits;
             }
@@ -400,7 +395,6 @@ static void fake_carry(fake_connect_t *f)
             memmove(f->wire, f->wire + all, f->wired);
         }
     }
-    assert(n < 0 && errno == EAGAIN);
 }
 
 /* Like the published firmware: with a hot nozzle or plate and no command for five
@@ -422,7 +416,7 @@ static void fake_serve(fake_connect_t *f)
     if (f->moving && fake_now_ms >= f->arrives)
         fake_arrive(f);
     while (f->on_way && fake_now_ms >= f->way[0].due) {
-        assert(write(f->fd, f->way[0].text, strlen(f->way[0].text)) > 0);
+        CHECK_THEN(*f->way[0].text, controller_report(f->fd, f->way[0].text));
         memmove(f->way, f->way + 1, --f->on_way * sizeof(f->way[0]));
     }
     fake_carry(f);
@@ -430,8 +424,7 @@ static void fake_serve(fake_connect_t *f)
         if (f->busy_until && fake_now_ms < f->busy_until)
             break;
         if (f->busy_until) {
-            f->busy_until = 0;
-            DRIVE_VALUE(f->heard_ms, fake_now_ms, fake_write(f, f->held));
+            DRIVE_PAIR(f->busy_until, 0, f->heard_ms, fake_now_ms, fake_write(f, f->held));
         }
         if (f->read == f->len)
             break;
@@ -439,8 +432,7 @@ static void fake_serve(fake_connect_t *f)
     }
     f->len -= f->read;
     memmove(f->in, f->in + f->read, f->len);
-    f->read = 0;
-    SAMPLE_WHEN(f->busy_until && f->len > 127, f->len, 127);
+    DRIVE_VALUE(f->read, 0, SAMPLE_WHEN(f->busy_until && f->len > 127, f->len, 127));
     if (!f->busy_until)
         fake_watch(f);
 }
@@ -450,10 +442,9 @@ static void fake_serve(fake_connect_t *f)
 static void fake_restart(fake_connect_t *f)
 {
     static const char started[] = "echo:Marlin started\n";
-    while (read(f->fd, f->wire, sizeof(f->wire)) > 0) {
+    while (controller_read(f->fd, f->wire, sizeof(f->wire))) {
     }
-    f->wired = 0;
-    memset(f->pos, 0, sizeof(f->pos));
+    DRIVE_VALUE(f->wired, 0, memset(f->pos, 0, sizeof(f->pos)));
     memset(f->goal, 0, sizeof(f->goal));
     memset(f->steps, 0, sizeof(f->steps));
     memset(f->offset, 0, sizeof(f->offset));
@@ -462,8 +453,7 @@ static void fake_restart(fake_connect_t *f)
     f->heard_ms = fake_now_ms;
     f->len = f->got = f->next = f->moves = 0;
     f->busy_until = 0;
-    f->target[FAKE_NOZZLE] = f->target[FAKE_BED] = 0;
-    fake_write(f, started);
+    DRIVE_VALUE(f->target[FAKE_NOZZLE], f->target[FAKE_BED] = 0, fake_write(f, started));
 }
 
 /* Heaters that work: the readings reach their targets at once. */
@@ -512,15 +502,21 @@ static void fake_settings(const char *older)
 static fake_connect_t f = {.fd = -1};
 static deneb_print_service_t svc;
 
+static inline const char *fake_last(void)
+{
+    assert(f.count && f.count <= sizeof(f.log) / sizeof(*f.log));
+    return f.log[f.count - 1];
+}
+
 static void fake_start(void)
 {
     assert(f.fd == -1);
     f = (fake_connect_t){.current = {24, 24}, .feed = 1500, .feeder_limit = 45,
                          .flushed = 127, .heard_ms = fake_now_ms};
     deneb_print_service_init(&svc);
-    FIXTURE_SOCKET_PAIR(wire, SOCK_STREAM | SOCK_NONBLOCK);
-    attach_controller(&svc, wire[0]);
-    f.fd = wire[1];
+    int fd;
+    f.fd = open_controller_peer(&fd);
+    attach_controller(&svc, fd);
 }
 
 FIXTURE_PROBE(bool fake_link_open(void), f.fd >= 0 && f.fd != svc.serial.fd)
@@ -535,9 +531,7 @@ FIXTURE_SEQUENCE(void fake_turn(long long ms), fake_link_open(),
     fake_poll(ms),
     fake_serve(&f))
 
-FIXTURE_SEQUENCE(void fake_stop(void), fake_link_open(),
-    EXPECT_AFTER(deneb_print_service_close(&svc), svc.serial.fd < 0 && !svc.serial_ready && svc.job_stream.fd < 0),
-    AFTER_OK(close(f.fd), f.fd = -1))
+FIXTURE_ACTION(void fake_stop(void), fake_link_open(), close_controller_pair(&svc, &f.fd))
 
 /* A replay owns one service and peer until its block ends, including on
  * continue. Keep explicit stops when switching peers within one replay. */

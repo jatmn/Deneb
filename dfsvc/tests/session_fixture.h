@@ -17,8 +17,7 @@ static void connect_while_connected(void)
     FILE *fp = fopen(DF_STATUS_FILE, "r");
     bool reported = fp != NULL;
     if (reported) {
-        SAMPLE_WHEN(!fgets(state, sizeof(state), fp), state[0], '\0');
-        assert(!fclose(fp));
+        EXPECT_AFTER(SAMPLE_WHEN(!fgets(state, sizeof(state), fp), state[0], '\0'), !fclose(fp));
     }
     if (!connect_phase && !strcmp(state, "state=connected\n")) {
         create_pair_request();

@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #include "material_browser.h"
+#include "../../common/tests/fixture_fd.h"
 #include "print_preview.h"
 #include "sd_card.h"
 #include "settings_fixture.h"
@@ -12,9 +13,7 @@ static size_t catalog_peak, fail_size;
 
 WRAP_HOST_CALL(void *, realloc, void *old, size_t bytes)
 {
-    if (bytes == fail_size && fail_size) {
-        DRIVE_VALUE(fail_size, 0, return NULL);
-    }
+    DRIVE_WHEN(bytes == fail_size && fail_size, fail_size, 0, return NULL);
     SAMPLE_WHEN(bytes > catalog_peak, catalog_peak, bytes);
     return __real_realloc(old, bytes);
 }
@@ -64,13 +63,11 @@ static bool browser_current(const deneb_material_record_t *entry)
     return dir && deneb_material_catalog_finish(dir, &lease);
 }
 
-static unsigned find_brand(const material_browser_t *b, const char *brand)
-{
-    unsigned i = 0;
+FIXTURE_MEASUREMENT(unsigned find_brand(const material_browser_t *b, const char *brand),
+    unsigned i = 0,
     while (i < b->count && strcmp(b->entries[i].brand, brand))
-        ++i;
-    return FIXTURE_REPLY(i < b->count, i);
-}
+        ++i,
+    FIXTURE_REPLY(i < b->count, i))
 
 FIXTURE_PROBE(int store_xml(deneb_material_record_t *saved),
     deneb_material_catalog_store_file("fixture.xml", "profiles", TEXT_BUFFER(saved->guid), &saved->version))
@@ -87,8 +84,7 @@ static void add_material(const char *color)
         assert(store_xml(&saved) < 0);
         CHECK_THEN(!leases && !rmdir("profiles"), card_current = true);
     }
-    assert(!store_xml(&saved));
-    assert(!leases && !strcmp(saved.guid, id) && saved.version == 1);
+    EXPECT_RESULT(store_xml(&saved), 0, !leases && !strcmp(saved.guid, id) && saved.version == 1);
 }
 
 static void catalog_row(const char *guid, int version, const char *brand)
@@ -339,14 +335,12 @@ static void use_path(bool here)
 }
 
 /* NULL leaves the nozzle record alone and "" explicitly clears it. */
-static void expect_material_save(const char *guid, const char *nozzle, bool commit)
-{
-    char expected[256];
+FIXTURE_SEQUENCE(void expect_material_save(const char *guid, const char *nozzle, bool commit), guid,
+    char expected[256],
     const char *record = nozzle ? fixture_text(96, "-P set deneb.system.nozzle_material_guid=%s\n", nozzle) : "";
     fixture_format(expected, "-P set deneb.system.material_guid=%s\n%s%s",
                    guid, record, commit ? "-p commit deneb\n" : "");
-    EXPECT_AFTER(EXPECT_FILE_TEXT("uci.log", 256, expected), !unlink("uci.log"));
-}
+    EXPECT_AFTER(EXPECT_FILE_TEXT("uci.log", 256, expected), !unlink("uci.log")))
 
 /* The save faults capture the staging directory. The picker supplies a prior selection. */
 static const char material_uci[] =
@@ -443,10 +437,9 @@ static void test_material_save(const material_browser_t *b, const deneb_material
     use_path(false);
 }
 
-static void label_row(unsigned n, const char *brand, const char *type, const char *color)
-{
-    write_profile("w", fixture_text(64, "%08x-0000-0000-0000-00000000000b", n), 1, brand, type, color);
-}
+FIXTURE_ACTION(void label_row(unsigned n, const char *brand, const char *type, const char *color),
+    brand && type && color,
+    write_profile("w", fixture_text(64, "%08x-0000-0000-0000-00000000000b", n), 1, brand, type, color))
 
 /* Every row at the current level, across all pages. A row is never blank,
  * a page never exceeds its bound and rows keep the catalog order. */
@@ -480,8 +473,7 @@ static unsigned open_row(material_browser_t *b, const char *name, unsigned occur
             continue;
         if (b->depth == 2)
             return rows[i].index;
-        b->filter[b->depth++] = rows[i].index;
-        DRIVE_VALUE(b->page[b->depth], 0, return rows[i].index);
+        DRIVE_PAIR(b->filter[b->depth++], rows[i].index, b->page[b->depth], 0, return rows[i].index);
     }
     assert(!"row not found");
     return 0;
@@ -589,11 +581,9 @@ static void check_identity_record(const char *guid)
     assert(!leases);
 }
 
-static void write_incomplete(unsigned number, char suffix, const char *name)
-{
+FIXTURE_ACTION(void write_incomplete(unsigned number, char suffix, const char *name), name,
     put_format("fixture.xml", "w", "<GUID>%08x-0000-0000-0000-00000000000%c</GUID><version>1</version>"
-               "<name>%s</name>", number, suffix, name);
-}
+               "<name>%s</name>", number, suffix, name))
 
 /* A profile without a brand, type or color name is stored by identity
  * only. It never makes a blank row or splits a group, and a newer
@@ -608,8 +598,7 @@ static void test_incomplete_names(void)
         "<brand>Acme</brand><material></material><color>Blue</color>",
     ) {
         write_incomplete(i, 'c', fixtures[i]);
-        deneb_material_record_t saved;
-        assert(!store_xml(&saved));
+        FIXTURE_OUTPUT(deneb_material_record_t saved, !store_xml(&saved));
         check_identity_record(saved.guid);
         /* The installed USB import parses in a child and stores the record. */
         write_incomplete(i, 'd', fixtures[i]);
@@ -701,8 +690,7 @@ int main(void)
     EXPECT_AFTER(browser_load(&b), b.unavailable && !leases && b.count == deneb_print_profile_material_choice_count());
     EXPECT_AFTER(card_current = true, deneb_material_catalog_lookup(id, &rejected) && !leases);
     EXPECT_AFTER(card_current = true, deneb_material_catalog_build_response(NULL, 0, "profiles", &stock, &length) < 0);
-    assert(!stock && !leases);
-    SAMPLE_PAIR(change_on_close, false, card_current, true);
+    CHECK_THEN(!stock && !leases, SAMPLE_PAIR(change_on_close, false, card_current, true));
     fail_after_profile = true;
     EXPECT_AFTER(browser_load(&b), b.unavailable && !fail_after_profile && !fail_next_read && !leases && !b.limited);
     expect_builtin_order(&b);
@@ -730,13 +718,7 @@ int main(void)
     EXPECT_RESULT(unlink(record), 0, !symlink("../fixture.xml", record));
     FIXTURE_OUTPUT(deneb_material_record_t item, deneb_material_catalog_lookup(id, &item));
     assert(!unlink(record) && !rmdir("profiles") && !unlink("fixture.xml"));
-    test_material_identity();
-    test_print_temperature();
-    test_newer_builtin();
-    test_full_catalog();
-    test_catalog_guid_limit();
-    test_grouping_and_order();
-    test_incomplete_names();
-    test_many_profiles();
+    CHECK_FD_CASES(test_material_identity, test_print_temperature, test_newer_builtin, test_full_catalog,
+                   test_catalog_guid_limit, test_grouping_and_order, test_incomplete_names, test_many_profiles);
     return finish_workdir("/", directory, NULL);
 }

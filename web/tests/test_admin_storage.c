@@ -107,8 +107,7 @@ static void check_files(void)
     EXPECT_AFTER(api_print_job_release_upload(&saved), !flock(writer, LOCK_EX | LOCK_NB) && !close(writer));
     DRIVE_VALUE(during_read, READ_ERROR, inspect(resp.file_request, 503));
     DRIVE_VALUE(during_read, LOST_APPROVAL, inspect(resp.file_request, 409));
-    approved = true;
-    DRIVE_VALUE(during_read, SPOOL_REPLACED, inspect(resp.file_request, 409));
+    DRIVE_PAIR(approved, true, during_read, SPOOL_REPLACED, inspect(resp.file_request, 409));
     EXPECT_RESULT(rmdir(DENEB_PRINT_JOB_SPOOL_NAME), 0, !rename("old-spool", DENEB_PRINT_JOB_SPOOL_NAME));
     DRIVE_VALUE(during_read, NORMAL, assert(!access(path, F_OK)));
     resp.admin_action = ADMIN_REMOVE;
@@ -151,8 +150,7 @@ static void check_storage(unsigned blocks, const char *expected)
 {
     http_request_t req = { .method = "GET", .image_https = 1 };
     FIXTURE_INIT(http_response_t, resp, api_http_response_init);
-    free_blocks = blocks;
-    acquisitions = readings = 0;
+    SAMPLE_PAIR(free_blocks, blocks, acquisitions, readings = 0);
     EXPECT_AFTER(api_admin_storage_get(&req, &resp), resp.admin_action == ADMIN_STORAGE && !acquisitions);
     EXPECT_AFTER(read_storage(&resp), acquisitions == 1 && readings == !lease_result);
     EXPECT_FLAG(volume < 0, true, resp.body);

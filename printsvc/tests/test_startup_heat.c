@@ -5,6 +5,7 @@
  * confirmed that the heaters are off. */
 #define FAKE_EMPTY_QUEUE
 #include "fake_connect.h"
+#include "../../common/tests/fixture_fd.h"
 
 
 /* As main() starts it, with a controller that has counted this far. */
@@ -15,8 +16,7 @@ static void start(unsigned next, double nozzle, double bed)
     DRIVE_VALUE(f.target[FAKE_BED], bed, fake_heat(&f)); /* a cold one stays at room temperature */
     SAMPLE_FIELDS(svc, startup_heat_off, true, flow.unsynced, 1);
     svc.plate_directory = "."; /* an interrupted print is still on the plate */
-    svc.status.plate_id = 7;
-    svc.startup_status_probe_pending = svc.firmware_probe_pending = 1;
+    SAMPLE_PAIR(svc.status.plate_id, 7, svc.startup_status_probe_pending, svc.firmware_probe_pending = 1);
 }
 
 /* The answers that let somebody restart the printer, format the card or take
@@ -155,8 +155,7 @@ static void test_trouble(void)
         for (size_t i = 0; i < 2 * commands; ++i) {
             start(37, 210, 60);
             f.bad = bad[i / 2];
-            f.moves = full ? 15 : 0;
-            *(i % 2 ? &f.unheard : &f.lost) = trials[trial].losses;
+            SAMPLE_PAIR(f.moves, full ? 15 : 0, *(i % 2 ? &f.unheard : &f.lost), trials[trial].losses);
             wait_off(full ? 3000 : 30000);
             if (full)
                 assert(f.count == 3 && !strcmp(f.log[0], "M104 S0") &&
@@ -175,9 +174,8 @@ static void test_loss_at_the_limit(void)
         start(37, 210, 60);
         f.bad = "M104 S0";
         f.lost = 1000;
-        while (svc.heat_off.tries < DENEB_FLOW_RESEND_ATTEMPT_LIMIT ||
-               fake_now_ms + 10 - svc.heat_off.tried_ms < 3000)
-            fake_turn(10);
+        ADVANCE_WHILE(fake_now_ms, svc.heat_off.tries < DENEB_FLOW_RESEND_ATTEMPT_LIMIT ||
+               fake_now_ms + 10 - svc.heat_off.tried_ms < 3000, fake_turn(10));
         svc.last_status_probe_ms = 0; /* the next request is due now */
         f.bad = bad[i / 2];
         f.lost = i % 2 ? 0 : 1;
@@ -222,11 +220,7 @@ static void test_fault(void)
 
 int main(void)
 {
-    test_start();
-    test_garbled_number();
-    test_trouble();
-    test_loss_at_the_limit();
-    test_silent_controller();
-    test_fault();
+    CHECK_FD_CASES(test_start, test_garbled_number, test_trouble, test_loss_at_the_limit, test_silent_controller,
+                   test_fault);
     return 0;
 }

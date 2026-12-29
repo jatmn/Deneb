@@ -261,8 +261,7 @@ make_raw_kernel > "$clean_kernel"
 make_dtb "$clean_dtb" "$clean_dts" "$clean_img"
 
 # Confirm stand-in dtc enforces exact -I dtb -O dts -- FILE mode.
-"$fake_dtc" -I dts -O dtb -- "$clean_dtb" >/dev/null 2>&1 &&
-    fail_policy_check 'stand-in dtc accepted swapped -I/-O arguments'
+expect_failure 'stand-in dtc accepted swapped -I/-O arguments' "$fake_dtc" -I dts -O dtb -- "$clean_dtb" >/dev/null
 printf 'PASS: stand-in dtc rejects wrong -I/-O mode\n'
 
 expect_pass "clean RAM-boot image and printer DTB" --image "$clean_img" --dtb "$clean_dtb"
@@ -326,12 +325,15 @@ reject_kernel() {
 }
 
 # Driver markers must stand alone in the kernel, before the appended DTB.
+# Keep each altered kernel four-byte aligned.
+without_marker() {
+    local padding
+    printf -v padding '%*s' "${#1}" ''
+    LC_ALL=C sed "s/$1/$padding/" "$clean_kernel"
+}
 for marker in fb_ili9341 ilitek,ili9341 deneb-splash-v2 i2c-mt7621 edt_ft5x06 edt,edt-ft5406 evdev gpio-export; do
     diagnostic="lacks built-in driver marker $marker"
-    printf -v padding '%*s' "${#marker}" ''
-    reject_kernel missing "kernel without $marker" "$diagnostic" sed "s/$marker/$padding/" "$clean_kernel"
-
-    # Keep the synthetic kernel four-byte aligned.
+    reject_kernel missing "kernel without $marker" "$diagnostic" without_marker "$marker"
     reject_kernel longer "kernel with only ${marker}_bad" "$diagnostic" sed "s/$marker/${marker}_bad/" "$clean_kernel"
 done
 
@@ -391,27 +393,11 @@ test_dts_mutation() {
     expect_fail "download with $1" "$2" --image "$img_mut" --embedded-dtb
 }
 
-# Each row supplies a case name, an expected diagnostic and a literal sed
-# edit. Keep the table off the checker's stdin so it cannot consume cases.
-test_dts_edits() {
-    local label pattern edit
-    while IFS='|' read -r label pattern edit; do
-        test_dts_mutation "$label" "$pattern" sed "$edit" </dev/null
-    done
-}
-
-test_dts_mutation "wrong root compatible" 'does not start with "ultimaker,um2-connect"' \
-    sed 's/ultimaker,um2-connect/onion,omega2p/'
-
-test_dts_mutation "present /keys node" "forbidden /keys node is present" \
-    sed '/model = /a \	keys {\n\t\tcompatible = "gpio-keys";\n\t};'
-
 # Remove only the protection belonging to the selected partition.
 unprotect_partition() {
     awk -v label="label = \"$1\";" 'index($0, label) { in_p=1 } in_p && /read-only;/ { in_p=0; next } { print }' "$2"
 }
 test_dts_mutation "writable firmware partition" "partition@50000 (firmware) is not marked read-only" unprotect_partition firmware
-test_dts_mutation "upstream 0x1fb0000 firmware size" "partition@50000 reg is" sed 's/0x1f30000/0x1fb0000/'
 test_dts_mutation "writable user partition" "partition@1f80000 (user) is not marked read-only" unprotect_partition user
 
 for node in ethernet@10100000 esw@10110000; do
@@ -438,7 +424,7 @@ expect_fail "installed kernel missing despite linked ELF" "missing or empty raw 
     "${installed_args[@]}" --kernel "$tmp/kernel/vmlinux"
 expect_fail "installed kernel from Linux link step" "ELF magic" \
     "${installed_args[@]}" --kernel "$tmp/kernel/linux-6.12/vmlinux"
-LC_ALL=C sed 's/smaps_rollup/            /' "$clean_kernel" > "$tmp/kernel/vmlinux"
+without_marker smaps_rollup > "$tmp/kernel/vmlinux"
 expect_pass "installed board without preview sampler" "${installed_args[@]}" --kernel "$tmp/kernel/vmlinux"
 expect_fail "installed components with RAM image" "usage:" "${installed_args[@]}" --image "$clean_img" --kernel "$clean_kernel"
 # The installable image writes to the firmware partition and to nothing else.
@@ -476,7 +462,7 @@ mutate_board "$tmp/installed.dts" "$tmp/asserted.dtb" '' sed '/avr-reset {/,/};/
 expect_fail "installed board asserting reset" "must be <0>" \
     --installed-components --kernel "$clean_kernel" --dtb "$tmp/asserted.dtb"
 for marker in ralink,rt5350-eth ralink,rt3050-esw smaps_rollup; do
-    LC_ALL=C sed "s/$marker/$(printf '%*s' "${#marker}" '')/" "$clean_kernel" > "$tmp/missing.kernel"
+    without_marker "$marker" > "$tmp/missing.kernel"
     cat -- "$tmp/missing.kernel" "$tmp/wired.dtb" > "$tmp/wired.bin"
     expect_fail "wired preview without $marker" "lacks built-in driver marker $marker" "${wired_args[@]}"
     if [[ $marker != smaps_rollup ]]; then
@@ -493,20 +479,6 @@ for node in ethernet@10100000 esw@10110000; do
     expect_fail "wired preview with disabled $node" "/$node is not okay" "${wired_args[@]}"
 done
 
-test_dts_mutation "present spidev@1 node" "spidev@1 node present" \
-    awk '/spi@b00 \{/ { print; print "\t\t\tspidev@1 { compatible = \"linux,spidev\"; reg = <0x01>; };"; next } { print }'
-
-test_dts_edits <<'EDITS'
-wrong touch interrupt trigger|interrupts is not <16 IRQ_TYPE_EDGE_FALLING>|s/interrupts = <0x10 0x02>;/interrupts = <0x10 0x01>;/
-wrong touch interrupt-parent phandle|interrupt-parent does not match|s/interrupt-parent = <0x07>;/interrupt-parent = <0x99>;/
-missing GPIO interrupt controller|GPIO interrupt controller missing|/interrupt-controller;/d
-wrong GPIO compatible|missing or disabled MT7621 GPIO controller|s/mediatek,mt7621-gpio/mediatek,mt7621-gpio-bad/
-disabled GPIO controller|missing or disabled MT7621 GPIO controller|/gpio@600 {/a status = "disabled";
-bank 2 pin 16|interrupts is not <16 IRQ_TYPE_EDGE_FALLING>|s/interrupts = <0x10 /interrupts = <0x50 /
-disabled I2C bus|disabled MT7621 I2C controller|/i2c@900 {/,/touchscreen@38 {/s/"okay"/"disabled"/
-disabled touch|disabled touch controller|/touchscreen@38 {/a status = "disabled";
-EDITS
-
 for axis in x y; do
     test_dts_mutation "wrong raw $axis size" "touchscreen-size-$axis must be" \
         sed "s/touchscreen-size-$axis = .*;/touchscreen-size-$axis = <0>;/"
@@ -515,37 +487,45 @@ for prop in touchscreen-swapped-x-y touchscreen-inverted-x touchscreen-inverted-
     test_dts_mutation "touch $prop" "touchscreen@38 unexpected $prop" sed "/touchscreen@38 {/a $prop;"
 done
 
-test_dts_mutation "missing display" "missing or disabled ILI9341" sed '/display@1 {/,/};/d'
-
 for prop in reg spi-max-frequency dc-gpios reset-gpios buswidth rotate txbuflen init; do
     test_dts_mutation "wrong panel $prop" "display@1 $prop must be" \
         sed "/display@1 {/,/};/s/$prop = .*;/$prop = <0>;/"
 done
-test_dts_mutation "inversion off" "display@1 init must be" sed 's/0x1000021/0x1000020/'
-test_dts_mutation "missing BGR setting" "requires bgr" sed '/bgr;/d'
 for prop in spi-cpha spi-cpol led-gpios; do
     test_dts_mutation "panel $prop" "unexpected $prop" sed "/display@1 {/a $prop;"
 done
-
-test_dts_edits <<'EDITS'
-disabled exports|missing or disabled gpio-export|/gpio-export {/a status = "disabled";
-wrong button name|must export deneb-reset|s/deneb-reset/reset/
-backlight on buzzer|backlight gpios must be|s/0x07 19 0/0x07 18 0/
-button active low|reset-button gpios must be|s/0x07 38 0/0x07 38 1/
-missing initial backlight|gpio-export,output must be|/gpio-export,output/d
-EDITS
-
-for value in ' = <0>' ''; do
-    test_dts_mutation "invalid initial backlight" "gpio-export,output must be" sed "s/output = <1>;/output$value;/"
-done
-test_dts_mutation "button driven low" "reset button must be input only" \
-    sed '/reset-button {/a gpio-export,output = <0>;'
 
 for node in backlight reset-button; do
     test_dts_mutation "mutable $node direction" "direction must be fixed" \
         sed "/$node {/a gpio-export,direction_may_change;"
 done
-test_dts_edits <<'EDITS'
+# One independent edit per board. Keep the case list off the checker's stdin.
+while IFS='|' read -r label pattern edit; do
+    test_dts_mutation "$label" "$pattern" sed "$edit" </dev/null
+done <<'EDITS'
+wrong root compatible|does not start with "ultimaker,um2-connect"|s/ultimaker,um2-connect/onion,omega2p/
+present /keys node|forbidden /keys node is present|/model = /a \	keys {\n\t\tcompatible = "gpio-keys";\n\t};
+upstream 0x1fb0000 firmware size|partition@50000 reg is|s/0x1f30000/0x1fb0000/
+present spidev@1 node|spidev@1 node present|/spi@b00 {/a \			spidev@1 { compatible = "linux,spidev"; reg = <0x01>; };
+wrong touch interrupt trigger|interrupts is not <16 IRQ_TYPE_EDGE_FALLING>|s/interrupts = <0x10 0x02>;/interrupts = <0x10 0x01>;/
+wrong touch interrupt-parent phandle|interrupt-parent does not match|s/interrupt-parent = <0x07>;/interrupt-parent = <0x99>;/
+missing GPIO interrupt controller|GPIO interrupt controller missing|/interrupt-controller;/d
+wrong GPIO compatible|missing or disabled MT7621 GPIO controller|s/mediatek,mt7621-gpio/mediatek,mt7621-gpio-bad/
+disabled GPIO controller|missing or disabled MT7621 GPIO controller|/gpio@600 {/a status = "disabled";
+bank 2 pin 16|interrupts is not <16 IRQ_TYPE_EDGE_FALLING>|s/interrupts = <0x10 /interrupts = <0x50 /
+disabled I2C bus|disabled MT7621 I2C controller|/i2c@900 {/,/touchscreen@38 {/s/"okay"/"disabled"/
+disabled touch|disabled touch controller|/touchscreen@38 {/a status = "disabled";
+missing display|missing or disabled ILI9341|/display@1 {/,/};/d
+inversion off|display@1 init must be|s/0x1000021/0x1000020/
+missing BGR setting|requires bgr|/bgr;/d
+disabled exports|missing or disabled gpio-export|/gpio-export {/a status = "disabled";
+wrong button name|must export deneb-reset|s/deneb-reset/reset/
+backlight on buzzer|backlight gpios must be|s/0x07 19 0/0x07 18 0/
+button active low|reset-button gpios must be|s/0x07 38 0/0x07 38 1/
+missing initial backlight|gpio-export,output must be|/gpio-export,output/d
+invalid initial backlight|gpio-export,output must be|s/output = <1>;/output = <0>;/
+invalid initial backlight|gpio-export,output must be|s/output = <1>;/output;/
+button driven low|reset button must be input only|/reset-button {/a gpio-export,output = <0>;
 extra buzzer consumer|unexpected GPIO consumer|/leds {/a buzzer-gpios = <0x07 18 0>;
 backlight claimed as IRQ|unexpected GPIO interrupt parent|/leds {/a interrupt-parent = <0x07>; interrupts = <19 2>;
 buzzer claimed as extended IRQ|unexpected interrupts-extended|/leds {/a interrupts-extended = <0x07 18 2>;

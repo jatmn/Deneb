@@ -30,8 +30,7 @@ static void read_point(lv_indev_t *device STUB_UNUSED, lv_indev_data_t *data)
 static void flush(lv_display_t *display, const lv_area_t *area, uint8_t *pixels)
 {
     if (!area->x1 && !area->y1) {
-        frames++;
-        memcpy(&pixel, pixels, sizeof(pixel));
+        COUNT_EVENT(frames, memcpy(&pixel, pixels, sizeof(pixel)));
     }
     lv_display_flush_ready(display);
 }
@@ -88,8 +87,7 @@ int main(void)
     status.bed_temp_cur = 23;
     EXPECT_AFTER(page = "app.name", advance(60000) == first);
     EXPECT_AFTER(page = "notice.title", advance(250) == 0xffff);
-    strcpy(status.current_req, "Prepare");
-    EXPECT_AFTER(page = "menu.status", advance(180000) == 0xffff && taps == 1);
+    DRIVE_TEXT(status.current_req, "Prepare", EXPECT_AFTER(page = "menu.status", advance(180000) == 0xffff && taps == 1));
 
     /* A finished job retains Complete even after both heaters cool. */
     strcpy(status.current_req, DENEB_PRINT_REQ_COMPLETE);

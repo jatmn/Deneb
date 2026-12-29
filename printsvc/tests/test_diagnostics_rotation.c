@@ -42,28 +42,26 @@ static void emit_fault(unsigned int line, const char *detail)
 FIXTURE_READING(struct stat log_stat(const char *path),
     FIXTURE_OUTPUT(struct stat st = {0}, !stat(path, &st) || errno == ENOENT), st)
 
-FIXTURE_PROBE(int log_contains(const char *path, const char *fragment),
-    fixture_contains(path, fragment, true))
+#define LOG_RECORDS(path, ...) fixture_contains((path), true, (fixture_marker_t[]){__VA_ARGS__, {0}})
+FIXTURE_PROBE(int log_contains(const char *path, const char *fragment), LOG_RECORDS(path, {fragment}))
 
 static void remove_log(const char *path)
 {
     EXPECT_WHEN(unlink(path) != 0, errno == ENOENT);
 }
 
-static void close_primary(const char *other)
-{
-    deneb_diagnostics_log_close();
+FIXTURE_SEQUENCE(void close_primary(const char *other), other,
+    deneb_diagnostics_log_close(),
     remove_log(PRIMARY);
-    remove_log(other);
-}
+    remove_log(other))
 
 /* Numbered records of `width` bytes, including the newline. */
 static void write_records(const char *path, unsigned int count, size_t width)
 {
     FIXTURE_OUTPUT(char line[1024], width > 8 && width <= sizeof(line));
     FILE *file = fixture_stream(path, "w");
+    FILL_RECORD(line, 'x', width - 1, '\n');
     for (unsigned int i = 0; i < count; i++) {
-        FILL_RECORD(line, 'x', width - 1, '\n');
         FIXTURE_RESULT(int n, snprintf(line, width, "L%05u ", i), n > 0 && (size_t)n < width);
         EXPECT_AFTER(line[n] = 'x', fwrite(line, 1, width, file) == width);
     }
@@ -78,7 +76,7 @@ static int first_record(const char *path)
     int first = -1;
     int previous = -1;
     while (fgets(line, sizeof(line), file)) {
-        assert(line[strlen(line) - 1] == '\n');
+        assert(line[0] && line[strlen(line) - 1] == '\n');
         unsigned int index;
         if (line[0] == 'L') {
             EXPECT_RESULT(sscanf(line, "L%u ", &index), 1, (int)index > previous);
@@ -115,9 +113,9 @@ static void test_continuous_rotation(const char *path, const char *archive)
     assert(rotations >= 3);
     EXPECT_FLAG(log_contains(path, "native.jobLine=4000 "), true, !log_contains(archive, "original fault"));
     EXPECT_AFTER(deneb_diagnostics_log_close(), deneb_diagnostics_log_open(NULL) == 0);
-    EXPECT_AFTER(emit_fault(4001, "fault after restart"), log_contains(path, "native.jobLine=4000 "));
-    EXPECT_FLAG(log_contains(path, "fault after restart"), true, log_stat(archive).st_ino == previous_inode);
-    deneb_diagnostics_log_close();
+    emit_fault(4001, "fault after restart");
+    assert(LOG_RECORDS(path, {"native.jobLine=4000 "}, {"fault after restart"}));
+    CHECK_THEN(log_stat(archive).st_ino == previous_inode, deneb_diagnostics_log_close());
     printf("%s: rotations=%u peak_managed_bytes=%lld\n",
            path, rotations, (long long)high_water);
     remove_log(path);
@@ -183,8 +181,7 @@ static void test_clip_boundaries(void)
     /* The cut lands exactly after a newline, behind an incomplete record. */
     write_records(PRIMARY, 600, 1024);
     FILE *tail = fixture_stream(PRIMARY, "a");
-    EXPECT_RANGE(unsigned int, i, 0, 1024, fputc('y', tail) == 'y');
-    assert(fclose(tail) == 0);
+    EXPECT_AFTER(EXPECT_RANGE(unsigned int, i, 0, 1024, fputc('y', tail) == 'y'), fclose(tail) == 0);
     EXPECT_RESULT(deneb_diagnostics_log_open(NULL), 0, first_record(PRIMARY) == 601 - (LIMIT / 2) / 1024);
     deneb_diagnostics_log_close();
 
@@ -199,41 +196,37 @@ static void test_clip_boundaries(void)
     close_primary(PRIMARY PREVIOUS);
 }
 
+static void fail_clip_write(const char *path, unsigned records, int fail_at, off_t truncate_to)
+{
+    write_records(path, records, 1000);
+    pwrite_calls = 0;
+    WITH_OVERRIDE(pwrite_fail_at, fail_at, 0,
+        EXPECT_AFTER(pwrite_fail_truncate_to = truncate_to, deneb_diagnostics_log_open(NULL) == 0));
+    pwrite_fail_truncate_to = -1;
+    EXPECT_FLAG(pwrite_calls >= fail_at, true, log_stat(path).st_size <= LIMIT / 2);
+    assert(log_stat(PRIMARY).st_size + log_stat(PRIMARY PREVIOUS).st_size <= LIMIT);
+    assert(!log_stat(FALLBACK).st_ino);
+    (void)first_record(path);
+    EXPECT_AFTER(deneb_diagnostics_log_close(), deneb_diagnostics_log_open(NULL) == 0);
+    (void)first_record(PRIMARY);
+    close_primary(PRIMARY PREVIOUS);
+    remove_log(FALLBACK);
+}
+
 static void test_clip_failure(void)
 {
-    FOR_FIXTURE_ROWS(i, cases, (static const struct {
-        const char *path;
-        unsigned int records;
-        int fail_at;
-        off_t truncate_to;
-    }),
-        { PRIMARY, 1200, 1, -1 },            /* above 1 MiB, nothing moved */
-        { PRIMARY, 900, 200, -1 },           /* part of the kept window moved */
-        { PRIMARY, 900, 200, 500000 },       /* moved, then shrunk externally */
-        { PRIMARY PREVIOUS, 700, 200, -1 },  /* previous generation */
-    ) {
-        write_records(cases[i].path, cases[i].records, 1000);
-        pwrite_calls = 0;
-        WITH_OVERRIDE(pwrite_fail_at, cases[i].fail_at, 0,
-            EXPECT_AFTER(pwrite_fail_truncate_to = cases[i].truncate_to, deneb_diagnostics_log_open(NULL) == 0));
-        pwrite_fail_truncate_to = -1;
-        EXPECT_FLAG(pwrite_calls >= cases[i].fail_at, true, log_stat(cases[i].path).st_size <= LIMIT / 2);
-        assert(log_stat(PRIMARY).st_size + log_stat(PRIMARY PREVIOUS).st_size <= LIMIT);
-        assert(!log_stat(FALLBACK).st_ino);
-        (void)first_record(cases[i].path);
-        EXPECT_AFTER(deneb_diagnostics_log_close(), deneb_diagnostics_log_open(NULL) == 0);
-        (void)first_record(PRIMARY);
-        close_primary(PRIMARY PREVIOUS);
-        remove_log(FALLBACK);
-    }
+    fail_clip_write(PRIMARY, 1200, 1, -1);            /* above 1 MiB, nothing moved */
+    fail_clip_write(PRIMARY, 900, 200, -1);           /* part of the kept window moved */
+    fail_clip_write(PRIMARY, 900, 200, 500000);       /* moved, then shrunk externally */
+    fail_clip_write(PRIMARY PREVIOUS, 700, 200, -1);  /* previous generation */
 
     /* A shrink before any record moved keeps the complete records left. */
     write_records(PRIMARY, 900, 1000);
     pread_truncate_to = 256 * 1000;
     EXPECT_RESULT(deneb_diagnostics_log_open(NULL), 0, pread_truncate_to < 0);
     assert(!log_stat(FALLBACK).st_ino);
-    EXPECT_RESULT(first_record(PRIMARY), 0, log_contains(PRIMARY, "L00255 "));
-    CHECK_THEN(!log_contains(PRIMARY, "L00256 "), close_primary(FALLBACK));
+    EXPECT_RESULT(first_record(PRIMARY), 0, LOG_RECORDS(PRIMARY, {"L00255 "}, {"L00256 ", .absent = true}));
+    close_primary(FALLBACK);
 }
 
 static void test_oversize_in_place(void)
@@ -249,8 +242,9 @@ static void test_oversize_in_place(void)
     /* An existing writable file can be compacted without a directory entry. */
     assert(chmod("primary", 0500) == 0);
     EXPECT_RESULT(deneb_diagnostics_log_open(NULL), 0, log_stat(PRIMARY).st_ino == before.st_ino);
-    EXPECT_FLAG(log_stat(PRIMARY).st_size <= LIMIT / 2, true, log_contains(PRIMARY, "most recent complete fault"));
-    CHECK_THEN(!log_contains(PRIMARY, "interrupted legacy record"), deneb_diagnostics_log_close());
+    assert(log_stat(PRIMARY).st_size <= LIMIT / 2);
+    CHECK_THEN(LOG_RECORDS(PRIMARY, {"most recent complete fault"}, {"interrupted legacy record", .absent = true}),
+               deneb_diagnostics_log_close());
     AFTER_OK(chmod("primary", 0700), remove_log(PRIMARY));
 }
 
@@ -277,8 +271,8 @@ static void test_write_failure(void)
     limit_writes((rlim_t)log_stat(FALLBACK).st_size);
     emit_fault(10, "fault while fallback cannot write");
     AFTER_OK(setrlimit(RLIMIT_FSIZE, &saved), expect_recovery(PRIMARY, 11, "fault after storage recovers"));
-    assert(!log_contains(FALLBACK, "fault after storage recovers"));
-    CHECK_THEN(!log_contains(FALLBACK, "fault while fallback cannot write"), deneb_diagnostics_log_close());
+    CHECK_THEN(LOG_RECORDS(FALLBACK, {"fault after storage recovers", .absent = true},
+                           {"fault while fallback cannot write", .absent = true}), deneb_diagnostics_log_close());
 
     AFTER_OK(deneb_diagnostics_log_open(NULL), emit_fault(12, "fault after reopening primary"));
     CHECK_THEN(log_contains(PRIMARY, "fault after reopening primary"), close_primary(FALLBACK));
@@ -294,16 +288,14 @@ static void test_copytruncate_and_short_write(void)
     off_t boundary = log_stat(PRIMARY).st_size;
     struct rlimit saved = limit_writes((rlim_t)boundary + 8);
     /* Leave the monotonic clock unchanged so the byte counter is stale. */
-    emit_fault(5, "fault during short write");
-    assert(setrlimit(RLIMIT_FSIZE, &saved) == 0);
+    EXPECT_AFTER(emit_fault(5, "fault during short write"), setrlimit(RLIMIT_FSIZE, &saved) == 0);
     EXPECT_RESULT(log_stat(PRIMARY).st_size, boundary, log_contains(PRIMARY, "last complete line after truncation"));
 
     /* A stopped process may have left part of an event on an earlier run. */
     EXPECT_AFTER(put_text(PRIMARY, "a", "interrupted diagnostic"), deneb_diagnostics_log_open(NULL) == 0);
     emit_fault(6, "fault after short write and reopen");
-    assert(log_contains(PRIMARY, "last complete line after truncation"));
-    assert(log_contains(PRIMARY, "fault after short write and reopen"));
-    CHECK_THEN(!log_contains(PRIMARY, "interrupted diagnostic"), close_primary(FALLBACK));
+    CHECK_THEN(LOG_RECORDS(PRIMARY, {"last complete line after truncation"}, {"fault after short write and reopen"},
+                           {"interrupted diagnostic", .absent = true}), close_primary(FALLBACK));
 }
 
 static void test_custom_write_failure(void)
@@ -325,14 +317,9 @@ int main(void)
     EXPECT_RESULT(chdir(dir), 0, mkdir("fallback", 0700) == 0);
     test_continuous_rotation(FALLBACK, FALLBACK PREVIOUS);
     AFTER_OK(mkdir("primary", 0700), test_continuous_rotation(PRIMARY, PRIMARY PREVIOUS));
-    test_legacy_and_external_rotation();
-    test_oversize_in_place();
-    test_write_failure();
-    test_copytruncate_and_short_write();
-    test_custom_write_failure();
-    test_external_truncate_near_limit();
-    test_clip_boundaries();
-    test_clip_failure();
+    CHECK_FD_CASES(test_legacy_and_external_rotation, test_oversize_in_place, test_write_failure,
+                   test_copytruncate_and_short_write, test_custom_write_failure, test_external_truncate_near_limit,
+                   test_clip_boundaries, test_clip_failure);
     CLEAN_PATHS({rmdir, "primary"}, {rmdir, "fallback"});
     EXPECT_RESULT(chdir("/"), 0, rmdir(dir) == 0);
     return 0;

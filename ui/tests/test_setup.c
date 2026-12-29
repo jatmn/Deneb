@@ -51,8 +51,7 @@ int backend_send_gcode(const char *gcode)
 {
     assert(light_calls < 2 && gcode && strlen(gcode) < sizeof(light_command[0]));
     memcpy(light_command[light_calls], gcode, strlen(gcode) + 1);
-    ++light_calls;
-    RETURN_ERROR_IF(light_calls == lost_light_call, DENEB_COMMAND_UNCONFIRMED);
+    COUNT_EVENT(light_calls, RETURN_ERROR_IF(light_calls == lost_light_call, DENEB_COMMAND_UNCONFIRMED));
     return light_calls == reject_light_call ? -1 : 0;
 }
 
@@ -86,9 +85,7 @@ WRAP_HOST_CALL(int, fsync, int fd)
     if (interrupt_sync && (st.st_mode & S_IFMT) == interrupt_sync)
         _exit(0); /* Lose the UI process before it can roll back the marker. */
     if (fail_sync && (st.st_mode & S_IFMT) == fail_sync) {
-        if (skip_first_sync) {
-            DRIVE_VALUE(skip_first_sync, false, return __real_fsync(fd));
-        }
+        DRIVE_WHEN(skip_first_sync, skip_first_sync, false, return __real_fsync(fd));
         DRIVE_VALUE(fail_sync, 0, return fail_syscall(EIO));
     }
     return __real_fsync(fd);
@@ -332,17 +329,15 @@ typedef struct {
     lv_obj_t *slider, *on, *off, *label;
 } light_page_t;
 
-static light_page_t open_light(void)
-{
-    screen_mgr_push(&screen_frame_lighting);
-    WITH_WIDGET(page, front_page(), buttons, 1);
-    return (light_page_t){
+FIXTURE_MEASUREMENT(light_page_t open_light(void),
+    screen_mgr_push(&screen_frame_lighting),
+    WITH_WIDGET(page, front_page(), buttons, 1),
+    ((light_page_t){
         .slider = row_item(page, 0, 1),
         .on = child_at(buttons, 0),
         .off = child_at(buttons, 1),
         .label = row_item(page, 2, 0),
-    };
-}
+    }))
 
 static void choose_light(bool success)
 {
@@ -384,8 +379,7 @@ static void check_restored_settings(const char *nozzle_size, const char *command
 static const char *restart_mode;
 void backend_poll(void)
 {
-    bool defaults = !strcmp(restart_mode, "--defaults");
-    assert(!strcmp(locale_current(), defaults ? "en" : "nl"));
+    FIXTURE_RESULT(bool defaults, !strcmp(restart_mode, "--defaults"), !strcmp(locale_current(), defaults ? "en" : "nl"));
     if (defaults || !strcmp(restart_mode, "--unfinished")) {
         CHECK_THEN(deneb_setup_active() && screen_mgr_depth() == 1, check_message(locale_get("setup.intro")));
     } else if (!strcmp(restart_mode, "--finished")) {
@@ -406,8 +400,7 @@ static void test_lost_light_command(void)
     /* Lose the manual Off reply, then the startup restoration reply.
      * In both cases the pending timer must stop until the user acts. */
     for (int startup = 0; startup <= 1; ++startup) {
-        light_calls = 0;
-        DRIVE_VALUE(lost_light_call, 1, frame_lighting_schedule_saved_apply());
+        DRIVE_PAIR(light_calls, 0, lost_light_call, 1, frame_lighting_schedule_saved_apply());
         if (!startup)
             send_click(page.off);
         advance_light_startup();
@@ -484,12 +477,10 @@ static void review_nozzle(lv_obj_t *button, bool confirm, const char *expected)
     EXPECT_WHEN(strcmp(expected, "0.6 mm"), fixture_missing("deneb.system.nozzle_size"));
 }
 
-static void check_storage_message(deneb_sd_state_t card, const char *message)
-{
-    DRIVE_VALUE(media, card, click(-1, "Next"));
+FIXTURE_SEQUENCE(void check_storage_message(deneb_sd_state_t card, const char *message), message,
+    DRIVE_VALUE(media, card, click(-1, "Next")),
     check_message(message);
-    click(-2, "Back");
-}
+    click(-2, "Back"))
 
 static void test_setup(void)
 {
@@ -665,10 +656,7 @@ int main(int argc, char **argv)
     test_confirmation_race();
     init_graphics();
     EXPECT_RESULT(locale_init("en"), 0, !fb_driver_init());
-    test_boot();
-    test_setup();
-    test_invalid_marker();
-    test_continue_once();
+    CHECK_FD_CASES(test_boot, test_setup, test_invalid_marker, test_continue_once);
     AFTER_OK(unlink("uci"), stop_graphics());
     assert(!unlink("deneb-settings.lock") && !unlink(DENEB_SETUP_LOCK) && !rmdir(DENEB_SETUP_DIR));
     return finish_workdir("..", tmp, NULL);

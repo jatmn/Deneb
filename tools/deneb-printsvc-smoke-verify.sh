@@ -286,7 +286,7 @@ if requires --firmware-proof; then
     positive_temp='([1-9][0-9]*([.][0-9]+)?|0[.][1-9][0-9]*)'
     non_negative_temp='([0-9]+([.][0-9]+)?)'
     require_pattern ' snapshot=firmware-proof' "firmware-proof snapshot present"
-    require_pattern ' phase=firmware-proof .*rc=0' "firmware-proof API queries passed"
+    require_pattern ' phase=firmware-proof (.* )?rc=0( |$)' "firmware-proof API queries passed"
     require_pattern ' phase=firmware-proof .*firmware=[A-Za-z0-9_.:-]+' "firmware field captured"
     require_pattern ' phase=firmware-proof .*machine_type=[A-Za-z0-9_.:-]+' "machine type field captured"
     require_pattern ' phase=firmware-proof .*pcb_id=([0-9]+|unknown) .*pcb_id_valid=(true|false|unknown)' "PCB metadata field captured"

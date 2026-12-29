@@ -12,30 +12,19 @@ script_dir=$(cd -- "$(dirname -- "$0")" && pwd)
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
-fail() {
-    printf 'FAIL: %s\n' "$1" >&2
-    exit 1
-}
-
-# Discard the expected command diagnostics but still explain any unexpected success.
-expect_failure() {
-    local reason=$1
-    shift
-    if "$@" 2>/dev/null; then
-        fail "$reason"
-    fi
-}
+# shellcheck source=image/check-image-policy-selftest.sh
+source "$script_dir/check-image-policy-selftest.sh"
 
 # 1. Identity.
-# write_patch FILE PATH...
-# Write a patch that changes one line in each PATH.
+# Keep the headers and hunks explicit for patches applied to a checkout.
+patch_hunk() {
+    printf '%s\n' "--- $1" "+++ $2" "@@ $3 @@" "${@:4}"
+}
 write_patch() {
-    local file=$1 path
-    shift
-    : > "$file"
-    for path in "$@"; do
-        printf -- '--- a/%s\n+++ b/%s\n@@ -1 +1 @@\n-old\n+new\n' "$path" "$path" >> "$file"
-    done
+    local path
+    for path in "${@:2}"; do
+        patch_hunk "a/$path" "b/$path" '-1 +1' -old +new
+    done > "$1"
 }
 mkdir -p "$tmp/patches" "$tmp/patches-changed" "$tmp/patches-none"
 write_patch "$tmp/patches/001-a.patch" include/host-build.mk
@@ -52,16 +41,18 @@ sed 's/^# CONFIG_PACKAGE_lighttpd is not set$/CONFIG_PACKAGE_lighttpd=y/' "$tmp/
 sed 's/14\.3\.0/15.1.0/' "$tmp/config" > "$tmp/config-compiler"
 printf 'CONFIG_PACKAGE_dropbear=y\n' > "$tmp/config-no-toolchain"
 
-identity=$(archive_identity commit-one "$tmp/patches" "$tmp/config" /work)
+# Use the same defaults when varying one input to the cache key.
+host_identity() {
+    archive_identity "${1:-commit-one}" "$tmp/${2:-patches}" "$tmp/${3:-config}" "${4:-/work}"
+}
+identity=$(host_identity)
 for key in format host_os host_arch host_cc host_ld host_libc openwrt_commit host_patches_sha256 toolchain_config_sha256 work_dir; do
     grep -q "^$key=." <<< "$identity" || fail "identity has no $key"
 done
 grep -Fxq "format=$BUILD_ARCHIVE_FORMAT" <<< "$identity" || fail "identity does not carry BUILD_ARCHIVE_FORMAT"
 
-[ "$identity" = "$(archive_identity commit-one "$tmp/patches" "$tmp/config" /work)" ] ||
-    fail "identity is not the same for the same inputs"
-[ "$identity" = "$(archive_identity commit-one "$tmp/patches" "$tmp/config-package" /work)" ] ||
-    fail "a package option changed the identity"
+[[ $identity == "$(host_identity)" ]] || fail "identity is not the same for the same inputs"
+[[ $identity == "$(host_identity commit-one patches config-package)" ]] || fail "a package option changed the identity"
 
 tree_identity=$(build_tree_identity "$identity" "$tmp/patches" feed-one)
 [ "$tree_identity" = "$(printf '%s\npatches_sha256=%s\npackages_feed_commit=feed-one' \
@@ -76,12 +67,14 @@ splash_dir="$tmp/splash/image/patches"
 cp "$script_dir/patches/006-ili9341-deneb-splash.patch" "$splash_dir/"
 inputs=(image/splash/deneb-{splash,activity}.h image/splash/prepare.sh tools/png-to-rgb565.c
         assets/branding/deneb-boot-320x240.png assets/branding/deneb-splash.rgb565.sha256 common/lodepng/lodepng.{c,h})
-for input in "${inputs[@]}"; do touch "$tmp/splash/$input"; done
+touch "${inputs[@]/#/"$tmp"/splash/}"
 splash_host=$(archive_host_patches_sha256 "$splash_dir")
+splash_tree=$(archive_patches_sha256 "$splash_dir")
 for input in "${inputs[@]}"; do
-    before=$(archive_patches_sha256 "$splash_dir")
     echo changed >> "$tmp/splash/$input"
-    [ "$before" != "$(archive_patches_sha256 "$splash_dir")" ] || fail "stale splash after changing $input"
+    before=$splash_tree
+    splash_tree=$(archive_patches_sha256 "$splash_dir")
+    [ "$before" != "$splash_tree" ] || fail "stale splash after changing $input"
     [ "$splash_host" = "$(archive_host_patches_sha256 "$splash_dir")" ] || fail "$input invalidated host tools"
 done
 
@@ -100,8 +93,7 @@ check_diff() {
 # including parent segments, since the classifier sees the raw diff.
 check_paths() {
     local expected=$1 prefix=$2 path
-    shift 2
-    for path; do
+    for path in "${@:3}"; do
         write_patch "$tmp/one.patch" "$prefix$path"
         check_patch "$expected" "$prefix$path"
     done
@@ -130,25 +122,23 @@ check_diff "package files added and deleted" \
 check_diff "added file under tools/" \
     '--- /dev/null\n+++ b/tools/new/Makefile\n@@ -0,0 +1 @@\n+new\n'
 # A patch as "git format-patch" writes it.
-cat > "$tmp/one.patch" <<'PATCH'
+package=package/network/services/hostapd/Makefile
+{
+    cat <<PATCH
 From 0123456789abcdef0123456789abcdef01234567 Mon Sep 17 00:00:00 2001
 From: Someone <someone@example.invalid>
 Subject: [PATCH] hostapd: change one line
 
 ---
- package/network/services/hostapd/Makefile | 2 +-
+ $package | 2 +-
  1 file changed, 1 insertion(+), 1 deletion(-)
 
-diff --git a/package/network/services/hostapd/Makefile b/package/network/services/hostapd/Makefile
+diff --git a/$package b/$package
 index 0123456..89abcde 100644
---- a/package/network/services/hostapd/Makefile
-+++ b/package/network/services/hostapd/Makefile
-@@ -1 +1 @@
--old
-+new
 PATCH
-# The signature line of git ends with a space.
-printf -- '-- \n2.43.0\n' >> "$tmp/one.patch"
+    patch_hunk "a/$package" "b/$package" '-1 +1' -old +new
+    printf -- '-- \n2.43.0\n'
+} > "$tmp/one.patch"
 check_patch outside "a git format-patch for a package"
 # File times after the name, as "diff -u" writes them.
 check_diff "package patch with file times in the headers" \
@@ -168,19 +158,18 @@ check_diff "a context diff" '*** a/package/Makefile\n--- b/package/Makefile\n***
 
 # The identity of the tools leaves out the patches that do not reach them;
 # the identity of the build tree leaves out none.
-mkdir -p "$tmp/patches-more"
-cp "$tmp/patches/001-a.patch" "$tmp/patches-more/"
-write_patch "$tmp/patches-more/002-package.patch" package/network/services/hostapd/Makefile
+cp -R "$tmp/patches" "$tmp/patches-more"
+write_patch "$tmp/patches-more/002-package.patch" "$package"
 write_patch "$tmp/patches-more/003-device.patch" target/linux/ramips/image/mt76x8.mk \
     target/linux/ramips/mt76x8/base-files/etc/board.d/02_network
 write_patch "$tmp/patches-more/004-kernel.patch" target/linux/ramips/patches-6.12/999-new.patch
-[ "$identity" = "$(archive_identity commit-one "$tmp/patches-more" "$tmp/config" /work)" ] ||
+[[ $identity == "$(host_identity commit-one patches-more)" ]] ||
     fail "patches to a package, an image and the kernel of a target changed the identity"
 [ "$tree_identity" != "$(build_tree_identity "$identity" "$tmp/patches-more" feed-one)" ] ||
     fail "added patches kept the build tree identity"
 write_patch "$tmp/patches-more/004-kernel.patch" target/linux/ramips/patches-6.12/999-new.patch \
     target/linux/generic/hack-6.12/999-new.patch
-[ "$identity" != "$(archive_identity commit-one "$tmp/patches-more" "$tmp/config" /work)" ] ||
+[[ $identity != "$(host_identity commit-one patches-more)" ]] ||
     fail "a patch that also changes target/linux/generic/ kept the identity"
 mkdir -p "$tmp/patches-package-only"
 write_patch "$tmp/patches-package-only/001-package.patch" package/Makefile
@@ -191,22 +180,19 @@ write_patch "$tmp/patches-package-only/001-package.patch" package/Makefile
 [ "$(archive_patches_sha256 "$tmp/patches-package-only")" != none ] ||
     fail "a directory with a package patch has no patches"
 
-other_identity=$(archive_identity commit-two "$tmp/patches" "$tmp/config" /work)
-[ "$identity" != "$other_identity" ] || fail "another OpenWrt commit kept the identity"
+other_identity=$(host_identity commit-two)
+patched_identity=$(host_identity commit-one patches-changed)
+[[ $identity != "$other_identity" ]] || fail "another OpenWrt commit kept the identity"
+[[ $identity != "$patched_identity" ]] || fail "a host patch kept the identity"
 check_invalidation() {
-    [ "$identity" != "$(archive_identity commit-one "$tmp/$1" "$tmp/$2" "$3")" ] ||
-        fail "archive identity did not change for $*"
+    [[ $identity != "$(host_identity commit-one "$@")" ]] || fail "archive identity did not change for $*"
 }
-check_invalidation patches-changed config /work
-check_invalidation patches-none config /work
-check_invalidation patches config-compiler /work
+check_invalidation patches-none
+check_invalidation patches config-compiler
 check_invalidation patches config /elsewhere
-expect_failure "a configuration without toolchain options got an identity" archive_identity commit-one "$tmp/patches" "$tmp/config-no-toolchain" /work >/dev/null
-
-BUILD_ARCHIVE_FORMAT=$((BUILD_ARCHIVE_FORMAT + 1))
-raised_identity=$(archive_identity commit-one "$tmp/patches" "$tmp/config" /work)
-BUILD_ARCHIVE_FORMAT=$((BUILD_ARCHIVE_FORMAT - 1))
-[ "$identity" != "$raised_identity" ] || fail "raising BUILD_ARCHIVE_FORMAT kept the identity"
+expect_failure "configuration without toolchain options got an identity" host_identity commit-one patches config-no-toolchain >/dev/null
+raised_identity=$(BUILD_ARCHIVE_FORMAT=$((BUILD_ARCHIVE_FORMAT + 1)) host_identity)
+[[ $identity != "$raised_identity" ]] || fail "raising BUILD_ARCHIVE_FORMAT kept the identity"
 
 # 2. A work directory as the tools and toolchain stages leave it.
 work="$tmp/work"
@@ -241,6 +227,10 @@ cache="$tmp/cache"
 mkdir -p "$cache"
 expect_state "$cache" host-tools "$identity" missing
 
+check_cache_dir() {
+    [[ -z $(find "$1" -mindepth 1 ! -name "$2.tar" ! -name "$2.id") ]] || fail "extra $2 files"
+}
+
 # Check the archive identity, directory and members. Each forbidden
 # pattern is followed by its failure message.
 check_archive() {
@@ -248,15 +238,14 @@ check_archive() {
     shift 2
     expect_state "$dir" "$kind" "$identity" usable
     expect_state "$dir" "$kind" "$other_identity" different
-    [[ -z $(find "$dir" -mindepth 1 ! -name "$kind.tar" ! -name "$kind.id") ]] || fail "extra $kind files"
-    members=$(tar -tf "$dir/$kind.tar")
+    check_cache_dir "$dir" "$kind"
+    # Match whole member names even when one is a prefix of another.
+    members=$'\n'$(tar -tf "$dir/$kind.tar")$'\n'
     for wanted in "${required_files[@]}"; do
-        grep -Fxq "$wanted" <<< "$members" || fail "$kind archive lacks $wanted"
+        [[ $members == *$'\n'"$wanted"$'\n'* ]] || fail "$kind archive lacks $wanted"
     done
     while (( $# )); do
-        if grep -Eq "$1" <<< "$members"; then
-            fail "$2"
-        fi
+        expect_failure "$2" grep -Eq "$1" <<< "$members"
         shift 2
     done
 }
@@ -304,8 +293,7 @@ mkdir -p "$tmp/not-built"
 expect_failure "a work directory without built tools produced an archive" host_tools_archive_write "$tmp/not-built" "$cache" "$other_identity"
 [ "$before" = "$(cat "$cache/host-tools.tar" "$cache/host-tools.id" | sha256sum)" ] ||
     fail "a failed write changed the previous archive"
-[ -z "$(find "$cache" -mindepth 1 ! -name host-tools.tar ! -name host-tools.id)" ] ||
-    fail "a failed write left other files behind"
+check_cache_dir "$cache" host-tools
 
 host_tools_archive_write "$work" "$cache" "$other_identity" || fail "replacing the archive failed"
 expect_state "$cache" host-tools "$other_identity" usable
@@ -341,7 +329,8 @@ check_archive "$tree_cache" build-tree \
 # 6. Restore the build tree into a fresh checkout with a feed and a download
 # directory. Every stamp in the archive is given one time, later than the
 # time the checkout gets and earlier than now.
-find "$work" -exec touch -h -d '2020-06-01 00:00:00 UTC' {} +
+stamp_date='2020-06-01 00:00:00 UTC'
+find "$work" -exec touch -h -d "$stamp_date" {} +
 build_tree_archive_write "$work" "$tree_cache" "$identity" || fail "rewriting the build tree archive failed"
 
 checkout="$tmp/checkout"
@@ -363,51 +352,38 @@ ln -s "$tmp/downloads" "$checkout/dl"
 checkout_time=$(date -u -d '2020-01-01 00:00:00 UTC' +%s)
 build_tree_restore "$checkout" "$tree_cache" "$checkout_time" || fail "restoring the build tree failed"
 
-file_time() {
-    stat -c %Y -- "$1"
-}
 stamp="$checkout/build_dir/target-test/dropbear-2025/.built"
 [ -f "$stamp" ] || fail "the restore did not bring back the package stamps"
 if [ -e "$checkout/private-key.pem" ] || [ -e "$checkout/public-key.pem" ]; then
     fail "the restore brought a key pair into the checkout"
 fi
-[ "$(file_time "$stamp")" -eq "$(date -u -d '2020-06-01 00:00:00 UTC' +%s)" ] ||
-    fail "the restore changed the time of a stamp"
+stamp_time=$(stat -c %Y -- "$stamp")
+[[ $stamp_time == "$(date -u -d "$stamp_date" +%s)" ]] || fail "the restore changed the time of a stamp"
 for aged in \
     "$checkout/package/example/Makefile" \
     "$checkout/package/example/new-file" \
     "$checkout/feeds/packages/net/example/Makefile" \
     "$tmp/downloads/example.tar.xz"
 do
-    [ "$(file_time "$aged")" -eq "$checkout_time" ] || fail "$aged did not get the checkout time"
-    [ "$(file_time "$aged")" -lt "$(file_time "$stamp")" ] || fail "$aged is not older than the restored stamps"
+    aged_time=$(stat -c %Y -- "$aged")
+    [[ $aged_time == "$checkout_time" ]] || fail "$aged did not get the checkout time"
+    (( aged_time < stamp_time )) || fail "$aged is not older than the restored stamps"
 done
 for kept in "$checkout/.config" "$checkout/files/etc/example"; do
-    [ "$(file_time "$kept")" -gt "$(file_time "$stamp")" ] ||
+    [ "$(stat -c %Y -- "$kept")" -gt "$stamp_time" ] ||
         fail "$kept, which image/build.sh writes for each build, lost its time"
 done
 
-# 7. image/build.sh refuses a cache directory it would delete, and
-# --incremental without an archive directory. These checks stop the script
-# before it fetches anything.
+# 7. Exercise build.sh refusals before any fetch.
 expect_build_refusal() {
-    local label=$1 expected=$2 pattern=$3 output status=0
-    shift 3
-    output=$(bash "$script_dir/build.sh" "$@" 2>&1) || status=$?
-    if [ "$status" -ne "$expected" ] || ! grep -q -- "$pattern" <<< "$output"; then
-        printf '%s\n' "$output" >&2
-        fail "image/build.sh did not refuse $label"
-    fi
+    require_rejection "image/build.sh did not refuse $1" "$2" "$3" -q bash "$script_dir/build.sh" "${@:4}"
 }
 build_dirs=(--work-dir "$tmp/b-work" --output-dir "$tmp/b-out")
-expect_overlap_refusal() {
-    expect_build_refusal "a $1 $3" 1 'must not overlap' "${build_dirs[@]}" "$1" "$2"
-}
-expect_overlap_refusal --host-cache "$tmp/b-work/cache" "inside --work-dir"
-expect_overlap_refusal --host-cache "$tmp/b-out/cache" "inside --output-dir"
-expect_overlap_refusal --host-cache "$tmp/b-out" "that is --output-dir"
-expect_overlap_refusal --build-cache "$tmp/b-work/tree" "inside --work-dir"
-expect_overlap_refusal --build-cache "$tmp/b-out/tree" "inside --output-dir"
+for dir in b-work b-out; do
+    expect_build_refusal "--host-cache inside $dir" 1 'must not overlap' "${build_dirs[@]}" --host-cache "$tmp/$dir/cache"
+    expect_build_refusal "--build-cache inside $dir" 1 'must not overlap' "${build_dirs[@]}" --build-cache "$tmp/$dir/tree"
+done
+expect_build_refusal '--host-cache that is --output-dir' 1 'must not overlap' "${build_dirs[@]}" --host-cache "$tmp/b-out"
 expect_build_refusal "one directory for both archives" 1 'must be different directories' \
     "${build_dirs[@]}" --host-cache "$tmp/b-cache" --build-cache "$tmp/b-cache"
 expect_build_refusal "--incremental without --build-cache" 2 'needs --build-cache' \
@@ -422,21 +398,19 @@ for inside in "$tmp/b-work" "$tmp/b-work/cache" "$tmp/b-work/dl"; do
 done
 
 # A work directory records what its tools were made from.
-mark_identity=$(archive_identity commit-one "$tmp/patches" "$tmp/config" /work)
-mark_patched=$(archive_identity commit-one "$tmp/patches-changed" "$tmp/config" /work)
-[ "$mark_identity" != "$mark_patched" ] || fail "the two identities for the work directory record are equal"
+[[ $identity != "$patched_identity" ]] || fail "the two identities for the work directory record are equal"
 mkdir -p "$tmp/w-mark"
 check_record() {
     [[ $(work_dir_tools_state "$tmp/w-mark" "$1") == "$2" ]] || fail "expected $2 for $3"
 }
-check_record "$mark_identity" unmarked "a new work directory"
-work_dir_tools_mark "$tmp/w-mark" "$mark_identity"
-check_record "$mark_identity" same "the recorded identity"
-check_record "$mark_patched" different "a patch that reaches the toolchain"
-work_dir_tools_mark "$tmp/w-mark" "$mark_patched"
-check_record "$mark_identity" different "a replaced record"
+check_record "$identity" unmarked "a new work directory"
+work_dir_tools_mark "$tmp/w-mark" "$identity"
+check_record "$identity" same "the recorded identity"
+check_record "$patched_identity" different "a patch that reaches the toolchain"
+work_dir_tools_mark "$tmp/w-mark" "$patched_identity"
+check_record "$identity" different "a replaced record"
 : > "$tmp/w-mark/$WORK_DIR_TOOLS_ID"
-check_record "$mark_identity" different "an empty record"
+check_record "$identity" different "an empty record"
 
 # A work directory is prepared the same way every time. A patch that
 # creates a file must apply again after an earlier build applied it.
@@ -448,19 +422,13 @@ printf '/build_dir\n/.config\n' > "$co/.gitignore"
 git -C "$co" add .
 git -C "$co" -c user.name=selftest -c user.email=selftest@example.invalid commit -qm base
 co_commit=$(git -C "$co" rev-parse HEAD)
-# Keep the patch headers and hunks explicit. The first two are applied twice.
-checkout_patch() {
-    local patch=$1 old=$2 new=$3 hunk=$4
-    shift 4
-    printf '%s\n' "--- $old" "+++ $new" "@@ $hunk @@" "$@" > "$tmp/co-patches/$patch.patch"
-}
-checkout_patch 001-change a/target/Makefile b/target/Makefile '-1 +1,2' ' one' '+two'
-checkout_patch 002-create /dev/null b/target/patches/950-created.patch '-0,0 +1' '+created'
+patch_hunk a/target/Makefile b/target/Makefile '-1 +1,2' ' one' '+two' > "$tmp/co-patches/001-change.patch"
+patch_hunk /dev/null b/target/patches/950-created.patch '-0,0 +1' '+created' > "$tmp/co-patches/002-create.patch"
 co_prepare() {
     work_dir_checkout "$co" "$co_commit" > "$tmp/co.log" 2>&1 &&
         work_dir_apply_patches "$co" "$tmp/co-patches" "$tmp" >> "$tmp/co.log" 2>&1
 }
-co_prepare || { cat "$tmp/co.log" >&2; fail "the first preparation of a work directory failed"; }
+co_prepare || fail "the first preparation of a work directory failed" "$tmp/co.log"
 grep -Fxq '==> Applying patch co-patches/002-create.patch' "$tmp/co.log" ||
     fail "a patch is not named relative to the label root"
 # What an earlier build leaves behind.
@@ -470,27 +438,22 @@ printf 'src\n' > "$co/deneb-src/file"
 printf 'pkg\n' > "$co/package/deneb/old/Makefile"
 printf 'built\n' > "$co/build_dir/stamp"
 printf 'config\n' > "$co/.config"
-work_dir_tools_mark "$co" "$mark_identity"
+work_dir_tools_mark "$co" "$identity"
 : > "$co/.deneb-installed-rootfs"
-co_prepare || { cat "$tmp/co.log" >&2; fail "a second preparation of the same work directory failed"; }
-[ "$(cat "$co/target/Makefile")" = "$(printf 'one\ntwo')" ] ||
-    fail "the second preparation did not leave the tracked file patched once"
-[ "$(cat "$co/target/patches/950-created.patch")" = created ] ||
-    fail "the second preparation did not create the patch's new file"
-[ ! -e "$co/target/patches/940-other-revision.patch" ] ||
-    fail "a kernel patch of another revision survived the preparation"
-if [ -e "$co/deneb-src" ] || [ -e "$co/package/deneb" ]; then
-    fail "files staged by an earlier build survived the preparation"
-fi
-if [ ! -f "$co/build_dir/stamp" ] || [ ! -f "$co/.config" ]; then
-    fail "the preparation removed files that OpenWrt ignores"
-fi
-[ "$(work_dir_tools_state "$co" "$mark_identity")" = same ] ||
-    fail "the preparation removed the record of the host tools"
-[ -e "$co/.deneb-installed-rootfs" ] || fail "the preparation removed a profile marker"
+co_prepare || fail "a second preparation of the same work directory failed" "$tmp/co.log"
+[[ $(<"$co/target/Makefile") == $'one\ntwo' ]] || fail "the second preparation did not patch the tracked file once"
+[[ $(<"$co/target/patches/950-created.patch") == created ]] || fail "the second preparation did not create the patch's new file"
+for removed in target/patches/940-other-revision.patch deneb-src package/deneb; do
+    [[ ! -e $co/$removed ]] || fail "$removed survived the preparation"
+done
+for kept in build_dir/stamp .config; do
+    [[ -f $co/$kept ]] || fail "the preparation removed $kept"
+done
+[[ $(work_dir_tools_state "$co" "$identity") == same ]] || fail "the preparation removed the record of the host tools"
+[[ -e $co/.deneb-installed-rootfs ]] || fail "the preparation removed a profile marker"
 # A patch that does not apply stops the preparation.
-checkout_patch 003-wrong a/target/Makefile b/target/Makefile '-1 +1' '-absent' '+three'
-if co_prepare; then fail "a patch that does not apply did not stop the preparation"; fi
+patch_hunk a/target/Makefile b/target/Makefile '-1 +1' '-absent' '+three' > "$tmp/co-patches/003-wrong.patch"
+expect_failure "a patch that does not apply did not stop the preparation" co_prepare
 
 mkdir -p "$tmp/b-stopped"
 : > "$tmp/b-stopped/$ARCHIVE_EXTRACT_MARKER"

@@ -38,8 +38,7 @@ static int send(bool https, const char *method, const char *body)
         offer_format_card(&resp);
     } else if (resp.admin_action == ADMIN_FORMAT) {
         /* The event loop already holds the lock before the worker runs. */
-        assert(deneb_background_action_share(LOCK) < 0 && format.lock >= 0);
-        format_card(&resp);
+        CHECK_THEN(deneb_background_action_share(LOCK) < 0 && format.lock >= 0, format_card(&resp));
     } else {
         assert(resp.admin_action == ADMIN_NONE);
     }
@@ -108,8 +107,7 @@ int main(void)
      * released and nothing runs. */
     prepare(confirm);
     EXPECT_AFTER(print_starts_at_lock = true, refused_format(confirm, "rejected") && !formats);
-    assert(!deneb_background_action_running(LOCK));
-    print_starts_at_lock = printing = false;
+    CHECK_THEN(!deneb_background_action_running(LOCK), print_starts_at_lock = printing = false);
 
     /* Manual work passed admission after the last idle publication. A
      * busy service or a lost reply must spend the token without erasing. */
@@ -123,8 +121,7 @@ int main(void)
     /* A worker that never starts gives the lock back. */
     prepare(confirm);
     http_response_t resp = admin_action(api_admin_format_put, true, ADMIN_NONE, "PUT", confirm);
-    assert(resp.admin_action == ADMIN_FORMAT && deneb_background_action_running(LOCK));
-    api_admin_abandon(&resp);
+    CHECK_THEN(resp.admin_action == ADMIN_FORMAT && deneb_background_action_running(LOCK), api_admin_abandon(&resp));
     assert(!deneb_background_action_running(LOCK) && format.lock < 0 && !format.confirmed);
     assert(send(true, "PUT", confirm) == 409 && !formats);
 

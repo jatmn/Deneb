@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 /* Heaters that somebody set by hand and then forgot, over the serial link. */
 #include "fake_connect.h"
+#include "../../common/tests/fixture_fd.h"
 
 enum { MINUTE = 60000, STEP = 1000 };
 
@@ -196,8 +197,7 @@ static void test_material(void)
     run(29 * MINUTE + 50 * STEP);
     EXPECT_AFTER(material("unload", 210, 210), svc.gcode_queue_active);
     EXPECT_AFTER(run(30 * STEP), svc.gcode_queue_active && f.target[0] == 210);
-    while (svc.gcode_queue_active)
-        run(STEP);
+    ADVANCE_WHILE(fake_now_ms, svc.gcode_queue_active, run(STEP));
     CHECK_THEN(svc.status.manual_state == DENEB_MANUAL_COMPLETE, expect_off(0, 210, 0));
 
     /* The head may have been moved since, so it comes back to the front
@@ -213,8 +213,7 @@ static void test_material(void)
     double fed = f.fed;
     material("load", 210, 210);
     EXPECT_AFTER(run(MINUTE), svc.gcode_queue_active && f.target[0] == 210);
-    while (svc.gcode_queue_active)
-        run(STEP);
+    ADVANCE_WHILE(fake_now_ms, svc.gcode_queue_active, run(STEP));
     assert(svc.status.manual_state == DENEB_MANUAL_COMPLETE && !f.target[0]);
     assert(f.fed > fed + 100 && fake_find(&f, from, "M140 S0") == f.count);
     EXPECT_AFTER(run(60 * MINUTE), !report().heat_off_id && svc.status.state == DENEB_PRINT_STATE_IDLE);
@@ -240,8 +239,7 @@ static void test_material(void)
 static void test_restart(void)
 {
     FAKE_SESSION(fake_start());
-    f.target[0] = 200;
-    DRIVE_VALUE(f.target[1], 60, run(5 * STEP));
+    DRIVE_PAIR(f.target[0], 200, f.target[1], 60, run(5 * STEP));
     expect_off(5 * STEP, 200, 60);
 }
 
@@ -253,8 +251,8 @@ static void test_job(void)
     AFTER_OK(fclose(file), start(NOZZLE));
     expect_off(5 * STEP, 200, 0);
     fake_send_ok(&svc, "JOB<{\"file\":\"manual.gcode\",\"uuid\":\"12345678-1234-4123-8123-123456789abc\"}");
-    STEP_WHILE(60, fake_find(&f, 0, "G1 X20") == f.count, run(STEP));
-    CHECK_THEN(fake_find(&f, 0, "G1 X20") < f.count && !report().heat_off_id, fake_send_ok(&svc, "PAUSE<{}"));
+    STEP_WHILE(60, !fake_sent(&f, "G1 X20"), run(STEP));
+    CHECK_THEN(fake_sent(&f, "G1 X20") && !report().heat_off_id, fake_send_ok(&svc, "PAUSE<{}"));
     EXPECT_AFTER(run(180 * MINUTE), svc.status.state == DENEB_PRINT_STATE_PAUSED && f.target[1] == 60);
     CHECK_THEN(!report().heat_off_id, fake_stop());
     assert(!unlink(path));
@@ -265,11 +263,6 @@ int main(void)
     FIXTURE_OUTPUT(char dir[] = "./manual-XXXXXX", mkdtemp(dir) && !chdir(dir) && !setenv("PATH", ".", 1));
     /* The touchscreen has recorded the unload in the settings. */
     fake_settings(DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID);
-    test_targets();
-    test_confirmation();
-    test_commands();
-    test_material();
-    test_restart();
-    test_job();
+    CHECK_FD_CASES(test_targets, test_confirmation, test_commands, test_material, test_restart, test_job);
     return finish_workdir("..", dir, "uci");
 }

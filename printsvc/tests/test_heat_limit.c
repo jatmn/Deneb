@@ -65,7 +65,7 @@ static void expect_reason(const char *key, const char *category, const char *det
             result = label;
     }
     assert(svc.status.state == DENEB_PRINT_STATE_IDLE && !svc.status.fault && !svc.job_active);
-    assert(fake_sent(&f, "M401") && !strcmp(f.log[f.count - 1], "M84"));
+    assert(fake_sent(&f, "M401") && !strcmp(fake_last(), "M84"));
     assert(!f.target[0] && !f.target[1] && !fake_sent(&f, "G1 X10 Y10"));
     assert(seen.has_error && !strcmp(seen.error_key, key) && !strcmp(seen.error_detail, detail));
     assert(!strcmp(seen.error_category, category) && !strcmp(result, key));
@@ -104,8 +104,7 @@ static void test_slow_heaters(void)
     DRIVE_VALUE(f.current[FAKE_BED], 60, hold(29 * MINUTE, DENEB_PRINT_STATE_PREPARING));
     DRIVE_VALUE(f.current[FAKE_BED], 110, until_wait(FAKE_NOZZLE));
     hold(3 * MINUTE - 10 * STEP, DENEB_PRINT_STATE_PREPARING);
-    f.current[FAKE_BED] = 60;
-    DRIVE_VALUE(f.current[FAKE_NOZZLE], 210, until_wait(FAKE_BED));
+    DRIVE_PAIR(f.current[FAKE_BED], 60, f.current[FAKE_NOZZLE], 210, until_wait(FAKE_BED));
     EXPECT_AFTER(hold(29 * MINUTE, DENEB_PRINT_STATE_PREPARING), !fake_sent(&f, "G1 X10 Y10"));
     DRIVE_VALUE(f.current[FAKE_BED], 110, until("G1 X10 Y10"));
     stop();
@@ -209,8 +208,7 @@ static void test_resume_last_reading(bool loses_target)
         bool stopped = svc.status.state == DENEB_PRINT_STATE_ABORTING;
         CHECK_THEN(stopped == (svc.status.head_t_cur < 209 && svc.status.head_report_target > 209), cold += stopped);
         unconfirmed += svc.status.state == DENEB_PRINT_STATE_ERROR;
-        resumed += svc.status.state == DENEB_PRINT_STATE_PRINTING;
-        stop();
+        ADVANCE_THEN(resumed, svc.status.state == DENEB_PRINT_STATE_PRINTING, stop());
     }
     EXPECT_FLAG(cold && unconfirmed && !resumed == loses_target, true, cold + unconfirmed + resumed == 8 * (LAST + 1));
 }

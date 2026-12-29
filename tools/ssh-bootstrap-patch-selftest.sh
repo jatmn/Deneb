@@ -359,7 +359,7 @@ EOF
         for key in navigator browse handler version_page main_menu root_navigator; do
             target_path=$(patch_target_path "$key")
             if [ "$eol_mode" = cr-stock ]; then
-                cmp -s "$backup_dir/$(basename "$target_path").orig" "$originals/$key"
+                cmp -s "$backup_dir/${target_path##*/}.orig" "$originals/$key"
             else
                 cmp -s "$target_path" "$originals/$key"
                 patch_normalize_input "$target_path" "$originals/$key.lf" "$key"
@@ -402,13 +402,11 @@ EOF
 mkdir -p "$work_dir/default"
 run_patch_suite "$work_dir/default"
 
-if command -v busybox >/dev/null 2>&1; then
+if busybox_program=$(command -v busybox); then
     mkdir -p "$work_dir/busybox" "$work_dir/busybox-bin"
-    cat > "$work_dir/busybox-bin/awk" <<'EOF'
-#!/bin/sh
-exec busybox awk "$@"
-EOF
-    chmod 0755 "$work_dir/busybox-bin/awk"
+    # Let BusyBox select awk by its applet name without a shell per invocation.
+    busybox_program=$(realpath "$busybox_program")
+    ln -s "$busybox_program" "$work_dir/busybox-bin/awk"
     saved_path=$PATH
     PATH="$work_dir/busybox-bin:$saved_path"
     export PATH

@@ -24,22 +24,20 @@ CHECKED_RESPONSE(int, backend_send_command, (const char *cmd, const char *args_j
 
 void screen_mgr_pop(void) { pops++; }
 
-static void expect_booted(int dir, const char *version)
-{
-    char text[DENEB_RECORD_FILE_MAX + 1], value[64];
-    assert(deneb_record_file_read(dir, DENEB_BOOTED_VERSION_NAME, text, sizeof(text)) > 0);
-    EXPECT_TEXT_FROM(value, 0, version, deneb_record_file_field, text, "version");
-}
+FIXTURE_SEQUENCE(void expect_booted(int dir, const char *version), version && *version,
+    FIXTURE_OUTPUT(char text[DENEB_RECORD_FILE_MAX + 1],
+                   deneb_record_file_read(dir, DENEB_BOOTED_VERSION_NAME, TEXT_BUFFER(text)) > 0),
+    char value[64];
+    EXPECT_TEXT_FROM(value, 0, version, deneb_record_file_field, text, "version"))
 
 /* The image's version file, as image/build.sh writes it. */
 FIXTURE_ACTION(void running(int dir, const char *version), (dir == AT_FDCWD || dir >= 0) && version,
     put_at(dir, DENEB_IMAGE_VERSION_NAME, fixture_text(128, "%s\n", version)))
 
-static void expect_update(int dir, const char *version, deneb_update_notice_t *n, const char *previous)
-{
-    EXPECT_AFTER(running(dir, version), deneb_update_notice_check(dir, n) == (previous != NULL));
-    EXPECT_WHEN(previous, !strcmp(n->version, version) && !strcmp(n->previous, previous));
-}
+FIXTURE_SEQUENCE(void expect_update(int dir, const char *version, deneb_update_notice_t *n, const char *previous),
+    version && n && (!previous || strcmp(version, previous)),
+    EXPECT_AFTER(running(dir, version), deneb_update_notice_check(dir, n) == (previous != NULL)),
+    EXPECT_WHEN(previous, !strcmp(n->version, version) && !strcmp(n->previous, previous)))
 
 FIXTURE_READING(int notice_for(int dir, const char *version, deneb_update_notice_t *n),
     running(dir, version), deneb_update_notice_read(dir, n))
@@ -198,8 +196,7 @@ static void test_heat_off_screen(void)
     EXPECT_AFTER(sends = pops = 0, !notice_screen_pending());
     EXPECT_INPUT(state.heat_off_id, 1000, state.connected = false, !notice_screen_pending());
     EXPECT_AFTER(state.connected = true, notice_screen_pending());
-    lv_obj_t *page = screen_notice.create();
-    assert(!strcmp(body_text(page, 0), locale_get("notice.heat_off_body")));
+    FIXTURE_RESULT(lv_obj_t *page, screen_notice.create(), !strcmp(body_text(page, 0), locale_get("notice.heat_off_body")));
     EXPECT_AFTER(state.connected = false, !notice_screen_close_if_cleared());
     EXPECT_AFTER(state.connected = true, !notice_screen_close_if_cleared());
 
@@ -221,8 +218,7 @@ static void test_heat_off_screen(void)
     destroy_page(&screen_notice, page);
 
     /* An interrupted print comes first and does not swallow this one. */
-    state.heat_off_id = 3000;
-    state.print_interrupted = state.print_interrupted_known = true;
+    SAMPLE_FIELDS(state, heat_off_id, 3000, print_interrupted, state.print_interrupted_known = true);
     EXPECT_AFTER(page = screen_notice.create(), !strcmp(body_text(page, 0), locale_get("notice.interrupted_body")));
     send_click(dismiss_button(page));
     destroy_page(&screen_notice, page);
@@ -284,8 +280,7 @@ static void test_plate(void)
     assert(label_reads(msg, locale_get("plate.inspect")));
     /* A new service, heater target or loss of status between refresh and tap. */
     WITH_OVERRIDE(state.connected, false, true, send_click(btn));
-    state.plate_id--;
-    EXPECT_CLICK(btn, !sends && plate_screen_poll("plate.title") && pops == 1);
+    ADVANCE_THEN(state.plate_id, -1, EXPECT_CLICK(btn, !sends && plate_screen_poll("plate.title") && pops == 1));
     lv_obj_delete(page);
 
     assert(plate_screen_poll("app.name") && pushed == 2);

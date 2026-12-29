@@ -35,17 +35,24 @@ put_format(const char *path, const char *mode, const char *format, ...)
     FINISH_HANDLE(f, written > 0);
 }
 
-/* Scan to EOF even on a match so a torn later line cannot escape detection. */
-static inline bool fixture_contains(const char *path, const char *marker, bool require_newline)
+/* Inspect one complete log per observation, including after a hit. */
+typedef struct { const char *text; bool absent, found; } fixture_marker_t;
+
+static inline bool fixture_contains(const char *path, bool require_newline, fixture_marker_t *markers)
 {
+    assert(markers->text);
     FILE *file = fixture_stream(path, "r");
     char line[2048];
-    bool found = false;
     while (fgets(line, sizeof(line), file)) {
         EXPECT_WHEN(require_newline, line[0] && line[strlen(line) - 1] == '\n');
-        found |= strstr(line, marker) != NULL;
+        for (fixture_marker_t *m = markers; m->text; ++m)
+            m->found = m->found || strstr(line, m->text);
     }
-    return FIXTURE_REPLY(!ferror(file) && !fclose(file), found);
+    FINISH_HANDLE(file, !ferror(file));
+    for (fixture_marker_t *m = markers; m->text; ++m)
+        if (m->found == m->absent)
+            return false;
+    return true;
 }
 
 #endif

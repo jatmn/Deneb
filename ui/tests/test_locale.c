@@ -4,12 +4,10 @@
 
 #include <ctype.h>
 
-static void check_rejected_locale_path(const char *lang, const char *filename)
-{
-    EXPECT_AFTER(put(filename, "{\"menu.status\":\"Unexpected locale\"}"), locale_set(lang) == 0);
+FIXTURE_SEQUENCE(void check_rejected_locale_path(const char *lang, const char *filename), lang && filename,
+    EXPECT_AFTER(put(filename, "{\"menu.status\":\"Unexpected locale\"}"), locale_set(lang) == 0),
     EXPECT_STRING(locale_current(), lang, strcmp(locale_get("menu.status"), "Home") == 0);
-    assert(unlink(filename) == 0);
-}
+    assert(unlink(filename) == 0))
 
 static void check_material_guidance(bool english)
 {
@@ -32,12 +30,10 @@ static void check_material_guidance(bool english)
     assert(strstr(current, "Sample PLA"));
 }
 
-static void check_light_format(const char *format, bool has_state)
-{
-    const char *percent = strchr(format, '%');
+FIXTURE_SEQUENCE(void check_light_format(const char *format, bool has_state), format,
+    const char *percent = strchr(format, '%'),
     REQUIRE_BEFORE_IF(has_state, percent && !strncmp(percent, "%s", 2), percent = strchr(percent + 2, '%'));
-    assert(percent && !strcmp(percent, "%d%%"));
-}
+    assert(percent && !strcmp(percent, "%d%%")))
 
 static void check_storage_and_notices(bool english)
 {
@@ -215,8 +211,7 @@ static void check_preview_text(bool english)
     }
     /* The log needs the English text whatever language is shown. */
     assert(!strcmp(locale_english("check.timeout"), "Check timed out"));
-    const char unknown[] = "check.unknown";
-    assert(locale_english(unknown) == unknown);
+    FIXTURE_RESULT(const char unknown[], "check.unknown", locale_english(unknown) == unknown);
     FIXTURE_OUTPUT(char line[64], !locale_format_ss(line, sizeof(line), "check.touch_stage_fmt", "2", "5"));
     assert(strstr(line, "2 / 5"));
     EXPECT_RESULT(locale_format_s(line, sizeof(line), "network.hostname_fmt", "deneb"), 0, strstr(line, "deneb"));
@@ -234,8 +229,7 @@ int main(int argc, char **argv)
         {"nl", "Startpagina", "Pagina", "als de printer vrij is"},
         {"zh-Hans", "状态", "#", "空闲"},
     };
-    const char key[] = "menu.status";
-    assert(locale_get(key) == key);
+    FIXTURE_RESULT(const char key[], "menu.status", locale_get(key) == key);
     test_overlay();
 
     EXPECT_RESULT(argc, 2, chdir(argv[1]) == 0);

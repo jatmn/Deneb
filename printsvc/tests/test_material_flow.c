@@ -26,7 +26,7 @@ static int action(const char *action, int target, int previous)
 static void sample(const char *line)
 {
     FIXTURE_OUTPUT(deneb_motion_runtime_t runtime, !deneb_service_context_motion_runtime(&svc, &runtime));
-    EXPECT_RESULT(write(wire[1], line, strlen(line)), (ssize_t)strlen(line), deneb_motion_runtime_poll(&runtime) > 0);
+    EXPECT_AFTER(controller_report(wire[1], line), deneb_motion_runtime_poll(&runtime) > 0);
 }
 
 static void ack(void)
@@ -79,9 +79,8 @@ FIXTURE_MEASUREMENT(int panel_phase(void),
 static const char *sent_lines(void)
 {
     static char buf[2048];
-    ssize_t n = read(wire[1], buf, sizeof(buf) - 1);
-    if (n < 0) n = 0;
-    for (ssize_t i = 0; i < n; i++)
+    size_t n = controller_read(wire[1], buf, sizeof(buf) - 1);
+    for (size_t i = 0; i < n; i++)
         if (!buf[i]) buf[i] = ' ';
     DRIVE_VALUE(buf[n], 0, return buf);
 }
@@ -114,14 +113,13 @@ static void drain(void)
 
 /* The settings with this nozzle, and with a material that may still be in it.
  * They answer only a read with a time limit. */
-static void write_settings(const char *dir, const char *size, const char *older, const char *first)
-{
-    char *path = fixture_text(128, "%s/uci", dir);
+FIXTURE_SEQUENCE(void write_settings(const char *dir, const char *size, const char *older, const char *first),
+    dir && size && older && first,
+    char *path = fixture_text(128, "%s/uci", dir),
     put_format(path, "w", "#!/bin/sh\n%s\n[ \"$2\" = show ] || exit 1\n"
                           "echo \"" DENEB_PROFILE_NOZZLE_MATERIAL_KEY "='%s'\"\n"
                           "echo \"" DENEB_PROFILE_SECTION "nozzle_size='%s'\"\n", first, older, size);
-    assert(!chmod(path, 0700));
-}
+    assert(!chmod(path, 0700)))
 
 FIXTURE_ACTION(void set_nozzle(const char *dir, const char *size), dir,
     write_settings(dir, size, DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID, ""))
@@ -263,8 +261,7 @@ static void check_installed_macros(const char *dir)
             strcat(sent, more);
         }
         assert(svc.status.manual_state == DENEB_MANUAL_COMPLETE && strstr(sent, last));
-        resets += strstr(sent, "G92 E0") != NULL;
-        count++;
+        ADVANCE_THEN(resets, strstr(sent, "G92 E0") != NULL, count++);
     }
     assert(!closedir(macros) && count >= 13 && resets == 1);
 }

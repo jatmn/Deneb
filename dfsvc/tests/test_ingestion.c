@@ -42,8 +42,7 @@ int main(void)
 
     EXPECT_RESULT(ftruncate(model, prefix_size), 0, lseek(model, prefix_size, SEEK_SET) == prefix_size);
     /* Both unzip variants emit the deflated member before checking its CRC. */
-    const unsigned char bad_crc_byte = 0x67;
-    assert(pwrite(archive, &bad_crc_byte, 1, 14) == 1); /* Local header CRC. */
+    FIXTURE_RESULT(const unsigned char bad_crc_byte, 0x67, pwrite(archive, &bad_crc_byte, 1, 14) == 1); /* Local header CRC. */
     assert(pwrite(archive, &bad_crc_byte, 1, 73) == 1); /* Central entry CRC. */
     assert(extract_ufp_model_gcode(archive, model, prefix_size) != 0);
     assert(fstat(model, &st) == 0 && st.st_size == prefix_size);

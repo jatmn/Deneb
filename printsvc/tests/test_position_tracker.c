@@ -2,7 +2,7 @@
 /* Compares the position tracker with a small model of the published Connect
  * controller source: get_coordinates(), prepare_move(), mc_arc(),
  * plan_set_position(), G28, G92, M84 and M206. */
-#include "../../common/tests/fixture_host.h"
+#include "../../common/tests/fixture_fd.h"
 #include "connect_arc.h"
 #include "gcode_rewrite.h"
 #include "position_tracker.h"
@@ -65,9 +65,7 @@ static void model_line(const float to[], bool arc)
     seen.close += !path && !m.vague && fed > 0 && m.may_fed == m.most_fed &&
                   fabs(m.fed - m.most_fed - 0.001 * m.flow / 100) < 0.0002;
     SAMPLE_WHEN(fresh || some || m.vague || m.near[E], m.may_fed, fmax(m.may_fed, m.fed));
-    if (fresh) {
-        SAMPLE_FIELDS(m, most_fed, m.fed, printed, fmax(m.printed, top));
-    }
+    SAMPLE_FIELDS_WHEN(fresh, m, most_fed, m.fed, printed, fmax(m.printed, top));
     m.vague = !fresh && (m.vague || m.near[E]);
     memcpy(m.planned, to, sizeof(m.planned));
     memset(m.near, 0, sizeof(m.near));
@@ -111,8 +109,7 @@ static void model_move(const char *line)
     SAMPLE_WHEN(word(line, 'F', &value) && value > 0, m.has_feedrate, true);
     unsigned count = arc ? arc_lines(line, m.at, to) : 1;
     bool near = arc && (close_call(line, m.at, to, &close_lines) || !known);
-    seen.skipped += !count;
-    seen.doubtful += near;
+    ADVANCE_THEN(seen.skipped, !count, seen.doubtful += near);
     for (int i = X; i <= E; i++) {
         bool named_place = named[i] && !(mode_known(i) && moves_relative(i));
         if ((near && to[i] != m.planned[i]) ||
@@ -212,8 +209,7 @@ static void model_home_offset(const char *line)
         float before = m.offset[i];
         if (!word(line, "XYZ"[i], &m.offset[i]))
             continue;
-        m.told[i] = true;
-        SAMPLE_WHEN(m.offset[i] != 0, m.sound[i], false); /* the tracker does not wait for the G28 */
+        DRIVE_VALUE(m.told[i], true, SAMPLE_WHEN(m.offset[i] != 0, m.sound[i], false)); /* the tracker does not wait for the G28 */
         seen.cleared += before != 0 && m.offset[i] == 0;
     }
 }
@@ -223,9 +219,7 @@ static void model_flow(const char *line)
 {
     float value = (float)m.flow;
     (void)word(line, 'S', &value);
-    if (!m.told_flow || (int)value != m.flow) {
-        SAMPLE_FIELDS(m, vague, true, may_fed, fmax(m.may_fed, m.fed));
-    }
+    SAMPLE_FIELDS_WHEN(!m.told_flow || (int)value != m.flow, m, vague, true, may_fed, fmax(m.may_fed, m.fed));
     m.told_flow |= strchr(line, 'S') != NULL;
     m.flow = (int)value;
 }
@@ -293,10 +287,8 @@ static bool run(const char *line)
     /* Above the volume, all heights mean the same: no room to clear. */
     assert(fmin(t.highest, TOP) <= m.counted + 0.001 ||
            complain("counts a height without filament"));
-    seen.commands++;
-    seen.trusted += trusted;
-    seen.back += trusted && !before && lines > 8;
-    seen.clear += trusted && TOP - t.highest >= 3;
+    COUNT_EVENT(seen.commands, seen.trusted += trusted);
+    ADVANCE_THEN(seen.back, trusted && !before && lines > 8, seen.clear += trusted && TOP - t.highest >= 3);
     DRIVE_VALUE(before, trusted, return trusted);
 }
 
@@ -655,12 +647,7 @@ static void test_tracker(void)
 
 int main(void)
 {
-    test_arcs();
-    test_tracker();
-    test_leftover_filament();
-    test_feed_and_retract();
-    test_tiny_amounts();
-    test_prime();
-    test_random_programs();
+    CHECK_FD_CASES(test_arcs, test_tracker, test_leftover_filament, test_feed_and_retract, test_tiny_amounts,
+                   test_prime, test_random_programs);
     return 0;
 }

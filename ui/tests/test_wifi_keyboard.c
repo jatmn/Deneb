@@ -26,11 +26,9 @@ WRAP_HOST_CALL(void, lv_label_set_text, lv_obj_t *label, const char *text)
     __real_lv_label_set_text(label, text);
 }
 
-static void done(const char *text, void *user)
-{
-    CHECK_THEN(!editor && user == expected, EXPECT_BRANCH(expected[0], text && !strcmp(text, expected), !text));
-    callbacks++;
-}
+FIXTURE_SEQUENCE(void done(const char *text, void *user), !editor && user == expected,
+    EXPECT_BRANCH(expected[0], text && !strcmp(text, expected), !text),
+    callbacks++)
 
 static lv_obj_t *open_editor(lv_obj_t *parent, bool password)
 {

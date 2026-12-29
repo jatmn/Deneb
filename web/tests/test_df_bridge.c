@@ -42,13 +42,11 @@ static void test_connector_start(void)
     assert(fchdir(cwd) == 0 && close(cwd) == 0 && rmdir(directory) == 0);
 }
 
-static void publish(void *pub, const char *action, const char *target,
-                    const void *data, size_t size)
-{
-    FIXTURE_OUTPUT(mp_buf_t key = {0}, mp_encode_key(&key, 0, action, "digitalfactory", target) == 0);
+FIXTURE_SEQUENCE(void publish(void *pub, const char *action, const char *target,
+        const void *data, size_t size), pub && action && target && (data || !size),
+    FIXTURE_OUTPUT(mp_buf_t key = {0}, mp_encode_key(&key, 0, action, "digitalfactory", target) == 0),
     assert(zmq_send(pub, key.buf, key.len, ZMQ_SNDMORE) == (int)key.len);
-    CHECK_THEN(zmq_send(pub, data, size, 0) == (int)size, free(key.buf));
-}
+    CHECK_THEN(zmq_send(pub, data, size, 0) == (int)size, free(key.buf)))
 
 static void test_action_messages(void)
 {

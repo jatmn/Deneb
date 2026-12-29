@@ -178,8 +178,7 @@ bool print_conflict_close_if_answered(void)
     CHECK_THEN(!strcmp(screen_mgr_current_name(), "print_conflict.title"), answered_checks++);
     if (!page)
         return false;
-    assert(!fault_checks);
-    page = NULL;
+    CHECK_THEN(!fault_checks, page = NULL);
     return true;
 }
 
@@ -245,10 +244,8 @@ void backend_poll(void)
             signal_handler(SIGTERM);
             return;
         }
-        now_ms += 50;
-        SAMPLE_FIELDS(panel, connected, true, is_printing, b == 'b');
-        strcpy(panel.current_req, b == 's' ? DENEB_PRINT_REQ_STARTING : "");
-        panel.print_interrupted = b == 'i';
+        ADVANCE_THEN(now_ms, 50, SAMPLE_FIELDS(panel, connected, true, is_printing, b == 'b'));
+        DRIVE_TEXT(panel.current_req, b == 's' ? DENEB_PRINT_REQ_STARTING : "", panel.print_interrupted = b == 'i');
         SAMPLE_PAIR(notice_waiting, panel.print_interrupted, conflict_waiting, b == 'c');
         return;
     }
@@ -384,16 +381,14 @@ int main(void)
     FIXTURE_PIPE(pfd);
     /* Only a working status screen with a prompt service reply may chime.
      * The touch event ends each run, even if the backend never connects. */
-    panel.connected = true;
-    DRIVE_VALUE(startup_sound, true, reset_fixture(5000, 50, LV_NO_TIMER_READY, 0));
+    DRIVE_PAIR(panel.connected, true, startup_sound, true, reset_fixture(5000, 50, LV_NO_TIMER_READY, 0));
     EXPECT_LOOP(!startup_sound && !chimes); /* No touch device. */
     test_touch_fd = pfd[0];
     for (int i = 0; i < 5; ++i) {
         CHECK_THEN(write(pfd[1], "t", 1) == 1, reset_fixture(5000, 6000, LV_NO_TIMER_READY, 0));
         first_frame_ms = i == 3 ? 5000 : 0;
         SAMPLE_FIELDS(panel, connected, i != 0, has_error, i == 1);
-        notice_waiting = i == 2;
-        DRIVE_VALUE(startup_sound, true, EXPECT_LOOP(chimes == (i == 4)));
+        DRIVE_PAIR(notice_waiting, i == 2, startup_sound, true, EXPECT_LOOP(chimes == (i == 4)));
     }
     assert(!startup_sound);
     assert(write(pfd[1], "t", 1) == 1);
@@ -414,8 +409,7 @@ int main(void)
     test_touch_fd = pfd[1]; /* Idle while the status pipe is readable. */
     FOR_FIXTURE_ROWS(i, reports, (const char *), "iz", "cz", "brz", "rz", "ssrz", "siz") {
         reset_fixture(6000, 1000, LV_NO_TIMER_READY, 0);
-        panel.connected = false;
-        SAMPLE_PAIR(startup_sound, true, chimes, 0);
+        DRIVE_VALUE(panel.connected, false, SAMPLE_PAIR(startup_sound, true, chimes, 0));
         FIXTURE_RESULT(size_t size, strlen(reports[i]), write(pfd[1], reports[i], size) == (ssize_t)size);
         EXPECT_LOOP(!startup_sound && chimes == (i == 3 || i == 4) && status_polls == size + 1);
         assert(!panel.is_printing && backend_print_start_allowed());

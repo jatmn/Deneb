@@ -15,7 +15,8 @@ commit() {
         printf '%s\n' "$4" > "$file"
     fi
     git -C "$1" add .
-    git -C "$1" commit -qm "$2"
+    # These disposable histories never need a maintenance process after each commit.
+    git -C "$1" -c maintenance.auto=false commit -qm "$2"
 }
 
 # CI and CodeQL selectors both read the actual diff in a temporary repository.
@@ -322,61 +323,48 @@ image_workflow="$SCRIPT_DIR/../.github/workflows/image.yml"
 retarget_workflow="$SCRIPT_DIR/../.github/workflows/image-retarget.yml"
 check_edited "$image_workflow" false
 check_edited "$retarget_workflow" true
-# Write a copy of $1 whose pull_request types are replaced by $2 (empty to
-# remove them) to $3. awk -v expands \n and \t in the replacement. A block
-# list is dropped up to its last item, across comments and blank lines.
-write_pr_types() {
-    if ! awk -v types="$2" '
-        flow { if ($0 ~ /\]/) flow = 0; next }
-        /^[^ \t#]/ || /^  [a-z_]+:/ { selected = ($1 == "pull_request:") }
-        selected && /^    types:/ {
-            if (types != "") print types
-            found = 1
-            line = $0
-            sub(/^    types:/, "", line)
-            sub(/#.*/, "", line)
-            block = (line ~ /^[ \t]*$/)
-            flow = (line ~ /\[/ && line !~ /\]/)
-            next
-        }
-        # Hold comments and blank lines until the next line shows whether
-        # they are inside the list (dropped) or after it (kept).
-        block && /^    +-[ \t]/ { held = ""; next }
-        block && /^[ \t]*(#|$)/ { held = held $0 "\n"; next }
-        block { printf "%s", held; held = ""; block = 0 }
-        { print }
-        END { printf "%s", held; exit !found }
-    ' "$1" > "$3"; then
-        printf 'No pull_request types to replace in %s\n' "$1" >&2
+# Keep the real workflow around every input. Its preamble mentions edited
+# and the reader must remember the defaults past the next top-level key.
+# Find the activity span once, including a continued flow or block list.
+read -r first last < <(awk '
+    /^  [a-z_]+:/ { selected = ($1 == "pull_request:") }
+    selected && /^    types:/ { first = last = NR; flow = /\[/ && !/\]/; next }
+    !first { next }
+    flow { last = NR; if (/\]/) flow = 0; next }
+    /^[ \t]*(#|$)/ { next }
+    /^    +-[ \t]/ { last = NR; next }
+    { exit }
+    END { if (first) print first, last }
+' "$retarget_workflow")
+mapfile -t retarget_lines < "$retarget_workflow"
+activity_case() {
+    local expected=$1 edited=$2 list=$3 opposite=true file="$TMP_DIR/activity.yml" actual
+    {
+        printf '%s\n' "${retarget_lines[@]:0:first-1}"
+        if [[ -n $list ]]; then printf '%s\n' "$list"; fi
+        printf '%s\n' "${retarget_lines[@]:last}"
+    } > "$file"
+    actual=$(extract_pr_types "$file")
+    if [[ $actual != "$expected" ]]; then
+        printf 'For %q expected activities %q, got %q\n' "$list" "$expected" "$actual" >&2
         exit 1
     fi
+    check_edited "$file" "$edited"
+    if [[ $edited == true ]]; then opposite=false; fi
+    expect_rejection "Both edited checks accepted $list" check_edited "$file" "$opposite"
 }
-# Copies whose activity list is removed or omits edited must fail, also when
-# the original is a block list with a comment in it.
-types_mutant="$TMP_DIR/types-mutant.yml"
-commented_retarget="$TMP_DIR/commented-retarget.yml"
-write_pr_types "$retarget_workflow" '    types:\n      # base retarget\n\n      - edited' "$commented_retarget"
-check_edited "$commented_retarget" true
-for source in "$retarget_workflow" "$commented_retarget"; do
-    for types in '' '    types: [opened, synchronize]' '    types:\n      - opened'; do
-        write_pr_types "$source" "$types" "$types_mutant"
-        expect_rejection "Retarget edited check accepted ${types:-no types} from $source" check_edited "$types_mutant" true
-    done
-done
-# Every spelling of a list with edited must pass the retarget check and fail
-# the image.yml check. A copy without a list reads as the defaults.
-write_pr_types "$retarget_workflow" '' "$types_mutant"
-check_edited "$types_mutant" false
-if [[ "$(extract_pr_types "$types_mutant")" != $'opened\nsynchronize\nreopened' ]]; then
-    printf 'A pull_request trigger without types did not read as the defaults\n' >&2
-    exit 1
-fi
-for types in '    types:\n      - opened\n      - "edited"' '    types:\n    - edited  # same indent' \
-    '    types: [opened,\n      edited]' '    types: [opened,\tedited]' "    types: [ 'edited' ]"; do
-    write_pr_types "$retarget_workflow" "$types" "$types_mutant"
-    check_edited "$types_mutant" true
-    expect_rejection "No-edits check accepted $types" check_edited "$types_mutant" false
-done
+activity_case $'opened\nsynchronize\nreopened' false ''
+activity_case $'opened\nsynchronize' false '    types: [opened, synchronize]'
+activity_case opened false $'    types:\n      - opened'
+activity_case opened false '    types: opened  # edited'
+activity_case $'opened\nreopened' false $'    types:\n      - opened\n      # edited\n\n      - reopened'
+activity_case unassigned false '    types: [unassigned] # edited'
+activity_case edited true $'    types:\n      # base retarget\n\n      - edited'
+activity_case $'opened\nedited' true $'    types:\n      - opened\n      - "edited"'
+activity_case edited true $'    types:\n    - edited  # same indent'
+activity_case $'opened\nedited' true $'    types: [opened,\n      edited]'
+activity_case $'opened\nedited' true $'    types: [opened,\tedited]'
+activity_case edited true "    types: [ 'edited' ]"
 grep -Fq 'if: github.event.changes.base != null' "$retarget_workflow"
 grep -Fq 'uses: ./.github/workflows/image.yml' "$retarget_workflow"
 diff -u \

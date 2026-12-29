@@ -25,12 +25,9 @@ FIXTURE_ACTION(void usign_exits(int status), status >= 0 && status <= 255,
 
 static void legacy_package(const char *name)
 {
-    char tar[2048] = "update.sh";
-    memcpy(tar + 100, "0000644", 7);
-    memcpy(tar + 124, "00000000004", 11);
-    tar[156] = '0';
-    memcpy(tar + 257, "ustar\00000", 8);
-    tar_checksum((unsigned char *)tar, 0);
+    unsigned char tar[2048] = {0};
+    tar_fields(tar, "update.sh", '0', 4, false);
+    tar_checksum(tar, 0);
     memcpy(tar + 512, "true", 4);
     write_fixture(name, tar, sizeof(tar));
 }

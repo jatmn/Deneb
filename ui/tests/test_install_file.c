@@ -19,14 +19,13 @@ static const char key[] = "test-key";
 
 /* The fake signature binds the signed bytes and a key label. It stands in
  * for Ed25519 only to check that the classifier asks before parsing. */
-static void sign_bytes(const unsigned char *bytes, size_t length, const char *label, uint8_t out[64])
-{
-    FIXTURE_INIT(deneb_sha256_t, sha, deneb_sha256_init);
+FIXTURE_SEQUENCE(void sign_bytes(const unsigned char *bytes, size_t length, const char *label, uint8_t out[64]),
+    bytes && out && label && strlen(label) <= 32,
+    FIXTURE_INIT(deneb_sha256_t, sha, deneb_sha256_init),
     deneb_sha256_update(&sha, bytes, length);
     deneb_sha256_final(&sha, out);
     memset(out + 32, 0, 32);
-    memcpy(out + 32, label, strlen(label));
-}
+    memcpy(out + 32, label, strlen(label)))
 
 static int verify_calls;
 static bool verify_fake(void *context, int fd, uint64_t length, const uint8_t signature[64])
@@ -35,41 +34,32 @@ static bool verify_fake(void *context, int fd, uint64_t length, const uint8_t si
     unsigned char *copy = fixture_alloc(length ? length : 1);
     bool ok = install_read_at(fd, copy, length, 0);
     uint8_t expected[64];
-    sign_bytes(copy, length, context, expected);
+    if (ok)
+        sign_bytes(copy, length, context, expected);
     free(copy);
     return ok && !memcmp(expected, signature, 64);
 }
 static const struct install_file_verifier trusted = {verify_fake, (void *)key};
 static const struct install_file_verifier other_key = {verify_fake, (void *)"other-key"};
 
-static void envelope_with(const char *metadata, const char *digits)
-{
-    append_text(&blob, metadata);
-    char *length = fixture_text(21, "%08zu", strlen(metadata));
-    append_bytes(&blob, digits ? digits : length, 8);
-    append_bytes(&blob, "DENEB002", 8);
+FIXTURE_SEQUENCE(void envelope_with(const char *metadata, const char *digits), blob.size && blob.size <= blob.cap,
+    append_envelope(metadata, digits),
     uint8_t signature[64];
     sign_bytes(blob.data, blob.size, key, signature);
-    append_bytes(&blob, signature, 64);
-}
+    append_bytes(&blob, signature, sizeof(signature)))
 
 static const char printer_board[] = "ultimaker,um2-connect";
 
-static const char *metadata_for(const char *board, const char *os, const char *controller)
-{
-    static char text[512];
+FIXTURE_READING(const char *metadata_for(const char *board, const char *os, const char *controller),
+    static char text[512],
     fixture_format(text, "{\"board\":\"%s\",\"controller\":\"%s\",\"controller_sha256\":"
                          "\"84c3fbf5247e1637520052cd298830b3f9b8fbeb3e8cc229707e5870b8fef4e5\","
                          "\"firmware_offset\":327680,\"firmware_size\":32702464,\"os\":\"%s\"}\n",
-                         board, controller, os);
-    return text;
-}
+                         board, controller, os))
 
-static void signed_update(const char *fw_board, const char *board, const char *os, const char *controller)
-{
-    payload(fw_board);
-    envelope_with(metadata_for(board, os, controller), NULL);
-}
+FIXTURE_SEQUENCE(void signed_update(const char *fw_board, const char *board, const char *os, const char *controller),
+    board && os && controller, payload(fw_board),
+    envelope_with(metadata_for(board, os, controller), NULL))
 
 static void signed_printer_update(void)
 {
@@ -77,26 +67,23 @@ static void signed_printer_update(void)
 }
 
 FIXTURE_READING(int write_file(const char *name, const unsigned char *bytes, size_t length),
-    int fd = open(name, O_RDWR | O_CREAT | O_TRUNC | O_CLOEXEC, 0600),
-    FIXTURE_REPLY(fd >= 0 && write(fd, bytes, length) == (ssize_t)length, fd))
+    int fd = checked_fd(open(name, O_RDWR | O_CREAT | O_TRUNC | O_CLOEXEC, 0600)),
+    FIXTURE_REPLY(length <= SSIZE_MAX && write(fd, bytes, length) == (ssize_t)length, fd))
 
 static enum install_file_kind identify_from(const char *name, off_t fail_at)
 {
     int fd = open(name, O_RDONLY | O_CLOEXEC);
     FIXTURE_OUTPUT(struct stat st, fd >= 0 && !fstat(fd, &st));
-    fail_fd = fail_at < 0 ? -1 : fd;
-    fail_from = fail_at;
+    SAMPLE_PAIR(fail_fd, fail_at < 0 ? -1 : fd, fail_from, fail_at);
     enum install_file_kind kind = install_file_identify(fd, (uint64_t)st.st_size);
     DRIVE_VALUE(fail_fd, -1, return FIXTURE_REPLY(!close(fd), kind));
 }
 
-static enum install_file_kind classify_named(const char *name, const struct install_file_verifier *verifier,
-                                             struct install_file_report *report)
-{
-    int fd = checked_fd(open(name, O_RDONLY | O_CLOEXEC));
-    enum install_file_kind kind = install_file_classify(fd, verifier, report);
-    return FIXTURE_REPLY(!close(fd), kind);
-}
+FIXTURE_MEASUREMENT(enum install_file_kind classify_named(const char *name, const struct install_file_verifier *verifier,
+                                                          struct install_file_report *report),
+    int fd = checked_fd(open(name, O_RDONLY | O_CLOEXEC)),
+    enum install_file_kind kind = install_file_classify(fd, verifier, report),
+    FIXTURE_REPLY(!close(fd), kind))
 
 static void expect(const char *name, enum install_file_kind identified, enum install_file_kind final)
 {
@@ -110,36 +97,29 @@ static void expect(const char *name, enum install_file_kind identified, enum ins
 
 FIXTURE_ACTION(void store(const char *name), name, assert(!close(write_file(name, blob.data, blob.size))))
 
-static void store_and_expect(const char *name, enum install_file_kind identified, enum install_file_kind final)
-{
-    store(name);
-    expect(name, identified, final);
-}
+FIXTURE_SEQUENCE(void store_and_expect(const char *name, enum install_file_kind identified, enum install_file_kind final),
+    blob.size <= blob.cap, store(name), expect(name, identified, final))
 
 static void tar_member(const char *name, char type, size_t size, bool gnu, bool corrupt)
 {
     unsigned char header[512] = {0};
-    memcpy(header, name, strlen(name));
-    snprintf((char *)header + 100, 8, "%07o", 0644);
-    snprintf((char *)header + 108, 8, "%07o", 0);
-    snprintf((char *)header + 116, 8, "%07o", 0);
-    snprintf((char *)header + 124, 12, "%011zo", size);
-    snprintf((char *)header + 136, 12, "%011o", 0);
-    header[156] = (unsigned char)type;
-    memcpy(header + 257, gnu ? "ustar  " : "ustar\00000", 8);
+    tar_fields(header, name, type, size, gnu);
+    /* The classifier also sees populated uid, gid and mtime fields. */
+    memset(header + 108, '0', 7);
+    memset(header + 116, '0', 7);
+    memset(header + 136, '0', 11);
     tar_checksum(header, corrupt);
     append_bytes(&blob, header, sizeof(header));
-    unsigned char block[512] = {0};
-    for (size_t left = size; left; left -= left < 512 ? left : 512)
-        append_bytes(&blob, block, 512);
+    static const unsigned char block[512];
+    for (size_t left = size; left; left -= left < sizeof(block) ? left : sizeof(block))
+        append_bytes(&blob, block, sizeof(block));
 }
 
 static void store_package(const char *name, enum install_file_kind kind, size_t truncate_to)
 {
     static const unsigned char zero[1024];
     append_bytes(&blob, zero, sizeof(zero));
-    if (truncate_to)
-        CHECK_THEN(truncate_to < blob.size, blob.size = truncate_to);
+    REQUIRE_BEFORE_IF(truncate_to, truncate_to < blob.size, blob.size = truncate_to);
     store_and_expect(name, kind, kind);
 }
 
@@ -149,7 +129,8 @@ static void check_crc(void)
 }
 
 FIXTURE_READING(const char *classify_reason(const char *name, struct install_file_report *report),
-    classify_named(name, &trusted, report), report->reason ? report->reason : "")
+    enum install_file_kind kind = classify_named(name, &trusted, report),
+    FIXTURE_REPLY((kind == INSTALL_FILE_DENEB_SIGNED_VALID) == !report->reason, report->reason ? report->reason : ""))
 
 static void check_deneb(void)
 {
@@ -252,8 +233,7 @@ static void check_report(void)
 
     /* A second "os" member ahead of the real one is not the canonical record. */
     payload(printer_profile);
-    char duplicate[512] = "{\"os\":\"1.0.0\",";
-    strcat(duplicate, metadata_for(printer_board, "1.10.0", "2022.4.4") + 1);
+    FIXTURE_LINE(duplicate, 512, "{\"os\":\"1.0.0\",%s", metadata_for(printer_board, "1.10.0", "2022.4.4") + 1);
     envelope_with(duplicate, NULL);
     store("duplicate.deneb");
     assert(!strcmp(classify_reason("duplicate.deneb", &report), "invalid update metadata"));
@@ -330,8 +310,7 @@ static void check_openwrt(void)
     blob.data[35] ^= 1;
     store_and_expect("damaged-header.bin", INSTALL_FILE_UNKNOWN, INSTALL_FILE_UNKNOWN);
     payload("onion_omega2p");
-    blob.size -= 1;
-    store_and_expect("truncated.bin", INSTALL_FILE_UNKNOWN, INSTALL_FILE_UNKNOWN);
+    ADVANCE_THEN(blob.size, -1, store_and_expect("truncated.bin", INSTALL_FILE_UNKNOWN, INSTALL_FILE_UNKNOWN));
     payload("onion_omega2p");
     store_sparse("oversized.bin", FIRMWARE_LIMIT + 1, blob.data, 64, blob.data + blob.size - 16, 16, FIRMWARE_LIMIT + 1 - 16);
     expect("oversized.bin", INSTALL_FILE_WRONG_BOARD_OR_LAYOUT, INSTALL_FILE_WRONG_BOARD_OR_LAYOUT);
@@ -449,14 +428,17 @@ FIXTURE_ACTION(void write_text(const char *name, const char *text), name && text
 /* The printer's usign verifier against a stand-in usign that records its
  * arguments, the signature file and the bytes it receives. Real
  * signatures are checked against real usign in check-image-update-selftest.sh. */
+FIXTURE_MEASUREMENT(bool verify_message(struct install_file_usign *usign, const uint8_t signature[64]),
+    int fd = checked_fd(open("signed.bin", O_RDONLY | O_CLOEXEC)),
+    bool verified = install_file_usign_verify(usign, fd, 100000, signature),
+    FIXTURE_REPLY(!close(fd), verified))
+
 static bool usign_run(const char *status, const uint8_t signature[64], bool *error)
 {
     write_text("usign-status", status);
-    unlink("usign-message");
+    assert(!unlink("usign-message") || errno == ENOENT);
     struct install_file_usign usign = {"./usign", "usign.pub", false};
-    int fd = checked_fd(open("signed.bin", O_RDONLY | O_CLOEXEC));
-    bool ok = install_file_usign_verify(&usign, fd, 100000, signature);
-    assert(!close(fd));
+    bool ok = verify_message(&usign, signature);
     DRIVE_VALUE(*error, usign.error, return ok);
 }
 
@@ -472,12 +454,9 @@ static void check_usign(void)
                         "exit \"$status\"\n");
     AFTER_OK(chmod("usign", 0700), write_text("usign.pub", trusted_key));
     /* 100000 signed bytes and 64 bytes after them that usign never sees. */
-    reset();
-    for (int i = 0; i < 100064; ++i) {
-        unsigned char byte = (unsigned char)(i * 7);
-        append_bytes(&blob, &byte, 1);
-    }
-    store("signed.bin");
+    static unsigned char message[100064];
+    RUN_TABLE(i, message, message[i] = (unsigned char)(i * 7));
+    assert(!close(write_file("signed.bin", message, sizeof(message))));
     uint8_t signature[64];
     memset(signature, 'r', 32);
     memset(signature + 32, 1, 32);
@@ -487,7 +466,7 @@ static void check_usign(void)
         "RWQxMjM0NTY3OHJycnJycnJycnJycnJycnJycnJycnJycnJycnJycnJyAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=\n";
     assert(same_bytes("usign-args", args, sizeof(args) - 1));
     assert(same_bytes("usign-signature", armor, sizeof(armor) - 1));
-    assert(same_bytes("usign-message", blob.data, 100000));
+    assert(same_bytes("usign-message", message, 100000));
     /* usign's refusal, before or after reading the message, is a verdict. */
     EXPECT_EACH_TEXT(arg, !usign_run(arg, signature, &error) && !error, "1", "early");
     /* Anything else means the check did not run. */
@@ -518,12 +497,10 @@ static void check_usign(void)
         if (i)
             write_text("bad.pub", keys[i]);
         struct install_file_usign broken = {"./usign", i ? "bad.pub" : keys[0], false};
-        fd = open("signed.bin", O_RDONLY | O_CLOEXEC);
-        FINISH_HANDLE(fd, fd >= 0 && !install_file_usign_verify(&broken, fd, 100000, signature) && broken.error);
+        assert(!verify_message(&broken, signature) && broken.error);
     }
     struct install_file_usign absent = {"./no-usign", "usign.pub", false};
-    fd = open("signed.bin", O_RDONLY | O_CLOEXEC);
-    FINISH_HANDLE(fd, fd >= 0 && !install_file_usign_verify(&absent, fd, 100000, signature) && absent.error);
+    assert(!verify_message(&absent, signature) && absent.error);
 
     /* Through the classifier: the verdict comes from usign, and a check
      * that did not run is reported to the caller. */
@@ -543,16 +520,8 @@ static void check_usign(void)
 int main(void)
 {
     char *directory = fixture_workdir("./install-file");
-    check_crc();
-    check_deneb();
-    check_openwrt();
-    check_stock();
-    check_packages();
-    check_unknown();
-    check_change();
-    check_report();
-    check_profile();
-    check_usign();
+    CHECK_FD_CASES(check_crc, check_deneb, check_openwrt, check_stock, check_packages, check_unknown, check_change,
+                   check_report, check_profile, check_usign);
     free(blob.data);
     assert(!system("rm -rf -- \"$PWD\""));
     printf("PASS: install file classifier\n");

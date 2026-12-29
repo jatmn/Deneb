@@ -325,6 +325,8 @@ reject_summary "$NATIVE_SUMMARY" non_native_only_route \
 
 reject_phase verify missing_client_proof client-cura-printers 'd' --client-proof
 reject_phase both boot_sync_json_status boot-sync-ready 's/status=idle/status={status:idle,native_only_route:true}/'
+# Successful subrequests cannot replace the overall firmware-proof result.
+reject_phase both missing_firmware_result firmware-proof 's/ rc=0 / /'
 reject_phase compare native_firmware_fallback firmware-proof 's/firmware=Apr_30_2020/firmware=none/'
 reject_phase verify zero_nozzle_temp firmware-proof 's/nozzle_current=32.8/nozzle_current=0.0/' --firmware-proof
 
@@ -358,6 +360,11 @@ reject_summary "$NATIVE_SUMMARY" zero_throughput \
 slower="$TMP_DIR/compare_strict_rejects_lower_throughput.summary"
 sed 's/bytes_per_second=500/bytes_per_second=400/g' "$NATIVE_SUMMARY" > "$slower"
 expect_failure compare_strict_rejects_lower_throughput sh "$COMPARE" --require-reduction "$STOCK_SUMMARY" "$slower"
+
+# A malformed driver sample must not be counted as zero and pass the reduction gate.
+bad_rss="$TMP_DIR/bad-driver-rss.summary"
+sed 's/vmrss_kb=3000 /vmrss_kb=bad /' "$NATIVE_SUMMARY" >"$bad_rss"
+expect_failure compare_rejects_bad_driver_rss sh "$COMPARE" --require-reduction "$STOCK_SUMMARY" "$bad_rss"
 
 fixture_failure() {
     cat "$1" >&2
@@ -489,16 +496,17 @@ done
 (
     sed -n -e '/^delayed_snapshot() {$/,/^}$/p' \
         -e '/^route_step() {$/,/^}$/p' -e '/^printer_root_step() {$/,/^}$/p' \
-        -e '/^client_proof() {$/,/^}$/p' \
+        -e '/^api_get_step() {$/,/^}$/p' -e '/^client_proof() {$/,/^}$/p' \
         -e '/^run_pause_resume() {$/,/^}$/p' "$SMOKE" >"$TMP_DIR/pause-check.sh"
     # shellcheck disable=SC1091
     . "$TMP_DIR/pause-check.sh"
     # A successful Digital Factory check used to hide a failed system read.
     export API_BASE=local CLUSTER_API_BASE=cluster
     say() { :; }
-    summary() { result=$1; }
+    summary() { printf '%s\n' "$1" >>"$TMP_DIR/client.summary"; }
     digital_factory_status_step() { rc=0; }
-    api_get_step() { [ "$2" != "$missing" ]; }
+    http_get_capture_base() { [ "$2" != "$missing" ] || return 8; }
+    read_response() { :; }
     sleep() { :; }
     snapshot() { :; }
     api_step() { printf '%s\n' "$1" >>"$TMP_DIR/actions"; }
@@ -511,10 +519,13 @@ done
     }
     missing=/system
     expect_failure client_proof_retains_failed_system_read client_proof
-    [ "$result" = "phase=client-proof-complete rc=1" ]
+    require_summary client '^phase=client-um-system kind=client-get method=GET path=/system rc=8 '
+    require_summary client '^phase=client-proof-complete rc=1$'
+    : >"$TMP_DIR/client.summary"
     missing=/print_job
     client_proof
-    [ "$result" = "phase=client-proof-complete rc=0" ]
+    require_summary client '^optional_phase=client-um-print-job kind=client-get method=GET path=/print_job optional_rc=8 '
+    require_summary client '^phase=client-proof-complete rc=0$'
     for observed in pausing idle error failed; do
         : >"$TMP_DIR/actions"
         expect_failure "pause_status_$observed" run_pause_resume
@@ -531,9 +542,12 @@ echo "PASS: smoke requires confirmed Pause before Resume"
 expect_failure smoke_rejects_oversized_representative_fixture \
     run_smoke representative-too-large --make-representative-fixture "$TMP_DIR/representative-too-large.gcode" 121
 
-reject_smoke smoke_rejects_representative_without_all_axis_home representative-home-gate \
-    'phase=representative-fixture-safety-gate .*reason=requires_all_axis_home' 2 \
-    --physical-ok --job "$representative"
+# Parser mode stops before live checks even if a refusal regresses.
+for action in job cura-job preheat-abort active-abort complete-job; do
+    reject_smoke "smoke_rejects_representative_without_all_axis_home_$action" "representative-home-$action" \
+        'phase=representative-fixture-safety-gate .*reason=requires_all_axis_home' 2 \
+        --summary-parser-selftest --physical-ok "--$action" "$representative"
+done
 touch "$active"
 reject_smoke smoke_rejects_pause_resume_without_all_axis_home pause-resume-z-home-only \
     'phase=pause-resume-safety-gate .*reason=requires_all_axis_home' 2 \

@@ -53,18 +53,15 @@ static void check_release_button(void)
     EXPECT_RESULT(deneb_check_release("1.9.999999", stable), DENEB_RELEASE_NEWER, !strcmp(stable, "1.10.0"));
     EXPECT_EACH_TEXT(arg, deneb_check_release(arg, stable) == DENEB_RELEASE_CURRENT, "1.10.0", "2.0.0");
     EXPECT_RESULT(deneb_check_release("abcdef012345", stable), DENEB_RELEASE_DEVELOPMENT, !strcmp(stable, "1.10.0"));
-    release_reply("999999.999999.999999\n200");
-    assert(deneb_check_release("0.0.1", stable) == DENEB_RELEASE_NEWER);
+    EXPECT_AFTER(release_reply("999999.999999.999999\n200"), deneb_check_release("0.0.1", stable) == DENEB_RELEASE_NEWER);
     assert(deneb_check_release("0.0.0-test+0123456789ab", stable) == DENEB_RELEASE_DEVELOPMENT);
-    release_reply("0.0.0\n200");
-    assert(deneb_check_release("0.0.1", stable) == DENEB_RELEASE_FAILED && !stable[0]);
+    EXPECT_AFTER(release_reply("0.0.0\n200"), deneb_check_release("0.0.1", stable) == DENEB_RELEASE_FAILED && !stable[0]);
     FOR_EACH_TEXT(rejected,
         "1.2.3\n302", "1.2.3\n404", "none\n500", "\n200", "1.2\n200",
         "1.02.3\n200", "1.2.3-rc\n200", "1.2.3\n4.5.6\n200", "1000000.2.3\n200",
         "1.2.3\n200........................................\n200"
     ) {
-        release_reply(rejected);
-        assert(deneb_check_release("1.0.0", stable) == DENEB_RELEASE_FAILED && !stable[0]);
+        EXPECT_AFTER(release_reply(rejected), deneb_check_release("1.0.0", stable) == DENEB_RELEASE_FAILED && !stable[0]);
     }
     const char embedded[] = "1.2.3\0extra\n200";
     write_fixture("release-reply", embedded, sizeof(embedded) - 1);
@@ -259,11 +256,9 @@ static bool simulate(enum reset_step step, uint64_t card)
     return true;
 }
 
-static void attempt_refused(void)
-{
-    EXPECT_CLICK(dialog.confirm, !dialog.card && dialog.lock < 0 && next_step == SSH_OFF);
-    CHECK_THEN(!access(DENEB_SETUP_DIR "/setup-v1.complete", F_OK), send_click(dialog.cancel));
-}
+FIXTURE_SEQUENCE(void attempt_refused(void), dialog.confirm,
+    EXPECT_CLICK(dialog.confirm, !dialog.card && dialog.lock < 0 && next_step == SSH_OFF),
+    CHECK_THEN(!access(DENEB_SETUP_DIR "/setup-v1.complete", F_OK), send_click(dialog.cancel)))
 
 static void check_button(void)
 {

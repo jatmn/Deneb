@@ -5,6 +5,7 @@
  * itself, with its single-use token and re-acceptance, is covered by the
  * storage fixture in printsvc/tests/test_sd_card.c. */
 #include "maintenance_fixture.h"
+#include "../../common/tests/fixture_fd.h"
 #include "../src/screens/screen_sd_format.c"
 #include "../../common/tests/sd_format_fixture.h"
 
@@ -49,11 +50,9 @@ static void open_offer(void)
     assert(strstr(lv_label_get_text(dialog.plan), "2789 MiB  /  1024 MiB"));
 }
 
-static void close_prompt_screen(void)
-{
-    int depth = screen_mgr_depth();
-    EXPECT_CLICK(dialog.cancel, screen_mgr_depth() == depth - 1);
-}
+FIXTURE_SEQUENCE(void close_prompt_screen(void), dialog.cancel,
+    int depth = screen_mgr_depth(),
+    EXPECT_CLICK(dialog.cancel, screen_mgr_depth() == depth - 1))
 
 static void check_replacement(const screen_ops_t *origin)
 {
@@ -159,8 +158,7 @@ static void check_busy(void)
 
     open_offer();
     EXPECT_CLICK_WITH(dialog.confirm, print_starts_at_lock, true, status_is("format.unavailable") && !formats);
-    assert(!deneb_background_action_running(LOCK));
-    print_starts_at_lock = printing = false;
+    CHECK_THEN(!deneb_background_action_running(LOCK), print_starts_at_lock = printing = false);
     close_prompt_screen();
 
     open_offer();
@@ -212,13 +210,9 @@ static void check_confirm(deneb_sd_state_t result, const char *outcome)
 int main(void)
 {
     char *root = fixture_workdir("./sd-format");
-    next_token = 41;
-    start_maintenance_ui();
+    DRIVE_VALUE(next_token, 41, start_maintenance_ui());
 
-    check_warning_and_disabled();
-    check_cancel();
-    check_late_offer();
-    check_busy();
+    CHECK_FD_CASES(check_warning_and_disabled, check_cancel, check_late_offer, check_busy);
     check_replacement(&home);
     check_confirm(DENEB_SD_READY, "format.done");
     check_confirm(DENEB_SD_NO_VOLUME, "format.failed");

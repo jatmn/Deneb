@@ -40,27 +40,19 @@ static ssize_t card_read(int fd, void *buf, size_t size)
     return read(fd, buf, size);
 }
 
-static void show_card(struct stat *st)
-{
-    if (fixture_at(st, "./dev/mmcblk0")) {
-        SAMPLE_FIELDS(*st, st_mode, S_IFBLK | 0600, st_rdev, makedev(179, 0));
-    }
-    SAMPLE_WHEN(fixture_at(st, "card") || fixture_at(st, DENEB_PRINT_JOB_SPOOL_DIR), st->st_dev, makedev(179, 1));
-}
+FIXTURE_SEQUENCE(void show_card(struct stat *st), st,
+    SAMPLE_FIELDS_WHEN(fixture_at(st, "./dev/mmcblk0"), *st, st_mode, S_IFBLK | 0600, st_rdev, makedev(179, 0)),
+    SAMPLE_WHEN(fixture_at(st, "card") || fixture_at(st, DENEB_PRINT_JOB_SPOOL_DIR), st->st_dev, makedev(179, 1)))
 
-static int card_fstat(int fd, struct stat *st)
-{
-    int result = fstat(fd, st);
-    if (!result) show_card(st);
-    return result;
-}
+FIXTURE_MEASUREMENT(int card_fstat(int fd, struct stat *st),
+    int result = fstat(fd, st),
+    if (!result) show_card(st),
+    result)
 
-static int card_fstatat(int fd, const char *name, struct stat *st, int flags)
-{
-    int result = fstatat(fd, name, st, flags);
-    if (!result) show_card(st);
-    return result;
-}
+FIXTURE_MEASUREMENT(int card_fstatat(int fd, const char *name, struct stat *st, int flags),
+    int result = fstatat(fd, name, st, flags),
+    if (!result) show_card(st),
+    result)
 
 #define DENEB_SD_ROOT "./"
 #define read card_read

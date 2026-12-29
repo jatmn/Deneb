@@ -50,11 +50,9 @@ int backend_stop_print(void)
     return reply;
 }
 
-static void assert_no_job_details(void)
-{
-    assert(!lv_obj_is_visible(material_label) && !lv_obj_is_visible(time_total_label));
-    assert(label_reads(time_left_label, "--:--"));
-}
+FIXTURE_ACTION(void assert_no_job_details(void),
+    !lv_obj_is_visible(material_label) && !lv_obj_is_visible(time_total_label),
+    assert(label_reads(time_left_label, "--:--")))
 
 static unsigned flush_delay, slow_pages, slow_renders;
 
@@ -169,8 +167,7 @@ static void check_pause_buttons(lv_display_t *display)
             lv_area_t text = widget_bounds(fitted_caption(buttons[b]));
             assert(lv_obj_is_visible(buttons[b]) && button.x1 > end && button.x2 < 320);
             assert(text.x1 >= button.x1 + 6 && text.x2 <= button.x2 - 6);
-            assert(!lv_obj_is_disabled(buttons[b]));
-            end = button.x2;
+            CHECK_THEN(!lv_obj_is_disabled(buttons[b]), end = button.x2);
         }
     }
     unsigned before = resumes;
@@ -445,8 +442,7 @@ static void check_fault_poll(lv_display_t *display)
 
 static void check_job_details(lv_display_t *display)
 {
-    observed.time_total = 2147483647;
-    fixture_format(observed.job_material, "PETG");
+    DRIVE_VALUE(observed.time_total, 2147483647, fixture_format(observed.job_material, "PETG"));
     for (size_t i = 0; i < sizeof(languages) / sizeof(*languages); ++i) {
         show_language(display, i);
         lv_obj_t *values[] = {material_label, time_total_label, time_left_label};
@@ -608,9 +604,7 @@ int main(void)
         {true, true}, {true, false}, {false, true}, {false, false},
     ) {
         SAMPLE_FIELDS(observed, nozzle_temp_missing, gaps[i].nozzle, bed_temp_missing, gaps[i].bed);
-        if (!gaps[i].nozzle && !gaps[i].bed) {
-            SAMPLE_FIELDS(observed, has_error, false, error_key[0], 0);
-        }
+        SAMPLE_FIELDS_WHEN(!gaps[i].nozzle && !gaps[i].bed, observed, has_error, false, error_key[0], 0);
         expect_readings(display, NULL, NULL, gaps[i].nozzle ? missing : "21 / 0 \u00b0C",
                         gaps[i].bed ? missing : "0 / 0 \u00b0C");
         if (!i)
@@ -653,8 +647,7 @@ int main(void)
     assert_steady(display);
 
     SAMPLE_FIELDS(observed, progress, 43.0f, nozzle_temp_cur, 197.6f);
-    observed.time_left--;
-    EXPECT_TICK_LABEL(display, nozzle_temp_label, "198 / 205 \u00b0C");
+    ADVANCE_THEN(observed.time_left, -1, EXPECT_TICK_LABEL(display, nozzle_temp_label, "198 / 205 \u00b0C"));
     EXPECT_AFTER(assert_label(progress_label, "43%"), lv_bar_get_value(progress_bar) == 43);
     assert_label(time_left_label, "1:01:05");
 
@@ -744,8 +737,7 @@ int main(void)
     assert(!lv_obj_is_disabled(pause_resume_btn));
     DRIVE_TEXT(observed.current_req, "Pausing", expect_status(display, "status.pausing", NULL));
     assert(lv_obj_is_disabled(pause_resume_btn));
-    strcpy(observed.current_req, "Paused");
-    SAMPLE_FIELDS(observed, is_printing, false, is_paused, true);
+    DRIVE_TEXT(observed.current_req, "Paused", SAMPLE_FIELDS(observed, is_printing, false, is_paused, true));
     DRIVE_VALUE(observed.nozzle_temp_set, 0, expect_status(display, "status.paused", NULL));
     assert_label(pause_resume_label, "print.resume");
     DRIVE_VALUE(observed.resume_needs_stop, true, send_click(pause_resume_btn));
@@ -759,8 +751,7 @@ int main(void)
     tap_with_reply(pause_resume_btn, 0);
     EXPECT_SCREEN(tick(display), resumes == 2);
     assert_label(state_label, "print.resuming");
-    strcpy(observed.current_req, "Prepare");
-    SAMPLE_FIELDS(observed, is_printing, true, is_paused, false);
+    DRIVE_TEXT(observed.current_req, "Prepare", SAMPLE_FIELDS(observed, is_printing, true, is_paused, false));
     /* A tap on the old Resume button must not become Pause. */
     EXPECT_CLICK(pause_resume_btn, pauses == 3 && resumes == 2);
     tick(display);
@@ -813,8 +804,7 @@ int main(void)
     /* The print service has just started and still reports a target. It has
      * nothing to stop, so no status confirms this Stop. That is no failure,
      * and each tap asks the service again. */
-    strcpy(observed.current_req, DENEB_PRINT_REQ_STARTING);
-    observed.last_update_ms++;
+    DRIVE_TEXT(observed.current_req, DENEB_PRINT_REQ_STARTING, observed.last_update_ms++);
     reply = DENEB_COMMAND_NOTHING_STOPPED;
     for (unsigned sent = 6; sent <= 7; ++sent) {
         EXPECT_CLICK(stop_btn, !asking() && stops == sent);
@@ -843,8 +833,7 @@ int main(void)
     RUN_STEPS(2, EXPECT_SCREEN(INPUT_STEP(flush_delay, 250, screen_mgr_rebuild_stack()),
                                slow_pages == 1 && slow_renders == 1));
     lv_tick_inc(60000);
-    flush_delay = 250;
-    lv_obj_invalidate(lv_screen_active());
+    DRIVE_VALUE(flush_delay, 250, lv_obj_invalidate(lv_screen_active()));
     EXPECT_AFTER(lv_timer_handler(), slow_pages == 1 && slow_renders == 2);
     const screen_ops_t page = {.name = "private title", .create = slow_create};
     EXPECT_AND_POP(screen_mgr_push(&page), slow_pages == 2 && slow_renders == 2);

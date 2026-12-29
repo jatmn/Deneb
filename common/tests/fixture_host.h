@@ -7,6 +7,7 @@
 #include <assert.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <float.h>
 #include <inttypes.h>
 #include <limits.h>
 #include <pthread.h>
@@ -230,6 +231,16 @@ static inline int reply_clock_ms(struct timespec *out, int64_t ms)
 } while (0)
 #define RUN_STEPS(count, action) STEP_WHILE(count, true, action)
 
+/* These loops use simulated time for job deadlines. A stalled clock
+ * should fail at the first bad turn instead of hanging until CTest stops it. */
+#define ADVANCE_WHILE(clock, pending, step) do { \
+    while (pending) { \
+        const __typeof__(clock) before_ = (clock); \
+        step; \
+        CHECK_FIXTURE((clock) > before_, #step " while " #pending, #clock " advanced"); \
+    } \
+} while (0)
+
 /* Unlike STEP_WHILE, a completion deadline must inspect the result of
  * the last allowed step. A pending operation then fails without advancing. */
 #define POLL_UNTIL(limit, done, step, timeout) do { \
@@ -297,7 +308,8 @@ static inline int reply_clock_ms(struct timespec *out, int64_t ms)
     const __typeof__(value) requested_ = (value); \
     const long double applied_ = ((field) = requested_); \
     FAIL_FIXTURE_IF(applied_ != (long double)requested_, \
-                    "%s received %Lg instead of %Lg in %s\n", #field, applied_, (long double)requested_, label); \
+                    "%s received %.*Lg instead of %.*Lg in %s\n", #field, LDBL_DECIMAL_DIG, applied_, \
+                    LDBL_DECIMAL_DIG, (long double)requested_, label); \
 } while (0)
 
 /* A conditional simulated input has to fit its destination just as an
@@ -305,6 +317,15 @@ static inline int reply_clock_ms(struct timespec *out, int64_t ms)
 #define SAMPLE_WHEN(condition, field, value) do { \
     if (condition) \
         CHECK_SAMPLE(field, value, "case " #condition); \
+} while (0)
+
+/* One-shot injections clear the trigger before invoking the callback.
+ * Keep the original branch name in diagnostics even after that change. */
+#define DRIVE_WHEN(condition, field, value, event) do { \
+    if (condition) { \
+        CHECK_SAMPLE(field, value, "when " #condition ", before " #event); \
+        event; \
+    } \
 } while (0)
 
 #define DRIVE_VALUE(field, value, event) do { \
@@ -328,6 +349,13 @@ static inline int reply_clock_ms(struct timespec *out, int64_t ms)
     CHECK_SAMPLE(b, second, "input paired with " #a); \
 } while (0)
 
+/* Injections for one action have to fit both sides of the simulation,
+ * for example a heater reading paired with the controller's timeout. */
+#define DRIVE_PAIR(a, first, b, second, event) do { \
+    SAMPLE_PAIR(a, first, b, second); \
+    event; \
+} while (0)
+
 /* Check both inputs before exercising their combined effect, such as
  * a simulated device failure at a particular synchronization count. */
 #define EXPECT_SAMPLES(a, first, b, second, effect) \
@@ -335,11 +363,14 @@ static inline int reply_clock_ms(struct timespec *out, int64_t ms)
 
 /* Install two related readings on the same report, in order. Retain the
  * field names and check the representation of each reading separately. */
-#define SAMPLE_FIELDS(report, a, first, b, second) do { \
-    __typeof__(&(report)) const sample_ = &(report); \
-    CHECK_SAMPLE(sample_->a, first, #report); \
-    CHECK_SAMPLE(sample_->b, second, #report); \
+#define SAMPLE_FIELDS_WHEN(condition, report, a, first, b, second) do { \
+    if (condition) { \
+        __typeof__(&(report)) const sample_ = &(report); \
+        CHECK_SAMPLE(sample_->a, first, #report " when " #condition); \
+        CHECK_SAMPLE(sample_->b, second, #report " when " #condition); \
+    } \
 } while (0)
+#define SAMPLE_FIELDS(...) SAMPLE_FIELDS_WHEN(true, __VA_ARGS__)
 
 #define AFTER_DELAY(clock, delta, event) ADVANCE_THEN(clock, delta, event)
 

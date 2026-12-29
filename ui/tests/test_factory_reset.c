@@ -178,8 +178,7 @@ static void check_exclusions(void)
     send_click(dialog.cancel);
     int depth = screen_mgr_depth();
     EXPECT_SCREEN(hold_and_release(6100), screen_mgr_depth() == depth);
-    printing = false;
-    DRIVE_VALUE(stopping, true, open_reset(0));
+    DRIVE_PAIR(printing, false, stopping, true, open_reset(0));
     send_click(dialog.cancel);
     stopping = false;
 

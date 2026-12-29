@@ -94,7 +94,7 @@ echo 'PASS: only boot acts, and it runs before the print service'
 copy="$tmp/hook"
 # By default verification succeeds without any diagnostic.
 prepare_verifier() {
-    mkdir -p "$root/etc/deneb" "$root/share" "$root/sbin" "$root/dev" "$root/gpio"
+    mkdir -p "$root/etc/deneb" "$root/share" "$root/sbin" "$root/dev" "$root/gpio" "$root/cwd"
     echo ':00000001FF' > "$root/share/firmware.hex"
     ln -s /dev/null "$root/dev/uart"
     echo 0 > "$root/gpio/value"
@@ -108,7 +108,8 @@ root=${DENEB_TEST_ROOT:?}
 echo "mount_root $*" >> "$root/steps"
 echo 'noise'
 if [ -f "$root/answer.mounts" ]; then cat "$root/answer.mounts" > "$root/mounts"; fi
-ln -sf "$(cat "$root/answer.state")" "$root/state"
+IFS= read -r state < "$root/answer.state"
+ln -sf "$state" "$root/state"
 STANDIN
     chmod +x "$root/sbin/mount_root"
     echo 'overlayfs:/overlay / overlay rw 0 0' > "$root/answer.mounts"
@@ -119,10 +120,6 @@ STANDIN
 # Record the call and the three descriptors, then answer as told.
 root=${DENEB_TEST_ROOT:?}
 echo "$1 with the panel showing $(head -c 20 "$root/dev/panel" | tr -d '\0')" >> "$root/steps"
-if [ "$1" = --repair-installed ]; then
-    if [ -f "$root/repair.err" ]; then cat "$root/repair.err" >&2; fi
-    repair=$(cat "$root/repair.status")
-fi
 {
     printf 'args=%s\n' "$*"
     for fd in 0 3 4; do
@@ -140,11 +137,16 @@ fi
         printf 'fd%s=%s:%s\n' "$fd" "$target" "$mode"
     done
 } >> "$root/calls"
-if [ -n "${repair-}" ]; then exit "$repair"; fi
-if [ -f "$root/answer.receipt" ]; then echo hash > "$root/etc/deneb/receipt"; fi
-if [ -f "$root/answer.out" ]; then cat "$root/answer.out"; fi
-if [ -f "$root/answer.err" ]; then cat "$root/answer.err" >&2; fi
-exit "$(cat "$root/answer.status")"
+if [ "$1" = --repair-installed ]; then
+    reply=repair
+else
+    reply=answer
+    if [ -f "$root/answer.receipt" ]; then echo hash > "$root/etc/deneb/receipt"; fi
+    if [ -f "$root/answer.out" ]; then cat "$root/answer.out"; fi
+fi
+if [ -f "$root/$reply.err" ]; then cat "$root/$reply.err" >&2; fi
+IFS= read -r status < "$root/$reply.status"
+exit "$status"
 STANDIN
     chmod +x "$root/sbin/verify"
     : > "$root/log"
@@ -184,14 +186,12 @@ run_boot() {
     local boot_status=0
     # A function stands in for logger. A program on PATH would not do:
     # some BusyBox builds run their own logger first.
-    # Run in an empty private directory: nothing may be written beside the script.
-    rm -rf -- "$tmp/cwd"
-    mkdir "$tmp/cwd"
+    # The fresh tree includes an empty working directory for this boot.
     # shellcheck disable=SC2086,SC2016
-    (cd "$tmp/cwd" && DENEB_TEST_LOG="$root/log" $shell -c \
+    (cd "$root/cwd" && DENEB_TEST_LOG="$root/log" $shell -c \
         'logger() { printf "%s\n" "$*" >> "$DENEB_TEST_LOG"; }; . "$1"; boot' sh "$copy") \
         > "$tmp/out" 2>&1 || boot_status=$?
-    [[ -z $(ls -A "$tmp/cwd") ]] || fail "$shell: $1: boot left files in its directory: $(ls -A "$tmp/cwd")"
+    [[ -z $(ls -A "$root/cwd") ]] || fail "$shell: $1: boot left files in its directory: $(ls -A "$root/cwd")"
     [[ $boot_status == 0 ]] || fail "$shell: $1: boot returned $boot_status"
     [[ ! -s $tmp/out ]] || fail "$shell: $1: boot printed: $(< "$tmp/out")"
     if (( $# == 1 )); then
@@ -217,14 +217,14 @@ expect_run() {
         fail "$shell: $1: not logged as $3"
 }
 
-# A mismatch in an image with a panel notice. $1 selects the repair outcome.
+# Supply the verification and repair statuses in boot order.
 repair_root() {
-    make_root 10 'Flash mismatch at byte 0x00ca7'
+    make_root "${1:-10}" 'Flash mismatch at byte 0x00ca7'
     echo notice > "$root/share/notice"
-    echo "${1:-0}" > "$root/repair.status"
+    echo "${2:-0}" > "$root/repair.status"
 }
 expect_repair() {
-    repair_root "$4"
+    repair_root 10 "$4"
     if [[ $# == 5 ]]; then printf '%s\n' "$5" > "$root/repair.err"; fi
     run_boot "$1" verify repair
     cmp -s "$root/steps" - <<'STEPS' || fail "$shell: $1: wrong steps: $(< "$root/steps")"
@@ -295,8 +295,7 @@ for shell in "${shells[@]}"; do
         done
     done
     # The same after a repair on its last attempt: a check, no other write.
-    repair_root
-    echo 0 > "$root/answer.status"
+    repair_root 0
     used_up
     echo hash > "$root/etc/deneb/$unfinished"
     run_boot "unfinished receipt after the last attempt" verify
@@ -346,8 +345,7 @@ for shell in "${shells[@]}"; do
 
     # Only a mismatch leads to a repair.
     for status in 0 5 6 9 16; do
-        repair_root
-        echo "$status" > "$root/answer.status"
+        repair_root "$status"
         run_boot "check status $status with the notice" verify
         [[ $(< "$root/steps") == '--verify-installed with the panel showing splash' ]] ||
             fail "$shell: check status $status led to: $(< "$root/steps")"

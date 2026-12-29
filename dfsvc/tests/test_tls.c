@@ -414,8 +414,7 @@ static void assert_release_command(const test_tls_server_t *server, const char *
     replace_fixture_fd(channel[1], STDOUT_FILENO);
     char *args[] = {"deneb-dfsvc", "--check-release", NULL};
     int result = release_command(2, args);
-    assert(!release_port);
-    release_ca = NULL;
+    CHECK_THEN(!release_port, release_ca = NULL);
     replace_fixture_fd(saved, STDOUT_FILENO);
     char output[64];
     ssize_t count = read(channel[0], output, sizeof(output));
@@ -496,6 +495,11 @@ FIXTURE_MEASUREMENT(int release_fixture(const char *reply, size_t size, char out
     memcpy(response, reply, size),
     release_response(response, size, output))
 
+static void refuse_reply(size_t index, const char *reply, char output[RELEASE_BODY_LIMIT + 4])
+{
+    FAIL_FIXTURE_IF(release_fixture(reply, strlen(reply), output) >= 0, "accepted release reply %zu\n", index);
+}
+
 static void test_release_framing(void)
 {
     char output[RELEASE_BODY_LIMIT + 4];
@@ -514,68 +518,48 @@ static void test_release_framing(void)
         assert(!memcmp(output, accepted[i].output, want));
     }
 
-    FOR_FIXTURE_ROWS(i, refused, (static const char *const),
-        "",
-        "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n",
-        "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\n",
-        /* Status lines other than HTTP/1.x 200 with a reason. */
-        "HTTP/1.1 404 Not Found\r\nContent-Length: 5\r\n\r\n1.2.3",
-        "HTTP/1.1 200\r\nContent-Length: 5\r\n\r\n1.2.3",
-        "HTTP/1.1 2000 OK\r\nContent-Length: 5\r\n\r\n1.2.3",
-        "HTTP/1.1 201 Created\r\nContent-Length: 5\r\n\r\n1.2.3",
-        "HTTP/1.1 304 Not Modified\r\nContent-Length: 5\r\n\r\n1.2.3",
-        "HTTP/2 200 OK\r\nContent-Length: 5\r\n\r\n1.2.3",
-        "http/1.1 200 OK\r\nContent-Length: 5\r\n\r\n1.2.3",
-        " HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\n1.2.3",
-        "HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\n1.2.3",
-        "HTTP/1.1 200 OK\x1b\r\nContent-Length: 5\r\n\r\n1.2.3",
-        /* Line endings other than CRLF, folding and malformed fields. */
-        "HTTP/1.1 200 OK\nContent-Length: 5\n\n1.2.3",
-        "HTTP/1.1 200 OK\r\nContent-Length: 5\n\r\n\r\n1.2.3",
-        "HTTP/1.1 200 OK\r\nContent-Length: 5\r\r\n\r\n1.2.3",
-        "HTTP/1.1 200 OK\r\nX: a\r\n b\r\nContent-Length: 5\r\n\r\n1.2.3",
-        "HTTP/1.1 200 OK\r\nContent-Length : 5\r\n\r\n1.2.3",
-        "HTTP/1.1 200 OK\r\n: 5\r\nContent-Length: 5\r\n\r\n1.2.3",
-        "HTTP/1.1 200 OK\r\nno colon\r\nContent-Length: 5\r\n\r\n1.2.3",
-        "HTTP/1.1 200 OK\r\nX-Text: caf\xc3\xa9\r\nContent-Length: 5\r\n\r\n1.2.3",
-        "HTTP/1.1 200 OK\r\nX-Text: \x7f\r\nContent-Length: 5\r\n\r\n1.2.3",
-        /* Content-Length that is missing, signed, listed, empty or wrong. */
-        "HTTP/1.1 200 OK\r\nContent-Length: +5\r\n\r\n1.2.3",
-        "HTTP/1.1 200 OK\r\nContent-Length: -5\r\n\r\n1.2.3",
-        "HTTP/1.1 200 OK\r\nContent-Length: 5, 5\r\n\r\n1.2.3",
-        "HTTP/1.1 200 OK\r\nContent-Length: 5 5\r\n\r\n1.2.3",
-        "HTTP/1.1 200 OK\r\nContent-Length: 0x5\r\n\r\n1.2.3",
-        "HTTP/1.1 200 OK\r\nContent-Length:\r\n\r\n1.2.3",
-        "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n",
-        "HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\n1.2.3",
-        "HTTP/1.1 200 OK\r\nContent-Length: 18446744073709551621\r\n\r\n1.2.3",
-        "HTTP/1.1 200 OK\r\nContent-Length: 5\r\ncontent-length: 5\r\n\r\n1.2.3",
-        "HTTP/1.1 200 OK\r\n\r\n1.2.3",
-        "HTTP/1.1 200 OK\r\nContent-Length: 5\r\nContent-Length: 5\r\n\r\n1.2.3",
-        "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\n1.2.34",
-        "HTTP/1.1 200 OK\r\nContent-Length: 6\r\n\r\n1.2.3",
-        "HTTP/1.1 200 OK\r\nContent-Length: 33\r\n\r\n123456789012345678901234567890123",
-        /* Encodings the command does not decode. */
-        "HTTP/1.1 200 OK\r\nTransfer-Encoding: identity\r\nContent-Length: 5\r\n\r\n1.2.3",
-        "HTTP/1.1 200 OK\r\nContent-Length: 5\r\ntransfer-encoding: chunked\r\n\r\n1.2.3",
-        "HTTP/1.1 200 OK\r\nContent-Encoding: br\r\nContent-Length: 5\r\n\r\n1.2.3",
-        "HTTP/1.1 200 OK\r\nContent-Encoding:\r\nContent-Length: 5\r\n\r\n1.2.3",
-        "HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: 5\r\n\r\n1.2.3",
-        "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nContent-Length: 5\r\n\r\n1.2.3",
-        /* Bodies other than digits and periods or "none". */
-        "HTTP/1.1 200 OK\r\nContent-Length: 1\r\n\r\n\n",
-        "HTTP/1.1 200 OK\r\nContent-Length: 7\r\n\r\n1.2.3\r\n",
-        "HTTP/1.1 200 OK\r\nContent-Length: 6\r\n\r\n-1.2.3",
-        "HTTP/1.1 200 OK\r\nContent-Length: 6\r\n\r\nnone\n\n",
-        "HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nNONE",
-        "HTTP/1.1 200 OK\r\nContent-Length: 6\r\n\r\n 1.2.3",
-        "HTTP/1.1 200 OK\r\nContent-Length: 11\r\n\r\n1.2.3\n4.5.6",
-        "HTTP/1.1 200 OK\r\nContent-Length: 15\r\n\r\n<html>1.2.3</a>",
-        "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\n1.2.x",
-    ) {
-        FAIL_FIXTURE_IF(release_fixture(refused[i], strlen(refused[i]), output) >= 0,
-                        "accepted release reply %zu\n", i);
-    }
+    size_t index = 0;
+    FOR_EACH_TEXT(partial, "",
+                  "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n",
+                  "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\n")
+        refuse_reply(index++, partial, output);
+    FOR_EACH_TEXT(status, "HTTP/1.1 404 Not Found", "HTTP/1.1 200", "HTTP/1.1 2000 OK", "HTTP/1.1 201 Created",
+                  "HTTP/1.1 304 Not Modified", "HTTP/2 200 OK", "http/1.1 200 OK", " HTTP/1.1 200 OK",
+                  "HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 200 OK", "HTTP/1.1 200 OK\x1b")
+        refuse_reply(index++, fixture_text(128, "%s\r\nContent-Length: 5\r\n\r\n1.2.3", status), output);
+
+    /* Keep malformed line endings literal. */
+    FOR_EACH_TEXT(fields, "\nContent-Length: 5\n\n", "\r\nContent-Length: 5\n\r\n\r\n",
+                  "\r\nContent-Length: 5\r\r\n\r\n", "\r\nX: a\r\n b\r\nContent-Length: 5\r\n\r\n",
+                  "\r\nContent-Length : 5\r\n\r\n")
+        refuse_reply(index++, fixture_text(128, "HTTP/1.1 200 OK%s1.2.3", fields), output);
+    FOR_EACH_TEXT(field, ": 5", "no colon", "X-Text: caf\xc3\xa9", "X-Text: \x7f")
+        refuse_reply(index++, fixture_text(128, "HTTP/1.1 200 OK\r\n%s\r\nContent-Length: 5\r\n\r\n1.2.3", field), output);
+    FOR_EACH_TEXT(length, " +5", " -5", " 5, 5", " 5 5", " 0x5", "")
+        refuse_reply(index++, fixture_text(128, "HTTP/1.1 200 OK\r\nContent-Length:%s\r\n\r\n1.2.3", length), output);
+
+    /* Vary the declared length independently of the body. Include missing
+     * and duplicate fields, and both orders of the encoding header. */
+    FOR_FIXTURE_ROWS(i, framing, (static const struct { const char *headers, *body; }),
+        {"Content-Length: 0\r\n", ""}, {"Content-Length: 4\r\n", "1.2.3"},
+        {"Content-Length: 18446744073709551621\r\n", "1.2.3"},
+        {"Content-Length: 5\r\ncontent-length: 5\r\n", "1.2.3"}, {"", "1.2.3"},
+        {"Content-Length: 5\r\nContent-Length: 5\r\n", "1.2.3"},
+        {"Content-Length: 5\r\n", "1.2.34"}, {"Content-Length: 6\r\n", "1.2.3"},
+        {"Content-Length: 33\r\n", "123456789012345678901234567890123"},
+        {"Transfer-Encoding: identity\r\nContent-Length: 5\r\n", "1.2.3"},
+        {"Content-Length: 5\r\ntransfer-encoding: chunked\r\n", "1.2.3"}
+    )
+        refuse_reply(index++, fixture_text(128, "HTTP/1.1 200 OK\r\n%s\r\n%s", framing[i].headers, framing[i].body), output);
+    FOR_EACH_TEXT(encoding, "Content-Encoding: br", "Content-Encoding:", "Content-Encoding: gzip",
+                  "Transfer-Encoding: chunked")
+        refuse_reply(index++, fixture_text(128, "HTTP/1.1 200 OK\r\n%s\r\nContent-Length: 5\r\n\r\n1.2.3", encoding), output);
+
+    /* Give each invalid body its true length so framing alone cannot reject it. */
+    FOR_EACH_TEXT(body, "\n", "1.2.3\r\n", "-1.2.3", "none\n\n", "NONE", " 1.2.3",
+                  "1.2.3\n4.5.6", "<html>1.2.3</a>", "1.2.x")
+        refuse_reply(index++, fixture_text(128, "HTTP/1.1 200 OK\r\nContent-Length: %zu\r\n\r\n%s",
+                                           strlen(body), body), output);
 
     /* Embedded NULs require explicit lengths. */
     static const char binary[] = "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\n1.2.\0";
@@ -595,12 +579,11 @@ static void test_release_framing(void)
     }
 }
 
-static void check_release_reply(test_tls_server_t *server, const char *response, const char *output)
-{
-    server->release_reply = response;
+FIXTURE_SEQUENCE(void check_release_reply(test_tls_server_t *server, const char *response, const char *output),
+    server && response,
+    server->release_reply = response,
     server->release_output = output;
-    assert_connection(server, "localhost", NULL);
-}
+    assert_connection(server, "localhost", NULL))
 
 static void test_release(test_tls_server_t *server)
 {

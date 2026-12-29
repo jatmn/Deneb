@@ -4,6 +4,7 @@
  * the print itself: each job line must start and end at the same place, with
  * the same filament and speed, as in a run without a pause. */
 #include "connect_arc.h"
+#include "../../common/tests/fixture_fd.h"
 #include "service_fixture.h"
 #include "motion_policy.h"
 #include "position_tracker.h"
@@ -56,7 +57,6 @@ static struct {
 } c;
 
 static deneb_print_service_t svc;
-static int wire[2];
 static trace_t paused[LINES], reference[LINES];
 static const char pattern[] = "/tmp/deneb-pause-XXXXXX.gcode";
 static char path[sizeof(pattern)];
@@ -80,9 +80,7 @@ static void plan_line(const float end[4])
     if (c.nozzle >= 170) /* the controller drops cold extrusion but counts it */
         c.filament += (end[E] - c.planned[E]) * c.flow;
     memcpy(c.planned, end, sizeof(c.planned));
-    if (c.filament > c.fed + 0.001f) {
-        SAMPLE_FIELDS(c, fed, c.filament, printed, fmaxf(c.printed, z));
-    }
+    SAMPLE_FIELDS_WHEN(c.filament > c.fed + 0.001f, c, fed, c.filament, printed, fmaxf(c.printed, z));
 }
 
 static void move(const char *line)
@@ -152,8 +150,7 @@ static void execute(const char *line, char *reply, size_t size)
     float value = 0;
     int code = atoi(line + 1);
     *reply = 0;
-    check_owner(line);
-    assert(!strchr(line, 'e')); /* only "%g" writes one, for an exponent */
+    EXPECT_AFTER(check_owner(line), !strchr(line, 'e')); /* only "%g" writes one, for an exponent */
     if (*line == 'G' && code <= 3) {
         move(line);
     } else if (!strncmp(line, "G28", 3)) {
@@ -206,18 +203,14 @@ static void execute(const char *line, char *reply, size_t size)
     } else ADVANCE_WHEN(!strcmp(line, "M401"), c.stop_count, 1);
 }
 
-static void answer(char code, uint8_t sequence)
-{
-    char packet[9];
-    EXPECT_AFTER(format_sync_line(code, sequence, 15, packet), write(c.fd, packet, 8) == 8);
-}
+FIXTURE_SEQUENCE(void answer(char code, uint8_t sequence), c.fd >= 0,
+    char packet[9],
+    EXPECT_AFTER(format_sync_line(code, sequence, 15, packet), write(c.fd, packet, 8) == 8))
 
-static void sequence_error(unsigned received)
-{
+FIXTURE_SEQUENCE(void sequence_error(unsigned received), c.fd >= 0,
     FIXTURE_MESSAGE(error, 128, size, "Error:ProtoError:Sequence number is unexpected "
-        "(received, expected): %u,%u\n", received, c.expected);
-    CHECK_THEN(write(c.fd, error, (size_t)size) == size, answer('r', c.expected));
-}
+        "(received, expected): %u,%u\n", received, c.expected),
+    CHECK_THEN(write(c.fd, error, (size_t)size) == size, answer('r', c.expected)))
 
 /* After a fault: the stop, both heaters off, and then only temperatures. */
 static void check_shutdown(const char *line)
@@ -230,28 +223,31 @@ static void check_shutdown(const char *line)
 
 static void controller_run(void)
 {
-    ssize_t n;
-    while (c.fd >= 0 && (n = read(c.fd, c.rx + c.rx_len, sizeof(c.rx) - c.rx_len)) > 0)
-        c.rx_len += (size_t)n;
+    size_t n;
+    while (c.fd >= 0 && c.rx_len < sizeof(c.rx) &&
+           (n = controller_read(c.fd, c.rx + c.rx_len, sizeof(c.rx) - c.rx_len)))
+        c.rx_len += n;
+    uint8_t *frame = c.rx;
     while (c.rx_len >= 6) {
-        if (c.rx[0] != 0xff || c.rx[1] != 0xff || (c.rx[2] == 0xff && c.rx_len > 1)) {
-            memmove(c.rx, c.rx + 1, --c.rx_len); /* start mark of a resend */
+        if (frame[0] != 0xff || frame[1] != 0xff || frame[2] == 0xff) {
+            ++frame; /* start mark of a resend */
+            --c.rx_len;
             continue;
         }
-        size_t len = c.rx[3];
+        size_t len = frame[3];
         if (c.rx_len < len + 6)
-            return;
+            break;
         char line[256], report[128];
-        uint8_t sequence = c.rx[2];
-        COPY_RECORD(line, c.rx + 4, len, 0);
+        uint8_t sequence = frame[2];
+        COPY_RECORD(line, frame + 4, len, 0);
         if (c.drain_ms && sequence == c.expected && !strcmp(line, "M400")) {
             SAMPLE_WHEN(!c.busy_until, c.busy_until, now_ms + c.drain_ms);
             if (now_ms < c.busy_until)
-                return;
+                break;
             c.busy_until = 0;
         }
         c.rx_len -= len + 6;
-        memmove(c.rx, c.rx + len + 6, c.rx_len);
+        frame += len + 6;
         if (sequence != c.expected) {
             sequence_error(sequence);
             continue;
@@ -271,10 +267,14 @@ static void controller_run(void)
         }
         c.expected = (uint8_t)((sequence + 1) % 255);
         execute(line, report, sizeof(report));
-        assert(write(c.fd, report, strlen(report)) == (ssize_t)strlen(report));
+        /* An ACK already checks the link when the command has no report. */
+        if (*report || c.received == c.lose_reply)
+            controller_report(c.fd, report);
         if (c.received != c.lose_reply)
             answer('o', sequence);
     }
+    if (c.rx_len && frame != c.rx)
+        memmove(c.rx, frame, c.rx_len);
 }
 
 FIXTURE_PROBE(float toward(float from, float to, float up, float down),
@@ -285,10 +285,8 @@ FIXTURE_PROBE(float toward(float from, float to, float up, float down),
 enum turn_kind { NORMAL, RESUMING, EXPECT_TROUBLE };
 static void step(enum turn_kind kind)
 {
-    now_ms += 50;
-    c.nozzle = toward(c.nozzle, c.nozzle_target > 0 ? c.nozzle_target : 20, 10, 2);
-    if (kind == NORMAL)
-        c.bed = toward(c.bed, c.bed_target > 0 ? c.bed_target : 20, 5, 1);
+    ADVANCE_THEN(now_ms, 50, c.nozzle = toward(c.nozzle, c.nozzle_target > 0 ? c.nozzle_target : 20, 10, 2));
+    SAMPLE_WHEN(kind == NORMAL, c.bed, toward(c.bed, c.bed_target > 0 ? c.bed_target : 20, 5, 1));
     (void)deneb_print_service_poll_motion(&svc);
     if (kind != NORMAL) {
         assert(kind == EXPECT_TROUBLE || svc.status.state != DENEB_PRINT_STATE_ERROR);
@@ -321,20 +319,16 @@ static void start_service(void)
     c.job = paused;
     c.nozzle = c.bed = 20;
     SAMPLE_FIELDS(c, flow, 1, released, true);
-    AFTER_OK(socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0, wire), c.fd = wire[1]);
-    init_with_controller(&svc, wire[0]);
+    int fd;
+    c.fd = open_controller_peer(&fd);
+    init_with_controller(&svc, fd);
 }
 
 FIXTURE_SEQUENCE(void replay(void), *path,
     start_service(),
     send_job("", NULL))
 
-static void end(void)
-{
-    deneb_print_service_close(&svc);
-    if (c.fd >= 0)
-        close(c.fd);
-}
+FIXTURE_ACTION(void end(void), c.fd != svc.serial.fd || c.fd < 0, close_controller_pair(&svc, &c.fd))
 
 #define RUN_UNTIL(condition) \
     POLL_UNTIL(20000, condition, step(NORMAL), \
@@ -411,11 +405,8 @@ static void finish_and_compare(void)
     end();
 }
 
-static void check_held(float bed)
-{
-    assert(svc.status.state == DENEB_PRINT_STATE_PAUSED && !svc.status.fault);
-    assert(!c.move_count && c.nozzle_target == 0 && c.bed_target == bed);
-}
+FIXTURE_ACTION(void check_held(float bed), svc.status.state == DENEB_PRINT_STATE_PAUSED && !svc.status.fault,
+    assert(!c.move_count && c.nozzle_target == 0 && c.bed_target == bed))
 
 /* A zero lift means the head must hold in place. */
 static void check_pause(float lift_to, float pulled_back)
@@ -737,8 +728,7 @@ static void test_home_offset(void)
             EXPECT_AFTER(fixture_format(frame, "GCODE<[\"%s\"]", jobs[i].manual), !IPC_REPLY(&svc, frame, reply));
             RUN_UNTIL(!svc.gcode_queue_active && !deneb_flow_inflight(&svc.flow));
         }
-        c.job_lines = c.logged = 0;
-        DRIVE_VALUE(*c.log, 0, send_job("", job));
+        DRIVE_PAIR(c.job_lines, c.logged = 0, *c.log, 0, send_job("", job));
         c.lose_line = jobs[i].lost;
         EXPECT_INPUT(svc.job_prepare_index, (size_t)jobs[i].without, print_lines(3), !c.lose_line);
         CHECK_THEN(jobs[i].without || !strncmp(c.log, prepare, strlen(prepare)), PAUSE_AND_WAIT());
@@ -783,8 +773,7 @@ static bool trouble_at(trouble_t what, bool resuming, int n)
     int lines = c.job_lines;
     if (resuming) {
         RUN_UNTIL(svc.status.state == DENEB_PRINT_STATE_PAUSED);
-        while (deneb_flow_inflight(&svc.flow))
-            step(NORMAL);
+        ADVANCE_WHILE(now_ms, deneb_flow_inflight(&svc.flow), step(NORMAL));
         resume_job();
     }
     SAMPLE_FIELDS(c, lose_reply, what == LOSE_REPLY ? n : 0, lose_command, what == LOSE_COMMAND ? n : 0);
@@ -916,19 +905,10 @@ int main(void)
     test_every_line(absolute, 1);
     test_every_line(relative_e, 1);
     test_every_line(relative_all, 1);
-    test_prime();
-    test_lift();
-    test_cold_nozzle();
-    test_flow();
-    test_no_target();
-    test_hold();
-    test_home_offset();
-    test_skipped_arc();
+    CHECK_FD_CASES(test_prime, test_lift, test_cold_nozzle, test_flow, test_no_target, test_hold, test_home_offset,
+                   test_skipped_arc);
     print_reference(FAULT_JOB);
-    test_trouble();
-    test_deadlines();
-    test_parked();
-    test_lost_line();
+    CHECK_FD_CASES(test_trouble, test_deadlines, test_parked, test_lost_line);
     assert(!unlink(path));
     return 0;
 }

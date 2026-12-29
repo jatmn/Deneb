@@ -17,12 +17,6 @@ EXPECT_STOCK=0
 STOCK_PREHOME_SETTLE_SECONDS="${DENEB_PRINTSVC_STOCK_PREHOME_SETTLE_SECONDS:-12}"
 RUN_HEAT=0
 RUN_MOTION=0
-RUN_LOCAL_JOB=0
-RUN_JOB=0
-RUN_CURA_JOB=0
-RUN_PREHEAT_ABORT=0
-RUN_ACTIVE_ABORT=0
-RUN_COMPLETE_JOB=0
 RUN_MACRO=0
 RUN_PAUSE_RESUME=0
 RUN_RESTART=0
@@ -35,12 +29,8 @@ unset MAKE_COMPLETE_FIXTURE_PATH MAKE_ACTIVE_FIXTURE_PATH \
     MAKE_PREHEAT_ABORT_FIXTURE_PATH MAKE_REPRESENTATIVE_FIXTURE_PATH
 PHYSICAL_OK="${DENEB_PRINTSVC_SMOKE_PHYSICAL_OK:-0}"
 PHYSICAL_BUNDLE_OK="${DENEB_PRINTSVC_SMOKE_PHYSICAL_BUNDLE_OK:-0}"
-JOB_PATH=""
-LOCAL_JOB_PATH=""
-CURA_JOB_PATH=""
-PREHEAT_ABORT_PATH=""
-ACTIVE_ABORT_PATH=""
-COMPLETE_JOB_PATH=""
+# Only a command line option can select a job, even with an empty path.
+unset LOCAL_JOB_PATH JOB_PATH CURA_JOB_PATH PREHEAT_ABORT_PATH ACTIVE_ABORT_PATH COMPLETE_JOB_PATH
 MAKE_COMPLETE_FIXTURE_CYCLES=80
 MAKE_ACTIVE_FIXTURE_CYCLES=120
 MAKE_REPRESENTATIVE_FIXTURE_CYCLES=24
@@ -148,30 +138,12 @@ while [ "$#" -gt 0 ]; do
         --local-job|--job|--cura-job|--preheat-abort|--active-abort|--complete-job)
             [ "$#" -gt 1 ] || { echo "missing path after $1" >&2; exit 2; }
             case "$1" in
-                --local-job)
-                    RUN_LOCAL_JOB=1
-                    LOCAL_JOB_PATH="$2"
-                    ;;
-                --job)
-                    RUN_JOB=1
-                    JOB_PATH="$2"
-                    ;;
-                --cura-job)
-                    RUN_CURA_JOB=1
-                    CURA_JOB_PATH="$2"
-                    ;;
-                --preheat-abort)
-                    RUN_PREHEAT_ABORT=1
-                    PREHEAT_ABORT_PATH="$2"
-                    ;;
-                --active-abort)
-                    RUN_ACTIVE_ABORT=1
-                    ACTIVE_ABORT_PATH="$2"
-                    ;;
-                --complete-job)
-                    RUN_COMPLETE_JOB=1
-                    COMPLETE_JOB_PATH="$2"
-                    ;;
+                --local-job) LOCAL_JOB_PATH="$2" ;;
+                --job) JOB_PATH="$2" ;;
+                --cura-job) CURA_JOB_PATH="$2" ;;
+                --preheat-abort) PREHEAT_ABORT_PATH="$2" ;;
+                --active-abort) ACTIVE_ABORT_PATH="$2" ;;
+                --complete-job) COMPLETE_JOB_PATH="$2" ;;
             esac
             shift
             ;;
@@ -448,6 +420,14 @@ if [ "${MAKE_REPRESENTATIVE_FIXTURE_PATH+set}" ]; then
         "representative XYZ" "$MAKE_REPRESENTATIVE_FIXTURE_CYCLES"
 fi
 
+# Presence, not the path contents, gates every requested phase.
+RUN_LOCAL_JOB=${LOCAL_JOB_PATH+1}
+RUN_JOB=${JOB_PATH+1}
+RUN_CURA_JOB=${CURA_JOB_PATH+1}
+RUN_PREHEAT_ABORT=${PREHEAT_ABORT_PATH+1}
+RUN_ACTIVE_ABORT=${ACTIVE_ABORT_PATH+1}
+RUN_COMPLETE_JOB=${COMPLETE_JOB_PATH+1}
+
 # Use one list of phase switches for both acknowledgement checks.
 PHYSICAL_PHASE_COUNT=0
 for requested in "$RUN_HEAT" "$RUN_MOTION" "$RUN_MACRO" "$RUN_LOCAL_JOB" "$RUN_JOB" \
@@ -471,16 +451,15 @@ if [ "$RUN_JOB" = "1" ] && [ "$RUN_PAUSE_RESUME" = "1" ] &&
     exit 2
 fi
 
-if { [ "$RUN_JOB" = "1" ] && fixture_has_representative_geometry "$JOB_PATH"; } ||
-   { [ "$RUN_CURA_JOB" = "1" ] && fixture_has_representative_geometry "$CURA_JOB_PATH"; } ||
-   { [ "$RUN_ACTIVE_ABORT" = "1" ] && fixture_has_representative_geometry "$ACTIVE_ABORT_PATH"; } ||
-   { [ "$RUN_COMPLETE_JOB" = "1" ] && fixture_has_representative_geometry "$COMPLETE_JOB_PATH"; }; then
-    if [ "$PREHOME_ACTION" != "home" ]; then
+# Only upload options set these paths. A preheat run can also be given
+# an XYZ file even though the generated preheat fixture has no such moves.
+for upload_path in "${JOB_PATH-}" "${CURA_JOB_PATH-}" "${PREHEAT_ABORT_PATH-}" "${ACTIVE_ABORT_PATH-}" "${COMPLETE_JOB_PATH-}"; do
+    if fixture_has_representative_geometry "$upload_path" && [ "$PREHOME_ACTION" != home ]; then
         say "ERROR: representative XYZ fixture moves X/Y; use --prehome-action home"
         summary "phase=representative-fixture-safety-gate rc=2 reason=requires_all_axis_home"
         exit 2
     fi
-fi
+done
 
 if [ "$PHYSICAL_PHASE_COUNT" -gt 1 ] && [ "$PHYSICAL_BUNDLE_OK" != "1" ]; then
     say "ERROR: multiple physical printer phases requested without --physical-bundle-ok"
@@ -1324,8 +1303,13 @@ if [ "$RUN_PARSER_SELFTEST" = "1" ]; then
 fi
 
 say "deneb-printsvc smoke started"
-say "log=$LOG summary=$SUMMARY api=$API_BASE cluster_api=$CLUSTER_API_BASE native=$ENABLE_NATIVE native_restart=$NATIVE_RESTART stock=$EXPECT_STOCK heat=$RUN_HEAT motion=$RUN_MOTION macro=$RUN_MACRO local_job=$RUN_LOCAL_JOB job=$RUN_JOB cura_job=$RUN_CURA_JOB preheat_abort=$RUN_PREHEAT_ABORT active_abort=$RUN_ACTIVE_ABORT active_abort_delay=$ACTIVE_ABORT_DELAY complete_job=$RUN_COMPLETE_JOB pause_resume=$RUN_PAUSE_RESUME restart=$RUN_RESTART boot_sync=$RUN_BOOT_SYNC client_proof=$RUN_CLIENT_PROOF firmware_proof=$RUN_FIRMWARE_PROOF"
-summary "start api=$API_BASE cluster_api=$CLUSTER_API_BASE native=$ENABLE_NATIVE native_restart=$NATIVE_RESTART stock=$EXPECT_STOCK heat=$RUN_HEAT motion=$RUN_MOTION macro=$RUN_MACRO local_job=$RUN_LOCAL_JOB job=$RUN_JOB cura_job=$RUN_CURA_JOB preheat_abort=$RUN_PREHEAT_ABORT active_abort=$RUN_ACTIVE_ABORT active_abort_delay=$ACTIVE_ABORT_DELAY complete_job=$RUN_COMPLETE_JOB pause_resume=$RUN_PAUSE_RESUME restart=$RUN_RESTART boot_sync=$RUN_BOOT_SYNC client_proof=$RUN_CLIENT_PROOF firmware_proof=$RUN_FIRMWARE_PROOF"
+start_fields="api=$API_BASE cluster_api=$CLUSTER_API_BASE native=$ENABLE_NATIVE native_restart=$NATIVE_RESTART stock=$EXPECT_STOCK heat=$RUN_HEAT motion=$RUN_MOTION macro=$RUN_MACRO"
+start_fields="$start_fields local_job=${RUN_LOCAL_JOB:-0} job=${RUN_JOB:-0} cura_job=${RUN_CURA_JOB:-0}"
+start_fields="$start_fields preheat_abort=${RUN_PREHEAT_ABORT:-0} active_abort=${RUN_ACTIVE_ABORT:-0} active_abort_delay=$ACTIVE_ABORT_DELAY"
+start_fields="$start_fields complete_job=${RUN_COMPLETE_JOB:-0} pause_resume=$RUN_PAUSE_RESUME restart=$RUN_RESTART"
+start_fields="$start_fields boot_sync=$RUN_BOOT_SYNC client_proof=$RUN_CLIENT_PROOF firmware_proof=$RUN_FIRMWARE_PROOF"
+say "log=$LOG summary=$SUMMARY $start_fields"
+summary "start $start_fields"
 
 if [ "$EXPECT_STOCK" = "1" ]; then
     say "stock mode: skipping native deneb-printsvc --smoke-test"
@@ -1468,10 +1452,10 @@ abort_uploaded_job() {
     capture_abort "$1"
 }
 
-check_job_path "$RUN_CURA_JOB" cura-job "$CURA_JOB_PATH"
-check_job_path "$RUN_PREHEAT_ABORT" preheat-abort "$PREHEAT_ABORT_PATH"
-check_job_path "$RUN_ACTIVE_ABORT" active-abort "$ACTIVE_ABORT_PATH"
-check_job_path "$RUN_JOB" job "$JOB_PATH"
+check_job_path "$RUN_CURA_JOB" cura-job "${CURA_JOB_PATH-}"
+check_job_path "$RUN_PREHEAT_ABORT" preheat-abort "${PREHEAT_ABORT_PATH-}"
+check_job_path "$RUN_ACTIVE_ABORT" active-abort "${ACTIVE_ABORT_PATH-}"
+check_job_path "$RUN_JOB" job "${JOB_PATH-}"
 
 if [ "$RUN_JOB" = "1" ]; then
     if [ "$RUN_PAUSE_RESUME" = "1" ]; then

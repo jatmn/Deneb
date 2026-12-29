@@ -34,8 +34,8 @@ static void reply_to_probe(const char *line, bool numbered)
     char packet[12] = "ok\n";
     if (numbered)
         format_sync_line('o', svc.status.material_probe_sequence, 0x20, packet);
-    assert(write(wire[1], line, strlen(line)) == (ssize_t)strlen(line));
-    assert(write(wire[1], packet, strlen(packet)) == (ssize_t)strlen(packet));
+    controller_report(wire[1], line);
+    controller_report(wire[1], packet);
     FIXTURE_OUTPUT(deneb_motion_runtime_t runtime, !deneb_service_context_motion_runtime(&svc, &runtime));
     EXPECT_POSITIVE(deneb_motion_runtime_poll(&runtime), !ready()); /* The position probe is still outstanding. */
     acknowledge_inflight(&svc.flow, NULL);

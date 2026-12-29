@@ -2,7 +2,7 @@
 #define main deneb_api_main
 #include "../src/main.c"
 #undef main
-#include "../../common/tests/fixture_host.h"
+#include "../../common/tests/fixture_fd.h"
 
 static char status_event[1200];
 static uint64_t status_revision = 1;
@@ -52,8 +52,7 @@ static void test_upload_status_pending(void)
         FIXTURE_SOCKET_PAIR(peer, SOCK_STREAM);
         queued_result(peer[0], true);
         EXPECT_AFTER(poll_result = ready != 0, collect_print_upload(!poll_result) == poll_result);
-        assert(!preparation.upload);
-        assert(close(peer[1]) == 0);
+        FINISH_HANDLE(peer[1], !preparation.upload);
     }
     assert(status_polls == 2);
 
@@ -84,8 +83,7 @@ static void test_event_wait(void)
     assert(pthread_join(preparation.thread, NULL) == 0 && preparation.prepared);
 
     EXPECT_AFTER(signal_handler(SIGTERM), !running && epoll_wait(epoll_fd, &ready, 1, 0) == 1 && ready.data.fd == fd);
-    assert(close(atomic_exchange(&wake_fd, -1)) == 0);
-    running = true;
+    CHECK_THEN(close(atomic_exchange(&wake_fd, -1)) == 0, running = true);
     preparation.upload = NULL;
     uploads[0] = (upload_t){0};
     printer_state = (printer_state_t){0};
@@ -133,13 +131,12 @@ const char *backend_zmq_get_status_event(size_t *len, uint64_t *revision)
     return status_event;
 }
 
-static void assert_event(int fd, const char *expected)
-{
-    char received[sizeof(status_event)];
+FIXTURE_SEQUENCE(void assert_event(int fd, const char *expected), fd >= 0 && expected,
+    char received[sizeof(status_event)],
     size_t length = strlen(expected);
-    assert(recv(fd, received, length, MSG_WAITALL | MSG_DONTWAIT) == (ssize_t)length);
-    assert(memcmp(received, expected, length) == 0);
-}
+    CHECK_THEN(length <= sizeof(received),
+        assert(recv(fd, received, length, MSG_WAITALL | MSG_DONTWAIT) == (ssize_t)length));
+    assert(memcmp(received, expected, length) == 0))
 
 static void assert_quiet(int fd)
 {
@@ -151,9 +148,7 @@ int main(void)
     int peers[MAX_SSE_CLIENTS + 1][2];
     epoll_fd = checked_fd(epoll_create1(0));
     signal(SIGPIPE, SIG_IGN);
-    test_event_wait();
-    test_http_wait();
-    test_upload_status_pending();
+    CHECK_FD_CASES(test_event_wait, test_http_wait, test_upload_status_pending);
     uint64_t now = monotonic_ms();
     EXPECT_AFTER(sse_push_status(now), snapshot_requests == 0);
     assert(snprintf(status_event, sizeof(status_event), "data: {\"filename\":\"%1100s\"}\n\n", "changed") > 1056);
@@ -183,8 +178,7 @@ int main(void)
     AFTER_DELAY(now, SSE_KEEPALIVE_MS, sse_push_status(now));
     RUN_SLICE(int, i, peers, 0, MAX_SSE_CLIENTS, assert_event(peers[i][1], "event: ping\ndata: 1\n\n"));
 
-    ++status_revision;
-    RUN_SLICE(int, i, peers, 0, MAX_SSE_CLIENTS, close(peers[i][1]));
+    COUNT_EVENT(status_revision, RUN_SLICE(int, i, peers, 0, MAX_SSE_CLIENTS, close(peers[i][1])));
     AFTER_DELAY(now, SSE_PUSH_INTERVAL_MS, EXPECT_AFTER(sse_push_status(now), sse_client_count == 0));
     EXPECT_RANGE(int, i, 0, MAX_SSE_CLIENTS, fcntl(peers[i][0], F_GETFD) == -1 && errno == EBADF);
     /* A client that stops reading cannot retain a slot or a partial event. */

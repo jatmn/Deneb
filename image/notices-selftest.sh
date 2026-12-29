@@ -55,12 +55,12 @@ mkdir -p "$work/dl" "$deneb/image/packages/deneb-ui" "$deneb/LICENSES" "$work/de
 
 # Upstream archives with one top directory each.
 archive() {
-    local name=$1 top=$2 dir="$tmp/src/$2"
+    local name=$1 top=$2 dir="$tmp/src/$2" target
     shift 2
-    mkdir -p "$dir"
     while (( $# )); do
-        mkdir -p "$(dirname -- "$dir/$1")"
-        printf '%s\n' "$2" > "$dir/$1"
+        target="$dir/$1"
+        [[ -d ${target%/*} ]] || mkdir -p "${target%/*}"
+        printf '%s\n' "$2" > "$target"
         shift 2
     done
     case $name in

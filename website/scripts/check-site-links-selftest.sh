@@ -22,87 +22,54 @@ mkdir -p \
 printf 'png' > "${repo}/docs/touchscreen-screens/home.png"
 printf 'jpg' > "${repo}/assets/branding/banner.jpg"
 
-write_good_content() {
-    printf '# Hub\n' > "${site}/content/_index.md"
-    printf '# Docs\n[ok](/docs/ok/)\n' > "${site}/content/docs/_index.md"
-    printf '# Ok\n' > "${site}/content/docs/ok.md"
-}
+printf '# Hub\n' > "${site}/content/_index.md"
+printf '# Docs\n[ok](/docs/ok/)\n' > "${site}/content/docs/_index.md"
+printf '# Ok\n' > "${site}/content/docs/ok.md"
 
-write_good_public() {
-    mkdir -p "${site}/public/docs/ok" "${site}/public/images/screens" "${site}/public/images/branding"
-    printf '<html></html>\n' > "${site}/public/index.html"
-    printf '<html></html>\n' > "${site}/public/docs/index.html"
-    printf '<h2 id=real-heading>Real</h2>\n' > "${site}/public/docs/ok/index.html"
-    cp "${repo}/docs/touchscreen-screens/home.png" "${site}/public/images/screens/home.png"
-    cp "${repo}/assets/branding/banner.jpg" "${site}/public/images/branding/banner.jpg"
-}
-
-assert_fails() {
-    local label="$1"
-    shift
-    if bash "$checker" "$@" >/dev/null; then
-        printf '%s\n' "expected failure: ${label}" >&2
+# Change one page for this check, then restore the shared three-page site.
+args=(--root "$site")
+check() {
+    local expected="$1" label="$2" file previous actual=pass
+    if (($# > 2)); then
+        file="$site/content/$3"
+        previous=$(<"$file")
+        printf '%s\n' "$4" > "$file"
+    fi
+    if [[ "$expected" == failure ]]; then
+        bash "$checker" "${args[@]}" >/dev/null || actual=failure
+    else
+        bash "$checker" "${args[@]}" || actual=failure
+    fi
+    if [[ "$actual" != "$expected" ]]; then
+        printf 'expected %s: %s\n' "$expected" "$label" >&2
         exit 1
+    fi
+    if (($# > 2)); then
+        printf '%s\n' "$previous" > "$file"
     fi
 }
 
-assert_passes() {
-    local label="$1"
-    shift
-    if ! bash "$checker" "$@"; then
-        printf '%s\n' "expected pass: ${label}" >&2
-        exit 1
-    fi
-}
+check pass "valid docs page"
+check failure "missing docs page" docs/_index.md '[missing](/docs/no-such-page/)'
+check pass "html href" _index.md '<a href="/docs/ok/">ok</a>'
+check failure "shortcode card" docs/_index.md '{{< card link="/docs/nope/" title="x" >}}'
+check pass "screen image" docs/ok.md '![x](/images/screens/home.png)'
+check failure "missing screen image" docs/ok.md '<img src="/images/screens/missing.png">'
+check pass "branding image" docs/ok.md '<img src="/images/branding/banner.jpg">'
+check pass "source mode ignores fragments" docs/_index.md '[ok](/docs/ok/#missing-heading)'
 
-write_good_content
-assert_passes "valid docs page" --root "$site"
+mkdir -p "${site}/public/docs/ok" "${site}/public/images/screens" "${site}/public/images/branding"
+printf '<html></html>\n' > "${site}/public/index.html"
+printf '<html></html>\n' > "${site}/public/docs/index.html"
+printf '<h2 id=real-heading>Real</h2>\n' > "${site}/public/docs/ok/index.html"
+cp "${repo}/docs/touchscreen-screens/home.png" "${site}/public/images/screens/home.png"
+cp "${repo}/assets/branding/banner.jpg" "${site}/public/images/branding/banner.jpg"
 
-write_good_content
-printf '[missing](/docs/no-such-page/)\n' > "${site}/content/docs/_index.md"
-assert_fails "missing docs page" --root "$site"
+args+=(--public "$site/public")
+check pass "built page"
+check pass "built fragment" docs/_index.md '[ok](/docs/ok/#real-heading)'
+check failure "missing built fragment" docs/_index.md '[ok](/docs/ok/#missing-heading)'
+rm -rf "$site/public/docs/ok"
+check failure "content without built page"
 
-write_good_content
-printf '<a href="/docs/ok/">ok</a>\n' > "${site}/content/_index.md"
-assert_passes "html href" --root "$site"
-
-write_good_content
-printf '{{< card link="/docs/nope/" title="x" >}}\n' > "${site}/content/docs/_index.md"
-assert_fails "shortcode card" --root "$site"
-
-write_good_content
-printf '![x](/images/screens/home.png)\n' > "${site}/content/docs/ok.md"
-assert_passes "screen image" --root "$site"
-
-write_good_content
-printf '<img src="/images/screens/missing.png">\n' > "${site}/content/docs/ok.md"
-assert_fails "missing screen image" --root "$site"
-
-write_good_content
-printf '<img src="/images/branding/banner.jpg">\n' > "${site}/content/docs/ok.md"
-assert_passes "branding image" --root "$site"
-
-write_good_content
-printf '[ok](/docs/ok/#missing-heading)\n' > "${site}/content/docs/_index.md"
-assert_passes "source mode ignores fragments" --root "$site"
-
-write_good_content
-write_good_public
-assert_passes "built page" --root "$site" --public "${site}/public"
-
-write_good_content
-write_good_public
-printf '[ok](/docs/ok/#real-heading)\n' > "${site}/content/docs/_index.md"
-assert_passes "built fragment" --root "$site" --public "${site}/public"
-
-write_good_content
-write_good_public
-printf '[ok](/docs/ok/#missing-heading)\n' > "${site}/content/docs/_index.md"
-assert_fails "missing built fragment" --root "$site" --public "${site}/public"
-
-write_good_content
-write_good_public
-rm -rf "${site}/public/docs/ok"
-assert_fails "content without built page" --root "$site" --public "${site}/public"
-
-printf 'Site-root link self-test: PASS\n'
+printf '%s\n' "Site-root link self-test: PASS"

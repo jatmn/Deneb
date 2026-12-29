@@ -39,17 +39,15 @@ bool deneb_sd_approval_current(int pin)
 {
     struct stat pinned, current;
     assert(held && !fstat(pin, &pinned) && !fstat(fileno(receipt), &current));
-    if (pinned.st_dev == current.st_dev && pinned.st_ino == current.st_ino) {
-        DRIVE_VALUE(approved_volume, held->volume, return true);
-    }
+    DRIVE_WHEN(pinned.st_dev == current.st_dev && pinned.st_ino == current.st_ino,
+        approved_volume, held->volume, return true);
     /* Allow shutdown to race a failed approval check deterministically. */
     EXPECT_RESULT(pthread_mutex_lock(&card_gate), 0, !pthread_mutex_unlock(&card_gate));
     return false;
 }
 int deneb_sd_acquire_ready(deneb_sd_lease_t *lease)
 {
-    assert(!held && lease);
-    RETURN_ERROR_IF(!present, -1);
+    CHECK_THEN(!held && lease, RETURN_ERROR_IF(!present, -1));
     held = lease;
     DRIVE_VALUE(lease->volume, checked_fd(open(".", O_RDONLY | O_DIRECTORY)), return 0);
 }
@@ -61,8 +59,7 @@ int deneb_print_history_append_leased(const deneb_sd_lease_t *lease,
     assert(held == lease && approved_volume >= 0 && lease->volume == approved_volume);
     CHECK_THEN(fcntl(approved_volume, F_GETFD) >= 0, atomic_store(&appending, true));
     EXPECT_RESULT(pthread_mutex_lock(&card_gate), 0, !pthread_mutex_unlock(&card_gate));
-    atomic_store(&appending, false);
-    assert(!strcmp(entry->name, "fixture") && !strcmp(entry->state, "completed"));
+    EXPECT_AFTER(atomic_store(&appending, false), !strcmp(entry->name, "fixture") && !strcmp(entry->state, "completed"));
     EXPECT_STRING(entry->uuid, expected_uuid, entry->started_at == 10 && entry->finished_at == 15);
     COUNT_EVENT(writes, return result);
 }
@@ -175,8 +172,7 @@ int main(void)
     EXPECT_AFTER(wait_writer(), history_queue_retry(25) == revision + 1);
     EXPECT_AFTER(wait_writer(), writes == 2 && fcntl(last_pin, F_GETFD) < 0 && !history_queue_pending());
     assert(!history_queue_unconfirmed());
-    name[0] = 'f';
-    DRIVE_VALUE(result, DENEB_HISTORY_UNCERTAIN, queue_job(&job));
+    DRIVE_PAIR(name[0], 'f', result, DENEB_HISTORY_UNCERTAIN, queue_job(&job));
     EXPECT_AFTER(wait_writer(), history_queue_retry(30) == revision + 2);
     EXPECT_AFTER(wait_writer(), writes == 3 && !held);
     CHECK_THEN(history_queue_unconfirmed() && !history_queue_pending(), history_queue_begin());

@@ -82,12 +82,10 @@ static unsigned gesture(lv_point_t from, lv_point_t to, int steps, touch_sound_t
     return released;
 }
 
-static lv_obj_t *place(lv_obj_t *obj, int x, int y, int w, int h)
-{
-    lv_obj_set_pos(obj, x, y);
-    lv_obj_set_size(obj, w, h);
-    return obj;
-}
+FIXTURE_MEASUREMENT(lv_obj_t *place(lv_obj_t *obj, int x, int y, int w, int h),
+    lv_obj_set_pos(obj, x, y),
+    lv_obj_set_size(obj, w, h),
+    obj)
 
 int main(void)
 {

@@ -196,8 +196,17 @@ function reportFailure(error) {
     console.error(message.replace(/[\u0085\u2028\u2029]/gu, c => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0')));
 }
 
+// A pending promise alone lets Node exit successfully before the last assertion.
+function runChecks(first, ...rest) {
+    const stalled = () => reportFailure(Error('Stalled checks from ' + first.name));
+    process.once('beforeExit', stalled);
+    let done = first();
+    for (const next of rest) done = done.then(next);
+    done.catch(reportFailure).finally(() => process.off('beforeExit', stalled));
+}
+
 module.exports = {
-    reportFailure, expectFields, expectJson, expectReplies, expectStatus, privateResult,
+    reportFailure, runChecks, expectFields, expectJson, expectReplies, expectStatus, privateResult,
     fixtureRoot, consumeText, writeFixture, primeRequest, afterUnlink, inject, countDescriptors, listenLocal, unusedPort, withFileSync, pollEvery,
     signalExit, startService, stopService, startReply, localReply, previewCertificate
 };

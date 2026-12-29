@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #define _GNU_SOURCE
 #include "../../common/tests/fixture_file.h"
+#include "../../common/tests/fixture_fd.h"
 #include "service_fixture.h"
 #include "print_record.h"
 #include "print_record_tracker.h"
@@ -96,8 +97,7 @@ static void printing(deneb_status_t *status, const char *file, const char *uuid,
                      int total, int left)
 {
     deneb_status_init(status);
-    status->state = DENEB_PRINT_STATE_PRINTING;
-    SAMPLE_TEXT(*status, file, file, uuid, uuid);
+    DRIVE_VALUE(status->state, DENEB_PRINT_STATE_PRINTING, SAMPLE_TEXT(*status, file, file, uuid, uuid));
     fixture_format(status->source, "USB");
     SAMPLE_FIELDS(*status, time_total, total, time_left, left);
 }
@@ -116,12 +116,11 @@ static void settle(deneb_print_record_tracker_t *t, const deneb_status_t *status
     } while (t->pass);
 }
 
-static void start_idle(deneb_print_record_tracker_t *t, deneb_status_t *status, long long wall_s)
-{
-    tracker(t);
+FIXTURE_SEQUENCE(void start_idle(deneb_print_record_tracker_t *t, deneb_status_t *status, long long wall_s),
+    t && status,
+    tracker(t),
     deneb_status_init(status);
-    settle(t, status, 1000, wall_s);
-}
+    settle(t, status, 1000, wall_s))
 
 #define EXPECT_IDLE_RECORD(t, status, wall, effect) EXPECT_AFTER(start_idle(t, status, wall), effect)
 
@@ -368,8 +367,7 @@ static void test_history_retry(bool failed_revert)
 static void test_interrupted_name(void)
 {
     const char *path = "/home/3D/deneb-uploads/part.gcode";
-    interrupt_file(path, 1700000000);
-    assert(occurrences(record_text(DENEB_PRINT_RECORD_ACTIVE), path) == 1);
+    EXPECT_AFTER(interrupt_file(path, 1700000000), occurrences(record_text(DENEB_PRINT_RECORD_ACTIVE), path) == 1);
 
     RECOVER_RECORD(t, status, 1700001000, t.notice && !strcmp(t.interrupted.file, "part.gcode"));
     const char *text = record_text(DENEB_HISTORY_NAME);
@@ -394,9 +392,7 @@ WRAP_HOST_CALL(int, nanosleep, const struct timespec *wait, struct timespec *lef
     if (!card_answers_ms)
         return __real_nanosleep(wait, left);
     waited_ms += wait->tv_nsec / 1000000;
-    if (waited_ms >= card_answers_ms) {
-        DRIVE_VALUE(card_answers_ms, 0, end_slow_card());
-    }
+    DRIVE_WHEN(waited_ms >= card_answers_ms, card_answers_ms, 0, end_slow_card());
     return 0;
 }
 
@@ -422,8 +418,7 @@ static void test_slow_card(void)
     for (int event = 0; event < 3; ++event) {
         start_slow_save(&t, &status);
         for (int i = 0; i < 20; ++i) {
-            status.time_left -= 10;
-            deneb_print_record_tracker_poll(&t, &status, 3000 + i, 1700000002);
+            ADVANCE_THEN(status.time_left, -10, deneb_print_record_tracker_poll(&t, &status, 3000 + i, 1700000002));
             assert(t.tracking && t.pass && t.job.progress_tenths == 10 * (i + 1));
         }
         if (event == 1)
@@ -683,21 +678,14 @@ static void test_service_sends_nothing(bool reviewed)
 int main(void)
 {
     char *dir = fixture_workdir("./print-record");
-    test_lifecycle();
-    test_interrupted_notice();
-    test_interrupted_name();
-    test_partial_and_corrupt_records();
+    CHECK_FD_CASES(test_lifecycle, test_interrupted_notice, test_interrupted_name, test_partial_and_corrupt_records);
     test_notice_replacement(REPLACE_JOB);
     test_notice_replacement(RETRY_HISTORY);
     test_history_retry(false);
     test_history_retry(true);
     test_notice_replacement(INTERRUPT_AGAIN);
-    test_slow_card();
-    test_slow_recovery();
-    test_failure_before_change();
-    test_no_thread();
-    test_close();
-    test_manual_heat_not_recorded();
+    CHECK_FD_CASES(test_slow_card, test_slow_recovery, test_failure_before_change, test_no_thread, test_close,
+                   test_manual_heat_not_recorded);
     test_service_sends_nothing(false);
     test_service_sends_nothing(true);
     reset_dir();

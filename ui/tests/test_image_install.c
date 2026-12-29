@@ -6,6 +6,7 @@
  * UltiMaker identity for a made-up one. No device is touched.
  */
 #include "sysupgrade_fixture.h"
+#include "../../common/tests/fixture_file.h"
 
 static void after_copy(void);
 #define INSTALL_AFTER_COPY() after_copy()
@@ -15,11 +16,9 @@ static void after_copy(void);
 
 /* A full RAM disk fails writes to the private copy. */
 static bool fail_write;
-static ssize_t test_pwrite(int fd, const void *buffer, size_t length, off_t offset)
-{
-    FAIL_SYSCALL_WHEN(fail_write, ENOSPC);
-    return pwrite(fd, buffer, length, offset);
-}
+FIXTURE_READING(ssize_t test_pwrite(int fd, const void *buffer, size_t length, off_t offset),
+    FAIL_SYSCALL_WHEN(fail_write, ENOSPC),
+    pwrite(fd, buffer, length, offset))
 #define pread test_pread
 #define pwrite test_pwrite
 #include "../../common/print/image_install.c"
@@ -32,21 +31,18 @@ static ssize_t test_pwrite(int fd, const void *buffer, size_t length, off_t offs
 
 static unsigned filesystem_padding;
 
-static size_t sysupgrade_image(const char *board)
-{
-    return payload_profile(fixture_text(256, "{\"metadata_version\":\"1.1\",\"compat_version\":\"1.0\","
+FIXTURE_PROBE(size_t sysupgrade_image(const char *board),
+    payload_profile(fixture_text(256, "{\"metadata_version\":\"1.1\",\"compat_version\":\"1.0\","
         "\"supported_devices\":[\"ultimaker,um2-connect\"],"
-        "\"version\":{\"target\":\"ramips/mt76x8\",\"board\":\"%s\"}}", board), filesystem_padding);
-}
+        "\"version\":{\"target\":\"ramips/mt76x8\",\"board\":\"%s\"}}", board), filesystem_padding))
 
 /* A signed Deneb update. The stand-in usign decides the signature, so it
  * is 64 zero bytes, which also passes the group-order check. */
 static size_t deneb_update(const char *board, const char *os)
 {
     size_t payload = sysupgrade_image(board);
-    char metadata[512], digits[17];
-    CHECK_THEN(!install_file_metadata(os, "2022.4.4", metadata, sizeof(metadata)), append_text(&blob, metadata));
-    append_bytes(&blob, fixture_format(digits, "%08zuDENEB002", strlen(metadata)), 16);
+    FIXTURE_OUTPUT(char metadata[512], !install_file_metadata(os, "2022.4.4", TEXT_BUFFER(metadata)));
+    CHECK_THEN(memchr(metadata, 0, sizeof(metadata)), append_envelope(metadata, NULL));
     static const unsigned char signature[64];
     append_bytes(&blob, signature, sizeof(signature));
     return payload;
@@ -65,7 +61,7 @@ static size_t write_printer_update(const char *version)
 }
 
 FIXTURE_SEQUENCE(void write_raw_openwrt(const char *name), name,
-    sysupgrade_image(printer_profile),
+    FIXTURE_RESULT(size_t payload, sysupgrade_image(printer_profile), payload && payload == blob.size),
     write_fixture(name, blob.data, blob.size))
 
 FIXTURE_ACTION(void write_text(const char *name, const char *text), name && text,
@@ -133,20 +129,16 @@ static void stock_payload(void)
 FIXTURE_READING(off_t file_size(const char *name),
     struct stat st, stat(name, &st) ? -1 : st.st_size)
 
-static void memory(unsigned long long kib)
-{
-    write_text("meminfo", fixture_text(96, "MemTotal: 123456 kB\nMemFree: 1 kB\nMemAvailable: %llu kB\n", kib));
-}
+FIXTURE_ACTION(void memory(unsigned long long kib), kib <= 123456,
+    write_text("meminfo", fixture_text(96, "MemTotal: 123456 kB\nMemFree: 1 kB\nMemAvailable: %llu kB\n", kib)))
 
 /* ---- The copy and the decision on it ---- */
 
-static int copy_named(const char *name)
-{
-    int fd = checked_fd(image_install_private());
+FIXTURE_MEASUREMENT(int copy_named(const char *name),
+    int fd = checked_fd(image_install_private()),
     int source = checked_fd(open(name, O_RDONLY | O_CLOEXEC));
-    FINISH_HANDLE(source, image_install_copy(source, fd, NULL) == IMAGE_INSTALL_COPIED);
-    return fd;
-}
+    FINISH_HANDLE(source, image_install_copy(source, fd, NULL) == IMAGE_INSTALL_COPIED),
+    fd)
 
 static enum image_install_verdict check_with(int fd, int usign_status, const char *os, const char *controller,
                                              struct image_install_plan *plan)
@@ -158,15 +150,13 @@ static enum image_install_verdict check_with(int fd, int usign_status, const cha
     return plan->verdict;
 }
 
-static enum image_install_verdict judge(const char *name, int usign_status, const char *os,
-                                        const char *controller)
-{
-    int fd = copy_named(name);
+FIXTURE_MEASUREMENT(enum image_install_verdict judge(const char *name, int usign_status, const char *os,
+                                                     const char *controller),
+    int fd = copy_named(name),
     struct image_install_plan plan;
     enum image_install_verdict verdict = check_with(fd, usign_status, os, controller, &plan);
-    EXPECT_AFTER(image_install_discard(fd), fixture_missing(DENEB_INSTALL_FILE));
-    return verdict;
-}
+    EXPECT_AFTER(image_install_discard(fd), fixture_missing(DENEB_INSTALL_FILE)),
+    verdict)
 
 #define FIXTURE_BUILD "0.0.0-test+319359d207d3"
 
@@ -219,9 +209,7 @@ static void check_web_versions(void)
     /* The filenames deliberately disagree with their signed records. */
     const char *files[] = {"usb/0.1.0", "usb/same", "usb/9.9.9", "usb/3.0.0", "usb/other"};
     const char *versions[] = {"1.10.0", "1.2.0", "1.1.999999", "0.0.0", "4.0.0"};
-    for (size_t i = 0; i < sizeof(files) / sizeof(*files); ++i) {
-        write_update(files[i], i == 4 ? "ultimaker_other" : printer_profile, versions[i]);
-    }
+    RUN_TABLE(i, files, write_update(files[i], i == 4 ? "ultimaker_other" : printer_profile, versions[i]));
     web_scan(true, 0, 0, "{\"signed\":4,\"bad_signature\":0,\"wrong_board\":1,\"stock\":0,\"raw\":0,\"legacy\":0,"
                       "\"newer\":1,\"same\":1,\"older\":1,\"unordered\":1}");
     const char *unordered = "{\"signed\":4,\"bad_signature\":0,\"wrong_board\":1,\"stock\":0,\"raw\":0,\"legacy\":0,"
@@ -325,8 +313,7 @@ static void check_verdicts(void)
     EXPECT_AFTER(stock_payload(), judge("usb/omega2.bin", 0, "1.2.0", "2022.4.4") == IMAGE_INSTALL_STOCK);
     store_sparse("usb/UM2C.img", STOCK_ARCHIVE_SIZE, "\x1f\x8b\x08", 3, NULL, 0, 0);
     assert(judge("usb/UM2C.img", 0, "1.2.0", "2022.4.4") == IMAGE_INSTALL_STOCK_ARCHIVE);
-    legacy_package("usb/old.deneb");
-    assert(judge("usb/old.deneb", 0, "1.2.0", "2022.4.4") == IMAGE_INSTALL_LEGACY);
+    EXPECT_AFTER(legacy_package("usb/old.deneb"), judge("usb/old.deneb", 0, "1.2.0", "2022.4.4") == IMAGE_INSTALL_LEGACY);
     write_text("usb/notes.txt", "notes notes notes notes notes notes notes notes notes notes notes notes notes notes");
     assert(judge("usb/notes.txt", 0, "1.2.0", "2022.4.4") == IMAGE_INSTALL_UNKNOWN);
 #ifdef DENEB_USB_MEDIA
@@ -379,10 +366,9 @@ static void check_verdicts(void)
 /* Replace the USB file after the copy. The verdict must come from the copy. */
 static void check_swap_after_copy(void)
 {
-    size_t payload = deneb_update(printer_profile, "1.3.0");
+    size_t payload = write_printer_update("1.3.0");
     unsigned char *original = fixture_alloc(payload);
     memcpy(original, blob.data, payload);
-    write_fixture("usb/update.deneb", blob.data, blob.size);
     int fd = copy_named("usb/update.deneb");
     struct image_install_plan plan;
     write_raw_openwrt("usb/update.deneb");
@@ -404,8 +390,7 @@ static void after_copy(void)
 {
     if (!swap_after_copy)
         return;
-    swap_after_copy = 0;
-    write_raw_openwrt("usb/update.deneb");
+    DRIVE_VALUE(swap_after_copy, 0, write_raw_openwrt("usb/update.deneb"));
 }
 
 static void scan_stick(void)
@@ -416,14 +401,12 @@ static void scan_stick(void)
 
 static int sysupgrade_calls(void)
 {
-    if (file_size("sysupgrade.log") <= 0)
+    if (fixture_missing("sysupgrade.log"))
         return 0;
     char text[512];
-    int fd = open("sysupgrade.log", O_RDONLY | O_CLOEXEC);
-    FIXTURE_RESULT(ssize_t n, read(fd, text, sizeof(text) - 1), fd >= 0 && n >= 0 && !close(fd));
-    text[n] = 0;
+    const char *p = read_fixture_text("sysupgrade.log", TEXT_BUFFER(text));
     int calls = 0;
-    for (const char *p = text; (p = strstr(p, "call\n")); p += 5)
+    for (; (p = strstr(p, "call\n")); p += 5)
         ++calls;
     return calls;
 }
@@ -432,7 +415,8 @@ static int sysupgrade_calls(void)
 static enum image_install_verdict prepare_choice(int index)
 {
     CHECK_THEN(!lv_obj_is_disabled(install_button), EXPECT_CLICK(install_button, showing("install.title")));
-    assert(ui.count >= index + 1 && !lv_obj_is_hidden(ui.files[index]));
+    assert(index >= 0 && index < ui.count && index < offered_count && !lv_obj_is_hidden(ui.files[index]));
+    assert_label(caption_of(ui.files[index]), offered[index].name);
     CHECK_THEN(lv_obj_is_disabled(ui.confirm), send_click(ui.files[index]));
     STEP_WHILE(10000, ui.preparing, poll_screen_worker(screen_image_install.refresh));
     assert(!ui.preparing && atomic_load(&worker_state) == IDLE);
@@ -460,8 +444,8 @@ static void check_offer(void)
     scan_stick();
     /* Only the signed update and UltiMaker firmware are offered. */
     assert(offered_count == 2);
-    for (int i = 0; i < offered_count; ++i)
-        assert(!strcmp(offered[i].name, "update.deneb") || !strcmp(offered[i].name, "omega2.bin"));
+    FOR_EACH_TEXT(name, "update.deneb", "omega2.bin")
+        assert(!strcmp(offered[0].name, name) || !strcmp(offered[1].name, name));
     assert(!lv_obj_get_scroll_bottom(child_at(layout_page(), 0)));
     /* A refused signature offers nothing. */
     usign_exits(1);
@@ -560,8 +544,7 @@ static void check_refusals(void)
         /* Refused when the file is chosen... */
         DRIVE_VALUE(*busy_states[i], true, send_click(install_button));
         EXPECT_CLICK(ui.files[0], !ui.preparing && label_reads(ui.text, locale_get("install.busy")));
-        *busy_states[i] = false;
-        leave_installer();
+        DRIVE_VALUE(*busy_states[i], false, leave_installer());
         /* ...and when Install is tapped. */
         check_prepared_update();
         WITH_OVERRIDE(*busy_states[i], true, false, send_click(ui.confirm));
@@ -676,8 +659,7 @@ static void check_recovery_install(void)
         "Erases settings and passwords");
     assert(lv_color_eq(lv_obj_get_style_text_color(ui.text, 0), lv_color_hex(UI_COLOR_DANGER)));
     EXPECT_LABEL(ui.confirm_label, "Erase & revert", lv_obj_get_y2(ui.text) < lv_obj_get_y(ui.confirm));
-    assert(fitted_caption(ui.confirm) == ui.confirm_label);
-    assert(!lv_obj_is_disabled(ui.confirm));
+    EXPECT_FLAG(fitted_caption(ui.confirm) == ui.confirm_label, true, !lv_obj_is_disabled(ui.confirm));
     assert(image_install_write(ui.fd, &ui.plan) == IMAGE_INSTALL_WRITE_NOT_STARTED);
     EXPECT_SCREEN(leave_installer(), sysupgrade_calls() == 0);
 
@@ -830,15 +812,12 @@ static void check_install_locales(void)
         "install.reinstall_fmt", "install.downgrade_fmt",
 #endif
     };
-    char english[sizeof(warnings) / sizeof(*warnings)][128];
     FOR_FIXTURE_ROWS(i, langs, (static const char *const), "en", "de", "fr", "nl", "zh-Hans", "en-1337", "en-pirate") {
         assert(!locale_set(langs[i]));
         for (size_t j = 0; j < sizeof(warnings) / sizeof(*warnings); j++) {
             FIXTURE_RESULT(const char *value, locale_get(warnings[j]), *value && strcmp(value, warnings[j]));
-            if (!i)
-                fixture_format(english[j], "%s", value);
-            else
-                assert(strcmp(value, english[j])); /* No silent fallback. */
+            EXPECT_WHEN(!i, strlen(value) < 128);
+            assert(!strcmp(value, locale_english(warnings[j])) == !i); /* No silent fallback. */
         }
         assert(strcmp(locale_get("install.failed"), locale_get("install.not_started")));
         assert(strstr(locale_get("install.stock_archive"), "omega2.bin"));
@@ -870,8 +849,8 @@ static void check_install_locales(void)
         check_confirmation(IMAGE_INSTALL_UPDATE, "install.confirm", ui.plan.os, ui.plan.controller);
 #ifdef DENEB_IMAGE_INSTALL_RECOVERY
         check_confirmation(IMAGE_INSTALL_REINSTALL, "install.confirm_reinstall", ui.plan.os, ui.plan.controller);
-        strcpy(ui.plan.installed_os, "999999.999999.999999");
-        check_confirmation(IMAGE_INSTALL_DOWNGRADE, "install.confirm_downgrade", ui.plan.installed_os, ui.plan.os);
+        DRIVE_TEXT(ui.plan.installed_os, "999999.999999.999999",
+                   check_confirmation(IMAGE_INSTALL_DOWNGRADE, "install.confirm_downgrade", ui.plan.installed_os, ui.plan.os));
 #endif
         check_confirmation(IMAGE_INSTALL_STOCK, "install.confirm_stock", NULL, NULL);
         refuse("install.not_started");
@@ -906,20 +885,14 @@ int main(int argc, char **argv)
 #ifdef DENEB_USB_MEDIA
     check_web_versions();
 #endif
-    check_copy_failures();
-    check_verdicts();
-    check_swap_after_copy();
-    check_offer();
-    check_installed_version();
+    CHECK_FD_CASES(check_copy_failures, check_verdicts, check_swap_after_copy, check_offer, check_installed_version);
 #ifdef DENEB_IMAGE_INSTALL
     check_refusals();
     check_update_install();
 #ifdef DENEB_IMAGE_INSTALL_RECOVERY
     check_recovery_install();
 #endif
-    check_stock_install();
-    check_swap_before_copy();
-    check_copy_refusals();
+    CHECK_FD_CASES(check_stock_install, check_swap_before_copy, check_copy_refusals);
     screen_mgr_pop();
 #else
     check_disabled();

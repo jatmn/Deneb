@@ -9,10 +9,8 @@
 #define EXPECT_MONITOR(monitor, service, at, published, effect) \
     EXPECT_SERVICE(service, !!deneb_status_monitor_poll((monitor), (service), (at), false) == (published), effect)
 
-static void expect_quiet(int fd)
-{
-    FIXTURE_OUTPUT(char c, read(fd, &c, 1) < 0 && (errno == EAGAIN || errno == EWOULDBLOCK));
-}
+FIXTURE_ACTION(void expect_quiet(int fd), fd >= 0,
+    FIXTURE_OUTPUT(char c, !controller_read(fd, &c, 1)))
 
 static int next_fd = -1;
 static unsigned opens;
@@ -20,20 +18,10 @@ static unsigned opens;
 int __wrap_deneb_serial_open(deneb_serial_transport_t *serial, const char *device STUB_UNUSED,
                              unsigned int baud STUB_UNUSED)
 {
-    opens++;
-    memset(serial, 0, sizeof(*serial));
+    COUNT_EVENT(opens, memset(serial, 0, sizeof(*serial)));
     SAMPLE_PAIR(serial->fd, next_fd, next_fd, -1);
     return serial->fd < 0 ? -1 : 0;
 }
-
-static int prepare_link(void)
-{
-    FIXTURE_SOCKET_PAIR(wire, SOCK_STREAM | SOCK_NONBLOCK);
-    DRIVE_VALUE(next_fd, wire[0], return wire[1]);
-}
-
-FIXTURE_ACTION(void report(int fd, const char *line), fd >= 0 && line,
-    assert(write(fd, line, strlen(line)) == (ssize_t)strlen(line)))
 
 static void expect_offline(deneb_print_service_t *svc)
 {
@@ -73,59 +61,59 @@ static void test_reconnect(void)
         EXPECT_MONITOR(&monitor, &svc, deadlines[i], false, !svc.serial_ready);
     }
 
-    int peer = prepare_link();
+    int peer = open_controller_peer(&next_fd);
     assert(!deneb_status_monitor_poll(&monitor, &svc, 23000, false));
     /* Only one request until the first answer: the number may be wrong. */
-    CHECK_THEN(svc.serial_ready && deneb_flow_inflight(&svc.flow) == 1, report(peer, "ok\nT0:23.5\n"));
+    CHECK_THEN(svc.serial_ready && deneb_flow_inflight(&svc.flow) == 1, controller_report(peer, "ok\nT0:23.5\n"));
     EXPECT_MONITOR(&monitor, &svc, 23100, false, deneb_flow_inflight(&svc.flow) == 3);
     CHECK_THEN(svc.status.head_report_count == 1 && isnan(svc.status.head_report_target), expect_offline(&svc));
-    EXPECT_AFTER(report(peer, "B21.0/0.0@0\n"), deneb_status_monitor_poll(&monitor, &svc, 23200, false));
+    EXPECT_AFTER(controller_report(peer, "B21.0/0.0@0\n"), deneb_status_monitor_poll(&monitor, &svc, 23200, false));
     assert(svc.status.error.code == DENEB_ERROR_NONE && svc.status.bed_t_cur == 21);
 
     /* A real failing read, independently of the poll error path. */
-    FIXTURE_RESULT(int sink, open("/dev/null", O_WRONLY), sink >= 0 && dup2(sink, svc.serial.fd) == svc.serial.fd);
-    AFTER_OK(close(sink), EXPECT_AFTER(close(peer), deneb_status_monitor_poll(&monitor, &svc, 23300, false)));
+    replace_fixture_fd(open("/dev/null", O_WRONLY), svc.serial.fd);
+    AFTER_OK(close(peer), deneb_status_monitor_poll(&monitor, &svc, 23300, false));
     EXPECT_AFTER(expect_offline(&svc), !svc.serial_ready && svc.serial.fd == -1);
     assert(deneb_flow_inflight(&svc.flow) == 0 && svc.status.head_t_cur == 0);
-    peer = prepare_link();
+    peer = open_controller_peer(&next_fd);
     EXPECT_MONITOR(&monitor, &svc, 24299, false, !svc.serial_ready);
     EXPECT_MONITOR(&monitor, &svc, 24300, false, svc.serial_ready);
     expect_offline(&svc);
-    EXPECT_AFTER(report(peer, "ok\nB:20 /0\n"), !deneb_status_monitor_poll(&monitor, &svc, 24400, false));
+    EXPECT_AFTER(controller_report(peer, "ok\nB:20 /0\n"), !deneb_status_monitor_poll(&monitor, &svc, 24400, false));
     expect_offline(&svc);
-    EXPECT_AFTER(report(peer, "T:22 /0\n"), deneb_status_monitor_poll(&monitor, &svc, 24500, false));
+    EXPECT_AFTER(controller_report(peer, "T:22 /0\n"), deneb_status_monitor_poll(&monitor, &svc, 24500, false));
     assert(svc.status.head_report_count == 1 && svc.status.head_report_target == 0);
     assert(svc.status.error.code == DENEB_ERROR_NONE && svc.status.head_t_cur == 22);
 
     /* Head-only updates cannot keep a stale bed reading alive. */
-    report(peer, "T:24 /0\n");
+    controller_report(peer, "T:24 /0\n");
     EXPECT_MONITOR(&monitor, &svc, 29400, true, !svc.serial_ready);
     expect_offline(&svc);
-    AFTER_OK(close(peer), peer = prepare_link());
+    AFTER_OK(close(peer), peer = open_controller_peer(&next_fd));
     EXPECT_MONITOR(&monitor, &svc, 30400, false, svc.serial_ready);
     EXPECT_SERVICE(&svc, !deneb_status_monitor_poll(&monitor, &svc, 30500, true), !svc.serial_ready);
     expect_offline(&svc);
-    close(peer);
+    assert(!close(peer));
 
-    peer = prepare_link();
-    report(peer, "Error:Thermal runaway\n");
+    peer = open_controller_peer(&next_fd);
+    controller_report(peer, "Error:Thermal runaway\n");
     EXPECT_MONITOR(&monitor, &svc, 32500, true, !svc.serial_ready && svc.status.fault);
     expect_fault_snapshot(&svc.status, true, true);
     unsigned before = opens;
     assert(!deneb_status_monitor_poll(&monitor, &svc, 60000, false));
-    CHECK_THEN(opens == before && svc.status.error.code == DENEB_ERROR_THERMAL, close(peer));
+    CHECK_THEN(opens == before && svc.status.error.code == DENEB_ERROR_THERMAL, assert(!close(peer)));
 }
 
 static void test_controller_identity(void)
 {
     FIXTURE_SERVICE(svc);
-    int peer = prepare_link();
+    int peer = open_controller_peer(&next_fd);
     EXPECT_RESULT(deneb_print_service_open_motion(&svc), 0, deneb_print_service_poll_motion(&svc) == 0);
     unsigned char startup[30];
     CHECK_THEN(recv(peer, startup, 10, MSG_WAITALL) == 10 && !memcmp(startup + 4, "M105", 4), expect_quiet(peer));
-    EXPECT_AFTER(report(peer, "ok\n"), deneb_print_service_poll_motion(&svc) > 0);
+    EXPECT_AFTER(controller_report(peer, "ok\n"), deneb_print_service_poll_motion(&svc) > 0);
     assert(recv(peer, startup, sizeof(startup), MSG_WAITALL) == sizeof(startup));
-    report(peer, "FIRMWARE_NAME:Marlin\nok\nok\nok\n");
+    controller_report(peer, "FIRMWARE_NAME:Marlin\nok\nok\nok\n");
     EXPECT_MOTION_PROGRESS(&svc, !strcmp(svc.status.firmware, "Marlin") && !svc.status.pcb_id_valid);
     CHECK_THEN(svc.firmware_probe_pending, svc.firmware_probe_ticks = 19);
     EXPECT_AFTER(svc.gcode_queue_active = 1, deneb_print_service_poll_motion(&svc) == 0);
@@ -133,19 +121,19 @@ static void test_controller_identity(void)
     EXPECT_AFTER(svc.gcode_queue_active = 0, deneb_print_service_poll_motion(&svc) == 0);
     FIXTURE_OUTPUT(unsigned char request[10], recv(peer, request, sizeof(request), MSG_WAITALL) == sizeof(request));
     assert(memcmp(request + 4, "M115", 4) == 0);
-    EXPECT_AFTER(report(peer, " MACHINE_TYPE:E2 PCB_ID:4 BUILD:\"Jan  1"), deneb_print_service_poll_motion(&svc) == 0);
+    EXPECT_AFTER(controller_report(peer, " MACHINE_TYPE:E2 PCB_ID:4 BUILD:\"Jan  1"), deneb_print_service_poll_motion(&svc) == 0);
     assert(!svc.status.pcb_id_valid && svc.status.pcb_id == 0 && svc.firmware_probe_pending);
-    report(peer, " 2000 00:00:00\"\r\nok\n");
+    controller_report(peer, " 2000 00:00:00\"\r\nok\n");
     EXPECT_SERVICE(&svc, deneb_print_service_poll_motion(&svc) > 0, !svc.firmware_probe_pending);
     char json[1536], retained[256] = "";
     deneb_backend_status_state_t screen = {0};
     EXPECT_AFTER(ROUND_TRIP_STATUS(svc.status, json, screen, retained, 0), screen.pcb_id_valid && screen.pcb_id == 4);
     EXPECT_STRING(screen.machine_type, "E2", !strcmp(screen.firmware, "Jan  1 2000 00:00:00"));
     deneb_print_service_close(&svc);
-    AFTER_OK(close(peer), peer = prepare_link());
+    AFTER_OK(close(peer), peer = open_controller_peer(&next_fd));
     EXPECT_RESULT(deneb_print_service_open_motion(&svc), 0, !svc.status.pcb_id_valid && svc.status.pcb_id == 0);
     CHECK_THEN(!svc.status.machine_type[0] && !svc.status.firmware[0], deneb_print_service_close(&svc));
-    close(peer);
+    assert(!close(peer));
 }
 
 int main(void)
@@ -188,8 +176,7 @@ int main(void)
     EXPECT_MOTION_ERROR(&svc, svc.status.fault && svc.status.state == DENEB_PRINT_STATE_ERROR);
     expect_fault_snapshot(&svc.status, false, false);
     deneb_status_t partial = svc.status;
-    partial.head_report_count = 0;
-    partial.head_t_cur = partial.bed_t_cur = 0;
+    SAMPLE_FIELDS(partial, head_report_count, 0, head_t_cur, partial.bed_t_cur = 0);
     expect_fault_snapshot(&partial, true, false);
     expect_quiet(wire[1]);
     deneb_print_service_close(&svc);

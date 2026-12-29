@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 const assert = require('node:assert/strict');
-const {reportFailure} = require('./service_fixture.cjs');
+const {runChecks} = require('./service_fixture.cjs');
 const loadScripts = require('./load_scripts.cjs');
 const {atRoute, nextTurn, expectNow, expectSettled, expectSequence} = loadScripts;
 const timers = new Map();
@@ -189,6 +189,6 @@ async function testPageRestore() {
     api.disconnectSSE();
 }
 
-testStatusFallback().then(testSilentLinkLoss).then(testPageRestore).then(() => {
+runChecks(testStatusFallback, testSilentLinkLoss, testPageRestore, () => {
     console.log('SSE client lifecycle and status fallback passed');
-}).catch(reportFailure);
+});

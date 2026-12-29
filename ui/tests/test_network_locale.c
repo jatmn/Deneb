@@ -49,15 +49,12 @@ net_usb_config_result_t __wrap_net_read_usb_config(const char *filename, char *t
                                                   size_t size, size_t *length)
 {
     CHECK_THEN(!pthread_equal(pthread_self(), ui_thread), hold_worker());
-    if (worker_usb_result != NET_USB_CONFIG_FOUND) {
-        DRIVE_VALUE(*length, 0, return worker_usb_result);
-    }
+    DRIVE_WHEN(worker_usb_result != NET_USB_CONFIG_FOUND, *length, 0, return worker_usb_result);
 #ifdef NET_USB_IMPORT_CHILD
     /* The installed reader runs in a child: see deneb-usb-tests. */
-    int fd = checked_fd(open(filename, O_RDONLY));
-    FIXTURE_RESULT(ssize_t n, read(fd, text, size - 1), n >= 0 && (size_t)n < size - 1 && !close(fd));
-    text[n] = '\0';
-    DRIVE_VALUE(*length, (size_t)n, return NET_USB_CONFIG_FOUND);
+    assert(text && length && size > NET_CONFIG_MAX_FILE);
+    size_t n = strlen(read_fixture_text(filename, text, size - 1));
+    DRIVE_VALUE(*length, n, return NET_USB_CONFIG_FOUND);
 #else
     return net_read_config_file(filename, text, size, length);
 #endif
@@ -104,7 +101,7 @@ void __wrap_net_read_command(char *buf, size_t size, const char *command)
     if (strstr(command, "system.@system[0].hostname")) value = running_name;
     if (strstr(command, "addr show eth0")) value = "wire";
     if (strstr(command, "get " EXPECTED_ETH ".proto")) value = ethernet_static ? "static" : "dhcp";
-    snprintf(buf, size, "%s", value);
+    checked_text(buf, size, "%s", value);
 }
 
 WRAP_HOST_CALL(const char *, locale_get, const char *key)
@@ -198,8 +195,7 @@ static void finish(const char *expected)
     /* Only writes from this completion can satisfy its postconditions. */
     SAMPLE_PAIR(shown[0], 0, shown_hostname[0], 0);
     EXPECT_AFTER(active_callback((lv_timer_t *)&timer_token), !active_callback && !network_busy());
-    assert(strcmp(shown, expected) == 0);
-    read_calls();
+    CHECK_THEN(strcmp(shown, expected) == 0, read_calls());
 }
 
 FIXTURE_SEQUENCE(void run_action(void (*event)(lv_event_t *), const char *message), event && message,

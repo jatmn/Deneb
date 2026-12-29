@@ -202,6 +202,10 @@ static deneb_backend_status_state_t published_status(const deneb_status_t *statu
 FIXTURE_READING(deneb_backend_status_state_t observe(void),
     deneb_print_service_refresh_diagnostics(&svc), published_status(&svc.status))
 
+#define EXPECT_HIDDEN_REFUSAL(id, field, value, reset) \
+    WITH_OVERRIDE(svc.status.field, value, reset, \
+        EXPECT_TRANSITION(!observe().file_refusal_id, acknowledge(id, DENEB_COMMAND_STALE), svc.status.field == (value)))
+
 static void check_file_refusal(const char *job)
 {
     char frame[1536], reply[128];
@@ -227,15 +231,9 @@ static void check_file_refusal(const char *job)
     assert(deneb_status_serialize_frame(&svc.status, frame, n) > 0);
     assert(!strstr(frame, "fileRefusalId") && strstr(frame, "command_fault"));
 
-    EXPECT_AFTER(svc.status.fault = true, !observe().file_refusal_id);
-    EXPECT_AFTER(acknowledge(id, DENEB_COMMAND_STALE), svc.status.fault);
-    svc.status.fault = false;
-    EXPECT_AFTER(svc.status.head_t_set = 175, !observe().file_refusal_id);
-    EXPECT_AFTER(acknowledge(id, DENEB_COMMAND_STALE), svc.status.head_t_set == 175);
-    svc.status.head_t_set = 0;
-    EXPECT_AFTER(svc.status.manual_state = DENEB_MANUAL_RUNNING, !observe().file_refusal_id);
-    EXPECT_AFTER(acknowledge(id, DENEB_COMMAND_STALE), svc.status.manual_state == DENEB_MANUAL_RUNNING);
-    svc.status.manual_state = DENEB_MANUAL_NONE;
+    EXPECT_HIDDEN_REFUSAL(id, fault, true, false);
+    EXPECT_HIDDEN_REFUSAL(id, head_t_set, 175, 0);
+    EXPECT_HIDDEN_REFUSAL(id, manual_state, DENEB_MANUAL_RUNNING, DENEB_MANUAL_NONE);
     EXPECT_INPUT(svc.heater_wait.active, 1, acknowledge(id, DENEB_COMMAND_STALE), svc.heater_wait.active);
     SAMPLE_FIELDS(svc, heater_wait.active, 0, status.state, DENEB_PRINT_STATE_COMPLETE);
     strcpy(svc.status.req, DENEB_PRINT_REQ_COMPLETE);
@@ -365,8 +363,7 @@ static void check_queued_upload(void)
         assert(deneb_pending_job_file_state_default() == DENEB_PENDING_JOB_ABSENT);
         EXPECT_PATH_INFO(DENEB_PENDING_JOB_PATH ".lock", st, !st.st_size);
         assert(!strcmp(svc.status.error.detail, "unsupported G-code M401 on line 3"));
-        assert(NO_JOB_STARTED());
-        assert(!svc.status.bed_t_set && !svc.status.head_t_set);
+        EXPECT_FLAG(NO_JOB_STARTED(), true, !svc.status.bed_t_set && !svc.status.head_t_set);
         deneb_backend_status_state_t state = observe();
         assert(!strcmp(state.error_detail, svc.status.error.detail) && !state.job_warning[0]);
         assert(state.file_refusal_id && state.has_error && !state.is_printing);
@@ -647,13 +644,11 @@ static void check_policy_retry(int deferred)
     }
     assert(published_start_allowed(&svc.status));
     FIXTURE_RESULT(uint64_t previous, observe().file_refusal_id, previous);
-    deneb_status_t blocked = svc.status;
-    EXPECT_AFTER(blocked.fault = 1, !published_start_allowed(&blocked));
-    blocked = svc.status;
-    EXPECT_AFTER(blocked.state = DENEB_PRINT_STATE_ERROR, !published_start_allowed(&blocked));
-    blocked = svc.status;
-    blocked.error = deneb_error_make(DENEB_ERROR_COMMAND, svc.status.error.detail);
-    assert(!published_start_allowed(&blocked));
+    deneb_status_t blocked;
+    EXPECT_INPUT(blocked, svc.status, blocked.fault = 1, !published_start_allowed(&blocked));
+    EXPECT_INPUT(blocked, svc.status, blocked.state = DENEB_PRINT_STATE_ERROR, !published_start_allowed(&blocked));
+    EXPECT_INPUT(blocked, svc.status, blocked.error = deneb_error_make(DENEB_ERROR_COMMAND, svc.status.error.detail),
+                 !published_start_allowed(&blocked));
 
     put("sample.gcode", "G1 X1\n");
     char frame[512];
@@ -723,8 +718,7 @@ static void check_admission(void)
     assert(!svc.status.job_warning[0] && !svc.heater_wait.active && !svc.flow.sent_count);
     EXPECT_AFTER(long_fixture("M204 S600 ; private\n"), !IPC_REPLY(&svc, job, reply) && svc.job_check);
     assert(!svc.status.bed_t_set && !svc.status.head_t_set && !svc.flow.sent_count);
-    assert(finish_check() < 0);
-    assert(!strcmp(svc.status.error.detail, "job policy refused M204 on line 3"));
+    EXPECT_NEGATIVE(finish_check(), !strcmp(svc.status.error.detail, "job policy refused M204 on line 3"));
     FIXTURE_RESULT(uint64_t refused, observe().file_refusal_id, refused);
     EXPECT_AFTER(acknowledge(refused, 0), !observe().has_error && !svc.job_active && !svc.heater_wait.active);
     long_fixture("G100\nM401\n");
@@ -859,8 +853,7 @@ static void check_admission(void)
     assert(!deneb_print_service_poll_job(&svc));
     EXPECT_SERVICE(&svc, !svc.job_active && svc.job_stream.fd < 0 && !svc.heater_wait.active, svc.abort_cleanup_pending);
     for (int i = 0; svc.abort_cleanup_pending && i < 32; ++i) {
-        acknowledge_inflight(&svc.flow, &(uint8_t){0});
-        assert(deneb_job_control_poll_abort_cleanup(&svc) >= 0);
+        EXPECT_AFTER(acknowledge_inflight(&svc.flow, &(uint8_t){0}), deneb_job_control_poll_abort_cleanup(&svc) >= 0);
     }
     assert(!svc.abort_cleanup_pending && svc.status.state == DENEB_PRINT_STATE_IDLE);
     assert(!svc.status.fault && svc.status.error.code == DENEB_ERROR_JOB_UNREADABLE);
@@ -895,8 +888,7 @@ static void check_snapshot(void)
     review_sample(frame);
     FOR_FIXTURE_ROWS(i, errors, (const int), EACCES, EAGAIN)
         INPUT_STEP(lease_error, errors[i], refuse(frame));
-    lease_error = EOPNOTSUPP;
-    change_review = 1; /* Alter the copy without changing the source stat. */
+    SAMPLE_PAIR(lease_error, EOPNOTSUPP, change_review, 1); /* Alter the copy without changing the source stat. */
     EXPECT_AFTER(refuse(job), !change_review && svc.status.error.code == DENEB_ERROR_STORAGE);
     assert(accepted(frame) && svc.job_active && svc.job_stream.sealed);
     assert(pwrite(svc.job_stream.fd, "!", 1, 0) == -1 && errno == EPERM);
@@ -973,10 +965,7 @@ int main(void)
 {
     char *directory = fixture_workdir("/tmp/deneb-reviewed-job");
     deneb_print_service_init(&svc);
-    check_plate();
-    check_queued_upload();
-    check_interrupted_upload();
-    check_thumbnails();
+    CHECK_FD_CASES(check_plate, check_queued_upload, check_interrupted_upload, check_thumbnails);
     check_policy_retry(0);
     check_policy_retry(1);
     check_admission();

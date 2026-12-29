@@ -17,8 +17,7 @@ for tool in deneb-printsvc-smoke deneb-printsvc-smoke-verify deneb-printsvc-smok
     deneb-printsvc-smoke-selftest deneb-printsvc-stability deneb-active-physical-soak-runner \
     deneb-printsvc-stock-baseline deneb-printsvc-cli-selftest deneb-printsvc-init-selftest \
     deneb-printsvc-native-audit deneb-printsvc-native-audit-selftest deneb-printsvc-integration-audit; do
-    cp "$repo/tools/$tool.sh" "$stage/$tool"
-    chmod 0755 "$stage/$tool"
+    install -m0755 "$repo/tools/$tool.sh" "$stage/$tool"
 done
 cp "$repo/tools/deneb-python-runtime-inventory.sh" "$stage/deneb-runtime-inventory"
 cp "$repo/ui/installer/update.sh" "$stage/update.sh"

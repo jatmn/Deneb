@@ -36,6 +36,14 @@ static fixture_buffer_t blob;
 
 static void reset(void) { blob.size = 0; }
 
+/* Both signers cover the metadata, eight length bytes and marker.
+ * A bad length can be deliberate, but it must still fill the field. */
+FIXTURE_SEQUENCE(void append_envelope(const char *metadata, const char *digits),
+    metadata && (!digits || strlen(digits) == 8),
+    append_text(&blob, metadata),
+    append_text(&blob, digits ? digits : fixture_text(9, "%08zu", strlen(metadata)));
+    append_text(&blob, "DENEB002"))
+
 /* Same layout as fixture() in tools/rehearse-install-selftest.sh, with the
  * given fwtool information record. */
 static size_t payload_profile(const char *json, unsigned filesystem_padding)
