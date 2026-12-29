@@ -403,8 +403,7 @@ static void check_failed_save(void (*import)(lv_event_t *), const char *key,
     for (size_t failed = 0; failed < count + named; failed++) {
         fail_hostname = failed == count;
         if (!fail_hostname) {
-            snprintf(flag, sizeof(flag), "fail-%s", packages[failed]);
-            put(flag, "");
+            put(fixture_format(flag, "fail-%s", packages[failed]), "");
         }
         AFTER_OK(unlink("uci-calls"), run_action(import, locale_get(key)));
         for (size_t i = 0; i < count; i++) {

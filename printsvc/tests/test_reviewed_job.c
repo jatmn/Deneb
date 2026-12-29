@@ -437,8 +437,7 @@ static void check_queued_upload(void)
     wrong.low ^= 1;
     dispatch_upload(&upload, wrong, "invalid or expired queue start");
     deneb_pending_job_t other = upload;
-    strcpy(other.path, "other.gcode");
-    dispatch_upload(&other, start.attempt, "invalid or expired queue start");
+    DRIVE_TEXT(other.path, "other.gcode", dispatch_upload(&other, start.attempt, "invalid or expired queue start"));
     DRIVE_VALUE(fail_start, 1, dispatch_upload(&upload, start.attempt, "cannot start print file check"));
     CHECK_THEN(published_start_allowed(&svc.status), fail_start = 0);
     dispatch_upload(&upload, start.attempt, "invalid or expired queue start");
@@ -480,8 +479,7 @@ static void check_queued_upload(void)
     EXPECT_AFTER(deneb_print_service_poll_job(&svc), !deneb_pending_job_file_load_pending_default(&current));
     assert(current.tracker == upload.tracker && !strcmp(current.uuid, upload.uuid));
     deneb_pending_job_key_t key = {.tracker = upload.tracker, .attempt = attempt};
-    strcpy(key.uuid, upload.uuid);
-    strcpy(key.path, upload.path);
+    SAMPLE_TEXT(key, uuid, upload.uuid, path, upload.path);
     EXPECT_AFTER(++key.tracker, deneb_pending_job_file_clear_key(&key) == DENEB_COMMAND_STALE);
     --key.tracker;
     EXPECT_AFTER(strcpy(key.path, "other.gcode"), deneb_pending_job_file_clear_key(&key) == DENEB_COMMAND_STALE);
@@ -1078,8 +1076,7 @@ int main(void)
     change_review = 1;
     EXPECT_AFTER(refuse(frame), !change_review && strstr(svc.status.error.detail, "reviewed print file changed"));
     assert(!svc.flow.sent_count && !svc.heater_wait.active);
-    strcpy(svc.status.job_warning, "previous job");
-    strcpy(svc.status.job_material, "PETG");
+    SAMPLE_TEXT(svc.status, job_warning, "previous job", job_material, "PETG");
     EXPECT_ACCEPTED(&svc, frame, reply,
                     svc.job_check && !svc.status.job_warning[0] && !svc.status.job_material[0]);
     CHECK_THEN(!finish_check() && svc.job_active && !svc.status.job_material[0], reset_service());

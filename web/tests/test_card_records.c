@@ -387,8 +387,7 @@ static void profile_settings_tests(void)
     save_settings(fits, "", NAMES);
     save_settings(fits, TEMP(" 240.0 "), NAMES ",\"print_temp\":240");
     save_settings("", TEMP("240"), NAMES ",\"print_temp\":240");
-    snprintf(settings, sizeof(settings), TEMP("240") "%s", other);
-    save_settings(fits, settings, NAMES ",\"print_temp\":240");
+    save_settings(fits, fixture_format(settings, TEMP("240") "%s", other), NAMES ",\"print_temp\":240");
     snprintf(settings, sizeof(settings), TEMP("240") "%s" FOR_PRINTER(TEMP("245")) "%s", other, other);
     save_settings(fits, settings, NAMES ",\"print_temp\":245");
     /* The 0.4 mm nozzle wins, wherever it stands. */
@@ -445,8 +444,7 @@ static void profile_quota_tests(void)
     char path[128];
     assert(!unlink(RECORD));
     for (unsigned i = 0; i < DENEB_MATERIAL_CARD_LIMIT - 1; ++i) {
-        snprintf(path, sizeof(path), "card/" DENEB_MATERIAL_CATALOG_NAME "/%032x.json", i);
-        put_text(path, "wx", "{}");
+        put_text(fixture_format(path, "card/" DENEB_MATERIAL_CATALOG_NAME "/%032x.json", i), "wx", "{}");
     }
     const char *scratch = "card/" DENEB_MATERIAL_CATALOG_NAME "/.import-1234-63";
     const char *others[] = {".import-1234-63.json", ".import-1234-64", ".import-abc-1"};

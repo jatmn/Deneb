@@ -76,8 +76,7 @@ static void inspect(const char *selection, int expected)
 static void select_file(http_response_t *resp)
 {
     resp->admin_action = ADMIN_FILES;
-    strcpy(resp->file_request, "0");
-    EXPECT_AFTER(stored_files(resp), resp->status_code == 200);
+    DRIVE_TEXT(resp->file_request, "0", EXPECT_AFTER(stored_files(resp), resp->status_code == 200));
     FIXTURE_RESULT(const char *id, strstr(resp->body, "\"id\":\""), id);
     snprintf(resp->file_request, sizeof(resp->file_request), "%.64s\npart.gcode", id + 6);
 }

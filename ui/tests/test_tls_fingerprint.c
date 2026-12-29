@@ -111,8 +111,7 @@ static void check_fixture(const char *pem, const char *openssl, uint8_t digest[3
 
     char *dir = fixture_dir("./tls-openssl");
     char path[64], command[160], line[160];
-    snprintf(path, sizeof(path), "%s/cert", dir);
-    write_file(path, pem, strlen(pem));
+    write_file(fixture_format(path, "%s/cert", dir), pem, strlen(pem));
     fixture_format(command, "openssl x509 -noout -fingerprint -sha256 -in %s 2>/dev/null", path);
     FIXTURE_RESULT(FILE *pipe, popen(command, "r"), pipe);
     bool got = fgets(line, sizeof(line), pipe) != NULL;

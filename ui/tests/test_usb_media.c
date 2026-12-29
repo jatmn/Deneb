@@ -966,8 +966,7 @@ static void check_material_import(void)
     EXPECT_REJECTED_RECORD(memset(record.color, 'c', sizeof(record.color)));
 #undef EXPECT_REJECTED_RECORD
     record = reply.records[0];
-    strcpy(record.brand, "Bad\"label");
-    strcpy(record.type, "PLA");
+    SAMPLE_TEXT(record, brand, "Bad\"label", type, "PLA");
     EXPECT_AFTER(strcpy(record.color, "Red"), !deneb_material_catalog_store_record(&record, "../catalog"));
 
     /* The catalog limit, through one reply of the full size. */
@@ -976,8 +975,7 @@ static void check_material_import(void)
     for (int i = 0; i <= USB_IMPORT_MATERIAL_LIMIT; ++i) {
         char name[48], guid[40];
         snprintf(name, sizeof(name), "many/%03d.xml", i);
-        snprintf(guid, sizeof(guid), "%08x-0000-4000-8000-000000000000", i + 1);
-        put_profile(name, guid, 1, "");
+        put_profile(name, fixture_format(guid, "%08x-0000-4000-8000-000000000000", i + 1), 1, "");
     }
     assert(usb_import_materials(&reply) == USB_IMPORT_OK);
     assert(reply.count == USB_IMPORT_MATERIAL_LIMIT && reply.refused == 1 && !material_pending);

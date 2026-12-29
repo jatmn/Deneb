@@ -163,8 +163,7 @@ static void check_list(void)
     EXPECT_TABLE(i, lens, !unlink(lens[i]));
 
     for (int i = 0; i < 9; ++i) {
-        snprintf(path, sizeof(path), "usb/%d%0120d.gcode", i, 0);
-        put(path, "G1 X1\n");
+        put(fixture_format(path, "usb/%d%0120d.gcode", i, 0), "G1 X1\n");
     }
     expect_full_page("\"name\":", true);
     EXPECT_AFTER(request(LIST, "8\n", 0), strstr(reply, "\"name\":") && strstr(reply, "],\"more\":false}"));

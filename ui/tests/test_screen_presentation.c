@@ -145,8 +145,7 @@ void __wrap_deneb_print_profile_read_loaded_material_guid(char *out, size_t size
 int __wrap_deneb_print_profile_read_materials(deneb_print_profile_materials_t *out)
 {
     check_reader();
-    snprintf(out->selected, sizeof(out->selected), "%s", selected_guid);
-    snprintf(out->older, sizeof(out->older), "%s", nozzle_guid);
+    SAMPLE_TEXT(*out, selected, selected_guid, older, nozzle_guid);
     snprintf(out->confirmed, sizeof(out->confirmed), "%s", *nozzle_guid ? "" : selected_guid);
     atomic_fetch_add(&selections, 1);
     SLEEP_WHILE(atomic_load(&hold_selection), 1000);
@@ -1142,8 +1141,7 @@ static void adjust_material_target(int degrees)
 static void check_material_change(void)
 {
     observed.nozzle_temp_set = observed.bed_temp_set = 0;
-    observed.manual_state = DENEB_MANUAL_NONE;
-    observed.current_req[0] = 0;
+    SAMPLE_FIELDS(observed, manual_state, DENEB_MANUAL_NONE, current_req[0], 0);
 
     /* The menu asks for the new material first. */
     EXPECT_OPEN(screen_material, active_label("material.insert_material"));
@@ -1348,8 +1346,7 @@ static void check_resume_question(void)
     printer_state_t before = observed;
     unsigned sent = material_requests;
     observed.connected = observed.is_paused = true;
-    observed.nozzle_temp_set = 0;
-    observed.bed_temp_set = 60;
+    SAMPLE_FIELDS(observed, nozzle_temp_set, 0, bed_temp_set, 60);
     observed.plate_id = 7;
     observed.change_target = 210;
     observed.manual_state = DENEB_MANUAL_NONE;
@@ -1390,8 +1387,7 @@ static void open_change(deneb_manual_state_t state, deneb_material_phase_t phase
 
 static void end_move(void)
 {
-    observed.manual_state = DENEB_MANUAL_COMPLETE;
-    observed.material_phase = DENEB_MATERIAL_PHASE_NONE;
+    SAMPLE_FIELDS(observed, manual_state, DENEB_MANUAL_COMPLETE, material_phase, DENEB_MATERIAL_PHASE_NONE);
     DRIVE_VALUE(observed.nozzle_temp_set, 230, tick_count(1));
 }
 
@@ -1735,8 +1731,7 @@ int main(int argc, char **argv)
     EXPECT_SCREEN(click(locale_get("material.stop")), cancel_requests == 1 && lv_obj_is_disabled(load));
     screen_mgr_push(&screen_language);
     observed.manual_state = DENEB_MANUAL_CANCELLED;
-    observed.nozzle_temp_cur = 100.0f;
-    observed.nozzle_temp_set = 0;
+    SAMPLE_FIELDS(observed, nozzle_temp_cur, 100.0f, nozzle_temp_set, 0);
     observed.material_sample_ms = 0;
     DRIVE_VALUE(observed.current_req[0], 0, tick_count(1));
     EXPECT_SCREEN(click(LV_SYMBOL_LEFT), active_label("material.set_target"));
@@ -1760,8 +1755,7 @@ int main(int argc, char **argv)
     click(locale_get("material.retract"));
     DRIVE_VALUE(observed.manual_state, DENEB_MANUAL_COMPLETE, tick_count(1));
     EXPECT_SCREEN(click(LV_SYMBOL_LEFT), material_requests == 7); /* Includes exit cooldown. */
-    observed.nozzle_temp_set = 0;
-    observed.material_sample_ms = 0;
+    SAMPLE_FIELDS(observed, nozzle_temp_set, 0, material_sample_ms, 0);
     observed.current_req[0] = 0;
     /* A stalled settings read must eventually leave the original
      * manual target available. It cannot heat or revise the fallback. */

@@ -723,8 +723,7 @@ static void check_drive_of_start(void)
 
     unsigned before = start_from_usb();
     observed.is_printing = true;
-    strcpy(observed.current_req, DENEB_PRINT_REQ_PREPARE);
-    EXPECT_SCREEN(refresh_page(), showing("menu.status"));
+    DRIVE_TEXT(observed.current_req, DENEB_PRINT_REQ_PREPARE, EXPECT_SCREEN(refresh_page(), showing("menu.status")));
     EXPECT_AFTER(RUN_STEPS(40, refresh_page()), detached == before);
     strcpy(observed.current_req, DENEB_PRINT_REQ_PRINTING);
     EXPECT_SCREEN(refresh_page(), detached == before + 1 && !hold_timer);
@@ -1328,19 +1327,16 @@ static void check_delete(void)
     numbered_files(DENEB_PRINT_JOB_SPOOL_DIR "/part%02d.gcode", 0, MAX_FILES, 0666, "G1 X1\n", 6);
     open_second_page();
     char last[64];
-    strcpy(last, file_entries[0].name);
-    ask_to_delete(last);
+    ask_to_delete(fixture_format(last, "%s", file_entries[0].name));
     other = card_lock(LOCK_SH);
     expect_refusal("print.delete_busy");
     CHECK_THEN(!close(other) && file_offset == MAX_FILES && file_count == 1 && shown(last), ask_to_delete(last));
     EXPECT_AFTER(WITH_OVERRIDE(fail_sync, true, false, expect_refusal("print.delete_unknown")),
                  !file_offset && file_count == MAX_FILES && !more_files);
     write_text(KEEP, "G1 X1\n");
-    snprintf(path, sizeof(path), DENEB_PRINT_JOB_SPOOL_DIR "/%s", last);
-    write_text(path, "G1 X1\n");
+    write_text(fixture_format(path, DENEB_PRINT_JOB_SPOOL_DIR "/%s", last), "G1 X1\n");
     open_second_page();
-    strcpy(last, file_entries[0].name);
-    ask_to_delete(last);
+    ask_to_delete(fixture_format(last, "%s", file_entries[0].name));
     press("print.delete");
     EXPECT_AFTER(expect_deleted(last), !file_offset && file_count == MAX_FILES && !more_files);
 
@@ -1356,8 +1352,7 @@ static void check_delete(void)
     write_text(KEEP, "");
     assert(!unlink(KEEP));
     for (int i = 0; i < MAX_FILES; ++i) {
-        snprintf(path, sizeof(path), DENEB_PRINT_JOB_SPOOL_DIR "/part%02d.gcode", i);
-        write_text(path, "");
+        write_text(fixture_format(path, DENEB_PRINT_JOB_SPOOL_DIR "/part%02d.gcode", i), "");
         assert(!unlink(path));
     }
     assert(!unlink("receipt") && !unlink("old-receipt") && !unlink("previous"));

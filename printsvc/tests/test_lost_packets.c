@@ -103,8 +103,7 @@ static void begin(void)
 {
     fake_start(&f, &svc);
     f.next = first;
-    f.target[FAKE_NOZZLE] = 210;
-    f.target[FAKE_BED] = 60;
+    SAMPLE_FIELDS(f, target[FAKE_NOZZLE], 210, target[FAKE_BED], 60);
     DRIVE_VALUE(f.hit, trouble.packet, damage_packets(trouble.copies, trouble.byte, trouble.bits));
     f.flushed = trouble.flushed;
     f.takes = trouble.takes;

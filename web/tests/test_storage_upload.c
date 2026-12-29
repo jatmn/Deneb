@@ -516,8 +516,7 @@ static void check_foreign_kept(void)
     EXPECT_FLAG(api_upload_spool_stage(&upload), false, hidden_uploads(false) == kept + 1); /* The new upload's own folder. */
     EXPECT_AFTER(api_upload_spool_release(&upload), hidden_uploads(false) == kept);
     for (size_t i = 0; i < NAMES; ++i) {
-        snprintf(path, sizeof(path), "%s/job", names[i]);
-        expect_file(path, "keep");
+        expect_file(fixture_format(path, "%s/job", names[i]), "keep");
         assert(i + 1 == NAMES || (!unlink(path) && !rmdir(names[i])));
     }
     FIXTURE_OUTPUT(char target[32], readlink(IN_SPOOL(".upload-linked"), target, sizeof(target)) == 17);

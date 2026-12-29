@@ -93,8 +93,7 @@ static void start_print(void)
 {
     char frame[64];
     put(path, job);
-    snprintf(frame, sizeof(frame), "JOB<{\"file\":\"%s\"}", path);
-    request(frame);
+    request(fixture_format(frame, "JOB<{\"file\":\"%s\"}", path));
 }
 
 static void print(void)
@@ -108,8 +107,7 @@ static void material(const char *action, int target)
     char payload[160], frame[176];
     assert(!deneb_material_payload(payload, sizeof(payload), action, target,
                                    (int)svc.status.head_t_set, deneb_manual_request_now()));
-    snprintf(frame, sizeof(frame), "MACRO<%s", payload);
-    request(frame);
+    request(fixture_format(frame, "MACRO<%s", payload));
     UNTIL(svc.status.manual_state != DENEB_MANUAL_RUNNING && !svc.pause_position_probe_pending);
     for (int i = 0; i < 100; ++i) /* a fresh temperature */
         turn();
@@ -412,8 +410,7 @@ static void test_damaged_reports(void)
     }
     /* A command that moves no axis does not wait for one. */
     start(MOVE);
-    f.lose_report = 1;
-    f.lose_reports = -1U;
+    SAMPLE_FIELDS(f, lose_report, 1, lose_reports, -1U);
     CHECK(!setjmp(ended));
     by_hand("GCODE<[\"G90\"]");
     fake_stop(&f, &svc);

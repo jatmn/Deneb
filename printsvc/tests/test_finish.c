@@ -104,8 +104,7 @@ static void check_next_job(void)
     check_job(&f, &svc, &(finish_case_t){.x = 223, .y = 105, .after = "G92 X0\n", .straight = true});
     check_job(&f, &svc, &(finish_case_t){.x = 223, .y = 105});
     /* A stopped or failed job can leave its overrides in the controller. */
-    f.flow = -50;
-    f.speed = 100;
+    SAMPLE_FIELDS(f, flow, -50, speed, 100);
     size_t start = f.count;
     check_job(&f, &svc, &(finish_case_t){.x = 223, .y = 105});
     assert(!f.speed && fake_find(&f, start, "M220 S100") < fake_find(&f, start, "G28 X Y Z"));

@@ -109,8 +109,7 @@ static void test_preview_lifetime(void *pub)
                        "\"uuid\":\"22222222-2222-4333-8aaa-bbbbbbbbbbbb\"}";
     const char idle[] = "10001<{\"denebActive\":false}";
     FIXTURE_RESULT(struct cura_preview *image, calloc(1, sizeof(*image)), image);
-    strcpy(image->uuid, uuid);
-    strcpy(image->path, "spool/model.gcode");
+    SAMPLE_TEXT(*image, uuid, uuid, path, "spool/model.gcode");
     strcpy(image->source, "Cura");
     DRIVE_VALUE(image->tracker, 7, publish_preview(image));
     put_format(DENEB_PENDING_JOB_PATH, "w",
@@ -983,8 +982,7 @@ static void test_cluster_faults(void *pub)
                           "\"denebErrorKey\":\"%s\",\"denebErrorDetail\":\"Error: %s: private\"}";
     char frame[256], previous[37] = "";
     for (size_t i = 0; i < sizeof(reports) / sizeof(reports[0]); ++i) {
-        snprintf(frame, sizeof(frame), pattern, reports[i].key, reports[i].detail);
-        publish_until(pub, frame, DENEB_MANUAL_NONE);
+        publish_until(pub, fixture_format(frame, pattern, reports[i].key, reports[i].detail), DENEB_MANUAL_NONE);
         const backend_cluster_fault_t *fault = backend_zmq_get_cluster_fault();
         assert(fault && !strcmp(fault->code, reports[i].code));
         assert(!strncmp(fault->message, reports[i].er, 5) && !strstr(fault->message, "private"));

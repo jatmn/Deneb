@@ -29,8 +29,7 @@ static void start(const char *text, const char *targets)
     fake_start(&f, &svc);
     assert(!mkdir(settings, 0700) && deneb_plate_restore(&svc, settings));
     deneb_status_state_init(&seen);
-    snprintf(frame, sizeof(frame), "JOB<{\"file\":\"%s\",\"uuid\":\"" JOB_UUID "\"%s}", path, targets);
-    fake_send_ok(&svc, frame);
+    fake_send_ok(&svc, fixture_format(frame, "JOB<{\"file\":\"%s\",\"uuid\":\"" JOB_UUID "\"%s}", path, targets));
     (void)report();
 }
 
@@ -81,8 +80,7 @@ static void expect_reason(const char *key, const char *category, const char *det
     /* The reason stays until the operator has looked at the plate. */
     char clear[64];
     assert(seen.plate_id && !deneb_status_state_print_start_allowed(&seen));
-    snprintf(clear, sizeof(clear), "PLATE_CLEAR<{\"id\":\"%" PRIu64 "\"}", seen.plate_id);
-    fake_send_ok(&svc, clear);
+    fake_send_ok(&svc, fixture_format(clear, "PLATE_CLEAR<{\"id\":\"%" PRIu64 "\"}", seen.plate_id));
     (void)report();
     assert(!seen.has_error && deneb_status_state_print_start_allowed(&seen) &&
            deneb_status_state_heater_allowed(&seen));

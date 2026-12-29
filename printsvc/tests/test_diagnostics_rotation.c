@@ -49,8 +49,7 @@ static void emit_fault(unsigned int line, const char *detail)
     deneb_status_t status = { 0 };
     status.job_line_number = line;
     status.fault = 1;
-    snprintf(status.error.detail, sizeof(status.error.detail), "%s", detail);
-    deneb_diagnostics_log_status(&status, 1);
+    DRIVE_TEXT(status.error.detail, detail, deneb_diagnostics_log_status(&status, 1));
 }
 
 static struct stat log_stat(const char *path)

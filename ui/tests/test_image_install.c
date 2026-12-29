@@ -47,8 +47,7 @@ static size_t deneb_update(const char *board, const char *os)
     char metadata[512], digits[17];
     assert(!install_file_metadata(os, "2022.4.4", metadata, sizeof(metadata)));
     append_bytes(&blob, metadata, strlen(metadata));
-    snprintf(digits, sizeof(digits), "%08zuDENEB002", strlen(metadata));
-    append_bytes(&blob, digits, 16);
+    append_bytes(&blob, fixture_format(digits, "%08zuDENEB002", strlen(metadata)), 16);
     static const unsigned char signature[64];
     append_bytes(&blob, signature, sizeof(signature));
     return payload;
@@ -915,8 +914,7 @@ static void check_install_locales(void)
         assert(lv_obj_get_y2(ui.files[INSTALL_CHOICES - 1]) < lv_obj_get_y(executor ? ui.cancel : ui.notice));
         for (int j = 0; j < INSTALL_CHOICES; j++)
             lv_obj_set_hidden(ui.files[j], true);
-        strcpy(ui.plan.os, "999999.999999.999998");
-        strcpy(ui.plan.controller, "2022.4.4");
+        SAMPLE_TEXT(ui.plan, os, "999999.999999.999998", controller, "2022.4.4");
         check_confirmation(IMAGE_INSTALL_UPDATE, "install.confirm", ui.plan.os, ui.plan.controller);
 #ifdef DENEB_IMAGE_INSTALL_RECOVERY
         check_confirmation(IMAGE_INSTALL_REINSTALL, "install.confirm_reinstall", ui.plan.os, ui.plan.controller);

@@ -50,8 +50,7 @@ static void measured(const char *line)
     char response[96], packet[10];
     snprintf(packet, sizeof(packet), "o%02X20", svc.status.material_probe_sequence);
     snprintf(packet + 5, 5, "%02X\n", deneb_crc8((const uint8_t *)packet, 5));
-    snprintf(response, sizeof(response), "%s%s", line, packet);
-    sample(response);
+    sample(fixture_format(response, "%s%s", line, packet));
     ack();
 }
 

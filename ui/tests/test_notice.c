@@ -302,8 +302,7 @@ static void test_plate(void)
     assert(label_reads(msg, locale_get("plate.inspect")));
     /* A service that has just started still ends the moves of the last job.
      * It would refuse, also on a tap before the next refresh. */
-    strcpy(state.current_req, DENEB_PRINT_REQ_STARTING);
-    EXPECT_CLICK(btn, !sends && lv_obj_is_disabled(btn));
+    DRIVE_TEXT(state.current_req, DENEB_PRINT_REQ_STARTING, EXPECT_CLICK(btn, !sends && lv_obj_is_disabled(btn)));
     assert(label_reads(msg, locale_get("status.wait")));
     WITH_OVERRIDE(state.nozzle_temp_cur, 180, 37,
         EXPECT_AFTER(screen_plate.refresh(), label_reads(msg, locale_get("plate.cool"))));

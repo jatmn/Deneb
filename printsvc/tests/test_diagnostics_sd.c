@@ -581,14 +581,12 @@ static void exported_summary(void)
 {
     deneb_status_t status = {.state = DENEB_PRINT_STATE_PRINTING, .job_line_number = 41,
                              .flow_last_response = "Private reply"};
-    strcpy(status.file, "/home/3D/Private part.gcode");
-    strcpy(status.firmware, "Apr  4 2022 13:13:25");
+    SAMPLE_TEXT(status, file, "/home/3D/Private part.gcode", firmware, "Apr  4 2022 13:13:25");
     deneb_command_t command = {.file = "/home/3D/Private part.gcode", .macro = "Private.gcode"};
     AFTER_OK(deneb_diagnostics_log_open(NULL), deneb_diagnostics_log_command(&command, 0, 3));
     deneb_diagnostics_log_status(&status, 1);
     status.job_line_number = 42;
-    status.state = DENEB_PRINT_STATE_ERROR;
-    status.fault = true;
+    SAMPLE_FIELDS(status, state, DENEB_PRINT_STATE_ERROR, fault, true);
     status.error = deneb_error_from_marlin_line("Error:HEATER_ERROR:0");
     RUN_STEPS(4, deneb_diagnostics_log_status(&status, 1));
     status.error = deneb_error_from_marlin_line("Error:Unknown command: \"M117 Private note\"");

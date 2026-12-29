@@ -60,8 +60,7 @@ static void material(const char *action, int target, int previous)
     char payload[160], frame[176];
     assert(!deneb_material_payload(payload, sizeof(payload), action, target, previous,
                                    deneb_manual_request_now()));
-    snprintf(frame, sizeof(frame), "MACRO<%s", payload);
-    fake_send_ok(&svc, frame);
+    fake_send_ok(&svc, fixture_format(frame, "MACRO<%s", payload));
     run(STEP);
 }
 

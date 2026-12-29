@@ -93,8 +93,7 @@ static void printing(deneb_status_t *status, const char *file, const char *uuid,
 {
     deneb_status_init(status);
     status->state = DENEB_PRINT_STATE_PRINTING;
-    snprintf(status->file, sizeof(status->file), "%s", file);
-    snprintf(status->uuid, sizeof(status->uuid), "%s", uuid);
+    SAMPLE_TEXT(*status, file, file, uuid, uuid);
     snprintf(status->source, sizeof(status->source), "%s", "USB");
     status->time_total = total;
     status->time_left = left;

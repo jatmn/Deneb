@@ -101,10 +101,8 @@ static void import_once(const usb_material_import_t *reply)
 static deneb_material_record_t record(const char *guid, const char *brand, int version)
 {
     deneb_material_record_t r = {0};
-    snprintf(r.guid, sizeof(r.guid), "%s", guid);
-    snprintf(r.brand, sizeof(r.brand), "%s", brand);
-    snprintf(r.type, sizeof(r.type), "PETG");
-    snprintf(r.color, sizeof(r.color), "Blue");
+    SAMPLE_TEXT(r, guid, guid, brand, brand);
+    SAMPLE_TEXT(r, type, "PETG", color, "Blue");
     r.version = version;
     return r;
 }
@@ -286,8 +284,7 @@ int main(void)
 
     /* Profiles the child refused, or a record the catalog refuses, make the
      * import incomplete. The valid record is still saved. */
-    reply.count = 2;
-    reply.refused = 0;
+    SAMPLE_FIELDS(reply, count, 2, refused, 0);
     reply.records[0] = record("10000000-0000-0000-0000-000000000004", "Sample", 1);
     reply.records[1] = record("../escape", "Sample", 1);
     import_once(&reply);
@@ -295,15 +292,13 @@ int main(void)
     assert(!locale_format_s(expected, sizeof(expected), "material.import_incomplete_fmt", count));
     assert(!strcmp(shown(), expected) && saved("10000000-0000-0000-0000-000000000004"));
     assert(access("escape.json", F_OK) && access("../escape.json", F_OK));
-    reply.count = 1;
-    reply.refused = 3;
+    SAMPLE_FIELDS(reply, count, 1, refused, 3);
     reply.records[0] = record("10000000-0000-0000-0000-000000000005", "Sample", 1);
     EXPECT_AFTER(import_once(&reply), !strcmp(shown(), expected) && saved("10000000-0000-0000-0000-000000000005"));
 
     /* A save that cannot be confirmed stops the import. Nothing after it is
      * written, and the message says not to retry. */
-    reply.refused = 0;
-    reply.count = 2;
+    SAMPLE_FIELDS(reply, refused, 0, count, 2);
     reply.records[0] = record("10000000-0000-0000-0000-000000000007", "Sample", 1);
     reply.records[1] = record("10000000-0000-0000-0000-000000000008", "Sample", 1);
     WITH_OVERRIDE(lost_after, "profiles/10000000-0000-0000-0000-000000000007.json", NULL, import_once(&reply));

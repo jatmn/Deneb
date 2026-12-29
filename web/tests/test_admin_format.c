@@ -164,8 +164,7 @@ int main(void)
     {
         http_request_t req = {.image_https = true, .content_type = "text/plain", .method = "PUT"};
         http_response_t resp = {.status_code = 200};
-        strcpy(req.body, confirm);
-        DRIVE_VALUE(req.body_len, 32, api_admin_format_put(&req, &resp));
+        DRIVE_TEXT(req.body, confirm, DRIVE_VALUE(req.body_len, 32, api_admin_format_put(&req, &resp)));
         assert(resp.admin_action == ADMIN_FORMAT && deneb_background_action_running(LOCK));
         api_admin_abandon(&resp);
         assert(!deneb_background_action_running(LOCK) && format.lock < 0 && !format.confirmed);

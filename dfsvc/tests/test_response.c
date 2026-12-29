@@ -557,8 +557,7 @@ static void test_job_filename(void)
     for (size_t i = 0; i < sizeof(endings) / sizeof(endings[0]); i++) {
         for (int length = 116; length < 300; length++) {
             char in[JOB_NAME_SIZE], out[JOB_NAME_SIZE], kept[JOB_NAME_SIZE];
-            snprintf(in, sizeof(in), "%0*d%s", length, 0, endings[i][0]);
-            sanitize_filename(in, out, sizeof(out));
+            sanitize_filename(fixture_format(in, "%0*d%s", length, 0, endings[i][0]), out, sizeof(out));
             replace_file_extension(out, ".gcode", kept, sizeof(kept));
             assert(strlen(kept) <= 127 && deneb_print_job_file_listed(kept));
             assert(filename_ends_with_ci(out, endings[i][1]));

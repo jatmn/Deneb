@@ -1286,8 +1286,7 @@ static void run_repair(const char *binary, const char *operation, const char *he
     const char *args[] = { operation, NULL };
     repair.fault = fault;
     repair.resets = repair.programs = repair.reads = repair.leaves = 0;
-    repair.held = false;
-    repair.longest_hold = 0;
+    SAMPLE_FIELDS(repair, held, false, longest_hold, 0);
     run_pty_case(&(pty_fixture_t){binary, args, hex, dir, .reset = true}, fsync_fault,
                  SIM_REPAIR, expected, exit_code);
     /* Firmware that failed the check never runs: the controller stays in

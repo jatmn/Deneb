@@ -177,8 +177,7 @@ static void test_print_temperature(void)
     assert(!mkdir("profiles", 0700));
     EXPECT_AFTER(catalog_row(imported, 1, "Sample"), !deneb_print_profile_material_print_temp(imported)); /* from before it was kept */
     deneb_material_record_t record = {.brand="Sample", .type="ABS", .color="Red", .version=2, .print_temp_c=245};
-    snprintf(record.guid, sizeof(record.guid), "%s", imported);
-    assert(!deneb_material_catalog_store_record(&record, "profiles"));
+    DRIVE_TEXT(record.guid, imported, assert(!deneb_material_catalog_store_record(&record, "profiles")));
     assert(deneb_print_profile_material_print_temp(imported) == 245);
     assert(deneb_print_profile_material_print_temp("3EE70A86-77D8-4B87-8005-E4A1BC57D2CE") == 210);
     /* Set Material compares both kinds to keep the hotter one recorded. */
@@ -226,8 +225,7 @@ static void save_builtin(const char *guid, int version, int temperature)
 {
     deneb_material_record_t record = {.brand="Other", .type="ABS", .color="Red", .version=version,
                                       .print_temp_c=temperature};
-    snprintf(record.guid, sizeof(record.guid), "%s", guid);
-    assert(!deneb_material_catalog_store_record(&record, "profiles"));
+    DRIVE_TEXT(record.guid, guid, assert(!deneb_material_catalog_store_record(&record, "profiles")));
 }
 
 static void test_newer_builtin(void)
@@ -314,8 +312,7 @@ static void test_full_catalog(void)
     assert(!mkdir("profiles", 0700));
     char guid[64];
     for (unsigned i = 0; i < DENEB_MATERIAL_CARD_LIMIT; ++i) {
-        snprintf(guid, sizeof(guid), "%08x-0000-0000-0000-000000000001", i);
-        catalog_row(guid, 1, "Sample");
+        catalog_row(fixture_format(guid, "%08x-0000-0000-0000-000000000001", i), 1, "Sample");
     }
     material_browser_t b = {0};
     /* Refuse the first allocation and a later growth after 32 imports. */
@@ -338,8 +335,7 @@ static void test_full_catalog(void)
         FIXTURE_RESULT(material_page_t colors, browser_page(&b), colors.count && colors.count <= MATERIAL_PAGE_SIZE);
         for (unsigned i = 0; i < colors.count; ++i) {
             const deneb_material_record_t *record = &b.entries[colors.rows[i]];
-            snprintf(guid, sizeof(guid), "%08x-0000-0000-0000-000000000001", seen++);
-            assert(!strcmp(record->guid, guid));
+            assert(!strcmp(record->guid, fixture_format(guid, "%08x-0000-0000-0000-000000000001", seen++)));
             catalog_row(guid, 0, NULL);
         }
         if (++b.page[b.depth] == colors.pages)
@@ -657,8 +653,7 @@ static void check_identity_record(const char *guid)
     char path[100], data[128] = {0}, expected[128];
     snprintf(path, sizeof(path), "profiles/%s.json", guid);
     FIXTURE_RESULT(FILE *file, fopen(path, "r"), file && fread(data, 1, sizeof(data) - 1, file) && !fclose(file));
-    snprintf(expected, sizeof(expected), "{\"guid\":\"%s\",\"version\":1}", guid);
-    assert(!strcmp(data, expected) && !leases);
+    assert(!strcmp(data, fixture_format(expected, "{\"guid\":\"%s\",\"version\":1}", guid)) && !leases);
 }
 
 static void write_incomplete(unsigned number, char suffix, const char *name)
@@ -715,8 +710,7 @@ static void test_many_profiles(void)
     char brand[16], color[16];
     for (unsigned i = 0; i < 40 * 3; ++i) {
         snprintf(brand, sizeof(brand), "Brand%02u", 39 - i / 3);
-        snprintf(color, sizeof(color), "Color%u", i % 3);
-        label_row(i, brand, i % 3 == 2 ? "PLA" : "ABS", color);
+        label_row(i, brand, i % 3 == 2 ? "PLA" : "ABS", fixture_format(color, "Color%u", i % 3));
     }
     material_browser_t b = {0};
     EXPECT_AFTER(browser_load(&b), !b.limited && b.count == deneb_print_profile_material_choice_count() + 120);

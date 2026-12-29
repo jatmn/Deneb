@@ -216,12 +216,24 @@ static inline int reply_clock_ms(struct timespec *out, int64_t ms)
 /* Inject a numeric test input before the action that uses it. Check the
  * assignment result, not a second read of a field a worker can consume.
  * For example a narrow fake clock must not silently wrap a deadline. */
-#define DRIVE_VALUE(field, value, event) do { \
+#define CHECK_SAMPLE(field, value, label) do { \
     const __typeof__(value) requested_ = (value); \
     const long double applied_ = ((field) = requested_); \
     FAIL_FIXTURE_IF(applied_ != (long double)requested_, \
-                    "%s received %Lg instead of %Lg before %s\n", #field, applied_, (long double)requested_, #event); \
+                    "%s received %Lg instead of %Lg in %s\n", #field, applied_, (long double)requested_, label); \
+} while (0)
+
+#define DRIVE_VALUE(field, value, event) do { \
+    CHECK_SAMPLE(field, value, #event); \
     event; \
+} while (0)
+
+/* Install two related readings on the same report, in order. Retain the
+ * field names and check the representation of each reading separately. */
+#define SAMPLE_FIELDS(report, a, first, b, second) do { \
+    __typeof__(&(report)) const sample_ = &(report); \
+    CHECK_SAMPLE(sample_->a, first, #report); \
+    CHECK_SAMPLE(sample_->b, second, #report); \
 } while (0)
 
 /* Deliver one simulated input before the event that consumes it. Pass this
@@ -410,6 +422,19 @@ checked_text(char *out, size_t size, const char *format, ...)
  * for existing arrays, including fields that must be updated in place. */
 #define fixture_text(size, ...) checked_text((char[size]){0}, (size), __VA_ARGS__)
 #define fixture_format(array, ...) checked_text((array), sizeof(array), __VA_ARGS__)
+
+/* Input strings must fit in the actual array before the event reads
+ * them. In particular do not run a refusal test on a truncated request. */
+#define DRIVE_TEXT(array, text, event) do { \
+    fixture_format(array, "%s", text); \
+    event; \
+} while (0)
+
+#define SAMPLE_TEXT(report, a, first, b, second) do { \
+    __typeof__(&(report)) const sample_ = &(report); \
+    fixture_format(sample_->a, "%s", first); \
+    fixture_format(sample_->b, "%s", second); \
+} while (0)
 
 /* Some callers also need the emitted byte count for the next write. */
 static inline int fixture_count(int length, size_t size)

@@ -182,8 +182,7 @@ static void check_pause_buttons(lv_display_t *display)
     observed = (printer_state_t){.connected = true, .is_printing = true, .filename = "pause.gcode"};
     tick(display);
     EXPECT_LAYOUT(lv_screen_active(), lv_obj_is_hidden(material_btn) && lv_obj_get_width(stop_btn) == 150);
-    observed.is_printing = false;
-    observed.is_paused = true;
+    SAMPLE_FIELDS(observed, is_printing, false, is_paused, true);
     for (size_t i = 0; i < sizeof(languages) / sizeof(*languages); ++i) {
         show_language(display, i);
         lv_obj_update_layout(lv_screen_active());
@@ -259,8 +258,7 @@ static void check_stop_question(lv_display_t *display)
     }
 
     send_click(stop_btn);
-    strcpy(observed.uuid, "next job");
-    EXPECT_SCREEN(answer("print.stop"), !asking() && !stops);
+    DRIVE_TEXT(observed.uuid, "next job", EXPECT_SCREEN(answer("print.stop"), !asking() && !stops));
     observed = printing;
     tick(display);
 
@@ -287,8 +285,7 @@ static lv_obj_t *refusal_line(lv_obj_t *ack, int line)
 
 static void fault_kind(const char *key, const char *category)
 {
-    strcpy(observed.error_key, key);
-    strcpy(observed.error_category, category);
+    SAMPLE_TEXT(observed, error_key, key, error_category, category);
 }
 
 static void report(const char *key, const char *category, const char *detail, uint64_t refusal)
@@ -535,10 +532,8 @@ static void check_notice(lv_display_t *display)
         assert(lv_obj_get_width(lv_obj_get_child(run, 0)) <= lv_obj_get_content_width(run));
 
         observed = (printer_state_t){.connected = true, .has_error = true};
-        strcpy(observed.error_key, "controller_unavailable");
-        expect_status(display, languages[i].offline, NULL);
-        strcpy(observed.error_key, "thermal_fault");
-        expect_status(display, NULL, languages[i].last);
+        DRIVE_TEXT(observed.error_key, "controller_unavailable", expect_status(display, languages[i].offline, NULL));
+        DRIVE_TEXT(observed.error_key, "thermal_fault", expect_status(display, NULL, languages[i].last));
         observed = saved;
     }
     locale_deinit();
@@ -663,8 +658,7 @@ int main(void)
         observed.nozzle_temp_missing = gaps[i].nozzle;
         observed.bed_temp_missing = gaps[i].bed;
         if (!gaps[i].nozzle && !gaps[i].bed) {
-            observed.has_error = false;
-            observed.error_key[0] = 0;
+            SAMPLE_FIELDS(observed, has_error, false, error_key[0], 0);
         }
         expect_readings(display, NULL, NULL, gaps[i].nozzle ? missing : "21 / 0 \u00b0C",
                         gaps[i].bed ? missing : "0 / 0 \u00b0C");
@@ -680,19 +674,14 @@ int main(void)
     observed.bed_temp_cur = 19.2f;
     expect_readings(display, "status.error", "preview.last_temps", "21 / 0 \u00b0C", "19 / 0 \u00b0C");
     assert_steady(display);
-    observed.has_error = false;
-    observed.error_key[0] = 0;
+    SAMPLE_FIELDS(observed, has_error, false, error_key[0], 0);
     expect_readings(display, "status.idle", "status.no_file", "21 / 0 \u00b0C", NULL);
 #endif
     observed.is_printing = true;
-    observed.nozzle_temp_cur = 197.2f;
-    observed.nozzle_temp_set = 205.0f;
-    observed.bed_temp_cur = 61.2f;
-    observed.bed_temp_set = 65.0f;
-    observed.progress = 42.1f;
-    observed.time_left = 3666;
-    strcpy(observed.filename, "calibration.ufp");
-    expect_status(display, "status.printing", "calibration.ufp");
+    SAMPLE_FIELDS(observed, nozzle_temp_cur, 197.2f, nozzle_temp_set, 205.0f);
+    SAMPLE_FIELDS(observed, bed_temp_cur, 61.2f, bed_temp_set, 65.0f);
+    SAMPLE_FIELDS(observed, progress, 42.1f, time_left, 3666);
+    DRIVE_TEXT(observed.filename, "calibration.ufp", expect_status(display, "status.printing", "calibration.ufp"));
     assert_label(time_left_label, "1:01:06");
     EXPECT_AFTER(assert_label(progress_label, "42%"), lv_bar_get_value(progress_bar) == 42);
 #ifdef DENEB_STATUS_ONLY
@@ -855,8 +844,7 @@ int main(void)
     assert_label(state_label, "print.stopping");
     assert_label(file_label, "print.queue_uncleared");
 #endif
-    strcpy(observed.current_req, "Abort");
-    expect_status(display, "status.cooling", NULL);
+    DRIVE_TEXT(observed.current_req, "Abort", expect_status(display, "status.cooling", NULL));
     assert_no_job_details();
 #ifndef DENEB_STATUS_ONLY
     assert_label(file_label, "print.queue_uncleared");
