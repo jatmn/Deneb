@@ -43,8 +43,7 @@ static bool leftovers_fill_card;
 int __wrap_fstatvfs(int fd, struct statvfs *fs)
 {
     if (fd != storage_fd) return -1;
-    if (leftovers_fill_card)
-        free_blocks = RESERVE_BLOCKS + !hidden_uploads(true);
+    SAMPLE_WHEN(leftovers_fill_card, free_blocks, RESERVE_BLOCKS + !hidden_uploads(true));
     *fs = (struct statvfs) { .f_frsize = BLOCK_BYTES, .f_bavail = free_blocks };
     if (consume_space) free_blocks = RESERVE_BLOCKS - 1; /* Another writer dips into the reserve. */
     return 0;
@@ -282,8 +281,7 @@ WRAP_HOST_CALL(int, renameat2, int from, const char *src, int to, const char *de
         swap_volume();
     int result = __real_renameat2(from, src, to, dest, flags);
     if (!result) crash_at(PUBLISHED);
-    if (!result && flags == RENAME_EXCHANGE && read_only_after_exchange)
-        storage = DENEB_SD_READ_ONLY;
+    SAMPLE_WHEN(!result && flags == RENAME_EXCHANGE && read_only_after_exchange, storage, DENEB_SD_READ_ONLY);
     return result;
 }
 
@@ -387,8 +385,7 @@ static void check_failed_restore(bool during_publish)
                                        strrchr(upload.staged_directory, '/'));
         assert(!unlinkat(stage, name, 0) && !rmdir(kept));
     }
-    assert(!close(stage) && !close(upload.volume_fd));
-    assert(during_publish ? !unlink(JOB) : !rmdir(JOB));
+    CHECK_THEN(!close(stage) && !close(upload.volume_fd), assert(during_publish ? !unlink(JOB) : !rmdir(JOB)));
     assert(!rmdir(DENEB_PRINT_JOB_SPOOL_DIR) && !rmdir("card"));
 }
 
@@ -570,8 +567,7 @@ int main(void)
         assert(ready_attempts == before + 1 && !find_upload(pair[0]));
         storage = DENEB_SD_MISSING;
         EXPECT_AFTER(strcpy(req.authorization, "Bearer fixture"), start_upload(pair[0], &req, "partial", 7) == -2);
-        assert(!close(pair[0]) && !close(pair[1]));
-        assert(!enroll_attempts && ready_attempts == before + 2);
+        CHECK_THEN(!close(pair[0]) && !close(pair[1]), assert(!enroll_attempts && ready_attempts == before + 2));
     }
 #ifdef DENEB_IMAGE_ADMIN
     /* Printing a saved file again never accepts a first card either. */
@@ -645,8 +641,7 @@ int main(void)
 #ifdef DENEB_IMAGE_ADMIN
     assert(!unlinkat(storage_fd, ".deneb-web-receipts", 0));
 #endif
-    assert(!close(epoll_fd) && !close(storage_fd));
-    assert(!rmdir(DENEB_PRINT_JOB_SPOOL_DIR) && !rmdir("card"));
+    CHECK_THEN(!close(epoll_fd) && !close(storage_fd), assert(!rmdir(DENEB_PRINT_JOB_SPOOL_DIR) && !rmdir("card")));
     DRIVE_VALUE(storage, DENEB_SD_READY, check_ufp_space(RESERVE_BLOCKS + 1, false));
     check_ufp_space(RESERVE_BLOCKS + 2, true);
     for (int swap = 0; swap < 3; swap++) {

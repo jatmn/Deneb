@@ -157,7 +157,6 @@ int main(void)
     assert(gesture((lv_point_t){60, 200}, (lv_point_t){60, 140}, 6, NULL) == 0);
 
     EXPECT_AFTER(touch_driver_deinit(), stops == 1 && touch_driver_get_fd() == -1);
-    close(device_write);
-    lv_deinit();
+    AFTER_OK(close(device_write), lv_deinit());
     return 0;
 }

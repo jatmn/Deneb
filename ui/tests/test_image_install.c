@@ -225,8 +225,7 @@ static void check_versions(void)
     write_text("release", "1.2.0\n");
     assert(!unlink("version") && !symlink("release", "version"));
     assert(!install_file_read_version("version", version));
-    assert(!unlink("version") && !mkdir("version", 0700));
-    assert(!install_file_read_version("version", version));
+    CHECK_THEN(!unlink("version") && !mkdir("version", 0700), assert(!install_file_read_version("version", version)));
     EXPECT_RESULT(rmdir("version"), 0, !install_file_read_version("version", version));
     assert(!unlink("release"));
     write_text("version", "1.2.0\n");

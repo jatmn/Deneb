@@ -79,8 +79,7 @@ WRAP_HOST_CALL(int, kill, pid_t pid, int sig)
 {
     /* Model an outstanding commit still in kernel I/O after SIGKILL. */
     if (delay_exit && sig == SIGKILL) {
-        if (pid > 0)
-            delayed = pid;
+        SAMPLE_WHEN(pid > 0, delayed, pid);
         return 0;
     }
     return __real_kill(pid, sig);
@@ -660,8 +659,7 @@ static void test_invalid_marker(void)
     EXPECT_RESULT(link(path, "second-name"), 0, !setup_complete() && !save_setup());
     CHECK_AND_UNLINK("second-name", !stat(path, &st) && st.st_size == 1 && st.st_nlink == 2);
     EXPECT_RESULT(chmod(path, 0666), 0, !setup_complete() && !save_setup());
-    assert(!stat(path, &st) && st.st_size == 1);
-    assert(!chmod(path, 0600));
+    CHECK_THEN(!stat(path, &st) && st.st_size == 1, assert(!chmod(path, 0600)));
 
     /* A malformed marker triggers setup. Finish must repair it so the next
      * startup can skip the wizard. Reading alone must leave it untouched. */
@@ -706,8 +704,7 @@ int main(int argc, char **argv)
     test_delayed_commit();
     test_confirmation_race();
     init_graphics();
-    assert(!locale_init("en"));
-    assert(!fb_driver_init());
+    EXPECT_RESULT(locale_init("en"), 0, !fb_driver_init());
     test_boot();
     test_setup();
     test_invalid_marker();

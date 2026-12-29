@@ -64,8 +64,7 @@ static void model_line(const float to[], bool arc)
         m.counted = fmax(m.counted, m.sound[Z] && m.given[Z] && !m.near[Z] ? top : TOP);
     seen.close += !path && !m.vague && fed > 0 && m.may_fed == m.most_fed &&
                   fabs(m.fed - m.most_fed - 0.001 * m.flow / 100) < 0.0002;
-    if (fresh || some || m.vague || m.near[E])
-        m.may_fed = fmax(m.may_fed, m.fed);
+    SAMPLE_WHEN(fresh || some || m.vague || m.near[E], m.may_fed, fmax(m.may_fed, m.fed));
     if (fresh) {
         m.most_fed = m.fed;
         m.printed = fmax(m.printed, top);
@@ -130,8 +129,7 @@ static void model_move(const char *line)
         if ((near && to[i] != m.planned[i]) ||
             (named_place && !(mode_known(i) && m.given[i])))
             m.near[i] = true;
-        if (named_place)
-            m.given[i] = mode_known(i);
+        SAMPLE_WHEN(named_place, m.given[i], mode_known(i));
     }
     m.near[E] |= left_out && (near || close_lines);
     bool unsure = arc && m.near[E];

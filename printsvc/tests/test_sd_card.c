@@ -303,8 +303,7 @@ static int fixture_SYS_move_mount(int from, const char *src, int to, const char 
     unsigned part = 0;
     for (unsigned i = 1; i <= 2; ++i) {
         struct stat volume;
-        if (!stat(volume_path[i], &volume) && st.st_ino == volume.st_ino)
-            part = i;
+        SAMPLE_WHEN(!stat(volume_path[i], &volume) && st.st_ino == volume.st_ino, part, i);
     }
     assert(part);
     if (mounted) {
@@ -335,8 +334,7 @@ static int fixture_current(int fd, const char *name, struct stat *st, int flags)
 {
     int result = fstatat(fd, name, st, flags);
     struct stat root;
-    if (!result && mounted && !stat(SD_DATA, &root) && root.st_ino == st->st_ino)
-        st->st_dev = mounted;
+    SAMPLE_WHEN(!result && mounted && !stat(SD_DATA, &root) && root.st_ino == st->st_ino, st->st_dev, mounted);
     return result;
 }
 
@@ -517,8 +515,7 @@ static void check_inventory(void)
     assert(deneb_sd_inspect(NULL, false) == DENEB_SD_MISSING);
     deneb_sd_lease_t background = DENEB_SD_LEASE_INIT;
     assert(deneb_sd_acquire_ready(&background) == DENEB_SD_LEASE_ABSENT);
-    assert(deneb_sd_acquire(&(deneb_sd_lease_t)DENEB_SD_LEASE_INIT) < 0);
-    assert(!mkdir("./sys/devices", 0700));
+    CHECK_THEN(deneb_sd_acquire(&(deneb_sd_lease_t)DENEB_SD_LEASE_INIT) < 0, assert(!mkdir("./sys/devices", 0700)));
     EXPECT_RESULT(mkdir("./sys/devices/mmcblk0", 0700), 0, !symlink("../../devices/mmcblk0", SD_SYS));
     AFTER_OK(mkdir(SD_SYS "/device", 0700), put(SD_SYS "/device/type", "MMC\n"));
     put(SD_SYS "/dev", "179:0\n");
@@ -650,8 +647,7 @@ static void stop_during_read(deneb_print_service_t *svc, const deneb_command_t *
     /* No data or EOF arrives before cancellation releases the card. */
     SLEEP_WHILE(deneb_background_action_running(SD_LOCK), 1000);
     assert(!close(admission_pipe[0]) && !close(admission_pipe[1]));
-    assert(!close(read_ready[0]) && !close(read_ready[1]));
-    assert(!svc->flow.sent_count);
+    CHECK_THEN(!close(read_ready[0]) && !close(read_ready[1]), assert(!svc->flow.sent_count));
 }
 
 static void check_job(void)
@@ -974,8 +970,7 @@ static void check_split_action(void)
     atomic_store(marker_gate, -1);
     int reads = atomic_load(marker_reads);
     assert(!deneb_sd_acquire_unread(&lease, true) && atomic_load(marker_reads) == reads);
-    assert(deneb_sd_format_lock() < 0);
-    assert(!pthread_create(&card, NULL, answer_late, NULL));
+    CHECK_THEN(deneb_sd_format_lock() < 0, assert(!pthread_create(&card, NULL, answer_late, NULL)));
     assert(deneb_sd_confirm_action(&lease, true) && !pthread_join(card, NULL));
     assert(atomic_load(marker_reads) == reads + 1);
     /* The answer counts for the rest of the lease. */

@@ -62,8 +62,7 @@ int main(void)
     assert(deneb_touch_sound_enabled() == -1 && !deneb_touch_sound_set(true));
     assert(!unlink(PREF) && !mkfifo(PREF, 0600));
     assert(deneb_touch_sound_enabled() == -1 && !deneb_touch_sound_set(true));
-    assert(!unlink(PREF) && deneb_touch_sound_set(true) && !unlink(PREF));
-    assert(deneb_touch_sound_enabled() == 0);
+    CHECK_THEN(!unlink(PREF) && deneb_touch_sound_set(true) && !unlink(PREF), assert(deneb_touch_sound_enabled() == 0));
 
     // A Web save needs visible Web pages. Without a known page link,
     // it is refused and creates nothing.
@@ -74,8 +73,7 @@ int main(void)
         assert(busy >= 0 && deneb_web_touch_sound_set(true) == 1);
         assert(deneb_web_set_reject_job_warnings(true) == 1 && !close(busy));
     }
-    assert(fixture_missing(PREF));
-    assert(!symlink("../usr/share/deneb/www", "www/deneb"));
+    CHECK_THEN(fixture_missing(PREF), assert(!symlink("../usr/share/deneb/www", "www/deneb")));
     assert(deneb_web_touch_sound_set(true) == 0 && deneb_touch_sound_enabled() == 1);
     // A busy lock leaves the save unconfirmed, which is not a refusal.
     int held = deneb_background_action_exclusive(locks[0]);
@@ -97,7 +95,6 @@ int main(void)
     assert(deneb_reject_job_warnings() == 1);
     CLEAN_PATHS({unlink, "etc/deneb/reject-job-warnings"}, {unlink, PREF}, {unlink, "www/deneb"}, {rmdir, "www"});
 
-    assert(!unlink(locks[0]) && !unlink(locks[1]) && !rmdir("tmp"));
-    assert(!rmdir("etc/deneb") && !rmdir("etc"));
+    CHECK_THEN(!unlink(locks[0]) && !unlink(locks[1]) && !rmdir("tmp"), assert(!rmdir("etc/deneb") && !rmdir("etc")));
     return FIXTURE_REPLY(!fchdir(cwd) && !close(cwd) && !rmdir(root), 0);
 }

@@ -429,8 +429,7 @@ int main(void)
         notice_waiting = i == 2;
         DRIVE_VALUE(startup_sound, true, EXPECT_LOOP(chimes == (i == 4)));
     }
-    assert(!startup_sound);
-    assert(write(pfd[1], "t", 1) == 1);
+    CHECK_THEN(!startup_sound, assert(write(pfd[1], "t", 1) == 1));
     reset_fixture(5000, 5000, LV_NO_TIMER_READY, 0);
     SAMPLE_INPUTS(test_touch_fd, pfd[0], test_zmq_fd, -1);
     touch_services = 0;
@@ -459,8 +458,7 @@ int main(void)
     }
     SAMPLE_INPUTS(test_zmq_fd, -1, test_touch_fd, -1); /* Its number may be reused for the log. */
 
-    close(pfd[0]);
-    close(pfd[1]);
+    close_fixture_pair(pfd);
 
     /* The warnings go to a datagram logger like OpenWrt logd. */
     char dir[] = "/tmp/deneb-ui-log-XXXXXX";
@@ -508,7 +506,6 @@ int main(void)
     EXPECT_SLOW_POLL(start + 8 * 60000, samples == 9 && logged("RSS grew 2048 KiB to 10240 KiB"));
     assert(logged("slow status 250 ms") && logged(NULL));
 
-    close(log_fd);
-    assert(!unlink("log") && !fchdir(cwd) && !rmdir(dir) && !close(cwd));
+    AFTER_OK(close(log_fd), assert(!unlink("log") && !fchdir(cwd) && !rmdir(dir) && !close(cwd)));
     return 0;
 }

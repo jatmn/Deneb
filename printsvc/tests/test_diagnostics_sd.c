@@ -230,8 +230,7 @@ static void failed_open_tests(void)
     put(PREVIOUS, DENEB_SD_LOG_HEADER "previous\n");
     /* Both pins succeed before the log opener fails reading the tail. */
     RUN_STEPS(8, EXPECT_AFTER(fail_tail_read = true, deneb_sd_log_probe() < 0 && !fail_tail_read));
-    assert(open_fds() == before && acquired == released);
-    assert(!unlink(CURRENT) && !unlink(PREVIOUS));
+    CHECK_THEN(open_fds() == before && acquired == released, assert(!unlink(CURRENT) && !unlink(PREVIOUS)));
 }
 
 static void session_tests(void)
@@ -249,8 +248,7 @@ static void session_tests(void)
      * nor unlink by name. Leave the staged bytes for recovery. */
     EXPECT_INPUT(syncs, 0, expose_dir = true, !attempt() && syncs == 1 && fixture_missing(CURRENT));
     EXPECT_AFTER(expose_dir = false, contains(orphan, "event=storage_probe"));
-    assert(!chmod(LOGS, 0700) && !unlink(orphan));
-    assert(!close(open(orphan, O_WRONLY | O_CREAT | O_EXCL, 0600)));
+    CHECK_THEN(!chmod(LOGS, 0700) && !unlink(orphan), assert(!close(open(orphan, O_WRONLY | O_CREAT | O_EXCL, 0600))));
     const off_t probe_size = sizeof("event=storage_probe component=deneb-printsvc\n") - 1;
     for (unsigned i = 1; i <= 3; i++) {
         expect_probe_failure(i, i == 1 ? "log_probe=failed\n" : "log_probe=unconfirmed\n");
@@ -292,8 +290,7 @@ static void session_tests(void)
     CHECK_THEN(!unlink(CURRENT) && !rename("old.log", CURRENT), replace_after_write = true);
     assert(deneb_diagnostics_write_sd_record(dir, &event, false) == DENEB_SD_LOG_UNCONFIRMED);
     assert(!replace_after_write && !bytes(CURRENT) && bytes("old.log") == length + (off_t)event.length);
-    assert(!unlink("old.log"));
-    assert(!close(dir) && !unlink(CURRENT));
+    EXPECT_RESULT(unlink("old.log"), 0, !close(dir) && !unlink(CURRENT));
 }
 #else
 #define main service_main
@@ -446,8 +443,7 @@ static void service_shutdown(void)
     /* Recheck the receipt on every restart, including after a valid boot. */
     AFTER_OK(rename("receipt", "removed"), blocked_reason = "No matching controller firmware receipt");
     check_blocked_start(argv);
-    assert(!rename("removed", "receipt"));
-    assert(!unlink("settings/plate-occupied") && !rmdir("settings"));
+    CHECK_THEN(!rename("removed", "receipt"), assert(!unlink("settings/plate-occupied") && !rmdir("settings")));
     blocked_reason = NULL;
     EXPECT_INPUT(fail_queue, false, ready = false, !deneb_diagnostics_log_open(NULL));
     finish_writer();
@@ -703,11 +699,9 @@ int main(void)
     EXPECT_OVERRIDE(ready, false, true, !attempt() && access(CURRENT, F_OK));
     EXPECT_AFTER(stale_at = checks + 1, !attempt() && !ready && access(CURRENT, F_OK));
     DRIVE_VALUE(ready, true, EXPECT_RESULT(rmdir(LOGS), 0, !attempt() && !symlink("..", LOGS)));
-    assert(!attempt() && access(DENEB_SD_LOG_NAME, F_OK));
-    assert(!unlink(LOGS) && !mkdir(LOGS, 0700));
+    CHECK_THEN(!attempt() && access(DENEB_SD_LOG_NAME, F_OK), assert(!unlink(LOGS) && !mkdir(LOGS, 0700)));
     assert(!chmod(LOGS, 0770) && !attempt() && fixture_missing(CURRENT));
-    assert(!chmod(LOGS, 0702) && !attempt() && fixture_missing(CURRENT));
-    assert(!chmod(LOGS, 0700));
+    CHECK_THEN(!chmod(LOGS, 0702) && !attempt() && fixture_missing(CURRENT), assert(!chmod(LOGS, 0700)));
 
     put("unrelated", "not a log");
     const char *slots[] = {CURRENT, PREVIOUS};

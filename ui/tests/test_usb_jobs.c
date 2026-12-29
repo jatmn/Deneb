@@ -73,8 +73,7 @@ static void pass_queue(void)
         fd = deneb_pending_job_file_lock(DENEB_PENDING_JOB_PATH);
     else if (queue == QUEUE_TAKEN)
         fd = open(DENEB_PENDING_JOB_PATH ".lock", O_RDWR);
-    else if (queue == QUEUE_OTHER)
-        fd = open("receipt", O_RDONLY);
+    else SAMPLE_WHEN(queue == QUEUE_OTHER, fd, open("receipt", O_RDONLY));
     if (queue == QUEUE_ABSENT)
         close(3); /* ctest may leave its own descriptor here */
     else
@@ -85,8 +84,7 @@ static void request(char *cmd, const char *arg, int code)
 {
     FIXTURE_PIPE(channel);
     FIXTURE_CHILD(pid) {
-        close(channel[0]);
-        CHECK_THEN(dup2(channel[1], STDOUT_FILENO) == STDOUT_FILENO, close(channel[1]));
+        AFTER_OK(close(channel[0]), CHECK_THEN(dup2(channel[1], STDOUT_FILENO) == STDOUT_FILENO, close(channel[1])));
         if (!strcmp(cmd, SAVE))
             pass_queue();
         char *args[] = {"deneb-ui", cmd, (char *)arg, NULL};

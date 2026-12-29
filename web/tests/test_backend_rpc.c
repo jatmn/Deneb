@@ -197,8 +197,7 @@ static const char *checked_event(uint64_t *previous, bool require_new, const cha
                 (unsigned long long)*previous);
     assert(event && (!require_new || revision > *previous));
     EXPECT_FLAG(len >= 3 && len < STATUS_EVENT_CAP && len == strlen(event), true, !strcmp(event + len - 3, "}\n\n"));
-    if (previous)
-        *previous = revision;
+    SAMPLE_WHEN(previous, *previous, revision);
     return event;
 }
 
@@ -342,8 +341,7 @@ static void test_jobs_after_error(void *pub)
     EXPECT_FLAG(strstr(body, "\"current\":null"), true, strstr(body, "\"pending\":[]"));
     EXPECT_FLAG(strstr(body, "\"history\":[{\"name\":\"bench.gcode\""), true, strstr(body, "\"state\":\"error\""));
     free(body);
-    assert(!unlink(DENEB_PRINT_HISTORY_PATH));
-    assert(state.has_error && !strcmp(state.error_key, "command_fault"));
+    EXPECT_RESULT(unlink(DENEB_PRINT_HISTORY_PATH), 0, state.has_error && !strcmp(state.error_key, "command_fault"));
     assert(!backend_zmq_print_start_allowed() && !backend_zmq_manual_action_allowed());
     assert(backend_zmq_has_active_job()); /* Shared client/command semantics. */
 
@@ -1292,8 +1290,7 @@ static void test_pending_recovery(void)
 #else
     close_rpc_socket();
 #endif
-    assert(zmq_close(peer) == 0);
-    assert(unlink(DENEB_PENDING_JOB_PATH ".lock") == 0);
+    EXPECT_RESULT(zmq_close(peer), 0, unlink(DENEB_PENDING_JOB_PATH ".lock") == 0);
 }
 
 int main(void)

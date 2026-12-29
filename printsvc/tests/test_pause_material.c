@@ -27,8 +27,7 @@ static void turn(long long ms)
     double aim = f.target[0] > 0 ? f.target[0] : 24, step = f.target[0] > 0 ? ms * 0.1 : ms * 0.002;
     if (!broken)
         f.current[0] = f.current[0] < aim ? fmin(f.current[0] + step, aim) : fmax(f.current[0] - step, aim);
-    if (f.target[1] > 0)
-        f.current[1] = f.target[1];
+    SAMPLE_WHEN(f.target[1] > 0, f.current[1], f.target[1]);
     /* Filament moves only in front of the lowered plate. */
     EXPECT_WHEN(changing && f.fed != fed, f.at[FAKE_X] == 105 && f.at[FAKE_Y] == 0 && f.at[FAKE_Z] == 205);
     /* The record of the print follows these, and stays as long as they do. */
@@ -594,8 +593,7 @@ static void test_gap(void)
         broken = gaps[i].cold;
         while (fake_now_ms < f.down_until)
             turn(50);
-        if (broken)
-            f.current[0] = 200;
+        SAMPLE_WHEN(broken, f.current[0], 200);
         assert(f.fed == fed && svc.status.manual_state == DENEB_MANUAL_RUNNING);
         if (gaps[i].ends) {
             EXPECT_AFTER(RUN_UNTIL(idle_change(), 50), svc.status.manual_state == DENEB_MANUAL_ERROR && f.fed == fed);

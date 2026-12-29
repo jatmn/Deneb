@@ -80,8 +80,7 @@ static int count(const char *name, const char *needle)
     if (!f)
         return 0;
     size_t n = fread(text, 1, sizeof(text) - 1, f);
-    fclose(f);
-    text[n] = '\0';
+    AFTER_OK(fclose(f), text[n] = '\0');
     int found = 0;
     for (const char *p = text; (p = strstr(p, needle)); p += strlen(needle))
         found++;

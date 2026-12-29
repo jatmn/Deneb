@@ -179,8 +179,7 @@ static void job(const char *lines)
             CHECK_THEN(at_position(105, 0, 207) && !f.swept, parked = true);
         }
     }
-    assert(svc.status.state == DENEB_PRINT_STATE_COMPLETE && parked);
-    assert(!remove("range.gcode"));
+    CHECK_THEN(svc.status.state == DENEB_PRINT_STATE_COMPLETE && parked, assert(!remove("range.gcode")));
     f.swept = 0; /* at the end the head goes home above the print */
 }
 
@@ -480,8 +479,7 @@ static void test_random_requests(void)
             want = (place_t){0};
         /* Without its motor an axis can be pushed anywhere. */
         for (int i = 0; i < 3; ++i)
-            if (!f.homed[i])
-                f.at[i] = fixture_sample() * end[i];
+            SAMPLE_WHEN(!f.homed[i], f.at[i], fixture_sample() * end[i]);
 
         bool relative = want.relative, ready = p->ready;
         char lines[256] = "";

@@ -106,8 +106,7 @@ static pid_t serve_replies(const local_reply_t *replies, size_t count)
         (void)socket_write_all(fd, reply->body, body_size);
         close(fd);
     }
-    close(server);
-    _exit(0);
+    AFTER_OK(close(server), _exit(0));
 }
 
 static void finish_replies(pid_t pid)
@@ -252,8 +251,7 @@ static void test_profile_fallback(void)
     assert(strstr(out, "\"guid\":\"60636bb4-518f-42e7-8237-fe77b194ebe0\""));
     assert(strstr(out, "\"material\":\"ABS\"") && strstr(out, "\"print_core_id\":\"0.25 mm\""));
 #endif
-    assert(!setenv("PATH", "/nonexistent", 1));
-    assert(!unlink("uci") && !unlink(path) && !rmdir("profiles"));
+    EXPECT_RESULT(setenv("PATH", "/nonexistent", 1), 0, !unlink("uci") && !unlink(path) && !rmdir("profiles"));
 }
 
 static uint8_t captured[65535 + 8];
@@ -262,13 +260,11 @@ static unsigned masks;
 
 static int fixture_ssl_write(mbedtls_ssl_context *ssl STUB_UNUSED, const unsigned char *buf, size_t len)
 {
-    if (len > largest_write)
-        largest_write = len;
+    SAMPLE_WHEN(len > largest_write, largest_write, len);
     if (capture_size == fail_after)
         return MBEDTLS_ERR_NET_SEND_FAILED;
     size_t count = len < 13 ? len : 13;
-    if (count > fail_after - capture_size)
-        count = fail_after - capture_size;
+    SAMPLE_WHEN(count > fail_after - capture_size, count, fail_after - capture_size);
     CHECK_THEN(count <= sizeof(captured) - capture_size, memcpy(captured + capture_size, buf, count));
     capture_size += count;
     return (int)count;
@@ -529,8 +525,7 @@ static void test_printer_rename(void)
         char calls[512] = "";
         FILE *log = fopen("calls", "a+");
         assert(log && fread(calls, 1, sizeof(calls), log) == strlen(expected[i]));
-        assert(!strcmp(calls, expected[i]));
-        assert(!fclose(log) && !unlink("calls"));
+        CHECK_THEN(!strcmp(calls, expected[i]), assert(!fclose(log) && !unlink("calls")));
     }
     assert(!setenv("PATH", "/nonexistent", 1) && !unlink("uci") && !rmdir("config"));
 }
@@ -570,8 +565,7 @@ int main(void)
 {
     const char *tmp = getenv("TMPDIR");
     FIXTURE_LINE(dir, 256, "%s/deneb-df-response.XXXXXX", tmp ? tmp : "/tmp");
-    assert(mkdtemp(dir) && chdir(dir) == 0);
-    assert(setenv("PATH", "/nonexistent", 1) == 0); /* Use built-in UCI/IP fallbacks. */
+    CHECK_THEN(mkdtemp(dir) && chdir(dir) == 0, assert(setenv("PATH", "/nonexistent", 1) == 0)); /* Use built-in UCI/IP fallbacks. */
     test_job_filename();
     test_local_http();
     test_coalesced_reply(false);

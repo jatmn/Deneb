@@ -36,8 +36,7 @@ WRAP_HOST_CALL(pid_t, waitpid, pid_t pid, int *status, int options)
     int result;
     pid_t child = __real_waitpid(pid, &result, options);
     if (child > 0) {
-        if (status)
-            *status = result;
+        SAMPLE_WHEN(status, *status, result);
         if (atomic_load(&freeze_deadline) && child == pid && WIFSIGNALED(result) &&
             WTERMSIG(result) == SIGKILL)
             assert(!sem_post(&scan_reaped));
@@ -437,8 +436,7 @@ static void check_certificate_card(const char *title)
     put("tls/server.pem", "-----BEGIN CERTIFICATE-----\nnot base64\n-----END CERTIFICATE-----\n");
     screen_mgr_pop();
     EXPECT_SCREEN(select_row(9, 2, "settings.network"), has_pair(root(), title, locale_get("network.web_cert_invalid")));
-    assert(!page_text(tls_fixture_display));
-    assert(!unlink("tls/server.pem") && !rmdir("tls"));
+    CHECK_THEN(!page_text(tls_fixture_display), assert(!unlink("tls/server.pem") && !rmdir("tls")));
 }
 
 static void locked(int row, const char *key)
@@ -786,8 +784,7 @@ static void check_usb_review(void)
     DRIVE_ATOMIC(&freeze_deadline, true, send_click(review));
     EXPECT_AFTER(WAIT_FOR_READER(access("reading-file", F_OK), ENOENT), page_message("update.scanning"));
     DRIVE_ATOMIC(&freeze_deadline, false, EXPECT_SCAN(refresh, showing("menu.print") && page_text("test.gcode")));
-    assert(!unlink("hold-file") && !unlink("reading-file"));
-    assert(!sem_destroy(&scan_reaped));
+    CHECK_THEN(!unlink("hold-file") && !unlink("reading-file"), assert(!sem_destroy(&scan_reaped)));
     send_click(lv_obj_get_child(list, 0));
     EXPECT_SCREEN(scan_with_held_reader(review),
                   scan.pending && !retry_review && page_text("USB timed out. Tap Review print."));
@@ -991,8 +988,7 @@ static void check_usb_review(void)
     assert(!has_text(list, LV_SYMBOL_UP) && !selected_path[0]);
     usb_present = false;
     assert(!rename("usb/Parts/Macro Lens.gcode", "usb/test.gcode") && !rmdir("usb/Parts"));
-    assert(!unlink("usb/link.gcode") && !unlink("usb/test.gcode") && !rmdir("usb"));
-    assert(!unlink("uci"));
+    CHECK_AND_UNLINK("uci", !unlink("usb/link.gcode") && !unlink("usb/test.gcode") && !rmdir("usb"));
     EXPECT_AND_POP(send_click(refresh), page_message("preview.no_usb") && !page_text("test.gcode"));
 }
 
@@ -1028,8 +1024,7 @@ static void check_thumbnail_exit(void)
     FIXTURE_OUTPUT(pthread_t worker, !pthread_create(&worker, NULL, receive_thumbnail, &pair[1]));
     EXPECT_AFTER(WAIT_FOR_READER(sem_trywait(&published), EAGAIN), atomic_load(&scan.pixels) && !atomic_load(&scan.cancel));
     EXPECT_AFTER(print_destroy(), !atomic_load(&scan.pixels) && atomic_load(&scan.cancel));
-    assert(!sem_post(&resume_worker) && !pthread_join(worker, NULL));
-    assert(!atomic_load(&scan.pixels));
+    CHECK_THEN(!sem_post(&resume_worker) && !pthread_join(worker, NULL), assert(!atomic_load(&scan.pixels)));
     scanning = pause_publication = false;
     assert(!sem_destroy(&published) && !sem_destroy(&resume_worker));
 
@@ -1137,8 +1132,7 @@ static void check_update_info(void)
     screen_mgr_pop();
     WAIT_FOR_READER(sem_trywait(&scan_reaped), EAGAIN);
     atomic_store(&freeze_deadline, false);
-    assert(!sem_destroy(&scan_reaped));
-    assert(!unlink("hold-scan") && !unlink("reading"));
+    EXPECT_RESULT(sem_destroy(&scan_reaped), 0, !unlink("hold-scan") && !unlink("reading"));
     /* Back while the helper is still late ends the request. Nothing scans
      * when it answers afterwards, and the reopened page starts clean. */
     select_row(5, 1, "maintenance.update_firmware");

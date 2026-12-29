@@ -213,8 +213,7 @@ static void test_resume_last_reading(bool loses_target)
         for (int i = 0; i < 2 * LAST && svc.status.state == DENEB_PRINT_STATE_PREPARING; ++i) {
             if (i == late && loses_target)
                 f.target[FAKE_NOZZLE] = 0;
-            else if (i == late)
-                f.current[FAKE_NOZZLE] = 210;
+            else SAMPLE_WHEN(i == late, f.current[FAKE_NOZZLE], 210);
             fake_turn(&f, &svc, STEP);
         }
         bool stopped = svc.status.state == DENEB_PRINT_STATE_ABORTING;

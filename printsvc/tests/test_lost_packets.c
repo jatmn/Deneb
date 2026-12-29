@@ -68,8 +68,7 @@ static void turn(void)
     fake_turn(&f, &svc, fake_now_ms + 1000 < until ? 250 : step);
     if (fake_now_ms < f.down_until)
         unheard += f.packets - packets;
-    if (deneb_flow_inflight(&svc.flow) > most)
-        most = deneb_flow_inflight(&svc.flow);
+    SAMPLE_WHEN(deneb_flow_inflight(&svc.flow) > most, most, deneb_flow_inflight(&svc.flow));
 }
 
 /* Only trouble that ends the work may lead to a fault. */
@@ -474,8 +473,7 @@ static void test_fault_while_busy(void)
             step = 50;
             for (int i = 0; i < minutes * 1200; ++i) {
                 turn();
-                if (i == 1300)
-                    sent = f.packets;
+                SAMPLE_WHEN(i == 1300, sent, f.packets);
             }
             CHECK(f.packets <= before + SHUTDOWN_PACKETS);
             CHECK(!sent || f.packets == sent);
@@ -538,10 +536,8 @@ static void test_shutdown_gives_up(void)
         while (!f.stopped) {
             unsigned packets = f.packets;
             turn();
-            if (f.packets != packets)
-                last_one = fake_now_ms;
-            if (!f.bad && !f.stopped)
-                f.target[FAKE_NOZZLE] = 210;
+            SAMPLE_WHEN(f.packets != packets, last_one, fake_now_ms);
+            SAMPLE_WHEN(!f.bad && !f.stopped, f.target[FAKE_NOZZLE], 210);
             CHECK(fake_now_ms < began + 480000);
         }
         CHECK(last_one < began + 150000 && f.packets <= before + SHUTDOWN_PACKETS);

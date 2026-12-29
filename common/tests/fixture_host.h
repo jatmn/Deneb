@@ -223,6 +223,13 @@ static inline int reply_clock_ms(struct timespec *out, int64_t ms)
                     "%s received %Lg instead of %Lg in %s\n", #field, applied_, (long double)requested_, label); \
 } while (0)
 
+/* A conditional simulated input has to fit its destination just as an
+ * unconditional one does. Read the sample only on the selected path. */
+#define SAMPLE_WHEN(condition, field, value) do { \
+    if (condition) \
+        CHECK_SAMPLE(field, value, "case " #condition); \
+} while (0)
+
 #define DRIVE_VALUE(field, value, event) do { \
     CHECK_SAMPLE(field, value, #event); \
     event; \
@@ -404,10 +411,16 @@ static inline int reply_clock_ms(struct timespec *out, int64_t ms)
     struct timespec name; \
     assert(clock_gettime((clock_id), &(name)) == 0)
 
+/* Only use for known open descriptors. Some negative tests deliberately
+ * close unused slots, which can already be empty. */
+#define CLOSE_FIXTURE_FDS(...) do { \
+    FOR_FIXTURE_ROWS(i_, fds_, (const int), __VA_ARGS__) \
+        FAIL_FIXTURE_IF(close(fds_[i_]) != 0, "closing fd %d: %s\n", fds_[i_], strerror(errno)); \
+} while (0)
+
 static inline void close_fixture_pair(const int ends[2])
 {
-    close(ends[0]);
-    close(ends[1]);
+    CLOSE_FIXTURE_FDS(ends[0], ends[1]);
 }
 
 /* A permissions or I/O failure is not evidence of removal. */

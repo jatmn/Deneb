@@ -302,8 +302,7 @@ int main(int argc, char **argv)
 {
     /* Before any language is loaded a key is shown as it is, as on the other screens. */
     const char unloaded[] = "check.reports";
-    assert(locale_get(unloaded) == unloaded);
-    assert(argc == 2 && !chdir(argv[1]) && !locale_init("en"));
+    CHECK_THEN(locale_get(unloaded) == unloaded, assert(argc == 2 && !chdir(argv[1]) && !locale_init("en")));
     EXPECT_INPUT(light, tmpfile(), button = tmpfile(), light && button && pipe(events) == 0);
     assert(fcntl(events[0], F_SETFL, O_NONBLOCK) == 0);
     pin(light, true);
@@ -317,8 +316,7 @@ int main(int argc, char **argv)
     locale_deinit();
     fb_driver_deinit();
     lv_deinit();
-    fclose(light);
-    fclose(button);
+    AFTER_OK(fclose(light), fclose(button));
     close_fixture_pair(events);
     return 0;
 }

@@ -146,8 +146,7 @@ static void refuse(const char *frame)
 {
     char reply[256];
     int rc = IPC_REPLY(&svc, frame, reply);
-    if (svc.job_check)
-        rc = finish_check();
+    SAMPLE_WHEN(svc.job_check, rc, finish_check());
     assert(rc < 0);
     EXPECT_STATE_AFTER(&svc, !svc.job_active && svc.job_stream.fd < 0, IDLE);
 }
@@ -494,9 +493,7 @@ static void check_queued_upload(void)
         EXPECT_WHEN(!busy, !deneb_pending_job_publish_start(&upload, &fd, &attempt) && !close(fd));
         assert(!submit_upload(&upload, attempt));
         assert(!finish_check() && svc.job_active && deneb_pending_job_file_has_pending_default());
-        if (busy) {
-            fd = checked_fd(deneb_pending_job_file_lock(DENEB_PENDING_JOB_PATH));
-        }
+        SAMPLE_WHEN(busy, fd, checked_fd(deneb_pending_job_file_lock(DENEB_PENDING_JOB_PATH)));
         deneb_gcode_stream_close(&svc.job_stream);
         EXPECT_AFTER(svc.finish_cleanup_pending = DENEB_FINISH_MOVE, deneb_job_control_poll_finish_cleanup(&svc) == 1);
         if (!busy) {

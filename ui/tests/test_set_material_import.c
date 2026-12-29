@@ -249,8 +249,7 @@ int main(void)
      * before it is gone. */
     DRIVE_VALUE(in_nozzle, true, send_click(blue));
     EXPECT_AFTER(review_action(true), !strcmp(shown(), locale_get("settings.save_failed")) && !unlink("fail"));
-    assert(!recorded_old_material());
-    assert(!unlink("attempted") && access("selected", F_OK));
+    CHECK_THEN(!recorded_old_material(), assert(!unlink("attempted") && access("selected", F_OK)));
     /* Without it this is the next material, and the old one is still in there. */
     DRIVE_VALUE(in_nozzle, false, send_click(blue));
     EXPECT_AFTER(review_action(true), recorded_old_material());
@@ -265,8 +264,7 @@ int main(void)
     start_import(&reply);
     send_click(blue);
     review_action(true);
-    assert(!unlink("attempted"));
-    assert(lv_obj_is_hidden(status_label));
+    EXPECT_RESULT(unlink("attempted"), 0, lv_obj_is_hidden(status_label));
     /* Completion reloads the catalog behind an open confirmation. */
     send_click(lv_obj_get_child(material_list, 1));
     release_reply();

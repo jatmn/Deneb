@@ -31,8 +31,7 @@ WRAP_HOST_CALL(struct dirent *, readdir, DIR *dir)
         return NULL;
     }
     struct dirent *entry = __real_readdir(dir);
-    if (entry && job_type >= 0 && !strncmp(entry->d_name, "job", 3))
-        entry->d_type = job_type;
+    SAMPLE_WHEN(entry && job_type >= 0 && !strncmp(entry->d_name, "job", 3), entry->d_type, job_type);
     if (entry && remove_candidate && !strcmp(entry->d_name, "gone.gcode")) {
         entry->d_type = DT_REG;
         assert(!unlinkat(dirfd(dir), entry->d_name, 0));
@@ -132,16 +131,14 @@ static void check_file_sources(void)
     numbered_files(jobs, 0, MAX_FILES * 2, 0, NULL, 0);
     fail_read = true;
     assert(!strcmp(scan_device_files(true), "print.local_incomplete") && !file_count && !fail_read);
-    assert(!unlink("local/saved.gcode") && !rmdir("local"));
-    assert(!fchdir(cwd) && !close(cwd) && !rmdir(tmp));
+    CHECK_THEN(!unlink("local/saved.gcode") && !rmdir("local"), assert(!fchdir(cwd) && !close(cwd) && !rmdir(tmp)));
     discard_device_page();
 }
 
 int main(void)
 {
     check_file_sources();
-    assert(locale_init("en") == 0);
-    assert(!storage_prompt(DENEB_SD_READY));
+    EXPECT_RESULT(locale_init("en"), 0, !storage_prompt(DENEB_SD_READY));
     for (int state = DENEB_SD_UNKNOWN; state < DENEB_SD_READY; ++state) {
         FIXTURE_RESULT(const char *message, storage_prompt(state), message && !strstr(message, "storage."));
         if (state == DENEB_SD_MISSING || state == DENEB_SD_TOO_SMALL) {

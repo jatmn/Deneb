@@ -117,8 +117,7 @@ static void test_http_wait(void)
     FIXTURE_OUTPUT(char response[128] = {0}, read(extra, response, sizeof(response) - 1) > 0);
     assert(!strcmp(response, "HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"));
     CHECK_THEN(read(extra, response, sizeof(response)) == 0, close(extra));
-    close(listen_fd);
-    EXPECT_AFTER(listen_fd = -1, next_wait_ms(now, -1) == 50);
+    AFTER_OK(close(listen_fd), EXPECT_AFTER(listen_fd = -1, next_wait_ms(now, -1) == 50));
     EXPECT_AFTER(expire_http(now + 49), waiting_count == MAX_PENDING_HTTP);
     EXPECT_AFTER(expire_http(now + 50), waiting_count == MAX_PENDING_HTTP / 2);
     assert(next_wait_ms(now + 50, -1) == 50);
@@ -214,15 +213,14 @@ int main(void)
     EXPECT_AFTER(sse_push_status(now + SSE_PUSH_INTERVAL_MS + SSE_KEEPALIVE_MS), sse_client_count == 0);
     CHECK_THEN(recv(stale[1], fill, 1, MSG_DONTWAIT) == 0, close(stale[1]));
 
-    char path[108], lock[116];
-    snprintf(path, sizeof(path), "%s/api-%ld.sock", getenv("TMPDIR") ? getenv("TMPDIR") : "/tmp", (long)getpid());
-    snprintf(lock, sizeof(lock), "%s.lock", path);
+    /* A long TMPDIR could truncate both the filename and its unique suffix. */
+    char *dir = fixture_dir("sse");
+    FIXTURE_LINE(path, sizeof(((struct sockaddr_un *)0)->sun_path), "%s/api.sock", dir);
+    FIXTURE_SUFFIX(lock, path, ".lock");
     FIXTURE_RESULT(int owner, checked_fd(create_listen_socket_at(path)), create_listen_socket_at(path) < 0);
     EXPECT_PATH_INFO(path, st, S_ISSOCK(st.st_mode));
-    close(owner);
-    close(owner_lock_fd);
-    unlink(path);
-    unlink(lock);
-    close(epoll_fd);
+    CLOSE_FIXTURE_FDS(owner, owner_lock_fd);
+    CLEAN_PATHS({unlink, path}, {unlink, lock}, {rmdir, dir});
+    assert(!close(epoll_fd));
     return 0;
 }

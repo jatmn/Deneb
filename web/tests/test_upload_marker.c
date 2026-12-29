@@ -279,8 +279,7 @@ int main(void)
     int commands[2], result;
     assert(!socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, commands));
     FIXTURE_CHILD(child) {
-        close(commands[0]);
-        run_service(commands[1]);
+        AFTER_OK(close(commands[0]), run_service(commands[1]));
     }
     /* As in backend_zmq.c. */
     struct timeval second = {.tv_sec = 1};

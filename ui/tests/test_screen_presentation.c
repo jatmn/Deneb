@@ -483,8 +483,7 @@ static bool mount_state(bool *busy)
 {
     assert(!pthread_mutex_lock(&mount_lock));
     bool result = named;
-    if (busy)
-        *busy = publishing;
+    SAMPLE_WHEN(busy, *busy, publishing);
     return FIXTURE_REPLY(!pthread_mutex_unlock(&mount_lock), result);
 }
 

@@ -45,8 +45,7 @@ static void connect_while_connected(void)
     } else if (connect_phase == 3) {
         /* The pairing request lasts until the new session is confirmed. */
         assert(!access(DF_PAIR_REQUEST_FILE, F_OK));
-        if (!strcmp(state, "state=reconnecting\n"))
-            connect_phase = 4;
+        SAMPLE_WHEN(!strcmp(state, "state=reconnecting\n"), connect_phase, 4);
     }
 }
 

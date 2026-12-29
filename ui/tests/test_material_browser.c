@@ -16,8 +16,7 @@ WRAP_HOST_CALL(void *, realloc, void *old, size_t bytes)
         fail_size = 0;
         return NULL;
     }
-    if (bytes > catalog_peak)
-        catalog_peak = bytes;
+    SAMPLE_WHEN(bytes > catalog_peak, catalog_peak, bytes);
     return __real_realloc(old, bytes);
 }
 
@@ -464,8 +463,7 @@ static void test_material_save(const material_browser_t *b, const deneb_material
     assert(browser_save(b, &invalid, selected, false) == -1);
     EXPECT_AFTER(catalog_row(id, 0, NULL), browser_save(b, entry, selected, false) == MATERIAL_STALE && !leases);
     EXPECT_AFTER(add_material("Red"), browser_save(b, entry, selected, false) == MATERIAL_STALE && !leases);
-    assert(fixture_missing("uci.log"));
-    assert(!unlink("uci"));
+    CHECK_AND_UNLINK("uci", fixture_missing("uci.log"));
     use_path(false);
 }
 
@@ -749,8 +747,7 @@ int main(void)
     EXPECT_AFTER(put_format("sample.gcode", "wx", job, id), !preview_current("sample.gcode", &preview));
     assert(!unlink("sample.gcode"));
     EXPECT_RESULT(symlink("archive.ufp", "sample.gcode"), 0, !preview_current("sample.gcode", &preview));
-    close(fd);
-    assert(!unlink("sample.gcode") && !unlink("archive.ufp"));
+    AFTER_OK(close(fd), assert(!unlink("sample.gcode") && !unlink("archive.ufp")));
     add_material("Blue");
     material_browser_t b = {0};
     deneb_material_record_t rejected;

@@ -146,8 +146,7 @@ static void leased_history_tests(const deneb_print_history_entry_t *entry)
     /* A replacement after approval must not receive this job. */
     assert(!rename("card", "original") && !mkdir("card", 0700));
     EXPECT_NEGATIVE(deneb_print_history_append_leased(&lease, entry), fixture_missing(HISTORY));
-    assert(fixture_missing("original/" DENEB_HISTORY_NAME));
-    assert(!rmdir("card") && !rename("original", "card"));
+    CHECK_THEN(fixture_missing("original/" DENEB_HISTORY_NAME), assert(!rmdir("card") && !rename("original", "card")));
 
     /* Only the original lease is available. Its lock lasts until release. */
     EXPECT_RESULT(deneb_print_history_append_leased(&lease, entry), 0, acquisitions == acquired);
@@ -286,8 +285,7 @@ WRAP_HOST_CALL(int, fsync, int fd)
 {
     FAIL_SYSCALL_WHEN(fail_sync && !--fail_sync, EIO);
     int rc = __real_fsync(fd);
-    if (!rc && fail_stage_stat && !fail_at_creation)
-        failed_stage = fd;
+    SAMPLE_WHEN(!rc && fail_stage_stat && !fail_at_creation, failed_stage, fd);
     return rc;
 }
 
@@ -525,8 +523,7 @@ static void profile_version_tests(void)
 int main(void)
 {
     char tmp[] = "/tmp/deneb-records-XXXXXX", out[1024];
-    assert(mkdtemp(tmp) && !chdir(tmp));
-    assert(!mkdir("card", 0700) && !mkdir("flash", 0700));
+    CHECK_THEN(mkdtemp(tmp) && !chdir(tmp), assert(!mkdir("card", 0700) && !mkdir("flash", 0700)));
     deneb_print_history_entry_t entry = {.name = "first.gcode", .state = "finished",
         .started_at = 1, .finished_at = 61};
     assert(deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, &entry));

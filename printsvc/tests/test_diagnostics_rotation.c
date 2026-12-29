@@ -101,8 +101,7 @@ static int first_record(const char *path)
         unsigned int index;
         if (line[0] == 'L') {
             EXPECT_RESULT(sscanf(line, "L%u ", &index), 1, (int)index > previous);
-            if (first < 0)
-                first = (int)index;
+            SAMPLE_WHEN(first < 0, first, (int)index);
             previous = (int)index;
         } else {
             assert(strncmp(line, "ts=", 3) == 0 || strncmp(line, "event=", 6) == 0);
@@ -125,8 +124,7 @@ static void test_continuous_rotation(const char *path, const char *archive)
         struct stat previous = log_stat(archive);
         EXPECT_FLAG(active.st_size > 0 && active.st_size <= LIMIT / 2, true, previous.st_size <= LIMIT / 2);
         FIXTURE_RESULT(off_t total, active.st_size + previous.st_size, total <= LIMIT);
-        if (total > high_water)
-            high_water = total;
+        SAMPLE_WHEN(total > high_water, high_water, total);
         if (previous.st_ino != previous_inode) {
             assert(log_contains(archive, fixture_text(64, "native.jobLine=%u ", i - 1)));
             previous_inode = previous.st_ino;
@@ -287,8 +285,7 @@ static struct rlimit limit_writes(rlim_t size)
 
 static void test_write_failure(void)
 {
-    assert(signal(SIGXFSZ, SIG_IGN) != SIG_ERR);
-    assert(deneb_diagnostics_log_open(NULL) == 0);
+    CHECK_THEN(signal(SIGXFSZ, SIG_IGN) != SIG_ERR, assert(deneb_diagnostics_log_open(NULL) == 0));
     for (unsigned int i = 1; i <= 8; i++)
         emit_fault(i, "primary fault retained under write failure");
 

@@ -89,8 +89,7 @@ static void test_reconnect(void)
 
     /* A real failing read, independently of the poll error path. */
     FIXTURE_RESULT(int sink, open("/dev/null", O_WRONLY), sink >= 0 && dup2(sink, svc.serial.fd) == svc.serial.fd);
-    close(sink);
-    EXPECT_AFTER(close(peer), deneb_status_monitor_poll(&monitor, &svc, 23300, false));
+    AFTER_OK(close(sink), EXPECT_AFTER(close(peer), deneb_status_monitor_poll(&monitor, &svc, 23300, false)));
     EXPECT_AFTER(expect_offline(&svc), !svc.serial_ready && svc.serial.fd == -1);
     assert(deneb_flow_inflight(&svc.flow) == 0 && svc.status.head_t_cur == 0);
     peer = prepare_link();
@@ -107,8 +106,7 @@ static void test_reconnect(void)
     report(peer, "T:24 /0\n");
     EXPECT_MONITOR(&monitor, &svc, 29400, true, !svc.serial_ready);
     expect_offline(&svc);
-    close(peer);
-    peer = prepare_link();
+    AFTER_OK(close(peer), peer = prepare_link());
     EXPECT_MONITOR(&monitor, &svc, 30400, false, svc.serial_ready);
     EXPECT_SERVICE(&svc, !deneb_status_monitor_poll(&monitor, &svc, 30500, true), !svc.serial_ready);
     expect_offline(&svc);
@@ -149,8 +147,7 @@ static void test_controller_identity(void)
     EXPECT_AFTER(ROUND_TRIP_STATUS(svc.status, json, screen, retained, 0), screen.pcb_id_valid && screen.pcb_id == 4);
     EXPECT_STRING(screen.machine_type, "E2", !strcmp(screen.firmware, "Jan  1 2000 00:00:00"));
     deneb_print_service_close(&svc);
-    close(peer);
-    peer = prepare_link();
+    AFTER_OK(close(peer), peer = prepare_link());
     EXPECT_RESULT(deneb_print_service_open_motion(&svc), 0, !svc.status.pcb_id_valid && svc.status.pcb_id == 0);
     CHECK_THEN(!svc.status.machine_type[0] && !svc.status.firmware[0], deneb_print_service_close(&svc));
     close(peer);

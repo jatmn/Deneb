@@ -76,8 +76,7 @@ WRAP_HOST_CALL(int, getifaddrs, struct ifaddrs **result)
         count++;
     }
     require_fixture(feof(file) && count);
-    fclose(file);
-    *result = &interfaces[0].entry;
+    AFTER_OK(fclose(file), *result = &interfaces[0].entry);
     return 0;
 }
 
@@ -163,8 +162,7 @@ WRAP_HOST_CALL(const printer_state_t *, backend_zmq_get_state, void)
     /* Same later receipt, sampled on opposite sides of the dismissal. */
     if (!access("queued-interruption", F_OK))
         interrupted.notice_sample_ms = 1;
-    else if (!access("next-interruption", F_OK))
-        interrupted.notice_sample_ms = INT64_MAX;
+    else SAMPLE_WHEN(!access("next-interruption", F_OK), interrupted.notice_sample_ms, INT64_MAX);
     if (interrupted.notice_sample_ms)
         ++interrupted.last_update_ms;
     return &interrupted;

@@ -468,8 +468,7 @@ static char *slurp(const char *name, size_t *length)
     char *text = malloc((size_t)st.st_size + 1);
     assert(text && read(fd, text, (size_t)st.st_size) == st.st_size && !close(fd));
     text[st.st_size] = '\0';
-    if (length)
-        *length = (size_t)st.st_size;
+    SAMPLE_WHEN(length, *length, (size_t)st.st_size);
     return text;
 }
 

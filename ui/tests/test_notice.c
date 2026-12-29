@@ -347,8 +347,7 @@ int main(void)
     assert(!unlinkat(dir, DENEB_BOOTED_VERSION_NAME, 0));
 
     init_graphics();
-    assert(!locale_init("en"));
-    assert(lv_display_create(320, 240));
+    EXPECT_RESULT(locale_init("en"), 0, lv_display_create(320, 240));
     test_interrupted_screen();
     test_heat_off_screen();
     test_update_screen(dir);

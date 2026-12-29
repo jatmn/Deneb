@@ -113,8 +113,7 @@ static int mock_stat(const char *path, struct stat *st)
 {
     char letter, end;
     assert(sscanf(path, "/dev/sd%c1%c", &letter, &end) == 1 && letter >= 'a' && letter <= 'p');
-    if (identity_fixture)
-        second_disk = access("earlier", F_OK) ? 0 : 'a';
+    SAMPLE_WHEN(identity_fixture, second_disk, access("earlier", F_OK) ? 0 : 'a');
     FAIL_SYSCALL_WHEN(no_partition || (letter != disk && letter != second_disk), ENOENT);
     *st = (struct stat){.st_mode=S_IFBLK, .st_rdev=makedev(8, first_partition(letter))};
     return 0;
@@ -186,8 +185,7 @@ static long mock_syscall(long call, ...)
         int op = va_arg(args, int);
         if (op == FSCONFIG_CMD_CREATE) {
             assert(source_set && readonly == !writable && utf8_set && mask_set);
-            if (fail_create)
-                rc = -1;
+            SAMPLE_WHEN(fail_create, rc, -1);
         } else {
             const char *key = va_arg(args, const char *);
             if (op == FSCONFIG_SET_FLAG) {
@@ -701,8 +699,7 @@ static void check_publish(void)
     char *dir = fixture_workdir("./publish");
     assert(!close(open("stale-mount", O_CREAT | O_EXCL | O_WRONLY, 0600)));
     EXPECT_RESULT(usb_media_publish(&cancel, &receipt), 0, detaches == 3 && !publish_pending && open_fds() == fds);
-    assert(!unlink("stale-mount") && !chdir("..") && !rmdir(dir));
-    assert(!close(usb_file));
+    CHECK_THEN(!unlink("stale-mount") && !chdir("..") && !rmdir(dir), assert(!close(usb_file)));
 }
 
 /* Imports: a temporary directory stands in for the drive's root. */
@@ -966,8 +963,7 @@ static void check_material_import(void)
     EXPECT_AFTER(strcpy(record.color, "Red"), !deneb_material_catalog_store_record(&record, "../catalog"));
 
     /* The catalog limit, through one reply of the full size. */
-    assert(!system("rm -rf -- a.xml.fdm_material sub d1 .hidden.xml notes.txt"));
-    assert(!mkdir("many", 0700));
+    CHECK_THEN(!system("rm -rf -- a.xml.fdm_material sub d1 .hidden.xml notes.txt"), assert(!mkdir("many", 0700)));
     for (int i = 0; i <= USB_IMPORT_MATERIAL_LIMIT; ++i) {
         char name[48], guid[40];
         snprintf(name, sizeof(name), "many/%03d.xml", i);
@@ -981,8 +977,7 @@ static void check_material_import(void)
     EXPECT_AFTER(scan_materials(&reply), reply.refused >= 1);
     expect_unmounted(fds, true);
     import_tree = false;
-    assert(!close(usb_file) && !chdir(".."));
-    assert(!system(fixture_text(160, "rm -rf -- '%s' catalog", dir + 2)));
+    CHECK_THEN(!close(usb_file) && !chdir(".."), assert(!system(fixture_text(160, "rm -rf -- '%s' catalog", dir + 2))));
 }
 
 #define GUID_NEW "50361850-7d30-404d-943e-a3166dc11be2"
@@ -1091,8 +1086,7 @@ static void check_material_archives(void)
     assert(!close(fd));
 
     import_tree = false;
-    assert(!close(usb_file) && !chdir(".."));
-    assert(!system(fixture_text(160, "rm -rf -- '%s'", dir + 2)));
+    CHECK_THEN(!close(usb_file) && !chdir(".."), assert(!system(fixture_text(160, "rm -rf -- '%s'", dir + 2))));
 }
 
 int main(int argc, char **argv)

@@ -9,8 +9,7 @@ static void publish_request(void *socket, const char *source, const char *target
         assert(mp_put_str(&key, field) == 0);
     /* The Web bridge uses a str8 header for connector service names. */
     FIXTURE_RESULT(size_t target_len, strlen(target), target_len <= UINT8_MAX);
-    assert(mp_put_u8(&key, 0xd9) == 0);
-    assert(mp_put_u8(&key, (uint8_t)target_len) == 0);
+    EXPECT_RESULT(mp_put_u8(&key, 0xd9), 0, mp_put_u8(&key, (uint8_t)target_len) == 0);
     assert(mp_write(&key, target, target_len) == 0);
     assert(zmq_send(socket, key.buf, key.len, ZMQ_SNDMORE) == (int)key.len);
     assert(zmq_send(socket, "", 0, 0) == 0);
@@ -27,8 +26,7 @@ static void expect_reply(void *output, const char *bridge)
     assert(snprintf(expected, sizeof(expected), "%s/rpc@reply|D1", bridge) > 0);
     assert(!strcmp(action, "rpc-reply") && !strcmp(source, SOURCE) && !strcmp(target, expected));
     assert(zmq_msg_recv(&reply, output, 0) == 11 && !zmq_msg_more(&reply));
-    assert(!memcmp(zmq_msg_data(&reply), "\x81\xa8" "accepted\xc3", 11));
-    assert(!zmq_msg_close(&reply));
+    CHECK_THEN(!memcmp(zmq_msg_data(&reply), "\x81\xa8" "accepted\xc3", 11), assert(!zmq_msg_close(&reply)));
     FIXTURE_OUTPUT(char extra, zmq_recv(output, &extra, 1, ZMQ_DONTWAIT) < 0 && errno == EAGAIN);
 }
 #endif

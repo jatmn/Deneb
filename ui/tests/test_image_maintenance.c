@@ -139,8 +139,7 @@ static void check_usb(void)
         EXPECT_LABEL(count, locale_get("update.incomplete"), !lv_obj_is_disabled(scan));
         EXPECT_SCREEN(scan_and_wait(scan, 1000, ALLOW_INTERRUPTED), strstr(lv_label_get_text(count), "USB install files  0"));
     }
-    assert(!unlink("other/unrelated") && !rmdir("other"));
-    assert(!rmdir("usb") && !rename("detached", "usb"));
+    CHECK_THEN(!unlink("other/unrelated") && !rmdir("other"), assert(!rmdir("usb") && !rename("detached", "usb")));
     assert(!unlink("usb/omega2.bin"));
     assert(!unlink("usb/old.deneb") && !unlink("usb/link.deneb") && !unlink("usb/pipe.deneb"));
     screen_mgr_pop();
@@ -252,8 +251,7 @@ static uint64_t idle_card(void)
 
 static bool simulate(enum reset_step step, uint64_t card)
 {
-    assert(card && card == generation);
-    assert(deneb_background_action_share(DENEB_SETUP_LOCK) < 0);
+    CHECK_THEN(card && card == generation, assert(deneb_background_action_share(DENEB_SETUP_LOCK) < 0));
     assert(deneb_background_action_exclusive(DENEB_SETUP_LOCK) < 0);
     assert(step == next_step++);
     if ((int)step == fail_at)

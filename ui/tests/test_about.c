@@ -15,8 +15,7 @@ WRAP_HOST_CALL(ssize_t, read, int fd, void *data, size_t length)
 {
     if (fragment) {
         FAIL_SYSCALL_WHEN(++read_calls == 1, EINTR);
-        if (length > 3)
-            length = 3;
+        SAMPLE_WHEN(length > 3, length, 3);
     }
     return __real_read(fd, data, length);
 }

@@ -352,8 +352,7 @@ static void test_read(void)
                               "tls/fifo.pem", "plain", "tls/empty.pem", "tls/limit.pem",
                               "tls/over.pem", "tls/bad.pem")
         assert(unlink(file_entry) == 0);
-    assert(rmdir("tls/dir.pem") == 0 && rmdir("tls") == 0);
-    assert(chdir("..") == 0 && rmdir(dir) == 0);
+    CHECK_THEN(rmdir("tls/dir.pem") == 0 && rmdir("tls") == 0, assert(chdir("..") == 0 && rmdir(dir) == 0));
 }
 
 int main(void)

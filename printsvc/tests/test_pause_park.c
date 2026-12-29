@@ -94,8 +94,7 @@ static void move(const char *line)
         if (word(line, "XYZE"[i], &value))
             next[i] = value + (c.relative || (i == E && c.e_relative) ? next[i] : 0);
     }
-    if (word(line, 'F', &value) && value > 0)
-        c.feedrate = value;
+    SAMPLE_WHEN(word(line, 'F', &value) && value > 0, c.feedrate, value);
     machine(from);
     /* The next line makes up for whatever a skipped arc left out. */
     unsigned lines = line[1] > '1' ? arc_lines(line, c.logical, next) : 1;
@@ -119,8 +118,7 @@ static void move(const char *line)
         return;
     }
     CHECK_THEN(c.move_count < 32, snprintf(c.moves[c.move_count++], sizeof(c.moves[0]), "%s", line));
-    if ((from[X] != to[X] || from[Y] != to[Y]) && to[Z] < c.lowest_travel)
-        c.lowest_travel = to[Z];
+    SAMPLE_WHEN((from[X] != to[X] || from[Y] != to[Y]) && to[Z] < c.lowest_travel, c.lowest_travel, to[Z]);
     assert(from[Z] == to[Z] || (from[X] == to[X] && from[Y] == to[Y]));
     assert(c.filament <= c.most_filament + 0.001f);
 }
@@ -191,8 +189,7 @@ static void execute(const char *line, char *reply, size_t size)
         for (int i = X; i <= Z; i++)
             (void)word(line, "XYZ"[i], &c.home_offset[i]);
     } else if (!strncmp(line, "M221", 4)) {
-        if (word(line, 'S', &value))
-            c.flow = (float)(int)value / 100;
+        SAMPLE_WHEN(word(line, 'S', &value), c.flow, (float)(int)value / 100);
     } else if (!strcmp(line, "M82") || !strcmp(line, "M83")) {
         c.e_relative = line[2] == '3';
     } else if (!strncmp(line, "M104", 4)) {
@@ -260,8 +257,7 @@ static void controller_run(void)
         memcpy(line, c.rx + 4, len);
         line[len] = 0;
         if (c.drain_ms && sequence == c.expected && !strcmp(line, "M400")) {
-            if (!c.busy_until)
-                c.busy_until = now_ms + c.drain_ms;
+            SAMPLE_WHEN(!c.busy_until, c.busy_until, now_ms + c.drain_ms);
             if (now_ms < c.busy_until)
                 return;
             c.busy_until = 0;
@@ -503,8 +499,7 @@ static void test_every_line(const char *job, int first)
     float top = 0;
     for (int line = 1; line + 2 <= reference_lines; line++) {
         const trace_t *at = &reference[line + 1];
-        if (at->to[Z] > top && at->to[E] > at->from[E])
-            top = at->to[Z];
+        SAMPLE_WHEN(at->to[Z] > top && at->to[E] > at->from[E], top, at->to[Z]);
         start(job);
         print_lines(line);
         PAUSE_AND_WAIT();
@@ -852,8 +847,7 @@ static bool trouble_at(trouble_t what, bool resuming, int n)
             continue; /* what follows a finished step is an ordinary status poll */
         hit = true;
         if (what == CLOSE) {
-            close(c.fd);
-            c.fd = -1;
+            AFTER_OK(close(c.fd), c.fd = -1);
         } else if (what == STOP) {
             assert(svc.status.state != DENEB_PRINT_STATE_PRINTING);
             int moves = c.move_count;
@@ -949,8 +943,7 @@ static void test_parked(void)
             RUN_UNTIL(svc.status.state == DENEB_PRINT_STATE_ERROR);
             check_fault(lines);
         } else if (i == 1) {
-            close(c.fd);
-            EXPECT_AFTER(c.fd = -1, !request("ABORT", reply, sizeof(reply)));
+            AFTER_OK(close(c.fd), EXPECT_AFTER(c.fd = -1, !request("ABORT", reply, sizeof(reply))));
             RUN_UNTIL(svc.status.state == DENEB_PRINT_STATE_ERROR);
             check_fault(lines);
         } else {

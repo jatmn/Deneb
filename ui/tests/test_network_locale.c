@@ -623,9 +623,7 @@ int main(void)
 
     assert(unlink("fixture.json") == 0 && unlink("eth.txt") == 0 && unlink("wifi.txt") == 0);
     EXPECT_RANGE(size_t, i, 0, 4, !unlink(saved[i]) && !unlink(staged[i]));
-    assert(!rmdir("config") && !rmdir("staged"));
-    assert(unlink("uci") == 0 && unlink("uci-calls") == 0);
-    assert(fchdir(original_directory) == 0 && close(original_directory) == 0);
-    assert(rmdir(directory) == 0);
+    CHECK_THEN(!rmdir("config") && !rmdir("staged"), assert(unlink("uci") == 0 && unlink("uci-calls") == 0));
+    CHECK_THEN(fchdir(original_directory) == 0 && close(original_directory) == 0, assert(rmdir(directory) == 0));
     return 0;
 }

@@ -57,14 +57,11 @@ static void turn(void)
 {
     /* After its own stop it still heats when a command asks for it. */
     for (int i = 0; i < 2; ++i)
-        if (f.target[i] > 0)
-            f.current[i] = f.target[i];
+        SAMPLE_WHEN(f.target[i] > 0, f.current[i], f.target[i]);
     if (++turns == stop_turn)
         fake_halt(&f);
-    if (alone && fake_sent(&f, alone))
-        svc.last_status_probe_ms = fake_now_ms;
-    if (changes && fake_sent(&f, changes))
-        f.slack = 5;
+    SAMPLE_WHEN(alone && fake_sent(&f, alone), svc.last_status_probe_ms, fake_now_ms);
+    SAMPLE_WHEN(changes && fake_sent(&f, changes), f.slack, 5);
     fake_turn(&f, &svc, svc.material_drain_ms ? 1000 : turn_ms); /* a load takes minutes */
     said_done |= svc.status.manual_state == DENEB_MANUAL_COMPLETE;
     hot_turns += differs() && (f.target[FAKE_NOZZLE] > 0 || f.target[FAKE_BED] > 0);
