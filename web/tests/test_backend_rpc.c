@@ -98,6 +98,10 @@ FIXTURE_SEQUENCE(void check_preview_after(void *pub, const char *status, const c
     EXPECT_POSITIVE(zmq_send(pub, status, strlen(status), 0), !backend_zmq_poll()),
     expect_preview(uuid, available))
 
+FIXTURE_SEQUENCE(void close_status_pair(void *pub), status_sock && pub,
+    AFTER_OK(zmq_close(status_sock), status_sock = NULL),
+    CHECK_RETURN(zmq_close(pub), ==, 0))
+
 static void test_status_continues_after_batch(void)
 {
     const char *endpoint = "inproc://deneb-status-batch";
@@ -145,9 +149,7 @@ static void test_status_continues_after_batch(void)
     EXPECT_POSITIVE(zmq_send(pub, job, sizeof(job) - 1, 0), !backend_zmq_poll() && state.native_active);
     EXPECT_AFTER(expect_preview(uuid, false), unlink("fixture-history.json") == 0);
 
-    zmq_close(status_sock);
-    status_sock = NULL;
-    zmq_close(pub);
+    close_status_pair(pub);
 }
 
 static void publish_until(void *pub, const char *frame, deneb_manual_state_t manual_state)
@@ -936,9 +938,7 @@ static void test_status_projections(void)
     test_plate_removal(pub);
     test_jobs_after_error(pub);
     test_stopped_job_name(pub);
-    zmq_close(status_sock);
-    status_sock = NULL;
-    zmq_close(pub);
+    close_status_pair(pub);
     expire_status();
     FIXTURE_RESULT(const char *event, next_event(&stream.revision, __func__), strstr(event, "\"connected\":false"));
     assert(unlink("fixture-history.json") == 0 || errno == ENOENT);
@@ -983,8 +983,7 @@ static void *serve(void *socket)
     RUN_TABLE(i, cases, reply_to(socket, probe, cases[i].reply));
     RUN_TABLE(i, tracked, reply_to(socket, "GCODE<[\"M104 S0\",\"M140 S0\",\"M106 S0\"]", tracked[i].reply));
 #endif
-    zmq_close(socket);
-    return NULL;
+    return FIXTURE_REPLY(!zmq_close(socket), NULL);
 }
 
 static int send_pending(const deneb_pending_job_file_t *shown, const char *instruction)
@@ -1229,12 +1228,12 @@ int main(void)
                       (end.tv_nsec - start.tv_nsec) / 1000000;
     assert(elapsed_ms < 3000);
     FIXTURE_OUTPUT(char request[512], zmq_recv(server, request, sizeof(request), ZMQ_DONTWAIT) > 0);
-    zmq_close(server);
+    CHECK_RETURN(zmq_close(server), ==, 0);
 #ifdef TEST_WEB_BACKEND
     test_move_replies();
 #endif
     test_pending_recovery();
-    zmq_ctx_term(zmq_ctx);
+    CHECK_RETURN(zmq_ctx_term(zmq_ctx), ==, 0);
 #ifndef TEST_WEB_BACKEND
     assert(slow_commands == 1); /* A second timeout inside the minute stays quiet. */
 #endif

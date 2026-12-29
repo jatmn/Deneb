@@ -18,7 +18,7 @@ int main(void)
     EXPECT_RESULT(upload_finish(&claim, UPLOAD_REGISTERED), 0, upload_claim(dir, key, &duplicate) == 201);
     assert(duplicate.fd == -1);
     EXPECT_FLAG(upload_reserve(dir, other) == 0 && strcmp(key, other), true, upload_claim(dir, other, &claim) == 0);
-    close(claim.fd); /* process exited before publishing an outcome */
+    CLOSE_FIXTURE_FDS(claim.fd); /* process exited before publishing an outcome */
     assert(upload_claim(dir, other, &duplicate) == 409);
     for (int i = 2; i <= UPLOAD_RECEIPTS; ++i)
         assert(upload_reserve(dir, other) == 0);
@@ -27,6 +27,6 @@ int main(void)
     EXPECT_RESULT(upload_finish(&duplicate, UPLOAD_UNCONFIRMED), 0, upload_claim(dir, other, &claim) == 409);
     assert(unlinkat(dir, ".deneb-web-receipts", 0) == 0);
     EXPECT_RESULT(symlinkat("missing", dir, ".deneb-web-receipts"), 0, upload_reserve(dir, key) < 0);
-    AFTER_OK(unlinkat(dir, ".deneb-web-receipts", 0), close(dir));
+    FINISH_HANDLE(dir, !unlinkat(dir, ".deneb-web-receipts", 0));
     assert(rmdir(path) == 0);
 }

@@ -35,46 +35,39 @@ static void run(int turns)
 }
 
 /* The controller calls any place 0/0/0 when it starts. */
-static void power_on(void)
-{
-    fake_start();
+FIXTURE_SEQUENCE(void power_on(void), !fake_link_open(),
+    fake_start(),
     f.at[0] = 100, f.at[1] = 120, f.at[2] = 147;
-    run(5);
-}
+    run(5))
 
-static int command(const char *frame)
-{
-    char reply[256];
+FIXTURE_MEASUREMENT(int command(const char *frame),
+    char reply[256],
     SNAPSHOT_BEFORE(from, f.count, (void)IPC_REPLY(&svc, frame, reply));
     int result = reply_result(reply);
     EXPECT_AFTER(run(30), result >= 0 || f.count == from);
-    assert(!svc.status.fault && svc.status.state != DENEB_PRINT_STATE_ERROR);
-    return FIXTURE_REPLY(result < 0 || svc.status.manual_state == DENEB_MANUAL_COMPLETE, result);
-}
+    assert(!svc.status.fault && svc.status.state != DENEB_PRINT_STATE_ERROR),
+    FIXTURE_REPLY(result < 0 || svc.status.manual_state == DENEB_MANUAL_COMPLETE, result))
 
-static int macro(const char *lines)
-{
-    char reply[256];
+FIXTURE_MEASUREMENT(int macro(const char *lines),
+    char reply[256],
     fixture_write_fd(open("range.gcode", O_WRONLY | O_CREAT | O_TRUNC, 0666), lines, strlen(lines));
     EXPECT_AFTER((void)deneb_gcode_control_run_file(&svc, "range.gcode", TEXT_BUFFER(reply)), !remove("range.gcode"));
-    run(30);
-    return reply_result(reply);
-}
+    run(30),
+    reply_result(reply))
 
-FIXTURE_MEASUREMENT(int jog(char axis, float distance),
-    FIXTURE_OUTPUT(deneb_gcode_jog_sequence_t seq, !deneb_gcode_build_jog_sequence(axis, distance, &seq)),
-    FIXTURE_OUTPUT(char frame[160], deneb_command_format_gcode(seq.lines, 3, frame, sizeof(frame)) > 0),
+FIXTURE_READING(int send_move(const char *const *lines, size_t count),
+    FIXTURE_OUTPUT(char frame[160], deneb_command_format_gcode(lines, count, TEXT_BUFFER(frame)) > 0),
     command(frame))
 
+FIXTURE_READING(int jog(char axis, float distance),
+    FIXTURE_OUTPUT(deneb_gcode_jog_sequence_t seq, !deneb_gcode_build_jog_sequence(axis, distance, &seq)),
+    send_move(seq.lines, 3))
+
 /* What the Web service sends for a position request. */
-static int api(const char *json)
-{
-    deneb_gcode_motion_plan_t plan;
-    assert(deneb_gcode_plan_motion_from_json(json, &plan) == DENEB_GCODE_MOTION_PLAN_OK);
-    assert(plan.kind == DENEB_GCODE_MOTION_PLAN_ABSOLUTE_POSITION);
-    FIXTURE_OUTPUT(char frame[160], deneb_command_format_gcode(plan.absolute_lines, 2, frame, sizeof(frame)) > 0);
-    return command(frame);
-}
+FIXTURE_MEASUREMENT(int api(const char *json),
+    FIXTURE_OUTPUT(deneb_gcode_motion_plan_t plan, deneb_gcode_plan_motion_from_json(json, &plan) == DENEB_GCODE_MOTION_PLAN_OK),
+    assert(plan.kind == DENEB_GCODE_MOTION_PLAN_ABSOLUTE_POSITION),
+    send_move(plan.absolute_lines, 2))
 
 static bool at_position(double x, double y, double z)
 {
@@ -125,10 +118,9 @@ static void test_unknown_position(void)
     fake_stop();
 
     /* A first move toward the switch ends there. */
-    EXPECT_AFTER(power_on(), jog('Z', 10) == (HOMES | SHORT));
+    FAKE_SESSION(EXPECT_AFTER(power_on(), jog('Z', 10) == (HOMES | SHORT)));
     assert(jog('X', -10) == (HOMES | SHORT));
     EXPECT_RESULT(jog('Y', 10), (HOMES | SHORT), at_position(0, 220, 207));
-    fake_stop();
 }
 
 static void test_axis_ends(void)
@@ -150,18 +142,17 @@ static void test_axis_ends(void)
 }
 
 /* A print that heats up at the front, whatever it finds in the controller. */
-static void job(const char *lines)
-{
-    bool parked = false;
+FIXTURE_SEQUENCE(void job(const char *lines), fake_link_open() && lines,
+    bool parked = false,
     EXPECT_AFTER(put("range.gcode", lines), !send_ipc_frame(&svc, "JOB<{\"file\":\"range.gcode\"}"));
-    for (int i = 0; i < 2000 && svc.status.state != DENEB_PRINT_STATE_COMPLETE; ++i) {
+    STEP_WHILE(2000, svc.status.state != DENEB_PRINT_STATE_COMPLETE, {
         fake_turn(20);
         REQUIRE_BEFORE_IF(!strcmp(fake_last(), "G0 X105 Y0 F9000"),
             at_position(105, 0, 207) && !f.swept, parked = true);
-    }
+    });
     assert(svc.status.state == DENEB_PRINT_STATE_COMPLETE && parked);
-    AFTER_OK(remove("range.gcode"), f.swept = 0); /* at the end the head goes home above the print */
-}
+    /* At the end the head goes home above the print. */
+    AFTER_OK(remove("range.gcode"), f.swept = 0))
 
 /* The head homes by itself only when the plate is down. */
 static void test_head_homing(void)
@@ -379,11 +370,9 @@ typedef struct {
     bool known[3], relative;
 } place_t;
 
-static void place_home(place_t *w, int axis)
-{
-    static const double home[] = {0, 220, 207};
-    SAMPLE_FIELDS(*w, at[axis], home[axis], known[axis], true);
-}
+static const double home[] = {0, 220, 207};
+FIXTURE_ACTION(void place_home(place_t *w, int axis), w && axis >= 0 && axis < 3,
+    SAMPLE_FIELDS(*w, at[axis], home[axis], known[axis], true))
 
 static void place_after(place_t *w, const char *line)
 {
@@ -421,7 +410,7 @@ static void test_random_requests(void)
     const deneb_manual_position_t *p = &svc.manual_position;
     unsigned moved = 0, notes = 0, alone = 0;
     place_t want = {0};
-    power_on();
+    FAKE_SESSION(power_on());
     for (int n = 0; n < 5000; ++n) {
         double chance = fixture_sample();
         if (chance < 0.1) {
@@ -460,7 +449,7 @@ static void test_random_requests(void)
         EXPECT_RESULT(p->relative, want.relative, !p->ready || (f.relative == want.relative && !f.offset[2]));
     }
     /* Both notes, many moves, and G91 before the first of them. */
-    CHECK_THEN(moved > 4000 && notes == (HOMES | SHORT) && alone > 10, fake_stop());
+    assert(moved > 4000 && notes == (HOMES | SHORT) && alone > 10);
 }
 
 /* The controller starts again after so many turns of a jog, and takes the next

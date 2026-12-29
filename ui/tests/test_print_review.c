@@ -56,13 +56,9 @@ STUB_RESPONSE(deneb_sd_state_t, deneb_sd_inspect, (deneb_sd_info_t *info, bool e
     ready ? DENEB_SD_READY : DENEB_SD_CHANGED)
 uint64_t deneb_sd_offer_replacement(void) { return 0; }
 deneb_sd_state_t deneb_sd_accept_replacement(uint64_t token) { abort(); }
-FIXTURE_MEASUREMENT(int card_lock(int mode),
+FIXTURE_READING(int card_lock(int mode),
     int fd = checked_fd(open("maintenance.lock", O_RDWR | O_CREAT | O_CLOEXEC, 0600)),
-    if (flock(fd, mode | LOCK_NB)) {
-        close(fd);
-        return -1;
-    },
-    fd)
+    !flock(fd, mode | LOCK_NB) ? fd : FIXTURE_REPLY(errno == EWOULDBLOCK && !close(fd), -1))
 int deneb_sd_acquire_ready(deneb_sd_lease_t *lease)
 {
     lease->lock = ready ? card_lock(LOCK_SH) : -1;
@@ -852,7 +848,7 @@ static void check_import(void)
     write_archive(";PRINT.SIZE.MIN.X:9\n;PRINT.SIZE.MIN.Y:9\n;PRINT.SIZE.MIN.Z:0.2\n"
                   ";PRINT.SIZE.MAX.X:310\n;PRINT.SIZE.MAX.Y:200\n;PRINT.SIZE.MAX.Z:50\nG1 X1\n");
     open_print_files("Parts");
-    EXPECT_SCREEN(copy_and_expect("print.bad_size"), access(path, F_OK));
+    EXPECT_SCREEN(copy_and_expect("print.bad_size"), fixture_missing(path));
 
     /* Replacing even a valid archive requires a fresh listing. */
     AFTER_OK(rename("usb/Parts/gear.ufp", "outside"), write_archive(model));
@@ -865,24 +861,24 @@ static void check_import(void)
     EXPECT_AFTER(copy_and_expect("material.busy"), !unlink(DENEB_PENDING_JOB_PATH));
     int lock = open(DENEB_PRINT_JOB_SPOOL_DIR, O_RDONLY | O_DIRECTORY);
     CHECK_THEN(lock >= 0 && !flock(lock, LOCK_SH), copy_and_expect("material.busy"));
-    close(lock);
+    CLOSE_FIXTURE_FDS(lock);
 
     EXPECT_SCREEN(begin_copy(true), deneb_pending_job_file_lock_empty_default() < 0);
     EXPECT_SCREEN(click(LV_SYMBOL_LEFT), atomic_load(&copy.cancel) && shown("gear.ufp"));
-    EXPECT_SCREEN(finish_copy(NULL), showing("menu.print") && access(path, F_OK));
+    EXPECT_SCREEN(finish_copy(NULL), showing("menu.print") && fixture_missing(path));
     /* A same-length change after validation must not reach Saved jobs. */
     begin_copy(true);
     int stage = open(DENEB_PRINT_JOB_LOCAL_SCAN_DIR "/" DENEB_PRINT_JOB_USB_STAGE_NAME "/" DENEB_PRINT_JOB_USB_STAGE_FILE, O_WRONLY | O_NOFOLLOW);
     assert(stage >= 0 && pwrite(stage, "9", 1, strlen(model) - 2) == 1);
     FINISH_HANDLE(stage, (!futimens(stage, (struct timespec[2]){{1, 0}, {1, 0}})));
     finish_copy("print.changed");
-    assert(access(path, F_OK) && access(DENEB_PRINT_JOB_LOCAL_SCAN_DIR "/" DENEB_PRINT_JOB_USB_STAGE_NAME, F_OK));
+    assert(fixture_missing(path) && fixture_missing(DENEB_PRINT_JOB_LOCAL_SCAN_DIR "/" DENEB_PRINT_JOB_USB_STAGE_NAME));
     begin_copy(true);
     WITH_OVERRIDE(removed, true, false, finish_copy("print.changed"));
     EXPECT_AFTER(begin_copy(true), !rename("receipt", "original"));
     put("receipt", "approved");
     finish_copy("print.changed");
-    assert(access(path, F_OK) && !unlink("receipt") && !rename("original", "receipt"));
+    assert(fixture_missing(path) && !unlink("receipt") && !rename("original", "receipt"));
     click_and_wait_for_files(LV_SYMBOL_REFRESH);
     click_and_wait_for_files("Parts");
 
@@ -906,7 +902,7 @@ static void check_import(void)
     EXPECT_SCREEN(press("print.delete"), shown("gear.gcode") && shows_key("print.delete_confirm"));
     press("print.delete");
     STEP_WHILE(5000, !showing("menu.print"), run_timers());
-    assert(shown("Deleted: gear.gcode") && shown("gear.ufp") && access(path, F_OK));
+    assert(shown("Deleted: gear.gcode") && shown("gear.ufp") && fixture_missing(path));
     assert(!access("usb/Parts/gear.ufp", F_OK) && sent_jobs == before);
 
     EXPECT_AFTER(copy_and_expect("print.start"), imported && shown("deneb-uploads/gear.gcode") && sent_jobs == before);
@@ -948,13 +944,13 @@ static void check_plain_copy(void)
     EXPECT_SCREEN(second_tap("print.import"), !copying);
     review.token[0] ^= 1;
     click_key("print.import");
-    EXPECT_SCREEN(finish_copy("print.changed"), access(path, F_OK));
+    EXPECT_SCREEN(finish_copy("print.changed"), fixture_missing(path));
     begin_copy(true);
     EXPECT_SCREEN(click_key("print.start"), sent_jobs == before && copying);
     click(LV_SYMBOL_LEFT);
-    EXPECT_SCREEN(finish_copy(NULL), access(path, F_OK));
+    EXPECT_SCREEN(finish_copy(NULL), fixture_missing(path));
     begin_copy(true);
-    WITH_OVERRIDE(removed, true, false, EXPECT_SCREEN(finish_copy("print.changed"), access(path, F_OK)));
+    WITH_OVERRIDE(removed, true, false, EXPECT_SCREEN(finish_copy("print.changed"), fixture_missing(path)));
     put(path, "existing");
     EXPECT_AFTER(copy_and_expect("print.exists"), !unlink(path));
     EXPECT_AFTER(copy_and_expect("print.start"), sent_jobs == before && shown("deneb-uploads/Macro Lens Cap.gcode"));
@@ -1158,7 +1154,7 @@ static void check_delete(unsigned before, unsigned checks)
     EXPECT_AFTER(atomic_store(&short_lease, card_lock(LOCK_SH)), atomic_load(&short_lease) >= 0);
     press("print.delete");
     EXPECT_AFTER(expect_deleted("Broken.gcode"), atomic_load(&short_lease) < 0);
-    assert(access(BROKEN, F_OK) && !access(BRACKET, F_OK));
+    assert(fixture_missing(BROKEN) && !access(BRACKET, F_OK));
 
     /* The card did not confirm the deletion, so never claim success. */
     ask_to_delete("Bracket.gcode");
@@ -1179,7 +1175,7 @@ static void check_delete(unsigned before, unsigned checks)
     send_click(button("print.cancel"));
     EXPECT_CLICK(button("print.delete"), showing("print.delete"));
     atomic_store(&hold_sync, WORK_FREE);
-    EXPECT_AFTER(expect_deleted("Bracket.gcode"), access(BRACKET, F_OK) && !access(KEEP, F_OK) && shown("Keep.gcode"));
+    EXPECT_AFTER(expect_deleted("Bracket.gcode"), fixture_missing(BRACKET) && !access(KEEP, F_OK) && shown("Keep.gcode"));
     CHECK_THEN(file_count == 1 && open_fds() == files, queue = deneb_pending_job_file_lock_empty_default());
     EXPECT_AFTER(other = card_lock(LOCK_EX), queue >= 0 && !close(queue) && other >= 0 && !close(other));
 

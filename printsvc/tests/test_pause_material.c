@@ -47,15 +47,13 @@ static void record_change(void)
 
 FIXTURE_PROBE(int submit(const char *frame), IPC_REPLY(&svc, frame, reply))
 
-static int action(const char *name, int target)
-{
-    char payload[128], frame[160];
+FIXTURE_MEASUREMENT(int action(const char *name, int target),
+    char payload[128],
     fake_now_ms++; /* every request has its own time */
     assert(!deneb_material_payload(TEXT_BUFFER(payload), name, target,
                                    (int)svc.status.head_t_set, deneb_manual_request_now()));
-    assert(deneb_command_format_raw(DENEB_COMMAND_VERB_MACRO, payload, TEXT_BUFFER(frame)) > 0);
-    return submit(frame);
-}
+    FIXTURE_OUTPUT(char frame[160], deneb_command_format_raw(DENEB_COMMAND_VERB_MACRO, payload, TEXT_BUFFER(frame)) > 0),
+    submit(frame))
 
 FIXTURE_PROBE(int cancel(void),
     submit(fixture_text(96, "CANCEL_MANUAL<{\"operation\":\"%" PRIu64 "\"}",
@@ -75,12 +73,10 @@ FIXTURE_SEQUENCE(void start(const char *job), job,
     fake_start(),
     CHECK_THEN(!mkdir(settings, 0700) && deneb_plate_restore(&svc, settings), print(job)))
 
-static void end(void)
-{
-    fake_stop();
+FIXTURE_SEQUENCE(void end(void), fake_link_open(),
+    fake_stop(),
     (void)unlink("change-settings/plate-occupied");
-    assert(!rmdir(settings) && !unlink(path));
-}
+    assert(!rmdir(settings) && !unlink(path)))
 
 /* Take both snapshots before dispatch. A rejected command must reach
  * neither the service's send queue nor the controller log. */
@@ -105,13 +101,11 @@ FIXTURE_ACTION(void held_back(const char *reason, int result), reason,
     EXPECT_AFTER(no_resume(reason, result), svc.status.state == DENEB_PRINT_STATE_PAUSED && !svc.status.head_t_set))
 
 /* Print until the controller has this line, then pause. */
-static void pause_after(const char *line)
-{
-    size_t next = first;
+FIXTURE_SEQUENCE(void pause_after(const char *line), line && fake_link_open(),
+    size_t next = first,
     EXPECT_AFTER(RUN_UNTIL((next = fake_find(&f, next, line)) < f.count, 20), !submit("PAUSE<{}"));
     no_resume("pause/resume already pending", -1);
-    EXPECT_AFTER(RUN_UNTIL(svc.status.state == DENEB_PRINT_STATE_PAUSED, 50), !f.target[0] && f.target[1] == 60);
-}
+    EXPECT_AFTER(RUN_UNTIL(svc.status.state == DENEB_PRINT_STATE_PAUSED, 50), !f.target[0] && f.target[1] == 60))
 
 FIXTURE_ACTION(void wait_minutes(int minutes), minutes >= 0 && minutes <= INT_MAX / 60,
     RUN_STEPS(minutes * 60, turn(1000)))
@@ -131,18 +125,14 @@ FIXTURE_ACTION(void move(const char *name), name && !action(name, (int)svc.statu
     EXPECT_AFTER(RUN_UNTIL(idle_change(), 500), svc.status.manual_state == DENEB_MANUAL_COMPLETE))
 
 /* The change has ended: paused, cold, and the plate still warm. */
-static void check_ended(void)
-{
-    assert(svc.status.state == DENEB_PRINT_STATE_PAUSED && !svc.status.fault);
-    assert(svc.park.stage == DENEB_PARK_PARKED && svc.job_active);
-    CHECK_THEN(!f.target[0] && !svc.status.head_t_set && f.target[1] == 60, changing = false);
-}
+FIXTURE_SEQUENCE(void check_ended(void), svc.status.state == DENEB_PRINT_STATE_PAUSED && !svc.status.fault,
+    assert(svc.park.stage == DENEB_PARK_PARKED && svc.job_active),
+    CHECK_THEN(!f.target[0] && !svc.status.head_t_set && f.target[1] == 60, changing = false))
 
 
 /* The settings never count the material as loaded here. That holds back Resume
  * after a change, until somebody confirms it, and only then. */
-static void resume(void)
-{
+FIXTURE_ACTION(void resume(void), fake_link_open(),
     if (opened) {
         held_back("loaded material not confirmed", DENEB_COMMAND_MATERIAL);
         fake_settings("");
@@ -150,8 +140,7 @@ static void resume(void)
     FAIL_FIXTURE_IF(submit("RESUME<{}"), "%s\n", reply);
     no_resume("pause/resume already pending", -1);
     record_change();
-    DRIVE_VALUE(opened, false, RUN_UNTIL(svc.status.state == DENEB_PRINT_STATE_PRINTING, 50));
-}
+    DRIVE_VALUE(opened, false, RUN_UNTIL(svc.status.state == DENEB_PRINT_STATE_PRINTING, 50)))
 
 typedef struct {
     double e, flow, limit, back; /* back: from the tip of the nozzle to the filament */
@@ -220,6 +209,8 @@ static void change(change_t kind)
 #define MORE(e) "G1 X90 Y20 E" e "1\nG0 X77\nG1 X80 Y30 E" e "2\nG1 X90 Y40 E" e "3\n"
 #define JOB HEAT "M82\nG0 X90 Y90 Z0.2 F9000\nG1 X100 E5 F1500\nG1 X110 E10\n" MORE("1")
 
+#define WAIT_COMPLETE() RUN_UNTIL(svc.status.state == DENEB_PRINT_STATE_COMPLETE && !svc.finish_cleanup_pending, 50)
+
 /* Compare every command after Resume to the same print with no change. */
 static void finish_and_compare(bool reference)
 {
@@ -229,7 +220,7 @@ static void finish_and_compare(bool reference)
     pause_after("G0 X77");
     FIXTURE_RESULT(double z, f.at[FAKE_Z], f.at[FAKE_X] == 5 && f.at[FAKE_Y] == 10 && z < 30); /* it parks again */
     resume();
-    RUN_UNTIL(svc.status.state == DENEB_PRINT_STATE_COMPLETE && !svc.finish_cleanup_pending, 50);
+    WAIT_COMPLETE();
     if (reference) {
         count = f.count - from;
         memcpy(rest, f.log + from, count * sizeof(*rest));
@@ -272,6 +263,10 @@ FIXTURE_MEASUREMENT(deneb_backend_status_state_t seen(void),
     fake_observe(&svc, &state, NULL),
     state)
 
+FIXTURE_SEQUENCE(void end_refused(const char *reason), reason,
+    EXPECT_UNSENT(action("set", 215), reason),
+    end())
+
 static void test_refused(void)
 {
     start(JOB);
@@ -299,10 +294,9 @@ static void test_refused(void)
     RUN_UNTIL(idle_change(), 50);
     check_ended();
     resume();
-    RUN_UNTIL(svc.status.state == DENEB_PRINT_STATE_COMPLETE && !svc.finish_cleanup_pending, 50);
+    WAIT_COMPLETE();
     /* The part is still on the plate, and only a pause knows where the head is. */
-    EXPECT_UNSENT(action("set", 215), "build plate not confirmed clear");
-    end();
+    end_refused("build plate not confirmed clear");
 
     /* Without a park the head can be over the part. Pause also holds in place at
      * a low flow, and after it until the job ends. */
@@ -310,15 +304,13 @@ static void test_refused(void)
         start(fixture_text(256, HEAT "M82\nG0 X90 Y90 Z0.2 F9000\nG1 X100 E5 F1500\n%s\n"
             "G1 X110 E10\nG0 X77\n", hold));
         EXPECT_AFTER(pause_after("G1 X110 E10"), svc.park.stage == DENEB_PARK_NONE && !reported("changeTarget"));
-        EXPECT_UNSENT(action("set", 215), "print head is not parked");
-        end();
+        end_refused("print head is not parked");
     }
 
     /* Resume would be refused, so a change is of no use. */
     start(HEAT "M82\nG0 X90 Y90 Z0.2 F9000\nG1 X100 E5 F1500\nM104 S0\nG1 X110\nG0 X77\n");
     EXPECT_AFTER(pause_after("G1 X110"), reported("\"resumeNeedsStop\":true") && !reported("changeTarget"));
-    EXPECT_UNSENT(action("set", 215), "no valid saved nozzle target");
-    end();
+    end_refused("no valid saved nozzle target");
 }
 
 typedef enum { OPENING, HEATING, WAITING, UNLOADING, LOADING, CLOSING, MOMENTS } moment_t;
@@ -329,9 +321,8 @@ FIXTURE_SEQUENCE(void start_parked(int target), target >= 0,
     STEP_WHEN(target, heat(target)))
 
 /* Pause, and go on to this moment of a change. */
-static void reach(moment_t moment)
-{
-    start_parked(0);
+FIXTURE_SEQUENCE(void reach(moment_t moment), moment >= OPENING && moment < MOMENTS,
+    start_parked(0),
     EXPECT_AFTER(open_change(230), svc.status.material_phase == DENEB_MATERIAL_PHASE_PARK);
     if (moment == OPENING) {
         RUN_UNTIL(fake_sent(&f, "G0 Z205 F1200"), 20);
@@ -349,20 +340,17 @@ static void reach(moment_t moment)
     if (moment == CLOSING) {
         CHECK_THEN(!action("finish", 230), tip = f.fed);
         RUN_UNTIL(svc.park.stage == DENEB_PARK_CLOSING, 20);
-    }
-}
+    })
 
 /* The rest of the print, with a full change first if that is needed. */
-static void complete(void)
-{
+FIXTURE_ACTION(void complete(void), fake_link_open(),
     if (svc.status.needs_load) {
         assert(reported("\"needsLoad\":true") && seen().needs_load);
         held_back("no material loaded", DENEB_COMMAND_CHANGING);
         change(RUN_OUT);
     }
     CHECK_THEN(!reported("needsLoad"), same(held(), before));
-    finish_and_compare(false);
-}
+    finish_and_compare(false))
 
 /* Leaving the page: the print stays paused, and Resume does the same. */
 static void test_cancelled(void)
@@ -409,8 +397,7 @@ static void test_stopped(void)
             svc.status.manual_state == (moment == WAITING ? DENEB_MANUAL_COMPLETE : DENEB_MANUAL_CANCELLED));
         assert(!f.target[0] && !f.target[1] && !reported("changeTarget"));
         CHECK_THEN(fake_find(&f, from, "M401") < f.count, no_resume("no active print", -1));
-        EXPECT_UNSENT(action("set", 215), "build plate not confirmed clear");
-        end();
+        end_refused("build plate not confirmed clear");
     }
 }
 
@@ -436,8 +423,7 @@ static void check_fault(const char *detail)
     EXPECT_FLAG(!svc.job_active && !svc.gcode_queue_active, true,
         svc.status.manual_state != DENEB_MANUAL_RUNNING && svc.status.manual_state != DENEB_MANUAL_CANCELLING);
     no_resume("no active print", -1);
-    EXPECT_UNSENT(action("set", 215), "busy or faulted");
-    end();
+    end_refused("busy or faulted");
 }
 
 /* A restart, a missing port and a silent controller all interrupt the change. */
@@ -628,14 +614,12 @@ static void settle_record(void)
 }
 
 /* Only the service starts again. The controller keeps what it had. */
-static void restart_service(void)
-{
-    SNAPSHOT_BEFORE(wire, svc.serial.fd, SAMPLE_FIELDS(svc, serial.fd, -1, serial_ready, 0));
+FIXTURE_SEQUENCE(void restart_service(void), fake_link_open(),
+    SNAPSHOT_BEFORE(wire, svc.serial.fd, SAMPLE_FIELDS(svc, serial.fd, -1, serial_ready, 0)),
     deneb_print_service_close(&svc);
     init_with_controller(&svc, wire);
     svc.startup_heat_off = true; /* as main() does */
-    assert(deneb_plate_restore(&svc, settings));
-}
+    assert(deneb_plate_restore(&svc, settings)))
 
 /* The job is lost with the service. The next one turns the nozzle off and ends
  * a move first. The part is on the plate, so it feeds nothing after that. */
@@ -686,7 +670,7 @@ static void test_inherited_limit(void)
         change(kind);
         resume();
         limit[kind] = f.feeder_limit;
-        RUN_UNTIL(svc.status.state == DENEB_PRINT_STATE_COMPLETE && !svc.finish_cleanup_pending, 50);
+        WAIT_COMPLETE();
         end();
     }
     assert(limit[NO_CHANGE] == 45 && limit[RUN_OUT] == 45);

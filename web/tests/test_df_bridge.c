@@ -28,18 +28,17 @@ int __wrap_system(const char *cmd)
     assert(command < sizeof(commands) / sizeof(*commands));
     const char *expected = commands[command].text;
     EXPECT_RESULT(strncmp(cmd, expected, strlen(expected)), 0, strcmp(cmd + strlen(expected), " >/dev/null 2>&1") == 0);
-    assert((access(DF_PAIR_REQUEST_FILE, F_OK) == 0) == commands[command].pairing);
+    expect_presence(DF_PAIR_REQUEST_FILE, commands[command].pairing);
     return commands[command++].result;
 }
 
 static void test_connector_start(void)
 {
-    char directory[] = "./df-bridge-XXXXXX";
-    FIXTURE_RESULT(int cwd, open(".", O_RDONLY | O_CLOEXEC), cwd >= 0 && mkdtemp(directory) && chdir(directory) == 0);
+    char *directory = fixture_workdir("./df-bridge");
     assert(digital_factory_is_unpaired_disabled() && command == 2);
     assert(ensure_native_connector_started_for_connect() == 0 && command == 4);
     EXPECT_RESULT(unlink(DF_PAIR_REQUEST_FILE), 0, ensure_native_connector_started_for_connect() == -1 && command == 6);
-    assert(fchdir(cwd) == 0 && close(cwd) == 0 && rmdir(directory) == 0);
+    finish_workdir("..", directory, NULL);
 }
 
 FIXTURE_SEQUENCE(void publish(void *pub, const char *action, const char *target,
@@ -51,8 +50,8 @@ FIXTURE_SEQUENCE(void publish(void *pub, const char *action, const char *target,
 static void test_action_messages(void)
 {
     FIXTURE_RESULT(void *ctx, zmq_ctx_new(), ctx);
-    void *pub = zmq_socket(ctx, ZMQ_PAIR);
-    void *sub = zmq_socket(ctx, ZMQ_PAIR);
+    FIXTURE_RESULT(void *pub, zmq_socket(ctx, ZMQ_PAIR), pub);
+    FIXTURE_RESULT(void *sub, zmq_socket(ctx, ZMQ_PAIR), sub);
     EXPECT_RESULT(zmq_bind(pub, "inproc://df-bridge-result"), 0, zmq_connect(sub, "inproc://df-bridge-result") == 0);
     const char *reply = "deneb/df-bridge/123/rpc@reply|D1";
     const char *status = "coordinator::digitalfactory::status";
@@ -79,9 +78,8 @@ static void test_action_messages(void)
     publish(pub, "rpc-reply", reply, rejected, sizeof(rejected) - 1);
     EXPECT_TEXT_FROM(out, -1, "status=error reason=rejected", wait_for_action, sub, "connect", reply, 1);
 
-    zmq_close(sub);
-    zmq_close(pub);
-    zmq_ctx_term(ctx);
+    EXPECT_RESULT(zmq_close(sub), 0, zmq_close(pub) == 0);
+    CHECK_RETURN(zmq_ctx_term(ctx), ==, 0);
 }
 
 int main(void)

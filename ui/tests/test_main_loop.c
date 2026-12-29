@@ -79,9 +79,8 @@ static bool queue_other_line(void)
     static const struct sockaddr_un addr = {.sun_family = AF_UNIX, .sun_path = "log"};
     int fd = checked_fd(socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0));
     ssize_t n = sendto(fd, "x", 1, 0, (const struct sockaddr *)&addr, sizeof(addr));
-    int error = errno;
-    close(fd);
-    return FIXTURE_REPLY(n == 1 || error == EAGAIN || error == EWOULDBLOCK, n == 1);
+    FINISH_HANDLE(fd, n == 1 || (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)));
+    return n == 1;
 }
 
 FIXTURE_READING(double real_ms(void),
@@ -415,8 +414,7 @@ int main(void)
     close_fixture_pair(pfd);
 
     /* The warnings go to a datagram logger like OpenWrt logd. */
-    char dir[] = "/tmp/deneb-ui-log-XXXXXX";
-    FIXTURE_RESULT(int cwd, open(".", O_RDONLY | O_DIRECTORY), cwd >= 0 && mkdtemp(dir) && !chdir(dir));
+    char *dir = fixture_workdir("/tmp/deneb-ui-log");
     static const struct sockaddr_un log_addr = {.sun_family = AF_UNIX, .sun_path = "log"};
     log_fd = socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC, 0);
     assert(log_fd >= 0 && !bind(log_fd, (const struct sockaddr *)&log_addr, sizeof(log_addr)));
@@ -457,5 +455,5 @@ int main(void)
     EXPECT_SLOW_POLL(start + 8 * 60000, samples == 9 && logged("RSS grew 2048 KiB to 10240 KiB"));
     assert(logged("slow status 250 ms") && logged(NULL));
 
-    EXPECT_RESULT(close(log_fd), 0, !unlink("log") && !fchdir(cwd) && !rmdir(dir) && !close(cwd));
+    AFTER_OK(close(log_fd), finish_workdir("/", dir, "log"));
 }

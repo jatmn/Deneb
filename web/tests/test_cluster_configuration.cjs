@@ -300,12 +300,12 @@ async function checkUnconfirmedMaterial(socketPath, tmp, store) {
     clear();
     store('config/ultimaker', selected + older);
     const before = accepted();
-    expectSettled(await upload(), () => accepted(), before, 'a selection must not start a print');
-    assert.equal(pending().status, 'wait_user_action');
-    const [change, ...others] = pending().configuration_changes_required;
-    assert.deepEqual(others, []);
-    assert.deepEqual(change, {type_of_change: 'material_change', index: 0, origin_id: '', origin_name: 'Unknown',
-        target_id: pla, target_name: 'Generic PLA'});
+    const first = expectSettled(await upload(), accepted, before, 'a selection must not start a print');
+    const job = expectFields(pending(), {uuid: first.uuid, status: 'wait_user_action'});
+    assert.deepEqual(job.configuration_changes_required, [{
+        type_of_change: 'material_change', index: 0, origin_id: '', origin_name: 'Unknown',
+        target_id: pla, target_name: 'Generic PLA'
+    }]);
     assert.equal((await upload('other', 409)).message, 'Another print job is already pending');
     // Cura keeps matching jobs with the selected material. The printer asks.
     await checkMaterial(socketPath, pla, '0.4 mm');
@@ -315,8 +315,8 @@ async function checkUnconfirmedMaterial(socketPath, tmp, store) {
     assert.equal(accepted(), before + 1);
     assert.equal(fs.readFileSync(settings, 'utf8'), selected);
     clear();
-    expectSettled(await upload(), () => accepted(), before + 2);
-    assert.equal(pending().configuration_changes_required, undefined);
+    const second = expectSettled(await upload(), accepted, before + 2);
+    expectFields(pending(), {uuid: second.uuid, configuration_changes_required: undefined});
     clear();
 }
 

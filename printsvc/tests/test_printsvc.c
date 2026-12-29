@@ -814,10 +814,8 @@ static void drive_service_job_prepare(deneb_print_service_t *svc)
 }
 
 /* An upload name can have all 127 bytes. Its folder must not cut it. */
-FIXTURE_SEQUENCE(void create_job_file(char *path, const char *gcode), path && gcode,
-    int fd = checked_fd(mkstemp(path)),
-    FIXTURE_RESULT(size_t bytes, strlen(gcode), !bytes || write(fd, gcode, bytes) == (ssize_t)bytes);
-    assert(close(fd) == 0))
+FIXTURE_ACTION(void create_job_file(char *path, const char *gcode), path && gcode,
+    fixture_write_fd(checked_fd(mkstemp(path)), gcode, strlen(gcode)))
 
 static void test_job_name(void)
 {
@@ -1266,7 +1264,6 @@ static void test_motion_sender_policy(void)
     deneb_serial_transport_t serial;
     deneb_motion_policy_t policy;
     uint8_t buf[256];
-    int pipefd[2] = {-1, -1};
     ssize_t n;
 
     FIXTURE_INIT(deneb_flow_control_t, flow, deneb_flow_init);
@@ -1295,7 +1292,7 @@ static void test_motion_sender_policy(void)
     CHECK_SEND_FAILURE(deneb_motion_sender_apply_policy(&flow, &serial, 0, &policy), FLOW_FULL, COMMAND);
 
     deneb_flow_init(&flow);
-    assert(pipe(pipefd) == 0);
+    FIXTURE_PIPE(pipefd);
     EXPECT_AFTER(serial.fd = pipefd[1], deneb_motion_sender_send_gcode(&flow, &serial, 0, "M105") == 0);
     assert(deneb_motion_sender_send_gcode(&flow, &serial, 0, "M114") == 0);
     assert(deneb_motion_sender_resend_pending(&flow, &serial, 1) == 0);
@@ -1390,7 +1387,7 @@ static void test_serial_transport_buffers_partial_lines(void)
     EXPECT_RESULT(deneb_serial_read_line(&serial, line, 3), 2, strcmp(line, "T:") == 0);
     assert(deneb_serial_read_line(&serial, TEXT_BUFFER(line)) == 0);
     const char replies[] = "!\n MACHINE_TYPE:E2 PCB_ID:4 BUILD:\"today\"\0junk\nok\n";
-    CHECK_THEN(write(pipefd[1], replies, sizeof(replies) - 1) == sizeof(replies) - 1, close(pipefd[1]));
+    fixture_write_fd(pipefd[1], replies, sizeof(replies) - 1);
     EXPECT_TEXT_FROM(line, 9, "trailing!", deneb_serial_read_line, &serial);
     assert(deneb_serial_read_line(&serial, TEXT_BUFFER(line)) < 0 && !line[0]);
     EXPECT_TEXT_FROM(line, 2, "ok", deneb_serial_read_line, &serial);
@@ -1399,9 +1396,9 @@ static void test_serial_transport_buffers_partial_lines(void)
 }
 
 FIXTURE_MEASUREMENT(int open_input_pipe(const char *data, size_t size),
-    int wire[2],
-    EXPECT_RESULT(pipe(wire), 0, write(wire[1], data, size) == (ssize_t)size),
-    FIXTURE_REPLY(close(wire[1]) == 0, wire[0]))
+    FIXTURE_PIPE(wire),
+    fixture_write_fd(wire[1], data, size),
+    wire[0])
 
 static void test_serial_transport_preserves_replies_after_long_line(void)
 {
@@ -1509,9 +1506,8 @@ enum link_state { NEW_LINK, IDLE_LINK, PRINT_STATUS_ONLY, ACTIVE_JOB, PAUSED_JOB
 
 static int start_controller(deneb_print_service_t *svc, enum link_state state)
 {
-    int wire[2];
-    deneb_print_service_init(svc);
-    AFTER_OK(socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0, wire), attach_controller(svc, wire[0]));
+    FIXTURE_SOCKET_PAIR(wire, SOCK_STREAM | SOCK_NONBLOCK);
+    init_with_controller(svc, wire[0]);
     if (state != NEW_LINK) {
         SAMPLE_PAIR(svc->job_had_nozzle_target, true, svc->job_active, state == ACTIVE_JOB || state == PAUSED_JOB);
         svc->status.state = state == IDLE_LINK ? DENEB_PRINT_STATE_IDLE : DENEB_PRINT_STATE_PRINTING;
@@ -3260,7 +3256,7 @@ static void test_pending_job_metadata_write_file(void)
     fixture_format(job.target_material_name, "New PETG");
     EXPECT_NEGATIVE(deneb_pending_job_write_file(&job, path), deneb_pending_job_file_clear(path) < 0);
     assert(deneb_pending_job_file_finish_action(path, &loaded, &start) < 0);
-    CHECK_THEN(deneb_pending_job_file_finish_action(path, &loaded, &cancel) < 0, close(lock));
+    FINISH_HANDLE(lock, deneb_pending_job_file_finish_action(path, &loaded, &cancel) < 0);
     deneb_pending_job_file_t current;
     EXPECT_RESULT(deneb_pending_job_file_load(path, &current), 0, deneb_pending_job_file_matches(&loaded, &current));
     /* Same tracker and path, but the operator saw different values. */
@@ -4121,8 +4117,8 @@ static void test_material_catalog_scan_boundaries(void)
 static void test_macro_safety(void)
 {
     char path[256];
-    const char *macro_dir = "/tmp/deneb-macro-override";
-    const char *macro_path = "/tmp/deneb-macro-override/init.gcode";
+    const char *macro_dir = "deneb-macro-override";
+    const char *macro_path = "deneb-macro-override/init.gcode";
 
     EXPECT_TEXT_EQ(DENEB_PRINTSVC_MACRO_DIR, "/etc/deneb/marlindriver/gcode");
     assert(deneb_macro_resolve("missing-test-only.gcode", TEXT_BUFFER(path)) != 0);
@@ -4131,8 +4127,6 @@ static void test_macro_safety(void)
     FOR_EACH_TEXT(invalid, "../init.gcode", "/tmp/init.gcode", "dir\\init.gcode")
         CHECK_FIXTURE(deneb_macro_resolve(invalid, TEXT_BUFFER(path)) != 0, "resolved macro", invalid);
 
-    remove(macro_path);
-    rmdir(macro_dir);
     EXPECT_RESULT(mkdir(macro_dir, 0755), 0, deneb_macro_resolve_from_dir("init.gcode", macro_dir,
             TEXT_BUFFER(path)) != 0);
 
@@ -4140,9 +4134,8 @@ static void test_macro_safety(void)
     EXPECT_TEXT(path, macro_path, deneb_macro_resolve_from_dir, "init.gcode", macro_dir);
     CHECK_RETURN(deneb_macro_resolve_from_dir("init.gcode", macro_dir, path, 8), !=, 0);
     CHECK_RETURN(deneb_macro_resolve_from_dir("../init.gcode", macro_dir, TEXT_BUFFER(path)), !=, 0);
-    EXPECT_AFTER(remove(macro_path), deneb_macro_resolve_from_dir("init.gcode", macro_dir, TEXT_BUFFER(path)) != 0);
-    remove(macro_path);
-    rmdir(macro_dir);
+    EXPECT_RESULT(unlink(macro_path), 0, deneb_macro_resolve_from_dir("init.gcode", macro_dir, TEXT_BUFFER(path)) != 0);
+    assert(!rmdir(macro_dir));
 }
 
 static void test_system_language_helpers(void)
@@ -4167,8 +4160,7 @@ static void test_system_language_helpers(void)
     assert(deneb_system_language_format_save_command("bad", TEXT_BUFFER(cmd)) != 0);
 }
 
-#define FIXTURE_JOB_LOG(path, status, job) \
-    remove(path); \
+#define FIXTURE_JOB_LOG(status, job) \
     FIXTURE_STATUS(status); \
     status.state = DENEB_PRINT_STATE_PRINTING; \
     fixture_format(status.req, "%s", DENEB_COMMAND_VERB_JOB); \
@@ -4176,11 +4168,11 @@ static void test_system_language_helpers(void)
 
 static void test_diagnostics_log_side_by_side_fields(void)
 {
-    SCRATCH_FILE(path, "/tmp/deneb-printsvc-diagnostics-test.log");
+    SCRATCH_FILE(path, "deneb-printsvc-diagnostics-test.log");
     deneb_command_t cmd;
     char buf[4096];
 
-    FIXTURE_JOB_LOG(path, status, "cube.gcode");
+    FIXTURE_JOB_LOG(status, "cube.gcode");
     SAMPLE_FIELDS(status, head_t_cur, 201.0f, head_t_set, 210.0f);
     SAMPLE_FIELDS(status, bed_t_cur, 59.0f, bed_t_set, 60.0f);
     SAMPLE_FIELDS(status, flow_ack, 12, flow_resend, 1);
@@ -4214,10 +4206,10 @@ static void test_diagnostics_log_side_by_side_fields(void)
 
 static void test_diagnostics_log_throttles_hot_path_counters(void)
 {
-    SCRATCH_FILE(path, "/tmp/deneb-printsvc-diagnostics-throttle-test.log");
+    SCRATCH_FILE(path, "deneb-printsvc-diagnostics-throttle-test.log");
     char buf[8192];
 
-    FIXTURE_JOB_LOG(path, status, "long-print.gcode");
+    FIXTURE_JOB_LOG(status, "long-print.gcode");
     SAMPLE_FIELDS(status, flow_ack, 1, flow_inflight, 1);
     status.job_line_number = 1;
 
@@ -6245,11 +6237,11 @@ static void test_pending_job_file_contract(void)
 
 static void test_print_history_array_reader(void)
 {
-    SCRATCH_FILE(path, "/tmp/deneb-print-history-test.json");
+    SCRATCH_FILE(path, "deneb-print-history-test.json");
     char buf[2048];
     deneb_print_history_entry_t entry;
 
-    remove(path);
+    expect_presence(path, false);
     EXPECT_TEXT_AFTER(buf, "[]", deneb_json_file_read_array_or_empty, path);
 
     write_fixture(path, " \n [{\"name\":\"cube.gcode\"}]\n");
@@ -6261,7 +6253,7 @@ static void test_print_history_array_reader(void)
     write_fixture(path, "[{\"name\":\"too-long-for-buffer\"}]");
     EXPECT_AFTER(deneb_json_file_read_array_or_empty(path, buf, 8), strcmp(buf, "[]") == 0);
 
-    remove(path);
+    assert(!unlink(path));
     memset(&entry, 0, sizeof(entry));
     entry.name = "cube\"one.gcode";
     entry.uuid = "uuid\\one";
@@ -6535,15 +6527,13 @@ static uint64_t manual_id_from_new_process(const char *path)
 {
     FIXTURE_PIPE(output);
     FIXTURE_CHILD(child) {
-        close(output[0]);
-        if (dup2(output[1], STDOUT_FILENO) < 0)
+        if (close(output[0]) || dup2(output[1], STDOUT_FILENO) < 0 || close(output[1]))
             _exit(126);
-        close(output[1]);
         execl("/proc/self/exe", "deneb-printsvc-tests", "--manual-operation-id",
               path, (char *)NULL);
         _exit(127);
     }
-    close(output[1]);
+    CLOSE_FIXTURE_FDS(output[1]);
     FIXTURE_RESULT(FILE *result, fdopen(output[0], "r"), result);
     FIXTURE_RESULT(uint64_t id, 0, fscanf(result, "%" SCNu64, &id) == 1 && id > 0);
     AFTER_OK(fclose(result), expect_child_exit(child, 0));
@@ -6609,7 +6599,7 @@ static void test_manual_operation_boundaries(void)
     assert(!svc.abort_cleanup_pending && svc.status.manual_state == DENEB_MANUAL_ERROR);
 
     uint64_t first_process_id = manual_id_from_new_process(path);
-    CHECK_THEN(manual_id_from_new_process(path) != first_process_id, unlink(path));
+    CHECK_AND_UNLINK(path, manual_id_from_new_process(path) != first_process_id);
 }
 
 static void test_manual_controller_failure(void)
@@ -6930,7 +6920,7 @@ int main(int argc, char **argv)
                    test_print_history_array_reader, test_build_volume_validation,
                    test_material_workflow_state_machine, test_buildplate_level_workflow,
                    test_fault_auto_abort_policy);
-    CLEAN_PATHS({unlink, DENEB_PENDING_JOB_PATH ".lock"}, {chdir, ".."}, {rmdir, dir});
+    finish_workdir("..", dir, DENEB_PENDING_JOB_PATH ".lock");
     puts("deneb-printsvc tests passed");
     return 0;
 }

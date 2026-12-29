@@ -108,13 +108,13 @@ static void test_http_wait(void)
     CHECK_THEN(extra >= 0 && connect(extra, (struct sockaddr *)&addr, len) == 0, handle_accept());
     FIXTURE_OUTPUT(char response[128] = {0}, read(extra, response, sizeof(response) - 1) > 0);
     assert(!strcmp(response, "HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"));
-    CHECK_THEN(read(extra, response, sizeof(response)) == 0, close(extra));
+    FINISH_HANDLE(extra, read(extra, response, sizeof(response)) == 0);
     AFTER_OK(close(listen_fd), EXPECT_AFTER(listen_fd = -1, next_wait_ms(now, -1) == 50));
     EXPECT_AFTER(expire_http(now + 49), waiting_count == MAX_PENDING_HTTP);
     EXPECT_AFTER(expire_http(now + 50), waiting_count == MAX_PENDING_HTTP / 2);
     assert(next_wait_ms(now + 50, -1) == 50);
     EXPECT_AFTER(expire_http(now + 100), !waiting_count && next_wait_ms(now + 100, -1) == -1);
-    RUN_TABLE(i, peers, CHECK_THEN(fcntl(peers[i][0], F_GETFD) == -1 && errno == EBADF, close(peers[i][1])));
+    RUN_TABLE(i, peers, FINISH_HANDLE(peers[i][1], fcntl(peers[i][0], F_GETFD) == -1 && errno == EBADF));
 }
 
 const char *backend_zmq_get_status_event(size_t *len, uint64_t *revision)
@@ -153,7 +153,7 @@ int main(void)
     }
     assert(sse_client_count == MAX_SSE_CLIENTS);
     /* An over-capacity connection must have no unowned server descriptor. */
-    CHECK_THEN(fcntl(peers[MAX_SSE_CLIENTS][0], F_GETFD) == -1 && errno == EBADF, close(peers[MAX_SSE_CLIENTS][1]));
+    FINISH_HANDLE(peers[MAX_SSE_CLIENTS][1], fcntl(peers[MAX_SSE_CLIENTS][0], F_GETFD) == -1 && errno == EBADF);
 
     EXPECT_INPUT(now, monotonic_ms(), sse_push_status(now), snapshot_requests == 1);
     assert_event(peers[0][1], status_event);
@@ -170,7 +170,7 @@ int main(void)
     AFTER_DELAY(now, SSE_KEEPALIVE_MS, sse_push_status(now));
     RUN_SLICE(int, i, peers, 0, MAX_SSE_CLIENTS, assert_event(peers[i][1], "event: ping\ndata: 1\n\n"));
 
-    COUNT_EVENT(status_revision, RUN_SLICE(int, i, peers, 0, MAX_SSE_CLIENTS, close(peers[i][1])));
+    COUNT_EVENT(status_revision, RUN_SLICE(int, i, peers, 0, MAX_SSE_CLIENTS, CLOSE_FIXTURE_FDS(peers[i][1])));
     AFTER_DELAY(now, SSE_PUSH_INTERVAL_MS, EXPECT_AFTER(sse_push_status(now), sse_client_count == 0));
     EXPECT_RANGE(int, i, 0, MAX_SSE_CLIENTS, fcntl(peers[i][0], F_GETFD) == -1 && errno == EBADF);
     /* A client that stops reading cannot retain a slot or a partial event. */
@@ -180,14 +180,14 @@ int main(void)
     while (write(slow[0], fill, sizeof(fill)) > 0) {}
     assert(errno == EAGAIN || errno == EWOULDBLOCK);
     COUNT_EVENT(status_revision, EXPECT_AFTER(sse_push_status(now + SSE_PUSH_INTERVAL_MS), sse_client_count == 0));
-    CHECK_THEN(fcntl(slow[0], F_GETFD) == -1 && errno == EBADF, close(slow[1]));
+    FINISH_HANDLE(slow[1], fcntl(slow[0], F_GETFD) == -1 && errno == EBADF);
 
     /* A failed snapshot cannot extend a dashboard's last good reading. */
     FIXTURE_SOCKET_PAIR(stale, SOCK_STREAM);
     sse_register_client(stale[0], status_revision);
     status_event[0] = '\0';
     EXPECT_AFTER(sse_push_status(now + SSE_PUSH_INTERVAL_MS + SSE_KEEPALIVE_MS), sse_client_count == 0);
-    CHECK_THEN(recv(stale[1], fill, 1, MSG_DONTWAIT) == 0, close(stale[1]));
+    FINISH_HANDLE(stale[1], recv(stale[1], fill, 1, MSG_DONTWAIT) == 0);
 
     /* A long TMPDIR could truncate both the filename and its unique suffix. */
     char *dir = fixture_dir("sse");

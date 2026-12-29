@@ -13,21 +13,21 @@ typedef struct {
     bool straight, kept; /* no sideways move, no retract at all */
 } finish_case_t;
 
-static size_t print_job(const char *last)
-{
-    char frame[128], reply[256];
-    EXPECT_AFTER(fixture_format(frame, "JOB<{\"file\":\"%s\"}", path), !IPC_REPLY(&svc, frame, reply));
+FIXTURE_SEQUENCE(void finish_turn(void), fake_link_open(),
+    fake_turn(50),
+    fake_heat(&f))
+
+FIXTURE_MEASUREMENT(size_t print_job(const char *last),
+    fake_send_ok(&svc, fixture_text(128, "JOB<{\"file\":\"%s\"}", path)),
     size_t from = f.count;
-    for (int i = 0; i < 400 && svc.status.state != DENEB_PRINT_STATE_COMPLETE; ++i) {
-        fake_turn(50);
-        fake_heat(&f);
+    STEP_WHILE(400, svc.status.state != DENEB_PRINT_STATE_COMPLETE, {
+        finish_turn();
         SAMPLE_WHEN(fake_find(&f, from, "M84") < f.count, f.hide_position, false); /* Complete needs it */
         assert(svc.status.state != DENEB_PRINT_STATE_ERROR);
-    }
+    });
     assert(svc.status.state == DENEB_PRINT_STATE_COMPLETE);
-    FIXTURE_RESULT(size_t end, fake_find(&f, from, last), end < f.count);
-    return end + 1;
-}
+    FIXTURE_RESULT(size_t end, fake_find(&f, from, last), end < f.count),
+    end + 1)
 
 /* Finish one job and follow each step. */
 static void check_job(const finish_case_t *c)
@@ -76,46 +76,42 @@ static void check_job(const finish_case_t *c)
     }
     /* The file's last speed never sets the pace of the way out. */
     assert(head.seconds < 1);
-    EXPECT_FLAG(fake_find(&f, home, "G28 Z") < f.count, true, !strcmp(f.log[f.count - 1], "M84") && !f.relative);
+    EXPECT_FLAG(fake_find(&f, home, "G28 Z") < f.count, true, !strcmp(fake_last(), "M84") && !f.relative);
     assert(!f.target[0] && !f.target[1]);
 }
 
 /* The next job homes, so what the last one did to the origin is gone. */
 static void check_next_job(void)
 {
-    fake_start();
+    FAKE_SESSION(fake_start());
     check_job(&(finish_case_t){.x = 223, .y = 105, .after = "G92 X0\n", .straight = true});
     check_job(&(finish_case_t){.x = 223, .y = 105});
     /* A stopped or failed job can leave its overrides in the controller. */
     SAMPLE_FIELDS(f, flow, -50, speed, 100);
     size_t start = f.count;
     check_job(&(finish_case_t){.x = 223, .y = 105});
-    CHECK_THEN(!f.speed && fake_find(&f, start, "M220 S100") < fake_find(&f, start, "G28 X Y Z"), fake_stop());
+    assert(!f.speed && fake_find(&f, start, "M220 S100") < fake_find(&f, start, "G28 X Y Z"));
 }
 
 /* Stop at any moment of the end leaves the filament where the job left it. */
 static void check_stop(double nozzle, double cut, double flow)
 {
-    char reply[256];
     bool pulled = false;
     for (int turns = 0, complete = 0; !complete; ++turns) {
         put_format(path, "w", "M190 S60\nM109 S%g\nM83\nG1 X90 Y90 Z10 E1500 F9000\n"
                               "M221 S%g\n", nozzle, flow);
-        FAKE_SESSION(EXPECT_AFTER(fake_start(), !IPC_REPLY(&svc, "JOB<{\"file\":\"finish.gcode\"}", reply)));
-        for (int i = 0; i < 400 && !svc.finish_cleanup_pending; ++i) {
-            fake_turn(50);
-            fake_heat(&f);
-        }
+        FAKE_SESSION(EXPECT_AFTER(fake_start(), !send_ipc_frame(&svc, "JOB<{\"file\":\"finish.gcode\"}")));
+        STEP_WHILE(400, !svc.finish_cleanup_pending, finish_turn());
         CHECK_THEN(svc.finish_cleanup_pending && fabs(f.fed - 1500) < 0.001, RUN_STEPS(turns, fake_turn(50)));
         complete = svc.status.state == DENEB_PRINT_STATE_COMPLETE;
         if (!complete) {
             size_t stop = f.count;
             f.cut = svc.finish_cleanup_pending == DENEB_FINISH_MOVE ? cut : 0;
             pulled |= fake_find(&f, 0, "G1 X10 Y10 E-6.5 F9000") < stop;
-            CHECK_THEN(!IPC_REPLY(&svc, "ABORT<{}", reply), STEP_WHILE(100, svc.abort_cleanup_pending, fake_turn(50)));
+            CHECK_THEN(!send_ipc_frame(&svc, "ABORT<{}"), STEP_WHILE(100, svc.abort_cleanup_pending, fake_turn(50)));
             assert(svc.status.state == DENEB_PRINT_STATE_IDLE && !svc.status.fault);
             assert(fake_find(&f, stop, "M401") < f.count);
-            assert(!strcmp(f.log[f.count - 1], "M84") && !f.relative && !f.relative_e);
+            assert(!strcmp(fake_last(), "M84") && !f.relative && !f.relative_e);
         }
         EXPECT_FLAG(fabs(f.fed - 1500) < 0.001, true, !complete || !f.flow); /* the next job starts with all of it */
     }
