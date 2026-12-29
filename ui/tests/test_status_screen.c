@@ -110,11 +110,10 @@ static const struct {
     {"zh-Hans", "从开始到完成", "待完成", "Deneb RAM 测试 - 仅显示状态", "开始检查", "离线", "上次温度"},
 };
 
-static void show_language(lv_display_t *display, size_t i)
-{
-    AFTER_OK(locale_set(languages[i].code), screen_mgr_rebuild_stack());
-    tick(display);
-}
+FIXTURE_SEQUENCE(void show_language(lv_display_t *display, size_t i),
+    display && i < sizeof(languages) / sizeof(languages[0]),
+    AFTER_OK(locale_set(languages[i].code), screen_mgr_rebuild_stack()),
+    tick(display))
 
 /* Keep the refresh and the public labels from the same frame together. */
 static void expect_status(lv_display_t *display, const char *state, const char *file)
@@ -332,10 +331,8 @@ static bool poll_fault(lv_display_t *display)
 }
 
 static lv_indev_state_t finger = LV_INDEV_STATE_RELEASED;
-static void read_finger(lv_indev_t *input STUB_UNUSED, lv_indev_data_t *data)
-{
-    data->state = finger;
-}
+FIXTURE_ACTION(void read_finger(lv_indev_t *input STUB_UNUSED, lv_indev_data_t *data), data,
+    data->state = finger)
 
 /* The next poll must handle the replacement report before any tap. */
 #define EXPECT_HANDLED(display, key, category, detail, refusal, effect) \
@@ -490,8 +487,7 @@ static void check_notice(lv_display_t *display)
     printer_state_t saved = observed;
     for (size_t i = 0; i < sizeof(languages) / sizeof(*languages); ++i) {
         show_language(display, i);
-        lv_obj_t *checks = child_at(status_screen, -1);
-        WIDGET_PAIR(checks, notice, 0, run, 1);
+        WIDGET_PAIR(child_at(status_screen, -1), notice, 0, run, 1);
         assert_label(notice, languages[i].notice);
         assert_label(caption_of(run), languages[i].run);
         EXPECT_AFTER(lv_obj_update_layout(status_screen), lv_obj_get_width(notice) <= lv_obj_get_x(run));
@@ -576,8 +572,7 @@ static void check_fault_updates(lv_display_t *display)
 
 int main(void)
 {
-    lv_display_t *display = create_panel();
-    setup_test_display(display, flush_frame);
+    lv_display_t *display = setup_test_display(create_panel(), flush_frame);
     open_test_screen(&screen_status);
 #ifdef DENEB_IMAGE_ADMIN
     deneb_remote_attempt("/api/v1/print_job", "PUT", true);
@@ -841,8 +836,7 @@ int main(void)
     check_pause_buttons(display);
 #endif
     observed = (printer_state_t){0};
-    stopping = false;
-    stops = 0;
+    SAMPLE_PAIR(stopping, false, stops, 0);
     AFTER_OK(locale_set("nl"), screen_mgr_rebuild_stack());
     assert_label(state_label, locale_get(WAIT_KEY));
     assert_label(file_label, "Geen bestand geladen");

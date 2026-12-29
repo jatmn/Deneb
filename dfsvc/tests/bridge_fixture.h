@@ -10,8 +10,7 @@ static void publish_request(void *socket, const char *source, const char *target
     /* The Web bridge uses a str8 header for connector service names. */
     FIXTURE_RESULT(size_t target_len, strlen(target), target_len <= UINT8_MAX);
     EXPECT_RESULT(mp_put_u8(&key, 0xd9), 0, mp_put_u8(&key, (uint8_t)target_len) == 0);
-    assert(mp_write(&key, target, target_len) == 0);
-    assert(zmq_send(socket, key.buf, key.len, ZMQ_SNDMORE) == (int)key.len);
+    EXPECT_RESULT(mp_write(&key, target, target_len), 0, zmq_send(socket, key.buf, key.len, ZMQ_SNDMORE) == (int)key.len);
     AFTER_OK(zmq_send(socket, "", 0, 0), free(key.buf));
 }
 

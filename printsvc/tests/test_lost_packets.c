@@ -229,14 +229,12 @@ static void test_long_commands(void)
     DRIVE_VALUE(trouble.takes, 25000, RUN_TABLE(work, works, test_packets(work, learn(work))));
     /* For 20 minutes its receive buffer cannot even hold the requests. Only a
      * print waits that long. */
-    step = 250;
-    trouble.takes = 1200000;
+    SAMPLE_PAIR(step, 250, trouble.takes, 1200000);
     trouble.packet = trouble.copies = 0;
     trouble.work = works[0].name;
     duration = complete_work(0);
     fake_stop(&f, &svc);
-    trouble.takes = 0;
-    step = 10;
+    SAMPLE_PAIR(trouble.takes, 0, step, 10);
 }
 
 static const fake_command_t shutdown_lines[] = {"M401", "M104 S0", "M140 S0"};
@@ -431,8 +429,7 @@ static void test_fault(void)
         for (early = 0; early < 4; ++early)
             check_fault(reach_start);
     }
-    first = 230;
-    step = 10;
+    SAMPLE_PAIR(first, 230, step, 10);
 }
 
 /* The controller is busy when the fault comes. It gets the shutdown a few times,
@@ -655,8 +652,7 @@ static void test_start_without_answers(void)
         CHECK(f.stopped == !refusals && (refusals || f.taken <= 1));
         fake_stop(&f, &svc);
     }
-    first = 230;
-    step = 10;
+    SAMPLE_PAIR(first, 230, step, 10);
 }
 
 static void check_print_after_recovery(void)
@@ -717,8 +713,7 @@ static void test_silence_when_idle(void)
  * room again, and that gets lost. */
 static void fill(void)
 {
-    f.moves = 15;
-    full_until = fake_now_ms + 2000;
+    SAMPLE_PAIR(f.moves, 15, full_until, fake_now_ms + 2000);
 }
 
 static void test_full_planner(size_t work)

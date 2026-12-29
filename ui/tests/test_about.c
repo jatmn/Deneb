@@ -72,8 +72,7 @@ static void check(const char *content, const char *prefix)
     if (content)
         put_text(DENEB_OS_RELEASE, "wx", content);
     ABOUT_CARD(page, card, 0);
-    lv_obj_t *title = child_at(card, 0);
-    WIDGET_PAIR(title, name, 0, revision, 1);
+    WIDGET_PAIR(child_at(card, 0), name, 0, revision, 1);
     EXPECT_LABEL(name, "Deneb RAM", label_reads(revision, DENEB_VERSION));
     /* A complete label string can still scroll through a clipped viewport. */
     lv_point_t size;

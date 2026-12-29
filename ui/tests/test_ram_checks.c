@@ -213,8 +213,7 @@ static void translated(void)
     AFTER_OK(locale_set("de"), pin(light, false));
     int saved = dup(STDERR_FILENO);
     FIXTURE_RESULT(FILE *log, tmpfile(), saved >= 0 && log && dup2(fileno(log), STDERR_FILENO) >= 0);
-    ram_checks_open(NULL);
-    assert(dup2(saved, STDERR_FILENO) >= 0 && !close(saved));
+    EXPECT_AFTER(ram_checks_open(NULL), dup2(saved, STDERR_FILENO) >= 0 && !close(saved));
     char line[256] = "";
     EXPECT_AFTER(rewind(log), fgets(line, sizeof(line), log));
     EXPECT_RESULT(fclose(log), 0, strstr(line, "ram-check result=Check backlight released=0 "));

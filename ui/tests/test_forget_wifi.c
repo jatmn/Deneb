@@ -215,8 +215,7 @@ static void test_setup_wifi(const char *locales)
 
     review_wifi();
     EXPECT_SCREEN(tap("Save WPA2"), lv_obj_is_disabled(visible_button("Set up Wi-Fi")));
-    assert(lv_obj_is_disabled(active_button("network.import_wifi")));
-    await_result("network.wifi_configured");
+    CHECK_THEN(lv_obj_is_disabled(active_button("network.import_wifi")), await_result("network.wifi_configured"));
     check_followed();
     saved_mode("psk2");
     CHECK_THEN(!unlink("reloaded") && !rename("sbin/wifi", "sbin/off"), save_wpa3("network.wifi_reload"));

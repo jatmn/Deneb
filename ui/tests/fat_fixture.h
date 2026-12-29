@@ -7,11 +7,8 @@
 /* Change only the FAT flags between requests, leaving the selection's
  * timestamps and contents intact on the host filesystem. */
 static ino_t hidden_file, hidden_folder, unreadable;
-static ino_t inode(const char *path)
-{
-    FIXTURE_OUTPUT(struct stat st, !stat(path, &st));
-    return st.st_ino;
-}
+FIXTURE_READING(ino_t inode(const char *path),
+    FIXTURE_OUTPUT(struct stat st, !stat(path, &st)), st.st_ino)
 
 static inline int fat_hidden(int fd)
 {

@@ -66,11 +66,6 @@ static void report(lv_point_t point, bool down, bool first)
     advance_ui(FRAME_MS);
 }
 
-static void settle(void)
-{
-    RUN_STEPS(100, advance_ui(FRAME_MS));
-}
-
 /* Press at from, move to the end point over steps reports, lift, and return
  * what the release submitted. Nothing may be submitted while the finger is down. */
 static unsigned gesture(lv_point_t from, lv_point_t to, int steps, touch_sound_t *sound)
@@ -83,7 +78,7 @@ static unsigned gesture(lv_point_t from, lv_point_t to, int steps, touch_sound_t
     report(to, false, false);
     unsigned released = submitted;
     if (released && sound) *sound = sounds[0];
-    EXPECT_AFTER(settle(), submitted == released);
+    EXPECT_AFTER(RUN_STEPS(100, advance_ui(FRAME_MS)), submitted == released);
     return released;
 }
 
@@ -97,12 +92,10 @@ static lv_obj_t *place(lv_obj_t *obj, int x, int y, int w, int h)
 int main(void)
 {
     FIXTURE_OUTPUT(int pipe_fds[2], pipe2(pipe_fds, O_CLOEXEC | O_NONBLOCK) == 0);
-    device_read = pipe_fds[0];
-    device_write = pipe_fds[1];
+    SAMPLE_PAIR(device_read, pipe_fds[0], device_write, pipe_fds[1]);
 
     lv_init();
-    lv_display_t *display = lv_display_create(WIDTH, HEIGHT);
-    setup_test_display(display, finish_frame);
+    lv_display_t *display = setup_test_display(lv_display_create(WIDTH, HEIGHT), finish_frame);
 
     /* Leave no object under empty space: LVGL makes screens and the bottom layer clickable. */
     lv_obj_t *screen = lv_screen_active();

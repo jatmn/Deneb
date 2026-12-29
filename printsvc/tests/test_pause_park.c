@@ -112,8 +112,7 @@ static void move(const char *line)
         memcpy(t->to, to, sizeof(to));
         DRIVE_VALUE(t->feedrate, c.feedrate, return);
     }
-    assert(c.move_count < 32);
-    fixture_format(c.moves[c.move_count], "%s", line);
+    CHECK_THEN((unsigned)c.move_count < 32, fixture_format(c.moves[c.move_count], "%s", line));
     c.move_count++;
     SAMPLE_WHEN((from[X] != to[X] || from[Y] != to[Y]) && to[Z] < c.lowest_travel, c.lowest_travel, to[Z]);
     assert(from[Z] == to[Z] || (from[X] == to[X] && from[Y] == to[Y]));
@@ -210,8 +209,7 @@ static void execute(const char *line, char *reply, size_t size)
 static void answer(char code, uint8_t sequence)
 {
     char packet[9];
-    format_sync_line(code, sequence, 15, packet);
-    assert(write(c.fd, packet, 8) == 8);
+    EXPECT_AFTER(format_sync_line(code, sequence, 15, packet), write(c.fd, packet, 8) == 8);
 }
 
 static void sequence_error(unsigned received)
@@ -313,11 +311,9 @@ static void start_service(void)
     init_with_controller(&svc, wire[0]);
 }
 
-static void start(const char *job)
-{
-    start_service();
-    send_job("", job);
-}
+FIXTURE_SEQUENCE(void start(const char *job), job,
+    start_service(),
+    send_job("", job))
 
 static void remove_job(void)
 {
@@ -628,18 +624,6 @@ static void test_no_target(void)
     CHECK_THEN(c.move_count == moves && c.stop_count && c.bed_target == 0 && c.released, end());
 }
 
-/* Pause after a line and one more move. */
-static void hold_after(const char *line)
-{
-    start_with_reference(fixture_text(512, "%sG0 X100 Y100 Z5 F9000\nG1 X110 Y100 E1 F1500\n%s\n"
-        "G1 Y110 E2\nG1 Y120 E3\nG1 Y130 E4\n", HEAT, line));
-    print_lines(reference_lines - 4);
-    PAUSE_AND_WAIT();
-    check_held(60);
-    EXPECT_AFTER(resume_and_wait(), !c.move_count);
-    finish_and_compare();
-}
-
 /* After an arc that the controller skips, it reports a place where the head
  * is not and filament that it did not feed. The next move makes up for both.
  * So a pause directly after the arc holds in place, and the next one parks. */
@@ -687,8 +671,16 @@ static void test_hold(void)
     FOR_EACH_TEXT(uncertain_move,
         "G92 X0", "G92 Z3", "G28 X10", "M84 X", "M206 Z1", "M900 K1", "M501", "N7 G0 X90",
         "G0 X9E1", "G0 X90 X90", "g0 x90", "G5 X90", "M12000 X1", "T1"
-    )
-        hold_after(uncertain_move);
+    ) {
+        /* Pause after the uncertain line and one more move. */
+        start_with_reference(fixture_text(512, "%sG0 X100 Y100 Z5 F9000\nG1 X110 Y100 E1 F1500\n%s\n"
+            "G1 Y110 E2\nG1 Y120 E3\nG1 Y130 E4\n", HEAT, uncertain_move));
+        print_lines(reference_lines - 4);
+        PAUSE_AND_WAIT();
+        check_held(60);
+        EXPECT_AFTER(resume_and_wait(), !c.move_count);
+        finish_and_compare();
+    }
     /* A heat wait or preparation in progress. */
     static const char heating[] = HEAT "G0 X100 Y100 Z5 F9000\nG1 X110 E1\nM109 S230\nG1 X120 E2\nG1 X130 E3\n";
     start_service();
@@ -702,13 +694,6 @@ static void test_hold(void)
     PAUSE_AND_WAIT();
     check_held(60);
     end();
-}
-
-static void send_manual(const char *command)
-{
-    char frame[96], reply[256];
-    EXPECT_AFTER(fixture_format(frame, "GCODE<[\"%s\"]", command), !IPC_REPLY(&svc, frame, reply));
-    RUN_UNTIL(!svc.gcode_queue_active && !deneb_flow_inflight(&svc.flow));
 }
 
 /* The controller keeps a home offset when the job ends and when the service
@@ -761,8 +746,11 @@ static void test_home_offset(void)
             start_service();
             memcpy(c.home_offset, (const float[]){10, -1, 1}, sizeof(c.home_offset));
         }
-        if (jobs[i].manual)
-            send_manual(jobs[i].manual);
+        if (jobs[i].manual) {
+            char frame[96], reply[256];
+            EXPECT_AFTER(fixture_format(frame, "GCODE<[\"%s\"]", jobs[i].manual), !IPC_REPLY(&svc, frame, reply));
+            RUN_UNTIL(!svc.gcode_queue_active && !deneb_flow_inflight(&svc.flow));
+        }
         c.job_lines = 0;
         DRIVE_VALUE(*c.log, 0, send_job("", job));
         c.lose_line = jobs[i].lost;

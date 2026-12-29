@@ -33,12 +33,8 @@ static void replace_receipt(void)
     receipt = fixture_scratch();
 }
 
-int deneb_sd_pin_approval(void)
-{
-    pins++;
-    last_pin = checked_fd(dup(fileno(receipt)));
-    return last_pin;
-}
+CHECKED_RESPONSE(int, deneb_sd_pin_approval, (void), receipt,
+    COUNT_EVENT(pins, last_pin = checked_fd(dup(fileno(receipt)))), last_pin)
 bool deneb_sd_approval_current(int pin)
 {
     struct stat pinned, current;
@@ -57,11 +53,8 @@ int deneb_sd_acquire_ready(deneb_sd_lease_t *lease)
     held = lease;
     DRIVE_VALUE(lease->volume, checked_fd(open(".", O_RDONLY | O_DIRECTORY)), return 0);
 }
-void deneb_sd_release(deneb_sd_lease_t *lease)
-{
-    CHECK_THEN(held == lease && !close(lease->volume), held = NULL);
-    approved_volume = -1;
-}
+STUB_CALLBACK(deneb_sd_release, (deneb_sd_lease_t *lease), held == lease && lease && !close(lease->volume),
+    INPUT_STEP(held, NULL, approved_volume = -1))
 int deneb_print_history_append_leased(const deneb_sd_lease_t *lease,
                                       const deneb_print_history_entry_t *entry)
 {

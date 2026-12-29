@@ -118,8 +118,7 @@ int main(void)
     EXPECT_AFTER(other[0] = other[0] == 'a' ? 'b' : 'a', refused_format(other, "expired"));
     assert(refused_format(confirm, "expired") && !formats); /* spent by the wrong one */
     prepare(other);
-    prepare(confirm);
-    assert(strcmp(other, confirm) && refused_format(other, "expired") && !formats);
+    EXPECT_AFTER(prepare(confirm), strcmp(other, confirm) && refused_format(other, "expired") && !formats);
 
     /* Expired after a minute. */
     prepare(confirm);

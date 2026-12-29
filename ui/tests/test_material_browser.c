@@ -30,8 +30,7 @@ WRAP_HOST_CALL(struct dirent *, readdir, DIR *dir)
     }
     struct dirent *entry = __real_readdir(dir);
     if (fail_after_profile && entry && strstr(entry->d_name, id)) {
-        fail_after_profile = false;
-        fail_next_read = true;
+        SAMPLE_PAIR(fail_after_profile, false, fail_next_read, true);
     }
     return entry;
 }
@@ -54,11 +53,8 @@ bool deneb_sd_lease_current(const deneb_sd_lease_t *lease)
     return ok;
 }
 
-void deneb_sd_release(deneb_sd_lease_t *lease)
-{
-    CHECK_THEN(leases && !close(lease->volume), --leases);
-    lease->volume = -1;
-}
+STUB_CALLBACK(deneb_sd_release, (deneb_sd_lease_t *lease), lease && leases && !close(lease->volume),
+    INPUT_STEP(leases, leases - 1, lease->volume = -1))
 
 static bool browser_current(const deneb_material_record_t *entry)
 {
@@ -146,8 +142,7 @@ static void test_material_identity(void)
     DRIVE_VALUE(change_on_close, true, deneb_print_profile_material_name_from_guid(upper, name, sizeof(name)));
     CHECK_THEN(!strcmp(name, "Unknown") && !leases && !card_current, change_on_close = false);
     EXPECT_INPUT(card_current, true, catalog_row(upper, 7, "Tie"), !browser_current(&b.entries[sample]));
-    browser_clear(&b);
-    assert(!deneb_material_catalog_lookup(lower, &details) && !strcmp(details.brand, "Tie"));
+    EXPECT_AFTER(browser_clear(&b), !deneb_material_catalog_lookup(lower, &details) && !strcmp(details.brand, "Tie"));
     assert(!deneb_material_catalog_build_response(NULL, 0, "profiles", &response, &size));
     assert(!strncmp(response, "[{\"guid\"", 8) && strstr(response, upper) && !strstr(response, lower));
     free(response);
@@ -207,13 +202,6 @@ static void expect_builtin_temp(int expected)
     browser_clear(&b);
 }
 
-static void save_builtin(const char *guid, int version, int temperature)
-{
-    deneb_material_record_t record = {.brand="Other", .type="ABS", .color="Red", .version=version,
-                                      .print_temp_c=temperature};
-    DRIVE_TEXT(record.guid, guid, assert(!deneb_material_catalog_store_record(&record, "profiles")));
-}
-
 static void test_newer_builtin(void)
 {
     const deneb_print_profile_material_choice_t *choice = deneb_print_profile_builtin_from_guid(black);
@@ -251,7 +239,9 @@ static void test_newer_builtin(void)
     FOR_FIXTURE_ROWS(i, cases, (static const struct { int newer, temperature, expected; }),
         {-1, 225, 210}, {0, 225, 210}, {1, 0, 210}, {1, 195, 195}, {9, 230, 230},
     ) {
-        save_builtin(black, choice->version + cases[i].newer, cases[i].temperature);
+        deneb_material_record_t record = {.brand="Other", .type="ABS", .color="Red",
+                                          .version=choice->version + cases[i].newer, .print_temp_c=cases[i].temperature};
+        DRIVE_TEXT(record.guid, black, assert(!deneb_material_catalog_store_record(&record, "profiles")));
         EXPECT_AFTER(expect_builtin_temp(cases[i].expected), !unlink(path));
     }
 
@@ -319,8 +309,7 @@ static void test_full_catalog(void)
             assert(colors.rows[i] < b.count);
             const deneb_material_record_t *record = &b.entries[colors.rows[i]];
             const char *guid = fixture_text(64, "%08x-0000-0000-0000-000000000001", seen++);
-            assert(!strcmp(record->guid, guid));
-            catalog_row(guid, 0, NULL);
+            CHECK_THEN(!strcmp(record->guid, guid), catalog_row(guid, 0, NULL));
         }
         if (++b.page[b.depth] == colors.pages)
             break;
@@ -511,11 +500,8 @@ static void expect_rows(material_browser_t *b, const char *parent, unsigned coun
                         b->depth, i, rows[i].text, expected[i]);
 }
 
-static void up_to_brands(material_browser_t *b)
-{
-    b->depth = 0;
-    memset(b->page, 0, sizeof(b->page));
-}
+FIXTURE_ACTION(void up_to_brands(material_browser_t *b), b,
+    INPUT_STEP(b->depth, 0, memset(b->page, 0, sizeof(b->page))))
 
 /* Carry the committed selection into the next review. */
 static void save_choice(material_browser_t *b, unsigned row, deneb_material_guid_t selected,
@@ -701,8 +687,7 @@ int main(void)
     const deneb_material_identity_t known = {"known", 1};
     char *stock = NULL;
     EXPECT_INPUT(card_ready, false, browser_load(&b), !b.unavailable && !leases);
-    expect_builtin_order(&b);
-    assert(deneb_material_catalog_lookup(id, &rejected));
+    EXPECT_AFTER(expect_builtin_order(&b), deneb_material_catalog_lookup(id, &rejected));
     FIXTURE_OUTPUT(size_t length, !deneb_material_catalog_build_response(NULL, 0, "profiles", &stock, &length));
     CHECK_THEN(!strcmp(stock, "[]") && !leases, free(stock));
     stock = NULL;
@@ -718,8 +703,7 @@ int main(void)
     EXPECT_AFTER(card_current = true, deneb_material_catalog_lookup(id, &rejected) && !leases);
     EXPECT_AFTER(card_current = true, deneb_material_catalog_build_response(NULL, 0, "profiles", &stock, &length) < 0);
     assert(!stock && !leases);
-    change_on_close = false;
-    card_current = true;
+    SAMPLE_PAIR(change_on_close, false, card_current, true);
     fail_after_profile = true;
     EXPECT_AFTER(browser_load(&b), b.unavailable && !fail_after_profile && !fail_next_read && !leases && !b.limited);
     expect_builtin_order(&b);

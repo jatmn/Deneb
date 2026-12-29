@@ -25,11 +25,9 @@
     deneb_pending_job_init(&(name), (path))
 
 /* Reinitializing a used service in place would lose its storage lease. */
-static inline void reset_job_fixture(deneb_print_service_t *svc)
-{
-    EXPECT_AFTER(deneb_print_service_close(svc), svc->job_stream.fd < 0);
-    deneb_print_service_init(svc);
-}
+FIXTURE_SEQUENCE(inline void reset_job_fixture(deneb_print_service_t *svc), svc,
+    EXPECT_AFTER(deneb_print_service_close(svc), svc->job_stream.fd < 0),
+    deneb_print_service_init(svc))
 
 /* Accept the full payload. Only the terminator is outside the packet. */
 enum { FAKE_MAX_PAYLOAD = 96 };
@@ -53,17 +51,13 @@ FIXTURE_ACTION(inline void attach_controller(deneb_print_service_t *svc, int fd)
     SAMPLE_FIELDS(*svc, serial.fd, fd, serial_ready, 1))
 
 /* Release only the service endpoint. The test still owns its peer. */
-static inline void detach_controller(deneb_print_service_t *svc)
-{
-    deneb_serial_close(&svc->serial);
-    CHECK_THEN(svc->serial.fd == -1, svc->serial_ready = 0);
-}
+FIXTURE_SEQUENCE(inline void detach_controller(deneb_print_service_t *svc), svc,
+    deneb_serial_close(&svc->serial),
+    CHECK_THEN(svc->serial.fd == -1, svc->serial_ready = 0))
 
-static inline void init_with_controller(deneb_print_service_t *svc, int fd)
-{
-    deneb_print_service_init(svc);
-    attach_controller(svc, fd);
-}
+FIXTURE_SEQUENCE(inline void init_with_controller(deneb_print_service_t *svc, int fd), svc && fd >= 0,
+    deneb_print_service_init(svc),
+    attach_controller(svc, fd))
 
 /* All callers here pass a local reply array. Tests of an explicit
  * capacity use the underlying entry point directly. */

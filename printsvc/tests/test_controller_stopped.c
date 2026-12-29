@@ -163,12 +163,12 @@ static bool run_to_end(size_t work)
         if (works[work].then)
             by_hand(works[work].then);
     }
-    stop_at_fault();
     for (int i = 0; i < TURNS_AFTER; ++i) {
-        turn();
         stop_at_fault();
+        turn();
     }
     CHECK(!svc.move_check.waiting); /* only its own report ends this work */
+    CHECK(svc.status.state != DENEB_PRINT_STATE_ERROR);
     return true;
 }
 

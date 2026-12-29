@@ -422,8 +422,7 @@ static void check_unknown(void)
     FOR_EACH_TEXT(text, "", "G28\nG1 X10\n", "DENEB002") {
         reset();
         append_text(&blob, text);
-        store("file.gcode");
-        assert(classify_named("file.gcode", &trusted, NULL) == INSTALL_FILE_UNKNOWN);
+        EXPECT_AFTER(store("file.gcode"), classify_named("file.gcode", &trusted, NULL) == INSTALL_FILE_UNKNOWN);
     }
     assert(install_file_classify(-1, &trusted, NULL) == INSTALL_FILE_UNKNOWN);
     int dir = open(".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
@@ -433,11 +432,9 @@ static void check_unknown(void)
 
 /* A file that changes while it is checked is never trusted. */
 static int grow_fd = -1;
-static bool verify_then_grow(void *context, int fd, uint64_t length, const uint8_t signature[64])
-{
-    bool ok = verify_fake(context, fd, length, signature);
-    return FIXTURE_REPLY(pwrite(grow_fd, "x", 1, (off_t)length + 64) == 1, ok);
-}
+FIXTURE_READING(bool verify_then_grow(void *context, int fd, uint64_t length, const uint8_t signature[64]),
+    bool ok = verify_fake(context, fd, length, signature),
+    FIXTURE_REPLY(pwrite(grow_fd, "x", 1, (off_t)length + 64) == 1, ok))
 
 static void check_change(void)
 {
@@ -474,8 +471,7 @@ static void check_usign(void)
                         "cat > usign-message\n"
                         "[ \"$status\" = signal ] && kill -9 $$\n"
                         "exit \"$status\"\n");
-    assert(!chmod("usign", 0700));
-    write_text("usign.pub", trusted_key);
+    AFTER_OK(chmod("usign", 0700), write_text("usign.pub", trusted_key));
     /* 100000 signed bytes and 64 bytes after them that usign never sees. */
     reset();
     for (int i = 0; i < 100064; ++i) {
@@ -539,8 +535,7 @@ static void check_usign(void)
     const struct install_file_verifier verifier = {install_file_usign_verify, &through};
     write_text("usign-status", "0");
     assert(classify_named("usign.deneb", &verifier, NULL) == INSTALL_FILE_DENEB_SIGNED_VALID && !through.error);
-    assert(same_bytes("usign-message", blob.data, blob.size - 64));
-    write_text("usign-status", "1");
+    CHECK_THEN(same_bytes("usign-message", blob.data, blob.size - 64), write_text("usign-status", "1"));
     assert(classify_named("usign.deneb", &verifier, NULL) == INSTALL_FILE_DENEB_BAD_SIGNATURE && !through.error);
     write_text("usign-status", "2");
     assert(classify_named("usign.deneb", &verifier, NULL) == INSTALL_FILE_DENEB_BAD_SIGNATURE && through.error);

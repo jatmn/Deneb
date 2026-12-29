@@ -196,17 +196,14 @@ static void finish(const char *expected)
     STEP_WHILE(2000, atomic_load(&job_running), usleep(1000));
     assert(!atomic_load(&job_running) && network_busy() && active_callback);
     /* Only writes from this completion can satisfy its postconditions. */
-    shown[0] = 0;
-    shown_hostname[0] = 0;
+    SAMPLE_PAIR(shown[0], 0, shown_hostname[0], 0);
     EXPECT_AFTER(active_callback((lv_timer_t *)&timer_token), !active_callback && !network_busy());
     assert(strcmp(shown, expected) == 0);
 }
 
-static void run_action(void (*event)(lv_event_t *), const char *message)
-{
-    start(event);
-    finish(message);
-}
+FIXTURE_SEQUENCE(void run_action(void (*event)(lv_event_t *), const char *message), event && message,
+    start(event),
+    finish(message))
 
 FIXTURE_PROBE(wifi_result_t parse_wifi(const char *text, wifi_config_t *cfg),
     wifi_setup_parse_text(text, strlen(text), cfg))

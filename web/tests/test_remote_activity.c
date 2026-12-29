@@ -27,8 +27,7 @@ static void check_history(void)
     for (unsigned i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
         char line[DENEB_EVENT_SIZE + 1];
         assert(snprintf(line, sizeof(line), "%-63s\n", cases[i].text) == DENEB_EVENT_SIZE);
-        assert(pwrite(fd, line, DENEB_EVENT_SIZE, 0) == DENEB_EVENT_SIZE);
-        assert(deneb_remote_history(rows) == cases[i].count);
+        EXPECT_RESULT(pwrite(fd, line, DENEB_EVENT_SIZE, 0), DENEB_EVENT_SIZE, deneb_remote_history(rows) == cases[i].count);
     }
     FIXTURE_CLOCK(now, CLOCK_MONOTONIC);
     FINISH_HANDLE(fd, deneb_remote_history(rows) == 1 && rows[0].age >= now.tv_sec);

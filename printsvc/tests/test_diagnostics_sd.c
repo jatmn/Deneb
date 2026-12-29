@@ -156,11 +156,8 @@ WRAP_HOST_CALL(ssize_t, write, int fd, const void *data, size_t length)
 
 COUNTED_RESPONSE(deneb_sd_state_t, deneb_sd_prepare, (void), prepares, permit ? DENEB_SD_READY : DENEB_SD_CHANGED)
 
-deneb_sd_state_t deneb_sd_inspect(deneb_sd_info_t *info, bool scan)
-{
-    CHECK_THEN(!scan, info->partitions = 2);
-    DRIVE_VALUE(info->data_partition, ready ? 1 : 0, return ready ? DENEB_SD_READY : DENEB_SD_NO_VOLUME);
-}
+CHECKED_RESPONSE(deneb_sd_state_t, deneb_sd_inspect, (deneb_sd_info_t *info, bool scan), info && !scan,
+    DRIVE_VALUE(info->partitions, 2, info->data_partition = ready ? 1 : 0), ready ? DENEB_SD_READY : DENEB_SD_NO_VOLUME)
 
 WRAP_HOST_CALL(int, fsync, int fd)
 {
@@ -257,8 +254,7 @@ static void session_tests(void)
     int dir = hold_exclusive(open(LOGS, O_RDONLY | O_DIRECTORY));
     deneb_diag_event_t event = { .text = "event=log_open component=deneb-printsvc\n" };
     event.length = strlen(event.text);
-    syncs = 0;
-    fail_sync = 2;
+    SAMPLE_PAIR(syncs, 0, fail_sync, 2);
     EXPECT_RESULT(deneb_diagnostics_write_sd_record(dir, &event, false), DENEB_SD_LOG_UNCONFIRMED, syncs == 2);
     assert(contains(CURRENT, "event=log_open"));
     EXPECT_AFTER(fail_sync = syncs = 0, !deneb_diagnostics_write_sd_record(dir, &event, false) && !syncs);
@@ -320,10 +316,8 @@ WRAP_HOST_CALL(ssize_t, sendmsg, int fd, const struct msghdr *msg, int flags)
     return __real_sendmsg(fd, msg, flags);
 }
 
-WRAP_HOST_CALL(int, socketpair, int domain, int type, int protocol, int *fds)
-{
-    COUNT_EVENT(starts, return fail_queue ? -1 : __real_socketpair(domain, type, protocol, fds));
-}
+INTERCEPT_CALL(int, socketpair, (int domain, int type, int protocol, int *fds), (domain, type, protocol, fds),
+    COUNT_EVENT(starts, RETURN_ERROR_IF(fail_queue, -1)))
 
 static unsigned receipt_checks, motion_opens, status_runs;
 static const char *blocked_reason;
@@ -386,8 +380,7 @@ static void service_shutdown(void)
     assert(service_main(1, argv) == 1 && !deneb_sd_log_running());
     assert(!receipt_checks && !motion_opens && !status_runs);
     assert(!fflush(stderr) && contains("startup", "build plate record unavailable"));
-    assert(!mkdir("settings", 0700));
-    assert(!close(open("settings/plate-occupied", O_CREAT | O_EXCL | O_WRONLY, 0600)));
+    EXPECT_RESULT(mkdir("settings", 0700), 0, !close(open("settings/plate-occupied", O_CREAT | O_EXCL | O_WRONLY, 0600)));
     blocked_reason = "Controller firmware verification unavailable";
     check_blocked_start(argv);
     assert(!fflush(stderr) && contains("startup", "diagnostics unavailable at startup"));
@@ -404,8 +397,7 @@ static void service_shutdown(void)
     receipt = fopen("receipt", "w");
     CHECK_THEN(receipt && fprintf(receipt, "%s\nextra", digest) == 70 && !fclose(receipt), check_blocked_start(argv));
     assert(!truncate("receipt", 65) && !rename("receipt", "actual") && !symlink("actual", "receipt"));
-    check_blocked_start(argv);
-    assert(!unlink("receipt") && !rename("actual", "receipt"));
+    EXPECT_AFTER(check_blocked_start(argv), !unlink("receipt") && !rename("actual", "receipt"));
     /* A receipt matching a different image cannot stand in for the
      * pinned firmware that the installed verifier actually checks. */
     blocked_reason = "Controller firmware differs from the pinned image";
@@ -420,8 +412,7 @@ static void service_shutdown(void)
     EXPECT_AFTER(blocked_reason = NULL, service_main(1, argv) == -1 && motion_opens == 1 && !deneb_sd_log_running());
     /* Recheck the receipt on every restart, including after a valid boot. */
     CHECK_THEN(!rename("receipt", "removed"), blocked_reason = "No matching controller firmware receipt");
-    check_blocked_start(argv);
-    assert(!rename("removed", "receipt"));
+    EXPECT_AFTER(check_blocked_start(argv), !rename("removed", "receipt"));
     CHECK_THEN(!unlink("settings/plate-occupied") && !rmdir("settings"), blocked_reason = NULL);
     fail_queue = false;
     EXPECT_AFTER(ready = false, !deneb_diagnostics_log_open(NULL));
@@ -727,8 +718,7 @@ int main(void)
         off_t original = bytes(slots[i]);
         enum { TAIL_READ, COPY, RENAME };
         for (int fault = TAIL_READ; fault <= RENAME; ++fault) {
-            fail_tail_read = fault == TAIL_READ;
-            interrupt_copy = fault == COPY;
+            SAMPLE_PAIR(fail_tail_read, fault == TAIL_READ, interrupt_copy, fault == COPY);
             fail_move = fault == RENAME ? 2 : 0;
             assert(!attempt() && !fail_tail_read && !interrupt_copy && !fail_move);
             assert(bytes(slots[i]) == original && contains(slots[i], "old record"));
@@ -788,8 +778,7 @@ int main(void)
     EXPECT_RANGE(size_t, i, 0, 2, !stat(slots[i], &pinned[i]));
     /* Fail staging, each rename, and each sync through publication. */
     for (unsigned step = 0; step <= 6; ++step) {
-        fail_write = step == 0;
-        fail_move = step <= 3 ? step : 0;
+        SAMPLE_PAIR(fail_write, step == 0, fail_move, step <= 3 ? step : 0);
         syncs = 0;
         EXPECT_OVERRIDE(fail_sync, step > 3 ? step - 3 : 0, 0, !attempt() && !fail_move && syncs >= fail_sync);
         fail_write = false;

@@ -52,8 +52,7 @@ static int fake_uci(int argc, char **argv)
 {
     assert(argc == 4 && strcmp(argv[0], "uci") == 0);
     assert(strcmp(argv[1], "-q") == 0 && strcmp(argv[2], "get") == 0);
-    assert(strcmp(argv[3], "ultimaker.option.cluster_id") == 0);
-    put_text("uci-calls", "a", ".");
+    CHECK_THEN(strcmp(argv[3], "ultimaker.option.cluster_id") == 0, put_text("uci-calls", "a", "."));
     return access("binding", F_OK) == 0 ? 0 : 1;
 }
 
@@ -67,11 +66,9 @@ static void release_live_report(void)
     live_report = -1;
 }
 
-static void publish_status(const char *contents)
-{
-    release_live_report();
-    put(DF_STATUS_FILE, contents);
-}
+FIXTURE_SEQUENCE(void publish_status(const char *contents), contents,
+    release_live_report(),
+    put(DF_STATUS_FILE, contents))
 
 static void write_live_report(void)
 {
@@ -130,8 +127,7 @@ static void check_connect_timeout(void)
     run_worker = false;
     DRIVE_VALUE(launch_result, 0, send_click(disconnect_button));
     EXPECT_CLICK(confirm_button, bridge_is_busy());
-    publish_status("state=disconnected\n");
-    assert(!rmdir(DF_LOCK_DIR));
+    EXPECT_AFTER(publish_status("state=disconnected\n"), !rmdir(DF_LOCK_DIR));
     EXPECT_AFTER(refresh_status(), label_reads(status_label, locale_get("digital_factory.status_disconnected")));
     assert(!unlink("bridge") && !unlink(DF_STATUS_FILE));
 }
@@ -203,8 +199,7 @@ int main(int argc, char **argv)
     expect_status(1500, false, false, locale_get("digital_factory.request_running"), 1);
     EXPECT_REPORT("state=enter_pin\n", 1700, false, false, "Request unconfirmed", 1);
     assert(strcmp(lv_label_get_text(info_label), "Enter in Digital Factory"));
-    publish_status("accepted=1 state=enter_pin pin=4321\r\nstate=connected\n");
-    assert(rmdir(DF_LOCK_DIR) == 0);
+    EXPECT_AFTER(publish_status("accepted=1 state=enter_pin pin=4321\r\nstate=connected\n"), rmdir(DF_LOCK_DIR) == 0);
     EXPECT_AFTER(expect_status(2000, true, true, "PIN: 4321", 1), label_reads(info_label, "Enter in Digital Factory"));
     assert(label_reads(lv_obj_get_child(connect_button, 0), "Retry connection"));
     EXPECT_CLICK(connect_button, manual_commands == 2);

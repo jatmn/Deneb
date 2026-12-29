@@ -208,28 +208,24 @@ static void history_tests(const deneb_print_history_entry_t *entry)
     EXPECT_NEGATIVE(append_history(NORMAL, entry), fixture_missing(HISTORY));
     CHECK_THEN(READ_HISTORY(out) == DENEB_HISTORY_BLOCKED, check_file(CORRUPT "000000000000003f", "old history"));
     check_file(STAGE "000000000000003f.tmp", "partial");
-    assert(!unlink(CORRUPT "000000000000003f"));
-    assert(!append_history(NORMAL, entry));
+    EXPECT_RESULT(unlink(CORRUPT "000000000000003f"), 0, !append_history(NORMAL, entry));
     EXPECT_RESULT(READ_HISTORY(out), 0, strstr(out, entry->name));
     check_file(STAGE "000000000000003f.tmp", "partial");
     CHECK_THEN(!unlink(STAGE "000000000000003f.tmp") && !unlink(HISTORY), scratch_failure_tests(entry));
     WITH_OVERRIDE(fail_stage_lookup, true, false, scratch_failure_tests(entry));
-    assert(append_history(ADD_FILE, entry) < 0);
-    check_file(HISTORY, "[]");
-    assert(append_history(SWAP_FILE, entry) < 0);
-    check_file("saved", "[]");
-    check_file(HISTORY, "[]");
-    assert(!unlink("saved"));
-    assert(append_history(SWAP_STAGE, entry) < 0);
-    check_file(changed_path, "occupied");
-    check_file(HISTORY, "[]");
+    FOR_FIXTURE_ROWS(i, races, (const enum history_change), ADD_FILE, SWAP_FILE, SWAP_STAGE) {
+        assert(append_history(races[i], entry) < 0);
+        if (races[i] == SWAP_FILE) check_file("saved", "[]");
+        if (races[i] == SWAP_STAGE) check_file(changed_path, "occupied");
+        check_file(HISTORY, "[]");
+        EXPECT_WHEN(races[i] == SWAP_FILE, !unlink("saved"));
+    }
     /* A stale scratch name left by another attempt must not block us. */
     assert(!append_history(OTHER_WRITER, entry) && writer_finished);
     EXPECT_AFTER(check_file(changed_path, "occupied"), !unlink(changed_path) && !unlink(HISTORY));
 
     put_text(HISTORY, "wx", "unrelated");
-    assert(append_history(BLOCK_BACKUP, entry) < 0);
-    check_file(changed_path, "occupied");
+    CHECK_THEN(append_history(BLOCK_BACKUP, entry) < 0, check_file(changed_path, "occupied"));
     check_file(HISTORY, "unrelated");
     EXPECT_RESULT(unlink(changed_path), 0, !append_history(NORMAL, entry));
     find_one(CORRUPT "*");
@@ -261,8 +257,7 @@ static void history_tests(const deneb_print_history_entry_t *entry)
     assert(!append_history(NORMAL, entry));
     EXPECT_AFTER(history_slots(CORRUPT, "", true), !READ_HISTORY(out));
     AFTER_OK(unlink(HISTORY), put_text(HISTORY, "wx", "malformed"));
-    int both = DENEB_HISTORY_BLOCKED | DENEB_HISTORY_UNAVAILABLE;
-    assert(READ_HISTORY(out) == both);
+    FIXTURE_RESULT(int both, DENEB_HISTORY_BLOCKED | DENEB_HISTORY_UNAVAILABLE, READ_HISTORY(out) == both);
     EXPECT_FLAG(truncate(HISTORY, DENEB_PRINT_HISTORY_MAX_BYTES + 1), false, READ_HISTORY(out) == both);
     EXPECT_AFTER(history_slots(CORRUPT, "", false), READ_HISTORY(out) == DENEB_HISTORY_UNAVAILABLE);
 }
@@ -469,8 +464,7 @@ static void profile_publication_tests(void)
         {0, 0, false}, {4, 2, false}, {5, 1, true}
     ) {
         int count = 0;
-        fail_sync = attempts[i].fail_at;
-        ready = fail_sync != 0;
+        SAMPLE_PAIR(fail_sync, attempts[i].fail_at, ready, fail_sync != 0);
         int rc = deneb_material_catalog_import_tree("usb", DENEB_MATERIAL_CATALOG_DIR, 1, &count);
         assert(attempts[i].uncertain ? rc == DENEB_MATERIAL_UNCONFIRMED : rc < 0);
         assert(count == attempts[i].imported && !readers && !fail_sync);
@@ -514,8 +508,7 @@ int main(void)
     assert(append_history(NORMAL, &entry));
     EXPECT_TRANSITION(save_profile(1), READ_HISTORY(out), !strcmp(out, "[]") && !readers);
     EXPECT_AFTER(ready = true, deneb_print_history_append_entry("other", &entry));
-    leased_history_tests(&entry);
-    assert(!append_history(NORMAL, &entry));
+    EXPECT_AFTER(leased_history_tests(&entry), !append_history(NORMAL, &entry));
     CHECK_THEN(!save_profile(1), catalog_response_tests());
     entry.name = "next.gcode";
     EXPECT_AFTER(removed = true, append_history(NORMAL, &entry));

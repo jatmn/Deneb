@@ -22,8 +22,7 @@ int __wrap_deneb_serial_open(deneb_serial_transport_t *serial, const char *devic
 {
     opens++;
     memset(serial, 0, sizeof(*serial));
-    serial->fd = next_fd;
-    next_fd = -1;
+    SAMPLE_PAIR(serial->fd, next_fd, next_fd, -1);
     return serial->fd < 0 ? -1 : 0;
 }
 

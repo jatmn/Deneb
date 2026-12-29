@@ -81,10 +81,8 @@ CHECKED_RESPONSE(bool, deneb_sd_confirm_action, (const deneb_sd_lease_t *lease, 
 
 COUNTED_RESPONSE(int, deneb_sd_acquire_ready, (deneb_sd_lease_t *lease), ready_attempts, acquire(lease))
 
-void deneb_sd_release(deneb_sd_lease_t *lease)
-{
-    EXPECT_WHEN(lease->lock >= 0, !close(lease->lock));
-}
+STUB_CALLBACK(deneb_sd_release, (deneb_sd_lease_t *lease), lease,
+    EXPECT_WHEN(lease->lock >= 0, !close(lease->lock)))
 
 STUB_RESPONSE(deneb_sd_state_t, deneb_sd_inspect, (deneb_sd_info_t *out, bool deep),
     FIXTURE_REPLY(!out && !deep, storage))
@@ -535,8 +533,7 @@ int main(void)
         EXPECT_AFTER(strcpy(req.authorization, "Bearer invalid"), start_upload(pair[0], &req, "partial", 7) == -3);
         CHECK_THEN(ready_attempts == before + 1 && !find_upload(pair[0]), storage = DENEB_SD_MISSING);
         EXPECT_AFTER(strcpy(req.authorization, "Bearer fixture"), start_upload(pair[0], &req, "partial", 7) == -2);
-        close_fixture_pair(pair);
-        assert(!enroll_attempts && ready_attempts == before + 2);
+        EXPECT_AFTER(close_fixture_pair(pair), !enroll_attempts && ready_attempts == before + 2);
     }
 #ifdef DENEB_IMAGE_ADMIN
     /* Printing a saved file again never accepts a first card either. */

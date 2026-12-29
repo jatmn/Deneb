@@ -80,12 +80,9 @@ static const struct command_reply cases[] = {
 #include "../src/api_print_job.c"
 
 /* Borrow the published pixels only for the synchronous getter assertion. */
-void api_http_set_body(http_response_t *resp, const char *data, size_t len)
-{
-    assert(published_preview && data == (const char *)published_preview->bmp);
-    CHECK_THEN(len == sizeof(published_preview->bmp), resp->body = (char *)published_preview->bmp);
-    resp->body_len = len;
-}
+STUB_CALLBACK(api_http_set_body, (http_response_t *resp, const char *data, size_t len),
+    resp && published_preview && data == (const char *)published_preview->bmp && len == sizeof(published_preview->bmp),
+    INPUT_STEP(resp->body, (char *)published_preview->bmp, resp->body_len = len))
 
 static void expect_preview(const char *uuid, bool available)
 {
@@ -322,24 +319,18 @@ static void publish_manual_until(void *pub, deneb_manual_state_t manual_state)
 }
 
 /* Print job summaries read the configured nozzle diameter. */
-void deneb_print_profile_read_loaded_nozzle_id(char *out, size_t out_sz)
-{
-    snprintf(out, out_sz, "0.4");
-}
+STUB_CALLBACK(deneb_print_profile_read_loaded_nozzle_id, (char *out, size_t out_sz), !out_sz || out,
+    snprintf(out, out_sz, "0.4"))
 
 STUB_CALLBACK(deneb_print_profile_read_loaded_cluster_material_guid, (char *out, size_t size), size, out[0] = '\0')
 
-void deneb_print_profile_material_details(const char *guid STUB_UNUSED, deneb_material_record_t *out)
-{
-    memset(out, 0, sizeof(*out));
-}
+STUB_CALLBACK(deneb_print_profile_material_details, (const char *guid STUB_UNUSED, deneb_material_record_t *out),
+    out,
+    memset(out, 0, sizeof(*out)))
 
 /* The Jobs handler uses this only for HTTP errors. */
-void api_http_set_body_str(http_response_t *resp, const char *str)
-{
-    resp->body = strdup(str);
-    resp->body_len = strlen(str);
-}
+STUB_CALLBACK(api_http_set_body_str, (http_response_t *resp, const char *str), resp && str,
+    CHECK_THEN((resp->body = strdup(str)), resp->body_len = strlen(str)))
 
 static char *get_jobs_body(void)
 {
@@ -616,11 +607,9 @@ static void test_job_warning(void *pub, uint64_t *previous)
 }
 
 /* Fill a field with characters that each need two bytes on the wire. */
-static void fill_quotes(char *field, size_t size)
-{
-    memset(field, '"', size - 1);
-    field[size - 1] = '\0';
-}
+FIXTURE_SEQUENCE(void fill_quotes(char *field, size_t size), field && size,
+    memset(field, '"', size - 1),
+    field[size - 1] = '\0')
 
 static void test_long_status_event(void *pub, uint64_t *previous)
 {
@@ -659,8 +648,7 @@ static void test_long_status_event(void *pub, uint64_t *previous)
     expect_string(json, "error_detail", 128, filename);
     READ_STATUS_SNAPSHOT(response);
     response.profile.material_guid = DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID;
-    char rest[DENEB_PRINTER_ROOT_CAP];
-    assert(render_root(&response, rest) >= 2048);
+    FIXTURE_OUTPUT(char rest[DENEB_PRINTER_ROOT_CAP], render_root(&response, rest) >= 2048);
     EXPECT_FRAGMENTS(rest, "\"nozzle_temp_missing\":true,", "\"bed_temp_missing\":true,");
     expect_string(rest, "error_detail", 128, filename);
     expect_string(rest, "flow_last_response", 128, filename);
@@ -913,8 +901,7 @@ static void check_fault_help(const char *er, const char *advice)
 {
     char event[STATUS_EVENT_CAP], rest[DENEB_PRINTER_ROOT_CAP];
     READ_STATUS_SNAPSHOT(response);
-    assert(serialize_status_event(event));
-    render_root(&response, rest);
+    CHECK_THEN(serialize_status_event(event), render_root(&response, rest));
     FOR_EACH_TEXT(view, event + strlen("data: "), rest) {
         EXPECT_FLAG(!strstr(view, "\"error_advice\":"), !advice, !strstr(view, "\"error_code\":") == !er);
         if (advice)
@@ -1264,8 +1251,7 @@ static void test_pending_recovery(void)
     assert(backend_stop_print() == 0 && backend_is_stop_print_inflight());
     assert(fixture_missing(DENEB_PENDING_JOB_PATH));
 #endif
-    assert(!pthread_join(thread, NULL));
-    close_rpc_socket();
+    AFTER_OK(pthread_join(thread, NULL), close_rpc_socket());
     EXPECT_RESULT(zmq_close(peer), 0, unlink(DENEB_PENDING_JOB_PATH ".lock") == 0);
 }
 

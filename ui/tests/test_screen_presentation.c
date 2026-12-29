@@ -258,8 +258,7 @@ int backend_send_command(const char *verb, const char *payload)
     unsigned i = material_sends;
     uint64_t request = (UINT64_C(1) << 63) + material_requests;
     COUNT_EVENT(material_sends, assert(material_sends == material_requests && !strcmp(verb, "MACRO")));
-    material_move_t move = i < sizeof(moves) / sizeof(*moves) ? moves[i] : pending_move;
-    assert(move.action);
+    FIXTURE_RESULT(material_move_t move, i < sizeof(moves) / sizeof(*moves) ? moves[i] : pending_move, move.action);
     EXPECT_WHEN(pending_move.action && i < sizeof(moves) / sizeof(*moves), !strcmp(move.action, pending_move.action) &&
                 move.target == pending_move.target && move.previous == pending_move.previous);
     pending_move.action = NULL;
@@ -364,8 +363,7 @@ static void show_steps(bool load)
     char *steps = fixture_text(400, "%s\n%s\n%s", locale_get(keys[load][0]),
                                     locale_get(keys[load][1]), locale_get(keys[load][2]));
     unsigned sent = material_requests;
-    lv_obj_t *button = visible_button(name);
-    lv_obj_update_layout(button);
+    lv_obj_t *button = laid_out(visible_button(name));
     int32_t x = lv_obj_get_x(button);
     for (int round = 0; round < 2; ++round) {
         CHECK_THEN(!visible_label(steps), click(name));
@@ -407,8 +405,7 @@ static void check_lan_heights(void)
             deneb_remote_attempt("/api/v1/print_job", "POST", true);
         tick_count(3);
         lv_obj_t *item = require_visible(n ? "Job POST" : locale_get("lan.empty"));
-        lv_obj_t *list = lv_obj_get_parent(n ? lv_obj_get_parent(item) : item);
-        lv_obj_update_layout(list);
+        lv_obj_t *list = laid_out(lv_obj_get_parent(n ? lv_obj_get_parent(item) : item));
         FIXTURE_RESULT(lv_area_t area, widget_bounds(list), area.y2 == 231 && lv_obj_get_scroll_bottom(list) <= 0);
         FIXTURE_RESULT(int row, n ? lv_obj_get_height(lv_obj_get_parent(item)) : 25, row >= 25 && row <= 34);
     }
@@ -718,11 +715,10 @@ static void check_row(const char *type, const char *loaded, const char *target)
     assert(lv_obj_get_x(right) == lv_obj_get_x(require_visible("File requires")));
 }
 
-static void open_conflict(const char *type, const char *loaded, const char *target)
-{
-    screen_mgr_push(&screen_print_conflict);
-    check_row(type, loaded, target);
-}
+FIXTURE_SEQUENCE(void open_conflict(const char *type, const char *loaded, const char *target),
+    type && loaded && target,
+    screen_mgr_push(&screen_print_conflict),
+    check_row(type, loaded, target))
 
 static void settings_hold(const char *selected, const char *nozzle)
 {
@@ -732,11 +728,9 @@ static void settings_hold(const char *selected, const char *nozzle)
     fixture_format(nozzle_guid, "%s", nozzle);
 }
 
-static void open_material_action(const char *selected, const char *older, const char *action)
-{
-    settings_hold(selected, older);
-    tap_key(action);
-}
+FIXTURE_SEQUENCE(void open_material_action(const char *selected, const char *older, const char *action), action,
+    settings_hold(selected, older),
+    tap_key(action))
 
 static void queue_with_material(const char *selected, const char *held, int tracker,
                                 const char *first, const char *second)
@@ -750,6 +744,10 @@ static const char *const panel_languages[] = {"de", "fr", "nl", "zh-Hans", "en-p
 /* Inject the dispatch or cleanup outcome before answering this job. */
 #define EXPECT_ANSWER(field, value, label, effect) \
     EXPECT_SCREEN(INPUT_STEP(field, value, click(label)), effect)
+
+FIXTURE_READING(lv_obj_t *scrolling_material(const char *name),
+    FIXTURE_RESULT(lv_obj_t *label, require_visible(name), lv_label_get_long_mode(label) == LV_LABEL_LONG_MODE_SCROLL_CIRCULAR),
+    FIXTURE_REPLY(lv_obj_get_height(label) == lv_font_get_line_height(&deneb_font_12), label))
 
 /* A network job for the selected material, which nobody has confirmed */
 static void check_unconfirmed_conflict(void)
@@ -810,12 +808,8 @@ static void check_unconfirmed_conflict(void)
     queue_with_material(imported_guid, "", 5, nozzle, named);
     EXPECT_OPEN(screen_print_conflict, visible_label("Unknown"));
     check_row("Material", imported_name, longest);
-    for (int side = 0; side < 2; ++side) {
-        lv_obj_t *moving = require_visible(side ? longest : imported_name);
-        assert(lv_label_get_long_mode(moving) == LV_LABEL_LONG_MODE_SCROLL_CIRCULAR);
-        assert(lv_obj_get_height(moving) == lv_font_get_line_height(&deneb_font_12));
-    }
-    screen_mgr_pop();
+    lv_obj_t *installed = scrolling_material(imported_name);
+    CHECK_THEN(installed != scrolling_material(longest), screen_mgr_pop());
     queue_with_material(pla_guid, pla_guid, 5, unconfirmed_pla, NULL);
     unsigned previous = starts;
     open_conflict("Material", "Unknown", "Generic PLA");
@@ -925,8 +919,7 @@ static void test_print_conflict(void)
 
     queue_fixture(2, nozzle, material);
     open_conflict("Material", "Generic PLA", "PETG");
-    check_row("Nozzle", "0.4 mm", "0.6 mm");
-    assert(visible_label("Test.gcode"));
+    EXPECT_AFTER(check_row("Nozzle", "0.4 mm", "0.6 mm"), visible_label("Test.gcode"));
     lv_area_t bounds = widget_bounds(visible_button("Continue Anyway"));
     assert(bounds.y2 < 240 && bounds.x2 < 320 && bounds.y1 > 160);
     queue_fixture(2, material, NULL);
@@ -1194,9 +1187,7 @@ static void check_material_change(void)
         open_material_action(imported ? imported_guid : longest->guid, "", "material.load_change");
         complete_load(imported ? imported_temp : longest->print_temp_c);
         EXPECT_SCREEN(look_up_again(), asks_for(name));
-        lv_obj_t *label = require_visible(name);
-        assert(lv_label_get_long_mode(label) == LV_LABEL_LONG_MODE_SCROLL_CIRCULAR);
-        assert(lv_obj_get_height(label) == lv_font_get_line_height(&deneb_font_12));
+        lv_obj_t *label = scrolling_material(name);
         CHECK_THEN(imported || width <= lv_obj_get_content_width(label), click(LV_SYMBOL_LEFT));
     }
     assert(material_requests == 26 && nozzle_saves == 4);
@@ -1541,8 +1532,7 @@ static void check_change_before_start(void)
     EXPECT_AFTER(queue_fixture(9, unconfirmed_pla, NULL), print_conflict_has_pending());
     assert(deneb_pending_job_file_clear_default() == 0);
     EXPECT_SCREEN(click(LV_SYMBOL_LEFT), screen_mgr_depth() == 1);
-    starts = started;
-    allow_start = false;
+    SAMPLE_PAIR(starts, started, allow_start, false);
     *confirmed_guid = '\0';
 }
 
@@ -1614,14 +1604,12 @@ int main(int argc, char **argv)
            visible, covered, rebuilt_covered, rebuild, immediate, rebuilt_immediate);
 
     screen_mgr_pop();
-    card = DENEB_SD_CHANGED;
-    card_token = 123;
+    SAMPLE_PAIR(card, DENEB_SD_CHANGED, card_token, 123);
     DRIVE_VALUE(compatible, false, EXPECT_OPEN(screen_print, !active_label("storage.use")));
     assert(active_label("storage.reformat"));
     EXPECT_SCREEN(INPUT_STEP(compatible, true, tap_key("admin.format")), warnings == 1 && !card_accepts);
     EXPECT_SCREEN(tap_key("admin.format"), warnings == 2 && !card_accepts);
-    lv_obj_t *use = active_button("storage.use");
-    lv_obj_update_layout(use);
+    lv_obj_t *use = laid_out(active_button("storage.use"));
     lv_obj_t *row = lv_obj_get_parent(use);
     lv_obj_t *format = active_button("admin.format");
     assert(lv_obj_get_y2(row) < lv_obj_get_content_height(lv_obj_get_parent(row)));
@@ -1773,7 +1761,6 @@ int main(int argc, char **argv)
     check_diagnostics_usb_export();
     check_stale_mount();
     check_print_mount_on_close();
-    assert(!pending_move.action && material_sends == material_requests);
-    close_panel(display);
+    CHECK_THEN(!pending_move.action && material_sends == material_requests, close_panel(display));
     return 0;
 }

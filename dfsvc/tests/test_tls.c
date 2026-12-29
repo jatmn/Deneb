@@ -25,11 +25,9 @@ static int fixture_connect(mbedtls_net_context *net, const char *host,
     return mbedtls_net_connect(net, host, port, proto);
 }
 
-static int fixture_ca_file(mbedtls_x509_crt *chain, const char *path)
-{
-    assert(release_ca && !strcmp(path, "/etc/ssl/certs/ca-certificates.crt"));
-    return mbedtls_x509_crt_parse_file(chain, release_ca);
-}
+FIXTURE_READING(int fixture_ca_file(mbedtls_x509_crt *chain, const char *path),
+    assert(release_ca && !strcmp(path, "/etc/ssl/certs/ca-certificates.crt")),
+    mbedtls_x509_crt_parse_file(chain, release_ca))
 
 static int fixture_ssl_read(mbedtls_ssl_context *ssl, unsigned char *buf, size_t len);
 static int fixture_ssl_check_pending(const mbedtls_ssl_context *ssl);
@@ -123,10 +121,8 @@ static unsigned retry_reads;
 static ws_client_t *retry_client;
 static bool reject_upgrade;
 
-static bool fixture_upgrade_header_is_text(const char *header, size_t length)
-{
-    return !reject_upgrade && ws_upgrade_header_is_text(header, length);
-}
+FIXTURE_PROBE(bool fixture_upgrade_header_is_text(const char *header, size_t length),
+    !reject_upgrade && ws_upgrade_header_is_text(header, length))
 
 static int fixture_ssl_read(mbedtls_ssl_context *ssl, unsigned char *buf, size_t len)
 {
@@ -213,8 +209,7 @@ static void serve_websocket(test_tls_server_t *server)
                 "Accept-Encoding: identity\r\nConnection: close\r\n\r\n"));
             FIXTURE_RESULT(const char *data, server->release_reply, strlen(data) >= 10);
             send_record(&ssl, data, 10);
-            send_record(&ssl, data + 10, strlen(data) - 10);
-            assert(!mbedtls_ssl_close_notify(&ssl));
+            EXPECT_AFTER(send_record(&ssl, data + 10, strlen(data) - 10), !mbedtls_ssl_close_notify(&ssl));
             goto done;
         }
         const char key_header[] = "Sec-WebSocket-Key: ";
@@ -245,8 +240,7 @@ static void serve_websocket(test_tls_server_t *server)
                 "\x01\x08{\"type\":" "\x8a\x00" "\x80\x16\"connection_response\"}" "\x8a\x00\x8a\x00";
             uint8_t traffic[2 * PONGS + sizeof(confirm) - 1];
             for (size_t i = 0; i < 2 * PONGS; i += 2) {
-                traffic[i] = 0x8a;
-                traffic[i + 1] = 0;
+                SAMPLE_PAIR(traffic[i], 0x8a, traffic[i + 1], 0);
             }
             memcpy(traffic + 2 * PONGS, confirm, sizeof(confirm) - 1);
             send_record(&ssl, traffic, sizeof(traffic));
@@ -257,8 +251,7 @@ static void serve_websocket(test_tls_server_t *server)
                  * operator disconnects. Keep the socket quiet until close. */
                 uint8_t frames[] = "\x81\x02" "00" "\x81\x00" "{\"type\":\"connection_response\"}";
                 frames[2] = '0' + server->cycle / 10;
-                frames[3] = '0' + server->cycle % 10;
-                frames[5] = sizeof(frames) - 1 - 6;
+                SAMPLE_PAIR(frames[3], '0' + server->cycle % 10, frames[5], sizeof(frames) - 1 - 6);
                 send_record(&ssl, frames, sizeof(frames) - 1);
                 expect_client_control(&ssl, 0x8);
                 goto done;
@@ -359,8 +352,7 @@ static void check_confirmation(ws_client_t *client, unsigned budget_ms)
         /* A connected report belongs to the session until disconnect. */
         EXPECT_AFTER(write_status_file(DF_STATE_DISCONNECTED, ""), !unlink(DF_STATUS_FILE));
     }
-    session_ms = 0;
-    client->read_deadline_ms = deadline;
+    SAMPLE_PAIR(session_ms, 0, client->read_deadline_ms, deadline);
     assert(!zmq_close(pub) && !zmq_ctx_term(ctx));
 }
 
@@ -369,8 +361,7 @@ static void assert_idle_retries(ws_client_t *client, char *message, size_t cap)
     retry_client = client;
     FOR_FIXTURE_ROWS(i, retries, (static const int), MBEDTLS_ERR_SSL_WANT_READ, MBEDTLS_ERR_SSL_WANT_WRITE,
                                   MBEDTLS_ERR_SSL_RECEIVED_NEW_SESSION_TICKET) {
-        retry_reads = 0;
-        first_retry = retries[i];
+        SAMPLE_PAIR(retry_reads, 0, first_retry, retries[i]);
         EXPECT_RESULT(ws_read_text(client, message, cap), WS_READ_IDLE, retry_reads == 2);
     }
     first_retry = 0;
@@ -430,8 +421,7 @@ static void assert_release_command(const test_tls_server_t *server, const char *
     char output[64];
     ssize_t count = read(channel[0], output, sizeof(output));
     assert(!close(channel[0]));
-    const char *expected = server->release_output;
-    assert((result == 0) == (expected != NULL));
+    FIXTURE_RESULT(const char *expected, server->release_output, (result == 0) == (expected != NULL));
     assert(count == (expected ? (ssize_t)strlen(expected) : 0));
     EXPECT_WHEN(expected, !memcmp(output, expected, count));
 }
@@ -469,12 +459,10 @@ static void assert_connection(test_tls_server_t *server, const char *host,
         goto finished;
     }
     ws_client_t client;
-    count_upgrade_reads = true;
-    upgrade_reads = 0;
+    SAMPLE_PAIR(count_upgrade_reads, true, upgrade_reads, 0);
     reject_upgrade = server->reject_upgrade;
     int rc = ws_connect(&client, &url, ca_directory);
-    reject_upgrade = false;
-    count_upgrade_reads = false;
+    SAMPLE_PAIR(reject_upgrade, false, count_upgrade_reads, false);
     bool connected = client.connected;
     bool expect_connected = server->expect_success && !server->reject_upgrade && !server->unavailable;
     assert((rc == 0) == expect_connected && connected == expect_connected);

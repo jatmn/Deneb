@@ -129,8 +129,7 @@ const char *backend_zmq_get_status_event(size_t *len, uint64_t *revision)
 {
     snapshot_requests++;
     if (!status_event[0]) return NULL;
-    *len = strlen(status_event);
-    *revision = status_revision;
+    SAMPLE_PAIR(*len, strlen(status_event), *revision, status_revision);
     return status_event;
 }
 

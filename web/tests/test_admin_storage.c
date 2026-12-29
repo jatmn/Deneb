@@ -207,8 +207,7 @@ int main(void)
     int upload = hold_exclusive(open(DENEB_PRINT_JOB_SPOOL_NAME, O_RDONLY | O_DIRECTORY));
     EXPECT_AFTER(check_storage(258, "{\"free_bytes\":0}"), !access(LEFTOVER "/job", F_OK) && !close(upload));
     check_storage(258, "{\"free_bytes\":8192}");
-    assert(access(LEFTOVER, F_OK) && !rmdir(DENEB_PRINT_JOB_SPOOL_NAME));
-    finish_workdir("..", root, NULL);
+    CHECK_THEN(fixture_missing(LEFTOVER) && !rmdir(DENEB_PRINT_JOB_SPOOL_NAME), finish_workdir("..", root, NULL));
     WITH_OVERRIDE(stat_error, true, false, check_storage(258, NULL));
     FOR_FIXTURE_ROWS(i, refusals, (const int),
         DENEB_SD_LEASE_ABSENT, DENEB_SD_LEASE_UNAVAILABLE, DENEB_SD_LEASE_READ_ONLY)

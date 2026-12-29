@@ -80,15 +80,6 @@ static void check_job(fake_connect_t *f, deneb_print_service_t *svc, const finis
     assert(!f->target[0] && !f->target[1]);
 }
 
-static void check_finish(finish_case_t c)
-{
-    fake_connect_t f;
-    deneb_print_service_t svc;
-    fake_start(&f, &svc);
-    DRIVE_VALUE(f.idle_loss, 19, check_job(&f, &svc, &c));
-    fake_stop(&f, &svc);
-}
-
 /* The next job homes, so what the last one did to the origin is gone. */
 static void check_next_job(void)
 {
@@ -169,8 +160,13 @@ int main(void)
         /* As Cura ends a file: the nozzle cools before the last moves end. */
         {.x = 110, .y = 105, .nozzle = 205, .after = "M104 S0\n", .kept = true},
         {.x = 110, .y = 105, .nozzle = 215, .after = "M104 S0\n"},
-    )
-        check_finish(cases[i]);
+    ) {
+        fake_connect_t f;
+        deneb_print_service_t svc;
+        fake_start(&f, &svc);
+        DRIVE_VALUE(f.idle_loss, 19, check_job(&f, &svc, &cases[i]));
+        fake_stop(&f, &svc);
+    }
     check_next_job();
     for (double flow = 80; flow <= 120; flow += 20) {
         check_stop(210, 0, flow);

@@ -313,8 +313,7 @@ static void fake_take(fake_connect_t *f, const char *line)
     f->taken++;
     f->heard_ms = fake_now_ms;
     if (strcmp(line, "M105") && strcmp(line, "M114") && strcmp(line, "M115")) {
-        assert(f->count < sizeof(f->log) / sizeof(f->log[0]));
-        fixture_format(f->log[f->count++], "%s", line);
+        CHECK_THEN(f->count < sizeof(f->log) / sizeof(f->log[0]), fixture_format(f->log[f->count++], "%s", line));
     }
     if (!strncmp(line, "M203", 4))
         (void)fake_word(line, 'E', &f->feeder_limit);

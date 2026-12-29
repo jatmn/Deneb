@@ -58,11 +58,9 @@ static void wait_readback(int expected, bool warning)
             melody ? deneb_startup_sound_enabled() : deneb_touch_sound_enabled()) == expected);
 }
 
-static void choose_and_check(const char *option, int expected, bool warning)
-{
-    tap_key(option);
-    wait_readback(expected, warning);
-}
+FIXTURE_SEQUENCE(void choose_and_check(const char *option, int expected, bool warning), option,
+    tap_key(option),
+    wait_readback(expected, warning))
 
 static void open_page(const char *key)
 {
@@ -77,11 +75,9 @@ static void open_page(const char *key)
     EXPECT_SCREEN(tap_enabled(row), showing(key));
 }
 
-static void open_and_check(const char *key, int expected)
-{
-    open_page(key);
-    wait_readback(expected, false);
-}
+FIXTURE_SEQUENCE(void open_and_check(const char *key, int expected), key,
+    open_page(key),
+    wait_readback(expected, false))
 
 static void reopen_page(int expected)
 {
@@ -127,8 +123,7 @@ int main(int argc, char **argv)
     char *dir = fixture_workdir("sound-settings");
     assert(argc == 2 && !symlink(argv[1], "locales"));
     assert(!mkdir("tmp", 0700) && !mkdir("etc", 0700) && !mkdir("etc/deneb", 0700));
-    lv_display_t *display = create_panel();
-    setup_test_display(display, finish_frame);
+    lv_display_t *display = setup_test_display(create_panel(), finish_frame);
     AFTER_OK(locale_init("en"), open_test_screen(&screen_settings));
     EXPECT_AND_POP(open_and_check("settings.startup_sound", 0), access(STARTUP, F_OK));
     EXPECT_SCREEN(open_and_check("settings.touch_sound", 0), !writes && access(RECORD, F_OK));

@@ -108,11 +108,9 @@ static const char *listed_id(void)
     return FIXTURE_REPLY(strspn(id, "0123456789abcdef") == 64 && id[64] == '"', id);
 }
 
-static void select_job(char arg[194], const char *name)
-{
-    request(LIST, "0\nParts/青", 0);
-    checked_text(arg, 194, "%.64s\nParts/青/%s", listed_id(), name);
-}
+FIXTURE_SEQUENCE(void select_job(char arg[194], const char *name), arg && name,
+    request(LIST, "0\nParts/青", 0),
+    checked_text(arg, 194, "%.64s\nParts/青/%s", listed_id(), name))
 
 static void expect_full_page(const char *field, bool more)
 {

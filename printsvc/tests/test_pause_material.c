@@ -398,7 +398,7 @@ static void test_cancelled(void)
         if (moment != WAITING) {
             EXPECT_UNSENT(action("set", 0), "busy");
             no_resume("material change in progress", DENEB_COMMAND_CHANGING);
-            EXPECT_AFTER((void)submit("PAUSE<{}"), !cancel());
+            EXPECT_RESULT(submit("PAUSE<{}"), -1, !cancel());
         } else if (i == MOMENTS) {
             assert(svc.status.manual_state == DENEB_MANUAL_COMPLETE && f.target[0] == 230);
             assert(!cancel() && svc.status.manual_state == DENEB_MANUAL_CANCELLING);

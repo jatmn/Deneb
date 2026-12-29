@@ -49,10 +49,8 @@ static pid_t serve_replies(const local_reply_t *replies, size_t count)
     struct sockaddr_un addr = {.sun_family = AF_UNIX, .sun_path = API_SOCKET_PATH};
     EXPECT_FLAG(server >= 0 && bind(server, (struct sockaddr *)&addr, sizeof(addr)) == 0, true, listen(server, 1) == 0);
     pid_t pid = fixture_fork();
-    if (pid != 0) {
-        close(server);
-        return pid;
-    }
+    if (pid != 0)
+        return FIXTURE_REPLY(!close(server), pid);
     alarm(6);
     for (size_t i = 0; i < count; i++) {
         const local_reply_t *reply = &replies[i];
@@ -100,7 +98,7 @@ static pid_t serve_replies(const local_reply_t *replies, size_t count)
         assert(socket_write_all(fd, "\r\n", 2) == 0);
         /* A declared oversize can be rejected before the peer sends its body. */
         (void)socket_write_all(fd, reply->body, body_size);
-        close(fd);
+        assert(!close(fd));
     }
     AFTER_OK(close(server), _exit(0));
 }
@@ -123,7 +121,7 @@ static void test_local_http(void)
     EXPECT_TEXT_FROM(out, 200, "\"idle\"", local_api_request, "GET", STATUS, NULL);
     EXPECT_TEXT_FROM(out, 409, "conflict", local_api_request, "PUT", ACTION, "resume");
     assert(local_api_request("GET", STATUS, NULL, out, 1) == 204 && !out[0]);
-    EXPECT_RESULT(local_api_request("GET", STATUS, NULL, out, 8), 200, strcmp(out, "1234567") == 0);
+    EXPECT_TEXT_RESULT(out, 200, "1234567", local_api_request("GET", STATUS, NULL, out, 8));
     assert(local_api_request("GET", STATUS, NULL, out, 8) == -1 && !out[0]);
     CHECK_THEN(local_api_request("GET", STATUS, NULL, TEXT_BUFFER(out)) == -1 && !out[0], finish_replies(pid));
 }
@@ -145,8 +143,7 @@ static void test_coalesced_reply(bool close_writer)
 
 static void make_array(char *out, size_t length, char fill)
 {
-    out[0] = '[';
-    out[1] = '"';
+    SAMPLE_PAIR(out[0], '[', out[1], '"');
     memset(out + 2, fill, length - 4);
     memcpy(out + length - 2, "\"]", 3);
 }
@@ -175,12 +172,11 @@ static void test_status_json(void)
     EXPECT_POSITIVE(snprintf(expected, sizeof(expected), format, "[]", "[1]"), strcmp(out, expected) == 0);
 
     size_t exact_jobs = sizeof(out) - 1 - 4095 -
-                        (size_t)snprintf(expected, sizeof(expected), format, "", "");
+                        (size_t)fixture_length(expected, format, "", "");
     make_array(printers, 4095, 'p');
     make_array(jobs, exact_jobs, 'j');
     status_reply(out, printers, jobs, NULL);
-    assert(snprintf(expected, sizeof(expected), format, jobs, printers) == sizeof(out) - 1);
-    assert(strcmp(out, expected) == 0);
+    EXPECT_RESULT(fixture_length(expected, format, jobs, printers), sizeof(out) - 1, !strcmp(out, expected));
 
     make_array(jobs, exact_jobs + 1, 'j');
     EXPECT_AFTER(status_reply(out, printers, jobs, "paused"), strstr(out, "\"status\":\"printing\""));
@@ -291,8 +287,7 @@ static void test_transfer_lifetime(void)
  * header intact for the per-case mask and write-size checks. */
 static char *capture_payload(size_t length)
 {
-    size_t mask = length < 126 ? 2 : 4;
-    assert(capture_size == length + mask + 4 && captured[0] == 0x81);
+    FIXTURE_RESULT(size_t mask, length < 126 ? 2 : 4, capture_size == length + mask + 4 && captured[0] == 0x81);
     assert(captured[1] == (0x80 | (length < 126 ? length : 126)));
     EXPECT_WHEN(length >= 126, ((size_t)captured[2] << 8 | captured[3]) == length);
     uint8_t *payload = captured + mask + 4;
@@ -369,8 +364,7 @@ static void test_masked_frames(void)
 static const char *check_action_status(bool success)
 {
     assert(capture_size > 6);
-    size_t len = capture_size - (captured[1] == 0xfe ? 8 : 6);
-    assert(len < 256);
+    FIXTURE_RESULT(size_t len, capture_size - (captured[1] == 0xfe ? 8 : 6), len < 256);
     char *response = capture_payload(len);
     EXPECT_AFTER(response[len] = 0, strstr(response, success ? "\"status\":\"success\"" : "\"status\":\"failed\""));
     return response;
@@ -506,10 +500,8 @@ static void test_printer_rename(void)
         for (int j = 0; j < 3; ++j) {
             EXPECT_AFTER(EXPECT_FILE_TEXT(packages[j], 8, i == 0 ? "new\n" : "old\n"), !unlink(packages[j]));
         }
-        char calls[512] = "";
-        FILE *log = fopen("calls", "a+");
-        assert(log && fread(calls, 1, sizeof(calls), log) == strlen(expected[i]));
-        EXPECT_STRING(calls, expected[i], !fclose(log) && !unlink("calls"));
+        EXPECT_FILE_TEXT("calls", 512, expected[i]);
+        assert(!unlink("calls"));
     }
     assert(!setenv("PATH", "/nonexistent", 1) && !unlink("uci") && !rmdir("config"));
 }

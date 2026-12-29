@@ -188,8 +188,7 @@ static void check_usb_kinds(void)
     EXPECT_TABLE(i, keys, strstr(text, locale_get(keys[i])));
     assert(label_reads(notice, locale_get("update.stock_warning")));
     assert(lv_color_eq(lv_obj_get_style_text_color(notice, 0), lv_color_hex(UI_COLOR_DANGER)));
-    check_update_text();
-    assert(!strstr(text, locale_get("update.signed")));
+    EXPECT_AFTER(check_update_text(), !strstr(text, locale_get("update.signed")));
     /* A valid signature is named on its own line, above every refused
      * kind, and the text still fits above the button. */
     int every = 6;

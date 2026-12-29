@@ -32,12 +32,8 @@ static atomic_int later;
 FIXTURE_CLOCK_OVERRIDE(CLOCK_BOOTTIME, true, 1000 + later)
 
 static atomic_bool hold, creating;
-WRAP_HOST_CALL(ssize_t, getrandom, void *buffer, size_t size, unsigned flags)
-{
-    creating = true;
-    SLEEP_WHILE(hold, 1000);
-    return __real_getrandom(buffer, size, flags);
-}
+INTERCEPT_CALL(ssize_t, getrandom, (void *buffer, size_t size, unsigned flags), (buffer, size, flags),
+    INPUT_STEP(creating, true, SLEEP_WHILE(hold, 1000)))
 
 static void tick(void)
 {
@@ -132,8 +128,7 @@ int main(int argc, char **argv)
 {
     char *dir = fixture_workdir("web-pair");
     assert(argc == 2 && !symlink(argv[1], "locales"));
-    lv_display_t *display = create_panel();
-    setup_test_display(display, finish_frame);
+    lv_display_t *display = setup_test_display(create_panel(), finish_frame);
     AFTER_OK(locale_init("en"), open_test_screen(&screen_admin));
 
     /* A code is of no use while the Web pages are off. */

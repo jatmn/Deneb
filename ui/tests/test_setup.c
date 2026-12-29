@@ -306,8 +306,7 @@ static void click(int index, const char *text)
 
 static void check_message(const char *text)
 {
-    lv_obj_t *body = caption_of(row_item(setup_page(), 1, 0));
-    assert(strstr(lv_label_get_text(body), text));
+    FIXTURE_RESULT(lv_obj_t *body, caption_of(row_item(setup_page(), 1, 0)), strstr(lv_label_get_text(body), text));
 }
 
 static void test_boot(void)
@@ -318,8 +317,7 @@ static void test_boot(void)
 
 static void check_setup_reformat(bool swap)
 {
-    lv_obj_t *row = child_at(setup_page(), 2);
-    WIDGET_PAIR(row, format, 0, use, 1);
+    WIDGET_PAIR(child_at(setup_page(), 2), format, 0, use, 1);
     FIXTURE_RESULT(lv_obj_t *caption, caption_of(format), label_reads(caption, locale_get("admin.format")));
     assert(lv_obj_get_width(caption) <= lv_obj_get_width(format));
     assert(lv_obj_get_x2(format) < lv_obj_get_x(use));
@@ -613,8 +611,7 @@ static void test_continue_once(void)
     AFTER_OK(chmod(DENEB_SETUP_DIR, 0777), click(-1, "Finish"));
     click(-2, "Continue once");
     EXPECT_RESULT(chmod(DENEB_SETUP_DIR, 0700), 0, !deneb_setup_active() && !setup_complete() && !deneb_setup_ready());
-    assert(showing("status"));
-    fresh_process("--defaults");
+    CHECK_THEN(showing("status"), fresh_process("--defaults"));
 }
 
 static void test_invalid_marker(void)

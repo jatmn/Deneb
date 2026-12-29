@@ -394,11 +394,9 @@ static void check_marker_exit(void)
     assert(!prctl(PR_SET_CHILD_SUBREAPER, 0));
 }
 
-static long long elapsed_ms(const struct timespec *start)
-{
-    FIXTURE_CLOCK(now, CLOCK_MONOTONIC);
-    return (now.tv_sec - start->tv_sec) * 1000LL + (now.tv_nsec - start->tv_nsec) / 1000000;
-}
+FIXTURE_READING(long long elapsed_ms(const struct timespec *start),
+    FIXTURE_CLOCK(now, CLOCK_MONOTONIC),
+    (now.tv_sec - start->tv_sec) * 1000LL + (now.tv_nsec - start->tv_nsec) / 1000000)
 
 static void check_scan(void)
 {
@@ -478,17 +476,11 @@ static void check_partition_table(void)
     assert(!close(fd));
 }
 
-static deneb_sd_state_t prepare_with_field(const char *path, const char *value)
-{
-    put(path, value);
-    return deneb_sd_prepare();
-}
+FIXTURE_READING(deneb_sd_state_t prepare_with_field(const char *path, const char *value),
+    put(path, value), deneb_sd_prepare())
 
-static deneb_sd_state_t prepare_with_cid(char digit)
-{
-    identity(CID, digit);
-    return deneb_sd_prepare();
-}
+FIXTURE_READING(deneb_sd_state_t prepare_with_cid(char digit),
+    identity(CID, digit), deneb_sd_prepare())
 
 static void check_inventory(void)
 {
@@ -773,8 +765,7 @@ static void check_maintenance(void)
     assert(!close(maintenance));
     /* A reset owner exited. Neither enrollment nor a ready-only upload
      * may use this otherwise healthy card until a new boot. */
-    assert(deneb_sd_prepare() == DENEB_SD_UNKNOWN);
-    assert(deneb_sd_acquire(&job) < 0 && job.lock == -1 && job.volume == -1);
+    EXPECT_RESULT(deneb_sd_prepare(), DENEB_SD_UNKNOWN, deneb_sd_acquire(&job) < 0 && job.lock == -1 && job.volume == -1);
     EXPECT_RESULT(deneb_sd_acquire_ready(&upload), DENEB_SD_LEASE_UNAVAILABLE, upload.lock == -1 && upload.volume == -1);
     assert(deneb_background_action_start(SD_LOCK, ":", "./tmp/test-log", &child) < 0);
     CHECK_AND_UNLINK(SD_LOCK, !child && deneb_background_action_running(SD_LOCK)); /* Simulate a fresh /tmp. */
@@ -1305,11 +1296,8 @@ static void await_setup(void)
 
 /* A caller stops waiting on its own clock, but the host may run the
  * device process late. Wait until that process stalls or is gone. */
-static bool await_stall(void)
-{
-    SLEEP_WHILE(!atomic_load(&io_test->stalled) && !format_io_idle(), 1000);
-    return atomic_load(&io_test->stalled);
-}
+FIXTURE_READING(bool await_stall(void),
+    SLEEP_WHILE(!atomic_load(&io_test->stalled) && !format_io_idle(), 1000), atomic_load(&io_test->stalled))
 
 static void expect_device_tag(const char expected[static 8])
 {
@@ -1320,11 +1308,8 @@ static void expect_device_tag(const char expected[static 8])
     assert(!memcmp(tag, expected, sizeof(tag)));
 }
 
-static void release_stall(void)
-{
-    io_test->release = true;
-    SLEEP_WHILE(!format_io_idle(), 1000);
-}
+FIXTURE_ACTION(void release_stall(void), io_test && io_test != MAP_FAILED,
+    INPUT_STEP(io_test->release, true, SLEEP_WHILE(!format_io_idle(), 1000)))
 
 /* After the table, a filesystem flush, marker write or marker flush
  * stalls. Each wait must end on time without reporting success. */
@@ -1696,8 +1681,7 @@ int main(void)
     check_mount();
     check_removed_card();
     check_format();
-    check_confirmed_format();
-    assert(!munmap(marker_gate, 2 * sizeof(*marker_gate)));
+    EXPECT_AFTER(check_confirmed_format(), !munmap(marker_gate, 2 * sizeof(*marker_gate)));
     assert(!chdir("..") && !nftw(tmp, clean, 8, FTW_DEPTH | FTW_PHYS));
     return 0;
 }

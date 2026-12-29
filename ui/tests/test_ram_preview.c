@@ -11,6 +11,7 @@ static void thumbnail_published(void);
 #include "settings_fixture.h"
 #include "tls_fixture.h"
 #include "usb_media.h"
+#include "admin_settings.h"
 #include "lvgl_fixture.h"
 
 #include <semaphore.h>
@@ -192,12 +193,8 @@ int deneb_ssh_running(void) { return 0; }
 int deneb_web_pages_enabled(void) { return 0; }
 /* The fixture has no Web service. Only a refused start is exercised. */
 static atomic_bool clock_set = true, time_arrives;
-bool deneb_web_pages_set(bool enabled)
-{
-    assert(enabled);
-    SAMPLE_WHEN(time_arrives, clock_set, true);
-    return false;
-}
+CHECKED_RESPONSE(bool, deneb_web_pages_set, (bool enabled), enabled,
+    SAMPLE_WHEN(time_arrives, clock_set, true), false)
 bool deneb_clock_is_set(void) { return clock_set; }
 extern const screen_ops_t screen_admin;
 extern const screen_ops_t screen_temp;
@@ -327,8 +324,7 @@ static void check_material_pages(void)
         write_profile("wx", fixture_text(64, "%08x-0000-0000-0000-000000000001", i), 1,
                       fixture_text(16, "Sample%02u", i < 16 ? i : 16), "PETG",
                       fixture_text(16, "Blue%02u", i == 32 ? 31 : i));
-    catalog_present = true;
-    fail_growth = true;
+    SAMPLE_PAIR(catalog_present, true, fail_growth, true);
     EXPECT_CLICK(reload, !fail_growth && has_text(list, "Generic") && has_text(list, locale_get("material.memory")));
     assert(!page_message("material.limit") && !has_text(list, locale_get("storage.unavailable")));
     /* Start with the first of the identically named colors selected. */
@@ -339,8 +335,7 @@ static void check_material_pages(void)
     EXPECT_CLICK(forward, has_text(controls, "2 / 2") && has_text(list, "Sample16"));
     assert(lv_obj_is_disabled(forward));
     EXPECT_CLICK(child_at(list, -2), lv_obj_is_hidden(controls) && has_text(list, "PETG"));
-    assert(!lv_obj_is_hidden(up) && has_text(heading, LV_SYMBOL_LEFT "  Sample16"));
-    send_click(child_at(list, 0));
+    CHECK_THEN(!lv_obj_is_hidden(up) && has_text(heading, LV_SYMBOL_LEFT "  Sample16"), send_click(child_at(list, 0)));
     assert(!lv_obj_is_hidden(controls) && has_text(heading, LV_SYMBOL_LEFT "  Sample16 / PETG"));
     assert(has_text(controls, "1 / 2") && lv_obj_get_child_count(list) == 16);
     assert(has_text(list, "Blue16") && has_text(list, "1. Blue31"));
@@ -451,11 +446,9 @@ static void finish_scan(void)
     POLL_SCREEN(DENEB_USB_TIMEOUT_MS + 5000, &screen_print, page_message("update.scanning"));
 }
 
-static void tap_and_finish_scan(lv_obj_t *button)
-{
-    send_click(button);
-    finish_scan();
-}
+FIXTURE_SEQUENCE(void tap_and_finish_scan(lv_obj_t *button), button,
+    send_click(button),
+    finish_scan())
 
 static void finish_delayed_scan(void)
 {
@@ -982,11 +975,9 @@ static void expect_update_result(lv_obj_t *scan, const char *expected)
     EXPECT_FLAG(page_text(expected), true, page_message("update.disabled"));
 }
 
-static void check_update_scan(lv_obj_t *scan, const char *expected)
-{
-    send_click(scan);
-    expect_update_result(scan, expected);
-}
+FIXTURE_SEQUENCE(void check_update_scan(lv_obj_t *scan, const char *expected), scan && expected,
+    send_click(scan),
+    expect_update_result(scan, expected))
 
 /* Every fixture carries only the Deneb envelope marker, and the stand-in
  * usign refuses its signature. */

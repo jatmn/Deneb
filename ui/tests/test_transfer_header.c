@@ -10,13 +10,6 @@ static const screen_ops_t status = {.name = "menu.status", .create = page, .show
 static const screen_ops_t df = {.name = "settings.digital_factory", .create = page, .show_back = true};
 static const screen_ops_t conflict = {.name = "print_conflict.title", .create = page};
 
-static void publish(int fd, deneb_df_transfer_t state)
-{
-    FIXTURE_CLOCK(now, CLOCK_MONOTONIC);
-    deneb_df_transfer_record_t record = {state, (uint32_t)now.tv_sec};
-    assert(pwrite(fd, &record, sizeof(record), 0) == sizeof(record));
-}
-
 int main(int argc, char **argv)
 {
     assert(argc == 2 && chdir(argv[1]) == 0);
@@ -24,8 +17,7 @@ int main(int argc, char **argv)
     start_framebuffer();
     AFTER_OK(locale_init("en"), open_test_screen(&home));
     screen_mgr_push(&status);
-    lv_obj_t *bar = lv_obj_get_child(lv_screen_active(), 0);
-    WIDGET_PAIR(bar, back, 0, title, 1);
+    WIDGET_PAIR(lv_obj_get_child(lv_screen_active(), 0), back, 0, title, 1);
 
     const char *keys[] = {NULL, "digital_factory.receiving", "digital_factory.receive_failed",
                           "digital_factory.check_jobs"};
@@ -34,7 +26,9 @@ int main(int argc, char **argv)
         assert(!locale_set(langs[i]));
         EXPECT_AFTER(screen_mgr_rebuild_stack(), label_reads(title, locale_get(status.name)));
         for (int state = DENEB_DF_TRANSFER_RECEIVING; state <= DENEB_DF_TRANSFER_UNCONFIRMED; state++) {
-            publish(fd, state);
+            FIXTURE_CLOCK(now, CLOCK_MONOTONIC);
+            deneb_df_transfer_record_t record = {state, (uint32_t)now.tv_sec};
+            assert(pwrite(fd, &record, sizeof(record), 0) == sizeof(record));
             for (int poll = 0; poll < 2; poll++) {
                 EXPECT_AFTER(lv_tick_inc(60000), lv_display_get_inactive_time(lv_display_get_default()) >= 60000);
                 screen_mgr_update_transfer(true);

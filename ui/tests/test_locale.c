@@ -120,8 +120,7 @@ static void test_overlay(void)
 
     AFTER_OK(mkdir("nested", 0700), check_rejected_locale_path("nested/custom", "nested/custom.json"));
     check_rejected_locale_path("nested\\custom", "nested\\custom.json");
-    check_rejected_locale_path("nested..custom", "nested..custom.json");
-    assert(rmdir("nested") == 0);
+    EXPECT_AFTER(check_rejected_locale_path("nested..custom", "nested..custom.json"), rmdir("nested") == 0);
     EXPECT_AFTER(EXPECT_RESULT(fchdir(cwd), 0, close(cwd) == 0), rmdir(directory) == 0);
 }
 

@@ -185,8 +185,7 @@ static long mock_syscall(long call, ...)
         EXPECT_STRING(va_arg(args, const char *), "vfat", va_arg(args, int) == FSOPEN_CLOEXEC);
         EXPECT_AFTER(source_fd = partition_fd, source_fd >= 0 && fcntl(source_fd, F_GETFD) >= 0);
         fixture_format(source, "/proc/self/fd/%d", source_fd);
-        readonly = !writable;
-        pending = CREATED - 1u;
+        SAMPLE_PAIR(readonly, !writable, pending, CREATED - 1u);
         if (writable)
             pending &= ~1u; /* Only read-only mounts require config[0]. */
         rc = fs = checked_fd(open("/dev/null", O_RDONLY));
@@ -555,8 +554,7 @@ static void expect_released(unsigned fds, bool mounted)
 
 static void expect_unmounted(unsigned fds, bool mounted)
 {
-    expect_released(fds, mounted);
-    assert(!scan_mount && !scan_disk && import_volume == -1);
+    EXPECT_AFTER(expect_released(fds, mounted), !scan_mount && !scan_disk && import_volume == -1);
 }
 
 static const char summary[] = "{\"schema\":2,\"deneb\":\"v1.2\",\"connected\":0,\n\"last_fault\":null,\n"
@@ -591,18 +589,15 @@ static void check_export(void)
 
     /* Never replace a file. The failed export still unmounts. */
     add_entry(name);
-    export_text(fds, DRIVE_OK, summary, DENEB_EXPORT_EXISTS, 0);
-    assert(!unlink(name));
+    EXPECT_AFTER(export_text(fds, DRIVE_OK, summary, DENEB_EXPORT_EXISTS, 0), !unlink(name));
 
     /* A drive replaced during the flush is a failure, never a success. */
-    export_text(fds, SWAP_AT_SYNC, summary, DENEB_EXPORT_FAILED, 1);
-    assert(!unlink(name));
+    EXPECT_AFTER(export_text(fds, SWAP_AT_SYNC, summary, DENEB_EXPORT_FAILED, 1), !unlink(name));
 
     /* Replaced while mounting, not FAT, absent or already mounted: no
      * file is created and nothing stays mounted. */
     for (enum drive_fault i = SWAP_DISK; i <= MOUNT_BUSY; ++i) {
-        export_text(fds, i, summary, DENEB_EXPORT_NO_USB, 0);
-        assert(fixture_missing(name));
+        EXPECT_AFTER(export_text(fds, i, summary, DENEB_EXPORT_NO_USB, 0), fixture_missing(name));
     }
 
     /* Only the redacted summary shape is written. It is never mounted. */
@@ -616,8 +611,7 @@ static void check_export(void)
         export_text(fds, DRIVE_OK, bad_input, DENEB_EXPORT_FAILED, 0);
     }
     /* The largest one that the formatter can return is written. */
-    longest[sizeof(longest) - 3] = '\n';
-    longest[sizeof(longest) - 2] = '\0';
+    SAMPLE_PAIR(longest[sizeof(longest) - 3], '\n', longest[sizeof(longest) - 2], '\0');
     EXPECT_AFTER(fresh_child(DRIVE_OK), usb_media_write(longest) == DENEB_EXPORT_SAVED && !unlink(name));
     CHECK_THEN(syncs == 1, expect_unmounted(fds, true));
 
@@ -678,8 +672,7 @@ static void check_publish(void)
         second_disk = 0;
     }
     fresh_child(DRIVE_OK);
-    disk = 'a';
-    publishing = false;
+    SAMPLE_PAIR(disk, 'a', publishing, false);
 
     /* Detaching never waits for the drive and always replaces the old name. */
     EXPECT_INPUT(detaches, 0, usb_media_unpublish(), detaches == 1);
@@ -854,11 +847,9 @@ static const deneb_material_record_t *find_record(const usb_material_import_t *r
 static const char thin_abs[] = "<name><brand>Acme</brand><material>ABS</material><color>Red</color></name>"
                                "<properties><diameter>1.75</diameter></properties>";
 
-static void scan_materials(usb_material_import_t *reply)
-{
-    fresh_child(DRIVE_OK);
-    EXPECT_AFTER(read_materials(reply), reply->status == USB_IMPORT_OK);
-}
+FIXTURE_SEQUENCE(void scan_materials(usb_material_import_t *reply), reply,
+    fresh_child(DRIVE_OK),
+    EXPECT_AFTER(read_materials(reply), reply->status == USB_IMPORT_OK))
 
 static void check_material_import(void)
 {
@@ -1053,8 +1044,7 @@ static void check_material_archives(void)
 int main(int argc, char **argv)
 {
     if (argc == 2 && !strcmp(argv[1], "--usb-identity")) {
-        identity_fixture = true;
-        disk = 'b';
+        SAMPLE_PAIR(identity_fixture, true, disk, 'b');
         /* A cold start: the program is not ready to answer yet. */
         SLEEP_WHILE(!access("cold-start", F_OK), 1000);
         return usb_identity_child();
@@ -1067,8 +1057,7 @@ int main(int argc, char **argv)
     usb_file = checked_fd(open(".", O_RDONLY | O_DIRECTORY));
     if ((argc == 3 && !strcmp(argv[1], "--usb-export")) ||
         (argc == 2 && !strcmp(argv[1], "--usb-publish"))) {
-        writable = argc == 3;
-        publishing = !writable;
+        SAMPLE_PAIR(writable, argc == 3, publishing, !writable);
         if (publishing && !access("stale-mount", F_OK))
             mount_table = MOUNTED;
         return writable ? usb_export_child(argv[2]) : usb_publish_child();
@@ -1121,6 +1110,5 @@ int main(int argc, char **argv)
     check_publish();
     check_text_import();
     check_material_import();
-    check_material_archives();
-    assert(!fclose(device));
+    EXPECT_AFTER(check_material_archives(), !fclose(device));
 }

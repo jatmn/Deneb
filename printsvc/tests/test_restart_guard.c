@@ -43,11 +43,9 @@ static void reply_to_probe(const char *line, bool numbered)
     acknowledge_inflight(&svc.flow, NULL);
 }
 
-static void sample(const char *line, bool numbered)
-{
-    start_probe();
-    reply_to_probe(line, numbered);
-}
+FIXTURE_SEQUENCE(void sample(const char *line, bool numbered), line,
+    start_probe(),
+    reply_to_probe(line, numbered))
 
 int main(void)
 {

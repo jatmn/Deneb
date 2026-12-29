@@ -221,8 +221,7 @@ ssize_t __wrap_sendto(int fd, const void *data, size_t size, int flags,
     FIXTURE_RESULT(const uint8_t *bytes, data, bytes[2] == 0x84 && bytes[7] == 4);
     const char *goodbye = expected_sends[sent].goodbye;
     in_addr_t told = goodbye ? inet_addr(goodbye) : outgoing.s_addr;
-    assert(memcmp(bytes + size - 4, &told, 4) == 0);
-    check_ttl(bytes, size, goodbye ? 0 : 120);
+    CHECK_THEN(memcmp(bytes + size - 4, &told, 4) == 0, check_ttl(bytes, size, goodbye ? 0 : 120));
     const char *name = now >= 58000 && now < 62000 ? "\x19name=Renamed (Deneb UM2C)" :
                                                    "\x19name=Fixture (Deneb UM2C)";
     EXPECT_FLAG(memmem(bytes, size, name, strlen(name)), true, memmem(bytes, size, "\x12machine=deneb_um2c", 19));

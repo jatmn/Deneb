@@ -173,10 +173,7 @@ static void review_sample(char frame[static 512])
     assert(deneb_command_format_reviewed_job("sample.gcode", token, frame, 512) > 0);
 }
 
-static bool accepted(const char *frame)
-{
-    return !send_ipc_frame(&svc, frame) && !finish_check();
-}
+FIXTURE_PROBE(bool accepted(const char *frame), !send_ipc_frame(&svc, frame) && !finish_check())
 
 static void check_ack_reply(uint64_t id, int expected)
 {
@@ -208,11 +205,8 @@ static deneb_backend_status_state_t published_status(const deneb_status_t *statu
     return state;
 }
 
-static deneb_backend_status_state_t observe(void)
-{
-    deneb_print_service_refresh_diagnostics(&svc);
-    return published_status(&svc.status);
-}
+FIXTURE_READING(deneb_backend_status_state_t observe(void),
+    deneb_print_service_refresh_diagnostics(&svc), published_status(&svc.status))
 
 static void check_file_refusal(const char *job)
 {
@@ -301,10 +295,7 @@ static int dispatch_upload(const deneb_pending_job_t *upload, deneb_start_attemp
     return rc;
 }
 
-static int confirm_idle(void)
-{
-    return svc.job_active || svc.job_check ? -1 : 0;
-}
+FIXTURE_PROBE(int confirm_idle(void), svc.job_active || svc.job_check ? -1 : 0)
 
 static void check_upload_fields(const deneb_pending_job_t *upload)
 {
@@ -315,8 +306,7 @@ static void check_upload_fields(const deneb_pending_job_t *upload)
         {job.uuid, sizeof(job.uuid)}, {job.path, sizeof(job.path)}) {
         job = *upload;
         memset(fields[i].text, 'a', fields[i].size);
-        assert(deneb_pending_job_publish_start(&job, &fd, &attempt) == -1);
-        assert(fd == -1 && !attempt.high && !attempt.low);
+        EXPECT_RESULT(deneb_pending_job_publish_start(&job, &fd, &attempt), -1, fd == -1 && !attempt.high && !attempt.low);
         assert(deneb_pending_job_file_state_default() == DENEB_PENDING_JOB_ABSENT);
     }
 
@@ -885,8 +875,7 @@ static void check_admission(void)
     /* A writer after the first preparation command takes the Stop path.
      * Exercise the deferred cleanup, including its final acknowledgement. */
     FIXTURE_PIPE(wire);
-    attach_controller(&svc, wire[1]);
-    assert(open("sample.gcode", O_WRONLY | O_NONBLOCK) < 0 && errno == EAGAIN);
+    EXPECT_AFTER(attach_controller(&svc, wire[1]), open("sample.gcode", O_WRONLY | O_NONBLOCK) < 0 && errno == EAGAIN);
     assert(deneb_print_service_poll_job(&svc) < 0 && svc.abort_requested);
     assert(svc.status.error.code == DENEB_ERROR_JOB_UNREADABLE && !svc.status.fault);
     assert(!deneb_print_service_poll_job(&svc));

@@ -24,11 +24,6 @@ CHECKED_RESPONSE(int, backend_send_command, (const char *cmd, const char *args_j
 
 void screen_mgr_pop(void) { pops++; }
 
-static void booted(int dir, const char *version)
-{
-    put_at(dir, DENEB_BOOTED_VERSION_NAME, fixture_text(128, "deneb-booted-version 1\nversion=%s\nend=1\n", version));
-}
-
 static void expect_booted(int dir, const char *version)
 {
     char text[DENEB_RECORD_FILE_MAX + 1], value[64];
@@ -240,7 +235,7 @@ static void test_update_screen(int dir)
     sends = pops = 0;
     /* The running version comes from the image's version file. */
     running(dir, "0.0.0-test+0123456789ab");
-    booted(dir, "0.0.1-old");
+    put_at(dir, DENEB_BOOTED_VERSION_NAME, fixture_text(128, "deneb-booted-version 1\nversion=%s\nend=1\n", "0.0.1-old"));
     EXPECT_AFTER(notice_screen_check_update(), notice_screen_pending());
     lv_obj_t *page = screen_notice.create();
     char expected[256];
@@ -320,8 +315,7 @@ int main(void)
 {
     FIXTURE_OUTPUT(char tmp[] = "notice-XXXXXX", mkdtemp(tmp) && !chdir(tmp) && !mkdir(DENEB_UPDATE_NOTICE_DIR, 0700));
     int dir = checked_fd(open(DENEB_UPDATE_NOTICE_DIR, O_RDONLY | O_DIRECTORY | O_CLOEXEC));
-    test_update_records(dir);
-    assert(!unlinkat(dir, DENEB_BOOTED_VERSION_NAME, 0));
+    EXPECT_AFTER(test_update_records(dir), !unlinkat(dir, DENEB_BOOTED_VERSION_NAME, 0));
 
     init_graphics();
     EXPECT_RESULT(locale_init("en"), 0, lv_display_create(320, 240));

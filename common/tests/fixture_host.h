@@ -36,11 +36,13 @@
 
 /* Require the resources that an action will use before it can change
  * the simulated environment. Identify the missing input at its source. */
-#define FIXTURE_ACTION(signature, ready, action) \
+#define FIXTURE_SEQUENCE(signature, ready, prepare, ...) \
     static signature { \
         CHECK_FIXTURE((ready), #signature, #ready); \
-        action; \
+        prepare; \
+        __VA_ARGS__; \
     }
+#define FIXTURE_ACTION(signature, ready, action) FIXTURE_SEQUENCE(signature, ready, (void)0, action)
 
 /* Each motion fixture starts its own repeatable stream in [0, 1). */
 static inline double fixture_sample(void)
@@ -316,6 +318,13 @@ static inline int reply_clock_ms(struct timespec *out, int64_t ms)
     CHECK_SAMPLE(input_, value, #slot " before " #event); \
     atomic_store(slot, input_); \
     event; \
+} while (0)
+
+/* A pair may also span the driver and the simulated device. Install the
+ * first input before evaluating the second, which may depend on it. */
+#define SAMPLE_PAIR(a, first, b, second) do { \
+    CHECK_SAMPLE(a, first, "input paired with " #b); \
+    CHECK_SAMPLE(b, second, "input paired with " #a); \
 } while (0)
 
 /* Install two related readings on the same report, in order. Retain the
@@ -641,15 +650,9 @@ static inline void prepend_tools(const char *dir, const char *path)
 #define fixture_dir(prefix) checked_dir(mkdtemp((char[]){prefix "-XXXXXX"}))
 #define fixture_workdir(prefix) enter_workdir(fixture_dir(prefix))
 
-static inline char *checked_dir(char *dir)
-{
-    return FIXTURE_REPLY(dir, dir);
-}
+FIXTURE_PROBE(inline char *checked_dir(char *dir), FIXTURE_REPLY(dir, dir))
 
-static inline char *enter_workdir(char *dir)
-{
-    return FIXTURE_REPLY(!chdir(dir), dir);
-}
+FIXTURE_PROBE(inline char *enter_workdir(char *dir), FIXTURE_REPLY(!chdir(dir), dir))
 
 /* A successful fixture must leave no files behind. Absolute workdirs
  * exit via "/", relative ones via "..". Remove any last file inside. */
