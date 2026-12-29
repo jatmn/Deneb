@@ -350,6 +350,10 @@ reject_phase both missing_firmware_result firmware-proof 's/ rc=0 / /'
 reject_phase compare native_firmware_fallback firmware-proof 's/firmware=Apr_30_2020/firmware=none/'
 reject_phase verify zero_nozzle_temp firmware-proof 's/nozzle_current=32.8/nozzle_current=0.0/' --firmware-proof
 
+# An argument of a sampled process cannot replace the route record.
+reject_phase both quoted_route route-native-enabled \
+    's/ phase=.*/ sample=heating pid=223 vmrss_kb=50000 command="deneb-api --label&"/'
+
 # Insert a synthetic driver in the opposite service's evidence, immediately
 # after the selected snapshot or process.
 extra_driver() {
@@ -412,6 +416,7 @@ reject_supplement conflicting_status '/ phase=firmware-proof /s/ status=/ status
 reject_supplement conflicting_result '/ phase=firmware-proof /s/ rc=0 / rc=0 rc=1 /'
 reject_supplement missing_pid 's/pid=222 //'
 reject_supplement heating_rss '/sample=initial pid=222 /{p;s/sample=initial/sample=heating/;s/vmrss_kb=3000 /vmrss_kb=bad /;}'
+reject_supplement missing_stage '/sample=initial pid=222 /{p;s/sample=initial //;}'
 reject_supplement quoted_target '/ phase=firmware-proof /{s/ nozzle_target=[^ ]*//;s/$/ command="tool nozzle_target=0.0 --label"/;}'
 reject_supplement duplicate_firmware '/ phase=firmware-proof /s/ firmware=/ firmware=other firmware=/'
 reject_supplement duplicate_model '/ phase=firmware-proof /s/ machine_type=/ machine_type=E3 machine_type=/'

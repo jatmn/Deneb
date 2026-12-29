@@ -68,7 +68,7 @@ async function checkPendingActions(socketPath, tmp, {file, pending, action, log,
     assert.equal((await override(503)).message, 'Missing queue tracker');
     replaceQueue('[{"deneb_tracker":');
     assert.equal((await action('cancel', 503)).message, 'Missing queue tracker');
-    assert.ok(!fs.existsSync(log));
+    assertAbsent(log);
     expectFields(await queue(1, () => action('continue', 503), {changes: []}), {message: 'Failed to continue print'});
 
     const original = queue(1, snapshot);
@@ -97,7 +97,7 @@ async function checkPendingActions(socketPath, tmp, {file, pending, action, log,
         assert.match((await override(400, guid, body)).message, /force/, body);
     for (const verb of ['continue', 'cancel']) await action(verb, 409, guid + '/preview_image');
     expectSettled(await remove(guid + '/preview_image', 409), snapshot, original);
-    assert.ok(!fs.existsSync(log));
+    assertAbsent(log);
     const warning = {message: 'Command accepted. Check job status. Do not retry.'};
     const unknown = {message: 'Command unconfirmed. Check job status. Do not retry.'};
     const refused = 'refuse-idle-abort';

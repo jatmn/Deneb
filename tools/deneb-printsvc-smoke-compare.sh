@@ -93,8 +93,8 @@ read_summary() {
         }
         # The recorder quotes the final command. Arguments inside those quotes
         # are not samples. Reject duplicate counters and ambiguous trailing fields.
-        function driver_rss(line,    rss) {
-            if (line ~ /(^|[[:space:]])command=("|.*[[:space:]]vmrss_kb=)/) return 0
+        function driver_rss(    rss) {
+            if (/(^|[[:space:]])command=("|.*[[:space:]]vmrss_kb=)/) return 0
             scalar("sample", "driver RSS")
             if (scalar("pid", "driver RSS") !~ /^[0-9]+$/) return 0
             rss = scalar("vmrss_kb", "driver RSS")
@@ -117,14 +117,13 @@ read_summary() {
             return v
         }
         { sub(/\r$/, "") }
-        # Only the recorder fields can supply proof. Leave command text available
-        # for driver matching on process rows.
+        # Match the driver by its command, then keep only the recorder fields.
+        # Quoted arguments cannot supply a phase, stage or counter.
         {
-            record = $0
-            sub(/[[:space:]]command="[^"]*"[[:space:]]*$/, "", record)
+            is_driver = /[[:space:]](pid|command)=/ && $0 ~ driver
+            sub(/[[:space:]]command="[^"]*"[[:space:]]*$/, "")
         }
-        record ~ /(^|[[:space:]])phase=firmware-proof([[:space:]]|$)/ {
-            $0 = record
+        /(^|[[:space:]])phase=firmware-proof([[:space:]]|$)/ {
             if ($0 !~ / phase=firmware-proof (.* )?rc=0 .*firmware=[A-Za-z0-9_.:-]+/) invalid("firmware-proof metadata")
             if (scalar("phase") != "firmware-proof" || scalar("rc") != "0") invalid("firmware-proof result")
             firmware = scalar("firmware")
@@ -156,17 +155,12 @@ read_summary() {
         # a sample or summing a second run into the primary measurements.
         NR == FNR && / phase=boot-sync-ready / && !boot++ { elapsed = scalar("elapsed_seconds") }
         NR == FNR && / phase=job-throughput / && !job++ { throughput = scalar("bytes_per_second") }
-        record ~ /(^|[[:space:]])sample=/ {
-            value = 0
-            if (/[[:space:]](pid|command)=/ && $0 ~ driver) {
-                value = driver_rss(record)
-                if (!value) invalid("driver RSS")
-            }
-            if (NR != FNR || record !~ /(^|[[:space:]])sample=(initial|final)[[:space:]]/) next
+        is_driver && !(value = driver_rss()) { invalid("driver RSS") }
+        NR == FNR && /(^|[[:space:]])sample=(initial|final)[[:space:]]/ {
             sample = scalar("sample")
-            if (!(sample in mem) && record ~ / mem_used_kb=/) mem[sample] = scalar("mem_used_kb")
-            if (!(sample in cpu) && record ~ / cpu_total_jiffies=/) cpu[sample] = scalar("cpu_total_jiffies")
-            if (value) rss[sample] += value
+            if (!(sample in mem) && / mem_used_kb=/) mem[sample] = scalar("mem_used_kb")
+            if (!(sample in cpu) && / cpu_total_jiffies=/) cpu[sample] = scalar("cpu_total_jiffies")
+            if (is_driver) rss[sample] += value
         }
         END {
             if (failed) exit 1
@@ -192,8 +186,13 @@ require_counter() {
     [ "${#1}" -le 15 ] || { fail "$2 exceeds exact counter range"; return 1; }
 }
 
+# Arguments of a quoted process command are not evidence records.
+has_record() {
+    sed 's/[[:space:]]command="[^"]*"[[:space:]]*$//' "$1" | grep -Eq "$2"
+}
+
 require_pattern() {
-    grep -Eq "$2" "$1" || fail "$3"
+    has_record "$1" "$2" || fail "$3"
 }
 
 reject_process() {
@@ -213,11 +212,11 @@ require_safety_plan() {
 }
 
 has_status() {
-    grep -Eq " phase=status-$1 .*rc=0 .*status=$2" "$NATIVE"
+    has_record "$NATIVE" " phase=status-$1 .*rc=0 .*status=$2"
 }
 
 has_printer_stop() {
-    grep -Eq " phase=printer-$1 .*rc=0 .*body=.*native_active:$2.*native_stop_allowed:$3" "$NATIVE"
+    has_record "$NATIVE" " phase=printer-$1 .*rc=0 .*body=.*native_active:$2.*native_stop_allowed:$3"
 }
 
 require_status_phase() {
@@ -350,7 +349,7 @@ require_native printer-job-completed 'rc=0 .*body=.*flow_inflight:0.*flow_resend
 phase=complete-job-running
 if ! { has_status "$phase" printing && has_printer_stop "$phase" true true; } &&
    ! { has_status "$phase" idle && has_printer_stop "$phase" false false &&
-       grep -Eq ' phase=job-completion-wait .*elapsed=0 .*rc=0' "$NATIVE"; }; then
+       has_record "$NATIVE" ' phase=job-completion-wait .*elapsed=0 .*rc=0'; }; then
     fail "native summary missing completion active-running or fast-completed evidence"
 fi
 
@@ -360,8 +359,8 @@ require_pattern "$NATIVE_RESOURCE" "$position" "native summary missing completio
 require_pattern "$STOCK" ' phase=stock-driver-process .*deneb_printsvc=0 .*print_service_py=1 .*rc=0' \
     "stock summary missing stock print_service.py process ownership evidence"
 for sample in initial final; do
-    require_pattern "$STOCK" "sample=$sample .*pid=[0-9]+ .*command=\"?.*print_service.py" \
-        "stock summary missing $sample print_service.py process evidence"
+    grep -Eq "sample=$sample .*pid=[0-9]+ .*command=\"?.*print_service.py" "$STOCK" ||
+        fail "stock summary missing $sample print_service.py process evidence"
 done
 reject_process "$STOCK" stock /usr/bin/deneb-printsvc "native deneb-printsvc"
 require_printer_stop_phase heating false true

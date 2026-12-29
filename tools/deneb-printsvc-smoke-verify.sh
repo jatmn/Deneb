@@ -389,7 +389,7 @@ BEGIN {
     record = $0
     sub(/[[:space:]]command="[^"]*"[[:space:]]*$/, "", record)
 }
-(stock || requires("--native")) && record ~ /(^|[[:space:]])sample=/ && /[[:space:]](pid|command)=/ && $0 ~ driver {
+(stock || requires("--native")) && /[[:space:]](pid|command)=/ && $0 ~ driver {
     index_fields(record, 0)
     stage = substr(entry["sample"], length("sample=") + 1)
     if (!length(stage) || record ~ /(^|[[:space:]])command=("|.*[[:space:]]vmrss_kb=)/ ||
@@ -412,9 +412,12 @@ record ~ /(^|[[:space:]])phase=firmware-proof([[:space:]]|$)/ {
         (board && board != (pcb OFS valid))) bad_pcb = 1
     board = pcb OFS valid
 }
+# Only process patterns read the command. A quoted argument cannot supply
+# any other record.
 {
     for (pattern in pending) {
-        if ((!pending[pattern] || index($0, pending[pattern])) && $0 ~ pattern) {
+        if ((!pending[pattern] || index(record, pending[pattern])) &&
+            (pattern ~ /command=/ ? $0 : record) ~ pattern) {
             seen[pattern] = 1
             delete pending[pattern]
         }

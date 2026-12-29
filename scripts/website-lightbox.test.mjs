@@ -132,7 +132,7 @@ class FakeElement extends EventTarget {
   }
 
   parts(pattern, ...names) {
-    return names.map(name => this.querySelector(pattern.replace('*', name)));
+    return names.map(name => this.querySelector(pattern.replaceAll('*', name)));
   }
 
   controls(attr) {
