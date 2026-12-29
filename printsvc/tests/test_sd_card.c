@@ -906,7 +906,7 @@ static void check_mount(void)
 
     put(SD_DEVICE "p1", "");
     put(SD_DEVICE "p2", "");
-    assert(!mkdir(volume_path[1], 0700) && !mkdir(volume_path[2], 0700));
+    FIXTURE_DIRS(volume_path[1], volume_path[2]);
     EXPECT_RESULT(unlink(SD_RECEIPT), 0, deneb_sd_prepare() == DENEB_SD_NO_VOLUME); /* never cover a file */
     assert(!unlink(SD_DATA "/kept.gcode"));
     EXPECT_OVERRIDE(wrong_device, 1, 0, deneb_sd_prepare() == DENEB_SD_NO_VOLUME);
@@ -1012,7 +1012,7 @@ static void check_removed_card(void)
 {
     const dev_t left = makedev(179, 10), data = makedev(179, 2);
     assert(split_mounted());
-    assert(!mkdir("./sys/dev", 0700) && !mkdir(SD_NUMBERS, 0700));
+    FIXTURE_DIRS("./sys/dev", SD_NUMBERS);
 
     /* Nothing is detached while the partition is there, */
     put(SD_NUMBERS "/179:10", "");
@@ -1185,7 +1185,7 @@ static bool format_fixture(void *ctx, format_step_t step, uint64_t diskseq,
         assert(!mkdir("./log-fs", 0700));
         break;
     case SD_DATA_FS:
-        assert(!mkdir("./data-fs", 0700) && !mkdir("./data-fs/deneb-uploads", 0700));
+        FIXTURE_DIRS("./data-fs", "./data-fs/deneb-uploads");
         break;
     case SD_FINISH_IO:
         break;
@@ -1297,7 +1297,7 @@ static void check_marker_reread(void)
     deneb_sd_info_t info = {.sectors = 7812500};
     FIXTURE_OUTPUT(deneb_sd_layout_t layout, plan_layout(&info, &layout));
     CHECK_THEN(!rename("./partition1", P1) && !rename("./partition2", P2), set_split_geometry());
-    assert(!mkdir(volume_path[1], 0700) && !mkdir(volume_path[2], 0700));
+    FIXTURE_DIRS(volume_path[1], volume_path[2]);
     assert(format_snapshot(&proposed) && !proposed.saved[0]);
     struct format_context ctx = locked_format();
     EXPECT_AFTER(alarm(20), partition_fixture(&ctx, &layout));

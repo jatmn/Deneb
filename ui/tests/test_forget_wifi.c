@@ -238,9 +238,7 @@ static void check_time_sync_examples(void)
 int main(int argc, char **argv)
 {
     assert(argc == 2);
-    char *root = fixture_workdir("./forget-wifi");
-    assert(!mkdir("tmp", 0700) && !mkdir("etc", 0700) && !mkdir("etc/config", 0700));
-    assert(!mkdir("sbin", 0700));
+    FIXTURE_TREE(root, "./forget-wifi", "tmp", "etc", "etc/config", "sbin");
     EXPECT_AFTER(put("sbin/wifi", "#!/bin/sh\n[ \"$1\" = reload ] && touch reloaded\n"), !chmod("sbin/wifi", 0700));
     const char *saved = "Test ' station";
     EXPECT_RESULT(deneb_wifi_forget("Old network"), -1, deneb_wifi_client(saved, NULL, false) == -1);

@@ -202,9 +202,13 @@ def scan():
 EOF
         if [ "$variant" = legacy_deneb ]; then
             choice=2
+            handler_hash=763545629de2ff1f579f113ea06815e9620225efc52c07744eebf49c79ad264f
+            root_hash=483dd2b9db9efe41729cd0615243f28786d48d6365dee3925074c7ca8e7c00ef
             printf 'import os\n' > "$handler_path"
         else
             choice=1
+            handler_hash=8006611c79dfd32365416ad3428ee95481739edc41a69486878b354687b1aad8
+            root_hash=cc244e5d194dc71f5fd111fc48f1f7b2e9b1b73d790f8518384bc989490606fc
             printf 'from __future__ import annotations\n\n' > "$handler_path"
         fi
         printf 'import logging\n\n' >> "$handler_path"
@@ -216,21 +220,12 @@ EOF
         # source blocks or their extraction before a patch is attempted.
         (
             cd "$cygnus_root"
-            sha256sum -c --quiet <<'COMMON'
+            sha256sum -c --quiet --strict <<HASHES
 46c2a5c7b4935ce5d444769c8a13bbd52538e131cb70650cccb1bf35bd7c7f31  menu/screens/main_menu_page.py
 b9a4953b7f165c704f9abedc1b5ee39551f3b6bcc858701f91587fd1e29f29ee  menu/screens/update_firmware_version_page.py
-COMMON
-            if [ "$variant" = legacy_deneb ]; then
-                sha256sum -c --quiet <<'LEGACY'
-763545629de2ff1f579f113ea06815e9620225efc52c07744eebf49c79ad264f  coordinator/handlers/firmwareupdatehandling.py
-483dd2b9db9efe41729cd0615243f28786d48d6365dee3925074c7ca8e7c00ef  menu/navigator/root_navigator.py
-LEGACY
-            else
-                sha256sum -c --quiet <<'STOCK'
-8006611c79dfd32365416ad3428ee95481739edc41a69486878b354687b1aad8  coordinator/handlers/firmwareupdatehandling.py
-cc244e5d194dc71f5fd111fc48f1f7b2e9b1b73d790f8518384bc989490606fc  menu/navigator/root_navigator.py
-STOCK
-            fi
+$handler_hash  coordinator/handlers/firmwareupdatehandling.py
+$root_hash  menu/navigator/root_navigator.py
+HASHES
         )
         cp -R "$cygnus_root" "$suite_dir/$variant"
     }

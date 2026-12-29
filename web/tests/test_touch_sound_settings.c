@@ -22,7 +22,7 @@ int main(void)
 {
     char root[] = "touch-pref-XXXXXX";
     FIXTURE_RESULT(int cwd, open(".", O_DIRECTORY | O_RDONLY), cwd >= 0 && mkdtemp(root) && !chdir(root));
-    assert(!mkdir("tmp", 0700) && !mkdir("etc", 0700) && !mkdir("etc/deneb", 0700));
+    FIXTURE_DIRS("tmp", "etc", "etc/deneb");
     assert(deneb_touch_sound_enabled() == 0 && fixture_missing(PREF));
     assert(deneb_touch_sound_set(true) && deneb_touch_sound_enabled() == 1);
 
@@ -83,7 +83,6 @@ int main(void)
     assert(deneb_reject_job_warnings() == 1);
     CLEAN_PATHS({unlink, "etc/deneb/reject-job-warnings"}, {unlink, PREF}, {unlink, "www/deneb"}, {rmdir, "www"});
 
-    assert(!unlink(locks[0]) && !unlink(locks[1]) && !rmdir("tmp"));
-    assert(!rmdir("etc/deneb") && !rmdir("etc"));
+    CLEAN_PATHS({unlink, locks[0]}, {unlink, locks[1]}, {rmdir, "tmp"}, {rmdir, "etc/deneb"}, {rmdir, "etc"});
     return FIXTURE_REPLY(!fchdir(cwd) && !close(cwd) && !rmdir(root), 0);
 }

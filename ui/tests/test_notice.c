@@ -302,7 +302,7 @@ static void test_plate(void)
 
 int main(void)
 {
-    FIXTURE_RESULT(char *tmp, fixture_workdir("notice"), !mkdir(DENEB_UPDATE_NOTICE_DIR, 0700));
+    FIXTURE_TREE(tmp, "notice", DENEB_UPDATE_NOTICE_DIR);
     int dir = checked_fd(open(DENEB_UPDATE_NOTICE_DIR, O_RDONLY | O_DIRECTORY | O_CLOEXEC));
     EXPECT_AFTER(test_update_records(dir), !unlinkat(dir, DENEB_BOOTED_VERSION_NAME, 0));
 

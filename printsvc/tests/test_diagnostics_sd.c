@@ -585,8 +585,7 @@ static void recover_first_record(void)
 int main(void)
 {
     umask(0077);
-    char *tmp = fixture_workdir("/tmp/deneb-log-sd");
-    assert(!mkdir("card", 0700) && !mkdir(LOGS, 0700));
+    FIXTURE_TREE(tmp, "/tmp/deneb-log-sd", "card", LOGS);
     AFTER_OK(close(open("approval", O_CREAT | O_EXCL | O_RDWR, 0600)), session_tests());
     recover_first_record();
 

@@ -413,7 +413,7 @@ static void profile_publication_tests(void)
     removed = false;
     check_file(RECORD, "{\"guid\":\"" GUID "\",\"version\":5}");
 
-    assert(!mkdir("usb", 0700) && !mkdir("usb/sub", 0700));
+    FIXTURE_DIRS("usb", "usb/sub");
     /* Identical candidates make this independent of directory order.
      * The first save is confirmed, the next is uncertain and the last is skipped. */
     const char *xml = "<GUID>" GUID "</GUID><version>6</version>";
@@ -461,8 +461,7 @@ static void profile_version_tests(void)
 int main(void)
 {
     char out[1024];
-    char *tmp = fixture_workdir("/tmp/deneb-records");
-    assert(!mkdir("card", 0700) && !mkdir("flash", 0700));
+    FIXTURE_TREE(tmp, "/tmp/deneb-records", "card", "flash");
     deneb_print_history_entry_t entry = {.name = "first.gcode", .state = "finished",
         .started_at = 1, .finished_at = 61};
     assert(append_history(NORMAL, &entry));

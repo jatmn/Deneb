@@ -882,7 +882,7 @@ static void check_archive_members(int fd, unsigned limit, int result, bool exhau
 
 static void check_material_archives(unsigned fds)
 {
-    assert(!mkdir(".parts", 0700) && !mkdir(".parts/Materials", 0700) && !mkdir(".parts/3D", 0700));
+    FIXTURE_DIRS(".parts", ".parts/Materials", ".parts/3D");
     static usb_material_import_t reply;
 
     /* All materials of Cura: a new one, two for thinner filament, one of them

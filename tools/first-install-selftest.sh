@@ -624,6 +624,12 @@ refuse_with_file() {
     refuse "${@:2}"
     rm "$flag"
 }
+refuse_setting() {
+    cp -p "mock/$1" backup
+    sed -i "$2" "mock/$1"
+    refuse "$3"
+    mv backup "mock/$1"
+}
 check_stock_refusals() {
     refuse_with_file alter '/firmware.bin digest' test
     refuse_with_file refuse 'stock image check' test
@@ -637,12 +643,10 @@ verify_runs() {
     # One copy in RAM: the image left the package directory and was removed.
     no_write "$exercise" test
     [[ ! -e mock/tmp/update/firmware.bin ]] || fail 'kept a copy of the image'
-    "${shell[@]}" "$exercise" >log 2>&1 && fail 'ran twice on one extraction'
-    grep -Fq 'firmware.bin must be a regular file' log
+    reject 'firmware.bin must be a regular file' "${shell[@]}" "$exercise"
     stage
     refuse_unreadable_output
-    if "${shell[@]}" "$exercise" extra >log 2>&1; then fail 'accepted an argument'; fi
-    grep -Fq 'unexpected arguments' log
+    reject 'unexpected arguments' "${shell[@]}" "$exercise" extra
     [[ ! -s mock/calls && -e mock/tmp/update/firmware.bin ]] || fail 'acted on an argument'
     MOCK_KERNEL=6.12.112 refuse 'unsupported kernel'
     while read -r _ file _; do
@@ -652,15 +656,9 @@ verify_runs() {
         refuse "$file digest"
         mv backup "mock$file"
     done < pins
-    echo generic > mock/tmp/sysinfo/board_name
-    refuse 'unsupported starting system'
-    echo omega2p > mock/tmp/sysinfo/board_name
-    sed -i s/01f30000/01fb0000/ mock/proc/mtd
-    refuse 'unexpected flash layout'
-    sed -i s/01fb0000/01f30000/ mock/proc/mtd
-    printf 'ext4 /tmp ext4 rw 0 0\n' > mock/proc/mounts
-    refuse 'expected /tmp in RAM'
-    printf 'tmpfs /tmp tmpfs rw 0 0\n' > mock/proc/mounts
+    refuse_setting tmp/sysinfo/board_name 's/^omega2p$/generic/' 'unsupported starting system'
+    refuse_setting proc/mtd 's/01f30000/01fb0000/' 'unexpected flash layout'
+    refuse_setting proc/mounts 's/tmpfs/ext4/g' 'expected /tmp in RAM'
     mv mock/tmp/update mock/tmp/real
     ln -s real mock/tmp/update
     refuse 'unexpected package link'
@@ -724,12 +722,8 @@ install_runs() {
     for outcome in takeover takeover-waiting write-error returned sleep-fails; do
         if [[ $outcome != returned ]]; then touch "mock/$outcome"; fi
         status=0
-        if [[ $outcome == takeover* ]]; then
-            # The outer shell would report the signal on our stderr.
-            { "${shell[@]}" "$exercise" >log 2>&1 || status=$?; } 2>/dev/null
-        else
-            "${shell[@]}" "$exercise" >log 2>&1 || status=$?
-        fi
+        # Keep the signal report from the outer shell out of the exercise log.
+        { "${shell[@]}" "$exercise" >log 2>&1 || status=$?; } 2>/dev/null
         if [[ $outcome != returned ]]; then rm "mock/$outcome"; fi
         if [[ $outcome == takeover* ]]; then
             [[ $status == 143 ]] || { cat log >&2; fail "expected the script to end by SIGTERM ($outcome), got $status"; }

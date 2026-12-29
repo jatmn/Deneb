@@ -34,14 +34,9 @@ for (const input of pairInputs) assert.ok(/maxlength="(\d+)"/.exec(input)[1] >= 
 const jog = {disabled: true};
 const heat = {disabled: false};
 const announcements = loadScripts.element();
-const fields = {
-    'status-dot': {},
-    'status-text': announcements,
-    'motion-pos-x': {},
-    'pause-print-btn': {},
-    'resume-print-btn': {},
-    'motion-note': {classList: {toggle() {}}}
-};
+const fields = {'status-dot': {}, 'status-text': announcements};
+addFields(['motion-pos-x', 'pause-print-btn', 'resume-print-btn']);
+fields['motion-note'] = {classList: {toggle() {}}};
 function addFields(ids, create = () => ({}), page) {
     if (page !== undefined) {
         for (const id of ids) assert.ok(page.includes(' id="' + id + '"'), 'Missing page control: ' + id);
@@ -50,6 +45,19 @@ function addFields(ids, create = () => ({}), page) {
 }
 function removeFields(...ids) {
     for (const id of ids) delete fields[id];
+}
+// Observe effects in order on the caller's turn. Arrays require an exact
+// sequence, patterns match text and all other expectations use strict equality.
+/** @template {Record<string, () => unknown>} T @param {T} read */
+function steps(name, read) {
+    /** @param {Partial<{[K in keyof T]: ReturnType<T[K]> | RegExp}>} expected */
+    return function check(result, expected) {
+        for (const [key, value] of Object.entries(expected)) {
+            const compare = Array.isArray(value) ? expectSequence : value instanceof RegExp ? expectMatch : expectSettled;
+            compare(result, read[key], value, name + '.' + key + ' from ' + read[key]);
+        }
+        return result;
+    };
 }
 function expectTranslation(result, field, key) {
     assert.equal(field.textContent, context.Deneb.i18n.t(key), key);
@@ -76,12 +84,12 @@ context.Deneb.i18n = {t: (key, fallback) => fallback};
 ui.currentPage = 'control';
 expectNow(() => ui.updateMotionState(), () => heat.disabled && jog.disabled);
 assert.ok(fields['pause-print-btn'].disabled && fields['resume-print-btn'].disabled);
-checkStatusText({...idle, pos_x: 12}, {'motion-pos-x': '12.0'});
-assert.equal(heat.disabled, false);
-assert.equal(jog.disabled, false);
-checkStatusText({...idle, pos_x: 13, manual_action_allowed: false}, {'motion-pos-x': '13.0'});
-assert.equal(announcements.said.length, 1);
-assert.equal(jog.disabled, true);
+const motion = steps('motion', {
+    x: () => fields['motion-pos-x'].textContent, announcements: () => announcements.said.length,
+    heatDisabled: () => heat.disabled, jogDisabled: () => jog.disabled, focus: () => pageFocus
+});
+motion(ui.updateStatus({...idle, pos_x: 12}), {x: '12.0', heatDisabled: false, jogDisabled: false});
+motion(ui.updateStatus({...idle, pos_x: 13, manual_action_allowed: false}), {x: '13.0', announcements: 1, jogDisabled: true});
 ui.currentPage = 'settings';
 checkStatusText({...idle, status: 'paused', pos_x: 14}, {'status-text': 'paused', 'motion-pos-x': '13.0'});
 context.window = {scrollTo() {}};
@@ -96,9 +104,7 @@ ui.setTrustedStaticHtml = (content, html) => {
     assert.match(html, /id="motion-pos-x"/);
     fields['motion-pos-x'] = {};
 };
-expectNow(() => ui.showPage('control'), () => pageFocus, 1);
-assert.equal(fields['motion-pos-x'].textContent, '14.0');
-assert.equal(jog.disabled, true);
+motion(ui.showPage('control'), {focus: 1, x: '14.0', jogDisabled: true});
 const running = {...idle, status: 'printing', is_printing: true, pos_x: 14, progress: 40,
     filename: 'prior.gcode', time_left: 120, nozzle_temp_cur: 190, nozzle_temp_set: 195};
 const stale = {...running, connected: false};
@@ -122,8 +128,7 @@ assert.equal(ui.motionAllowed(starting), false);
 for (const [state, disabled] of [[{...starting, native_stop_allowed: true}, false], [starting, true], [idle, true]]) {
     checkStatus(state, () => fields['abort-print-btn'].disabled, disabled);
 }
-assert.match(ui.pages.jobs(), /id="plate-waiting"/);
-assert.match(ui.pages.status(), /id="plate-waiting"/);
+for (const page of ['jobs', 'status']) assert.match(ui.pages[page](), /id="plate-waiting"/);
 fields['plate-waiting'] = {hidden: true};
 checkStatusText({...idle, plate_waiting: true}, {}, {'plate-waiting': false});
 checkStatusText(idle, {}, {'plate-waiting': true});
@@ -922,17 +927,17 @@ async function checkRecovery(app) {
         checkStatus(bad, () => lamp.hidden);
         app.setLight(false);
     }
+    const frameLight = steps('frame light', {
+        hidden: () => lamp.hidden, target: () => target.textContent, value: () => slider.value,
+        aria: () => slider.getAttribute('aria-valuetext'), text: () => value.textContent, writes: () => writes
+    });
     checkStatus({...idle, frame_light_pct: -1}, () => !lamp.hidden && !slider.disabled);
     assert.equal(target.textContent, '—');
-    checkStatus(level, () => target.textContent, '25%');
-    assert.equal(slider.value, '25');
-    assert.equal(slider.getAttribute('aria-valuetext'), '25%');
+    frameLight(ui.updateStatus(level), {target: '25%', value: '25', aria: '25%'});
     slider.value = '70';
     const oninput = light.match(/oninput="([^"]+)"/)[1];
-    vm.runInContext('(function(){' + oninput + '})', context).call(slider);
-    assert.equal(slider.getAttribute('aria-valuetext'), '70%');
-    assert.equal(value.textContent, '70%');
-    assert.deepEqual(writes, []);
+    const adjust = vm.runInContext('(function(){' + oninput + '})', context);
+    frameLight(adjust.call(slider), {aria: '70%', text: '70%', writes: []});
     for (const [status, expected] of [
         [{...level, has_error: true}, '25%'],
         [{...level, status: 'error', frame_light_pct: 0}, '0%'],
@@ -941,17 +946,13 @@ async function checkRecovery(app) {
         [{...level, status: 'offline'}, '—'],
         [{...level, serviceUnavailable: true}, '—']
     ]) {
-        checkStatus(status, () => lamp.hidden, false);
-        assert.equal(target.textContent, expected);
+        frameLight(ui.updateStatus(status), {hidden: false, target: expected});
         assert.ok(slider.disabled && lightSet.disabled && lightOff.disabled);
         app.setLight(false);
-        expectList(() => app.setLight(true), () => writes, []);
+        frameLight(app.setLight(true), {writes: []});
     }
     checkStatus({...running, frame_light_pct: 40}, () => !slider.disabled && !lightSet.disabled && !lightOff.disabled);
-    assert.equal(target.textContent, '40%');
-    assert.equal(slider.value, '70');
-    assert.equal(slider.getAttribute('aria-valuetext'), '70%');
-    assert.equal(value.textContent, '70%');
+    frameLight(undefined, {target: '40%', value: '70', aria: '70%', text: '70%'});
     // The first load and subsequent navigation both replace the entire card.
     function renderLights(content, html) {
         loadScripts.mountPage(fields, html, element, id => id.startsWith('light-'));
@@ -975,7 +976,7 @@ async function checkRecovery(app) {
         expectNow(() => ui.showPage('control'), () => fields['light-result'].textContent, pending);
         for (const id of ['light-slider', 'light-set', 'light-off']) assert.equal(fields[id].disabled, true);
         app.setLight(false);
-        expectList(() => app.setLight(true), () => writes, [['/printer/led/brightness', percent]]);
+        frameLight(app.setLight(true), {writes: [['/printer/led/brightness', percent]]});
         if (away) ui.showPage('about');
         await finish(change, error ? lightWrite.reject : lightWrite.resolve, error || {});
         if (away) ui.showPage('control');
@@ -1032,27 +1033,25 @@ async function settings() {
         }),
         setToken() {}, connectSSE() {}
     };
-    const first = expectNow(() => app.loadSettings(), () => toggle.disabled, true);
+    const auth = steps('authentication', {
+        disabled: () => toggle.disabled, pressed: () => toggle['aria-pressed'],
+        retryHidden: () => retry.hidden, pairHidden: () => pair.hidden, saves: () => saves
+    });
+    const first = auth(app.loadSettings(), {disabled: true});
     app.api.get = async () => ({auth_enabled: true, pairing_required: true});
     await app.loadSettings();
     oldSettings.resolve({auth_enabled: false, pairing_required: false});
-    expectSettled(await first, () => toggle['aria-pressed'], 'true');
-    assert.equal(pair.hidden, false);
+    auth(await first, {pressed: 'true', pairHidden: false});
     app.api.get = async () => ({auth_enabled: false});
-    expectSettled(await dispatchTwice(() => app.toggleAuth()), () => saves, 1);
-    assert.equal(toggle['aria-pressed'], 'false');
-    assert.equal(pair.hidden, true);
+    auth(await dispatchTwice(() => app.toggleAuth()), {saves: 1, pressed: 'false', pairHidden: true});
     for (const get of [async () => ({}), async () => { throw Error('offline'); }]) {
         app.api.get = get;
-        expectSettled(await app.loadSettings(), () => toggle.disabled, true);
-        assert.equal(retry.hidden, false);
-        expectNow(() => app.toggleAuth(), () => saves, 1);
+        auth(await app.loadSettings(), {disabled: true, retryHidden: false});
+        auth(app.toggleAuth(), {saves: 1});
     }
     assert.match(ui.pages.settings(), /id="settings-retry"[^>]*onclick="Deneb.loadSettings\(\)"/);
     app.api.get = async () => ({auth_enabled: true});
-    expectSettled(await app.loadSettings(), () => toggle.disabled, false);
-    assert.equal(retry.hidden, true);
-    assert.equal(toggle['aria-pressed'], 'true');
+    auth(await app.loadSettings(), {disabled: false, retryHidden: true, pressed: 'true'});
 
     addFields(['ssh-card', 'sd-card', 'sd-preview', 'ssh-toggle', 'ssh-save',
         'ssh-result', 'ssh-pair-label', 'ssh-password', 'ssh-confirm', 'ssh-pair', 'sd-format',
@@ -1842,17 +1841,25 @@ runChecks(async function jobsLogin() {
     const app = loadScripts(client, 'api', 'ui', 'app');
     app.i18n = {t: key => key};
     app.ui.showError = key => errors.push(key);
+    const login = steps('sign-in', {
+        hash: () => location.hash, token: () => app.api.token, stored: () => stored.get('deneb_token'),
+        cached: () => stored.has('deneb_token'), stream: () => streams.at(-1), streams: () => streams,
+        password: () => password.value, disabled: () => submit.disabled, errors: () => errors,
+        timer: () => wait.textContent, notices: () => notices, posts: () => posts, error: () => errors.at(-1),
+        pair: () => elements['pair-code'].value, source: () => app.api.sseSource,
+        confirmed: () => confirmed, closed: () => previous.closed
+    });
+    const events = '/api/v1/deneb/events';
     assert.equal(app.api.token, null);
     const stalePage = app.api.get('/deneb/print_jobs');
     location.hash = '#/about';
-    expectSettled(await assert.rejects(stalePage), () => location.hash, '#/about');
+    login(await assert.rejects(stalePage), {hash: '#/about'});
     location.hash = '#/jobs';
     const staleSession = app.api.get('/deneb/print_jobs');
     app.api.setToken('replacement');
-    expectSettled(await assert.rejects(staleSession), () => app.api.token, 'replacement');
-    assert.equal(location.hash, '#/jobs');
+    login(await assert.rejects(staleSession), {token: 'replacement', hash: '#/jobs'});
     app.api.setToken(null);
-    expectSettled(await assert.rejects(app.api.post('/deneb/auth', {password: 'bad'})), () => location.hash, '#/jobs');
+    login(await assert.rejects(app.api.post('/deneb/auth', {password: 'bad'})), {hash: '#/jobs'});
     const requests = [];
     client.fetch = async (url, options) => {
         requests.push({url, options});
@@ -1867,10 +1874,7 @@ runChecks(async function jobsLogin() {
     assert.equal(location.hash, '#/login');
     assert.match(app.ui.pages.login(), /autocomplete="current-password"/);
     assert.doesNotMatch(app.ui.pages.login(), /Deneb\.setup/);
-    expectSettled(await app.signIn(), () => location.hash, '#/login');
-    assert.equal(password.value, '');
-    assert.equal(submit.disabled, false);
-    assert.deepEqual(errors, ['web.login.failed']);
+    login(await app.signIn(), {hash: '#/login', password: '', disabled: false, errors: ['web.login.failed']});
 
     const signIn = () => app.signIn();
     const submitPassword = (action = signIn) => enter(password, 'test', action);
@@ -1886,18 +1890,13 @@ runChecks(async function jobsLogin() {
     };
     expectMatch(await submitPassword(), () => app.ui.pages.login(), /role="status" id="login-status"><\/div>/);
     assert.match(app.ui.pages.login(), /role="timer" id="login-wait"/);
-    assert.equal(password.value, '');
-    assert.equal(submit.disabled, true);
-    assert.match(wait.textContent, /15/);
-    assert.deepEqual(notices, ['web.login.paused']);
+    login(undefined, {password: '', disabled: true, timer: /15/, notices: ['web.login.paused']});
     submitPassword();
     elapsed = 14200;
-    expectMatch(tick(), () => wait.textContent, /\b1\b/);
+    login(tick(), {timer: /\b1\b/});
     assert.deepEqual(notices, ['web.login.paused'], 'ticks stay out of the live region');
     elapsed = 15000;
-    expectNow(() => tick(), () => submit.disabled, false);
-    assert.equal(wait.textContent, '');
-    assert.deepEqual(notices, ['web.login.paused', 'web.login.ready']);
+    login(tick(), {disabled: false, timer: '', notices: ['web.login.paused', 'web.login.ready']});
     assert.equal(retries, 1, 'never resubmit a password when the timer expires');
 
     // The next pause belongs to a form that leaves the page before expiry.
@@ -1916,13 +1915,10 @@ runChecks(async function jobsLogin() {
         return answer(200, {token, expires});
     };
     location.protocol = 'http:';
-    expectSettled(await submitPassword(), () => posts, 0);
-    assert.equal(errors.at(-1), 'web.login.https');
+    login(await submitPassword(), {posts: 0, error: 'web.login.https'});
     location.protocol = 'https:';
-    expectSettled(await submitPassword(() => dispatchTwice(signIn)), () => posts, 1);
-    assert.equal(stored.get('deneb_token'), token);
-    assert.equal(location.hash, '#/jobs');
-    assert.deepEqual(streams, ['/api/v1/deneb/events?token=' + token]);
+    login(await submitPassword(() => dispatchTwice(signIn)),
+        {posts: 1, stored: token, hash: '#/jobs', streams: [events + '?token=' + token]});
     client.fetch = async (url, opts) => {
         assert.equal(opts.headers.Authorization, 'Bearer ' + token);
         return answer(200, {history: ['restored']});
@@ -1935,20 +1931,16 @@ runChecks(async function jobsLogin() {
         [200, {token, expires: 0}], [200, {token, expires: 'bad'}]]) {
         elements['pair-code'] = {value: 'fixture'};
         client.fetch = async () => answer(status, reply);
-        expectSettled(await app.saveAccess({password: 'updated'}, () => { confirmed = true; }), () => confirmed, false);
-        assert.equal(errors.at(-1), reply.message || 'web.ssh.unknown');
-        assert.equal(elements['pair-code'].value, '');
-        assert.equal(stored.get('deneb_token'), token);
-        assert.equal(app.api.sseSource, previous);
+        login(await app.saveAccess({password: 'updated'}, () => { confirmed = true; }),
+            {confirmed: false, error: reply.message || 'web.ssh.unknown', pair: '', stored: token, source: previous});
     }
     const replacement = 'b'.repeat(63);
     client.fetch = asyncRoute('/api/v1/deneb/setup', options => {
         assert.equal(options.headers.Authorization, 'Bearer ' + token);
         return answer(200, {token: replacement, expires});
     });
-    expectSettled(await app.saveAccess({password: 'updated'}), () => stored.get('deneb_token'), replacement);
-    assert.equal(previous.closed, true);
-    assert.equal(streams.at(-1), '/api/v1/deneb/events?token=' + replacement);
+    login(await app.saveAccess({password: 'updated'}),
+        {stored: replacement, closed: true, stream: events + '?token=' + replacement});
 
     // Reload uses the browser's own cache clock. The printer can still
     // revoke access sooner, for example when its service restarts.
@@ -1958,11 +1950,9 @@ runChecks(async function jobsLogin() {
         loadScripts(client, 'api');
         app.api.connectSSE();
     }
-    expectNow(() => reloadAfterDays(1), () => app.api.token, replacement);
-    assert.equal(streams.at(-1), '/api/v1/deneb/events?token=' + replacement);
+    login(reloadAfterDays(1), {token: replacement, stream: events + '?token=' + replacement});
     client.fetch = async () => ({status: 401});
-    expectSettled(await assert.rejects(app.api.get('/deneb/print_jobs')), () => stored.has('deneb_token'), false);
-    assert.equal(location.hash, '#/login');
+    login(await assert.rejects(app.api.get('/deneb/print_jobs')), {cached: false, hash: '#/login'});
 
     // First setup has no prior token to fall back to.
     elements['setup-password'] = elements['setup-confirm'] = {value: 'first'};
@@ -1993,11 +1983,8 @@ runChecks(async function jobsLogin() {
         assert.equal(JSON.parse(options.body).pairing_code, '0123456789abcdef');
         return answer(200, {token, expires});
     });
-    expectSettled(await app.setup(true), () => location.hash, '#/status');
-    assert.equal(stored.get('deneb_token'), token);
-    assert.equal(streams.at(-1), '/api/v1/deneb/events?token=' + token);
-    expectNow(() => reloadAfterDays(30), () => stored.has('deneb_token'), false);
-    assert.equal(streams.at(-1), '/api/v1/deneb/events');
+    login(await app.setup(true), {hash: '#/status', stored: token, stream: events + '?token=' + token});
+    login(reloadAfterDays(30), {cached: false, stream: events});
 });
 
 // Drive the real Settings and setup handlers. Each password message uses the

@@ -115,7 +115,7 @@ static void check_preference(const char *key, const char *hint, const char *lock
 int main(int argc, char **argv)
 {
     FIXTURE_RESULT(char *dir, fixture_workdir("sound-settings"), argc == 2 && !symlink(argv[1], "locales"));
-    assert(!mkdir("tmp", 0700) && !mkdir("etc", 0700) && !mkdir("etc/deneb", 0700));
+    FIXTURE_DIRS("tmp", "etc", "etc/deneb");
     lv_display_t *display = setup_test_display(create_panel(), finish_frame);
     AFTER_OK(locale_init("en"), open_test_screen(&screen_settings));
     EXPECT_AND_POP(open_and_check("settings.startup_sound", 0), access(STARTUP, F_OK));

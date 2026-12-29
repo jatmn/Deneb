@@ -672,7 +672,7 @@ static void check_admission(void)
      * check must refuse before preparation, even when inspection defers. */
     const char *settings = "etc/deneb";
     const char *setting = "reject-job-warnings";
-    assert(!mkdir("tmp", 0700) && !mkdir("etc", 0700) && !mkdir(settings, 0700));
+    FIXTURE_DIRS("tmp", "etc", settings);
     EXPECT_AFTER(svc.job_policy_dir = settings, deneb_set_reject_job_warnings(true) && deneb_reject_job_warnings() == 1);
     put("sample.gcode", "; private\nM104 S175\nG28\nM204 S600\n");
     review_sample(frame);

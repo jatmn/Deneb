@@ -16,34 +16,35 @@ for service in lighttpd deneb-api deneb-printsvc; do
     ln -s 'socket:[10]' "$pid/fd/0"
     echo header > "$pid/net/udp"
 done
+# Each stream adds a Unix socket on both sides and a TCP client on lighttpd.
 snapshot() {
+    phase=$1
     echo "$2.00 0" > uptime
+    rm -f [123]/fd/[1-9]*
     for pid in 1 2 3; do
-        d=$pid/net
         echo "$pid (test) S 0 0 0 0 0 0 0 0 0 0 $2 6 0 0 0 0 0 0 22" > "$pid/stat"
         printf 'Rss: %s kB\nPrivate_Clean: 7 kB\nPrivate_Dirty: 8 kB\n' "$2" > "$pid/smaps_rollup"
-        rm -f "$pid"/fd/[1-9]*
-        echo header > "$d/tcp"
-        echo header > "$d/unix"
-        if [ "$pid" = 1 ]; then echo '1 x x 0A 0 0 0 0 0 10' >> "$d/tcp"; fi
-        if [ "$pid" = 2 ]; then echo '1 0 0 0 0 0 10' >> "$d/unix"; fi
-        if [ "$pid" = 3 ]; then continue; fi
-        for n in $(seq 1 "$3"); do
-            ln -s "socket:[2$n]" "$pid/fd/2$n"
-            echo "1 0 0 0 0 0 2$n" >> "$d/unix"
-            if [ "$pid" = 1 ]; then
-                ln -s "socket:[3$n]" "$pid/fd/3$n"
-                echo "1 x x 01 0 0 0 0 0 3$n" >> "$d/tcp"
-            fi
-        done
+        echo header > "$pid/net/tcp"
+        echo header > "$pid/net/unix"
     done
-    sh "$here/sample-image-services.sh" "$1" lighttpd,deneb-api,deneb-printsvc
+    echo '1 x x 0A 0 0 0 0 0 10' >> 1/net/tcp
+    echo '1 0 0 0 0 0 10' >> 2/net/unix
+    shift 2
+    for n do
+        for pid in 1 2; do
+            ln -s "socket:[2$n]" "$pid/fd/2$n"
+            echo "1 0 0 0 0 0 2$n" >> "$pid/net/unix"
+        done
+        ln -s "socket:[3$n]" "1/fd/3$n"
+        echo "1 x x 01 0 0 0 0 0 3$n" >> 1/net/tcp
+    done
+    sh "$here/sample-image-services.sh" "$phase" lighttpd,deneb-api,deneb-printsvc
 }
 {
-    snapshot idle 30 0
+    snapshot idle 30
     snapshot sse1 33 1
-    snapshot sse4 36 4
-    snapshot drain 40 0
+    snapshot sse4 36 1 2 3 4
+    snapshot drain 40
 } > window
 compare() { sh "$here/compare-image-services.sh" "$@"; }
 compare window > result

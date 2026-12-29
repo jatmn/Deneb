@@ -1733,15 +1733,13 @@ static void test_print_state_rules(void)
     deneb_print_stop_guard_t stop_guard;
     deneb_print_preheat_tracker_t preheat_tracker;
 
-    assert(deneb_print_req_is_print(DENEB_COMMAND_VERB_JOB));
-    assert(deneb_print_req_is_print(DENEB_PRINT_REQ_PRINTING));
+    EXPECT_EACH_TEXT(req, deneb_print_req_is_print(req), DENEB_COMMAND_VERB_JOB, DENEB_PRINT_REQ_PRINTING);
     assert(deneb_print_req_is_paused(DENEB_PRINT_REQ_PAUSED));
     assert(deneb_print_req_is_lifecycle(DENEB_PRINT_REQ_PREHEATING));
-    EXPECT_FLAG(deneb_print_req_is_abort("BUSY_ABORTING"), true, deneb_print_file_is_candidate("/home/3D/cube.gcode"));
-    assert(deneb_print_file_is_candidate("/home/3D/job.ufp"));
-    EXPECT_FLAG(deneb_print_file_is_candidate("LOCAL_JOB.GCODE"), true,
-        !deneb_print_file_is_candidate("/home/cygnus/marlindriver/gcode/" DENEB_PRINT_MACRO_HOME_AND_CENTER_HEAD));
-    assert(!deneb_print_file_is_candidate("readme.txt"));
+    assert(deneb_print_req_is_abort("BUSY_ABORTING"));
+    EXPECT_EACH_TEXT(file, deneb_print_file_is_candidate(file), "/home/3D/cube.gcode", "/home/3D/job.ufp", "LOCAL_JOB.GCODE");
+    EXPECT_EACH_TEXT(file, !deneb_print_file_is_candidate(file),
+        "/home/cygnus/marlindriver/gcode/" DENEB_PRINT_MACRO_HOME_AND_CENTER_HEAD, "readme.txt");
     assert(deneb_print_file_is_transient(DENEB_PRINT_MACRO_MOVE_BUILDPLATE_UP));
     EXPECT_FLAG(deneb_print_active_time(120, 60), true, !deneb_print_active_time(120, 0));
     assert(deneb_print_temp_target_ready(0.0f, 0.0f, 1.0f));
@@ -1819,20 +1817,12 @@ static void test_print_state_rules(void)
     EXPECT_INPUT(obs.time_total, 120, obs.time_left = 80, deneb_print_has_stoppable_context(&obs, 1, 0, 1));
     assert(deneb_print_has_stoppable_context(&obs, 0, 1, 0));
 
-    EXPECT_PRINTER_LABEL("offline", status_label, 0, 0, 0, 0);
-    EXPECT_PRINTER_LABEL("idle", status_label, 1, 0, 0, 0);
-    EXPECT_PRINTER_LABEL("printing", status_label, 1, 0, 0, 1);
-    EXPECT_PRINTER_LABEL("paused", status_label, 1, 0, 1, 1);
-    EXPECT_PRINTER_LABEL("error", status_label, 1, 1, 1, 1);
     EXPECT_PRINTER_LABEL("pausing", status_label_with_req, 1, 0, 0, 1, DENEB_PRINT_REQ_PAUSING, 1);
     EXPECT_PRINTER_LABEL("aborting", status_label_with_req, 1, 0, 0, 1, DENEB_COMMAND_VERB_ABORT, 1);
     EXPECT_PRINTER_LABEL("aborting", status_label_with_req, 1, 0, 0, 0, DENEB_COMMAND_VERB_ABORT, 1);
     EXPECT_PRINTER_LABEL("idle", status_label_with_req, 1, 0, 0, 0, DENEB_COMMAND_VERB_ABORT, 0);
     EXPECT_PRINTER_LABEL(DENEB_PRINT_PHASE_NAME_PRE_PRINT, status_label_with_req,
                          1, 0, 0, 0, DENEB_PRINT_REQ_PREPARE, 1);
-    EXPECT_PRINTER_LABEL("finished", job_status_label, 0, 0, 0);
-    EXPECT_PRINTER_LABEL("paused", job_state_or_none, 0, 1, 1);
-    EXPECT_PRINTER_LABEL("error", job_state_or_none, 1, 1, 1);
     EXPECT_PRINTER_LABEL("completed", completion_state_label, 0, 120, 0);
     EXPECT_PRINTER_LABEL("completed", completion_state_label, 0, 120, -1);
     EXPECT_PRINTER_LABEL("stopped", completion_state_label, 0, 120, 30);
@@ -1905,10 +1895,18 @@ static void test_print_state_rules(void)
         test_print_action_plans();
         assert(deneb_print_action_parse("{}", TEXT_BUFFER(action)) != 0);
     }
-    EXPECT_FLAG(deneb_print_job_is_active(1, 0, 0), true, deneb_print_job_is_active(0, 1, 0));
-    /* The only permitted combination is connected with no blockers. */
+    /* A fault, pause or running job blocks admission. The printer and
+     * job labels disagree only when no job is active. */
+    static const char *const blocked[] = {
+        NULL, "error", "paused", "error", "printing", "error", "paused", "error"
+    };
     for (int mask = 0; mask < 16; ++mask) {
         bool connected = mask & 1, fault = mask & 2, paused = mask & 4, active = mask & 8;
+        const char *job = blocked[mask >> 1];
+        ASSERT_ROW(mask, deneb_print_job_is_active(fault, paused, active) == (job != NULL));
+        EXPECT_PRINTER_LABEL(job ? job : "finished", job_status_label, fault, paused, active);
+        EXPECT_PRINTER_LABEL(job ? job : DENEB_PRINT_NONE_VALUE, job_state_or_none, fault, paused, active);
+        EXPECT_PRINTER_LABEL(job ? job : (connected ? "idle" : "offline"), status_label, connected, fault, paused, active);
         ASSERT_ROW(mask, deneb_print_manual_action_allowed(connected, fault, paused, active) == (mask == 1));
         ASSERT_ROW(mask, deneb_print_start_allowed(connected, fault, paused, active) == (mask == 1));
     }

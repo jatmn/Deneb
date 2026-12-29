@@ -136,7 +136,7 @@ int main(void)
 {
     ui_thread = pthread_self();
     int original = checked_fd(open(".", O_RDONLY | O_DIRECTORY));
-    FIXTURE_RESULT(char *directory, fixture_workdir("./set-material"), !mkdir("profiles", 0700));
+    FIXTURE_TREE(directory, "./set-material", "profiles");
     assert(!setenv("PATH", ".", 1));
     static uint16_t draw_buffer[320 * 20];
     lv_init();

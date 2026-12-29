@@ -603,7 +603,7 @@ int main(int argc, char **argv)
         alarm(3);
         return FIXTURE_REPLY(!deneb_main(1, args) && !restart_mode, 0);
     }
-    FIXTURE_RESULT(char *tmp, fixture_workdir("./setup"), !mkdir(DENEB_SETUP_DIR, 0700));
+    FIXTURE_TREE(tmp, "./setup", DENEB_SETUP_DIR);
     create_uci();
     /* Collect the commit elsewhere after a successful set and commit. */
     EXPECT_AFTER(lose_status = 2,

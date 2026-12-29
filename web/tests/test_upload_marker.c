@@ -277,8 +277,7 @@ int main(void)
 
     assert(!close(service) && waitpid(child, &result, 0) == child && !result);
     EXPECT_TABLE(i, files, !unlink(files[i][0]));
-    assert(!unlink(SYS "p1") && !unlink(SD_LOCK) && !unlink(SD_MARKER_LOCK));
-    assert(!unlink(DENEB_PENDING_JOB_PATH ".lock"));
+    EXPECT_EACH_TEXT(entry, !unlink(entry), SYS "p1", SD_LOCK, SD_MARKER_LOCK, DENEB_PENDING_JOB_PATH ".lock");
     for (size_t i = sizeof(dirs) / sizeof(dirs[0]); i--;)
         assert(!rmdir(dirs[i]));
     return finish_workdir("..", tmp, NULL);

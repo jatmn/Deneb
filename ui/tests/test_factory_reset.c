@@ -314,7 +314,7 @@ static void check_steps(void)
     assert(deneb_factory_reset_step(DENEB_RESET_PRINT_FILES, 7));
     EXPECT_AFTER(put(HOME ".deneb-usb-import", "owner"), deneb_factory_reset_step(DENEB_RESET_PRINT_FILES, 7));
     assert(same(HOME ".deneb-usb-import", "owner") && !unlink(HOME ".deneb-usb-import"));
-    assert(!mkdir(HOME ".deneb-usb-import", 0700) && !mkdir(HOME ".deneb-usb-import/sub", 0700));
+    FIXTURE_DIRS(HOME ".deneb-usb-import", HOME ".deneb-usb-import/sub");
     put(HOME ".deneb-usb-import/notes.txt", "owner");
     put(HOME ".deneb-usb-import/sub/keep.txt", "owner");
 

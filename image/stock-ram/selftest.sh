@@ -2,8 +2,9 @@
 # SPDX-License-Identifier: MPL-2.0
 set -euo pipefail
 dir=$(cd -- "$(dirname -- "$0")" && pwd)
-tmp=$(mktemp -d)
-trap 'rm -rf -- "$tmp"' EXIT
+# shellcheck source=image/check-image-policy-selftest.sh
+source "$dir/../check-image-policy-selftest.sh"
+audit_workspace
 cc -std=c11 -Wall -Wextra -Werror -O2 "$dir/test.c" -lcrypto -o "$tmp/test"
 "$tmp/test"
 
@@ -12,14 +13,10 @@ cc -std=c11 -Wall -Wextra -Werror -O2 "$dir/test.c" -lcrypto -o "$tmp/test"
 pin=064f8343140225303648b448c7c69475af84079a28fafc712a305a9717e7a2bc
 if ! grep -Fq "deneb_stock_check(\"$pin\");" "$dir/deneb-stock.h" ||
     ! grep -Fq "21233843 $pin " "$dir/../../tools/check-stock-recovery.sh"; then
-    echo 'FAIL: expected the recorded stock application SHA-256 in both verifiers' >&2
-    exit 1
+    fail 'expected the recorded stock application SHA-256 in both verifiers'
 fi
 
 # Reject target cache use before attempting a checkout or a build.
-script_dir="$dir/.."
-# shellcheck source=image/check-image-policy-selftest.sh
-source "$script_dir/check-image-policy-selftest.sh"
 for mode in --incremental --build-cache; do
     reject_build "accepted $mode with the verifier" 'needs a full build without a target cache' --stock-ram-verifier "$mode"
 done
@@ -39,18 +36,12 @@ for message in "${messages[@]}"; do
     for prompt in "${prompts[@]}"; do
         frame="${message}0a0d${prompt}"
         for ending in 0a0d 7e; do
-            if [[ ! $frame$ending =~ $stop_pattern ]]; then
-                echo "FAIL: unrecognized synthetic reply $frame$ending" >&2
-                exit 1
-            fi
+            [[ $frame$ending =~ $stop_pattern ]] || fail "unrecognized synthetic reply $frame$ending"
             for damaged in "" "$frame" "$prompt$ending" "${message}0a0d" "${frame}7f" \
                 "${frame}${ending}00" "00$frame$ending" "00${frame:2}$ending" \
                 "${frame%??}00$ending" "${message}0d0a$prompt$ending" \
                 "2e570b4125391d3525392e0a0d$prompt$ending"; do
-                if [[ $damaged =~ $stop_pattern ]]; then
-                    echo 'FAIL: damaged stop reply accepted' >&2
-                    exit 1
-                fi
+                [[ ! $damaged =~ $stop_pattern ]] || fail 'damaged stop reply accepted'
             done
         done
     done

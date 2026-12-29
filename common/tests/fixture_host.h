@@ -664,6 +664,12 @@ static inline void prepend_tools(const char *dir, const char *path)
     } \
 } while (0)
 
+/* Create nested fixture directories in parent-first order. */
+#define FIXTURE_DIRS(...) EXPECT_EACH_TEXT(folder_, !mkdir(folder_, 0700), __VA_ARGS__)
+#define FIXTURE_TREE(name, prefix, ...) \
+    char *name = fixture_workdir(prefix); \
+    FIXTURE_DIRS(__VA_ARGS__)
+
 /* The mutable template belongs to the calling block, including cleanup. */
 #define fixture_dir(prefix) checked_dir(mkdtemp((char[]){prefix "-XXXXXX"}))
 #define fixture_workdir(prefix) enter_workdir(fixture_dir(prefix))

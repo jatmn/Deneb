@@ -376,32 +376,28 @@ printf 'Native build component validation: PASS\n'
 # A missing result is an empty string in a workflow expression.
 gate="$TMP_DIR/native-result.sh"
 extract_step native-validation 'Enforce native results' "$gate"
+# A missing selection has the same expectation as false. Keep the empty
+# fields in the input to the gate, including the last field of each triple.
+set -B
 results=(success failure cancelled skipped '')
-bools=(true false '')
-for sel_res in success failure ''; do
-    for fix_sel in "${bools[@]}"; do
-        for bld_sel in "${bools[@]}"; do
-            for fixtures in "${results[@]}"; do
-                for builds in "${results[@]}"; do
-                    # A missing selection has the same expectation as false.
-                    case "$sel_res:${fix_sel:-false}:${bld_sel:-false}:$fixtures:$builds" in
-                        success:true:true:success:success|\
-                        success:true:false:success:skipped|\
-                        success:false:true:skipped:success) expected=pass ;;
-                        *) expected=fail ;;
-                    esac
-                    actual=fail
-                    if SELECT_RESULT="$sel_res" SELFTESTS_SELECTED="$fix_sel" SELFTESTS="$fixtures" \
-                       BUILDS_SELECTED="$bld_sel" BUILDS="$builds" bash -e "$gate" > /dev/null 2>&1; then
-                        actual=pass
-                    fi
-                    if [[ $actual != "$expected" ]]; then
-                        printf 'native-validation: sel=%s fix_sel=%s fix=%s bld_sel=%s bld=%s expected %s, got %s\n' \
-                            "$sel_res" "$fix_sel" "$fixtures" "$bld_sel" "$builds" "$expected" "$actual" >&2
-                        exit 1
-                    fi
-                done
-            done
+export SELECT_RESULT SELFTESTS_SELECTED BUILDS_SELECTED SELFTESTS BUILDS
+for selection in {success,failure,}:{true,false,}:{true,false,}; do
+    IFS=: read -r SELECT_RESULT SELFTESTS_SELECTED BUILDS_SELECTED <<< "$selection"
+    for SELFTESTS in "${results[@]}"; do
+        for BUILDS in "${results[@]}"; do
+            case "$SELECT_RESULT:${SELFTESTS_SELECTED:-false}:${BUILDS_SELECTED:-false}:$SELFTESTS:$BUILDS" in
+                success:true:true:success:success|\
+                success:true:false:success:skipped|\
+                success:false:true:skipped:success) expected=pass ;;
+                *) expected=fail ;;
+            esac
+            actual=pass
+            bash -e "$gate" > /dev/null 2>&1 || actual=fail
+            if [[ $actual != "$expected" ]]; then
+                printf 'native-validation: sel=%s fix_sel=%s fix=%s bld_sel=%s bld=%s expected %s, got %s\n' \
+                    "$SELECT_RESULT" "$SELFTESTS_SELECTED" "$SELFTESTS" "$BUILDS_SELECTED" "$BUILDS" "$expected" "$actual" >&2
+                exit 1
+            fi
         done
     done
 done

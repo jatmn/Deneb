@@ -663,7 +663,7 @@ static const screen_ops_t root = { .name = "root", .create = empty_page };
 static void check_folders(const char *pla)
 {
     unsigned before = sent_jobs;
-    assert(!mkdir("usb/Parts", 0700) && !mkdir("usb/Parts/Blue", 0700));
+    FIXTURE_DIRS("usb/Parts", "usb/Parts/Blue");
     write_job("Parts/Blue/match.gcode", pla, "0.4", NULL);
     put("usb/Parts/Blue/model.ufp", "archive");
     CHECK_THEN(!symlink("Parts", "usb/link"), EXPECT_SCREEN(open_print_files(NULL), shown("Parts") && !shown("link")));
@@ -690,7 +690,7 @@ static void check_folders(const char *pla)
  * list says that it is incomplete. */
 static void check_hidden(void)
 {
-    assert(!mkdir("usb/System Volume Information", 0700) && !mkdir("usb/Visible", 0700));
+    FIXTURE_DIRS("usb/System Volume Information", "usb/Visible");
     put("usb/hidden.gcode", "G1 X1\n");
     hidden_folder = inode("usb/System Volume Information");
     DRIVE_VALUE(hidden_file, inode("usb/hidden.gcode"), open_print_files(NULL));
@@ -725,7 +725,7 @@ static void check_usb_names(void)
     EXPECT_RESULT(print_import_plan("MOVE_BUILDPLATE_DOWN.ufp", &plan), 0,
         print_import_plan("Macro Lens Cap.ufp", &plan) && !strcmp(plan.filename, "Macro Lens Cap.gcode"));
 
-    assert(!mkdir("usb/Lenses", 0700) && !mkdir("usb/Lenses/move_buildplate_up.ufp", 0700));
+    FIXTURE_DIRS("usb/Lenses", "usb/Lenses/move_buildplate_up.ufp");
     put("usb/Lenses/Macro Lens Cap.ufp", "archive");
     put("usb/Lenses/Macro Lens Cap.gcode", "G1 X1\n");
     CHECK_THEN(!mkdir("usb/Lenses/Hidden folder", 0700), put("usb/Lenses/hidden.gcode", "G1 X1\n"));
@@ -816,7 +816,7 @@ static void check_import(void)
     const char *path = DENEB_PRINT_JOB_SPOOL_DIR "/gear.gcode";
     const char *model = ";FLAVOR:Griffin\n; material_guid: 60636bb4-518f-42e7-8237-fe77b194ebe0\n"
                         "; nozzle_size: 0.6\nG1 X1\n";
-    assert(!mkdir("3D", 0700) && !mkdir("usb/Parts", 0700) && !mkdir("local", 0700));
+    FIXTURE_DIRS("3D", "usb/Parts", "local");
     put("receipt", "approved");
     /* A Cura print for a larger printer. */
     write_archive(";PRINT.SIZE.MIN.X:9\n;PRINT.SIZE.MIN.Y:9\n;PRINT.SIZE.MIN.Z:0.2\n"
