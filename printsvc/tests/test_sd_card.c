@@ -86,20 +86,18 @@ static int format_mkfs(const char *path STUB_UNUSED, char *const argv[] STUB_UNU
     _exit(0);
 }
 
-static int format_sync(int fd)
-{
-    struct stat st;
+FIXTURE_MEASUREMENT(int format_sync(int fd),
+    struct stat st,
     bool partition = !fixture_stat(fd, &st) && S_ISBLK(st.st_mode) && minor(st.st_rdev);
     assert(!partition || (atomic_load(&io_test->formatted) & (1 << minor(st.st_rdev))));
     if (stall == FLUSH_TABLE || (stall == FLUSH_MARK && marking) ||
         (stall == FLUSH_VOLUME && partition))
-        stall_device();
+        stall_device(),
     /* Only a stall chosen by the test may outlast a request. A flush of
      * the host filesystem can take longer than DENEB_MKFS_TIMEOUT_MS and
      * would end setup at an earlier step, before the stall under test.
      * The fixture files are only read back, so check the descriptor. */
-    return fcntl(fd, F_GETFL) < 0 ? -1 : 0;
-}
+    fcntl(fd, F_GETFL) < 0 ? -1 : 0)
 
 static int format_close(int fd)
 {
@@ -229,14 +227,12 @@ static int fixture_stat(int fd, struct stat *st)
 /* Every mount syscall is substituted at compile time. Moving the fixture
  * tree into an empty directory simulates publication of a detached mount. */
 static bool fat_only, fat, masked, dirs_masked;
-static int fixture_SYS_fsopen(const char *type, unsigned flags)
-{
-    assert(flags == FSOPEN_CLOEXEC && deneb_background_action_running(SD_LOCK));
+FIXTURE_MEASUREMENT(int fixture_SYS_fsopen(const char *type, unsigned flags),
+    assert(flags == FSOPEN_CLOEXEC && deneb_background_action_running(SD_LOCK)),
     CHECK_THEN(!strcmp(type, "ext4") || !strcmp(type, "vfat"), fat = !strcmp(type, "vfat"));
     masked = dirs_masked = false;
-    RETURN_ERROR_IF(fat_only && !fat, -1);
-    return open(".", O_DIRECTORY | O_RDONLY);
-}
+    RETURN_ERROR_IF(fat_only && !fat, -1),
+    open(".", O_DIRECTORY | O_RDONLY))
 
 static int fixture_SYS_fsconfig(int fd, int cmd, const char *key, const char *value, int aux)
 {
@@ -258,15 +254,13 @@ static int fixture_SYS_fsconfig(int fd, int cmd, const char *key, const char *va
     COUNT_EVENT(tried[candidate - 1], return 0);
 }
 
-static int fixture_SYS_fsmount(int fd, unsigned flags, unsigned attr)
-{
-    assert(fd >= 0 && flags == FSMOUNT_CLOEXEC);
+FIXTURE_MEASUREMENT(int fixture_SYS_fsmount(int fd, unsigned flags, unsigned attr),
+    assert(fd >= 0 && flags == FSMOUNT_CLOEXEC),
     assert(attr == (MOUNT_ATTR_NODEV | MOUNT_ATTR_NOEXEC |
                     MOUNT_ATTR_NOSUID | MOUNT_ATTR_NOSYMFOLLOW));
     if (swap_on_mount)
-        identity(CID, 'c');
-    return open(volume_path[candidate], O_DIRECTORY | O_PATH);
-}
+        identity(CID, 'c'),
+    open(volume_path[candidate], O_DIRECTORY | O_PATH))
 
 static int fixture_SYS_move_mount(int from, const char *src, int to, const char *dst, unsigned flags)
 {
@@ -451,6 +445,9 @@ FIXTURE_READING(deneb_sd_state_t prepare_with_cid(char digit),
     writer(path, restore); \
 } while (0)
 
+FIXTURE_ACTION(void expect_unavailable(deneb_sd_lease_t *lease), lease,
+    EXPECT_RESULT(deneb_sd_acquire_ready(lease), DENEB_SD_LEASE_UNAVAILABLE, lease->lock == -1 && lease->volume == -1))
+
 static void check_inventory(void)
 {
     assert(deneb_sd_inspect(NULL, false) == DENEB_SD_MISSING);
@@ -463,8 +460,8 @@ static void check_inventory(void)
     put(SD_SYS "/dev", "179:0\n");
     put(SD_SYS "/size", "7812500\n");
     EXPECT_AFTER(put(SD_SYS "/ro", "0\n"), prepare_with_cid('a') == DENEB_SD_UNKNOWN);
-    assert(deneb_sd_acquire_ready(&background) == DENEB_SD_LEASE_UNAVAILABLE);
-    CHECK_THEN(background.lock == -1 && background.volume == -1, put(SD_SYS "/device/type", "SD\n"));
+    expect_unavailable(&background);
+    put(SD_SYS "/device/type", "SD\n");
     assert(prepare_with_field(SD_SYS "/size", "7812499\n") == DENEB_SD_TOO_SMALL);
     assert(deneb_sd_acquire_ready(&background) == DENEB_SD_LEASE_UNAVAILABLE);
     assert(prepare_with_field(SD_SYS "/size", "7812500x\n") == DENEB_SD_UNKNOWN);
@@ -716,7 +713,7 @@ static void check_maintenance(void)
     EXPECT_AFTER(deneb_sd_release(&upload), !deneb_background_action_running(SD_LOCK));
     int maintenance = hold_exclusive(open(SD_LOCK, O_RDWR));
     assert(deneb_sd_acquire(&(deneb_sd_lease_t)DENEB_SD_LEASE_INIT) < 0);
-    EXPECT_RESULT(deneb_sd_acquire_ready(&upload), DENEB_SD_LEASE_UNAVAILABLE, upload.lock == -1 && upload.volume == -1);
+    expect_unavailable(&upload);
     /* Whatever the card looks like meanwhile, do not advise to take it out. */
     EXPECT_AFTER(identity(CID, 'c'), deneb_sd_inspect(NULL, false) == DENEB_SD_CHANGED);
     EXPECT_TRANSITION(deneb_sd_report() == DENEB_SD_UNKNOWN, identity(CID, 'b'), !deneb_background_action_seal(maintenance));
@@ -724,7 +721,7 @@ static void check_maintenance(void)
     /* A reset owner exited. Neither enrollment nor a ready-only upload
      * may use this otherwise healthy card until a new boot. */
     EXPECT_RESULT(deneb_sd_prepare(), DENEB_SD_UNKNOWN, deneb_sd_acquire(&job) < 0 && job.lock == -1 && job.volume == -1);
-    EXPECT_RESULT(deneb_sd_acquire_ready(&upload), DENEB_SD_LEASE_UNAVAILABLE, upload.lock == -1 && upload.volume == -1);
+    expect_unavailable(&upload);
     assert(deneb_background_action_start(SD_LOCK, ":", "./tmp/test-log", &child) < 0);
     CHECK_AND_UNLINK(SD_LOCK, !child && deneb_background_action_running(SD_LOCK)); /* Simulate a fresh /tmp. */
     assert(deneb_sd_report() == DENEB_SD_READY && !deneb_background_action_running(SD_LOCK));
@@ -738,26 +735,21 @@ static void check_split_unavailable(void)
 {
     deneb_sd_lease_t lease;
     assert(deneb_sd_prepare() != DENEB_SD_READY);
-    EXPECT_RESULT(deneb_sd_acquire_ready(&lease), DENEB_SD_LEASE_UNAVAILABLE, lease.lock == -1 && lease.volume == -1);
+    expect_unavailable(&lease);
 }
 
-static void *check_pending_marker(void *unused STUB_UNUSED)
-{
-    return FIXTURE_REPLY(layout_marker(makedev(179, 0)) == MARKER_UNKNOWN, NULL);
-}
+FIXTURE_PROBE(void *check_pending_marker(void *unused STUB_UNUSED),
+    FIXTURE_REPLY(layout_marker(makedev(179, 0)) == MARKER_UNKNOWN, NULL))
 
-static void check_late_marker(deneb_sd_lease_t *lease, int (*probe)(dev_t))
-{
-    put(SD_DEVICE, "DENEBSD1");
+FIXTURE_SEQUENCE(void check_late_marker(deneb_sd_lease_t *lease, int (*probe)(dev_t)), lease && probe,
+    put(SD_DEVICE, "DENEBSD1"),
     atomic_store(marker_gate, 0);
     int marker;
     SLEEP_WHILE((marker = probe(makedev(179, 0))) < 0, 1000);
-    assert(marker == 1 && !deneb_sd_lease_current(lease));
-}
+    assert(marker == 1 && !deneb_sd_lease_current(lease)))
 
-static void check_marker_stall(deneb_sd_lease_t *lease)
-{
-    atomic_store(marker_gate, -1);
+FIXTURE_SEQUENCE(void check_marker_stall(deneb_sd_lease_t *lease), lease && marker_gate,
+    atomic_store(marker_gate, -1),
     alarm(20);
     pthread_t other_reader;
     EXPECT_RESULT(pthread_create(&other_reader, NULL, check_pending_marker, NULL), 0, !deneb_sd_lease_current(lease));
@@ -766,14 +758,13 @@ static void check_marker_stall(deneb_sd_lease_t *lease)
      * while the first read is stuck, without starting another one. */
     deneb_sd_lease_t other;
     assert(deneb_sd_inspect(NULL, false) == DENEB_SD_UNKNOWN);
-    EXPECT_RESULT(deneb_sd_acquire_ready(&other), DENEB_SD_LEASE_UNAVAILABLE, other.lock == -1 && other.volume == -1);
+    expect_unavailable(&other);
 
     /* The delayed ordinary marker must not mask a newly split card. This
      * card has no disk sequence, so the lease keeps no marker for it. */
     check_late_marker(lease, layout_marker);
     EXPECT_AFTER(put(SD_DEVICE, "ordinary"), deneb_sd_lease_current(lease));
-    alarm(0);
-}
+    alarm(0))
 
 /* No format can run while a lease is held, so the marker of the card in
  * the slot is read once. The first read can be late on a busy host. */
@@ -824,12 +815,15 @@ static void check_held_marker(void)
 }
 
 /* Let the card answer soon after its next reader has arrived. */
-static void *answer_late(void *unused STUB_UNUSED)
-{
-    CHECK_THEN(await_marker_reader(false) > 0, usleep(100000));
-    atomic_store(marker_gate, 0);
-    return NULL;
-}
+FIXTURE_MEASUREMENT(void *answer_late(void *unused STUB_UNUSED),
+    CHECK_THEN(await_marker_reader(false) > 0, usleep(100000)),
+    atomic_store(marker_gate, 0),
+    NULL)
+
+#define EXPECT_LATE_ANSWER(request) do { \
+    FIXTURE_OUTPUT(pthread_t card, !pthread_create(&card, NULL, answer_late, NULL)); \
+    EXPECT_GIVEN(request, !pthread_join(card, NULL)); \
+} while (0)
 
 /* Right after a large write the card can answer late. A repeated check
  * gives up at once, but a lease for an action waits up to a second. */
@@ -837,18 +831,16 @@ static void check_action_wait(void)
 {
     deneb_sd_lease_t lease = DENEB_SD_LEASE_INIT;
     struct timespec start;
-    pthread_t card;
     SLEEP_WHILE(deneb_sd_inspect(NULL, false) != DENEB_SD_READY, 1000);
-    DRIVE_ATOMIC(marker_gate, -1, assert(!pthread_create(&card, NULL, answer_late, NULL)));
-    CHECK_THEN(!deneb_sd_acquire_action(&lease, false) && !pthread_join(card, NULL), deneb_sd_release(&lease));
+    DRIVE_ATOMIC(marker_gate, -1, EXPECT_LATE_ANSWER(!deneb_sd_acquire_action(&lease, false)));
+    deneb_sd_release(&lease);
 
     /* A check soon after an action is quick again. Its read is still in the device:
      * the next action waits for the end of that, then reads for itself. */
     EXPECT_AFTER(atomic_store(marker_gate, -1), !clock_gettime(CLOCK_MONOTONIC, &start));
     assert(deneb_sd_inspect(NULL, false) == DENEB_SD_UNKNOWN && elapsed_ms(&start) < 600);
     int reads = atomic_load(marker_reads);
-    assert(!pthread_create(&card, NULL, answer_late, NULL));
-    assert(!deneb_sd_acquire_action(&lease, true) && !pthread_join(card, NULL));
+    EXPECT_LATE_ANSWER(!deneb_sd_acquire_action(&lease, true));
     CHECK_THEN(atomic_load(marker_reads) > reads, deneb_sd_release(&lease));
 
     /* The longer wait has an end too. */
@@ -872,13 +864,11 @@ static void check_action_wait(void)
 static void check_split_action(void)
 {
     deneb_sd_lease_t lease = DENEB_SD_LEASE_INIT;
-    pthread_t card;
     atomic_store(marker_gate, -1);
     int reads = atomic_load(marker_reads);
     assert(!deneb_sd_acquire_unread(&lease, true) && atomic_load(marker_reads) == reads);
     assert(deneb_sd_format_lock() < 0);
-    assert(!pthread_create(&card, NULL, answer_late, NULL));
-    assert(deneb_sd_confirm_action(&lease, true) && !pthread_join(card, NULL));
+    EXPECT_LATE_ANSWER(deneb_sd_confirm_action(&lease, true));
     assert(atomic_load(marker_reads) == reads + 1);
     /* The answer counts for the rest of the lease. */
     atomic_store(marker_gate, -1);
@@ -1095,9 +1085,8 @@ static int fixture_SYS_statx(int fd, const char *path, int flags, unsigned mask,
     return 0;
 }
 
-static int fixture_unmount(const char *path, int flags)
-{
-    assert(holds_lock(detach_lock) && flags == UMOUNT_NOFOLLOW);
+FIXTURE_MEASUREMENT(int fixture_unmount(const char *path, int flags),
+    assert(holds_lock(detach_lock) && flags == UMOUNT_NOFOLLOW),
     if (++unmounts == 1) {
         assert(!strcmp(path, SD_DATA "/deneb-logs") && logs == makedev(179, 1));
         CHECK_THEN(!rename(path, volume_path[1]) && !mkdir(path, 0700), logs = 0);
@@ -1107,9 +1096,8 @@ static int fixture_unmount(const char *path, int flags)
     if (detach_case == NEW_CARD)
         put(SD_SYS "/diskseq", "13");
     if (detach_case == OCCUPIED)
-        put(SD_DATA "/deneb-logs/keep", "never cover");
-    return fail_syscall(EBUSY);
-}
+        put(SD_DATA "/deneb-logs/keep", "never cover"),
+    fail_syscall(EBUSY))
 
 static void check_busy_detach(void)
 {
@@ -1243,14 +1231,12 @@ static void await_setup(void)
 FIXTURE_READING(bool await_stall(void),
     SLEEP_WHILE(!atomic_load(&io_test->stalled) && !format_io_idle(), 1000), atomic_load(&io_test->stalled))
 
-static void expect_device_tag(const char expected[static 8])
-{
-    int fd = open(SD_DEVICE, O_RDONLY);
+FIXTURE_SEQUENCE(void expect_device_tag(const char expected[static 8]), expected,
+    int fd = open(SD_DEVICE, O_RDONLY),
     FIXTURE_OUTPUT(char tag[8], fd >= 0 && read(fd, tag, sizeof(tag)) == sizeof(tag) && !close(fd));
     if (memcmp(tag, expected, sizeof(tag)))
         fprintf(stderr, "stall %d: expected %.8s, got %.8s\n", stall, expected, tag);
-    assert(!memcmp(tag, expected, sizeof(tag)));
-}
+    assert(!memcmp(tag, expected, sizeof(tag))))
 
 FIXTURE_ACTION(void release_stall(void), io_test && io_test != MAP_FAILED,
     INPUT_STEP(io_test->release, true, SLEEP_WHILE(!format_io_idle(), 1000)))

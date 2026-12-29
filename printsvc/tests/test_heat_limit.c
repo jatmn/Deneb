@@ -16,22 +16,18 @@ FIXTURE_MEASUREMENT(const char *report(void),
     fake_observe(&svc, &seen, &change),
     change.completion_label)
 
-static void start(const char *text, const char *targets)
-{
-    char frame[192];
+FIXTURE_SEQUENCE(void start(const char *text, const char *targets), text && targets,
+    char frame[192],
     put(path, text);
     fake_start();
     CHECK_THEN(!mkdir(settings, 0700) && deneb_plate_restore(&svc, settings), deneb_status_state_init(&seen));
     fake_send_ok(&svc, fixture_format(frame, "JOB<{\"file\":\"%s\",\"uuid\":\"" JOB_UUID "\"%s}", path, targets));
-    assert(!*report());
-}
+    assert(!*report()))
 
-static void stop(void)
-{
-    fake_stop();
+FIXTURE_SEQUENCE(void stop(void), fake_link_open(),
+    fake_stop(),
     (void)unlink("settings/plate-occupied");
-    assert(!rmdir(settings) && !unlink(path));
-}
+    assert(!rmdir(settings) && !unlink(path)))
 
 /* Print until the controller has this command. */
 FIXTURE_ACTION(void until(const char *command), command,
@@ -42,6 +38,10 @@ FIXTURE_SEQUENCE(void until_wait(int heater), heater == FAKE_BED || heater == FA
     const deneb_heater_wait_t *wait = &svc.heater_wait,
     STEP_WHILE(100, !(wait->active && (heater == FAKE_BED ? wait->wait_bed : wait->wait_head)), fake_turn(50));
     assert(wait->active && (heater == FAKE_BED ? wait->wait_bed : wait->wait_head)))
+
+FIXTURE_SEQUENCE(void start_and_wait(int heater, const char *text), text,
+    start(text, ""),
+    until_wait(heater))
 
 FIXTURE_ACTION(void hold(long long ms, int state), ms > 0 && ms % STEP == 0 && ms / STEP <= INT_MAX,
     RUN_STEPS(ms / STEP, EXPECT_AFTER(fake_turn(STEP), (int)svc.status.state == state)))
@@ -72,27 +72,23 @@ static void expect_reason(const char *key, const char *category, const char *det
     stop();
 }
 
-FIXTURE_ACTION(void expect_stop(const char *key, const char *detail), key,
-    expect_reason(key, "heating", detail))
+FIXTURE_ACTION(void expect_cold_heater(int heater), heater == FAKE_BED || heater == FAKE_NOZZLE,
+    if (heater == FAKE_BED)
+        expect_reason("bed_timeout", "heating", "build plate did not reach 110 C within 30 minutes");
+    else
+        expect_reason("nozzle_timeout", "heating", "nozzle did not reach 210 C within 3 minutes"))
 
-static void test_cold_heater(int heater)
-{
-    bool bed = heater == FAKE_BED;
-    start(bed ? "M190 S110\nG1 X10 Y10\n" : "M109 S210\nG1 X10 Y10\n", "");
-    until_wait(heater);
+FIXTURE_SEQUENCE(void test_cold_heater(int heater), heater == FAKE_BED || heater == FAKE_NOZZLE,
+    bool bed = heater == FAKE_BED,
+    start_and_wait(heater, bed ? "M190 S110\nG1 X10 Y10\n" : "M109 S210\nG1 X10 Y10\n");
     f.current[heater] = bed ? 108.5 : 208.5;
     hold((bed ? 30 : 3) * MINUTE - 5 * STEP, DENEB_PRINT_STATE_PREPARING);
-    if (bed)
-        expect_stop("bed_timeout", "build plate did not reach 110 C within 30 minutes");
-    else
-        expect_stop("nozzle_timeout", "nozzle did not reach 210 C within 3 minutes");
-}
+    expect_cold_heater(heater))
 
 /* Each wait has a time of its own, and the last one can still be in time. */
 static void test_slow_heaters(void)
 {
-    start("M140 S110\nM104 S210\nM190 S110\nM109 S210\nM190 S110\nG1 X10 Y10\n", "");
-    until_wait(FAKE_BED);
+    start_and_wait(FAKE_BED, "M140 S110\nM104 S210\nM190 S110\nM109 S210\nM190 S110\nG1 X10 Y10\n");
     DRIVE_VALUE(f.current[FAKE_BED], 60, hold(29 * MINUTE, DENEB_PRINT_STATE_PREPARING));
     DRIVE_VALUE(f.current[FAKE_BED], 110, until_wait(FAKE_NOZZLE));
     hold(3 * MINUTE - 10 * STEP, DENEB_PRINT_STATE_PREPARING);
@@ -109,24 +105,19 @@ static void test_job_targets(void)
     until("G28 X Y Z");
     hold(20 * MINUTE, DENEB_PRINT_STATE_PREPARING);
     DRIVE_VALUE(f.current[FAKE_BED], 110, hold(3 * MINUTE - 5 * STEP, DENEB_PRINT_STATE_PREPARING));
-    expect_stop("nozzle_timeout", "nozzle did not reach 210 C within 3 minutes");
+    expect_cold_heater(FAKE_NOZZLE);
 }
 
-static void pause_and_cool(void)
-{
-    fake_send_ok(&svc, "PAUSE<{}");
+FIXTURE_SEQUENCE(void pause_and_cool(void), fake_link_open(),
+    fake_send_ok(&svc, "PAUSE<{}"),
     STEP_WHILE(50, svc.status.state != DENEB_PRINT_STATE_PAUSED, fake_turn(STEP));
-    CHECK_THEN(svc.status.state == DENEB_PRINT_STATE_PAUSED, f.current[FAKE_NOZZLE] = 30);
-}
+    CHECK_THEN(svc.status.state == DENEB_PRINT_STATE_PAUSED, f.current[FAKE_NOZZLE] = 30))
 
-static void pause_bed_wait(long long elapsed)
-{
-    start("M104 S210\nM190 S110\nG1 X10 Y10\n", "");
-    until_wait(FAKE_BED);
+FIXTURE_SEQUENCE(void pause_bed_wait(long long elapsed), elapsed > 0,
+    start_and_wait(FAKE_BED, "M104 S210\nM190 S110\nG1 X10 Y10\n"),
     f.current[FAKE_NOZZLE] = 210;
     DRIVE_VALUE(f.current[FAKE_BED], 60, hold(elapsed, DENEB_PRINT_STATE_PREPARING));
-    pause_and_cool();
-}
+    pause_and_cool())
 
 /* Paused time is not heating time. Resume heats the nozzle again, and the
  * plate keeps what was left of its own 30 minutes. */
@@ -146,7 +137,7 @@ static void test_pause(bool warm)
         return;
     }
     STEP_WHILE(90, svc.job_active, fake_turn(STEP));
-    expect_stop("bed_timeout", "build plate did not reach 110 C within 30 minutes");
+    expect_cold_heater(FAKE_BED);
 }
 
 /* A plate that is ready costs nothing while Resume heats the nozzle. */
@@ -163,22 +154,18 @@ static void test_resume_dip(void)
 }
 
 /* Resume has its own limit for the nozzle, and it names the nozzle too. */
-static void resume_until_late(double reached, int turns)
-{
-    start("M109 S210\nG1 X1 Y1\nM400\nG1 X2 Y2\nM400\nG1 X3 Y3\nM400\nG1 X10 Y10\n", "");
-    until_wait(FAKE_NOZZLE);
+FIXTURE_SEQUENCE(void resume_until_late(double reached, int turns), isfinite(reached) && turns >= 0,
+    start_and_wait(FAKE_NOZZLE, "M109 S210\nG1 X1 Y1\nM400\nG1 X2 Y2\nM400\nG1 X3 Y3\nM400\nG1 X10 Y10\n"),
     DRIVE_VALUE(f.current[FAKE_NOZZLE], 210, until("G1 X1 Y1"));
     pause_and_cool();
     /* The time of Resume decides when the readings come. */
-    while (turns-- > 0)
-        fake_turn(STEP / 4);
+    RUN_STEPS(turns, fake_turn(STEP / 4));
     fake_send_ok(&svc, "RESUME<{}");
-    DRIVE_VALUE(f.current[FAKE_NOZZLE], reached, hold(10 * MINUTE - LAST * STEP, DENEB_PRINT_STATE_PREPARING));
-}
+    DRIVE_VALUE(f.current[FAKE_NOZZLE], reached, hold(10 * MINUTE - LAST * STEP, DENEB_PRINT_STATE_PREPARING)))
 
 FIXTURE_SEQUENCE(void test_resume_nozzle(double reached), isfinite(reached),
     resume_until_late(reached, 0),
-    expect_stop("nozzle_timeout", "nozzle did not reach 210 C within 10 minutes"))
+    expect_reason("nozzle_timeout", "heating", "nozzle did not reach 210 C within 10 minutes"))
 
 /* A nozzle that gets hot in the last seconds, or a controller that loses the
  * target then: the reason follows the last reading that the service has, also

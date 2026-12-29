@@ -58,23 +58,16 @@ INTERCEPT_CALL(int, fstat, (int fd, struct stat *st), (fd, st),
 static bool ready, removed, swap_directory, writer_finished;
 static int lease_error;
 static int readers, acquisitions;
-int deneb_sd_acquire_ready(deneb_sd_lease_t *lease)
-{
-    ++acquisitions;
-    if (lease_error)
-        return lease_error;
-    RETURN_ERROR_IF(!ready, -1);
-    lease->volume = checked_fd(open("card", O_RDONLY | O_DIRECTORY));
-    COUNT_EVENT(readers, return 0);
-}
+STUB_VOLUME_LEASE(deneb_sd_acquire_ready,
+    COUNT_EVENT(acquisitions, STEP_WHEN(lease_error, return lease_error));
+    RETURN_ERROR_IF(!ready, -1),
+    checked_fd(open("card", O_RDONLY | O_DIRECTORY)), COUNT_EVENT(readers, return 0))
 
-void deneb_sd_release(deneb_sd_lease_t *lease)
-{
+STUB_CALLBACK(deneb_sd_release, (deneb_sd_lease_t *lease), lease,
     if (lease->volume >= 0) {
-        AFTER_OK(close(lease->volume), lease->volume = -1);
-        --readers;
-    }
-}
+        FINISH_HANDLE(lease->volume, readers > 0);
+        SAMPLE_PAIR(lease->volume, -1, readers, readers - 1);
+    })
 
 bool deneb_sd_lease_current(const deneb_sd_lease_t *lease)
 {
@@ -246,13 +239,9 @@ static void history_tests(const deneb_print_history_entry_t *entry)
 }
 
 static int fail_sync;
-WRAP_HOST_CALL(int, fsync, int fd)
-{
-    FAIL_SYSCALL_WHEN(fail_sync && !--fail_sync, EIO);
-    int rc = __real_fsync(fd);
-    SAMPLE_WHEN(!rc && fail_stage_stat && !fail_at_creation, failed_stage, fd);
-    return rc;
-}
+OBSERVE_IO(int, fsync, (int fd), (fd), rc,
+    FAIL_SYSCALL_WHEN(fail_sync && !--fail_sync, EIO),
+    SAMPLE_WHEN(!rc && fail_stage_stat && !fail_at_creation, failed_stage, fd))
 
 static int store_upload(int version)
 {

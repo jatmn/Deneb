@@ -2,6 +2,7 @@
 /* The installed Set Material import: the drive is read by a worker through
  * the USB child, and the records are saved on the touchscreen thread. */
 #include "settings_fixture.h"
+#include "../../common/tests/fixture_fd.h"
 #include "lvgl_fixture.h"
 
 /* The screen detaches its worker. Keep it joinable instead, so the test can
@@ -42,12 +43,9 @@ usb_import_result_t usb_import_materials(usb_material_import_t *result)
     return result->status;
 }
 
-int deneb_sd_acquire(deneb_sd_lease_t *lease)
-{
-    CHECK_THEN(pthread_equal(pthread_self(), ui_thread), RETURN_ERROR_IF(lease_fails, -1));
-    lease->volume = checked_fd(open(".", O_RDONLY | O_DIRECTORY | O_CLOEXEC));
-    COUNT_EVENT(leases, return 0);
-}
+STUB_VOLUME_LEASE(deneb_sd_acquire,
+    CHECK_THEN(pthread_equal(pthread_self(), ui_thread), RETURN_ERROR_IF(lease_fails, -1)),
+    checked_fd(open(".", O_RDONLY | O_DIRECTORY | O_CLOEXEC)), COUNT_EVENT(leases, return 0))
 
 STUB_RESPONSE(int, deneb_sd_acquire_ready, (deneb_sd_lease_t *lease),
     deneb_sd_acquire(lease) ? DENEB_SD_LEASE_ABSENT : 0)

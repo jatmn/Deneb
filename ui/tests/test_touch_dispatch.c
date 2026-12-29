@@ -65,8 +65,8 @@ static void report(lv_point_t point, bool down, bool first)
 }
 
 /* Press at from, move to the end point over steps reports, lift, and return
- * what the release submitted. Nothing may be submitted while the finger is down. */
-static unsigned gesture(lv_point_t from, lv_point_t to, int steps, touch_sound_t *sound)
+ * the release sound, or zero for silence. Nothing may be submitted while the finger is down. */
+static touch_sound_t gesture(lv_point_t from, lv_point_t to, int steps)
 {
     EXPECT_INPUT(submitted, 0, report(from, true, true), submitted == 0);
     for (int i = 1; i <= steps; i++) {
@@ -75,9 +75,9 @@ static unsigned gesture(lv_point_t from, lv_point_t to, int steps, touch_sound_t
     }
     report(to, false, false);
     unsigned released = submitted;
-    if (released && sound) *sound = sounds[0];
+    touch_sound_t sound = released ? sounds[0] : 0;
     EXPECT_AFTER(RUN_STEPS(100, advance_ui(FRAME_MS)), submitted == released);
-    return released;
+    return FIXTURE_REPLY(released == (sound != 0), sound);
 }
 
 FIXTURE_MEASUREMENT(lv_obj_t *place(lv_obj_t *obj, int x, int y, int w, int h),
@@ -118,27 +118,24 @@ int main(void)
     EXPECT_RESULT(touch_driver_init(), 0, device_read == -1 && touch_driver_get_fd() == pipe_fds[0]);
     CHECK_THEN(starts == 1, lv_refr_now(display));
 
-    touch_sound_t sound = 0;
-
     /* A tap, including jitter below the scroll limit, plays one tap. */
-    EXPECT_RESULT(gesture((lv_point_t){40, 30}, (lv_point_t){40, 30}, 0, &sound), 1, sound == SOUND_TAP && clicks == 1);
-    EXPECT_RESULT(gesture((lv_point_t){40, 30}, (lv_point_t){44, 33}, 3, &sound), 1, sound == SOUND_TAP && clicks == 2);
+    EXPECT_RESULT(gesture((lv_point_t){40, 30}, (lv_point_t){40, 30}, 0), SOUND_TAP, clicks == 1);
+    EXPECT_RESULT(gesture((lv_point_t){40, 30}, (lv_point_t){44, 33}, 3), SOUND_TAP, clicks == 2);
 
     /* Dragging a list row scrolls the list and plays one swipe, not a tap. */
     assert(lv_obj_get_scroll_y(list) == 0);
-    assert(gesture((lv_point_t){240, 200}, (lv_point_t){240, 110}, 9, &sound) == 1);
-    EXPECT_RESULT(sound, SOUND_SWIPE, lv_obj_get_scroll_y(list) > 0 && row_clicks == 0);
+    EXPECT_RESULT(gesture((lv_point_t){240, 200}, (lv_point_t){240, 110}, 9), SOUND_SWIPE,
+                  lv_obj_get_scroll_y(list) > 0 && row_clicks == 0);
 
     /* Dragging the slider moves it and plays one slider sound. */
-    assert(gesture((lv_point_t){40, 98}, (lv_point_t){150, 98}, 10, &sound) == 1);
-    assert(sound == SOUND_SLIDER && lv_slider_get_value(slider) > 50);
+    EXPECT_RESULT(gesture((lv_point_t){40, 98}, (lv_point_t){150, 98}, 10), SOUND_SLIDER, lv_slider_get_value(slider) > 50);
 
     /* A disabled target and empty space submit nothing, tapped or dragged. */
-    assert(gesture((lv_point_t){140, 30}, (lv_point_t){140, 30}, 0, NULL) == 0);
-    assert(gesture((lv_point_t){140, 30}, (lv_point_t){20, 30}, 6, NULL) == 0);
+    assert(gesture((lv_point_t){140, 30}, (lv_point_t){140, 30}, 0) == 0);
+    assert(gesture((lv_point_t){140, 30}, (lv_point_t){20, 30}, 6) == 0);
     assert(disabled_clicks == 0 && clicks == 2);
-    assert(gesture((lv_point_t){60, 200}, (lv_point_t){60, 200}, 0, NULL) == 0);
-    assert(gesture((lv_point_t){60, 200}, (lv_point_t){60, 140}, 6, NULL) == 0);
+    assert(gesture((lv_point_t){60, 200}, (lv_point_t){60, 200}, 0) == 0);
+    assert(gesture((lv_point_t){60, 200}, (lv_point_t){60, 140}, 6) == 0);
 
     EXPECT_AFTER(touch_driver_deinit(), stops == 1 && touch_driver_get_fd() == -1);
     AFTER_OK(close(device_write), lv_deinit());

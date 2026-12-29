@@ -24,6 +24,37 @@ FIXTURE_ACTION(inline void read_exact(int fd, void *data, size_t len), data || !
 FIXTURE_ACTION(inline void write_exact(int fd, const void *data, size_t len), data || !len,
     transfer_exact(fd, NULL, data, len))
 
+/* Check arguments before touching the host, then act on a single result.
+ * An observer may alter the returned data, but cannot overwrite the count
+ * or pointer. A simulated error can still explicitly return early. */
+#define OBSERVE_IO(type, name, parameters, arguments, sample, before, ...) \
+    WRAP_HOST_CALL(type, name, FIXTURE_UNPACK parameters) { \
+        before; \
+        type const sample = __real_##name arguments; \
+        __VA_ARGS__; \
+        return sample; \
+    }
+
+/* A one-shot fault consumes no entries, even when another read follows. */
+#define FAIL_DIRECTORY_READ_ONCE(armed) \
+    PAIR_WHEN(armed, (armed) = false, errno = EIO; return NULL)
+
+/* A refused request must not open the directory. Some callers simulate
+ * an absent volume on open failure, others require a real test directory. */
+#define STUB_VOLUME_LEASE(name, prepare, operation, finish) \
+    GUARDED_STUB(int, name, (deneb_sd_lease_t *lease), assert(lease); prepare, \
+                 CHECK_SAMPLE(lease->volume, operation, #name), finish)
+
+/* Take the space sample between the scripted checks and the competing
+ * write. Keep all unreported filesystem fields zero. */
+#define WRAP_VOLUME_SPACE(unit, available, before, after) \
+    WRAP_HOST_CALL(int, fstatvfs, int fd, struct statvfs *fs) { \
+        before; \
+        *fs = (struct statvfs){.f_frsize = (unit), .f_bavail = (available)}; \
+        after; \
+        return 0; \
+    }
+
 /* The loop body may leave errno set. Only a clean end of directory
  * finishes a scan. The name is borrowed until the next read or close. */
 FIXTURE_MEASUREMENT(inline const char *next_fixture_name(DIR *dir),

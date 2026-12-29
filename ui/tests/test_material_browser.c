@@ -17,28 +17,16 @@ INTERCEPT_CALL(void *, realloc, (void *old, size_t bytes), (old, bytes),
 
 /* Inject an enumeration error only after a complete imported row. */
 static bool fail_after_profile, fail_next_read;
-WRAP_HOST_CALL(struct dirent *, readdir, DIR *dir)
-{
-    if (fail_next_read) {
-        fail_next_read = false;
-        errno = EIO;
-        return NULL;
-    }
-    struct dirent *entry = __real_readdir(dir);
-    if (fail_after_profile && entry && strstr(entry->d_name, id)) {
-        SAMPLE_PAIR(fail_after_profile, false, fail_next_read, true);
-    }
-    return entry;
-}
+OBSERVE_IO(struct dirent *, readdir, (DIR *dir), (dir), entry,
+    FAIL_DIRECTORY_READ_ONCE(fail_next_read),
+    STEP_WHEN(fail_after_profile && entry && strstr(entry->d_name, id),
+        SAMPLE_PAIR(fail_after_profile, false, fail_next_read, true)))
 
-int deneb_sd_acquire_ready(deneb_sd_lease_t *lease)
-{
+STUB_VOLUME_LEASE(deneb_sd_acquire_ready,
     RETURN_ERROR_IF(maintenance, DENEB_SD_LEASE_UNAVAILABLE);
     RETURN_ERROR_IF(read_only, DENEB_SD_LEASE_READ_ONLY);
-    RETURN_ERROR_IF(!card_ready, DENEB_SD_LEASE_ABSENT);
-    lease->volume = checked_fd(open(".", O_RDONLY | O_DIRECTORY));
-    COUNT_EVENT(leases, return 0);
-}
+    RETURN_ERROR_IF(!card_ready, DENEB_SD_LEASE_ABSENT),
+    checked_fd(open(".", O_RDONLY | O_DIRECTORY)), COUNT_EVENT(leases, return 0))
 
 bool deneb_sd_lease_current(const deneb_sd_lease_t *lease)
 {

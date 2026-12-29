@@ -186,6 +186,13 @@ function completion(    stage, status, stock, running, idle, immediate, active_f
     else
         report(0, "completion runtime evidence is neither active-running nor fast-completed")
 }
+# A later damaged row cannot borrow fields from an earlier good one.
+# Supplemental runs need no proof, but any proof they include must be complete.
+function proof_field(pattern, label, invalid) {
+    if (!reporting) proof_fields[pattern] = 1
+    else if (requires("--firmware-proof") || invalid || incomplete[pattern])
+        report(have_proof && !invalid && !incomplete[pattern], label)
+}
 function check_all() {
     require("(^| )start .*native=", "start record present")
     require(" phase=printsvc-self-test rc=0", "printsvc self-test passed")
@@ -276,20 +283,16 @@ function check_all() {
         require(" phase=client-proof-complete .*rc=0", "client-proof completed")
     }
 
-    if (requires("--firmware-proof")) {
-        positive = "([1-9][0-9]*([.][0-9]+)?|0[.][1-9][0-9]*)"
-        nonnegative = "([0-9]+([.][0-9]+)?)"
-        require(" snapshot=firmware-proof", "firmware-proof snapshot present")
-        require(" phase=firmware-proof (.* )?rc=0( |$)", "firmware-proof API queries passed")
-        require(" phase=firmware-proof .*firmware=[A-Za-z0-9_.:-]+", "firmware field captured")
-        require(" phase=firmware-proof .*machine_type=[A-Za-z0-9_.:-]+", "machine type field captured")
-        report(present(" phase=firmware-proof .*pcb_id=([0-9]+|unknown) .*pcb_id_valid=(true|false|unknown)") && !bad_pcb,
-               "PCB metadata field captured")
-        require(" phase=firmware-proof .*bed_current=" positive " .*bed_target=" nonnegative, "bed ambient/current temperature captured")
-        require(" phase=firmware-proof .*nozzle_current=" positive " .*nozzle_target=" nonnegative, "nozzle ambient/current temperature captured")
-        require(" phase=firmware-proof .*topcap_present=(true|false|unknown) .*topcap_current=([0-9]+([.][0-9]+)?|unknown)", "topcap telemetry field captured")
-        require(" phase=firmware-proof .*status=(idle|printing|paused|aborting|error|offline|finished)", "firmware-proof status is scalar")
-    }
+    if (requires("--firmware-proof")) require(" snapshot=firmware-proof", "firmware-proof snapshot present")
+    nonnegative = "([0-9]+([.][0-9]+)?)"
+    proof_field(" rc=0", "firmware-proof API queries passed")
+    proof_field(" firmware=[A-Za-z0-9_.:-]+", "firmware field captured")
+    proof_field(" machine_type=[A-Za-z0-9_.:-]+", "machine type field captured")
+    proof_field(" pcb_id=([0-9]+|unknown) .*pcb_id_valid=(true|false|unknown)", "PCB metadata field captured", bad_pcb)
+    proof_field(" bed_current=" positive " .*bed_target=" nonnegative, "bed ambient/current temperature captured")
+    proof_field(" nozzle_current=" positive " .*nozzle_target=" nonnegative, "nozzle ambient/current temperature captured")
+    proof_field(" topcap_present=(true|false|unknown) .*topcap_current=([0-9]+([.][0-9]+)?|unknown)", "topcap telemetry field captured")
+    proof_field(" status=(idle|printing|paused|aborting|error|offline|finished)", "firmware-proof status is scalar")
 
     if (requires("--resources")) {
         resources("final")
@@ -372,14 +375,18 @@ BEGIN {
     if (requires("--pause-resume")) selected["--job"] = 1
     stock = requires("--stock")
     driver = stock ? "print_service[.]py" : "deneb-printsvc"
+    positive = "([1-9][0-9]*([.][0-9]+)?|0[.][1-9][0-9]*)"
     resources_requested = stock || (requires("--native") && requires("--resources"))
     check_all()
 }
 { sub(/\r$/, "") }
-resources_requested && /(^| )sample=(initial|final) / && / pid=/ && $0 ~ driver {
-    if (!driver_rss($0)) bad_rss[$0 ~ /(^| )sample=initial / ? "initial" : "final"] = 1
+(stock || requires("--native")) && /(^|[[:space:]])sample=(initial|final)[[:space:]]/ && /[[:space:]]pid=/ && $0 ~ driver {
+    if (!driver_rss($0)) bad_rss[$0 ~ /(^|[[:space:]])sample=initial[[:space:]]/ ? "initial" : "final"] = 1
 }
-(stock || requires("--firmware-proof")) && / phase=firmware-proof / {
+/^([^"]*[[:space:]])?phase=firmware-proof([[:space:]]|$)/ {
+    have_proof = 1
+    for (field in proof_fields)
+        if ($0 !~ (" phase=firmware-proof( .*)?" field "([[:space:]]|$)")) incomplete[field] = 1
     pcb = valid = ""
     for (i = 1; i <= NF; i++) {
         if ($i ~ /^pcb_id=/) {
@@ -407,7 +414,7 @@ resources_requested && /(^| )sample=(initial|final) / && / pid=/ && $0 ~ driver 
 END {
     reporting = 1
     check_all()
-    if (bad_pcb && !requires("--firmware-proof")) report(0, "invalid firmware-proof PCB metadata")
+    if (!resources_requested && (bad_rss["initial"] || bad_rss["final"])) report(0, "invalid driver RSS")
     if (failures) {
         fflush()
         print failures " verification failure(s)" > "/dev/stderr"

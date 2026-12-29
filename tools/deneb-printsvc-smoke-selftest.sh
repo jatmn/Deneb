@@ -374,6 +374,28 @@ reject_summary "$STOCK_SUMMARY" duplicate_rss sed 's/vmrss_kb=12000/vmrss_kb=600
 reject_summary "$NATIVE_SUMMARY" trailing_rss sed '/vmrss_kb=3000 /s/$/ vmrss_kb=30000/'
 expect_failure compare_unreadable_evidence sh "$COMPARE" "$STOCK_SUMMARY" "$NATIVE_SUMMARY" "$TMP_DIR"
 
+# A second run supplies workflow evidence only. Its measurements must not
+# inflate the primary numbers. Process arguments are not firmware records.
+part="$TMP_DIR/extra.summary"
+sed 's/vmrss_kb=3000 /vmrss_kb=65000 /;s|deneb-api"|deneb-api --label phase=firmware-proof test"|' \
+    "$NATIVE_SUMMARY" > "$part"
+sh "$VERIFY" --native "$part"
+sh "$COMPARE" --require-reduction "$STOCK_SUMMARY" "$NATIVE_SUMMARY" "$part"
+
+reject_supplement() {
+    sed "$2" "$NATIVE_SUMMARY" > "$part"
+    expect_failure "verify_extra_$1" sh "$VERIFY" --native "$part"
+    expect_failure "compare_extra_$1" sh "$COMPARE" --require-reduction "$STOCK_SUMMARY" "$NATIVE_SUMMARY" "$part"
+}
+reject_supplement invalid_flag 's/pcb_id_valid=true/pcb_id_valid=tru/'
+reject_supplement zero_rss 's/vmrss_kb=3000 /vmrss_kb=0 /'
+reject_supplement conflicting_pcb '/ phase=firmware-proof /{p;s/pcb_id=4/pcb_id=5/;}'
+reject_supplement truncated '/ phase=firmware-proof /{p;s/phase=firmware-proof .*/phase=firmware-proof/;}'
+reject_supplement missing_status '/ phase=firmware-proof /{p;s/ status=.*//;}'
+reject_supplement partial_reading '/ phase=firmware-proof /{p;s/nozzle_current=32.8.*/nozzle_current=32./;}'
+sed 's/pcb_id=4 /pcb_id=5 /' "$NATIVE_SUMMARY" > "$part"
+expect_failure conflicting_board sh "$COMPARE" --require-reduction "$STOCK_SUMMARY" "$NATIVE_SUMMARY" "$part"
+
 # A malformed driver sample must not be counted as zero and pass the reduction gate.
 bad_rss="$TMP_DIR/bad-driver-rss.summary"
 sed 's/vmrss_kb=3000 /vmrss_kb=bad /' "$NATIVE_SUMMARY" >"$bad_rss"

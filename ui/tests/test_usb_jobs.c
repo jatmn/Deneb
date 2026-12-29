@@ -32,8 +32,7 @@ STUB_CALLBACK(deneb_sd_release, (deneb_sd_lease_t *lease), !close(lease->volume)
 
 STUB_RESPONSE(int, usb_media_hidden, (int fd), fat_hidden(fd))
 
-int __wrap_fstatvfs(int fd, struct statvfs *fs)
-{
+WRAP_VOLUME_SPACE(4096, no_space ? 256 : 4096,
     static int calls;
     /* A touchscreen saved print cannot start while the copy runs. */
     assert(deneb_pending_job_file_lock_empty_default() < 0);
@@ -44,10 +43,8 @@ int __wrap_fstatvfs(int fd, struct statvfs *fs)
             raise(SIGKILL);
         ADVANCE_WHEN(swap_drive, disk, 1);
         EXPECT_WHEN(swap_card, !rename("receipt", "old"));
-    }
-    *fs = (struct statvfs){.f_frsize = 4096, .f_bavail = no_space ? 256 : 4096};
-    return 0;
-}
+    },
+    (void)0)
 
 INTERCEPT_CALL(ssize_t, write, (int fd, const void *buf, size_t n), (fd, buf, n),
     if (fd == STDOUT_FILENO)

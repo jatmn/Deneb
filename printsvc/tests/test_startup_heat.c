@@ -9,15 +9,13 @@
 
 
 /* As main() starts it, with a controller that has counted this far. */
-static void start(unsigned next, double nozzle, double bed)
-{
-    fake_start();
+FIXTURE_SEQUENCE(void start(unsigned next, double nozzle, double bed), next <= UINT8_MAX && isfinite(nozzle) && isfinite(bed),
+    fake_start(),
     SAMPLE_FIELDS(f, next, next, target[FAKE_NOZZLE], nozzle);
     DRIVE_VALUE(f.target[FAKE_BED], bed, fake_heat(&f)); /* a cold one stays at room temperature */
     SAMPLE_FIELDS(svc, startup_heat_off, true, flow.unsynced, 1);
     svc.plate_directory = "."; /* an interrupted print is still on the plate */
-    SAMPLE_PAIR(svc.status.plate_id, 7, svc.startup_status_probe_pending, svc.firmware_probe_pending = 1);
-}
+    SAMPLE_PAIR(svc.status.plate_id, 7, svc.startup_status_probe_pending, svc.firmware_probe_pending = 1))
 
 /* The answers that let somebody restart the printer, format the card or take
  * the next print. The Web tells "stale" from an error. */
@@ -31,9 +29,8 @@ static const char *const stops[] = {
 
 /* Everything that could heat or move waits, and the printer is not idle: moves
  * of the last job may still run, also with cold heaters. */
-static void check_refused(void)
-{
-    char reply[256];
+FIXTURE_SEQUENCE(void check_refused(void), fake_link_open(),
+    char reply[256],
     FOR_EACH_TEXT(frame,
         "JOB<{\"file\":\"sample.gcode\"}", "GCODE<[\"M104 S200\"]",
         "MACRO<{\"macro\":\"preheat\"}", "RESUME<{}",)
@@ -50,8 +47,7 @@ static void check_refused(void)
         assert(!IPC_REPLY(&svc, stops[i], reply) && !svc.abort_cleanup_pending);
         assert(reply_result(reply) == DENEB_COMMAND_NOTHING_STOPPED);
         assert(svc.flow.sent_count == sent && strstr(reply, "switching off heaters"));
-    }
-}
+    })
 
 /* What a client makes of the status that the service publishes now. */
 static bool looks_ready(void)
@@ -80,9 +76,8 @@ static bool looks_ready(void)
 
 /* The heaters are off, and the service has said so, within this time. The
  * filament of a load would no longer melt, so the move has ended too. */
-static void wait_off(long long limit)
-{
-    long long began = fake_now_ms;
+FIXTURE_SEQUENCE(void wait_off(long long limit), limit > 0,
+    long long began = fake_now_ms,
     while (svc.startup_heat_off) {
         EXPECT_AFTER(check_refused(), !svc.status.fault && svc.status.state != DENEB_PRINT_STATE_ERROR);
         EXPECT_TRANSITION(fake_now_ms - began < limit, fake_turn(10), looks_ready() == !svc.startup_heat_off);
@@ -91,13 +86,11 @@ static void wait_off(long long limit)
     assert(!svc.status.head_t_set && !svc.status.bed_t_set && !svc.status.heat_off_id);
     RUN_SLICE(size_t, i, f.log, 0, f.count,
         assert(!strcmp(f.log[i], "M104 S0") || !strcmp(f.log[i], "M140 S0") || !strcmp(f.log[i], "M401")));
-    assert(fake_find(&f, 0, "M401") < f.count);
-}
+    assert(fake_find(&f, 0, "M401") < f.count))
 
 /* From here on the service works as usual: a new target stays. */
-static void check_ready_and_stop(void)
-{
-    char reply[256];
+FIXTURE_SEQUENCE(void check_ready_and_stop(void), fake_link_open(),
+    char reply[256],
     size_t from = f.count;
     DRIVE_VALUE(f.current[FAKE_NOZZLE], f.current[FAKE_BED] = 24, RUN_STEPS(150, fake_turn(10)));
     EXPECT_TABLE(i, questions, !IPC_REPLY(&svc, questions[i], reply));
@@ -108,8 +101,11 @@ static void check_ready_and_stop(void)
     /* Stop ends the heating, but not in place of another print. */
     EXPECT_REFUSED(&svc, stops[1], reply, reply_result(reply) == DENEB_COMMAND_STALE);
     EXPECT_FLAG(!IPC_REPLY(&svc, stops[0], reply) && svc.abort_cleanup_pending, true, !reply_result(reply));
-    fake_stop();
-}
+    fake_stop())
+
+FIXTURE_SEQUENCE(void wait_and_check_restart(long long limit), fake_link_open(),
+    wait_off(limit),
+    check_ready_and_stop())
 
 /* Include the numbers reused by the first packets and the wrap boundary. */
 static const unsigned startup_numbers[] = {0, 1, 2, 3, 37, 254};
@@ -117,18 +113,18 @@ static const unsigned startup_numbers[] = {0, 1, 2, 3, 37, 254};
 static void test_start(void)
 {
     /* After a job, after a preheat, and cold. */
-    static const double heat[][2] = {{210, 60}, {180, 0}, {0, 60}, {0, 0}};
     for (size_t i = 0; i < sizeof(startup_numbers) / sizeof(startup_numbers[0]); ++i) {
-        for (size_t h = 0; h < sizeof(heat) / sizeof(heat[0]); ++h) {
-            start(startup_numbers[i], heat[h][0], heat[h][1]);
-            wait_off(5000);
+        FOR_FIXTURE_ROWS(h, cases, (static const struct { double nozzle, bed; unsigned moves; }),
+            {210, 60, 0}, {180, 0, 0}, {0, 60, 0}, {0, 0, 0},
+            {210, 60, 15} /* A print was cut short and the planner is still full. */
+        ) {
+            start(startup_numbers[i], cases[h].nozzle, cases[h].bed);
+            if (cases[h].moves)
+                EXPECT_INPUT(f.moves, cases[h].moves, wait_off(2000), f.count == 3 && !f.moves);
+            else
+                wait_off(5000);
             check_ready_and_stop();
         }
-
-        /* A print was cut short and the planner is still full. */
-        start(startup_numbers[i], 210, 60);
-        EXPECT_INPUT(f.moves, 15, wait_off(2000), f.count == 3 && !f.moves);
-        check_ready_and_stop();
     }
 }
 
@@ -138,8 +134,7 @@ static void test_garbled_number(void)
 {
     for (unsigned i = 0; i < 6 * 2; ++i) {
         start(i / 2, i % 2 ? 210 : 0, i % 2 ? 60 : 0);
-        DRIVE_VALUE(f.garbled, 4, wait_off(20000));
-        EXPECT_AFTER(check_ready_and_stop(), f.garbled == (i < 2 ? 4 : 3));
+        EXPECT_INPUT(f.garbled, 4, wait_and_check_restart(20000), f.garbled == (i < 2 ? 4 : 3));
     }
 }
 
@@ -148,8 +143,8 @@ static void test_garbled_number(void)
 static void test_trouble(void)
 {
     static const char *const bad[] = {"M104 S0", "M140 S0", "M401", "M105", NULL, "M115"};
-    static const struct { unsigned losses; bool full; } trials[] = {{1, false}, {3, false}, {1, true}};
-    for (size_t trial = 0; trial < sizeof(trials) / sizeof(*trials); ++trial) {
+    FOR_FIXTURE_ROWS(trial, trials, (static const struct { unsigned losses; bool full; }),
+        {1, false}, {3, false}, {1, true}) {
         bool full = trials[trial].full;
         size_t commands = full ? 4 : sizeof(bad) / sizeof(bad[0]);
         for (size_t i = 0; i < 2 * commands; ++i) {
@@ -180,8 +175,7 @@ static void test_loss_at_the_limit(void)
         f.bad = bad[i / 2];
         f.lost = i % 2 ? 0 : 1;
         EXPECT_INPUT(f.unheard, i % 2, fake_turn(10), !svc.heat_off.tries && f.target[FAKE_NOZZLE] == 210);
-        wait_off(20000);
-        check_ready_and_stop();
+        wait_and_check_restart(20000);
     }
 }
 
@@ -195,8 +189,7 @@ static void test_silent_controller(void)
         EXPECT_AFTER(fake_turn(1000), svc.startup_heat_off && svc.status.state == DENEB_PRINT_STATE_IDLE);
         check_refused();
     }
-    wait_off(10000);
-    check_ready_and_stop();
+    wait_and_check_restart(10000);
 
     /* Without a link nothing is sent and nothing is accepted. */
     start(37, 210, 60);

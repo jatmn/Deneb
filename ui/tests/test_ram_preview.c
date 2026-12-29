@@ -65,20 +65,16 @@ static void check_failed_wait(int error)
 
 FAIL_WORKER_START_WHEN(fail_worker)
 
-WRAP_HOST_CALL(struct dirent *, readdir, DIR *dir)
-{
+OBSERVE_IO(struct dirent *, readdir, (DIR *dir), (dir), entry,
     if (!access("hold-scan", F_OK)) {
         AFTER_OK(close(open("reading", O_WRONLY | O_CREAT, 0600)), sleep(20));
     }
     bool fail_read = !access("fail-read", F_OK);
-    errno = 0;
-    struct dirent *entry = __real_readdir(dir);
+    errno = 0,
     DRIVE_WHEN(entry && !strcmp(entry->d_name, "gone.gcode"),
         entry->d_type, DT_REG, assert(!unlinkat(dirfd(dir), entry->d_name, 0)));
     if (!entry && fail_read)
-        errno = EIO;
-    return entry;
-}
+        errno = EIO)
 static atomic_bool usb_present;
 static atomic_uint mount_id = 10;
 unsigned long long usb_media_root(const char *drive, char *path, size_t size)
@@ -200,6 +196,8 @@ FIXTURE_PROBE(lv_obj_t *page_child(int32_t index), child_at(layout_page(), index
 
 FIXTURE_PROBE(bool page_text(const char *text), has_text(layout_page(), text))
 
+FIXTURE_PROBE(bool has_key(lv_obj_t *root, const char *key), has_text(root, locale_get(key)))
+
 FIXTURE_PROBE(bool page_message(const char *key), page_text(locale_get(key)))
 
 /* A setup page has a title, a card with the text, and a row of buttons. The
@@ -252,12 +250,10 @@ INTERCEPT_CALL(void *, realloc, (void *old, size_t bytes), (old, bytes),
     if (fail_growth && bytes == (DENEB_PRINT_PROFILE_BUILTIN_COUNT + 32) * sizeof(deneb_material_record_t))
         DRIVE_VALUE(fail_growth, false, return NULL))
 
-int deneb_sd_acquire_ready(deneb_sd_lease_t *lease)
-{
+STUB_VOLUME_LEASE(deneb_sd_acquire_ready,
     RETURN_ERROR_IF(catalog_busy, DENEB_SD_LEASE_UNAVAILABLE);
-    RETURN_ERROR_IF(!catalog_present, DENEB_SD_LEASE_ABSENT);
-    DRIVE_VALUE(lease->volume, checked_fd(open(".", O_RDONLY | O_DIRECTORY)), return 0);
-}
+    RETURN_ERROR_IF(!catalog_present, DENEB_SD_LEASE_ABSENT),
+    checked_fd(open(".", O_RDONLY | O_DIRECTORY)), return 0)
 
 STUB_RESPONSE(bool, deneb_sd_lease_current, (const deneb_sd_lease_t *lease), catalog_present && lease->volume >= 0)
 
@@ -295,7 +291,7 @@ static void check_material_pages(void)
     WIDGET_PAIR(controls, back, 0, forward, 2);
     lv_obj_t *reload = child_at(nav, 2);
     FIXTURE_RESULT(lv_obj_t *list, page_child(3), has_text(reload, LV_SYMBOL_REFRESH) && has_text(list, "Generic"));
-    assert(lv_obj_is_hidden(up) && has_text(nav, locale_get("material.brand")));
+    assert(lv_obj_is_hidden(up) && has_key(nav, "material.brand"));
     assert(lv_obj_is_hidden(controls) && !lv_obj_is_hidden(summary));
     assert(has_text(summary, "Current material: Generic PLA"));
     EXPECT_FLAG(page_message("material.import"), false, lv_obj_is_disabled(back) && lv_obj_is_disabled(forward));
@@ -306,8 +302,8 @@ static void check_material_pages(void)
                       fixture_text(16, "Sample%02u", i < 16 ? i : 16), "PETG",
                       fixture_text(16, "Blue%02u", i == 32 ? 31 : i));
     SAMPLE_PAIR(catalog_present, true, fail_growth, true);
-    EXPECT_CLICK(reload, !fail_growth && has_text(list, "Generic") && has_text(list, locale_get("material.memory")));
-    assert(!page_message("material.limit") && !has_text(list, locale_get("storage.unavailable")));
+    EXPECT_CLICK(reload, !fail_growth && has_text(list, "Generic") && has_key(list, "material.memory"));
+    assert(!page_message("material.limit") && !has_key(list, "storage.unavailable"));
     /* Start with the first of the identically named colors selected. */
     put_text("selected-guid", "wx", "0000001f-0000-0000-0000-000000000001\n");
     EXPECT_CLICK(reload, !lv_obj_is_hidden(controls));
@@ -350,7 +346,7 @@ static void check_material_pages(void)
     EXPECT_CLICK(child_at(list, 1), has_text(list, warning) && has_text(list, "PLA"));
     EXPECT_CLICK(child_at(list, 1), has_text(list, warning) && has_text(list, "Generic"));
     EXPECT_CLICK_WITH(reload, catalog_busy, false, material_saves == 1 && has_text(summary, selection));
-    CHECK_THEN(!has_text(list, warning) && !has_text(list, locale_get("material.memory")), catalog_present = false);
+    CHECK_THEN(!has_text(list, warning) && !has_key(list, "material.memory"), catalog_present = false);
     CHECK_THEN(!setenv("PATH", old_path, 1) && !unlink("uci") && !unlink("selected-guid"), free(old_path));
     EXPECT_RANGE(unsigned, i, 0, 33, !unlink(fixture_text(80, "profiles/%08x-0000-0000-0000-000000000001.json", i)));
     AFTER_OK(rmdir("profiles"), screen_mgr_pop());
@@ -368,14 +364,12 @@ static void check_certificate_card(const char *title)
     EXPECT_FLAG(page_text(tls_fixture_display), false, !unlink("tls/server.pem") && !rmdir("tls"));
 }
 
-static void locked(int row, const char *key)
-{
-    lv_obj_t *button = page_child(row);
-    EXPECT_FLAG(lv_obj_is_disabled(button), true, has_text(button, locale_get(key)));
-    assert(has_text(button, locale_get("preview.locked")));
+FIXTURE_SEQUENCE(void locked(int row, const char *key), key,
+    lv_obj_t *button = page_child(row),
+    EXPECT_FLAG(lv_obj_is_disabled(button), true, has_key(button, key));
+    assert(has_key(button, "preview.locked"));
     const char *name = screen_mgr_current_name();
-    EXPECT_CLICK(button, showing(name));
-}
+    EXPECT_CLICK(button, showing(name)))
 
 static void check_temperatures(void)
 {
@@ -415,10 +409,8 @@ FIXTURE_SEQUENCE(void wait_step(long long deadline, const screen_ops_t *screen),
 #define RELEASE_READER(pending) \
     INPUT_STEP(delay_reap, false, POLL_SCREEN(5000, &screen_print, pending))
 
-static void finish_scan(void)
-{
-    POLL_SCREEN(DENEB_USB_TIMEOUT_MS + 5000, &screen_print, page_message("update.scanning"));
-}
+FIXTURE_ACTION(void finish_scan(void), screen_print.refresh,
+    POLL_SCREEN(DENEB_USB_TIMEOUT_MS + 5000, &screen_print, page_message("update.scanning")))
 
 FIXTURE_SEQUENCE(void tap_and_finish_scan(lv_obj_t *button), button,
     send_click(button),
@@ -442,6 +434,9 @@ FIXTURE_ACTION(void scan_with_held_reader(lv_obj_t *button), button,
     EXPECT_SCAN(button, effect); \
 } while (0)
 
+FIXTURE_ACTION(void expect_full_page(lv_obj_t *refresh), refresh,
+    EXPECT_SCAN(refresh, lv_obj_get_child_count(page_child(1)) == 32 && !more_files && !file_offset))
+
 FIXTURE_ACTION(void expect_test_listing(lv_obj_t *list), list,
     EXPECT_SCREEN(finish_scan(), showing("menu.print") && child_at(front_page(), 1) == list &&
                   find_label(list, "test.gcode") && !page_message("update.incomplete")))
@@ -461,20 +456,26 @@ FIXTURE_SEQUENCE(void hold_directory_scan(lv_obj_t *button), button,
     send_click(button);
     WAIT_FOR_READER(access("reading", F_OK), ENOENT))
 
-static void fail_next_page_lookup(lv_obj_t *overflow)
-{
-    EXPECT_USB_TAP(LATE, row_item(overflow, 0, -1),
-                   has_text(overflow, locale_get("update.scanning")));
+/* A listing can be waiting for a reader or need a new lookup. Neither
+ * state may advertise a running scan. */
+FIXTURE_PROBE(bool listing_stopped(lv_obj_t *list, const char *notice),
+    has_key(list, notice) && !has_key(list, "update.scanning"))
+
+FIXTURE_SEQUENCE(void fail_next_page_lookup(lv_obj_t *overflow), overflow,
+    EXPECT_USB_TAP(LATE, row_item(overflow, 0, -1), has_key(overflow, "update.scanning")),
     EXPECT_REFRESH(LOST, retry_listing && !scanning && file_offset == MAX_FILES);
-    assert(has_text(overflow, locale_get("update.incomplete")));
-    assert(!has_text(overflow, locale_get("update.scanning")));
-}
+    assert(listing_stopped(overflow, "update.incomplete")))
 
 FIXTURE_PROBE(bool scanning_notice(void),
     page_message("update.scanning") && !page_message("update.incomplete"))
 
 FIXTURE_PROBE(bool incomplete_notice(void),
     page_message("update.incomplete") && !page_message("update.scanning"))
+
+/* Refresh must wait for the same lookup throughout a delayed listing or review. */
+#define EXPECT_LATE_LISTING(count, pending, effect) \
+    RUN_STEPS(count, CHECK_THEN(identity == LATE && (pending), \
+                                EXPECT_SCREEN(screen_print.refresh(), !fresh_lookup && (effect))))
 
 static void check_usb_review(void)
 {
@@ -488,15 +489,11 @@ static void check_usb_review(void)
     assert(!chmod("uci", 0700));
     /* While boot waits for the first identity, only Scanning is valid. */
     DRIVE_VALUE(identity, LATE, select_row(7, 1, "menu.print"));
-    for (int i = 0; i < 8; ++i) {
-        EXPECT_FLAG(!scanning && retry_listing && scanning_notice(), true, !page_message("preview.no_usb"));
-        screen_print.refresh();
-    }
+    RUN_STEPS(8, CHECK_THEN(!scanning && retry_listing && scanning_notice() && !page_message("preview.no_usb"),
+                            screen_print.refresh()));
     /* A failed lookup keeps the queued request but changes the notice, even on a later delay. */
-    for (int i = 0; i < 4; ++i) {
-        EXPECT_REFRESH(i == 3 ? LATE : LOST, !scanning && retry_listing && incomplete_notice());
-        assert(!page_message("preview.no_usb"));
-    }
+    FOR_FIXTURE_ROWS(i, responses, (usb_lookup_t), LOST, LOST, LOST, LATE)
+        EXPECT_REFRESH(responses[i], !scanning && retry_listing && incomplete_notice() && !page_message("preview.no_usb"));
     EXPECT_REFRESH(USB_LOOKUP_READY, !retry_listing && !page_message("update.incomplete"));
     EXPECT_FLAG(page_message("preview.no_usb"), true, page_message("preview.read_only"));
     EXPECT_FLAG(page_message("print.review"), true, !page_message("print.pause") && !page_message("print.stop"));
@@ -578,14 +575,13 @@ static void check_usb_review(void)
     /* test.gcode plus 31 numbered jobs exactly fill the list. */
     const char *jobs = "usb/test%d.gcode";
     numbered_files(jobs, 1, 32, 0666, "", 0);
-    EXPECT_SCAN(refresh, lv_obj_get_child_count(page_child(1)) == 32);
-    assert(!more_files && !file_offset);
+    expect_full_page(refresh);
     /* The extra job can appear anywhere in readdir order. */
     add_entry("usb/extra.gcode");
     tap_and_finish_scan(refresh);
     lv_obj_t *overflow = page_child(1);
     assert(lv_obj_get_child_count(overflow) == 34 && has_text(overflow, "Page 1"));
-    EXPECT_FLAG(has_text(overflow, locale_get("update.incomplete")), false, file_count == MAX_FILES && more_files);
+    EXPECT_FLAG(has_key(overflow, "update.incomplete"), false, file_count == MAX_FILES && more_files);
     print_file_entry_t first[MAX_FILES];
     memcpy(first, file_entries, sizeof(first));
     EXPECT_CLICK(file_buttons[0], selected_idx == 0);
@@ -597,14 +593,12 @@ static void check_usb_review(void)
     refresh_print_with(LATE);
     EXPECT_USB_TAP(LOST, child_at(pager, -1),
                    fresh_lookup && retry_listing && !scanning && !file_count && file_offset == MAX_FILES);
-    assert(has_text(overflow, locale_get("update.incomplete")));
-    CHECK_THEN(!has_text(overflow, locale_get("update.scanning")), screen_print.refresh());
+    CHECK_THEN(listing_stopped(overflow, "update.incomplete"), screen_print.refresh());
     EXPECT_REFRESH(LATE, retry_listing && !scanning && !file_count && file_offset == MAX_FILES);
-    assert(has_text(overflow, locale_get("update.incomplete")));
-    assert(!has_text(overflow, locale_get("preview.no_usb")));
+    EXPECT_FLAG(has_key(overflow, "update.incomplete"), true, !has_key(overflow, "preview.no_usb"));
     /* Review has no rows to act on and reports its own failed lookup on
      * the status line. That report goes too when the page loads. */
-    EXPECT_USB_TAP(LOST, page_child(3), has_text(status_msg, locale_get("update.incomplete")));
+    EXPECT_USB_TAP(LOST, page_child(3), has_key(status_msg, "update.incomplete"));
     assert(retry_listing && !retry_review && file_offset == MAX_FILES);
     EXPECT_REFRESH(USB_LOOKUP_READY, scanning && !*lv_label_get_text(status_msg));
     assert(!page_message("update.incomplete"));
@@ -625,18 +619,17 @@ static void check_usb_review(void)
     /* A late identity reply on Next must not hide the timed-out reader.
      * Reaping it preserves the offset even if the last job disappears. */
     send_click(file_buttons[0]);
-    EXPECT_SCREEN(scan_with_held_reader(page_child(3)),
-                  scan.pending && has_text(status_msg, locale_get("usb.review_timeout")));
+    EXPECT_SCREEN(scan_with_held_reader(page_child(3)), scan.pending && has_key(status_msg, "usb.review_timeout"));
     EXPECT_USB_TAP(LATE, row_item(overflow, 0, -1),
                    retry_listing && !scanning && file_offset == MAX_FILES);
-    EXPECT_FLAG(has_text(overflow, locale_get("usb.waiting")), true, !has_text(overflow, locale_get("update.scanning")));
+    assert(listing_stopped(overflow, "usb.waiting"));
     EXPECT_REFRESH(LOST, scan.pending && retry_listing && file_offset == MAX_FILES);
-    assert(has_text(overflow, locale_get("usb.waiting")));
-    EXPECT_REFRESH(USB_LOOKUP_READY, scan.pending && !scanning && has_text(overflow, locale_get("usb.waiting")));
+    assert(has_key(overflow, "usb.waiting"));
+    EXPECT_REFRESH(USB_LOOKUP_READY, scan.pending && !scanning && has_key(overflow, "usb.waiting"));
     AFTER_OK(unlink("usb/extra.gcode"), RELEASE_READER(retry_listing));
     finish_scan();
-    assert(!file_count && has_text(overflow, "Page 2") && has_text(overflow, locale_get("print.no_files")));
-    CHECK_THEN(!has_text(overflow, locale_get("update.incomplete")), add_entry("usb/extra.gcode"));
+    assert(!file_count && has_text(overflow, "Page 2") && has_key(overflow, "print.no_files"));
+    CHECK_THEN(!has_key(overflow, "update.incomplete"), add_entry("usb/extra.gcode"));
     tap_and_finish_scan(row_item(overflow, 0, 0));
     assert(file_count == MAX_FILES && more_files && !file_offset);
     /* Never continue a page walk on a replacement mount. */
@@ -646,17 +639,16 @@ static void check_usb_review(void)
     /* A queued page belongs to its drive. Replacement restarts at page one. */
     fail_next_page_lookup(overflow);
     ++mount_id;
-    EXPECT_REFRESH(USB_LOOKUP_READY, scanning && !has_text(overflow, locale_get("update.incomplete")));
+    EXPECT_REFRESH(USB_LOOKUP_READY, scanning && !has_key(overflow, "update.incomplete"));
     EXPECT_SCREEN(finish_scan(), file_count == MAX_FILES && !file_offset && has_text(overflow, "Page 1"));
 
     /* Removal clears the pager. */
     fail_next_page_lookup(overflow);
     usb_present = false;
     EXPECT_REFRESH(USB_LOOKUP_READY, !retry_listing && !scanning && !file_offset && !file_count);
-    assert(has_text(overflow, locale_get("preview.no_usb")));
+    assert(has_key(overflow, "preview.no_usb"));
     DRIVE_VALUE(usb_present, true, assert(!unlink("usb/extra.gcode")));
-    EXPECT_SCAN(refresh, lv_obj_get_child_count(page_child(1)) == 32);
-    assert(!more_files && !file_offset);
+    expect_full_page(refresh);
     EXPECT_SCAN_WITH("fail-read", refresh, !page_text("test.gcode") && page_message("update.incomplete"));
     CHECK_AND_UNLINK("fail-read", lv_obj_get_child_count(page_child(1)) == 1);
     numbered_files(jobs, 1, 32, 0, NULL, 0);
@@ -699,10 +691,7 @@ static void check_usb_review(void)
     assert(!unlink("wrong-file"));
     /* Refresh clears the list and asks once. Repeated requests would starve the helper. */
     EXPECT_USB_TAP(LATE, refresh, fresh_lookup && retry_listing && !scanning && !has_text(list, "test.gcode"));
-    for (int i = 0; i < 4; ++i) {
-        assert(scanning_notice());
-        EXPECT_SCREEN(screen_print.refresh(), !fresh_lookup && !kept_drive && retry_listing && !scanning);
-    }
+    EXPECT_LATE_LISTING(4, scanning_notice(), !kept_drive && retry_listing && !scanning);
     /* The failure notice persists until the next answer. */
     refresh_print_with(LOST);
     identity = LATE;
@@ -742,10 +731,10 @@ static void check_usb_review(void)
     /* Review during a late lookup is kept too. A lookup that fails drops
      * it, with the rows that can no longer be trusted, and says so. */
     select_for_review(list, 0, review, true);
-    assert(has_text(status_msg, locale_get("update.scanning")));
+    assert(has_key(status_msg, "update.scanning"));
     EXPECT_REFRESH(LOST, !retry_review && !scanning && !has_text(list, "test.gcode"));
-    assert(has_text(status_msg, locale_get("update.incomplete")));
-    CHECK_THEN(has_text(list, locale_get("update.incomplete")) && retry_listing, refresh_print_with(USB_LOOKUP_READY));
+    assert(has_key(status_msg, "update.incomplete"));
+    CHECK_THEN(has_key(list, "update.incomplete") && retry_listing, refresh_print_with(USB_LOOKUP_READY));
     EXPECT_AFTER(expect_test_listing(list), listed_drive == mount_id);
     second_drive = 0;
     /* A replacement drive drops it as well: its list appears instead. */
@@ -759,7 +748,7 @@ static void check_usb_review(void)
     EXPECT_REFRESH(USB_LOOKUP_READY, scanning && !scan.name[0]);
     expect_test_listing(list);
     /* Without a selection there is nothing to keep. */
-    EXPECT_USB_TAP(LATE, review, !retry_review && has_text(status_msg, locale_get("print.select_first")));
+    EXPECT_USB_TAP(LATE, review, !retry_review && has_key(status_msg, "print.select_first"));
     /* Closing the screen cancels it: the reopened list starts no review. */
     send_click(child_at(list, 0));
     EXPECT_CLICK(review, retry_review);
@@ -773,10 +762,8 @@ static void check_usb_review(void)
     CHECK_THEN(!scan.name[0], expect_test_listing(list));
     /* Waiting for Review never restarts the lookup. The first matching drive wins. */
     EXPECT_SCREEN(select_for_review(list, 0, review, true), fresh_lookup && kept_drive == mount_id);
-    for (int i = 0; i < 6; ++i) {
-        EXPECT_FLAG(retry_review && !scanning && selected_idx == 0, true, !page_message("update.incomplete"));
-        EXPECT_SCREEN(screen_print.refresh(), !fresh_lookup && kept_drive == mount_id);
-    }
+    EXPECT_LATE_LISTING(6, retry_review && !scanning && selected_idx == 0 && !page_message("update.incomplete"),
+                        kept_drive == mount_id);
     EXPECT_REFRESH(USB_LOOKUP_READY, !retry_review && scanning && !strcmp(scan.name, "test.gcode"));
     POLL_SCREEN(5000, NULL, !atomic_load(&scan.done));
     EXPECT_REFRESH(LATE, scanning && showing("menu.print"));
@@ -792,8 +779,7 @@ static void check_usb_review(void)
     RUN_STEPS(8, EXPECT_SCREEN(screen_review.refresh(), kept_drive == mount_id &&
                                showing("print.review")));
     FOR_FIXTURE_ROWS(i, lookup, (usb_lookup_t), USB_LOOKUP_READY, LATE)
-        EXPECT_SCREEN(INPUT_STEP(identity, lookup[i], screen_review.refresh()),
-                      showing("print.review"));
+        EXPECT_SCREEN_WITH(identity, lookup[i], screen_review.refresh(), showing("print.review"));
     identity = LOST;
     ended = lookups_ended;
     screen_review.refresh();
@@ -823,10 +809,7 @@ static void check_usb_review(void)
     RUN_STEPS(8, EXPECT_AFTER(screen_print.refresh(), !scanning && !file_count && scanning_notice()));
     /* Lookups that fail say so, and the list still appears without a tap. */
     identity = LOST;
-    for (int i = 0; i < 3; ++i) {
-        EXPECT_SCREEN(screen_print.refresh(), !scanning && !file_count && retry_listing);
-        assert(incomplete_notice());
-    }
+    RUN_STEPS(3, EXPECT_SCREEN(screen_print.refresh(), !scanning && !file_count && retry_listing && incomplete_notice()));
     /* A screen opened again while they still fail reports it again. */
     screen_mgr_pop();
     EXPECT_SCREEN(select_row(7, 1, "menu.print"), retry_listing && incomplete_notice());
@@ -859,10 +842,7 @@ static void check_usb_review(void)
      * lookup answers. */
     EXPECT_USB_TAP(LOST, child_at(list, 0),
                    fresh_lookup && retry_listing && !scanning && !strcmp(folder, "Parts/"));
-    for (int i = 0; i < 2; ++i) {
-        assert(has_text(list, locale_get("update.incomplete")));
-        CHECK_THEN(!has_text(list, locale_get("update.scanning")), screen_print.refresh());
-    }
+    RUN_STEPS(2, CHECK_THEN(listing_stopped(list, "update.incomplete"), screen_print.refresh()));
     EXPECT_REFRESH(USB_LOOKUP_READY, scanning && !retry_listing && !page_message("update.incomplete"));
     EXPECT_SCREEN(finish_scan(), has_text(list, LV_SYMBOL_UP) && has_text(list, "Macro Lens.gcode"));
     assert(!page_message("update.incomplete"));
@@ -959,15 +939,13 @@ static void check_update_info(void)
     fixture_write_fd(open("usb/test.bin", O_WRONLY | O_CREAT | O_EXCL, 0600), image, sizeof(image));
     EXPECT_AFTER(select_row(5, 1, "maintenance.update_firmware"), page_message("update.disabled"));
     assert(lv_obj_get_child_count(layout_page()) == 2); /* The text and one button. */
-    FIXTURE_RESULT(lv_obj_t *scan, page_child(-1), has_text(scan, locale_get("update.rescan")));
+    FIXTURE_RESULT(lv_obj_t *scan, page_child(-1), has_key(scan, "update.rescan"));
     /* A directory at the old path does not establish a mounted stick. */
     WITH_OVERRIDE(usb_present, false, true, check_update_scan(scan, locale_get("preview.no_usb")));
     /* Only the tap requests fresh identity. Refreshes wait through a late boot. */
     EXPECT_USB_TAP(LATE, scan, fresh_lookup && !kept_drive);
-    for (int i = 0; i < 20; ++i) {
-        EXPECT_FLAG(lv_obj_is_disabled(scan) && atomic_load(&result) == CHECKING, true, scanning_notice());
-        EXPECT_SCREEN(screen_update.refresh(), !fresh_lookup);
-    }
+    RUN_STEPS(20, CHECK_THEN(lv_obj_is_disabled(scan) && atomic_load(&result) == CHECKING && scanning_notice(),
+                             EXPECT_SCREEN(screen_update.refresh(), !fresh_lookup)));
     DRIVE_VALUE(identity, USB_LOOKUP_READY, expect_update_result(scan, deneb_found(1)));
     /* A late confirmation keeps the count. A new disk withdraws it. */
     WITH_OVERRIDE(identity, LATE, USB_LOOKUP_READY,
@@ -980,14 +958,14 @@ static void check_update_info(void)
     EXPECT_USB_TAP(LOST, scan, !lv_obj_is_disabled(scan) && atomic_load(&result) == -1);
     assert(page_message("update.incomplete"));
     DRIVE_VALUE(identity, USB_LOOKUP_READY, check_update_scan(scan, deneb_found(1)));
-    EXPECT_SCREEN(INPUT_STEP(identity, LOST, screen_update.refresh()), page_message("update.incomplete"));
+    EXPECT_SCREEN_WITH(identity, LOST, screen_update.refresh(), page_message("update.incomplete"));
     assert(!lv_obj_is_disabled(scan));
     /* The lookup may be late first and fail afterwards. Another scan looks
      * for any drive again. */
     EXPECT_USB_TAP(LATE, scan, !kept_drive);
     EXPECT_AFTER(screen_update.refresh(), lv_obj_is_disabled(scan) && page_message("update.scanning"));
-    EXPECT_SCREEN(INPUT_STEP(identity, LOST, screen_update.refresh()),
-                  !lv_obj_is_disabled(scan) && page_message("update.incomplete"));
+    EXPECT_SCREEN_WITH(identity, LOST, screen_update.refresh(),
+                       !lv_obj_is_disabled(scan) && page_message("update.incomplete"));
     identity = USB_LOOKUP_READY;
     FOR_EACH_TEXT(fault, "wrong-directory", "wrong-file", "fail-read", "swap-during-scan") {
         add_entry(fault);
@@ -1000,7 +978,7 @@ static void check_update_info(void)
     check_update_scan(scan, deneb_found(128));
     numbered_files(candidates, 1, UPDATE_LIMIT, 0, NULL, 0);
     EXPECT_SCREEN(INPUT_STEP(usb_present, false, screen_update.refresh()), page_message("preview.no_usb"));
-    assert(lv_obj_get_child_count(layout_page()) == 2 && has_text(scan, locale_get("update.rescan")));
+    assert(lv_obj_get_child_count(layout_page()) == 2 && has_key(scan, "update.rescan"));
 
     /* Back must cancel the update reader even if readdir is blocked. */
     usb_present = true;
@@ -1027,14 +1005,12 @@ static void check_update_info(void)
     CLEAN_PATHS({unlink, "usb/test.bin"}, {rmdir, "usb"}, {unlink, "usign"}, {unlink, "update-key.pub"});
 }
 
-static void wait_for_storage(lv_obj_t *web, const char *message)
-{
-    EXPECT_AFTER(POLL_SCREEN(5000, &screen_admin, lv_obj_is_disabled(web)), !lv_obj_is_disabled(web));
+FIXTURE_SEQUENCE(void wait_for_storage(lv_obj_t *web, const char *message), web && message,
+    EXPECT_AFTER(POLL_SCREEN(5000, &screen_admin, lv_obj_is_disabled(web)), !lv_obj_is_disabled(web)),
     EXPECT_FLAG(page_text(message), true, !page_message("admin.format_note"));
     assert(!page_message("admin.format"));
     /* The preview dashboard is read-only and takes no pairing code. */
-    assert(!page_message("admin.pair"));
-}
+    assert(!page_message("admin.pair")))
 
 /* The Access and storage notices follow the language, and each button line
  * fits its button in either state. */
@@ -1046,10 +1022,8 @@ static void check_admin_text(void)
         screen_mgr_rebuild_stack();
         wait_for_storage(page_child(3), locale_get("admin.card_missing"));
         lv_obj_t *page = layout_page();
-        for (int j = 0; j < 2; ++j) {
-            assert(label_reads(child_at(page, 2 * j), locale_get(notes[j])));
-            assert(!has_text(page, locale_english(notes[j])));
-        }
+        EXPECT_TABLE(j, notes, label_reads(child_at(page, 2 * j), locale_get(notes[j])) &&
+                               !has_text(page, locale_english(notes[j])));
         WIDGET_PAIR(page, ssh, 1, web, 3);
         lv_obj_t *ssh_line = caption_of(ssh), *web_line = caption_of(web);
         char expected[192];
@@ -1060,7 +1034,7 @@ static void check_admin_text(void)
         /* A start refused for the clock says so in this language. */
         DRIVE_VALUE(clock_set, false, send_click(web));
         wait_for_storage(web, locale_get("admin.card_missing"));
-        assert(has_text(page, locale_get("admin.clock_unset")));
+        assert(has_key(page, "admin.clock_unset"));
         CHECK_THEN(!has_text(page, locale_english("admin.clock_unset")), clock_set = true);
         for (int on = 0; on < 2; ++on) {
             lv_label_set_text(ssh_line, locale_get(on ? "preview.ssh_check" : "preview.ssh_off"));
@@ -1127,8 +1101,7 @@ int main(int argc, char **argv)
     locked(2, "maintenance.move_buildplate");
     locked(3, "maintenance.level_buildplate");
     select_row(5, 4, "diagnostics");
-    screen_mgr_pop();
-    screen_mgr_pop();
+    RUN_STEPS(2, screen_mgr_pop());
     EXPECT_SCREEN(select_row(7, 6, "menu.settings"), !page_message("settings.touch_sound"));
     EXPECT_FLAG(page_message("settings.startup_sound"), false, !page_message("settings.job_warnings"));
     select_row(9, 2, "settings.network");

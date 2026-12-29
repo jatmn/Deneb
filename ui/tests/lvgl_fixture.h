@@ -73,11 +73,9 @@ static inline void start_framebuffer(void)
 
 FIXTURE_PROBE(inline lv_obj_t *empty_page(void), lv_obj_create(lv_screen_active()))
 
-static inline void open_test_screen(const screen_ops_t *root)
-{
-    screen_mgr_init();
-    screen_mgr_push(root);
-}
+FIXTURE_SEQUENCE(inline void open_test_screen(const screen_ops_t *root), root,
+    screen_mgr_init(),
+    screen_mgr_push(root))
 
 FIXTURE_SEQUENCE(inline void destroy_page(const screen_ops_t *screen, lv_obj_t *page),
     screen && screen->destroy && page,
@@ -115,11 +113,9 @@ FIXTURE_PROBE(inline bool showing(const char *name), !strcmp(screen_mgr_current_
 FIXTURE_PROBE(inline bool label_reads(lv_obj_t *label, const char *text),
     !strcmp(lv_label_get_text(label), text))
 
-static inline void assert_label(lv_obj_t *label, const char *text)
-{
-    const char *actual = lv_label_get_text(label);
-    FAIL_FIXTURE_IF(strcmp(actual, text), "Expected %s, got %s\n", text, actual);
-}
+FIXTURE_SEQUENCE(inline void assert_label(lv_obj_t *label, const char *text), label && text,
+    const char *actual = lv_label_get_text(label),
+    FAIL_FIXTURE_IF(strcmp(actual, text), "Expected %s, got %s\n", text, actual))
 
 FIXTURE_ACTION(inline void finish_frame(lv_display_t *display, const lv_area_t *area, uint8_t *pixels), display,
     CHECK_THEN(area && pixels, lv_display_flush_ready(display)))
@@ -148,11 +144,9 @@ FIXTURE_SEQUENCE(inline void poll_screen_worker(void (*refresh)(void)), refresh,
     refresh())
 
 /* On timer-driven pages, worker scheduling and the LVGL clock are independent. */
-static inline void tick_after_worker(unsigned delay_us, int frames, uint32_t elapsed_ms)
-{
-    usleep(delay_us);
-    RUN_STEPS(frames, advance_ui(elapsed_ms));
-}
+FIXTURE_SEQUENCE(inline void tick_after_worker(unsigned delay_us, int frames, uint32_t elapsed_ms), frames > 0,
+    usleep(delay_us),
+    RUN_STEPS(frames, advance_ui(elapsed_ms)))
 
 /* One 320 x 240 display per fixture. Its buffer must survive the last refresh. */
 static inline lv_display_t *setup_test_display(lv_display_t *display, lv_display_flush_cb_t flush)

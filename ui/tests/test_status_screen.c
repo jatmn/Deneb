@@ -87,7 +87,7 @@ FIXTURE_SEQUENCE(void tick(lv_display_t *display), display,
 } while (0)
 
 #define EXPECT_TICK_WITH(display, field, value, effect) \
-    EXPECT_SCREEN(INPUT_STEP(observed.field, value, tick(display)), effect)
+    EXPECT_SCREEN_WITH(observed.field, value, tick(display), effect)
 
 static const struct {
     const char *code, *total, *left, *notice, *run, *offline, *last;
@@ -109,12 +109,9 @@ FIXTURE_SEQUENCE(void show_language(lv_display_t *display, size_t i),
 /* With no refresh the checks sample the frame produced by the last action. */
 static void expect_status(lv_display_t *refresh, const char *state, const char *file)
 {
-    if (refresh)
-        tick(refresh);
-    if (state)
-        assert_label(state_label, state);
-    if (file)
-        assert_label(file_label, file);
+    STEP_WHEN(refresh, tick(refresh));
+    STEP_WHEN(state, assert_label(state_label, state));
+    STEP_WHEN(file, assert_label(file_label, file));
 }
 
 FIXTURE_SEQUENCE(void expect_readings(lv_display_t *display, const char *state, const char *file,
@@ -300,7 +297,7 @@ static void check_refusal(lv_display_t *display)
     EXPECT_SCREEN(tick(display), screen_mgr_depth() == 1 && observed.has_error);
     open_details("error.title");
     EXPECT_SCREEN(screen_mgr_pop(), observed.has_error && acknowledgements == 3);
-    EXPECT_SCREEN(INPUT_STEP(observed, idle, tick(display)), screen_mgr_depth() == 1 && !pauses && !resumes && !stops);
+    EXPECT_SCREEN_WITH(observed, idle, tick(display), screen_mgr_depth() == 1 && !pauses && !resumes && !stops);
 }
 
 
@@ -460,16 +457,20 @@ static void check_job_details(lv_display_t *display)
 
 #ifdef DENEB_STATUS_ONLY
 /* The notice and its button share one row. Both follow the language. */
+FIXTURE_MEASUREMENT(lv_obj_t *notice_row(const char *message, const char *action),
+    WIDGET_PAIR(child_at(status_screen, -1), notice, 0, run, 1),
+    assert_label(notice, message);
+    assert_label(caption_of(run), action);
+    EXPECT_LAYOUT(status_screen, child_at(notice_parent, 0) == notice && child_at(notice_parent, 1) == run);
+    assert(lv_obj_get_width(notice) <= lv_obj_get_x(run)),
+    run)
+
 static void check_notice(lv_display_t *display)
 {
     printer_state_t saved = observed;
     for (size_t i = 0; i < sizeof(languages) / sizeof(*languages); ++i) {
         show_language(display, i);
-        WIDGET_PAIR(child_at(status_screen, -1), notice, 0, run, 1);
-        assert_label(notice, languages[i].notice);
-        assert_label(caption_of(run), languages[i].run);
-        EXPECT_AFTER(lv_obj_update_layout(status_screen), lv_obj_get_width(notice) <= lv_obj_get_x(run));
-        fitted_caption(run);
+        fitted_caption(notice_row(languages[i].notice, languages[i].run));
 
         observed = (printer_state_t){.connected = true, .has_error = true};
         DRIVE_TEXT(observed.error_key, "controller_unavailable", expect_status(display, languages[i].offline, NULL));
@@ -563,11 +564,7 @@ int main(void)
     assert_label(progress_label, "0%");
 #ifdef DENEB_STATUS_ONLY
     assert(!pause_resume_btn && !stop_btn);
-    lv_obj_t *checks = child_at(status_screen, -1);
-    assert_label(child_at(checks, 0), "preview.status_only");
-    assert_label(caption_of(child_at(checks, 1)), "preview.run_checks");
-    lv_obj_update_layout(status_screen);
-    assert(lv_obj_get_width(child_at(checks, 0)) <= lv_obj_get_x(child_at(checks, 1)));
+    lv_obj_t *checks = lv_obj_get_parent(notice_row("preview.status_only", "preview.run_checks"));
     assert(lv_obj_get_y(checks) + lv_obj_get_height(checks) <= lv_obj_get_content_height(status_screen));
 #else
     EXPECT_FLAG(lv_obj_is_disabled(pause_resume_btn), true, lv_obj_is_disabled(stop_btn));

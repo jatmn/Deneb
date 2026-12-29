@@ -48,13 +48,10 @@ static bool identity_fixture;
 static unsigned long long sequence = 100;
 static int partition_fd = -1, source_fd = -1;
 static int usb_file, partition_file, alternate_mount = -1;
-static bool same_object(int fd, int reference)
-{
-    struct stat expected, actual;
-    assert(!fstat(reference, &expected));
-    return !fstat(fd, &actual) && actual.st_dev == expected.st_dev &&
-           actual.st_ino == expected.st_ino;
-}
+FIXTURE_MEASUREMENT(bool same_object(int fd, int reference),
+    struct stat actual,
+    FIXTURE_OUTPUT(struct stat expected, !fstat(reference, &expected)),
+    !fstat(fd, &actual) && actual.st_dev == expected.st_dev && actual.st_ino == expected.st_ino)
 
 /* Imports open files below the root. Model them on the same mount. */
 static bool import_tree;
@@ -94,13 +91,11 @@ static FILE *mock_info(const char *path, const char *mode)
     }
     return data ? fmemopen((void *)data, strlen(data), "r") : NULL;
 }
-static char *mock_path(const char *path, char *out)
-{
-    int end = 0;
+FIXTURE_MEASUREMENT(char *mock_path(const char *path, char *out),
+    int end = 0,
     FIXTURE_OUTPUT(int number, sscanf(path, "/sys/dev/block/8:%3d%n", &number, &end) == 1 && !path[end] && number % 16 == 1);
-    FIXTURE_RESULT(char letter, 'a' + number / 16, letter == disk || letter == second_disk);
-    return FIXTURE_REPLY(snprintf(out, PATH_MAX, "%s/block/sd%c/sd%c1", sys_path, letter, letter) < PATH_MAX, out);
-}
+    FIXTURE_RESULT(char letter, 'a' + number / 16, letter == disk || letter == second_disk),
+    FIXTURE_REPLY(snprintf(out, PATH_MAX, "%s/block/sd%c/sd%c1", sys_path, letter, letter) < PATH_MAX, out))
 static bool no_partition;
 static int mock_stat(const char *path, struct stat *st)
 {
@@ -131,16 +126,14 @@ FIXTURE_MEASUREMENT(int mock_open(const char *path, int flags),
     assert(flags == (O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW)),
     partition_fd = fcntl(partition_file, F_DUPFD_CLOEXEC, 0))
 static int substitute_fd = -1;
-static int mock_fstat(int fd, struct stat *st)
-{
-    assert(fd >= 0);
+FIXTURE_MEASUREMENT(int mock_fstat(int fd, struct stat *st),
+    assert(fd >= 0),
     if (!same_object(fd, partition_file))
         return fstat(fd, st);
     int rc = mock_stat(fixture_text(sizeof("/dev/sda1"), "/dev/sd%c1", disk), st);
     /* Reuse the validated descriptor number before BLKGETDISKSEQ. */
-    REQUIRE_BEFORE_IF(substitute_fd >= 0, dup2(substitute_fd, fd) == fd, substitute_fd = -1);
-    return rc;
-}
+    REQUIRE_BEFORE_IF(substitute_fd >= 0, dup2(substitute_fd, fd) == fd, substitute_fd = -1),
+    rc)
 static unsigned long long unique_id = 101;
 /* The FAT attributes of the entry being read, or a read that fails. */
 static unsigned fat_attributes;
@@ -162,13 +155,11 @@ static int context_fd = -1;
 static unsigned pending;
 enum { RO = 1, SOURCE = 2, UTF8 = 4, UMASK = 8, CREATED = 16 };
 
-static int mock_SYS_fsopen(const char *type, unsigned flags)
-{
-    EXPECT_STRING(type, "vfat", flags == FSOPEN_CLOEXEC);
+FIXTURE_MEASUREMENT(int mock_SYS_fsopen(const char *type, unsigned flags),
+    EXPECT_STRING(type, "vfat", flags == FSOPEN_CLOEXEC),
     EXPECT_AFTER(source_fd = partition_fd, source_fd >= 0 && fcntl(source_fd, F_GETFD) >= 0);
-    SAMPLE_PAIR(readonly, !writable, pending, SOURCE | UTF8 | UMASK | (readonly ? RO : 0));
-    return context_fd = checked_fd(open("/dev/null", O_RDONLY));
-}
+    SAMPLE_PAIR(readonly, !writable, pending, SOURCE | UTF8 | UMASK | (readonly ? RO : 0)),
+    context_fd = checked_fd(open("/dev/null", O_RDONLY)))
 
 static int mock_SYS_fsconfig(int fd, unsigned op, const char *key, const char *value, int aux)
 {
@@ -200,16 +191,14 @@ FIXTURE_ACTION(void swap_if_requested(enum drive_fault step), step != DRIVE_OK,
     if (fault == step)
         sequence_text = "101\n")
 
-static int mock_SYS_fsmount(int fd, unsigned flags, uint64_t attributes)
-{
-    assert(readonly == !writable && pending == CREATED && fault != FAIL_CREATE && fcntl(source_fd, F_GETFD) >= 0);
+FIXTURE_MEASUREMENT(int mock_SYS_fsmount(int fd, unsigned flags, uint64_t attributes),
+    assert(readonly == !writable && pending == CREATED && fault != FAIL_CREATE && fcntl(source_fd, F_GETFD) >= 0),
     EXPECT_RESULT(fd, context_fd, fcntl(fd, F_GETFD) >= 0 && flags == FSMOUNT_CLOEXEC);
     /* Never executable, set-ID or device files. Only the export writes. */
     assert(attributes == ((writable ? 0 : MOUNT_ATTR_RDONLY) | MOUNT_ATTR_NODEV |
                           MOUNT_ATTR_NOSUID | MOUNT_ATTR_NOEXEC));
-    swap_if_requested(SWAP_DISK);
-    return volume_fd = fcntl(usb_file, F_DUPFD_CLOEXEC, 0);
-}
+    swap_if_requested(SWAP_DISK),
+    volume_fd = fcntl(usb_file, F_DUPFD_CLOEXEC, 0))
 
 static int mock_SYS_statx(int fd, const char *path, int flags, unsigned mask, struct statx *st)
 {
@@ -218,21 +207,17 @@ static int mock_SYS_statx(int fd, const char *path, int flags, unsigned mask, st
     return 0;
 }
 
-static int mock_SYS_syncfs(int fd)
-{
-    /* Only the export flushes, through its directory on the live mount. */
-    CHECK_THEN(writable && on_usb(fd) && fcntl(volume_fd, F_GETFD) >= 0, ++syncs);
-    swap_if_requested(SWAP_AT_SYNC);
-    return 0;
-}
+/* Only the export flushes, through its directory on the live mount. */
+FIXTURE_MEASUREMENT(int mock_SYS_syncfs(int fd),
+    CHECK_THEN(writable && on_usb(fd) && fcntl(volume_fd, F_GETFD) >= 0, ++syncs),
+    swap_if_requested(SWAP_AT_SYNC),
+    0)
 
-static int mock_SYS_move_mount(int fd, const char *from, int dir, const char *target, unsigned flags)
-{
-    EXPECT_GIVEN(publishing && readonly && fd == volume_fd && on_usb(fd), !*from && dir == AT_FDCWD);
+FIXTURE_MEASUREMENT(int mock_SYS_move_mount(int fd, const char *from, int dir, const char *target, unsigned flags),
+    EXPECT_GIVEN(publishing && readonly && fd == volume_fd && on_usb(fd), !*from && dir == AT_FDCWD),
     EXPECT_STRING(target, "/mnt/sda1", flags == MOVE_MOUNT_F_EMPTY_PATH);
-    moves++;
-    return fault == FAIL_MOVE ? -1 : 0;
-}
+    moves++,
+    fault == FAIL_MOVE ? -1 : 0)
 
 #define DENEB_USB_FIXTURE
 #define fopen mock_info
@@ -531,10 +516,8 @@ static void expect_released(unsigned fds, bool mounted)
     assert(open_fds() == fds);
 }
 
-static void expect_unmounted(unsigned fds, bool mounted)
-{
-    EXPECT_AFTER(expect_released(fds, mounted), !scan_mount && !scan_disk && import_volume == -1);
-}
+FIXTURE_ACTION(void expect_unmounted(unsigned fds, bool mounted), fds > 0,
+    EXPECT_AFTER(expect_released(fds, mounted), !scan_mount && !scan_disk && import_volume == -1))
 
 static const char summary[] = "{\"schema\":2,\"deneb\":\"v1.2\",\"connected\":0,\n\"last_fault\":null,\n"
                               "\"log\":[\n\"2026-12-24T07:26:21+0000 status native.phase=error\"\n]}\n";
@@ -701,11 +684,10 @@ static void check_import_failures(unsigned fds, struct text_reply *text,
     }
 }
 
-static unsigned open_import_tree(void)
-{
-    usb_file = checked_fd(open(".", O_RDONLY | O_DIRECTORY));
-    DRIVE_VALUE(import_tree, true, return open_fds());
-}
+FIXTURE_MEASUREMENT(unsigned open_import_tree(void),
+    usb_file = checked_fd(open(".", O_RDONLY | O_DIRECTORY)),
+    CHECK_SAMPLE(import_tree, true, "before counting descriptors"),
+    open_fds())
 
 static void check_text_import(void)
 {

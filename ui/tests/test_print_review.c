@@ -400,11 +400,9 @@ FIXTURE_ACTION(void click_key(const char *key), key, click(locale_get(key)))
 #define EXPECT_REVIEW(field, value, key, effect) \
     INPUT_STEP(observed.field, value, EXPECT_BUTTON(key, effect))
 
-static void review_file_row(bool deleting, const char *name)
-{
-    EXPECT_CLICK(tap_target(name, deleting), label_reads(preview_label, name));
-    click_key("print.review");
-}
+FIXTURE_SEQUENCE(void review_file_row(bool deleting, const char *name), name && *name,
+    EXPECT_CLICK(tap_target(name, deleting), label_reads(preview_label, name)),
+    click_key("print.review"))
 
 FIXTURE_ACTION(void press(const char *key), key, tap_enabled(tap_target(locale_get(key), true)))
 
@@ -458,7 +456,7 @@ static void select_during_pause(void)
 FIXTURE_SEQUENCE(void open_file(const char *name), name,
     fixture_format(selected_name, "%s", name),
     fixture_format(selected_path, "usb/%s", name);
-    EXPECT_SCREEN(click_key("print.review"), showing("print.review")))
+    EXPECT_BUTTON("print.review", showing("print.review")))
 
 FIXTURE_SEQUENCE(void start_file(const char *name), name,
     open_file(name),
@@ -497,8 +495,8 @@ static void check_ended_start(const printer_state_t idle)
     /* Nothing covers it: old state behind a lost link does not count. */
     EXPECT_SCREEN(refresh_page(), shown(starting));
     observed.has_error = true;
-    EXPECT_SCREEN(INPUT_STEP(observed.connected, false, refresh_page()), shown(starting));
-    EXPECT_SCREEN(INPUT_STEP(observed.connected, true, refresh_page()), !shown(starting));
+    EXPECT_SCREEN_WITH(observed.connected, false, refresh_page(), shown(starting));
+    EXPECT_SCREEN_WITH(observed.connected, true, refresh_page(), !shown(starting));
     observed = idle;
 
     /* A cleared fault, an acknowledged refusal or a new refusal replacing
@@ -506,9 +504,7 @@ static void check_ended_start(const printer_state_t idle)
     FOR_FIXTURE_ROWS(i, refusals, (static const struct { uint64_t previous, reported; }), {0, 0}, {0, 7}, {7, 8}) {
         observed.has_error = refusals[i].previous != 0;
         DRIVE_VALUE(observed.file_refusal_id, refusals[i].previous, start_covered());
-        if (refusals[i].previous) {
-            EXPECT_SCREEN(refresh_page(), names_start());
-        }
+        STEP_WHEN(refusals[i].previous, EXPECT_SCREEN(refresh_page(), names_start()));
         DRIVE_PAIR(observed.has_error, true, observed.file_refusal_id, refusals[i].reported, refresh_page());
         observed = idle;
         return_to_print(false);
@@ -520,13 +516,13 @@ static void check_ended_start(const printer_state_t idle)
     for (int report = OTHER_JOB; report <= LINK_LOST; ++report) {
         start_covered();
         if (report == OTHER_JOB) {
-            EXPECT_SCREEN(INPUT_STEP(observed.connected, false, refresh_page()), names_start());
+            EXPECT_SCREEN_WITH(observed.connected, false, refresh_page(), names_start());
             observed.connected = observed.is_printing = true;
             observed.job_run = 5;
         } else if (report == PAUSED_JOB) {
             observed.is_paused = true;
         } else {
-            EXPECT_SCREEN(INPUT_STEP(observed.connected, report != LINK_LOST, refresh_until_stale(500)), names_start());
+            EXPECT_SCREEN_WITH(observed.connected, report != LINK_LOST, refresh_until_stale(500), names_start());
         }
         refresh_page();
         return_to_print(false);
@@ -537,7 +533,7 @@ static void check_ended_start(const printer_state_t idle)
     start_covered();
     lv_label_set_text(status_msg, locale_get("print.ready"));
     DRIVE_VALUE(observed.has_error, true, refresh_page());
-    EXPECT_SCREEN(INPUT_STEP(observed, idle, return_to_print(false)), shows_key("print.ready"));
+    EXPECT_SCREEN_WITH(observed, idle, return_to_print(false), shows_key("print.ready"));
 
     /* The service refuses the file at once. Its own page says why, so nothing
      * about sending stays here. Without a new refusal the message stays. The
@@ -547,7 +543,7 @@ static void check_ended_start(const printer_state_t idle)
     for (int i = 0; i < 4; ++i) {
         int refused = i & 1;
         observed.has_error = true;
-        EXPECT_SCREEN(INPUT_STEP(observed.file_refusal_id, i & 2 ? 8 : 0, start_file("match.gcode")), shown(failed));
+        EXPECT_SCREEN_WITH(observed.file_refusal_id, i & 2 ? 8 : 0, start_file("match.gcode"), shown(failed));
         EXPECT_SCREEN(refresh_page(), shown(failed));
         observed.file_refusal_id += refused;
         EXPECT_SCREEN(refresh_until_stale(0), shown(failed) == !refused && !started.timer);
@@ -593,7 +589,7 @@ static void change_material_first(const char *file, const char *before, const ch
 {
     int depth = screen_mgr_depth();
     SNAPSHOT_BEFORE(sent, sent_jobs, click_key("print.start"));
-    EXPECT_SCREEN(click_key("material.change"), showing("menu.material"));
+    EXPECT_BUTTON("material.change", showing("menu.material"));
     CHECK_THEN(screen_mgr_depth() == depth + 1 && preview_fd < 0, put("material", after));
     EXPECT_SCREEN(click(LV_SYMBOL_LEFT), showing("print.review") && !strcmp(selected_path, file));
     EXPECT_BUTTON("print.start", !shows_key("menu.material") && !shows_key("material.change"));
@@ -601,7 +597,7 @@ static void change_material_first(const char *file, const char *before, const ch
     EXPECT_BUTTON("print_conflict.cancel", !lv_obj_is_disabled(button("print.start")));
     click(LV_SYMBOL_LEFT);
     put("material", before);
-    EXPECT_SCREEN(click_key("print.review"), sent_jobs == sent);
+    EXPECT_BUTTON("print.review", sent_jobs == sent);
 }
 
 FIXTURE_READING(const char *older_material(void),
@@ -612,13 +608,10 @@ FIXTURE_SEQUENCE(void click_and_wait_for_files(const char *text), text && *text,
     click(text),
     wait_for_files())
 
-static void open_print_files(const char *folder)
-{
-    screen_mgr_push(&screen_print);
+FIXTURE_SEQUENCE(void open_print_files(const char *folder), screen_print.refresh,
+    screen_mgr_push(&screen_print),
     wait_for_files();
-    if (folder)
-        click_and_wait_for_files(folder);
-}
+    STEP_WHEN(folder, click_and_wait_for_files(folder)))
 
 FIXTURE_MEASUREMENT(unsigned start_from_usb(void),
     screen_mgr_replace(&screen_print),
@@ -814,7 +807,7 @@ static void begin_copy(bool pause)
     click_key("print.review");
     FIXTURE_RESULT(bool archive, shown("Parts/gear.ufp"), archive != shows_key("print.start"));
     second_tap("print.import");
-    EXPECT_SCREEN(click_key("print.import"), copying && shows_key("print.importing"));
+    EXPECT_BUTTON("print.import", copying && shows_key("print.importing"));
     EXPECT_WHEN(!archive, lv_obj_has_state(active_button("print.start"), LV_STATE_DISABLED));
     if (pause)
         EXPECT_AFTER(STEP_WHILE(5000, hold_copy != WORK_PAUSED && !atomic_load(&copy.done), usleep(1000)),
@@ -937,7 +930,7 @@ static void check_plain_copy(void)
     copy_and_expect("print.space");
     free_blocks = 320;
     /* A stale review token must fail even if the FAT timestamps match. */
-    EXPECT_SCREEN(click_key("print.review"), shows_key("print.keep_usb"));
+    EXPECT_BUTTON("print.review", shows_key("print.keep_usb"));
     second_tap("print.start");
     click(LV_SYMBOL_LEFT);
     click_key("print.review");
@@ -946,7 +939,7 @@ static void check_plain_copy(void)
     click_key("print.import");
     EXPECT_SCREEN(finish_copy("print.changed"), fixture_missing(path));
     begin_copy(true);
-    EXPECT_SCREEN(click_key("print.start"), sent_jobs == before && copying);
+    EXPECT_BUTTON("print.start", sent_jobs == before && copying);
     click(LV_SYMBOL_LEFT);
     EXPECT_SCREEN(finish_copy(NULL), fixture_missing(path));
     begin_copy(true);
@@ -960,8 +953,7 @@ static void check_plain_copy(void)
     FIXTURE_OUTPUT(char line[16], file && fgets(line, sizeof(line), file) && !strcmp(line, "G1 X1\n"));
     EXPECT_RANGE(int, i, 0, 24000, fgets(line, sizeof(line), file) && !strcmp(line, "G1 X2\n"));
     assert(fgetc(file) == EOF && !ferror(file) && !fclose(file));
-    EXPECT_BUTTON("print.start", sent_jobs == before + 1 && !strcmp(sent_path, path) && strlen(sent_token) == 64);
-    screen_mgr_pop();
+    EXPECT_AND_POP(click_key("print.start"), sent_jobs == before + 1 && !strcmp(sent_path, path) && strlen(sent_token) == 64);
     atomic_store(&removed, false);
     assert(!unlink(path) && !rmdir(DENEB_PRINT_JOB_SPOOL_DIR) && !rmdir("local") && !unlink("receipt"));
 }
@@ -1004,7 +996,7 @@ static void check_saved_jobs(unsigned before, unsigned checks)
             WITH_OVERRIDE(observed.connected, false, true,
                 EXPECT_AFTER(refresh_files(), label_reads(status_msg, locale_get("material.busy"))));
         }
-        EXPECT_SCREEN(click_key("print.start"), sent_jobs == before + (step == 4));
+        EXPECT_BUTTON("print.start", sent_jobs == before + (step == 4));
         if (step == 3) {
             /* The queue is busy, not the printer. The warning stays. */
             EXPECT_AFTER(refresh_files(), shows_key("material.busy") && !shows_key("print.ready"));
@@ -1270,7 +1262,7 @@ static void check_pages(const char *dir)
 
     /* A matching file with a preview starts straight from the review. */
     select_during_pause();
-    EXPECT_SCREEN(click_key("print.review"), showing("print.review"));
+    EXPECT_BUTTON("print.review", showing("print.review"));
     assert(picture.data && count_images(lv_screen_active()) == 1);
     EXPECT_FLAG(!shows_key("print.no_preview") && !shows_key("print_conflict.title"), true, shown("~1:05:05"));
     EXPECT_BUTTON("print.start", sent_jobs == 1 && showing("menu.print"));
@@ -1299,7 +1291,7 @@ static void check_pages(const char *dir)
     lv_area_t name = widget_bounds(visible_label("broken.gcode"));
     lv_area_t time = widget_bounds(visible_label("~0:04:01"));
     assert(name.x1 >= 0 && name.x2 < time.x1 && time.x2 < 320);
-    EXPECT_SCREEN(click_key("print.start"), sent_jobs == 2);
+    EXPECT_BUTTON("print.start", sent_jobs == 2);
 
     /* Material and nozzle differ: Start opens the mismatch page first. */
     open_file("mismatch.gcode");
@@ -1350,9 +1342,8 @@ static void check_pages(const char *dir)
     EXPECT_SCREEN(screen_mgr_rebuild_stack(), showing("print_conflict.title"));
     EXPECT_FLAG(shows_key("print.changed"), true, key_disabled("print_conflict.continue"));
     EXPECT_BUTTON("print_conflict.cancel", shows_key("print.changed") && !shows_key("print.start"));
-    EXPECT_SCREEN(click(LV_SYMBOL_LEFT), showing("menu.print") && sent_jobs == 3);
+    EXPECT_AND_POP(click(LV_SYMBOL_LEFT), showing("menu.print") && sent_jobs == 3);
 
-    screen_mgr_pop();
     check_folders(pla);
     check_usb_names();
     check_hidden();

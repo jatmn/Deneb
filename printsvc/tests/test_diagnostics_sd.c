@@ -130,22 +130,14 @@ static void replace_current(void)
     EXPECT_RESULT(rename(CURRENT, "old.log"), 0, !close(open(CURRENT, O_WRONLY | O_CREAT | O_EXCL, 0600)));
 }
 
-WRAP_HOST_CALL(ssize_t, pread, int fd, void *data, size_t length, off_t offset)
-{
-    FAIL_ONCE_WHEN(fail_tail_read, offset > 0, EIO);
-    ssize_t n = __real_pread(fd, data, length, offset);
+OBSERVE_IO(ssize_t, pread, (int fd, void *data, size_t length, off_t offset), (fd, data, length, offset), n,
+    FAIL_ONCE_WHEN(fail_tail_read, offset > 0, EIO),
     if (replace_at == AFTER_READ && n > (ssize_t)sizeof(DENEB_SD_LOG_HEADER))
-        DRIVE_VALUE(replace_at, NO_REPLACEMENT, replace_current());
-    return n;
-}
+        DRIVE_VALUE(replace_at, NO_REPLACEMENT, replace_current()))
 
-WRAP_HOST_CALL(ssize_t, write, int fd, const void *data, size_t length)
-{
-    FAIL_SYSCALL_WHEN(fail_write, ENOSPC);
-    ssize_t n = __real_write(fd, data, length);
-    DRIVE_WHEN(replace_at == AFTER_WRITE && n > 0, replace_at, NO_REPLACEMENT, replace_current());
-    return n;
-}
+OBSERVE_IO(ssize_t, write, (int fd, const void *data, size_t length), (fd, data, length), n,
+    FAIL_SYSCALL_WHEN(fail_write, ENOSPC),
+    DRIVE_WHEN(replace_at == AFTER_WRITE && n > 0, replace_at, NO_REPLACEMENT, replace_current()))
 
 COUNTED_RESPONSE(deneb_sd_state_t, deneb_sd_prepare, (void), prepares, permit ? DENEB_SD_READY : DENEB_SD_CHANGED)
 
@@ -168,9 +160,8 @@ static char *args[] = {"deneb-storage-session", "--use-existing", "extra", NULL}
 
 FIXTURE_PROBE(bool attempt(void), session_main(2, args) == 0)
 
-static void expect_probe_failure(unsigned failed_sync, const char *expected)
-{
-    EXPECT_SAMPLES(syncs, 0, fail_sync, failed_sync, !fflush(stdout));
+FIXTURE_SEQUENCE(void expect_probe_failure(unsigned failed_sync, const char *expected), expected,
+    EXPECT_SAMPLES(syncs, 0, fail_sync, failed_sync, !fflush(stdout)),
     int saved = dup(STDOUT_FILENO);
     FIXTURE_RESULT(FILE *result, tmpfile(), saved >= 0 && result && dup2(fileno(result), STDOUT_FILENO) == STDOUT_FILENO);
     assert(session_main(2, args) == 1 && !fflush(stdout));
@@ -178,8 +169,7 @@ static void expect_probe_failure(unsigned failed_sync, const char *expected)
     FIXTURE_OUTPUT(char line[160], fgets(line, sizeof(line), result));
     FIXTURE_RESULT(const char *status, strstr(line, "log_probe="), status && !strcmp(status, expected));
     EXPECT_RESULT(fclose(result), 0, !failed_sync || syncs == failed_sync);
-    fail_sync = 0;
-}
+    fail_sync = 0)
 
 static void failed_open_tests(void)
 {
@@ -272,12 +262,9 @@ WRAP_HOST_CALL(int, nanosleep, const struct timespec *delay, struct timespec *le
     return 0;
 }
 
-WRAP_HOST_CALL(ssize_t, recvmsg, int fd, struct msghdr *msg, int flags)
-{
-    ssize_t n = __real_recvmsg(fd, msg, flags);
-    FAIL_SYSCALL_WHEN(n > 0 && fail_receive && !--fail_receive, EIO);
-    return n;
-}
+OBSERVE_IO(ssize_t, recvmsg, (int fd, struct msghdr *msg, int flags), (fd, msg, flags), n,
+    (void)0,
+    FAIL_SYSCALL_WHEN(n > 0 && fail_receive && !--fail_receive, EIO))
 
 static _Atomic time_t test_time;
 FIXTURE_CLOCK_OVERRIDE(CLOCK_MONOTONIC, atomic_load(&test_time))
@@ -357,10 +344,8 @@ static void service_shutdown(void)
     CHECK_THEN(!rmdir("receipt") && !mkfifo("receipt", 0600), check_blocked_start(argv));
     assert(!unlink("receipt"));
     FIXTURE_OUTPUT(char digest[65], !deneb_motion_firmware_hash_file("controller.hex", digest));
-    FILE *receipt = fopen("receipt", "wx");
-    CHECK_THEN(receipt && fprintf(receipt, "%064d\n", 0) == 65 && !fclose(receipt), check_blocked_start(argv));
-    receipt = fopen("receipt", "w");
-    CHECK_THEN(receipt && fprintf(receipt, "%s\nextra", digest) == 70 && !fclose(receipt), check_blocked_start(argv));
+    CHECK_THEN(put_format("receipt", "wx", "%064d\n", 0) == 65, check_blocked_start(argv));
+    CHECK_THEN(put_format("receipt", "w", "%s\nextra", digest) == 70, check_blocked_start(argv));
     assert(!truncate("receipt", 65) && !rename("receipt", "actual") && !symlink("actual", "receipt"));
     EXPECT_AFTER(check_blocked_start(argv), !unlink("receipt") && !rename("actual", "receipt"));
     /* A receipt matching a different image cannot stand in for the
@@ -370,8 +355,7 @@ static void service_shutdown(void)
     blocked_reason = "Controller firmware verification unavailable";
     assert(!unlink("controller.hex") && !symlink(TEST_STOCK_HEX, "controller.hex"));
     assert(!deneb_motion_firmware_hash_file(TEST_STOCK_HEX, digest));
-    EXPECT_AFTER(receipt = fopen("receipt", "w"), receipt && fprintf(receipt, "%s\n", digest) == 65 && !fclose(receipt));
-    check_blocked_start(argv);
+    CHECK_THEN(put_format("receipt", "w", "%s\n", digest) == 65, check_blocked_start(argv));
     CHECK_THEN(!unlink("controller.hex") && !mkfifo("controller.hex", 0600), check_blocked_start(argv));
     CHECK_THEN(!unlink("controller.hex"), startup_hex = TEST_STOCK_HEX);
     EXPECT_AFTER(blocked_reason = NULL, service_main(1, argv) == -1 && motion_opens == 1 && !deneb_sd_log_running());

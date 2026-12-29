@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #include "binary_fixture.h"
+#include "../../common/tests/fixture_fd.h"
 #include "../src/screens/screen_print.c"
 
 static bool fail_read, remove_candidate;
@@ -18,21 +19,13 @@ WRAP_HOST_CALL(int, fstatat, int fd, const char *name, struct stat *st, int flag
     COUNT_EVENT(metadata_reads, return __real_fstatat(fd, name, st, flags));
 }
 
-WRAP_HOST_CALL(struct dirent *, readdir, DIR *dir)
-{
-    if (fail_read) {
-        fail_read = false;
-        errno = EIO;
-        return NULL;
-    }
-    struct dirent *entry = __real_readdir(dir);
+OBSERVE_IO(struct dirent *, readdir, (DIR *dir), (dir), entry,
+    FAIL_DIRECTORY_READ_ONCE(fail_read),
     SAMPLE_WHEN(entry && job_type >= 0 && !strncmp(entry->d_name, "job", 3), entry->d_type, job_type);
     if (entry && remove_candidate && !strcmp(entry->d_name, "gone.gcode")) {
         DRIVE_VALUE(entry->d_type, DT_REG, assert(!unlinkat(dirfd(dir), entry->d_name, 0)));
         remove_candidate = false;
-    }
-    return entry;
-}
+    })
 
 FIXTURE_MEASUREMENT(const char *finish_page(void),
     const char *notice,

@@ -47,16 +47,22 @@ FIXTURE_SEQUENCE(void tick(void), lv_display_get_default(),
     lv_tick_inc(20),
     DRIVE_VALUE(observed.last_update_ms, lv_tick_get(), lv_timer_handler()))
 
-static void acknowledge_link(void)
-{
-    COUNT_EVENT(observed.flow_ack, tick());
-}
+FIXTURE_ACTION(void acknowledge_link(void), view.timer,
+    COUNT_EVENT(observed.flow_ack, tick()))
 
 static void report(int type, int code, int value)
 {
     struct input_event e = {.type = type, .code = code, .value = value};
     assert(write(events[1], &e, sizeof(e)) == sizeof(e));
 }
+
+FIXTURE_SEQUENCE(void report_position(int x, int y), events[1] >= 0,
+    report(EV_ABS, ABS_X, x),
+    report(EV_ABS, ABS_Y, y))
+
+FIXTURE_SEQUENCE(void report_contact(bool down), events[1] >= 0,
+    report(EV_KEY, BTN_TOUCH, down),
+    report(EV_SYN, SYN_REPORT, 0))
 
 /* Compare against LVGL's own evdev processing with the production driver
  * configuration, including every raw value on each axis and edge clipping. */
@@ -66,18 +72,15 @@ static void check_mapping(void)
     assert(pointer && lv_indev_get_type(pointer) == LV_INDEV_TYPE_POINTER);
     for (int i = 0; i < 320; i++) {
         int raw_x = i % 240, raw_y = 319 - i;
-        report(EV_ABS, ABS_X, raw_x);
-        report(EV_ABS, ABS_Y, raw_y);
-        report(EV_KEY, BTN_TOUCH, 1);
-        report(EV_SYN, SYN_REPORT, 0);
+        report_position(raw_x, raw_y);
+        report_contact(true);
         touch_driver_service_events();
         lv_point_t actual;
         lv_indev_get_point(pointer, &actual);
         int x, y;
         EXPECT_AFTER(touch_map_point(raw_x, raw_y, &x, &y), x == actual.x && y == actual.y);
     }
-    report(EV_KEY, BTN_TOUCH, 0);
-    report(EV_SYN, SYN_REPORT, 0);
+    report_contact(false);
     touch_driver_service_events();
     touch_driver_deinit();
 }
@@ -90,18 +93,13 @@ static void tap(int i, int shift)
     lv_area_t dot = widget_bounds(child_at(view.target, 0));
     CHECK_THEN((dot.x1 + dot.x2) / 2 == x[i] && (dot.y1 + dot.y2) / 2 == y[i], report(EV_ABS, ABS_MT_TRACKING_ID, i));
     /* First contact reuses unchanged coordinates from EVIOCGABS. */
-    if (i) {
-        report(EV_ABS, ABS_X, y[i] - 5);
-        report(EV_ABS, ABS_Y, x[i] + shift);
-    }
-    report(EV_KEY, BTN_TOUCH, 1);
-    report(EV_SYN, SYN_REPORT, 0);
+    STEP_WHEN(i, report_position(y[i] - 5, x[i] + shift));
+    report_contact(true);
     report(EV_ABS, ABS_Y, x[i]);
     report(EV_SYN, SYN_REPORT, 0);
     EXPECT_AFTER(tick(), view.check.down && view.check.point == i);
     report(EV_ABS, ABS_MT_TRACKING_ID, -1);
-    report(EV_KEY, BTN_TOUCH, 0);
-    report(EV_SYN, SYN_REPORT, 0);
+    report_contact(false);
     EXPECT_AFTER(tick(), !view.check.down && view.check.point == i + 1);
 }
 
@@ -119,7 +117,7 @@ static void pass(int shift)
     for (int i = 0; i < 5; ++i) tap(i, i == 2 ? shift : 0);
     EXPECT_FLAG(view.check.max_dx == shift && view.check.max_dy == 0, true, view.check.misses == (shift > 15));
     assert(label_reads(view.prompt, "Release reset"));
-    for (int i = 0; i < 10; ++i) tick();
+    RUN_STEPS(10, tick());
     EXPECT_AFTER(sample_reset(false, 1), label_reads(view.prompt, "Tap reset briefly"));
     EXPECT_LABEL(view.stage, "RESET     1 / 2", label_reads(view.detail, "Use the physical button"));
     sample_reset(true, 1);
@@ -153,7 +151,6 @@ static void pass(int shift)
  * Temperature page has one such line too, as wide as its cards. */
 static void check_widths(void)
 {
-    static const char *const languages[] = {"en", "nl", "de", "fr", "zh-Hans", "en-pirate", "en-1337"};
     /* The default is a full-width check.* line at 16 px. The back button
      * allows 6 px padding on either side. */
     static const struct line { const lv_font_t *font; int width; const char *keys[8]; } limits[] = {
@@ -176,8 +173,8 @@ static void check_widths(void)
     }
     lv_obj_t *label = lv_label_create(lv_screen_active());
     int measured = 0;
-    for (size_t i = 0; i < sizeof(languages) / sizeof(*languages); ++i) {
-        EXPECT_RESULT(locale_set(languages[i]), 0, !strcmp(languages[i], "en") || catalog);
+    FOR_EACH_TEXT(language, "en", "nl", "de", "fr", "zh-Hans", "en-pirate", "en-1337") {
+        EXPECT_RESULT(locale_set(language), 0, !strcmp(language, "en") || catalog);
         for (int j = 0; j < EN_DEFAULT_COUNT; ++j) {
             const char *key = en_defaults[j].key;
             if (!style[j] && strncmp(key, "check.", 6))
@@ -192,7 +189,7 @@ static void check_widths(void)
             lv_label_set_text(label, value);
             lv_obj_update_layout(label);
             int width = lv_obj_get_width(label);
-            FAIL_FIXTURE_IF(width > room, "%s %s: %d px of %d\n", languages[i], key, width, room);
+            FAIL_FIXTURE_IF(width > room, "%s %s: %d px of %d\n", language, key, width, room);
             measured++;
         }
     }
@@ -222,6 +219,12 @@ static void translated(void)
     pin(button, false);
     assert(!locale_set("en"));
 }
+
+#define EXPECT_STOPPED(action, message) do { \
+    EXPECT_AFTER(action, !view.timer && view.prompt); \
+    assert_label(view.prompt, message); \
+    ram_checks_close(); \
+} while (0)
 
 static void failures(void)
 {
@@ -256,21 +259,17 @@ static void failures(void)
     COUNT_EVENT(s.flow_ack, EXPECT_AFTER(c.last_ack_at = s.last_update_ms = 180000, ram_check_status(&c, &s, 180000)));
 
     DRIVE_VALUE(bad_axis, true, ram_checks_open(NULL));
-    EXPECT_AFTER(acknowledge_link(), !view.timer && label_reads(view.prompt, "Check touch input"));
-    ram_checks_close();
+    EXPECT_STOPPED(acknowledge_link(), "Check touch input");
     DRIVE_VALUE(bad_axis, false, pin(light, false));
-    EXPECT_AFTER(ram_checks_open(NULL), !view.timer && label_reads(view.prompt, "Check backlight"));
-    ram_checks_close();
+    EXPECT_STOPPED(ram_checks_open(NULL), "Check backlight");
     pin(light, true);
     ram_checks_open(NULL);
     DRIVE_VALUE(view.check.step, RAM_VERIFY, pin(button, true));
-    EXPECT_AFTER(acknowledge_link(), !view.timer && label_reads(view.prompt, "Reset pressed again"));
-    ram_checks_close();
+    EXPECT_STOPPED(acknowledge_link(), "Reset pressed again");
     pin(button, false);
     ram_checks_open(NULL);
     EXPECT_AFTER(acknowledge_link(), view.touch_fd >= 0);
-    send_click(child_at(view.panel, 4));
-    assert(!view.panel && !view.timer && view.touch_fd < 0 && view.button_fd < 0);
+    EXPECT_CLICK(child_at(view.panel, 4), !view.panel && !view.timer && view.touch_fd < 0 && view.button_fd < 0);
 }
 
 int main(int argc, char **argv)

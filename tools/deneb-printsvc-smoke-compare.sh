@@ -77,11 +77,7 @@ if [ "$#" -gt 0 ]; then
             echo "FAIL: native evidence summary missing or empty: $file" >&2
             exit 1
         fi
-        {
-            printf '# summary_file=%s\n' "$file" &&
-                cat < "$file" &&
-                printf '\n'
-        } >> "$TMP_NATIVE_EVIDENCE" || exit 1
+        { cat < "$file" && printf '\n'; } >> "$TMP_NATIVE_EVIDENCE" || exit 1
     done
     NATIVE="$TMP_NATIVE_EVIDENCE"
     NATIVE_DISPLAY="$NATIVE_RESOURCE +$# evidence"
@@ -132,12 +128,14 @@ read_summary() {
             return v
         }
         { sub(/\r$/, "") }
-        / phase=firmware-proof / {
+        /^([^"]*[[:space:]])?phase=firmware-proof([[:space:]]|$)/ {
             if ($0 !~ / phase=firmware-proof (.* )?rc=0 .*firmware=[A-Za-z0-9_.:-]+/) invalid("firmware-proof metadata")
             if ($0 !~ / phase=firmware-proof .*machine_type=[A-Za-z0-9_.:-]+/) invalid("firmware-proof machine type")
             positive = "([1-9][0-9]*([.][0-9]+)?|0[.][1-9][0-9]*)"
-            if ($0 !~ (" phase=firmware-proof .*bed_current=" positive " .*nozzle_current=" positive))
+            if ($0 !~ (" phase=firmware-proof .*bed_current=" positive " .*nozzle_current=" positive "([[:space:]]|$)"))
                 invalid("ambient temperature proof")
+            if ($0 !~ / status=(idle|printing|paused|aborting|error|offline|finished)([[:space:]]|$)/)
+                invalid("firmware-proof status")
             pcb = scalar("pcb_id")
             valid = scalar("pcb_id_valid")
             if (valid !~ /^(true|false|unknown)$/ || pcb !~ /^([0-9]+|unknown)$/ ||
@@ -147,15 +145,22 @@ read_summary() {
             current = scalar("firmware") OFS scalar("machine_type") OFS pcb OFS valid
             if (proof && current != identity) invalid("conflicting firmware-proof identity")
             identity = current
-            if (!proof) proof = identity OFS temperature("bed_current") OFS temperature("nozzle_current")
+            readings = temperature("bed_current") OFS temperature("nozzle_current")
+            if (!proof && NR == FNR) proof = identity OFS readings
+        }
+        # Validate the additional workflow evidence without borrowing
+        # a sample or summing a second run into the primary measurements.
+        NR != FNR {
+            if (/(^|[[:space:]])sample=(initial|final)[[:space:]]/ && /[[:space:]]pid=/ && $0 ~ driver && !driver_rss($0)) invalid("driver RSS")
+            next
         }
         / phase=boot-sync-ready / && !boot++ { elapsed = scalar("elapsed_seconds") }
         / phase=job-throughput / && !job++ { throughput = scalar("bytes_per_second") }
-        /(^| )sample=(initial|final) / {
+        /(^|[[:space:]])sample=(initial|final)[[:space:]]/ {
             sample = scalar("sample")
             if (!(sample in mem) && / mem_used_kb=/) mem[sample] = scalar("mem_used_kb")
             if (!(sample in cpu) && / cpu_total_jiffies=/) cpu[sample] = scalar("cpu_total_jiffies")
-            if ($0 !~ / pid=/ || $0 !~ driver) next
+            if ($0 !~ /[[:space:]]pid=/ || $0 !~ driver) next
             value = driver_rss($0)
             if (!value) invalid("driver RSS")
             rss[sample] += value
@@ -171,7 +176,7 @@ read_summary() {
             printf "%s %s %.0f %.0f %s %s %s %s\n", mem["initial"], mem["final"], rss["initial"], rss["final"],
                    cpu["initial"], cpu["final"], elapsed, throughput
         }
-    ' "$1"
+    ' "$1" ${3:+"$3"}
 }
 
 # Resource samples and reduction rules operate on whole, non-negative
@@ -369,7 +374,7 @@ done
 # Only split validated rows. An absent counter must not shift the next
 # metric into its place.
 stock=$(read_summary "$STOCK" 'print_service[.]py') || { fail "invalid stock summary: $stock"; exit 1; }
-native=$(read_summary "$NATIVE_RESOURCE" deneb-printsvc) || { fail "invalid native summary: $native"; exit 1; }
+native=$(read_summary "$NATIVE_RESOURCE" deneb-printsvc "$TMP_NATIVE_EVIDENCE") || { fail "invalid native summary: $native"; exit 1; }
 {
     read -r stock_firmware stock_machine stock_pcb stock_pcb_valid stock_bed stock_nozzle
     read -r stock_mem stock_final_mem stock_rss stock_final_rss stock_initial_cpu stock_final_cpu stock_boot stock_rate

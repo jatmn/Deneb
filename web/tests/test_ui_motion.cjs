@@ -302,11 +302,9 @@ for (const [name, source] of catalogs) {
 {
     const query = context.document.querySelectorAll;
     let changes = 0;
-    const button = {
-        'data-motion-step': '10',
-        getAttribute(name) { return this[name]; },
-        setAttribute(name, value) { changes++; this[name] = value; }
-    };
+    const button = loadScripts.element();
+    button['data-motion-step'] = '10';
+    button.setAttribute = function(name, value) { changes++; this[name] = value; };
     context.document.querySelectorAll = selector => selector === '[data-motion-step]' ? [button] : query(selector);
     const distance = fields['motion-distance'] = {};
     const draft = fields['motion-step-input'] = {value: '51', getAttribute: () => null};
@@ -441,13 +439,12 @@ runChecks(async function jobsReadFailure() {
             getElementById: id => id === 'jobs-pending' ? pending : id === 'jobs-history' ? history : null},
         setTimeout(fn, ms) { assert.equal(ms, 10000); expire = fn; return fn; },
         clearTimeout(fn) { assert.equal(fn, expire); expire = null; },
-        fetch(url, {method, signal}) {
-            assert.equal(url, '/api/v1/deneb/print_jobs');
+        fetch: atRoute('/api/v1/deneb/print_jobs', ({method, signal}) => {
             assert.equal(method, 'GET');
             const response = delayedRequest(null, 'aborted');
             reads.push(json => response.resolve({ok: true, json}));
             return response(signal);
-        },
+        }),
         Deneb: {i18n: {t: key => key}}
     }, 'api', 'ui', 'app');
     app.ui.currentPage = 'jobs';
