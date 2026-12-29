@@ -3,7 +3,7 @@
  * worker here with a simulated card and the real upload reserve. */
 #include "../src/api_admin.c"
 #include "diagnostics_log_extract.h"
-#include "../../common/tests/fixture_host.h"
+#include "../../common/tests/fixture_file.h"
 #include <sys/statvfs.h>
 
 static int lease_result, acquisitions, readings;
@@ -65,7 +65,7 @@ WRAP_HOST_CALL(int, deneb_print_job_file_metadata_fd, int fd, deneb_print_job_fi
 static void inspect(const char *selection, int expected)
 {
     http_request_t req = { .method = "POST", .image_https = 1, .content_type = "text/plain" };
-    req.body_len = snprintf(req.body, sizeof(req.body), "%s", selection);
+    req.body_len = fixture_length(req.body, "%s", selection);
     FIXTURE_INIT(http_response_t, resp, api_http_response_init);
     EXPECT_INPUT(acquisitions, 0, api_admin_inspect(&req, &resp), resp.admin_action == ADMIN_INSPECT && !acquisitions);
     EXPECT_AFTER(stored_files(&resp), acquisitions == 1 && volume < 0 && resp.status_code == expected);
@@ -84,8 +84,7 @@ static void check_files(void)
 {
     char *root = fixture_workdir("files");
     EXPECT_RESULT(mkdir(DENEB_PRINT_JOB_SPOOL_NAME, 0700), 0, !close(open("receipt", O_CREAT | O_WRONLY, 0600)));
-    int file = open(path, O_CREAT | O_WRONLY, 0600);
-    assert(file >= 0 && write(file, ";test", 5) == 5 && !close(file));
+    fixture_write_fd(open(path, O_CREAT | O_WRONLY, 0600), ";test", 5);
     FIXTURE_INIT(http_response_t, resp, api_http_response_init);
     select_file(&resp);
     WITH_OVERRIDE(during_read, FILE_CHANGED, NORMAL, inspect(resp.file_request, 409));
@@ -127,16 +126,14 @@ static void check_files(void)
         inspect(resp.file_request, attempt == 0 ? 200 : 409);
         resp.queue_lock = checked_fd(open(".", O_DIRECTORY | O_RDONLY));
         EXPECT_AFTER(stored_files(&resp), resp.status_code == 409 && !access(path, F_OK) && volume < 0);
-        if (attempt > 0) {
-            assert(!api_admin_prepare_reprint(resp.file_request, &saved, &resp));
-            api_print_job_release_upload(&saved);
-        }
+        REQUIRE_BEFORE_IF(attempt > 0,
+            !api_admin_prepare_reprint(resp.file_request, &saved, &resp), api_print_job_release_upload(&saved));
     }
     assert(!close(saved.volume_fd));
     WITH_OVERRIDE(lease_result, DENEB_SD_LEASE_ABSENT, 0, inspect(resp.file_request, 503));
     free(resp.body);
     assert(!unlink(path) && !rmdir(DENEB_PRINT_JOB_SPOOL_NAME));
-    assert(!unlink("receipt") && !unlink("old") && !chdir("..") && !rmdir(root));
+    AFTER_OK(unlink("receipt"), finish_workdir("..", root, "old"));
 }
 
 #define LEFTOVER DENEB_PRINT_JOB_SPOOL_NAME "/.upload-abc123"
@@ -175,10 +172,9 @@ static void check_diagnostics(void)
 {
     http_request_t req = { .method = "GET", .image_https = 1 };
     FIXTURE_INIT(http_response_t, resp, api_http_response_init);
-    FIXTURE_OUTPUT(char root[] = "logs-XXXXXX", mkdtemp(root) && !chdir(root) && !mkdir(DENEB_SD_LOG_DIR, 0700));
-    FILE *log = fopen(DENEB_SD_LOG_DIR "/" DENEB_SD_LOG_NAME, "w");
-    assert(log && fputs(DENEB_SD_LOG_HEADER "ts=\"t1\" event=log_open component=deneb-printsvc\n", log) >= 0);
-    assert(!fclose(log));
+    char *root = fixture_workdir("logs");
+    assert(!mkdir(DENEB_SD_LOG_DIR, 0700));
+    put(DENEB_SD_LOG_DIR "/" DENEB_SD_LOG_NAME, DENEB_SD_LOG_HEADER "ts=\"t1\" event=log_open component=deneb-printsvc\n");
     live = (printer_state_t){ .connected = true, .flow_sent = 41 };
     acquisitions = 0;
     resp.admin_action = ADMIN_BUSY;
@@ -192,7 +188,7 @@ static void check_diagnostics(void)
     EXPECT_FRAGMENTS(resp.body, "\"sent\":41,", "\"log\":[\n\"t1 log_open\"\n]}\n");
     free(resp.body);
     assert(!unlink(DENEB_SD_LOG_DIR "/" DENEB_SD_LOG_NAME) && !rmdir(DENEB_SD_LOG_DIR));
-    assert(!chdir("..") && !rmdir(root));
+    finish_workdir("..", root, NULL);
 }
 
 int main(void)
@@ -212,7 +208,7 @@ int main(void)
     EXPECT_AFTER(check_storage(258, "{\"free_bytes\":0}"), !access(LEFTOVER "/job", F_OK) && !close(upload));
     check_storage(258, "{\"free_bytes\":8192}");
     assert(access(LEFTOVER, F_OK) && !rmdir(DENEB_PRINT_JOB_SPOOL_NAME));
-    assert(!chdir("..") && !rmdir(root));
+    finish_workdir("..", root, NULL);
     WITH_OVERRIDE(stat_error, true, false, check_storage(258, NULL));
     FOR_FIXTURE_ROWS(i, refusals, (const int),
         DENEB_SD_LEASE_ABSENT, DENEB_SD_LEASE_UNAVAILABLE, DENEB_SD_LEASE_READ_ONLY)

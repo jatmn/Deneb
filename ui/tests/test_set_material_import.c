@@ -66,10 +66,7 @@ static void release_reply(void)
     CHECK_THEN(import_worker_running && !pthread_join(import_worker, NULL), import_worker_running = false);
 }
 
-static const char *shown(void)
-{
-    return lv_label_get_text(status_label);
-}
+FIXTURE_PROBE(const char *shown(void), lv_label_get_text(status_label))
 
 static void start_import(const usb_material_import_t *reply)
 {
@@ -98,34 +95,30 @@ static deneb_material_record_t sample(unsigned number, const char *brand, int ve
     return r;
 }
 
-static bool saved(unsigned number)
-{
-    return !access(fixture_text(96, "profiles/10000000-0000-0000-0000-%012u.json", number), F_OK);
-}
+FIXTURE_PROBE(bool saved(unsigned number),
+    !access(fixture_text(96, "profiles/10000000-0000-0000-0000-%012u.json", number), F_OK))
 
 /* The answer is off on every new page: a selection names the next material. */
 static bool in_nozzle;
 static void review_action(bool confirm)
 {
     assert(showing("confirm.title"));
-    WITH_WIDGET(page, lv_obj_get_child(lv_screen_active(), -1), card, 1);
-    assert(label_reads(lv_obj_get_child(card, 0), "Sample\nPETG\n2. Blue"));
+    WITH_WIDGET(page, front_page(), card, 1);
+    assert(label_reads(caption_of(card), "Sample\nPETG\n2. Blue"));
     WIDGET_PAIR(page, cancel, -2, save, -1);
     lv_obj_t *row = lv_obj_get_parent(in_nozzle_switch);
     assert(lv_obj_get_y2(card) < lv_obj_get_y(row) && lv_obj_get_y2(row) < lv_obj_get_y(cancel));
     assert(lv_obj_get_x2(cancel) < lv_obj_get_x(save));
-    EXPECT_LABEL(lv_obj_get_child(row, 0), locale_get("material.in_nozzle"), !lv_obj_is_checked(in_nozzle_switch));
+    EXPECT_LABEL(caption_of(row), locale_get("material.in_nozzle"), !lv_obj_is_checked(in_nozzle_switch));
     if (in_nozzle)
         lv_obj_add_state(in_nozzle_switch, LV_STATE_CHECKED);
     assert(lv_obj_is_visible(save) && lv_obj_is_visible(cancel));
     EXPECT_CLICK(confirm ? save : cancel, showing("material.set") && !leases);
 }
 
-static bool recorded_old_material(void)
-{
-    FIXTURE_OUTPUT(char lines[256], *read_fixture_text("attempted", lines, sizeof(lines) - 1));
-    return strstr(lines, DENEB_PROFILE_NOZZLE_MATERIAL_KEY "=" DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID);
-}
+FIXTURE_READING(bool recorded_old_material(void),
+    FIXTURE_OUTPUT(char lines[256], *read_fixture_text("attempted", lines, sizeof(lines) - 1)),
+    strstr(lines, DENEB_PROFILE_NOZZLE_MATERIAL_KEY "=" DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID))
 
 /* Open a list from the bottom of the one before it. Its choices must all be
  * within the card, which cannot scroll by itself. */
@@ -144,11 +137,11 @@ static void check_built_in_choices(void)
     bool scrolled = false;
     unsigned brands = lv_obj_get_child_count(material_list);
     for (unsigned brand = 0; brand < brands; ++brand) {
-        open_from_bottom(lv_obj_get_child(material_list, (int32_t)brand));
+        open_from_bottom(child_at(material_list, (int32_t)brand));
         unsigned types = lv_obj_get_child_count(material_list);
         for (unsigned type = 0; type < types; ++type) {
             scrolled |= lv_obj_get_scroll_bottom(screen) > 0;
-            open_from_bottom(lv_obj_get_child(material_list, (int32_t)type));
+            open_from_bottom(child_at(material_list, (int32_t)type));
             CHECK_THEN(browser.depth == 2 && lv_obj_get_child_count(material_list), open_from_bottom(NULL));
         }
         open_from_bottom(NULL);
@@ -221,11 +214,11 @@ int main(void)
                           DENEB_PROFILE_MATERIAL_KEY, reply.records[1].guid,
                           DENEB_PROFILE_CONFIG, reply.records[1].guid));
     start_import(&(usb_material_import_t){.status = USB_IMPORT_FAILED});
-    send_click(lv_obj_get_child(material_list, 1)); /* Sample, after Generic */
-    send_click(lv_obj_get_child(material_list, 0));  /* PETG */
+    send_click(child_at(material_list, 1)); /* Sample, after Generic */
+    send_click(child_at(material_list, 0));  /* PETG */
     assert(lv_obj_get_child_count(material_list) == 2);
-    lv_obj_t *blue = lv_obj_get_child(material_list, 1);
-    CHECK_THEN(label_reads(lv_obj_get_child(blue, 0), "2. Blue"), send_click(blue));
+    lv_obj_t *blue = child_at(material_list, 1);
+    CHECK_THEN(label_reads(caption_of(blue), "2. Blue"), send_click(blue));
     EXPECT_AFTER(review_action(false), access("attempted", F_OK));
     send_click(blue);
     WITH_OVERRIDE(lease_fails, true, false,
@@ -243,8 +236,8 @@ int main(void)
     CHECK_THEN(!strcmp(current_guid, reply.records[1].guid) && lv_obj_is_hidden(status_label), release_reply());
     save_usb_materials(import_timer);
     assert(!lv_obj_is_hidden(status_label) && !strcmp(shown(), locale_get("usb.read_failed")));
-    blue = lv_obj_get_child(material_list, 1);
-    EXPECT_LABEL(lv_obj_get_child(blue, 0), LV_SYMBOL_OK, label_reads(lv_obj_get_child(blue, 1), "2. Blue"));
+    blue = child_at(material_list, 1);
+    EXPECT_LABEL(caption_of(blue), LV_SYMBOL_OK, label_reads(child_at(blue, 1), "2. Blue"));
     /* A later selection supersedes the error. A subsequent successful
      * import still needs to show the count when the worker returns. */
     start_import(&reply);
@@ -252,16 +245,16 @@ int main(void)
     review_action(true);
     EXPECT_RESULT(unlink("attempted"), 0, lv_obj_is_hidden(status_label));
     /* Completion reloads the catalog behind an open confirmation. */
-    send_click(lv_obj_get_child(material_list, 1));
+    send_click(child_at(material_list, 1));
     release_reply();
     EXPECT_AFTER(save_usb_materials(import_timer), !lv_obj_is_hidden(status_label) && !strcmp(shown(), expected));
     EXPECT_AFTER(review_action(true), !strcmp(shown(), locale_get("material.changed")) && access("attempted", F_OK));
     assert(!strcmp(current_guid, reply.records[1].guid));
 
     /* A profile can also disappear on disk without a picker refresh. */
-    send_click(lv_obj_get_child(material_list, 1));
-    send_click(lv_obj_get_child(material_list, 0));
-    send_click(lv_obj_get_child(material_list, 1));
+    send_click(child_at(material_list, 1));
+    send_click(child_at(material_list, 0));
+    send_click(child_at(material_list, 1));
     assert(!unlink("profiles/10000000-0000-0000-0000-000000000003.json"));
     EXPECT_AFTER(review_action(true), !strcmp(shown(), locale_get("material.changed")) && access("attempted", F_OK));
     assert(!unlink("uci") && !unlink("selected") && !leases);

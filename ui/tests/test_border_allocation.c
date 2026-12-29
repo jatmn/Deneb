@@ -10,10 +10,7 @@ static bool fail_mask_allocation;
 
 WRAP_HOST_CALL(void *, lv_malloc, size_t size)
 {
-    if (fail_mask_allocation) {
-        assert(size == WIDTH);
-        DRIVE_VALUE(fail_mask_allocation, false, return NULL);
-    }
+    REQUIRE_BEFORE_IF(fail_mask_allocation, size == WIDTH, DRIVE_VALUE(fail_mask_allocation, false, return NULL));
     return __real_lv_malloc(size);
 }
 

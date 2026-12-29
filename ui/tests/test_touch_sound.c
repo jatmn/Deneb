@@ -69,10 +69,8 @@ static int fake_ioctl(int fd, unsigned long op, void *data)
         DRIVE_VALUE(req->fd, 4, return 0);
     }
     assert(fd == 4);
-    if (op == GPIO_V2_LINE_SET_CONFIG_IOCTL) {
-        assert(!high && ((struct gpio_v2_line_config *)data)->flags == GPIO_V2_LINE_FLAG_INPUT);
-        COUNT_EVENT(releases, return 0);
-    }
+    REQUIRE_BEFORE_IF(op == GPIO_V2_LINE_SET_CONFIG_IOCTL,
+        !high && ((struct gpio_v2_line_config *)data)->flags == GPIO_V2_LINE_FLAG_INPUT, COUNT_EVENT(releases, return 0));
     assert(op == GPIO_V2_LINE_SET_VALUES_IOCTL);
     FIXTURE_RESULT(struct gpio_v2_line_values *v, data, v->mask == 1 && v->bits <= 1);
     REQUIRE_BEFORE_IF(logging && v->bits != high,

@@ -92,11 +92,8 @@ typedef struct {
     bool read_only, busy, substring;
 } verifier_t;
 
-static int64_t clock_ms(clockid_t clock)
-{
-    FIXTURE_CLOCK(now, clock);
-    return (int64_t)now.tv_sec * 1000 + now.tv_nsec / 1000000;
-}
+FIXTURE_READING(int64_t clock_ms(clockid_t clock),
+    FIXTURE_CLOCK(now, clock), (int64_t)now.tv_sec * 1000 + now.tv_nsec / 1000000)
 
 /* Stands in for the reset GPIO. The kernel records when the tool writes a
  * level, so a loaded machine that reads it late still sees the real pulse. */
@@ -182,10 +179,8 @@ static request_t expect_request(int fd, uint8_t sequence, uint8_t command)
     return request;
 }
 
-static uint32_t word_address(const uint8_t *body)
-{
-    return ((uint32_t)body[2] << 16) | ((uint32_t)body[3] << 8) | body[4];
-}
+FIXTURE_PROBE(uint32_t word_address(const uint8_t *body),
+    ((uint32_t)body[2] << 16) | ((uint32_t)body[3] << 8) | body[4])
 
 static void reply(int fd, uint8_t sequence, const uint8_t *data, size_t len,
                   peer_case_t scenario)
@@ -200,11 +195,9 @@ static void reply(int fd, uint8_t sequence, const uint8_t *data, size_t len,
     write_exact(fd, frame, scenario == PEER_TRUNCATED ? 6 : 6 + len);
 }
 
-static void expect_load_address(int fd, uint8_t sequence, uint32_t word, uint8_t status)
-{
-    assert(word_address(expect_request(fd, sequence, 0x06).body) == word);
-    reply(fd, sequence, (uint8_t[]){ 0x06, status }, 2, PEER_MATCH);
-}
+FIXTURE_ACTION(void expect_load_address(int fd, uint8_t sequence, uint32_t word, uint8_t status),
+    fd >= 0 && word_address(expect_request(fd, sequence, 0x06).body) == word,
+    reply(fd, sequence, (uint8_t[]){ 0x06, status }, 2, PEER_MATCH))
 
 static void expect_page_reply(int fd, uint8_t sequence, uint32_t word,
                               const uint8_t *payload, size_t count, bool slow_reply,
@@ -759,11 +752,8 @@ static void expect_eof_and_close(int fd)
     EXPECT_RESULT(read(fd, &extra, 1), 0, close(fd) == 0);
 }
 
-static size_t queued_bytes(int fd)
-{
-    FIXTURE_OUTPUT(int count, ioctl(fd, FIONREAD, &count) == 0 && count >= 0);
-    return (size_t)count;
-}
+FIXTURE_READING(size_t queued_bytes(int fd),
+    FIXTURE_OUTPUT(int count, ioctl(fd, FIONREAD, &count) == 0 && count >= 0), (size_t)count)
 
 /* Leave exactly one byte free so assertion succeeds but release must wait. */
 static size_t prefill_reset_pipe(int reset_pipe[2], uint8_t value)
@@ -903,10 +893,8 @@ static int open_test_pty(const char **slave_name, int *shared_slave)
     return master;
 }
 
-static void select_fault(const char *name, const char *value)
-{
-    EXPECT_BRANCH(value, setenv(name, value, 1) == 0, !unsetenv(name));
-}
+FIXTURE_ACTION(void select_fault(const char *name, const char *value), name,
+    EXPECT_BRANCH(value, setenv(name, value, 1) == 0, !unsetenv(name)))
 
 static void run_pty_case(const verifier_t *peer, const char *fail_dir_fsync,
                          peer_case_t fault, const char *expected, int exit_code)
@@ -1002,11 +990,9 @@ static void expect_busy_pty(verifier_t peer)
     run_pty_case(&peer, NULL, PEER_UNUSED, "Controller serial device is busy\n", 11);
 }
 
-static void write_image(const char *path, const char *image, size_t size)
-{
-    FIXTURE_RESULT(FILE *file, fixture_stream(path, "wb"), fwrite(image, 1, size, file) == size);
-    assert(fclose(file) == 0);
-}
+FIXTURE_ACTION(void write_image(const char *path, const char *image, size_t size), path && image,
+    EXPECT_AFTER(FIXTURE_RESULT(FILE *file, fixture_stream(path, "wb"), fwrite(image, 1, size, file) == size),
+                 !fclose(file)))
 
 static const char readback_ok[] = "ATmega2560 application image bytes verified by readback\n";
 static const char program_ok[] = "ATmega2560 application image programmed and verified by readback\n";
@@ -1589,15 +1575,12 @@ int main(int argc, char **argv)
             assert(queued_bytes(reader) == filled + 1);
             assert(!nanosleep(&(struct timespec){.tv_nsec = 30000000L}, NULL));
         }
-        if (filled) {
-            CHECK_THEN(queued_bytes(reader) == filled + 1, drain_prefill(reader, filled));
-        }
+        REQUIRE_BEFORE_IF(filled, queued_bytes(reader) == filled + 1, drain_prefill(reader, filled));
         uint8_t levels[2];
         EXPECT_AFTER(read_exact(reader, levels, fault == RETRY ? 2 : 1), levels[0] == '0');
         assert(!close(reader));
-        if (fault == RETRY) {
-            CHECK_THEN(levels[1] == '1', simulate_bootloader(fds.peer[0], -1, &reset_session, PEER_MATCH));
-        }
+        REQUIRE_BEFORE_IF(fault == RETRY,
+            levels[1] == '1', simulate_bootloader(fds.peer[0], -1, &reset_session, PEER_MATCH));
         expect_eof_and_close(fds.peer[0]);
         if (fault == TIMEOUT)
             assert(!close(writer));

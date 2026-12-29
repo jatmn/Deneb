@@ -33,10 +33,7 @@ int __wrap_open(const char *path, int flags, ...)
 
 WRAP_RESPONSE(int, open64, (const char *path, int flags, ...), __wrap_open(path, flags))
 
-static void count(lv_event_t *event)
-{
-    ++*(unsigned *)lv_event_get_user_data(event);
-}
+FIXTURE_ACTION(void count(lv_event_t *event), event, ++*(unsigned *)lv_event_get_user_data(event))
 
 static void emit(struct input_event *events, size_t *n, int type, int code, int value)
 {

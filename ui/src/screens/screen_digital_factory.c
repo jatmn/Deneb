@@ -521,31 +521,27 @@ const screen_ops_t screen_digital_factory = {
 /* Resolve controls from sample reports without consulting a live bridge,
  * its timeout marker or a saved binding. The exited-connector sample
  * assumes a saved binding. No refresh timer is installed. */
-static lv_obj_t *df_example(const char *report, bool confirm)
+enum link_sample { SHOW_REPORT, ASK_DISCONNECT, CONNECTOR_EXITED };
+static lv_obj_t *df_example(const char *report, enum link_sample sample)
 {
+    catalog_exited = sample == CONNECTOR_EXITED;
     lv_obj_t *page = df_create();
     catalog_report = report;
     refresh_status();
-    if (confirm)
+    if (sample == ASK_DISCONNECT)
         disconnect_cb(NULL);
     catalog_report = NULL;
-    return page;
-}
-
-SCREEN_VARIANT(digital_factory, "settings.digital_factory", df_example("state=disconnected", false), df_destroy, true);
-
-#if defined(DENEB_IMAGE_ADMIN) && !defined(DENEB_STATUS_ONLY)
-static lv_obj_t *df_exited(void)
-{
-    catalog_exited = true;
-    lv_obj_t *page = df_example("state=connected", false);
     catalog_exited = false;
     return page;
 }
-SCREEN_VARIANT(df_pin, "settings.digital_factory", df_example("state=enter_pin pin=0000", false), df_destroy, true);
-SCREEN_VARIANT(df_timeout, "settings.digital_factory", df_example("status=timeout", false), df_destroy, true);
-SCREEN_VARIANT(df_retry, "settings.digital_factory", df_example("state=reconnecting", false), df_destroy, true);
-SCREEN_VARIANT(df_disconnect, "settings.digital_factory", df_example("state=connected", true), df_destroy, true);
-SCREEN_EXAMPLE(df_exited, "settings.digital_factory", df_exited, df_destroy, true);
+
+SCREEN_VARIANT(digital_factory, "settings.digital_factory", df_example("state=disconnected", SHOW_REPORT), df_destroy, true);
+
+#if defined(DENEB_IMAGE_ADMIN) && !defined(DENEB_STATUS_ONLY)
+SCREEN_VARIANT(df_pin, "settings.digital_factory", df_example("state=enter_pin pin=0000", SHOW_REPORT), df_destroy, true);
+SCREEN_VARIANT(df_timeout, "settings.digital_factory", df_example("status=timeout", SHOW_REPORT), df_destroy, true);
+SCREEN_VARIANT(df_retry, "settings.digital_factory", df_example("state=reconnecting", SHOW_REPORT), df_destroy, true);
+SCREEN_VARIANT(df_disconnect, "settings.digital_factory", df_example("state=connected", ASK_DISCONNECT), df_destroy, true);
+SCREEN_VARIANT(df_exited, "settings.digital_factory", df_example("state=connected", CONNECTOR_EXITED), df_destroy, true);
 #endif
 #endif

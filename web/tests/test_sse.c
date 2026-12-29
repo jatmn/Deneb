@@ -37,26 +37,27 @@ int api_http_serialize_headers(const http_response_t *resp, char *dest, size_t s
     return snprintf(dest, size, "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n");
 }
 
+static void queued_result(int client, bool prepared)
+{
+    uploads[0] = (upload_t){ .client_fd = client, .temp_fd = -1,
+                             .request = calloc(1, sizeof(upload_request_t)) };
+    assert(uploads[0].request);
+    preparation.upload = &uploads[0];
+    preparation.prepared = prepared;
+}
+
 static void test_upload_status_pending(void)
 {
     for (int ready = 0; ready < 2; ready++) {
         FIXTURE_SOCKET_PAIR(peer, SOCK_STREAM);
-        uploads[0] = (upload_t){ .client_fd = peer[0], .temp_fd = -1,
-                                 .request = calloc(1, sizeof(upload_request_t)) };
-        assert(uploads[0].request);
-        preparation.upload = &uploads[0];
-        preparation.prepared = 1;
+        queued_result(peer[0], true);
         EXPECT_AFTER(poll_result = ready != 0, collect_print_upload(!poll_result) == poll_result);
         assert(!preparation.upload);
         assert(close(peer[1]) == 0);
     }
     assert(status_polls == 2);
 
-    uploads[0] = (upload_t){ .client_fd = -1, .temp_fd = -1,
-                             .request = calloc(1, sizeof(upload_request_t)) };
-    assert(uploads[0].request);
-    preparation.upload = &uploads[0];
-    EXPECT_AFTER(preparation.prepared = 0, collect_print_upload(true));
+    EXPECT_AFTER(queued_result(-1, false), collect_print_upload(true));
     assert(!preparation.upload && status_polls == 2);
 }
 

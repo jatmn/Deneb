@@ -70,7 +70,8 @@ static void send_message(mbedtls_ssl_context *ssl, const char *text)
     uint8_t frame[127] = {0x81};
     FIXTURE_RESULT(size_t n, strlen(text), n <= 125);
     frame[1] = n;
-    EXPECT_AFTER(memcpy(frame + 2, text, n), mbedtls_ssl_write(ssl, frame, n + 2) == (int)n + 2);
+    memcpy(frame + 2, text, n);
+    send_record(ssl, frame, n + 2);
 }
 
 static void expect_message(mbedtls_ssl_context *ssl, const char *type, const char *field)
@@ -134,7 +135,7 @@ static void serve_session(mbedtls_ssl_context *ssl, unsigned left)
         assert(!close(listener) && !unlink(API_SOCKET_PATH));
     }
     const uint8_t close_frame[] = {0x88, 0};
-    assert(mbedtls_ssl_write(ssl, close_frame, sizeof(close_frame)) == 2);
+    send_record(ssl, close_frame, sizeof(close_frame));
 }
 
 static void run_sessions(const char *port, unsigned count)

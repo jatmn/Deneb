@@ -28,10 +28,8 @@ static inline void start_maintenance_ui(void)
     open_test_screen(&home);
 }
 
-static inline void write_fixture(const char *name, const void *bytes, size_t length)
-{
-    fixture_write_fd(open(name, O_CREAT | O_WRONLY | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0600), bytes, length);
-}
+FIXTURE_ACTION(inline void write_fixture(const char *name, const void *bytes, size_t length), name && (bytes || !length),
+    fixture_write_fd(open(name, O_CREAT | O_WRONLY | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0600), bytes, length))
 
 static inline void script(const char *name, const char *body)
 {

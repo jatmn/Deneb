@@ -19,10 +19,8 @@ static int send_request(deneb_print_service_t *svc, unsigned index, uint64_t pre
     return result;
 }
 
-static int step(deneb_print_service_t *svc, unsigned index, uint64_t previous)
-{
-    return send_request(svc, index, previous, deneb_manual_request_now());
-}
+FIXTURE_PROBE(int step(deneb_print_service_t *svc, unsigned index, uint64_t previous),
+    send_request(svc, index, previous, deneb_manual_request_now()))
 
 static void cancel(deneb_print_service_t *svc)
 {

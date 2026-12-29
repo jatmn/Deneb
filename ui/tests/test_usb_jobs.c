@@ -87,7 +87,8 @@ static void request(char *cmd, const char *arg, int code)
         if (!strcmp(cmd, SAVE))
             pass_queue();
         char *args[] = {"deneb-ui", cmd, (char *)arg, NULL};
-        _exit(usb_jobs_child(arg ? 3 : 2, args));
+        int result = usb_jobs_child(arg ? 3 : 2, args);
+        CHECK_THEN(!stage_lookup_fails, _exit(result));
     }
     assert(!close(channel[1]));
     FIXTURE_OUTPUT(int status, waitpid(pid, &status, 0) == pid);
@@ -183,39 +184,32 @@ static void check_list(void)
     EXPECT_TABLE(i, names, !unlink(names[i]));
 }
 
-/* Count entries, and those in unknown folders, other than the planted
- * lookalikes, the saved job and one named job. Name the last file. */
-#define STAGE_JOB DENEB_PRINT_JOB_USB_STAGE_NAME
+/* Count every card entry, including entries inside lookalike folders.
+ * The paths checked below must account for the whole tree. */
 #define SPOOL DENEB_PRINT_JOB_SPOOL_DIR
-static int strays(const char *folder, char path[256], const char *job)
+#define STAGED "local/" DENEB_PRINT_JOB_USB_STAGE_NAME "/" DENEB_PRINT_JOB_USB_STAGE_FILE
+static unsigned card_entries(const char *folder)
 {
-    static const char *const known[] = {".", "..", ".upload-web123", ".upload-abc123", ".usb-import",
-        DENEB_PRINT_JOB_USB_STAGE_NAME ".gcode", "owner.gcode", "deneb-uploads",
-        ".usb-import.gcode", "other.gcode", "gear.GCODE"};
     FIXTURE_RESULT(DIR *dir, opendir(folder), dir);
-    int count = 0;
+    unsigned count = 0;
+    errno = 0;
     for (struct dirent *entry; (entry = readdir(dir));) {
-        size_t i = 0;
-        if (job && !strcmp(entry->d_name, job))
+        if (!strcmp(entry->d_name, ".") || !strcmp(entry->d_name, ".."))
             continue;
-        while (i < sizeof(known) / sizeof(*known) && strcmp(entry->d_name, known[i]))
-            ++i;
-        if (i < sizeof(known) / sizeof(*known))
-            continue;
-        ++count;
         FIXTURE_LINE(name, 256, "%s/%s", folder, entry->d_name);
         FIXTURE_OUTPUT(struct stat st, !lstat(name, &st));
+        assert(S_ISDIR(st.st_mode) || S_ISREG(st.st_mode));
+        ++count;
         if (S_ISDIR(st.st_mode))
-            count += strays(name, path, NULL);
-        else if (path)
-            strcpy(path, name);
+            count += card_entries(name);
+        errno = 0;
     }
-    return FIXTURE_REPLY(!closedir(dir), count);
+    return FIXTURE_REPLY(!errno && !closedir(dir), count);
 }
 
 static void check_save(void)
 {
-    const char *saved = DENEB_PRINT_JOB_SPOOL_DIR "/gear.GCODE";
+    const char *saved = SPOOL "/gear.GCODE";
     char arg[194];
     put("usb/Parts/青/gear.GCODE", "G1 X1\n");
     EXPECT_AFTER(select_job(arg, "gear.GCODE"), strstr(reply, "\"name\":\"gear.GCODE\",\"bytes\":6,"));
@@ -250,10 +244,8 @@ static void check_save(void)
     queue = QUEUE_TAKEN; request(SAVE, arg, 3);
     assert(!close(start));
     queue = QUEUE_HELD;
-    DIR *spool = opendir(DENEB_PRINT_JOB_SPOOL_DIR);
-    for (struct dirent *entry; spool && (entry = readdir(spool));)
-        assert(!strcmp(entry->d_name, ".") || !strcmp(entry->d_name, ".."));
-    CHECK_THEN(!spool || !closedir(spool), WITH_OVERRIDE(no_space, true, false, request(SAVE, arg, 6)));
+    assert(fixture_missing(SPOOL) || !card_entries(SPOOL));
+    WITH_OVERRIDE(no_space, true, false, request(SAVE, arg, 6));
     int lock = hold_exclusive(open(DENEB_PRINT_JOB_SPOOL_DIR, O_RDONLY | O_DIRECTORY));
     request(SAVE, arg, 3);
     AFTER_OK(close(lock), WITH_OVERRIDE(short_write, true, false, request(SAVE, arg, 1)));
@@ -274,9 +266,11 @@ static void check_save(void)
         "local/owner.gcode", "local/" DENEB_PRINT_JOB_USB_STAGE_NAME ".gcode")
         put(kept[i], "G1 X9\n");
     WITH_OVERRIDE(killed, true, false, request(SAVE, arg, -1));
-    char abandoned[256] = "";
-    assert(strays(SPOOL, abandoned, STAGE_JOB) + strays("local", abandoned, NULL) >= 1);
-    int copy = checked_fd(open(abandoned, O_RDONLY | O_CLOEXEC));
+    /* Spool, upload folder and one job, plus the stage folder until publication. */
+    unsigned published = sizeof(kept) / sizeof(*kept) + 3;
+    EXPECT_TABLE(i, kept, !access(kept[i], F_OK));
+    assert(card_entries("local") == published + 1 && fixture_missing(saved));
+    int copy = checked_fd(open(STAGED, O_RDONLY | O_CLOEXEC));
     FIXTURE_OUTPUT(struct stat st, !fstat(copy, &st) && S_ISREG(st.st_mode) && st.st_size == 6);
     /* A copy that still holds the spool lock keeps its staging file. */
     int held = hold_exclusive(open(SPOOL, O_RDONLY | O_DIRECTORY));
@@ -284,11 +278,13 @@ static void check_save(void)
     /* The next copy reclaims the abandoned one, and only that one. */
     EXPECT_AFTER(request(SAVE, arg, 0), !strcmp(reply, "{\"saved\":true,\"name\":\"gear.GCODE\"}"));
     assert(!fstat(copy, &st) && st.st_nlink == 0 && !close(copy));
-    assert(strays(SPOOL, NULL, STAGE_JOB) + strays("local", NULL, NULL) == 0);
-    /* A failed staging lookup is never taken for a missing file. The copy
-     * refuses before it stages or publishes anything. */
-    WITH_OVERRIDE(stage_lookup_fails, true, false, request(SAVE, arg, 1));
-    assert(strays(SPOOL, NULL, STAGE_JOB) + strays("local", NULL, NULL) == 0);
+    /* A failed stage lookup must leave the directory tree unchanged. */
+    for (int failed = 0; failed < 2; ++failed) {
+        if (failed)
+            WITH_OVERRIDE(stage_lookup_fails, true, false, request(SAVE, arg, 1));
+        EXPECT_TABLE(i, kept, !access(kept[i], F_OK));
+        assert(!access(saved, F_OK) && card_entries("local") == published);
+    }
     RUN_TABLE(i, kept,
         EXPECT_AFTER(EXPECT_TEXT_EQ(read_fixture_text(kept[i], TEXT_BUFFER(reply)), "G1 X9\n"), !unlink(kept[i])));
     AFTER_OK(rmdir(SPOOL "/.upload-web123"), request(SAVE, arg, 5));

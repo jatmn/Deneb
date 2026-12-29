@@ -67,18 +67,17 @@ FILE *__wrap_fopen(const char *path, const char *mode)
     static char mac[] = "00:11:22:33:44:55\n";
     static char eth_route[] = "Iface Destination Gateway Flags\neth0 00000000 00000000 0001\n";
     static char wifi_route[] = "Iface Destination Gateway Flags\nwlan0 00000000 00000000 0001\n";
-
-    if (strcmp(path, "/proc/net/route") == 0) {
+    char *contents;
+    if (!strcmp(path, "/proc/net/route")) {
         route_reads++;
-        return now < 11000 || now >= 27000 ? fmemopen(eth_route, sizeof(eth_route) - 1, mode) :
-                                             fmemopen(wifi_route, sizeof(wifi_route) - 1, mode);
+        contents = now < 11000 || now >= 27000 ? eth_route : wifi_route;
+    } else if (!strcmp(path, "/sys/class/net/eth0/address")) {
+        contents = mac;
+    } else {
+        assert(!strcmp(path, "/proc/sys/kernel/hostname"));
+        contents = now >= 56500 && now < 58500 ? renamed : hostname;
     }
-    if (strcmp(path, "/sys/class/net/eth0/address") == 0)
-        return fmemopen(mac, sizeof(mac) - 1, mode);
-    assert(strcmp(path, "/proc/sys/kernel/hostname") == 0);
-    if (now >= 56500 && now < 58500)
-        return fmemopen(renamed, sizeof(renamed) - 1, mode);
-    return fmemopen(hostname, sizeof(hostname) - 1, mode);
+    return fmemopen(contents, strlen(contents), mode);
 }
 
 int __wrap_getifaddrs(struct ifaddrs **result)
@@ -111,11 +110,9 @@ void __wrap_freeifaddrs(struct ifaddrs *list) { (void)list; }
 
 WRAP_RESPONSE(unsigned int, if_nametoindex, (const char *name), strcmp(name, "eth0") == 0 ? 2 : 3)
 
-WRAP_HOST_CALL(const char *, inet_ntop, int family, const void *addr, char *text, socklen_t size)
-{
-    builds++;
-    return __real_inet_ntop(family, addr, text, size);
-}
+INTERCEPT_CALL(const char *, inet_ntop, (int family, const void *addr, char *text, socklen_t size),
+               (family, addr, text, size),
+    CHECK_THEN(builds < INT_MAX, ++builds))
 
 WRAP_RESPONSE(int, socket, (int domain, int type, int protocol),
     FIXTURE_REPLY(domain == AF_INET && type == SOCK_DGRAM && protocol == 0, FIXTURE_SOCKET))
@@ -185,15 +182,13 @@ ssize_t __wrap_recvfrom(int fd, void *data, size_t size, int flags,
         .sin_port = htons(now == 11250 ? 5353 : 50321),
         .sin_addr.s_addr = inet_addr("192.0.2.2")};
     *srclen = sizeof(*address);
-    if (now == 1300) {
-        memcpy(data, announced.data, announced.len);  /* A response receives no reply. */
-        size = announced.len;
-    } else {
-        memcpy(data, cura_query, sizeof(cura_query));
-        size = sizeof(cura_query);
-    }
-    pending_query = false;
-    COUNT_EVENT(query_index, return (ssize_t)size);
+    /* A response receives no reply. */
+    const bool replay = now == 1300;
+    size_t len = replay ? announced.len : sizeof(cura_query);
+    CHECK_THEN(len >= 12 && len <= size, memcpy(data, replay ? announced.data : cura_query, len));
+    /* Only the second receive has the DNS response bit. */
+    CHECK_THEN(!!(((uint8_t *)data)[2] & 0x80) == (query_index == 1), pending_query = false);
+    COUNT_EVENT(query_index, return (ssize_t)len);
 }
 
 /* All four records must have this lifetime. */
@@ -246,6 +241,7 @@ int main(void)
     /* What deneb-mdns.init passes while neither setting is saved. */
     EXPECT_RESULT(setenv("DENEB_MDNS_MACHINE", "", 1), 0, setenv("DENEB_MDNS_FIRMWARE", "", 1) == 0);
     EXPECT_RESULT(deneb_mdns_main(), 0, sent == sizeof(expected_sends) / sizeof(expected_sends[0]));
+    assert(query_index == sizeof(query_times) / sizeof(query_times[0]));
     EXPECT_RESULT(address_reads, route_reads, route_reads == 74 && joins == 4 && drops == 3);
     assert(interface_sets == 10 && builds == interface_sets + 2); /* Two goodbyes. */
     /* Polling for a new name starts no process. */

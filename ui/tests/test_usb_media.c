@@ -118,9 +118,14 @@ static int mock_stat(const char *path, struct stat *st)
     *st = (struct stat){.st_mode=S_IFBLK, .st_rdev=makedev(8, first_partition(letter))};
     return 0;
 }
-static bool readonly, swap_disk, fail_create;
-/* Export and print-mount fixtures. */
-static bool writable, publishing, swap_at_sync, fail_move;
+/* One failed step per child. Mount acquisition faults are shared across
+ * export, publish and import. Imports also lose a drive before and after reading. */
+enum drive_fault {
+    DRIVE_OK, SWAP_AT_SYNC, FAIL_MOVE, UNPLUG_AFTER_OPEN,
+    SWAP_DISK, FAIL_CREATE, ABSENT_DISK, MOUNT_BUSY, SWAP_AFTER_READ
+};
+static enum drive_fault fault;
+static bool readonly, writable, publishing;
 static int volume_fd = -1;
 static unsigned syncs, moves, detaches;
 static int mock_umount2(const char *target, int flags)
@@ -168,38 +173,50 @@ static long mock_syscall(long call, ...)
      * creating the filesystem on the descriptor returned by fsopen. */
     static int fs = -1;
     static char source[48];
-    static size_t next;
+    static unsigned pending;
     static const struct { int op; const char *key, *value; } config[] = {
         {FSCONFIG_SET_FLAG, "ro", NULL},
         {FSCONFIG_SET_STRING, "source", source},
         {FSCONFIG_SET_STRING, "utf8", "1"},
         {FSCONFIG_SET_STRING, "umask", "077"},
-        {FSCONFIG_CMD_CREATE, NULL, NULL},
     };
+    enum { OPTIONS = sizeof(config) / sizeof(*config), CREATED = 1u << OPTIONS };
     if (call == SYS_fsopen) {
         EXPECT_STRING(va_arg(args, const char *), "vfat", va_arg(args, int) == FSOPEN_CLOEXEC);
         EXPECT_AFTER(source_fd = partition_fd, source_fd >= 0 && fcntl(source_fd, F_GETFD) >= 0);
         fixture_format(source, "/proc/self/fd/%d", source_fd);
         readonly = !writable;
-        next = writable ? 1 : 0;
+        pending = CREATED - 1u;
+        if (writable)
+            pending &= ~1u; /* Only read-only mounts require config[0]. */
         rc = fs = checked_fd(open("/dev/null", O_RDONLY));
     } else if (call == SYS_fsconfig) {
-        assert(readonly == !writable && next < sizeof(config) / sizeof(*config));
+        assert(readonly == !writable && pending != CREATED);
         EXPECT_RESULT(va_arg(args, int), fs, fcntl(fs, F_GETFD) >= 0);
-        assert(va_arg(args, int) == config[next].op);
+        int op = va_arg(args, int);
         const char *key = va_arg(args, const char *);
         const char *value = va_arg(args, const char *);
-        EXPECT_BRANCH(config[next].key, key && !strcmp(key, config[next].key), !key);
-        EXPECT_BRANCH(config[next].value, value && !strcmp(value, config[next].value), !value);
-        CHECK_THEN(!va_arg(args, int), SAMPLE_WHEN(config[next].op == FSCONFIG_CMD_CREATE && fail_create, rc, -1));
-        ++next;
+        assert(!va_arg(args, int));
+        if (op == FSCONFIG_CMD_CREATE) {
+            assert(!pending && !key && !value);
+            pending = CREATED;
+            SAMPLE_WHEN(fault == FAIL_CREATE, rc, -1);
+        } else {
+            unsigned i = 0;
+            assert(key);
+            while (i < OPTIONS && strcmp(config[i].key, key))
+                ++i;
+            assert(i < OPTIONS && (pending & (1u << i)) && op == config[i].op);
+            EXPECT_BRANCH(config[i].value, value && !strcmp(value, config[i].value), !value);
+            pending &= ~(1u << i);
+        }
     } else if (call == SYS_fsmount) {
-        assert(readonly == !writable && next == sizeof(config) / sizeof(*config) && !fail_create && fcntl(source_fd, F_GETFD) >= 0);
+        assert(readonly == !writable && pending == CREATED && fault != FAIL_CREATE && fcntl(source_fd, F_GETFD) >= 0);
         EXPECT_RESULT(va_arg(args, int), fs, fcntl(fs, F_GETFD) >= 0 && va_arg(args, int) == FSMOUNT_CLOEXEC);
         /* Never executable, set-ID or device files. Only the export writes. */
         assert(va_arg(args, int) == ((writable ? 0 : MOUNT_ATTR_RDONLY) | MOUNT_ATTR_NODEV |
                                      MOUNT_ATTR_NOSUID | MOUNT_ATTR_NOEXEC));
-        if (swap_disk)
+        if (fault == SWAP_DISK)
             sequence_text = "101\n";
         rc = volume_fd = fcntl(usb_file, F_DUPFD_CLOEXEC, 0);
     } else if (call == SYS_statx) {
@@ -212,14 +229,14 @@ static long mock_syscall(long call, ...)
         /* Only the export flushes, through its directory on the live mount. */
         FIXTURE_RESULT(int fd, va_arg(args, int), writable && on_usb(fd) && fcntl(volume_fd, F_GETFD) >= 0);
         ++syncs;
-        if (swap_at_sync)
+        if (fault == SWAP_AT_SYNC)
             sequence_text = "101\n";
     } else if (call == SYS_move_mount) {
         FIXTURE_RESULT(int fd, va_arg(args, int), publishing && readonly && fd == volume_fd && on_usb(fd));
         assert(!*va_arg(args, const char *) && va_arg(args, int) == AT_FDCWD);
         EXPECT_STRING(va_arg(args, const char *), "/mnt/sda1", va_arg(args, unsigned) == MOVE_MOUNT_F_EMPTY_PATH);
         moves++;
-        rc = fail_move ? -1 : 0;
+        rc = fault == FAIL_MOVE ? -1 : 0;
     } else {
         assert(0 && "A scanner never attaches, flushes or unmounts a filesystem");
     }
@@ -237,21 +254,19 @@ static long mock_syscall(long call, ...)
 #define syscall mock_syscall
 #define umount2 mock_umount2
 /* Model a drive replaced after an import has read its files. */
-static bool swap_after_read;
 static void import_hook(void)
 {
-    if (swap_after_read)
+    if (fault == SWAP_AFTER_READ)
         sequence_text = "101\n";
 }
 #define DENEB_USB_IMPORT_TEST_HOOK import_hook
 #include "../src/usb_media.c"
 /* Lose the drive just after the last root check. The detached mount can
  * still serve cached data, but sysfs no longer names this disk. */
-static bool unplug_after_open;
 static int mock_import_root(void)
 {
     int root = usb_media_import_root();
-    if (root >= 0 && unplug_after_open)
+    if (root >= 0 && fault == UNPLUG_AFTER_OPEN)
         sequence_text = NULL;
     return root;
 }
@@ -349,15 +364,11 @@ static void check_slow_replies(unsigned delay_ms, unsigned period_ms)
     CHECK_THEN(identity_pid == pid && !retired_identity, set_reply_delay(0));
 }
 
-static void resume_identity_reader(pid_t pid)
-{
-    AFTER_OK(kill(pid, SIGCONT), await_reply(POLLIN));
-}
+FIXTURE_ACTION(void resume_identity_reader(pid_t pid), pid > 0,
+    AFTER_OK(kill(pid, SIGCONT), await_reply(POLLIN)))
 
-static void expect_same_reader(pid_t pid, unsigned long long expected)
-{
-    EXPECT_AFTER(expect_identity(expected), identity_pid == pid);
-}
+FIXTURE_ACTION(void expect_same_reader(pid_t pid, unsigned long long expected), pid > 0,
+    EXPECT_AFTER(expect_identity(expected), identity_pid == pid))
 
 /* A screen change or a fresh tap can race a reply from the old stick. */
 static void restart_before_reply(pid_t pid, unsigned long long *current, void (*restart)(void))
@@ -520,32 +531,32 @@ static void check_hidden(int other)
     fat_attributes = 0;
 }
 
-/* Each export or publish runs in a fresh child with the drive present. */
-static void fresh_child(const char *table)
+static void fresh_child(enum drive_fault change)
 {
+    fault = change;
     scan_mount = scan_disk = 0;
-    mount_table = table;
-    sequence_text = "100\n";
+    mount_table = change == MOUNT_BUSY ? MOUNTED : ROOT;
+    sequence_text = change == ABSENT_DISK ? NULL : "100\n";
     sequence = 100;
     volume_fd = -1;
     syncs = moves = 0;
-    swap_disk = swap_at_sync = fail_create = fail_move = false;
 }
 
-/* Replaced while mounting, not FAT, absent or already mounted. */
-static void fail_mount(int i)
+/* Replacing the disk during mount creates a descriptor that must be
+ * released. Earlier failures must never acquire one. */
+static void expect_released(unsigned fds, bool mounted)
 {
-    fresh_child(i == 3 ? MOUNTED : ROOT);
-    swap_disk = i == 0;
-    fail_create = i == 1;
-    if (i == 2)
-        sequence_text = NULL;
+    if (mounted)
+        EXPECT_AFTER(errno = 0, volume_fd >= 0 && fcntl(volume_fd, F_GETFD) == -1 && errno == EBADF);
+    else
+        assert(volume_fd == -1);
+    assert(open_fds() == fds);
 }
 
-/* The child kept no descriptor for the volume, so nothing holds it mounted. */
-static void expect_released(void)
+static void expect_unmounted(unsigned fds, bool mounted)
 {
-    EXPECT_AFTER(errno = 0, volume_fd >= 0 && fcntl(volume_fd, F_GETFD) == -1 && errno == EBADF);
+    expect_released(fds, mounted);
+    assert(!scan_mount && !scan_disk && import_volume == -1);
 }
 
 static const char summary[] = "{\"schema\":2,\"deneb\":\"v1.2\",\"connected\":0,\n\"last_fault\":null,\n"
@@ -558,6 +569,13 @@ static void expect_summary(const char *name)
     CHECK_AND_UNLINK(name, !memcmp(text, summary, sizeof(summary) - 1));
 }
 
+static void export_text(unsigned fds, enum drive_fault change, const char *text, int result, unsigned flushes)
+{
+    fresh_child(change);
+    EXPECT_RESULT(usb_media_write(text), result, syncs == flushes);
+    expect_unmounted(fds, flushes || result == DENEB_EXPORT_EXISTS || change == SWAP_DISK);
+}
+
 static void check_export(void)
 {
     char *dir = fixture_dir("./export");
@@ -568,26 +586,23 @@ static void check_export(void)
     unsigned fds = open_fds();
 
     /* Writable, flushed while mounted, unmounted before the result. */
-    EXPECT_AFTER(fresh_child(ROOT), usb_media_write(summary) == DENEB_EXPORT_SAVED);
-    EXPECT_AFTER(expect_released(), syncs == 1 && !scan_mount && open_fds() == fds);
+    export_text(fds, DRIVE_OK, summary, DENEB_EXPORT_SAVED, 1);
     expect_summary(name);
 
     /* Never replace a file. The failed export still unmounts. */
     add_entry(name);
-    EXPECT_AFTER(fresh_child(ROOT), usb_media_write(summary) == DENEB_EXPORT_EXISTS);
-    EXPECT_AFTER(expect_released(), !syncs && !scan_mount && open_fds() == fds && !unlink(name));
+    export_text(fds, DRIVE_OK, summary, DENEB_EXPORT_EXISTS, 0);
+    assert(!unlink(name));
 
     /* A drive replaced during the flush is a failure, never a success. */
-    fresh_child(ROOT);
-    EXPECT_AFTER(swap_at_sync = true, usb_media_write(summary) == DENEB_EXPORT_FAILED);
-    EXPECT_AFTER(expect_released(), syncs == 1 && !scan_mount && open_fds() == fds && !unlink(name));
+    export_text(fds, SWAP_AT_SYNC, summary, DENEB_EXPORT_FAILED, 1);
+    assert(!unlink(name));
 
     /* Replaced while mounting, not FAT, absent or already mounted: no
      * file is created and nothing stays mounted. */
-    for (int i = 0; i < 4; ++i) {
-        EXPECT_AFTER(fail_mount(i), usb_media_write(summary) == DENEB_EXPORT_NO_USB);
-        assert(i ? volume_fd == -1 : (expect_released(), true));
-        assert(!syncs && !scan_mount && open_fds() == fds && fixture_missing(name));
+    for (enum drive_fault i = SWAP_DISK; i <= MOUNT_BUSY; ++i) {
+        export_text(fds, i, summary, DENEB_EXPORT_NO_USB, 0);
+        assert(fixture_missing(name));
     }
 
     /* Only the redacted summary shape is written. It is never mounted. */
@@ -598,13 +613,13 @@ static void check_export(void)
     FOR_EACH_TEXT(bad_input, "", "{}", "{\"schema\":2,", "{\"ip\":\"192.0.2.1\"}\n", "/x\n",
                              "{\"schema\":2,\"file\":\"/home/3D/part\"}\n", "{\"schema\":2,\"text\":\"\\\"\"}\n",
                              "{\"schema\":2,\"text\":\"\xc3\xa9\"}\n", longest) {
-        EXPECT_AFTER(fresh_child(ROOT), usb_media_write(bad_input) == DENEB_EXPORT_FAILED && volume_fd == -1);
+        export_text(fds, DRIVE_OK, bad_input, DENEB_EXPORT_FAILED, 0);
     }
     /* The largest one that the formatter can return is written. */
     longest[sizeof(longest) - 3] = '\n';
     longest[sizeof(longest) - 2] = '\0';
-    EXPECT_AFTER(fresh_child(ROOT), usb_media_write(longest) == DENEB_EXPORT_SAVED && !unlink(name));
-    expect_released();
+    EXPECT_AFTER(fresh_child(DRIVE_OK), usb_media_write(longest) == DENEB_EXPORT_SAVED && !unlink(name));
+    CHECK_THEN(syncs == 1, expect_unmounted(fds, true));
 
     /* The UI side reports only what the exited child sent. */
     EXPECT_RESULT(chdir(dir), 0, usb_media_export(summary) == DENEB_EXPORT_SAVED && !export_pending);
@@ -624,22 +639,22 @@ static void check_publish(void)
     unsigned fds = open_fds();
     /* Read-only and never executable at the print path. The child keeps
      * no descriptor: the named mount is the only reference left. */
-    EXPECT_AFTER(fresh_child(ROOT), !publish_mount() && moves == 1);
-    expect_released();
-    fresh_child(ROOT);
-    EXPECT_AFTER(fail_move = true, publish_mount() && moves == 1);
-    expect_released();
+    for (int failed = 0; failed < 2; ++failed) {
+        fresh_child(failed ? FAIL_MOVE : DRIVE_OK);
+        EXPECT_RESULT(publish_mount() != 0, failed, moves == 1);
+        expect_released(fds, true);
+    }
     /* A replaced, non-FAT, absent or busy drive is never named. */
-    for (int i = 0; i < 4; ++i) {
-        EXPECT_AFTER(fail_mount(i), publish_mount() && !moves);
-        assert(i ? volume_fd == -1 : (expect_released(), true));
+    for (enum drive_fault i = SWAP_DISK; i <= MOUNT_BUSY; ++i) {
+        EXPECT_AFTER(fresh_child(i), publish_mount() && !moves);
+        expect_unmounted(fds, i == SWAP_DISK);
     }
     CHECK_THEN(open_fds() == fds, publishing = false);
 
     /* With no device, an empty mount point permits local jobs. A stale
      * mount at the same path must never count as an empty mount point. */
-    EXPECT_INPUT(no_partition, true, fresh_child(ROOT), !publish_mount() && !moves);
-    EXPECT_AFTER(fresh_child(MOUNTED), publish_mount() && !moves);
+    EXPECT_INPUT(no_partition, true, fresh_child(DRIVE_OK), !publish_mount() && !moves);
+    EXPECT_AFTER(fresh_child(MOUNT_BUSY), publish_mount() && !moves);
     no_partition = false;
 
     /* A drive that was pulled out while it was listed kept its letter. The next
@@ -647,14 +662,14 @@ static void check_publish(void)
     publishing = true;
     const char *path = sys_path;
     for (disk = 'b'; disk <= 'p'; ++disk) {
-        EXPECT_AFTER(fresh_child(MOUNTED), publish_mount() && !moves);
-        EXPECT_AFTER(fresh_child(ROOT), !publish_mount() && moves == 1 && scan_disk == 100);
-        expect_released();
+        EXPECT_AFTER(fresh_child(MOUNT_BUSY), publish_mount() && !moves);
+        EXPECT_AFTER(fresh_child(DRIVE_OK), !publish_mount() && moves == 1 && scan_disk == 100);
+        expect_released(fds, true);
         /* This one is not on the USB bus, so it is no empty list either. */
         WITH_OVERRIDE(sys_path, "/sys/devices/platform/host0/target0", path,
-                      EXPECT_AFTER(fresh_child(ROOT), publish_mount() && !moves));
+                      EXPECT_AFTER(fresh_child(DRIVE_OK), publish_mount() && !moves));
         /* A second drive under an earlier letter changes nothing for the first. */
-        EXPECT_AFTER(fresh_child(ROOT), !publish_mount());
+        EXPECT_AFTER(fresh_child(DRIVE_OK), !publish_mount());
         usb_print_mount_t listed = {scan_disk, scan_mount};
         EXPECT_AFTER(second_disk = 'a', disk_sequence() == 7 && usb_media_id(usb_file) == 100);
         assert(usb_media_print_current(&listed, usb_file));
@@ -662,7 +677,7 @@ static void check_publish(void)
         EXPECT_AFTER(sequence_text = "101\n", !usb_media_id(usb_file) && !usb_media_print_current(&listed, usb_file));
         second_disk = 0;
     }
-    fresh_child(ROOT);
+    fresh_child(DRIVE_OK);
     disk = 'a';
     publishing = false;
 
@@ -683,10 +698,8 @@ static void check_publish(void)
 }
 
 /* Imports: a temporary directory stands in for the drive's root. */
-static void put(const char *name, const char *data, size_t size)
-{
-    fixture_write_fd(open(name, O_CREAT | O_EXCL | O_WRONLY, 0600), data, size);
-}
+FIXTURE_ACTION(void put(const char *name, const char *data, size_t size), name && (data || !size),
+    fixture_write_fd(open(name, O_CREAT | O_EXCL | O_WRONLY, 0600), data, size))
 
 static void put_text(const char *name, const char *text) { put(name, text, strlen(text)); }
 
@@ -704,19 +717,9 @@ static void swap_file(void)
     CHECK_THEN(n > 0 && !close(fd) && !rename("wifi.txt", "held.txt"), put("wifi.txt", data, (size_t)n));
 }
 
-/* Every failed or refused import leaves nothing mounted and no descriptor. */
-static void expect_unmounted(unsigned fds, bool mounted)
-{
-    if (mounted)
-        expect_released();
-    else
-        assert(volume_fd == -1);
-    assert(!scan_mount && !scan_disk && import_volume == -1 && open_fds() == fds);
-}
-
 static void expect_text_import(const char *name, struct text_reply *reply, int status, size_t length, unsigned fds)
 {
-    fresh_child(ROOT);
+    fresh_child(DRIVE_OK);
     EXPECT_RESULT(read_text(name, reply), status, reply->length == length);
     expect_unmounted(fds, true);
 }
@@ -727,23 +730,10 @@ static void expect_text_import(const char *name, struct text_reply *reply, int s
 static void check_import_failures(unsigned fds, struct text_reply *text,
                                   usb_material_import_t *materials)
 {
-    FOR_FIXTURE_ROWS(i, faults, (const struct {
-        bool *loss;
-        int mount, expected;
-    }),
-        {&unplug_after_open, 0, USB_IMPORT_FAILED},
-        {NULL, 0, USB_IMPORT_NO_DRIVE}, {NULL, 1, USB_IMPORT_NO_DRIVE},
-        {NULL, 2, USB_IMPORT_NO_DRIVE}, {NULL, 3, USB_IMPORT_BUSY},
-        {&swap_after_read, 0, USB_IMPORT_FAILED},
-    ) {
-        bool *loss = faults[i].loss;
-        if (loss) {
-            fresh_child(ROOT);
-            *loss = true;
-        } else {
-            fail_mount(faults[i].mount);
-        }
-        int expected = faults[i].expected;
+    for (enum drive_fault i = UNPLUG_AFTER_OPEN; i <= SWAP_AFTER_READ; ++i) {
+        fresh_child(i);
+        bool loss = i == UNPLUG_AFTER_OPEN || i == SWAP_AFTER_READ;
+        int expected = loss ? USB_IMPORT_FAILED : i == MOUNT_BUSY ? USB_IMPORT_BUSY : USB_IMPORT_NO_DRIVE;
         if (text) {
             assert(read_text("wifi.txt", text) == expected && !text->length);
             if (loss)
@@ -752,8 +742,10 @@ static void check_import_failures(unsigned fds, struct text_reply *text,
             read_materials(materials);
             assert(materials->status == expected && !materials->count && !materials->refused);
         }
-        SAMPLE_WHEN(loss, *loss, false);
-        expect_unmounted(fds, !faults[i].mount);
+        EXPECT_WHEN(i == UNPLUG_AFTER_OPEN, !sequence_text);
+        EXPECT_WHEN(i == SWAP_AFTER_READ, sequence_text && !strcmp(sequence_text, "101\n"));
+        fault = DRIVE_OK;
+        expect_unmounted(fds, loss || i == SWAP_DISK);
     }
 }
 
@@ -774,7 +766,7 @@ static void check_text_import(void)
     put_text("eth.txt", eth);
 
     /* Both network files, read whole through a read-only mount. */
-    EXPECT_AFTER(fresh_child(ROOT), read_text("wifi.txt", &reply) == USB_IMPORT_OK && reply.length == sizeof(wifi) - 1);
+    EXPECT_AFTER(fresh_child(DRIVE_OK), read_text("wifi.txt", &reply) == USB_IMPORT_OK && reply.length == sizeof(wifi) - 1);
     CHECK_THEN(!memcmp(reply.data, wifi, reply.length), expect_unmounted(fds, true));
     EXPECT_AFTER(expect_text_import("eth.txt", &reply, USB_IMPORT_OK, 14, fds), !memcmp(reply.data, eth, reply.length));
 
@@ -808,7 +800,7 @@ static void check_text_import(void)
      * another file of the same size. Both are refused. */
     for (int i = 0; i < 2; ++i) {
         before_open = i ? swap_file : swap_link;
-        EXPECT_AFTER(fresh_child(ROOT), read_text("wifi.txt", &reply) == USB_IMPORT_INVALID && !reply.length);
+        EXPECT_AFTER(fresh_child(DRIVE_OK), read_text("wifi.txt", &reply) == USB_IMPORT_INVALID && !reply.length);
         CHECK_THEN(!before_open, expect_unmounted(fds, true));
         assert(!unlink("wifi.txt") && !rename("held.txt", "wifi.txt"));
     }
@@ -820,7 +812,7 @@ static void check_text_import(void)
     /* Only plain names in the root. These never mount anything. */
     FOR_EACH_TEXT(entry_name, NULL, "", ".wifi.txt", "../secret", "sub/wifi.txt",
                               "0123456789012345678901234567890123456789012345678901234567890123") {
-        EXPECT_AFTER(fresh_child(ROOT), read_text(entry_name, &reply) == USB_IMPORT_INVALID);
+        EXPECT_AFTER(fresh_child(DRIVE_OK), read_text(entry_name, &reply) == USB_IMPORT_INVALID);
         expect_unmounted(fds, false);
     }
 
@@ -864,7 +856,7 @@ static const char thin_abs[] = "<name><brand>Acme</brand><material>ABS</material
 
 static void scan_materials(usb_material_import_t *reply)
 {
-    fresh_child(ROOT);
+    fresh_child(DRIVE_OK);
     EXPECT_AFTER(read_materials(reply), reply->status == USB_IMPORT_OK);
 }
 
@@ -965,10 +957,8 @@ static void zip(const char *archive, const char *members)
     assert(!system(command));
 }
 
-static void count_member(void *context, const unsigned char *data, size_t size)
-{
-    CHECK_THEN(data && size, ++*(unsigned *)context);
-}
+FIXTURE_ACTION(void count_member(void *context, const unsigned char *data, size_t size), context,
+    CHECK_THEN(data && size, ++*(unsigned *)context))
 
 static void check_archive_members(int fd, unsigned limit, int result, bool exhausted)
 {
@@ -1089,6 +1079,7 @@ int main(int argc, char **argv)
     }
     assert(argc == 1);
     char path[128];
+    unsigned before_scan = open_fds();
     FILE *other = fixture_scratch();
     assert(disk_sequence() == 100 && !usb_media_id(-1) && !usb_media_id(usb_file));
     EXPECT_AFTER(check_hidden(fileno(other)), partition_fd == -1);
@@ -1110,8 +1101,8 @@ int main(int argc, char **argv)
     EXPECT_AFTER(substitute_fd = fileno(other), !usb_media_root("100", path, sizeof(path)) && substitute_fd < 0);
     EXPECT_TRANSITION(source_fd == -1, sequence = 101, !usb_media_root("100", path, sizeof(path)) && source_fd == -1);
     sequence = 100;
-    EXPECT_OVERRIDE(fail_create, true, false, !usb_media_root("100", path, sizeof(path)));
-    EXPECT_OVERRIDE(swap_disk, true, false, !usb_media_root("100", path, sizeof(path)));
+    EXPECT_OVERRIDE(fault, FAIL_CREATE, DRIVE_OK, !usb_media_root("100", path, sizeof(path)));
+    EXPECT_OVERRIDE(fault, SWAP_DISK, DRIVE_OK, !usb_media_root("100", path, sizeof(path)));
     EXPECT_AFTER(sequence = 101, disk_sequence() == 101);
     EXPECT_FLAG(usb_media_root("101", path, 3), false, usb_media_root("101", path, sizeof(path)) == 101);
     int fd = open(path, O_DIRECTORY | O_NOFOLLOW | O_RDONLY);
@@ -1124,7 +1115,9 @@ int main(int argc, char **argv)
     EXPECT_RESULT(close(alternate_mount), 0, !usb_media_root("101", path, sizeof(path)));
     EXPECT_AFTER(sequence_text = NULL, !usb_media_id(fd) && !disk_sequence());
     EXPECT_AFTER(sequence_text = "102\n", !usb_media_id(fd) && disk_sequence() == 102);
-    CHECK_THEN(!close(fd) && !close(usb_file) && !fclose(other), check_export());
+    /* Simulate exiting the scan child before starting the export child. */
+    CLOSE_FIXTURE_FDS(fd, volume_fd);
+    CHECK_THEN(!fclose(other) && open_fds() == before_scan && !close(usb_file), check_export());
     check_publish();
     check_text_import();
     check_material_import();

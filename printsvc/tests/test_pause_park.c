@@ -130,10 +130,8 @@ static void accept_position(void)
     }
 }
 
-static bool listed(const char *codes, const char *line)
-{
-    return strstr(codes, fixture_text(16, " %.*s ", (int)strcspn(line, " "), line));
-}
+FIXTURE_PROBE(bool listed(const char *codes, const char *line),
+    strstr(codes, fixture_text(16, " %.*s ", (int)strcspn(line, " "), line)))
 
 /* The whole job arrives outside the pauses. During one, only what Pause, the
  * way back, Stop and the status polls write may arrive. */
@@ -281,10 +279,8 @@ static void controller_run(void)
     }
 }
 
-static float toward(float from, float to, float up, float down)
-{
-    return from < to ? fminf(from + up, to) : fmaxf(from - down, to);
-}
+FIXTURE_PROBE(float toward(float from, float to, float up, float down),
+    from < to ? fminf(from + up, to) : fmaxf(from - down, to))
 
 static void step(void)
 {
@@ -296,10 +292,8 @@ static void step(void)
     controller_run();
 }
 
-static int request(const char *verb, char *reply, size_t size)
-{
-    return deneb_printsvc_ipc_handle_frame(&svc, fixture_text(96, "%s<{}", verb), reply, size);
-}
+FIXTURE_PROBE(int request(const char *verb, char *reply, size_t size),
+    deneb_printsvc_ipc_handle_frame(&svc, fixture_text(96, "%s<{}", verb), reply, size))
 
 static void send_job(const char *targets, const char *job)
 {
@@ -345,11 +339,9 @@ static void end(void)
                 __LINE__, #condition, (int)svc.status.state, c.job_lines, svc.status.error.detail))
 
 /* The first moves belong to preparation: "G0 X105 Y0" and "G0 F9000". */
-static void print_lines(int lines)
-{
+FIXTURE_ACTION(void print_lines(int lines), lines >= 0,
     RUN_UNTIL(c.job_lines >= lines + 2 && svc.status.state == DENEB_PRINT_STATE_PRINTING &&
-              !svc.heater_wait.active);
-}
+              !svc.heater_wait.active))
 
 static void pause_job(void)
 {

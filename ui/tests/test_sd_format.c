@@ -67,21 +67,14 @@ deneb_sd_state_t deneb_sd_format(uint64_t token, int lock)
     DRIVE_VALUE(in_format, false, return format_result);
 }
 
-static bool status_is(const char *key)
-{
-    return label_reads(dialog.status, locale_get(key));
-}
+FIXTURE_PROBE(bool status_is(const char *key), label_reads(dialog.status, locale_get(key)))
 
-static void settle(const char *key)
-{
-    EXPECT_AFTER(STEP_WHILE(2000, !status_is(key), poll_screen_worker(refresh)), status_is(key));
-}
+FIXTURE_ACTION(void settle(const char *key), key,
+    EXPECT_AFTER(STEP_WHILE(2000, !status_is(key), poll_screen_worker(refresh)), status_is(key)))
 
-static bool confirm_enabled(void)
-{
-    return !lv_obj_is_disabled(dialog.confirm) &&
-           !lv_obj_is_hidden(dialog.confirm);
-}
+FIXTURE_PROBE(bool confirm_enabled(void),
+    !lv_obj_is_disabled(dialog.confirm) &&
+    !lv_obj_is_hidden(dialog.confirm))
 
 static void open_offer(void)
 {

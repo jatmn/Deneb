@@ -125,10 +125,8 @@ static void write_settings(const char *dir, const char *size, const char *older,
     assert(!chmod(path, 0700));
 }
 
-static void set_nozzle(const char *dir, const char *size)
-{
-    write_settings(dir, size, DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID, "");
-}
+FIXTURE_ACTION(void set_nozzle(const char *dir, const char *size), dir,
+    write_settings(dir, size, DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID, ""))
 
 /* All lines reached the controller, in this order. */
 static void in_order(const char *sent, const char *const *lines)

@@ -28,16 +28,15 @@ WRAP_HOST_CALL(int, fstatat, int dir, const char *path, struct stat *st, int fla
     return __real_fstatat(dir, path, st, flags);
 }
 
-static enum { NORMAL, SWAP_FILE, ADD_FILE, SWAP_STAGE, BLOCK_BACKUP,
-              OTHER_WRITER, LOSE_AFTER_RENAME } change;
+static enum history_change {
+    NORMAL, SWAP_FILE, ADD_FILE, SWAP_STAGE, BLOCK_BACKUP, OTHER_WRITER, LOSE_AFTER_RENAME
+} change;
 static char changed_path[128];
 static bool fail_stage_stat;
 static const char *scratch_replacement;
 
-static void check_file(const char *path, const char *text)
-{
-    EXPECT_FILE_TEXT(path, 257, text);
-}
+FIXTURE_ACTION(void check_file(const char *path, const char *text), path && text,
+    EXPECT_FILE_TEXT(path, 257, text))
 
 static void find_one(const char *pattern)
 {
@@ -63,7 +62,7 @@ int __wrap_fstat(int fd, struct stat *st)
 }
 
 /* Deliberately put the lease and the unmounted fallback on different paths. */
-static bool ready, removed, swap_directory;
+static bool ready, removed, swap_directory, writer_finished;
 static int lease_error;
 static int readers, acquisitions;
 int deneb_sd_acquire_ready(deneb_sd_lease_t *lease)
@@ -87,9 +86,8 @@ void deneb_sd_release(deneb_sd_lease_t *lease)
 bool deneb_sd_lease_current(const deneb_sd_lease_t *lease)
 {
     assert(lease->volume >= 0 && readers == 1);
-    struct stat pinned, current;
-    if (fstat(lease->volume, &pinned) || stat("card", &current) ||
-        pinned.st_dev != current.st_dev || pinned.st_ino != current.st_ino)
+    struct stat pinned;
+    if (fstat(lease->volume, &pinned) || !fixture_at(&pinned, "card"))
         return false;
     int action = change;
     change = NORMAL;
@@ -101,6 +99,7 @@ bool deneb_sd_lease_current(const deneb_sd_lease_t *lease)
             _exit(deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, &other) < 0 ? 0 : 1);
         }
         expect_child_exit(child, 0);
+        writer_finished = true;
     } else if (action == SWAP_FILE || action == ADD_FILE) {
         EXPECT_WHEN(action == SWAP_FILE, !rename(HISTORY, "saved"));
         put_text(HISTORY, "wx", "[]");
@@ -149,6 +148,14 @@ static void leased_history_tests(const deneb_print_history_entry_t *entry)
     assert(!unlink(HISTORY));
 }
 
+/* Reaching the specified interleaving matters even for an expected refusal. */
+static int append_history(enum history_change action, const deneb_print_history_entry_t *entry)
+{
+    CHECK_THEN(change == NORMAL && !readers, change = action);
+    int rc = deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, entry);
+    return FIXTURE_REPLY(change == NORMAL && !readers, rc);
+}
+
 static void scratch_failure_tests(const deneb_print_history_entry_t *entry)
 {
     const char *const replacements[] = { NULL, "", "unrelated" };
@@ -158,7 +165,7 @@ static void scratch_failure_tests(const deneb_print_history_entry_t *entry)
             scratch_replacement = replacements[i];
             fail_stage_stat = true;
             saw_lookup_error = false;
-            CHECK_THEN(deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, entry) < 0, failed_stage = -1);
+            CHECK_THEN(append_history(NORMAL, entry) < 0, failed_stage = -1);
             EXPECT_FLAG(saw_lookup_error, fail_stage_lookup, !fail_stage_stat && fixture_missing(HISTORY));
             EXPECT_AFTER_IF(scratch_replacement, check_file(changed_path, scratch_replacement), !unlink(changed_path));
             assert(fixture_missing(STAGE "0000000000000000.tmp"));
@@ -198,62 +205,60 @@ static void history_tests(const deneb_print_history_entry_t *entry)
     put_text(CORRUPT "000000000000003f", "wx", "old history");
     put_text(STAGE "000000000000003f.tmp", "wx", "partial");
     EXPECT_TEXT_RESULT(out, DENEB_HISTORY_BLOCKED, "[]", READ_HISTORY(out));
-    EXPECT_NEGATIVE(deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, entry), fixture_missing(HISTORY));
+    EXPECT_NEGATIVE(append_history(NORMAL, entry), fixture_missing(HISTORY));
     CHECK_THEN(READ_HISTORY(out) == DENEB_HISTORY_BLOCKED, check_file(CORRUPT "000000000000003f", "old history"));
     check_file(STAGE "000000000000003f.tmp", "partial");
     assert(!unlink(CORRUPT "000000000000003f"));
-    assert(!deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, entry));
+    assert(!append_history(NORMAL, entry));
     EXPECT_RESULT(READ_HISTORY(out), 0, strstr(out, entry->name));
     check_file(STAGE "000000000000003f.tmp", "partial");
     CHECK_THEN(!unlink(STAGE "000000000000003f.tmp") && !unlink(HISTORY), scratch_failure_tests(entry));
     WITH_OVERRIDE(fail_stage_lookup, true, false, scratch_failure_tests(entry));
-    EXPECT_AFTER(change = ADD_FILE, deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, entry) < 0);
+    assert(append_history(ADD_FILE, entry) < 0);
     check_file(HISTORY, "[]");
-    EXPECT_AFTER(change = SWAP_FILE, deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, entry) < 0);
+    assert(append_history(SWAP_FILE, entry) < 0);
     check_file("saved", "[]");
     check_file(HISTORY, "[]");
     assert(!unlink("saved"));
-    EXPECT_AFTER(change = SWAP_STAGE, deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, entry) < 0);
+    assert(append_history(SWAP_STAGE, entry) < 0);
     check_file(changed_path, "occupied");
     check_file(HISTORY, "[]");
     /* A stale scratch name left by another attempt must not block us. */
-    EXPECT_AFTER(change = OTHER_WRITER, !deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, entry));
+    assert(!append_history(OTHER_WRITER, entry) && writer_finished);
     EXPECT_AFTER(check_file(changed_path, "occupied"), !unlink(changed_path) && !unlink(HISTORY));
 
     put_text(HISTORY, "wx", "unrelated");
-    EXPECT_AFTER(change = BLOCK_BACKUP, deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, entry) < 0);
+    assert(append_history(BLOCK_BACKUP, entry) < 0);
     check_file(changed_path, "occupied");
     check_file(HISTORY, "unrelated");
-    EXPECT_RESULT(unlink(changed_path), 0, !deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, entry));
+    EXPECT_RESULT(unlink(changed_path), 0, !append_history(NORMAL, entry));
     find_one(CORRUPT "*");
     EXPECT_AFTER(check_file(changed_path, "unrelated"), !unlink(changed_path));
     EXPECT_AFTER(READ_HISTORY(out), strstr(out, entry->name));
 
     EXPECT_TRANSITION(!truncate(HISTORY, DENEB_PRINT_HISTORY_MAX_BYTES + 1), READ_HISTORY(out), !strcmp(out, "[]"));
     /* Exchange the oversized source just before the quarantine check. */
-    EXPECT_AFTER(change = SWAP_FILE, deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, entry) < 0);
-    assert(change == NORMAL && !readers);
+    assert(append_history(SWAP_FILE, entry) < 0);
     EXPECT_AFTER(check_file(HISTORY, "[]"), !unlink(HISTORY) && !rename("saved", HISTORY));
-    AFTER_OK(deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, entry), find_one(CORRUPT "*"));
+    AFTER_OK(append_history(NORMAL, entry), find_one(CORRUPT "*"));
     EXPECT_PATH_INFO(changed_path, st, st.st_size == DENEB_PRINT_HISTORY_MAX_BYTES + 1);
     assert(!unlink(changed_path) && !unlink(HISTORY));
 
-    change = LOSE_AFTER_RENAME;
-    assert(deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, entry) == DENEB_HISTORY_UNCERTAIN);
+    assert(append_history(LOSE_AFTER_RENAME, entry) == DENEB_HISTORY_UNCERTAIN);
     EXPECT_INPUT(removed, false, READ_HISTORY(out), strstr(out, entry->name));
-    EXPECT_RESULT(link(HISTORY, "alias"), 0, deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, entry) < 0);
+    EXPECT_RESULT(link(HISTORY, "alias"), 0, append_history(NORMAL, entry) < 0);
     assert(!unlink("alias") && !readers);
     stat_error = true;
     EXPECT_RESULT(READ_HISTORY(out), DENEB_HISTORY_UNAVAILABLE, strstr(out, entry->name));
-    CHECK_THEN(deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, entry) < 0, stat_error = false);
+    CHECK_THEN(append_history(NORMAL, entry) < 0, stat_error = false);
     /* Simulate repeated interrupted writes without assuming ownership of
      * any file the operator already has on the card. */
     history_slots(STAGE, ".tmp", true);
     EXPECT_FLAG(READ_HISTORY(out), true, strstr(out, entry->name));
-    assert(deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, entry) < 0);
+    assert(append_history(NORMAL, entry) < 0);
     EXPECT_OVERRIDE(removed, true, false, READ_HISTORY(out) == DENEB_HISTORY_UNAVAILABLE);
     EXPECT_AFTER(history_slots(STAGE, ".tmp", false), !READ_HISTORY(out));
-    assert(!deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, entry));
+    assert(!append_history(NORMAL, entry));
     EXPECT_AFTER(history_slots(CORRUPT, "", true), !READ_HISTORY(out));
     AFTER_OK(unlink(HISTORY), put_text(HISTORY, "wx", "malformed"));
     int both = DENEB_HISTORY_BLOCKED | DENEB_HISTORY_UNAVAILABLE;
@@ -280,23 +285,20 @@ static int store_upload(int version)
     return FIXTURE_REPLY(rc < 0 || (saved == version && !strcmp(guid, GUID)), rc);
 }
 
-static int save_profile(int version)
-{
-    put_format("upload", "wx", "<GUID>" GUID "</GUID><version>%d</version>", version);
-    return store_upload(version);
-}
+FIXTURE_READING(int save_profile(int version),
+    put_format("upload", "wx", "<GUID>" GUID "</GUID><version>%d</version>", version),
+    store_upload(version))
 
 /* Cura leaves out what the printer names here, so it has to be exactly what
  * the touchscreen can select. */
 static void check_builtin_list(const char *body)
 {
-    char record[128];
     size_t length = 1;
     assert(*body == '[');
     for (size_t i = 0; i < DENEB_PRINT_PROFILE_BUILTIN_COUNT; ++i) {
         const deneb_print_profile_material_choice_t *choice = deneb_print_profile_material_choice(i);
-        int n = snprintf(record, sizeof(record), "%s{\"guid\":\"%s\",\"version\":%d}",
-                         i ? "," : "", choice->guid, choice->version);
+        FIXTURE_MESSAGE(record, 128, n, "%s{\"guid\":\"%s\",\"version\":%d}",
+                        i ? "," : "", choice->guid, choice->version);
         CHECK_THEN(!strncmp(body + length, record, n), length += n);
     }
     assert(!strcmp(body + length, "]"));
@@ -339,6 +341,9 @@ static void profile_label_tests(void)
     }
 }
 
+#define NAMES ",\"brand\":\"Sample\",\"type\":\"ABS\",\"color\":\"Blue\""
+#define LABELS_AT(celsius) NAMES ",\"print_temp\":" #celsius
+
 static void save_settings(const char *properties, const char *settings, const char *expected)
 {
     put_format("upload", "wx", "<?xml version='1.0'?><fdmmaterial><metadata><name><brand>Sample</brand>"
@@ -354,7 +359,6 @@ static void save_settings(const char *properties, const char *settings, const ch
     "<machine_identifier manufacturer=\"Ultimaker B.V.\" product=\"Ultimaker 2\" />" \
     "<machine_identifier manufacturer=\"Ultimaker B.V.\" product=\"Ultimaker 2+ Connect\"/>" \
     settings "</machine>"
-#define NAMES ",\"brand\":\"Sample\",\"type\":\"ABS\",\"color\":\"Blue\""
 
 /* An imported profile keeps its temperature for this printer. */
 static void profile_settings_tests(void)
@@ -364,34 +368,33 @@ static void profile_settings_tests(void)
                         "<hotend id=\"0.4 mm\">" TEMP("231") "</hotend></machine>";
     char settings[1024];
     save_settings(fits, "", NAMES);
-    save_settings(fits, TEMP(" 240.0 "), NAMES ",\"print_temp\":240");
-    save_settings("", TEMP("240"), NAMES ",\"print_temp\":240");
-    save_settings(fits, fixture_format(settings, TEMP("240") "%s", other), NAMES ",\"print_temp\":240");
-    snprintf(settings, sizeof(settings), TEMP("240") "%s" FOR_PRINTER(TEMP("245")) "%s", other, other);
-    save_settings(fits, settings, NAMES ",\"print_temp\":245");
+    save_settings(fits, TEMP(" 240.0 "), LABELS_AT(240));
+    save_settings("", TEMP("240"), LABELS_AT(240));
+    save_settings(fits, fixture_format(settings, TEMP("240") "%s", other), LABELS_AT(240));
+    save_settings(fits, fixture_format(settings, TEMP("240") "%s" FOR_PRINTER(TEMP("245")) "%s", other, other),
+                  LABELS_AT(245));
     /* The 0.4 mm nozzle wins, wherever it stands. */
     save_settings(fits, TEMP("240") FOR_PRINTER("<hotend id=\"0.25 mm\">" TEMP("238") "</hotend>"
         "<hotend id='0.4 mm'><setting key=\"hardware compatible\">yes</setting>" TEMP("250")
         "</hotend><hotend id=\"0.8 mm\">" TEMP("255") "</hotend>" TEMP("245")),
-        NAMES ",\"print_temp\":250");
+        LABELS_AT(250));
     save_settings(fits, TEMP("240") FOR_PRINTER("<hotend id=\"0.4 mm\"/>" TEMP("245")),
-                  NAMES ",\"print_temp\":245");
+                  LABELS_AT(245));
     /* Comments and other settings do not count. */
     save_settings(fits, "<!-- the user's <machine> --" ">" TEMP("240") "<!-- " TEMP("99") " --" ">"
         "<setting key=\"build plate temperature\">80</setting>"
         "<setting key=\"processing temperature graph\"><point flow=\"2\" temperature=\"200\"/></setting>",
-        NAMES ",\"print_temp\":240");
+        LABELS_AT(240));
     /* XML allows whitespace around the equals sign, and both kinds of quotes. */
     FOR_EACH_TEXT(spaced_input,
         "key = \"print temperature\"", "key ='print temperature' ", "key\t=\r\n\t\"print temperature\"",
         "xkey=\"other\"\nkey= 'print temperature'", "note=\"key='other'\" key=\"print temperature\" more = \"'\""
     ) {
-        fixture_format(settings, "<setting\n %s>240</setting>", spaced_input);
-        save_settings(fits, settings, NAMES ",\"print_temp\":240");
+        save_settings(fits, fixture_format(settings, "<setting\n %s>240</setting>", spaced_input), LABELS_AT(240));
     }
     save_settings(fits, TEMP("240") "<machine><machine_identifier\tmanufacturer = 'Ultimaker B.V.' product\n=\n"
         "'Ultimaker 2+ Connect' />" TEMP("245") "<hotend id\t= \"0.4 mm\" >" TEMP("250") "</hotend></machine>",
-        NAMES ",\"print_temp\":250");
+        LABELS_AT(250));
     /* Not the attribute, or not the value */
     FOR_EACH_TEXT(near_match,
         "xkey=\"print temperature\"", "xkey = \"print temperature\"", "key2=\"print temperature\"",
@@ -399,22 +402,21 @@ static void profile_settings_tests(void)
         "key=\"print temperature 2\"", "key=\"print temp\"", "key=\"the print temperature\"",
         "key \"print temperature\"", "key==\"print temperature\"", "key=print temperature", "key=", "key", "="
     ) {
-        snprintf(settings, sizeof(settings), TEMP("240") "<setting %s>99</setting>", near_match);
-        save_settings(fits, settings, NAMES ",\"print_temp\":240");
+        save_settings(fits, fixture_format(settings, TEMP("240") "<setting %s>99</setting>", near_match), LABELS_AT(240));
     }
     save_settings(fits, TEMP("240") "<machine><machine_identifier note=\" product='Ultimaker 2+ Connect'\" "
-        "product=\"Ultimaker S5\"/>" TEMP("230") "</machine>", NAMES ",\"print_temp\":240");
+        "product=\"Ultimaker S5\"/>" TEMP("230") "</machine>", LABELS_AT(240));
     FOR_EACH_TEXT(bad_input, TEMP("hot"), TEMP(""), TEMP("-5"), TEMP("0"), TEMP("1000"), TEMP("nan"),
                              TEMP("1111111111111111240"), "<setting key=\"print temperature\"/>240")
         save_settings(fits, bad_input, NAMES);
 
     /* The same names exist for 1.75 mm. Known to Cura, but not offered. */
     save_settings("<diameter>1.75</diameter>", TEMP("240"), "");
-    save_settings("<diameter>3.0</diameter>", TEMP("240"), NAMES ",\"print_temp\":240");
+    save_settings("<diameter>3.0</diameter>", TEMP("240"), LABELS_AT(240));
     deneb_material_record_t saved;
     assert(!deneb_material_catalog_lookup(GUID, &saved) && saved.print_temp_c == 240);
     CHECK_AND_UNLINK(RECORD, deneb_print_profile_material_print_temp(GUID) == 240);
-    put_text(RECORD, "wx", "{\"guid\":\"" GUID "\",\"version\":2" NAMES ",\"print_temp\":2400}");
+    put_text(RECORD, "wx", "{\"guid\":\"" GUID "\",\"version\":2" LABELS_AT(2400) "}");
     assert(deneb_material_catalog_lookup(GUID, &saved));
 }
 
@@ -426,10 +428,9 @@ static void profile_quota_tests(void)
         put_text(fixture_format(path, "card/" DENEB_MATERIAL_CATALOG_NAME "/%032x.json", i), "wx", "{}");
     }
     const char *scratch = "card/" DENEB_MATERIAL_CATALOG_NAME "/.import-1234-63";
-    const char *others[] = {".import-1234-63.json", ".import-1234-64", ".import-abc-1"};
     put_text(scratch, "wx", "partial");
-    for (size_t i = 0; i < sizeof(others) / sizeof(others[0]); ++i) {
-        fixture_format(path, "card/" DENEB_MATERIAL_CATALOG_NAME "/%s", others[i]);
+    FOR_EACH_TEXT(other, ".import-1234-63.json", ".import-1234-64", ".import-abc-1") {
+        fixture_format(path, "card/" DENEB_MATERIAL_CATALOG_NAME "/%s", other);
         EXPECT_AFTER(put_text(path, "wx", "reserved"), save_profile(1) < 0); /* A similar prefix alone does not exempt a file. */
         assert(!unlink(path));
     }
@@ -461,8 +462,8 @@ static void profile_publication_tests(void)
     /* Identical candidates make this independent of directory order.
      * The first save is confirmed, the next is uncertain and the last is skipped. */
     const char *xml = "<GUID>" GUID "</GUID><version>6</version>";
-    FOR_EACH_TEXT(path, "usb/sub/a.xml", "usb/sub/b.xml", "usb/sub/c.xml")
-        put_text(path, "wx", xml);
+    const char *paths[] = {"usb/sub/a.xml", "usb/sub/b.xml", "usb/sub/c.xml"};
+    RUN_TABLE(i, paths, put_text(paths[i], "wx", xml));
     /* No card, failure before the second rename, then an uncertain second save. */
     FOR_FIXTURE_ROWS(i, attempts, (const struct { int fail_at, imported; bool uncertain; }),
         {0, 0, false}, {4, 2, false}, {5, 1, true}
@@ -475,7 +476,7 @@ static void profile_publication_tests(void)
         assert(count == attempts[i].imported && !readers && !fail_sync);
     }
     check_file(RECORD, "{\"guid\":\"" GUID "\",\"version\":6}");
-    assert(!unlink("usb/sub/a.xml") && !unlink("usb/sub/b.xml") && !unlink("usb/sub/c.xml"));
+    EXPECT_TABLE(i, paths, !unlink(paths[i]));
     assert(!rmdir("usb/sub") && !rmdir("usb"));
 }
 
@@ -505,19 +506,19 @@ static void profile_version_tests(void)
 
 int main(void)
 {
-    char tmp[] = "/tmp/deneb-records-XXXXXX", out[1024];
-    assert(mkdtemp(tmp) && !chdir(tmp));
+    char out[1024];
+    char *tmp = fixture_workdir("/tmp/deneb-records");
     assert(!mkdir("card", 0700) && !mkdir("flash", 0700));
     deneb_print_history_entry_t entry = {.name = "first.gcode", .state = "finished",
         .started_at = 1, .finished_at = 61};
-    assert(deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, &entry));
+    assert(append_history(NORMAL, &entry));
     EXPECT_TRANSITION(save_profile(1), READ_HISTORY(out), !strcmp(out, "[]") && !readers);
     EXPECT_AFTER(ready = true, deneb_print_history_append_entry("other", &entry));
     leased_history_tests(&entry);
-    assert(!deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, &entry));
+    assert(!append_history(NORMAL, &entry));
     CHECK_THEN(!save_profile(1), catalog_response_tests());
     entry.name = "next.gcode";
-    EXPECT_AFTER(removed = true, deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, &entry));
+    EXPECT_AFTER(removed = true, append_history(NORMAL, &entry));
     assert(access(HISTORY ".tmp", F_OK) && save_profile(2));
     EXPECT_AFTER(READ_HISTORY(out), !strcmp(out, "[]") && !readers);
     DRIVE_VALUE(removed, false, READ_HISTORY(out));
@@ -525,7 +526,7 @@ int main(void)
     assert(strstr(out, "\"started_at\":\"1970-01-01T00:00:01Z\""));
     assert(strstr(out, "\"finished_at\":\"1970-01-01T00:01:01Z\""));
     check_file(RECORD, "{\"guid\":\"" GUID "\",\"version\":1}");
-    assert(!deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, &entry));
+    assert(!append_history(NORMAL, &entry));
     profile_version_tests();
     profile_quota_tests();
     profile_label_tests();
@@ -538,9 +539,9 @@ int main(void)
     EXPECT_RESULT(symlink("../flash", "card/" DENEB_MATERIAL_CATALOG_NAME), 0, save_profile(3));
     AFTER_OK(unlink("card/" DENEB_MATERIAL_CATALOG_NAME), history_tests(&entry));
     assert(!unlink(HISTORY) && !mkfifo(HISTORY, 0600));
-    assert(deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, &entry));
+    assert(append_history(NORMAL, &entry));
     assert(!unlink(HISTORY) && !symlink("../flash/target", HISTORY));
-    EXPECT_FLAG(deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, &entry), true, !unlink(HISTORY) && !readers);
-    assert(!rmdir("card") && !rmdir("flash") && !chdir("/") && !rmdir(tmp));
-    return 0;
+    EXPECT_FLAG(append_history(NORMAL, &entry), true, !unlink(HISTORY) && !readers);
+    assert(!rmdir("card") && !rmdir("flash"));
+    return finish_workdir("/", tmp, NULL);
 }

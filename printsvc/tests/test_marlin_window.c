@@ -4,10 +4,8 @@
 
 /* Synthetic read-only transcripts for Marlin 2.1.2.8. Wire reference:
  * https://github.com/MarlinFirmware/Marlin/blob/1cd56c4ccd483045eb5a92c99e3ad3b5ab1bea6d/Marlin/src/gcode/queue.cpp#L473-L510 */
-static void observe(deneb_marlin_window_t *w, const char *record)
-{
-    deneb_marlin_window_observe(w, record, strlen(record));
-}
+FIXTURE_ACTION(void observe(deneb_marlin_window_t *w, const char *record), w && record,
+    deneb_marlin_window_observe(w, record, strlen(record)))
 
 static void expect(deneb_marlin_window_t *w, deneb_probe_t probe, const char *expected)
 {

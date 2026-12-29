@@ -90,11 +90,8 @@ static bool queue_other_line(void)
     return FIXTURE_REPLY(n == 1 || error == EAGAIN || error == EWOULDBLOCK, n == 1);
 }
 
-static double real_ms(void)
-{
-    FIXTURE_CLOCK(ts, CLOCK_MONOTONIC);
-    return ts.tv_sec * 1000.0 + ts.tv_nsec / 1e6;
-}
+FIXTURE_READING(double real_ms(void),
+    FIXTURE_CLOCK(ts, CLOCK_MONOTONIC), ts.tv_sec * 1000.0 + ts.tv_nsec / 1e6)
 
 static uint64_t start_ms;
 static uint64_t now_ms;
@@ -236,10 +233,8 @@ uint32_t lv_timer_handler(void)
 {
     assert(++iterations < 50);
     if (iterations == 1) now_ms += first_frame_ms;
-    if (conflict_prompts && !prompt_evaluated) {
-        assert(now_ms == prompt_time_ms);
-        DRIVE_VALUE(prompt_evaluated, true, return 3);
-    }
+    REQUIRE_BEFORE_IF(conflict_prompts && !prompt_evaluated,
+        now_ms == prompt_time_ms, DRIVE_VALUE(prompt_evaluated, true, return 3));
     if (first_poll_cost_ms > 50 && status_polls == 1) {
         EXPECT_FLAG(now_ms - start_ms == first_poll_cost_ms, true, sleeps == 0);
     }
@@ -285,10 +280,8 @@ int print_conflict_has_pending(void)
 
 void screen_mgr_push(const screen_ops_t *ops)
 {
-    if (ops == &screen_notice) {
-        assert(notice_waiting && notice_prompts == 0 && conflict_prompts == 0);
-        COUNT_EVENT(notice_prompts, return);
-    }
+    REQUIRE_BEFORE_IF(ops == &screen_notice,
+        notice_waiting && notice_prompts == 0 && conflict_prompts == 0, COUNT_EVENT(notice_prompts, return));
     CHECK_THEN(ops == &screen_print_conflict && conflict_prompts == 0, conflict_prompts++);
     prompt_time_ms = now_ms;
 }

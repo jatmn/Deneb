@@ -23,17 +23,10 @@ deneb_sd_state_t deneb_sd_inspect(deneb_sd_info_t *out, bool check_empty STUB_UN
     return card_state;
 }
 
-static bool same(const char *path, const char *text)
-{
-    char data[128];
-    return !strcmp(read_fixture_text(path, data, sizeof(data) - 1), text);
-}
+FIXTURE_READING(bool same(const char *path, const char *text),
+    char data[128], !strcmp(read_fixture_text(path, data, sizeof(data) - 1), text))
 
-static bool exists(const char *path)
-{
-    struct stat st;
-    return !lstat(path, &st);
-}
+FIXTURE_PROBE(bool exists(const char *path), fixture_entry(AT_FDCWD, path))
 
 #define HOME "home/3D/"
 #define ROM_SHADOW "root:$6$denebdefaultroot$hash::0:99999:7:::\n"
@@ -99,13 +92,11 @@ static void linux_fixture(void)
     assert(!symlink("../usr/share/deneb/www", "rom/www/deneb"));
 }
 
-static void mounts(const char *root)
-{
+FIXTURE_ACTION(void mounts(const char *root), root,
     put("proc/self/mounts", fixture_text(256,
         "/dev/root /rom squashfs ro 0 0\n"
         "%s / overlay rw,noatime,lowerdir=/,upperdir=/overlay/upper,workdir=/overlay/work 0 0\n",
-        root));
-}
+        root)))
 
 static void assert_overlay_intact(void)
 {

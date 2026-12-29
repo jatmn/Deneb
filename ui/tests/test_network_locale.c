@@ -40,12 +40,9 @@ static void hold_worker(void)
 }
 
 /* The touchscreen checks for the file before starting the worker. */
-net_usb_config_result_t __wrap_net_find_usb_config(const char *filename,
-                                                  char *path, int size)
-{
-    CHECK_THEN(pthread_equal(pthread_self(), ui_thread), snprintf(path, size, "%s", filename));
-    return NET_USB_CONFIG_FOUND;
-}
+WRAP_RESPONSE(net_usb_config_result_t, net_find_usb_config, (const char *filename, char *path, int size),
+    FIXTURE_REPLY(pthread_equal(pthread_self(), ui_thread) && size > 0 && path && filename &&
+                  (size_t)snprintf(path, size, "%s", filename) < (size_t)size, NET_USB_CONFIG_FOUND))
 
 /* The worker reads the whole file once, from the fixture directory. */
 net_usb_config_result_t __wrap_net_read_usb_config(const char *filename, char *text,
@@ -66,12 +63,9 @@ net_usb_config_result_t __wrap_net_read_usb_config(const char *filename, char *t
 #endif
 }
 
-WRAP_HOST_CALL(FILE *, popen, const char *command, const char *mode)
-{
+INTERCEPT_CALL(FILE *, popen, (const char *command, const char *mode), (command, mode),
     if (!strcmp(command, "uci -q changes network"))
-        hold_worker();
-    return __real_popen(command, mode);
-}
+        hold_worker())
 
 WRAP_HOST_CALL(int, system, const char *command)
 {
@@ -141,9 +135,9 @@ STUB_RESPONSE(bool, lv_obj_has_state, (const lv_obj_t *obj, lv_state_t state),
 
 void lv_label_set_text(lv_obj_t *obj, const char *text)
 {
-    if (obj == hostname_label) {
+    assert(pthread_equal(pthread_self(), ui_thread) && obj && text);
+    if (obj == hostname_label)
         DRIVE_TEXT(shown_hostname, text, return);
-    }
     CHECK_THEN(obj == status_label, fixture_format(shown, "%s", text));
 }
 
@@ -164,15 +158,11 @@ static bool uci_log_matches(bool exact, const char *const *calls)
     return FIXTURE_REPLY(!ferror(file) && !fclose(file), !*calls);
 }
 
-static void expect_uci_call(const char *line)
-{
-    assert(uci_log_matches(true, (const char *[]){line, NULL}));
-}
+FIXTURE_ACTION(void expect_uci_call(const char *line), line,
+    assert(uci_log_matches(true, (const char *[]){line, NULL})))
 
-static void expect_no_uci_call(const char *part)
-{
-    assert(!uci_log_matches(false, (const char *[]){part, NULL}));
-}
+FIXTURE_ACTION(void expect_no_uci_call(const char *part), part,
+    assert(!uci_log_matches(false, (const char *[]){part, NULL})))
 
 /* Every call logged by an import that saves and uses a new name. The
  * network restart sends that name to DHCP, so it comes last. */
@@ -204,7 +194,10 @@ static void finish(const char *expected)
     WITH_FIXTURE_LOCK(worker_lock, EXPECT_AFTER(worker_released = true, !pthread_cond_signal(&worker_cond)));
 
     STEP_WHILE(2000, atomic_load(&job_running), usleep(1000));
-    assert(!atomic_load(&job_running) && network_busy());
+    assert(!atomic_load(&job_running) && network_busy() && active_callback);
+    /* Only writes from this completion can satisfy its postconditions. */
+    shown[0] = 0;
+    shown_hostname[0] = 0;
     EXPECT_AFTER(active_callback((lv_timer_t *)&timer_token), !active_callback && !network_busy());
     assert(strcmp(shown, expected) == 0);
 }
@@ -215,15 +208,11 @@ static void run_action(void (*event)(lv_event_t *), const char *message)
     finish(message);
 }
 
-static wifi_result_t parse_wifi(const char *text, wifi_config_t *cfg)
-{
-    return wifi_setup_parse_text(text, strlen(text), cfg);
-}
+FIXTURE_PROBE(wifi_result_t parse_wifi(const char *text, wifi_config_t *cfg),
+    wifi_setup_parse_text(text, strlen(text), cfg))
 
-static eth_result_t parse_eth(const char *text, eth_config_t *cfg)
-{
-    return eth_setup_parse_text(text, strlen(text), cfg);
-}
+FIXTURE_PROBE(eth_result_t parse_eth(const char *text, eth_config_t *cfg),
+    eth_setup_parse_text(text, strlen(text), cfg))
 
 /* Files from the drive are untrusted. Every bound is exact: a value is
  * accepted whole or the file is refused, never shortened or split. */
@@ -348,11 +337,9 @@ static void check_file_reads(void)
 }
 #endif
 
-static bool uci_called(const char *operation, const char *package)
-{
-    const char *line = fixture_text(64, "3|%s|%s\n", operation, package);
-    return uci_log_matches(true, (const char *[]){line, NULL});
-}
+FIXTURE_READING(bool uci_called(const char *operation, const char *package),
+    const char *line = fixture_text(64, "3|%s|%s\n", operation, package),
+    uci_log_matches(true, (const char *[]){line, NULL}))
 
 static void expect_store(const char *package, const char *saved, const char *staged)
 {

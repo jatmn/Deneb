@@ -24,6 +24,24 @@
 #include <time.h>
 #include <unistd.h>
 
+/* A call to a fixture probe is not a check on its own. Make the compiler
+ * diagnose an observation that is discarded instead of tested or stored.
+ * Keep a typed function and evaluate its arguments only once. */
+#define FIXTURE_READING(signature, read_sample, expression) \
+    static __attribute__((warn_unused_result)) signature { \
+        read_sample; \
+        return (expression); \
+    }
+#define FIXTURE_PROBE(signature, expression) FIXTURE_READING(signature, (void)0, expression)
+
+/* Require the resources that an action will use before it can change
+ * the simulated environment. Identify the missing input at its source. */
+#define FIXTURE_ACTION(signature, ready, action) \
+    static signature { \
+        CHECK_FIXTURE((ready), #signature, #ready); \
+        action; \
+    }
+
 /* Each motion fixture starts its own repeatable stream in [0, 1). */
 static inline double fixture_sample(void)
 {
@@ -52,6 +70,15 @@ static inline double fixture_sample(void)
     type name parameters { return (reply); }
 #define WRAP_RESPONSE(type, name, parameters, reply) \
     WRAP_HOST_CALL(type, name, FIXTURE_UNPACK parameters) { return (reply); }
+
+/* Apply the fixture's guard before delegating to the wrapped host call.
+ * Keep both symbols tied to the same name. A simulated failure may return
+ * from the guard without reaching the real dependency. */
+#define INTERCEPT_CALL(type, name, parameters, arguments, guard) \
+    WRAP_HOST_CALL(type, name, FIXTURE_UNPACK parameters) { \
+        guard; \
+        return __real_##name arguments; \
+    }
 
 /* Record callbacks only after their argument and state checks have passed. */
 #define STUB_CALLBACK(name, parameters, check, record) \
@@ -473,29 +500,25 @@ static inline int reply_clock_ms(struct timespec *out, int64_t ms)
         FAIL_FIXTURE_IF(close(fds_[i_]) != 0, "closing fd %d: %s\n", fds_[i_], strerror(errno)); \
 } while (0)
 
-static inline void close_fixture_pair(const int ends[2])
-{
-    CLOSE_FIXTURE_FDS(ends[0], ends[1]);
-}
+FIXTURE_ACTION(inline void close_fixture_pair(const int ends[2]), ends && ends[0] != ends[1],
+    CLOSE_FIXTURE_FDS(ends[0], ends[1]))
 
 /* A permissions or I/O failure is not evidence of removal. */
-static inline bool fixture_missing(const char *path)
-{
-    return access(path, F_OK) < 0 && errno == ENOENT;
-}
+FIXTURE_PROBE(inline bool fixture_found(int rc), FIXTURE_REPLY(rc == 0 || (rc < 0 && errno == ENOENT), rc == 0))
 
-static inline void expect_presence(const char *path, bool present)
-{
-    EXPECT_BRANCH(present, !access(path, F_OK), fixture_missing(path));
-}
+FIXTURE_PROBE(inline bool fixture_missing(const char *path), !fixture_found(access(path, F_OK)))
+
+FIXTURE_READING(inline bool fixture_entry(int dir, const char *name),
+    struct stat st, fixture_found(fstatat(dir, name, &st, AT_SYMLINK_NOFOLLOW)))
+
+FIXTURE_ACTION(inline void expect_presence(const char *path, bool present), path,
+    assert(fixture_found(access(path, F_OK)) == present))
 
 /* Compare the host device as well as the inode, before applying a
  * simulated mount number. A missing or inaccessible path is no match. */
-static inline bool fixture_at(const struct stat *opened, const char *path)
-{
-    struct stat named;
-    return !stat(path, &named) && named.st_dev == opened->st_dev && named.st_ino == opened->st_ino;
-}
+FIXTURE_READING(inline bool fixture_at(const struct stat *opened, const char *path),
+    struct stat named,
+    !stat(path, &named) && named.st_dev == opened->st_dev && named.st_ino == opened->st_ino)
 
 /* A failed lookup must stop the test before a metadata check can read
  * the record. Keep calls here at the use site for tests overriding stat. */
@@ -637,11 +660,8 @@ static inline int finish_workdir(const char *parent, const char *dir, const char
     return 0;
 }
 
-static inline pid_t fixture_fork(void)
-{
-    FIXTURE_RESULT(pid_t pid, fork(), pid >= 0);
-    return pid;
-}
+FIXTURE_READING(inline pid_t fixture_fork(void),
+    FIXTURE_RESULT(pid_t pid, fork(), pid >= 0), pid)
 
 /* A child must exec, terminate or be killed by its parent. Falling
  * through must never run the parent's checks or mutate its fixtures.
@@ -718,38 +738,23 @@ static inline int fixture_descriptor(int fd, const char *operation, const char *
 } while (0)
 
 /* Keep short writes visible, including on streams with injected errors. */
-static inline void fixture_write_fd(int fd, const void *bytes, size_t size)
-{
-    CHECK_THEN(fd >= 0, FINISH_HANDLE(fd, write(fd, bytes, size) == (ssize_t)size));
-}
+FIXTURE_ACTION(inline void fixture_write_fd(int fd, const void *bytes, size_t size),
+    fd >= 0 && size <= SSIZE_MAX && (bytes || !size),
+    FINISH_HANDLE(fd, write(fd, bytes, size) == (ssize_t)size))
 
-static inline void replace_fixture_fd(int fd, int target)
-{
-    CHECK_THEN(fd >= 0, FINISH_HANDLE(fd, dup2(fd, target) == target));
-}
+FIXTURE_ACTION(inline void replace_fixture_fd(int fd, int target),
+    fd >= 0 && target >= 0 && fd != target, FINISH_HANDLE(fd, dup2(fd, target) == target))
 
-static inline void *fixture_alloc(size_t size)
-{
-    FIXTURE_RESULT(void *data, malloc(size), data);
-    return data;
-}
+FIXTURE_READING(inline void *fixture_alloc(size_t size),
+    FIXTURE_RESULT(void *data, malloc(size), data), data)
 
-static inline FILE *fixture_scratch(void)
-{
-    FIXTURE_RESULT(FILE *file, tmpfile(), file);
-    return file;
-}
+FIXTURE_READING(inline FILE *fixture_scratch(void),
+    FIXTURE_RESULT(FILE *file, tmpfile(), file), file)
 
 /* Acquire the competing writer before asking the service to use the resource. */
-static inline int hold_exclusive(int fd)
-{
-    return FIXTURE_REPLY(fd >= 0 && !flock(fd, LOCK_EX | LOCK_NB), fd);
-}
+FIXTURE_PROBE(inline int hold_exclusive(int fd), FIXTURE_REPLY(fd >= 0 && !flock(fd, LOCK_EX | LOCK_NB), fd))
 
-static inline FILE *fixture_stream(const char *path, const char *mode)
-{
-    FIXTURE_RESULT(FILE *file, fopen(path, mode), file);
-    return file;
-}
+FIXTURE_READING(inline FILE *fixture_stream(const char *path, const char *mode),
+    FIXTURE_RESULT(FILE *file, fopen(path, mode), file), file)
 
 #endif

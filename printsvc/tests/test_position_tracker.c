@@ -73,16 +73,10 @@ static void model_line(const float to[], bool arc)
     memset(m.near, 0, sizeof(m.near));
 }
 
-static bool moves_relative(int axis)
-{
-    return m.relative || (axis == E && m.relative_e);
-}
+FIXTURE_PROBE(bool moves_relative(int axis), m.relative || (axis == E && m.relative_e))
 
 /* Whether a job line has chosen between absolute and relative yet. */
-static bool mode_known(int axis)
-{
-    return m.modes[0] && (axis != E || m.relative || m.modes[1]);
-}
+FIXTURE_PROBE(bool mode_known(int axis), m.modes[0] && (axis != E || m.relative || m.modes[1]))
 
 /* Whether rounding could decide if this arc runs. The margin is twice that of
  * the tracker, which allows for more rounding than there is. */
@@ -630,10 +624,8 @@ static void test_tracker(void)
             RUN_TABLE(p, prepare,
                 CHECK_THEN(!deneb_position_tracker_trusted(&t), deneb_position_tracker_sent(&t, prepare[p])));
             FIXTURE_RESULT(bool trusted, !job || cases[i].next_job, deneb_position_tracker_trusted(&t) == trusted);
-            if (!job) {
-                deneb_position_tracker_sent(&t, cases[i].line);
-                assert(deneb_position_tracker_trusted(&t) == cases[i].same_job);
-            }
+            EXPECT_AFTER_IF(!job,
+                deneb_position_tracker_sent(&t, cases[i].line), deneb_position_tracker_trusted(&t) == cases[i].same_job);
         }
     }
 

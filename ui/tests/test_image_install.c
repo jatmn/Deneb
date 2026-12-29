@@ -71,10 +71,8 @@ static void write_raw_openwrt(const char *name)
     write_fixture(name, blob.data, blob.size);
 }
 
-static void write_text(const char *name, const char *text)
-{
-    write_fixture(name, text, strlen(text));
-}
+FIXTURE_ACTION(void write_text(const char *name, const char *text), name && text,
+    write_fixture(name, text, strlen(text)))
 
 #ifdef DENEB_USB_MEDIA
 /* The scan and the copy each start a fresh process. Substitute only the
@@ -136,11 +134,8 @@ static void stock_payload(void)
     store_sparse("usb/omega2.bin", STOCK_PAYLOAD_SIZE, "\x27\x05\x19\x56", 4, NULL, 0, 0);
 }
 
-static off_t file_size(const char *name)
-{
-    struct stat st;
-    return stat(name, &st) ? -1 : st.st_size;
-}
+FIXTURE_READING(off_t file_size(const char *name),
+    struct stat st, stat(name, &st) ? -1 : st.st_size)
 
 static void memory(unsigned long long kib)
 {
@@ -452,10 +447,8 @@ static enum image_install_verdict prepare_choice(int index)
 }
 
 /* The scan's words for a kind, after "Refused: ". */
-static bool refused_with(const char *key)
-{
-    return label_reads(ui.text, fixture_text(160, "%s%s", locale_get("update.refused"), locale_get(key)));
-}
+FIXTURE_PROBE(bool refused_with(const char *key),
+    label_reads(ui.text, fixture_text(160, "%s%s", locale_get("update.refused"), locale_get(key))))
 
 static void leave_installer(void)
 {
@@ -479,7 +472,7 @@ static void check_offer(void)
     assert(offered_count == 2);
     for (int i = 0; i < offered_count; ++i)
         assert(!strcmp(offered[i].name, "update.deneb") || !strcmp(offered[i].name, "omega2.bin"));
-    assert(!lv_obj_get_scroll_bottom(lv_obj_get_child(visible(), 0)));
+    assert(!lv_obj_get_scroll_bottom(child_at(layout_page(), 0)));
     /* A refused signature offers nothing. */
     usign_exits(1);
     assert(!unlink("usb/omega2.bin"));
@@ -559,7 +552,7 @@ static void run_write(void)
 
 static void simulate_restart(void)
 {
-    EXPECT_FLAG(showing("install.updating"), true, lv_obj_get_child_count(visible()) == 1);
+    EXPECT_FLAG(showing("install.updating"), true, lv_obj_get_child_count(layout_page()) == 1);
     /* Nothing leaves the updating state: no Back, a locked installer. */
     EXPECT_AFTER(image_install_offer(offered, offered_count), showing("install.updating"));
     CHECK_AND_POP(deneb_background_action_share(DENEB_SETUP_LOCK) < 0 && errno == EWOULDBLOCK);
@@ -688,7 +681,7 @@ static void check_recovery_install(void)
     EXPECT_RESULT(prepare_choice(index), IMAGE_INSTALL_BAD_SIGNATURE, ui.fd < 0 && lv_obj_is_disabled(ui.confirm));
     leave_installer();
     EXPECT_AFTER(write_fixture("expected", blob.data, blob.size - 64), prepare_choice(index) == IMAGE_INSTALL_DOWNGRADE);
-    visible();
+    layout_page();
     const char *text = lv_label_get_text(ui.text);
     EXPECT_FRAGMENTS(text, "999999.999999.999999 to 999999.999999.999998", "may lack security fixes",
         "Erases settings and passwords");
@@ -826,7 +819,7 @@ static void check_disabled(void)
 
 static void check_caption(lv_obj_t *button)
 {
-    lv_obj_t *caption = lv_obj_get_child(button, 0);
+    lv_obj_t *caption = caption_of(button);
     assert(lv_obj_get_width(caption) <= lv_obj_get_content_width(button));
     assert(lv_obj_get_height(caption) <= lv_obj_get_content_height(button));
 }

@@ -156,6 +156,9 @@ static int fixture_ssl_check_pending(const mbedtls_ssl_context *ssl)
     return mbedtls_ssl_check_pending(ssl);
 }
 
+FIXTURE_ACTION(void send_record(mbedtls_ssl_context *ssl, const void *data, size_t size), ssl && (data || !size),
+    assert(size <= INT_MAX && mbedtls_ssl_write(ssl, data, size) == (int)size))
+
 static void expect_client_control(mbedtls_ssl_context *ssl, uint8_t opcode)
 {
     FIXTURE_OUTPUT(uint8_t frame[6], mbedtls_ssl_read(ssl, frame, sizeof(frame)) == (int)sizeof(frame));
@@ -208,10 +211,10 @@ static void serve_websocket(test_tls_server_t *server)
             assert(!strcmp(request,
                 "GET /firmware/stable.txt HTTP/1.0\r\nHost: deneb3d.dev\r\n"
                 "Accept-Encoding: identity\r\nConnection: close\r\n\r\n"));
-            const uint8_t *data = (const uint8_t *)server->release_reply;
-            int size = (int)strlen(server->release_reply);
-            assert(mbedtls_ssl_write(&ssl, data, 10) == 10);
-            EXPECT_RESULT(mbedtls_ssl_write(&ssl, data + 10, size - 10), size - 10, !mbedtls_ssl_close_notify(&ssl));
+            FIXTURE_RESULT(const char *data, server->release_reply, strlen(data) >= 10);
+            send_record(&ssl, data, 10);
+            send_record(&ssl, data + 10, strlen(data) - 10);
+            assert(!mbedtls_ssl_close_notify(&ssl));
             goto done;
         }
         const char key_header[] = "Sec-WebSocket-Key: ";
@@ -224,14 +227,18 @@ static void serve_websocket(test_tls_server_t *server)
             "HTTP/1.1 101 Switching Protocols\r\n"
             "Upgrade: websocket\r\nConnection: Upgrade\r\n"
             "Sec-WebSocket-Accept: %s\r\n\r\n", accept);
-        if (server->sessions) {
-            assert(mbedtls_ssl_write(&ssl, (const uint8_t *)response, (size_t)len) == len);
-            serve_session(&ssl, server->sessions);
-        } else if (server->unavailable) {
+        if (!server->sessions && server->unavailable) {
             const uint8_t busy[] = "HTTP/1.1 503 Unavailable\r\nContent-Length: 0\r\n\r\n";
-            assert(mbedtls_ssl_write(&ssl, busy, sizeof(busy) - 1) == (int)sizeof(busy) - 1);
+            send_record(&ssl, busy, sizeof(busy) - 1);
+            goto done;
+        }
+        /* Only the ordinary TLS 1.2 exchange splits the last CRLF. */
+        bool split = server->version == MBEDTLS_SSL_VERSION_TLS1_2 && !server->sessions &&
+                     !server->confirmation_ms && !server->cycle && !server->reject_upgrade;
+        send_record(&ssl, response, (size_t)len - split);
+        if (server->sessions) {
+            serve_session(&ssl, server->sessions);
         } else if (server->confirmation_ms) {
-            assert(mbedtls_ssl_write(&ssl, (const uint8_t *)response, (size_t)len) == len);
             /* Application confirmation can lag behind a responsive socket.
              * Fragment it around a control frame, then send two more pongs. */
             static const uint8_t confirm[] =
@@ -242,9 +249,8 @@ static void serve_websocket(test_tls_server_t *server)
                 traffic[i + 1] = 0;
             }
             memcpy(traffic + 2 * PONGS, confirm, sizeof(confirm) - 1);
-            assert(mbedtls_ssl_write(&ssl, traffic, sizeof(traffic)) == (int)sizeof(traffic));
+            send_record(&ssl, traffic, sizeof(traffic));
         } else if (server->cycle) {
-            assert(mbedtls_ssl_write(&ssl, (const uint8_t *)response, (size_t)len) == len);
             expect_client_control(&ssl, 0x9);
             if (server->cycle > PEER_DISCONNECT_CYCLES) {
                 /* One TLS record with a late response still buffered when the
@@ -253,7 +259,7 @@ static void serve_websocket(test_tls_server_t *server)
                 frames[2] = '0' + server->cycle / 10;
                 frames[3] = '0' + server->cycle % 10;
                 frames[5] = sizeof(frames) - 1 - 6;
-                assert(mbedtls_ssl_write(&ssl, frames, sizeof(frames) - 1) == (int)sizeof(frames) - 1);
+                send_record(&ssl, frames, sizeof(frames) - 1);
                 expect_client_control(&ssl, 0x8);
                 goto done;
             }
@@ -264,31 +270,25 @@ static void serve_websocket(test_tls_server_t *server)
                 (server->cycle & 2) ? 0x81 : 0x88, 2, 0x03, 0xe8
             };
             size_t n = sizeof(frames) - ((server->cycle & 2) ? 1 : 0);
-            assert(mbedtls_ssl_write(&ssl, frames, n) == (int)n);
-        } else if (server->reject_upgrade) {
-            assert(mbedtls_ssl_write(&ssl, (const uint8_t *)response, (size_t)len) == len);
-        } else if (server->version == MBEDTLS_SSL_VERSION_TLS1_3) {
-            assert(mbedtls_ssl_write(&ssl, (const uint8_t *)response, (size_t)len) == len);
+            send_record(&ssl, frames, n);
+        } else if (!server->reject_upgrade && !split) {
             expect_client_control(&ssl, 0x9);
             const uint8_t frame[] = {0x81, 2, 'o', 'k'};
-            assert(mbedtls_ssl_write(&ssl, frame, sizeof(frame)) == (int)sizeof(frame));
-        } else {
+            send_record(&ssl, frame, sizeof(frame));
+        } else if (split) {
             /* Split the final CRLF and append a pong and a text frame. */
-            assert(mbedtls_ssl_write(&ssl, (const uint8_t *)response, (size_t)len - 1) == len - 1);
             const uint8_t end_and_frame[] = {'\n', 0x8a, 0, 0x81, 2, 'o', 'k'};
-            assert(mbedtls_ssl_write(&ssl, end_and_frame, sizeof(end_and_frame)) ==
-                   (int)sizeof(end_and_frame));
+            send_record(&ssl, end_and_frame, sizeof(end_and_frame));
             expect_client_control(&ssl, 0x9);
 
             /* One TLS application record. Keep the socket quiet until the client is done. */
             const uint8_t pong_and_frames[] = {
                 0x8a, 0, 0x81, 3, 'o', 'n', 'e', 0x81, 3, 't', 'w', 'o',
             };
-            assert(mbedtls_ssl_write(&ssl, pong_and_frames, sizeof(pong_and_frames)) ==
-                   (int)sizeof(pong_and_frames));
+            send_record(&ssl, pong_and_frames, sizeof(pong_and_frames));
             expect_client_control(&ssl, 0x9);
             const uint8_t pong[] = {0x8a, 0};
-            assert(mbedtls_ssl_write(&ssl, pong, sizeof(pong)) == (int)sizeof(pong));
+            send_record(&ssl, pong, sizeof(pong));
         }
     } else {
         assert(rc != 0);
@@ -419,23 +419,21 @@ static void assert_release_command(const test_tls_server_t *server, const char *
 {
     release_port = port;
     release_ca = server->release_trust ? server->release_trust : server->cert_file;
-    int channel[2], saved = dup(STDOUT_FILENO);
-    EXPECT_FLAG(saved >= 0 && !pipe(channel), true, dup2(channel[1], STDOUT_FILENO) == STDOUT_FILENO);
-    close(channel[1]);
+    int saved = checked_fd(dup(STDOUT_FILENO));
+    FIXTURE_PIPE(channel);
+    replace_fixture_fd(channel[1], STDOUT_FILENO);
     char *args[] = {"deneb-dfsvc", "--check-release", NULL};
     int result = release_command(2, args);
     assert(!release_port);
     release_ca = NULL;
-    CHECK_THEN(dup2(saved, STDOUT_FILENO) == STDOUT_FILENO, close(saved));
+    replace_fixture_fd(saved, STDOUT_FILENO);
     char output[64];
     ssize_t count = read(channel[0], output, sizeof(output));
-    close(channel[0]);
-    if (server->release_output) {
-        assert(!result && count == (ssize_t)strlen(server->release_output));
-        assert(!memcmp(output, server->release_output, count));
-    } else {
-        assert(result && !count);
-    }
+    assert(!close(channel[0]));
+    const char *expected = server->release_output;
+    assert((result == 0) == (expected != NULL));
+    assert(count == (expected ? (ssize_t)strlen(expected) : 0));
+    EXPECT_WHEN(expected, !memcmp(output, expected, count));
 }
 
 static void assert_connection(test_tls_server_t *server, const char *host,
@@ -603,16 +601,12 @@ static void test_release_framing(void)
     static char big[RELEASE_HEADER_LIMIT + 64];
     const char *head = "HTTP/1.1 200 OK\r\nContent-Length: 5\r\nX: ";
     const char *tail = "\r\n\r\n1.2.3";
-    size_t fill = RELEASE_HEADER_LIMIT - strlen(head) - 4;
+    memcpy(big, head, strlen(head));
     for (size_t extra = 0; extra < 2; ++extra) {
-        size_t size = 0;
-        memcpy(big, head, strlen(head));
-        size += strlen(head);
-        memset(big + size, 'a', fill + extra);
-        size += fill + extra;
-        memcpy(big + size, tail, strlen(tail));
-        size += strlen(tail);
-        FIXTURE_RESULT(int result, release_fixture(big, size, output), extra ? result < 0 : result == 9);
+        size_t offset = RELEASE_HEADER_LIMIT + extra - 4; /* final CRLF pair */
+        memset(big + strlen(head), 'a', offset - strlen(head));
+        memcpy(big + offset, tail, strlen(tail));
+        FIXTURE_RESULT(int result, release_fixture(big, offset + strlen(tail), output), extra ? result < 0 : result == 9);
     }
 }
 

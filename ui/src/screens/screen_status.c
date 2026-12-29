@@ -329,24 +329,19 @@ static lv_obj_t *warning_example(void)
 SCREEN_EXAMPLE(job_warning, "status.job_warning", warning_example, NULL, true);
 
 /* Display the same widgets without submitting an acknowledgement. */
-static lv_obj_t *refusal_example(void)
+static lv_obj_t *refusal_example(bool answered, int result)
 {
     lv_obj_t *page = create_refusal();
     lv_label_set_text(refusal_detail, "job policy refused M204 on line 21");
+    if (answered)
+        show_ack_result(result);
     return page;
 }
 
-static lv_obj_t *ack_example(int result)
-{
-    lv_obj_t *page = refusal_example();
-    show_ack_result(result);
-    return page;
-}
-
-SCREEN_EXAMPLE(refusal, "refusal.title", refusal_example, NULL, true);
-SCREEN_VARIANT(refusal_waiting, "refusal.title", ack_example(0), NULL, true);
-SCREEN_VARIANT(refusal_unconfirmed, "refusal.title", ack_example(DENEB_COMMAND_UNCONFIRMED), NULL, true);
-SCREEN_VARIANT(refusal_failed, "refusal.title", ack_example(-1), NULL, true);
+SCREEN_VARIANT(refusal, "refusal.title", refusal_example(false, 0), NULL, true);
+SCREEN_VARIANT(refusal_waiting, "refusal.title", refusal_example(true, 0), NULL, true);
+SCREEN_VARIANT(refusal_unconfirmed, "refusal.title", refusal_example(true, DENEB_COMMAND_UNCONFIRMED), NULL, true);
+SCREEN_VARIANT(refusal_failed, "refusal.title", refusal_example(true, -1), NULL, true);
 #endif
 
 static void warning_cb(lv_event_t *e)

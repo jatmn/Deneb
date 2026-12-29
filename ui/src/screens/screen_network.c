@@ -914,22 +914,19 @@ static lv_obj_t *time_sync_example(bool ethernet)
 
 
 /* Only display the keyboard and choices. Never submit either form. */
-static lv_obj_t *keyboard_example(void)
+static lv_obj_t *station_example(bool keyboard)
 {
     lv_obj_t *page = network_create();
-    ssid_done(example_ssid, NULL);
-    if (wifi_panel) {
-        for (int i = 0; i < 8; ++i)
-            lv_obj_send_event(lv_obj_get_child(wifi_panel, i), LV_EVENT_CLICKED, NULL);
+    if (keyboard) {
+        ssid_done(example_ssid, NULL);
+        if (wifi_panel) {
+            for (int i = 0; i < 8; ++i)
+                lv_obj_send_event(lv_obj_get_child(wifi_panel, i), LV_EVENT_CLICKED, NULL);
+        }
+    } else {
+        memcpy(station.ssid, example_ssid, sizeof(example_ssid));
+        show_wifi_choices();
     }
-    return page;
-}
-
-static lv_obj_t *save_example(void)
-{
-    lv_obj_t *page = network_create();
-    memcpy(station.ssid, example_ssid, sizeof(example_ssid));
-    show_wifi_choices();
     return page;
 }
 
@@ -939,8 +936,8 @@ static lv_obj_t *forget_example(void)
     return forget_create();
 }
 
-SCREEN_EXAMPLE(wifi_keyboard, "settings.network", keyboard_example, network_destroy, true);
-SCREEN_EXAMPLE(wifi_save, "settings.network", save_example, network_destroy, true);
+SCREEN_VARIANT(wifi_keyboard, "settings.network", station_example(true), network_destroy, true);
+SCREEN_VARIANT(wifi_save, "settings.network", station_example(false), network_destroy, true);
 SCREEN_EXAMPLE(wifi_forget, "settings.network", forget_example, NULL, true);
 SCREEN_VARIANT(wifi_time_sync, "settings.network", time_sync_example(false), network_destroy, true);
 SCREEN_VARIANT(eth_time_sync, "settings.network", time_sync_example(true), network_destroy, true);

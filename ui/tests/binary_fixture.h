@@ -43,10 +43,8 @@ static inline void append_be32(fixture_buffer_t *b, uint32_t value)
     append_bytes(b, &encoded, sizeof(encoded));
 }
 
-static inline void add_entry(const char *path)
-{
-    assert(!close(open(path, O_CREAT | O_EXCL | O_WRONLY, 0600)));
-}
+FIXTURE_ACTION(inline void add_entry(const char *path), path,
+    assert(!close(open(path, O_CREAT | O_EXCL | O_WRONLY, 0600))))
 
 /* Fill [first, limit) with identical jobs or update candidates. Use the
  * same pattern with mode 0 to remove the files this test owns. */
@@ -101,10 +99,8 @@ static inline uint32_t crc32_ieee(const unsigned char *p, size_t length)
     return crc ^ 0xffffffffU;
 }
 
-static inline void append_text(fixture_buffer_t *b, const char *text)
-{
-    append_bytes(b, text, strlen(text));
-}
+FIXTURE_ACTION(inline void append_text(fixture_buffer_t *b, const char *text), b && text,
+    append_bytes(b, text, strlen(text)))
 
 /* Thumbnail comments and PEM allow different prefixes, wraps and line endings.
  * An intentionally invalid width may even split an encoded quartet. */

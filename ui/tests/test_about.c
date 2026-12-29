@@ -44,14 +44,14 @@ WRAP_RESPONSE(int, pclose, (FILE *f), FIXTURE_REPLY(!fclose(f), command_status))
 #define ABOUT_CARD(page, card, index) \
     lv_obj_t *page = screen_about.create(); \
     lv_obj_update_layout(page); \
-    lv_obj_t *card = lv_obj_get_child(page, index)
+    lv_obj_t *card = child_at(page, index)
 
 static void check_id(const char *id, bool expect_code)
 {
     ABOUT_CARD(page, card, 1);
-    EXPECT_LABEL(lv_obj_get_child(card, 1), id, lv_obj_get_child_count(card) == (expect_code ? 6 : 5));
+    EXPECT_LABEL(child_at(card, 1), id, lv_obj_get_child_count(card) == (expect_code ? 6 : 5));
     if (expect_code) {
-        WITH_WIDGET(frame, lv_obj_get_child(card, 2), qr, 0);
+        WITH_WIDGET(frame, child_at(card, 2), qr, 0);
         assert(lv_obj_check_type(qr, &lv_qrcode_class) && lv_qrcode_is_render_valid(qr));
         lv_obj_scroll_to_view_recursive(frame, LV_ANIM_OFF);
         lv_refr_now(NULL);
@@ -61,7 +61,7 @@ static void check_id(const char *id, bool expect_code)
         EXPECT_RANGE(int, x, 0, 16, pixels[box.y1 + 16][box.x1 + x] == 0xffff);
         assert(pixels[box.y1 + 16][box.x1 + 16] == 0);
     }
-    lv_obj_t *cert = lv_obj_get_child(card, -1);
+    lv_obj_t *cert = child_at(card, -1);
     lv_obj_scroll_to_view_recursive(cert, LV_ANIM_OFF);
     assert(lv_obj_is_visible(cert) && strstr(lv_label_get_text(cert), "R-R-UVB-2PC"));
     destroy_page(&screen_about, page);
@@ -72,7 +72,7 @@ static void check(const char *content, const char *prefix)
     if (content)
         put_text(DENEB_OS_RELEASE, "wx", content);
     ABOUT_CARD(page, card, 0);
-    lv_obj_t *title = lv_obj_get_child(card, 0);
+    lv_obj_t *title = child_at(card, 0);
     WIDGET_PAIR(title, name, 0, revision, 1);
     EXPECT_LABEL(name, "Deneb RAM", label_reads(revision, DENEB_VERSION));
     /* A complete label string can still scroll through a clipped viewport. */
@@ -84,12 +84,12 @@ static void check(const char *content, const char *prefix)
     EXPECT_AFTER(lv_obj_get_content_coords(revision, &visible), lv_obj_area_is_visible(revision, &visible));
     EXPECT_FLAG(lv_area_get_width(&visible) >= size.x && lv_area_get_height(&visible) >= size.y, true,
         lv_obj_get_x2(name) < lv_obj_get_x(revision) || lv_obj_get_y2(name) < lv_obj_get_y(revision));
-    const char *platform = lv_label_get_text(lv_obj_get_child(card, 1));
+    const char *platform = lv_label_get_text(child_at(card, 1));
     char kernel[25], expected[80];
     FIXTURE_OUTPUT(struct utsname os, !uname(&os) && sscanf(os.release, "%24[0-9.]", kernel) == 1);
     EXPECT_AFTER(fixture_format(expected, "%s%s", prefix, kernel), !strcmp(platform, expected));
     REJECT_FRAGMENTS(platform, "Stock", "extra");
-    EXPECT_TEXT_EQ(lv_label_get_text(lv_obj_get_child(card, 3)), locale_get("about.description"));
+    EXPECT_TEXT_EQ(lv_label_get_text(child_at(card, 3)), locale_get("about.description"));
     destroy_page(&screen_about, page);
     EXPECT_WHEN(content, !unlink(DENEB_OS_RELEASE));
 }
@@ -104,7 +104,7 @@ static void check_notices(const char *catalogs)
         /* A catalog that did not load would show English here. */
         assert(!i == !strcmp(locale_get("about.description"), locale_english("about.description")));
         ABOUT_CARD(page, card, 0);
-        lv_obj_t *line = lv_obj_get_child(card, 5);
+        lv_obj_t *line = child_at(card, 5);
         const char *text = lv_label_get_text(line);
         assert(!strcmp(text, locale_get("about.notices")) && strchr(text, '>'));
         const lv_font_t *font = lv_obj_get_style_text_font(line, 0);

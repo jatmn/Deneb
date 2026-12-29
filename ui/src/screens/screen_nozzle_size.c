@@ -189,12 +189,8 @@ static lv_obj_t *nozzle_example(void)
     return nozzle_layout();
 }
 
-static lv_obj_t *nozzle_confirm_example(void)
-{
-    return profile_review("settings.nozzle_size",
-                          deneb_print_profile_nozzle_label_from_size("0.6"), NULL);
-}
-
 SCREEN_EXAMPLE(nozzle_size, "settings.nozzle_size", nozzle_example, nozzle_destroy, true);
-SCREEN_EXAMPLE(nozzle_confirm, "confirm.title", nozzle_confirm_example, NULL, true);
+SCREEN_VARIANT(nozzle_confirm, "confirm.title",
+               profile_review("settings.nozzle_size", deneb_print_profile_nozzle_label_from_size("0.6"), NULL),
+               NULL, true);
 #endif

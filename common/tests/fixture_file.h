@@ -19,15 +19,10 @@ static inline char *read_fixture_text(const char *path, char *text, size_t limit
 #define EXPECT_FILE_TEXT(path, capacity, expected) \
     EXPECT_TEXT_EQ(read_fixture_text(path, (char[capacity]){0}, capacity), expected)
 
-static inline void put_text(const char *path, const char *mode, const char *text)
-{
-    FIXTURE_RESULT(FILE *file, fixture_stream(path, mode), fputs(text, file) >= 0 && !fclose(file));
-}
+FIXTURE_ACTION(inline void put_text(const char *path, const char *mode, const char *text), path && mode && text,
+    FIXTURE_RESULT(FILE *file, fixture_stream(path, mode), fputs(text, file) >= 0 && !fclose(file)))
 
-static inline void put(const char *path, const char *text)
-{
-    put_text(path, "w", text);
-}
+FIXTURE_ACTION(inline void put(const char *path, const char *text), path && text, put_text(path, "w", text))
 
 static inline void __attribute__((format(printf, 3, 4)))
 put_format(const char *path, const char *mode, const char *format, ...)

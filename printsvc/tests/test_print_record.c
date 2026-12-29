@@ -24,10 +24,7 @@ static atomic_bool fail_next;
  * Wait for its exit after both syncs before reusing the directory. */
 static pthread_key_t writer_exit;
 static atomic_bool waiting_for_exit;
-static void writer_done(void *pending)
-{
-    atomic_store((atomic_bool *)pending, false);
-}
+FIXTURE_ACTION(void writer_done(void *pending), pending, atomic_store((atomic_bool *)pending, false))
 
 WRAP_HOST_CALL(int, fsync, int fd)
 {
@@ -64,10 +61,7 @@ int __wrap_deneb_sd_acquire_ready(deneb_sd_lease_t *lease)
 WRAP_RESPONSE(bool, deneb_sd_lease_current, (const deneb_sd_lease_t *lease), lease->lock >= 0 && lease->volume >= 0)
 #endif
 
-static int exists(const char *name)
-{
-    return access(name, F_OK) == 0;
-}
+FIXTURE_PROBE(int exists(const char *name), !fixture_missing(name))
 
 static int count(const char *name, const char *needle)
 {
@@ -87,10 +81,7 @@ static int count(const char *name, const char *needle)
 static const char first_id[] = "11111111-2222-4333-8aaa-bbbbbbbbbbbb";
 static const char second_id[] = "33333333-2222-4333-8aaa-bbbbbbbbbbbb";
 
-static int history_count(const char *needle)
-{
-    return count(DENEB_HISTORY_NAME, needle);
-}
+FIXTURE_PROBE(int history_count(const char *needle), count(DENEB_HISTORY_NAME, needle))
 
 static void check_interrupted_history(int expected)
 {
@@ -348,11 +339,10 @@ static int claimed_append(void *block_staging, const deneb_print_history_entry_t
     return append_result;
 }
 
-static void expect_saved(int dir, deneb_print_record_t *notice, const deneb_print_record_t *unsaved)
-{
+FIXTURE_ACTION(void expect_saved(int dir, deneb_print_record_t *notice, const deneb_print_record_t *unsaved),
+    (dir == AT_FDCWD || dir >= 0) && notice,
     EXPECT_RESULT(deneb_print_record_log_notice(dir, notice, claimed_append, NULL, unsaved), DENEB_PRINT_RECORD_NOTICE,
-        appends == 2 && notice->history_saved);
-}
+        appends == 2 && notice->history_saved))
 
 /* Retry only an append that published nothing, even if the card failed
  * to mark it pending again and the caller has the only surviving evidence. */

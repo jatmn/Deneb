@@ -21,11 +21,8 @@ WRAP_HOST_CALL(int, fsync, int fd)
 
 // The panel hides the pages after any earlier visibility check, just
 // before a save takes the admin lock.
-WRAP_HOST_CALL(int, deneb_background_action_exclusive, const char *path)
-{
-    EXPECT_AFTER_IF(hide_at_lock && strstr(path, "deneb-admin.lock"), hide_at_lock = false, deneb_web_pages_set(false));
-    return __real_deneb_background_action_exclusive(path);
-}
+INTERCEPT_CALL(int, deneb_background_action_exclusive, (const char *path), (path),
+    EXPECT_AFTER_IF(hide_at_lock && strstr(path, "deneb-admin.lock"), hide_at_lock = false, deneb_web_pages_set(false)))
 
 int main(void)
 {

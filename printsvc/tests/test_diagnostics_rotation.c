@@ -20,11 +20,8 @@ static off_t pread_truncate_to = -1;
 
 
 /* Simulate another process truncating the file before the first read. */
-WRAP_HOST_CALL(ssize_t, pread, int fd, void *buf, size_t count, off_t offset)
-{
-    REQUIRE_BEFORE_IF(pread_truncate_to >= 0, ftruncate(fd, pread_truncate_to) == 0, pread_truncate_to = -1);
-    return __real_pread(fd, buf, count, offset);
-}
+INTERCEPT_CALL(ssize_t, pread, (int fd, void *buf, size_t count, off_t offset), (fd, buf, count, offset),
+    REQUIRE_BEFORE_IF(pread_truncate_to >= 0, ftruncate(fd, pread_truncate_to) == 0, pread_truncate_to = -1))
 
 WRAP_HOST_CALL(ssize_t, pwrite, int fd, const void *buf, size_t count, off_t offset)
 {
@@ -35,11 +32,8 @@ WRAP_HOST_CALL(ssize_t, pwrite, int fd, const void *buf, size_t count, off_t off
     return __real_pwrite(fd, buf, count, offset);
 }
 
-int __wrap_clock_gettime(clockid_t clock_id, struct timespec *time)
-{
-    CHECK_THEN(clock_id == CLOCK_MONOTONIC, time->tv_sec = fixture_seconds);
-    DRIVE_VALUE(time->tv_nsec, 0, return 0);
-}
+WRAP_RESPONSE(int, clock_gettime, (clockid_t clock_id, struct timespec *time),
+    FIXTURE_REPLY(clock_id == CLOCK_MONOTONIC, (*time = (struct timespec){.tv_sec = fixture_seconds}, 0)))
 
 static void emit_fault(unsigned int line, const char *detail)
 {
@@ -48,17 +42,11 @@ static void emit_fault(unsigned int line, const char *detail)
     DRIVE_TEXT(status.error.detail, detail, deneb_diagnostics_log_status(&status, 1));
 }
 
-static struct stat log_stat(const char *path)
-{
-    struct stat st = { 0 };
-    EXPECT_WHEN(stat(path, &st) != 0, errno == ENOENT);
-    return st;
-}
+FIXTURE_READING(struct stat log_stat(const char *path),
+    FIXTURE_OUTPUT(struct stat st = {0}, !stat(path, &st) || errno == ENOENT), st)
 
-static int log_contains(const char *path, const char *fragment)
-{
-    return fixture_contains(path, fragment, true);
-}
+FIXTURE_PROBE(int log_contains(const char *path, const char *fragment),
+    fixture_contains(path, fragment, true))
 
 static void remove_log(const char *path)
 {
@@ -139,10 +127,8 @@ static void test_continuous_rotation(const char *path, const char *archive)
     remove_log(archive);
 }
 
-static void expect_recovery(const char *path, unsigned line, const char *detail)
-{
-    AFTER_DELAY(fixture_seconds, 61, EXPECT_AFTER(emit_fault(line, detail), log_contains(path, detail)));
-}
+FIXTURE_ACTION(void expect_recovery(const char *path, unsigned line, const char *detail), path && detail,
+    AFTER_DELAY(fixture_seconds, 61, EXPECT_AFTER(emit_fault(line, detail), log_contains(path, detail))))
 
 static void test_legacy_and_external_rotation(void)
 {

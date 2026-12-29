@@ -62,10 +62,8 @@ static void watch_reads(size_t budget, int error, int interruptions)
     watched_buf = NULL;
 }
 
-static tls_fingerprint_result_t from_text(const char *pem, uint8_t digest[32])
-{
-    return tls_fingerprint_from_pem(pem, strlen(pem), digest);
-}
+FIXTURE_PROBE(tls_fingerprint_result_t from_text(const char *pem, uint8_t digest[32]),
+    tls_fingerprint_from_pem(pem, strlen(pem), digest))
 
 static void write_file(const char *path, const char *data, size_t len)
 {

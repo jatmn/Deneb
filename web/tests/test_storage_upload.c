@@ -96,11 +96,8 @@ void __wrap_api_http_route(const http_request_t *req, http_response_t *resp)
     resp->prepare_print_upload = 1;
 }
 
-upload_result_t __wrap_api_print_job_commit_upload(api_print_upload_t *upload STUB_UNUSED,
-                                                   http_response_t *resp STUB_UNUSED)
-{
-    assert(0);
-}
+WRAP_RESPONSE(upload_result_t, api_print_job_commit_upload,
+    (api_print_upload_t *upload STUB_UNUSED, http_response_t *resp STUB_UNUSED), FIXTURE_REPLY(0, 0))
 
 WRAP_HOST_CALL(void, api_print_job_release_upload, const api_print_upload_t *upload)
 {
@@ -179,12 +176,9 @@ static int swap_during_rename;
 static bool read_only_after_exchange;
 
 static unsigned extracts;
-deneb_ufp_model_result_t __wrap_deneb_print_job_file_extract_ufp_model_gcode(
-    const char *path STUB_UNUSED, const char *output STUB_UNUSED, size_t bytes, const atomic_bool *cancelled)
-{
-    CHECK_THEN(!atomic_load(cancelled) && bytes == 4097, ++extracts);
-    return DENEB_UFP_MODEL_EXTRACT_FAILED;
-}
+WRAP_RESPONSE(deneb_ufp_model_result_t, deneb_print_job_file_extract_ufp_model_gcode,
+    (const char *path STUB_UNUSED, const char *output STUB_UNUSED, size_t bytes, const atomic_bool *cancelled),
+    FIXTURE_REPLY(!atomic_load(cancelled) && bytes == 4097, (++extracts, DENEB_UFP_MODEL_EXTRACT_FAILED)))
 
 static void check_ufp_space(unsigned blocks, bool enough)
 {
@@ -210,10 +204,8 @@ static void check_ufp_space(unsigned blocks, bool enough)
     assert(!rmdir(DENEB_PRINT_JOB_SPOOL_DIR) && !rmdir("card"));
 }
 
-static void put(const char *path, const char *text)
-{
-    fixture_write_fd(open(path, O_WRONLY | O_CREAT | O_EXCL, 0600), text, strlen(text));
-}
+FIXTURE_ACTION(void put(const char *path, const char *text), path && text,
+    fixture_write_fd(open(path, O_WRONLY | O_CREAT | O_EXCL, 0600), text, strlen(text)))
 
 static void expect_file(const char *path, const char *text)
 {
@@ -262,11 +254,8 @@ WRAP_HOST_CALL(ssize_t, write, int fd, const void *data, size_t bytes)
     return n;
 }
 
-WRAP_HOST_CALL(int, fsync, int fd)
-{
-    crash_at(BEFORE_SYNC);
-    return __real_fsync(fd);
-}
+INTERCEPT_CALL(int, fsync, (int fd), (fd),
+    crash_at(BEFORE_SYNC))
 
 WRAP_HOST_CALL(int, renameat2, int from, const char *src, int to, const char *dest, unsigned flags)
 {
@@ -278,12 +267,8 @@ WRAP_HOST_CALL(int, renameat2, int from, const char *src, int to, const char *de
     return result;
 }
 
-int __real_renameat(int from, const char *src, int to, const char *dest);
-int __wrap_renameat(int from, const char *src, int to, const char *dest)
-{
-    FAIL_SYSCALL_WHEN(storage == DENEB_SD_READ_ONLY, EROFS);
-    return __real_renameat(from, src, to, dest);
-}
+INTERCEPT_CALL(int, renameat, (int from, const char *src, int to, const char *dest), (from, src, to, dest),
+    FAIL_SYSCALL_WHEN(storage == DENEB_SD_READ_ONLY, EROFS))
 
 static api_print_upload_t stage_job(void)
 {
@@ -455,20 +440,16 @@ static void check_foreign_kept(void)
         IN_SPOOL(".Upload-abcdef"), IN_SPOOL("upload-abcdef"), IN_SPOOL(".upload-"),
         "card/.upload-abcdef", "outside"
     };
-    enum { NAMES = sizeof(names) / sizeof(names[0]) };
     char path[128];
     open_card();
-    for (size_t i = 0; i < NAMES; ++i) {
-        AFTER_OK(mkdir(names[i], 0700), fixture_format(path, "%s/job", names[i]));
-        put(path, "keep");
-    }
+    RUN_TABLE(i, names, AFTER_OK(mkdir(names[i], 0700),
+        put(fixture_format(path, "%s/job", names[i]), "keep")));
     assert(!symlink("../.upload-abcdef", IN_SPOOL(".upload-linked")));
     static const char *const folders[] = {
         IN_SPOOL(".upload-extra1"), IN_SPOOL(".upload-other1"), IN_SPOOL(".upload-joblnk"),
         IN_SPOOL(".upload-jobdir"), IN_SPOOL(".upload-hardln"), IN_SPOOL(".upload-shared")
     };
-    enum { FOLDERS = sizeof(folders) / sizeof(folders[0]) };
-    EXPECT_RANGE(size_t, i, 0, FOLDERS, !mkdir(folders[i], 0700));
+    EXPECT_TABLE(i, folders, !mkdir(folders[i], 0700));
     static const char *const untouched[] = {
         IN_SPOOL(".upload-isfile"), IN_SPOOL(".upload-extra1/job"), IN_SPOOL(".upload-extra1/notes"),
         IN_SPOOL(".upload-other1/previous"), IN_SPOOL(".upload-shared/job")
@@ -501,20 +482,18 @@ static void check_foreign_kept(void)
     upload = (api_print_upload_t){ .volume_fd = storage_fd, .spool_fd = -1 };
     EXPECT_FLAG(api_upload_spool_stage(&upload), false, hidden_uploads(false) == kept + 1); /* The new upload's own folder. */
     EXPECT_AFTER(api_upload_spool_release(&upload), hidden_uploads(false) == kept);
-    for (size_t i = 0; i < NAMES; ++i) {
-        expect_file(fixture_format(path, "%s/job", names[i]), "keep");
-        assert(i + 1 == NAMES || (!unlink(path) && !rmdir(names[i])));
-    }
+    RUN_TABLE(i, names, EXPECT_AFTER(expect_file(fixture_format(path, "%s/job", names[i]), "keep"),
+        !strcmp(names[i], "outside") || (!unlink(path) && !rmdir(names[i]))));
     FIXTURE_OUTPUT(char target[32], readlink(IN_SPOOL(".upload-linked"), target, sizeof(target)) == 17);
     assert(readlink(IN_SPOOL(".upload-joblnk/job"), target, sizeof(target)) == 20);
     expect_file(IN_SPOOL(".upload-hardln/job"), "keep");
     RUN_TABLE(i, untouched, EXPECT_AFTER(expect_file(untouched[i], "keep"), !unlink(untouched[i])));
     assert(!unlink(IN_SPOOL(".upload-linked")) && !unlink(IN_SPOOL(".upload-joblnk/job")));
     assert(!rmdir(IN_SPOOL(".upload-jobdir/job")) && !unlink(IN_SPOOL(".upload-hardln/job")));
-    EXPECT_RANGE(size_t, i, 0, FOLDERS, !rmdir(folders[i]));
+    EXPECT_TABLE(i, folders, !rmdir(folders[i]));
     api_upload_spool_reclaim(spool);
-    holder = open(DENEB_PRINT_JOB_SPOOL_DIR, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-    assert(holder >= 0 && !flock(holder, LOCK_EX | LOCK_NB) && !close(holder) && !close(spool));
+    holder = hold_exclusive(open(DENEB_PRINT_JOB_SPOOL_DIR, O_RDONLY | O_DIRECTORY | O_CLOEXEC));
+    CLOSE_FIXTURE_FDS(holder, spool);
     expect_file("outside/one", "keep");
     assert(!unlink("outside/one") && !unlink("outside/job") && !rmdir("outside") && !close(storage_fd));
     assert(!rmdir(DENEB_PRINT_JOB_SPOOL_DIR) && !rmdir("card"));
@@ -523,9 +502,8 @@ static void check_foreign_kept(void)
 
 int main(void)
 {
-    char tmp[] = "./upload-XXXXXX";
+    char *tmp = fixture_workdir("./upload");
     int pair[2];
-    assert(mkdtemp(tmp) && !chdir(tmp));
 #ifndef DENEB_IMAGE_ADMIN
     /* Even with storage ready, the status-only build cannot serve history. */
     http_response_t response = {0};
@@ -540,8 +518,8 @@ int main(void)
         http_request_t req = {.method = "POST", .is_multipart = 1, .content_length = 32};
         fixture_format(req.path, "%s", paths[i]);
         assert(!socketpair(AF_UNIX, SOCK_STREAM, 0, pair));
-        const deneb_sd_state_t unavailable[] = {DENEB_SD_MISSING, DENEB_SD_CHANGED, DENEB_SD_READ_ONLY};
-        for (size_t j = 0; j < sizeof(unavailable) / sizeof(unavailable[0]); ++j) {
+        FOR_FIXTURE_ROWS(j, unavailable, (const deneb_sd_state_t),
+            DENEB_SD_MISSING, DENEB_SD_CHANGED, DENEB_SD_READ_ONLY) {
             storage = unavailable[j];
             unsigned before = ready_attempts;
             assert(start_upload(pair[0], &req, "partial", 7) == -2);
@@ -557,7 +535,7 @@ int main(void)
         EXPECT_AFTER(strcpy(req.authorization, "Bearer invalid"), start_upload(pair[0], &req, "partial", 7) == -3);
         CHECK_THEN(ready_attempts == before + 1 && !find_upload(pair[0]), storage = DENEB_SD_MISSING);
         EXPECT_AFTER(strcpy(req.authorization, "Bearer fixture"), start_upload(pair[0], &req, "partial", 7) == -2);
-        assert(!close(pair[0]) && !close(pair[1]));
+        close_fixture_pair(pair);
         assert(!enroll_attempts && ready_attempts == before + 2);
     }
 #ifdef DENEB_IMAGE_ADMIN
@@ -635,16 +613,12 @@ int main(void)
     assert(!rmdir(DENEB_PRINT_JOB_SPOOL_DIR) && !rmdir("card"));
     DRIVE_VALUE(storage, DENEB_SD_READY, check_ufp_space(RESERVE_BLOCKS + 1, false));
     check_ufp_space(RESERVE_BLOCKS + 2, true);
-    for (int swap = 0; swap < 3; swap++) {
-        check_spool(swap, false);
-        check_spool(swap, true);
-    }
-    check_failed_restore(false);
-    check_failed_restore(true);
-    for (enum crash step = BEFORE_FOLDER; step < CRASHES; ++step) {
-        check_interrupted(step, false);
-        check_interrupted(step, true);
-    }
+    const bool both[] = {false, true};
+    for (int swap = 0; swap < 3; swap++)
+        RUN_TABLE(i, both, check_spool(swap, both[i]));
+    RUN_TABLE(i, both, check_failed_restore(both[i]));
+    for (enum crash step = BEFORE_FOLDER; step < CRASHES; ++step)
+        RUN_TABLE(i, both, check_interrupted(step, both[i]));
     check_foreign_kept();
     return finish_workdir("..", tmp, "lock");
 }

@@ -65,21 +65,18 @@ static bool find_code(lv_obj_t *parent, char code[17])
 
 static lv_obj_t *button(const char *key)
 {
-    lv_obj_t *label = require_label(lv_screen_active(), locale_get(key));
-    FIXTURE_RESULT(lv_obj_t *btn, lv_obj_get_parent(label), lv_obj_check_type(btn, &lv_button_class));
+    lv_obj_t *label = require_visible(locale_get(key));
+    FIXTURE_RESULT(lv_obj_t *btn, lv_obj_get_parent(label), btn && lv_obj_check_type(btn, &lv_button_class));
     EXPECT_AFTER(lv_obj_update_layout(btn), lv_obj_get_width(label) <= lv_obj_get_content_width(btn));
     return btn;
 }
 
-static void tap(const char *key)
-{
-    tap_enabled(button(key));
-}
+FIXTURE_ACTION(void tap(const char *key), key, tap_enabled(button(key)))
 
 /* Nothing on the page may be cut off or cover the line below it. */
 static void check_layout(void)
 {
-    lv_obj_t *page = lv_obj_get_child(lv_screen_active(), -1), *card = lv_obj_get_child(page, 0);
+    WITH_WIDGET(page, front_page(), card, 0);
     EXPECT_AFTER(lv_obj_update_layout(page), lv_obj_get_scroll_bottom(page) <= 0 && lv_obj_get_scroll_bottom(card) <= 0);
     int32_t below = UI_HEADER_H;
     for (int i = 0; i < (int)lv_obj_get_child_count(card); i++) {
@@ -117,11 +114,9 @@ static void switch_pages(const char *shown, bool works)
     EXPECT_FLAG(lv_obj_is_disabled(web), false, lv_obj_is_disabled(button("admin.pair")) == !pages);
 }
 
-static bool valid_for(const char *time)
-{
-    FIXTURE_OUTPUT(char text[96], !locale_format_s(text, sizeof(text), "pair.valid_fmt", time));
-    return visible_label(text) != NULL;
-}
+FIXTURE_READING(bool valid_for(const char *time),
+    FIXTURE_OUTPUT(char text[96], !locale_format_s(text, sizeof(text), "pair.valid_fmt", time)),
+    visible_label(text) != NULL)
 
 static void check_ended(void)
 {

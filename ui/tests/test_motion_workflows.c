@@ -195,7 +195,8 @@ static void test_level_instructions(void)
 static void test_level_restart(void)
 {
     for (unsigned attempt = 0; attempt < 8; ++attempt) {
-        finish_first_point(100 + attempt * 2);
+        const uint64_t start = 100 + attempt * 2;
+        finish_first_point(start);
         cancel_requested = 0;
         unsigned before = level_sends;
         if (attempt == 0)
@@ -223,6 +224,7 @@ static void test_level_restart(void)
             active_timer(NULL);
             ++before;
         }
+        assert(admitted_operation == start + (attempt == 5));
         EXPECT_RESULT(level_sends, before, cancel_requested == (attempt < 2 || attempt == 5 ? admitted_operation : 0));
         assert(level_workflow.state == DENEB_BUILDPLATE_LEVEL_STATE_CANCELLED);
         assert(!level_workflow.step_count && !level_previous_id && !active_timer);
