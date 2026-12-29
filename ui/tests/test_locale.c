@@ -63,7 +63,6 @@ static void test_capacity(void)
     enum { EXTRA_SLOTS = LOCALE_SLOTS - EN_DEFAULT_COUNT, LATE = EN_DEFAULT_COUNT - 1 };
     _Static_assert(EXTRA_SLOTS >= 16, "keep room for JSON-only locale keys");
     char key[MAX_KEY_LEN];
-    char value[16];
 
     /* Every default but the last, every reserved JSON-only slot, one excess
      * key, then the last default and a replacement of the first default once
@@ -77,30 +76,26 @@ static void test_capacity(void)
     assert(fclose(file) == 0);
 
     assert(locale_set("capacity") == 0);
-    for (int i = 1; i < LATE; i++) {
-        EXPECT_AFTER(snprintf(value, sizeof(value), "T%d", i), strcmp(locale_get(en_defaults[i].key), value) == 0);
-    }
+    EXPECT_RANGE(int, i, 1, LATE, !strcmp(locale_get(en_defaults[i].key), fixture_text(16, "T%d", i)));
     for (int i = 0; i < EXTRA_SLOTS; i++) {
-        snprintf(key, sizeof(key), "capacity.extra_%d", i);
-        EXPECT_AFTER(snprintf(value, sizeof(value), "X%d", i), strcmp(locale_get(key), value) == 0);
+        fixture_format(key, "capacity.extra_%d", i);
+        EXPECT_TEXT_EQ(locale_get(key), fixture_text(16, "X%d", i));
     }
-    EXPECT_AFTER(snprintf(key, sizeof(key), "capacity.extra_%d", EXTRA_SLOTS), locale_get(key) == key);
+    EXPECT_AFTER(fixture_format(key, "capacity.extra_%d", EXTRA_SLOTS), locale_get(key) == key);
     EXPECT_STRING(locale_get(en_defaults[LATE].key), "Late", strcmp(locale_get(en_defaults[0].key), "Again") == 0);
 
     /* A smaller catalog reuses the first JSON-only slot. */
     EXPECT_RESULT(locale_set("fixture.custom"), 0, strcmp(locale_get("extra.title"), "Extra\n%s and %s") == 0);
-    EXPECT_AFTER(snprintf(key, sizeof(key), "capacity.extra_%d", 0), locale_get(key) == key);
-    EXPECT_AFTER(snprintf(key, sizeof(key), "capacity.extra_%d", EXTRA_SLOTS - 1), locale_get(key) == key);
+    EXPECT_AFTER(fixture_format(key, "capacity.extra_%d", 0), locale_get(key) == key);
+    EXPECT_AFTER(fixture_format(key, "capacity.extra_%d", EXTRA_SLOTS - 1), locale_get(key) == key);
     assert(strcmp(locale_get(en_defaults[0].key), "Again") != 0);
     CHECK_AND_UNLINK("capacity.json", strcmp(locale_get(en_defaults[LATE].key), en_defaults[LATE].val) == 0);
 }
 
 static void test_overlay(void)
 {
-    char directory[] = "./deneb-locale-XXXXXX";
     int cwd = checked_fd(open(".", O_RDONLY));
-    assert(mkdtemp(directory) != NULL);
-    assert(chdir(directory) == 0);
+    char *directory = fixture_workdir("./deneb-locale");
 
     put("fixture.custom.json",
         "{\"menu.status\": \"Old value\",\n"
@@ -176,8 +171,8 @@ static void check_catalog(const char *code)
     int faults = 0;
     for (int i = 0; i < EN_DEFAULT_COUNT; i++) {
         const char *key = en_defaults[i].key, *english = en_defaults[i].val;
-        char entry[MAX_KEY_LEN + 8], value[MAX_VAL_LEN], expected[32], actual[32];
-        snprintf(entry, sizeof(entry), "\"%s\": \"", key);
+        char value[MAX_VAL_LEN], expected[32], actual[32];
+        const char *entry = fixture_text(MAX_KEY_LEN + 8, "\"%s\": \"", key);
         const char *start = strstr(text, entry);
         if (!start) {
             fprintf(stderr, "%s: %s is missing\n", name, key);

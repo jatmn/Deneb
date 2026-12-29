@@ -48,8 +48,7 @@ static void check_job(fake_connect_t *f, deneb_print_service_t *svc, const finis
     fake_connect_t head = {.current = {200}, .feed = 1500};
     char none[128];
     assert(i < f->count);
-    for (size_t n = 0; n <= i; ++n)
-        fake_run(&head, f->log[n], none, sizeof(none));
+    RUN_SLICE(size_t, n, f->log, 0, i + 1, fake_run(&head, f->log[n], TEXT_BUFFER(none)));
     double x = head.at[0], y = head.at[1];
     DRIVE_VALUE(head.seconds, 0, assert(head.at[2] == 10));
     /* The queued moves of the print end while the nozzle is still hot. Then
@@ -59,14 +58,14 @@ static void check_job(fake_connect_t *f, deneb_print_service_t *svc, const finis
     size_t home = fake_find(f, i, "G28 X Y"), pull = i + 3;
     assert(home < f->count);
     while (pull < home && !strstr(f->log[pull], " E-"))
-        fake_run(&head, f->log[pull++], none, sizeof(none));
+        fake_run(&head, f->log[pull++], TEXT_BUFFER(none));
     if (c->kept) {
         /* Too cold to give the filament back, so it stays where it is. */
         assert(pull == home && head.at[0] == x && head.at[1] == y && head.at[2] == 13);
     } else {
         assert(pull < home && head.at[0] == x && head.at[1] == y && head.at[2] == 10);
         head.fed = 0;
-        fake_run(&head, f->log[pull], none, sizeof(none));
+        fake_run(&head, f->log[pull], TEXT_BUFFER(none));
         assert(fabs(head.fed + 6.5) < 0.001 && head.at[2] == 10);
         if (c->straight) {
             assert(head.at[0] == x && head.at[1] == y);
@@ -75,8 +74,7 @@ static void check_job(fake_connect_t *f, deneb_print_service_t *svc, const finis
             EXPECT_FLAG(head.at[0] >= 0 && head.at[0] <= 223, true, head.at[1] >= 0 && head.at[1] <= 220);
         }
         /* The plate drops 3 mm before the head crosses the part to go home. */
-        for (size_t n = pull + 1; n < home; ++n)
-            fake_run(&head, f->log[n], none, sizeof(none));
+        RUN_SLICE(size_t, n, f->log, pull + 1, home, fake_run(&head, f->log[n], TEXT_BUFFER(none)));
         assert(head.at[2] == 13 && head.fed < -6);
     }
     /* The file's last speed never sets the pace of the way out. */

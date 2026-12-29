@@ -41,8 +41,8 @@ static void check_refused(void)
         "JOB<{\"file\":\"sample.gcode\"}", "GCODE<[\"M104 S200\"]",
         "MACRO<{\"macro\":\"preheat\"}", "RESUME<{}",)
         EXPECT_REFUSED(&svc, frame, reply, strstr(reply, "switching off heaters after a restart, try again"));
-    for (size_t i = 0; i < sizeof(questions) / sizeof(questions[0]); ++i)
-        EXPECT_REFUSED(&svc, questions[i], reply, i == 3 || reply_result(reply) == DENEB_COMMAND_STALE);
+    RUN_TABLE(i, questions,
+        EXPECT_REFUSED(&svc, questions[i], reply, i == 3 || reply_result(reply) == DENEB_COMMAND_STALE));
     /* Pause does not wait for a print that prepares: there is none. */
     EXPECT_NEGATIVE(IPC_REPLY(&svc, "PAUSE<{}", reply), strstr(reply, "no active print to pause"));
     assert(reply_result(reply) != DENEB_COMMAND_PREPARING);
@@ -62,8 +62,8 @@ static bool looks_ready(void)
     char payload[1536], retained[128] = "";
     FIXTURE_BACKEND_STATE(s);
     EXPECT_AFTER(deneb_print_service_refresh_diagnostics(&svc), !svc.status.pause_unavailable);
-    assert(deneb_status_serialize_payload(&svc.status, payload, sizeof(payload)) > 0);
-    assert(!deneb_status_state_apply_json(&s, NULL, payload, retained, sizeof(retained), NULL, 1));
+    assert(deneb_status_serialize_payload(&svc.status, TEXT_BUFFER(payload)) > 0);
+    assert(!deneb_status_state_apply_json(&s, NULL, payload, TEXT_BUFFER(retained), NULL, 1));
     const char *label = deneb_print_status_label_with_req(
         s.connected, s.has_error, s.is_paused, s.is_printing, s.current_req, s.native_active);
     const char *cura = deneb_print_cluster_printer_status_label(label);
@@ -94,9 +94,8 @@ static void wait_off(long long limit)
     }
     assert(!f.target[FAKE_NOZZLE] && !f.target[FAKE_BED]);
     assert(!svc.status.head_t_set && !svc.status.bed_t_set && !svc.status.heat_off_id);
-    for (size_t i = 0; i < f.count; ++i)
-        assert(!strcmp(f.log[i], "M104 S0") || !strcmp(f.log[i], "M140 S0") ||
-               !strcmp(f.log[i], "M401"));
+    RUN_SLICE(size_t, i, f.log, 0, f.count,
+        assert(!strcmp(f.log[i], "M104 S0") || !strcmp(f.log[i], "M140 S0") || !strcmp(f.log[i], "M401")));
     assert(fake_find(&f, 0, "M401") < f.count);
 }
 

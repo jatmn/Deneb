@@ -81,8 +81,8 @@ static int published_start_allowed(const deneb_status_t *status)
 {
     char json[1536], name[128] = "";
     FIXTURE_INIT(deneb_backend_status_state_t, state, deneb_status_state_init);
-    assert(deneb_status_serialize_payload(status, json, sizeof(json)) > 0);
-    assert(!deneb_status_state_apply_json(&state, NULL, json, name, sizeof(name), NULL, 1));
+    assert(deneb_status_serialize_payload(status, TEXT_BUFFER(json)) > 0);
+    assert(!deneb_status_state_apply_json(&state, NULL, json, TEXT_BUFFER(name), NULL, 1));
     return deneb_status_state_print_start_allowed(&state);
 }
 
@@ -95,7 +95,7 @@ static void run_service(int commands)
     FIXTURE_INIT(deneb_print_service_t, svc, deneb_print_service_init);
     while ((size = recv(commands, frame, sizeof(frame) - 1, 0)) > 0) {
         frame[size] = '\0';
-        deneb_printsvc_ipc_handle_frame(&svc, frame, reply, sizeof(reply));
+        deneb_printsvc_ipc_handle_frame(&svc, frame, TEXT_BUFFER(reply));
         assert(send(commands, reply, strlen(reply), 0) > 0);
         while (svc.job_check || (!svc.job_active && svc.upload.attempt.high)) {
             deneb_print_service_poll_job(&svc);

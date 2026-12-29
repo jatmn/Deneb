@@ -102,7 +102,7 @@ static void print(void)
 static void material(const char *action, int target)
 {
     char payload[160], frame[176];
-    assert(!deneb_material_payload(payload, sizeof(payload), action, target,
+    assert(!deneb_material_payload(TEXT_BUFFER(payload), action, target,
                                    (int)svc.status.head_t_set, deneb_manual_request_now()));
     request(fixture_format(frame, "MACRO<%s", payload));
     UNTIL(svc.status.manual_state != DENEB_MANUAL_RUNNING && !svc.pause_position_probe_pending);

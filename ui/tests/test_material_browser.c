@@ -101,13 +101,10 @@ static void add_material(const char *color)
 
 static void catalog_row(const char *guid, int version, const char *brand)
 {
-    char *path = fixture_text(100, "profiles/%s.json", guid);
-    if (!brand) {
-        assert(!unlink(path));
-        return;
-    }
-    put_format(path, "w", "{\"guid\":\"%s\",\"version\":%d,\"brand\":\"%s\","
-               "\"type\":\"PETG\",\"color\":\"Blue\"}", guid, version, brand);
+    if (brand)
+        write_profile("w", guid, version, brand, "PETG", "Blue");
+    else
+        assert(!unlink(fixture_text(100, "profiles/%s.json", guid)));
 }
 
 static void clear_profiles(void)
@@ -212,9 +209,8 @@ static void expect_builtin_temp(int expected)
     material_browser_t b = {0};
     browser_load(&b);
     int change = deneb_print_profile_material_print_temp(black), set = browser_print_temp(&b, black);
-    if (change != expected || set != expected)
-        fprintf(stderr, "%d and %d, expected %d\n", change, set, expected);
-    CHECK_THEN(change == expected && set == expected && !leases, expect_builtin_order(&b));
+    FAIL_FIXTURE_IF(change != expected || set != expected, "%d and %d, expected %d\n", change, set, expected);
+    CHECK_THEN(!leases, expect_builtin_order(&b));
     browser_clear(&b);
 }
 
@@ -306,10 +302,8 @@ static const char *const builtin_types[] = {
 static void test_full_catalog(void)
 {
     assert(!mkdir("profiles", 0700));
-    char guid[64];
-    for (unsigned i = 0; i < DENEB_MATERIAL_CARD_LIMIT; ++i) {
-        catalog_row(fixture_format(guid, "%08x-0000-0000-0000-000000000001", i), 1, "Sample");
-    }
+    for (unsigned i = 0; i < DENEB_MATERIAL_CARD_LIMIT; ++i)
+        catalog_row(fixture_text(64, "%08x-0000-0000-0000-000000000001", i), 1, "Sample");
     material_browser_t b = {0};
     /* Refuse the first allocation and a later growth after 32 imports. */
     for (unsigned n = 32; n <= 64; n += 32) {
@@ -331,7 +325,8 @@ static void test_full_catalog(void)
         FIXTURE_RESULT(material_page_t colors, browser_page(&b), colors.count && colors.count <= MATERIAL_PAGE_SIZE);
         for (unsigned i = 0; i < colors.count; ++i) {
             const deneb_material_record_t *record = &b.entries[colors.rows[i]];
-            assert(!strcmp(record->guid, fixture_format(guid, "%08x-0000-0000-0000-000000000001", seen++)));
+            const char *guid = fixture_text(64, "%08x-0000-0000-0000-000000000001", seen++);
+            assert(!strcmp(record->guid, guid));
             catalog_row(guid, 0, NULL);
         }
         if (++b.page[b.depth] == colors.pages)
@@ -465,12 +460,7 @@ static void test_material_save(const material_browser_t *b, const deneb_material
 /* Browser fixtures: GUID n carries the given names, or identity only. */
 static void label_row(unsigned n, const char *brand, const char *type, const char *color)
 {
-    char *path = fixture_text(100, "profiles/%08x-0000-0000-0000-00000000000b.json", n);
-    if (brand)
-        put_format(path, "w", "{\"guid\":\"%08x-0000-0000-0000-00000000000b\",\"version\":1,\"brand\":\"%s\","
-                   "\"type\":\"%s\",\"color\":\"%s\"}", n, brand, type, color);
-    else
-        put_format(path, "w", "{\"guid\":\"%08x-0000-0000-0000-00000000000b\",\"version\":1}", n);
+    write_profile("w", fixture_text(64, "%08x-0000-0000-0000-00000000000b", n), 1, brand, type, color);
 }
 
 /* Every row at the current level, across all pages. A row is never blank,
@@ -519,14 +509,10 @@ static void expect_rows(material_browser_t *b, const char *parent, unsigned coun
     const char *text[MAX_ROWS];
     unsigned index[MAX_ROWS];
     unsigned n = list_rows(b, text, index);
-    if (n != count)
-        fprintf(stderr, "level %u: %u rows, expected %u\n", b->depth, n, count);
-    assert(n == count);
-    for (unsigned i = 0; i < n; ++i) {
-        if (strcmp(text[i], expected[i]))
-            fprintf(stderr, "level %u row %u: %s, expected %s\n", b->depth, i, text[i], expected[i]);
-        assert(!strcmp(text[i], expected[i]));
-    }
+    FAIL_FIXTURE_IF(n != count, "level %u: %u rows, expected %u\n", b->depth, n, count);
+    for (unsigned i = 0; i < n; ++i)
+        FAIL_FIXTURE_IF(strcmp(text[i], expected[i]), "level %u row %u: %s, expected %s\n",
+                        b->depth, i, text[i], expected[i]);
 }
 
 static void up_to_brands(material_browser_t *b)
@@ -687,11 +673,9 @@ static void test_incomplete_names(void)
 static void test_many_profiles(void)
 {
     assert(!mkdir("profiles", 0700));
-    char brand[16], color[16];
-    for (unsigned i = 0; i < 40 * 3; ++i) {
-        snprintf(brand, sizeof(brand), "Brand%02u", 39 - i / 3);
-        label_row(i, brand, i % 3 == 2 ? "PLA" : "ABS", fixture_format(color, "Color%u", i % 3));
-    }
+    for (unsigned i = 0; i < 40 * 3; ++i)
+        label_row(i, fixture_text(16, "Brand%02u", 39 - i / 3), i % 3 == 2 ? "PLA" : "ABS",
+                  fixture_text(16, "Color%u", i % 3));
     material_browser_t b = {0};
     EXPECT_AFTER(browser_load(&b), !b.limited && b.count == deneb_print_profile_material_choice_count() + 120);
     FIXTURE_RESULT(material_page_t page, browser_page(&b), page.pages == 3 && page.count == MATERIAL_PAGE_SIZE);
@@ -700,9 +684,7 @@ static void test_many_profiles(void)
     assert(!strcmp(browser_row(&b, page.rows[page.count - 1]), "Ultimaker"));
     const char *text[MAX_ROWS];
     FIXTURE_OUTPUT(unsigned index[MAX_ROWS], list_rows(&b, text, index) == 42);
-    for (unsigned i = 0; i < 40; ++i) {
-        EXPECT_AFTER(snprintf(brand, sizeof(brand), "Brand%02u", i), !strcmp(text[i], brand));
-    }
+    EXPECT_RANGE(unsigned, i, 0, 40, !strcmp(text[i], fixture_text(16, "Brand%02u", i)));
     expect_rows(&b, "Brand07", 2, (const char *const[]){"ABS", "PLA"});
     expect_rows(&b, "ABS", 2, (const char *const[]){"Color0", "Color1"});
     browser_clear(&b);

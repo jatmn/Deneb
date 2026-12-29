@@ -68,22 +68,18 @@ static void test_action_messages(void)
             accepted, sizeof(accepted) - 1);
     publish(pub, "drop", status, disconnected, sizeof(disconnected) - 1);
     publish(pub, "rpc-reply", reply, accepted, sizeof(accepted) - 1);
-    assert(wait_for_action(sub, "disconnect", reply, 1, out, sizeof(out)) == -1);
-    assert(strcmp(out, "status=error reason=timeout") == 0);
+    EXPECT_TEXT_FROM(out, -1, "status=error reason=timeout", wait_for_action, sub, "disconnect", reply, 1);
 
     publish(pub, "rpc-reply", reply, accepted, sizeof(accepted) - 1);
     publish(pub, "drop", status, disconnected, sizeof(disconnected) - 1);
-    assert(wait_for_action(sub, "disconnect", reply, 1, out, sizeof(out)) == 0);
-    assert(strcmp(out, "accepted=1 state=disconnected") == 0);
+    EXPECT_TEXT_FROM(out, 0, "accepted=1 state=disconnected", wait_for_action, sub, "disconnect", reply, 1);
 
     publish(pub, "rpc-reply", reply, accepted, sizeof(accepted) - 1);
     publish(pub, "drop", status, pin, sizeof(pin) - 1);
-    assert(wait_for_action(sub, "connect", reply, 1, out, sizeof(out)) == 0);
-    assert(strcmp(out, "accepted=1 state=enter_pin pin=4321") == 0);
+    EXPECT_TEXT_FROM(out, 0, "accepted=1 state=enter_pin pin=4321", wait_for_action, sub, "connect", reply, 1);
 
     publish(pub, "rpc-reply", reply, rejected, sizeof(rejected) - 1);
-    assert(wait_for_action(sub, "connect", reply, 1, out, sizeof(out)) == -1);
-    assert(strcmp(out, "status=error reason=rejected") == 0);
+    EXPECT_TEXT_FROM(out, -1, "status=error reason=rejected", wait_for_action, sub, "connect", reply, 1);
 
     zmq_close(sub);
     zmq_close(pub);

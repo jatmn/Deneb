@@ -355,14 +355,11 @@ static void check_material_pages(void)
     assert(has_text(summary, "Current material: Generic PLA"));
     EXPECT_FLAG(page_message("material.import"), false, lv_obj_is_disabled(back) && lv_obj_is_disabled(forward));
     assert(!mkdir("profiles", 0700));
-    char path[80];
     /* Seventeen brands plus Generic and Ultimaker. Identical colors straddle a page break. */
-    for (unsigned i = 0; i <= 32; ++i) {
-        snprintf(path, sizeof(path), "profiles/%08x-0000-0000-0000-000000000001.json", i);
-        put_format(path, "wx", "{\"guid\":\"%08x-0000-0000-0000-000000000001\",\"version\":1,"
-                   "\"brand\":\"Sample%02u\",\"type\":\"PETG\",\"color\":\"Blue%02u\"}",
-                   i, i < 16 ? i : 16, i == 32 ? 31 : i);
-    }
+    for (unsigned i = 0; i <= 32; ++i)
+        write_profile("wx", fixture_text(64, "%08x-0000-0000-0000-000000000001", i), 1,
+                      fixture_text(16, "Sample%02u", i < 16 ? i : 16), "PETG",
+                      fixture_text(16, "Blue%02u", i == 32 ? 31 : i));
     catalog_present = true;
     fail_growth = true;
     EXPECT_CLICK(reload, !fail_growth && has_text(list, "Generic") && has_text(list, locale_get("material.memory")));
@@ -413,9 +410,7 @@ static void check_material_pages(void)
     assert(!has_text(list, warning) && !has_text(list, locale_get("material.memory")));
     catalog_present = false;
     CHECK_THEN(!setenv("PATH", old_path, 1) && !unlink("uci") && !unlink("selected-guid"), free(old_path));
-    for (unsigned i = 0; i <= 32; ++i) {
-        EXPECT_AFTER(snprintf(path, sizeof(path), "profiles/%08x-0000-0000-0000-000000000001.json", i), !unlink(path));
-    }
+    EXPECT_RANGE(unsigned, i, 0, 33, !unlink(fixture_text(80, "profiles/%08x-0000-0000-0000-000000000001.json", i)));
     AFTER_OK(rmdir("profiles"), screen_mgr_pop());
 }
 

@@ -357,7 +357,7 @@ static void print_lines(int lines)
 
 static void pause_job(void)
 {
-    FIXTURE_OUTPUT(char reply[256], !request("PAUSE", reply, sizeof(reply)));
+    FIXTURE_OUTPUT(char reply[256], !request("PAUSE", TEXT_BUFFER(reply)));
     c.paused = true;
     c.received = c.move_count = 0;
     c.lowest_travel = INFINITY;
@@ -372,7 +372,7 @@ static void pause_job(void)
 
 static void resume_job(void)
 {
-    FIXTURE_OUTPUT(char reply[256], !request("RESUME", reply, sizeof(reply)));
+    FIXTURE_OUTPUT(char reply[256], !request("RESUME", TEXT_BUFFER(reply)));
     c.received = 0;
 }
 
@@ -636,9 +636,9 @@ static void test_no_target(void)
     PAUSE_AND_WAIT();
     EXPECT_AFTER(check_pause(15, 0), svc.status.resume_needs_stop);
     int moves = c.move_count;
-    assert(request("RESUME", reply, sizeof(reply)) < 0 && strstr(reply, "Use Stop"));
+    assert(request("RESUME", TEXT_BUFFER(reply)) < 0 && strstr(reply, "Use Stop"));
     EXPECT_AFTER(RUN_STEPS(20, step()), c.move_count == moves && svc.status.state == DENEB_PRINT_STATE_PAUSED);
-    assert(!request("ABORT", reply, sizeof(reply)));
+    assert(!request("ABORT", TEXT_BUFFER(reply)));
     RUN_UNTIL(svc.status.state == DENEB_PRINT_STATE_IDLE);
     CHECK_THEN(c.move_count == moves && c.stop_count && c.bed_target == 0 && c.released, end());
 }
@@ -845,7 +845,7 @@ static bool trouble_at(trouble_t what, bool resuming, int n)
         } else if (what == STOP) {
             assert(svc.status.state != DENEB_PRINT_STATE_PRINTING);
             int moves = c.move_count;
-            assert(!request("ABORT", reply, sizeof(reply)));
+            assert(!request("ABORT", TEXT_BUFFER(reply)));
             RUN_UNTIL(svc.status.state == DENEB_PRINT_STATE_IDLE);
             assert(!svc.status.fault && c.stop_count == 1 && c.released);
             EXPECT_FLAG(c.nozzle_target == 0 && c.bed_target == 0, true, c.job_lines == lines && c.move_count == moves);
@@ -858,7 +858,7 @@ static bool trouble_at(trouble_t what, bool resuming, int n)
     } else if (c.fd < 0) {
         /* Closed right after the last reply: the step itself is complete,
          * and the next command finds out. */
-        EXPECT_RESULT(c.job_lines, lines, !request("ABORT", reply, sizeof(reply)));
+        EXPECT_RESULT(c.job_lines, lines, !request("ABORT", TEXT_BUFFER(reply)));
         RUN_UNTIL(svc.status.state == DENEB_PRINT_STATE_ERROR);
         check_fault(lines);
     } else if (hit) {
@@ -918,11 +918,11 @@ static void test_parked(void)
 {
     char reply[256];
     for (int i = 0; i < 3; i++) {
-        EXPECT_AFTER(begin_fault_pause(), request("PAUSE", reply, sizeof(reply)) < 0);
-        assert(request("RESUME", reply, sizeof(reply)) < 0);
+        EXPECT_AFTER(begin_fault_pause(), request("PAUSE", TEXT_BUFFER(reply)) < 0);
+        assert(request("RESUME", TEXT_BUFFER(reply)) < 0);
         RUN_UNTIL(svc.status.state == DENEB_PRINT_STATE_PAUSED);
         int lines = c.job_lines, moves = c.move_count;
-        assert(!request("PAUSE", reply, sizeof(reply)));
+        assert(!request("PAUSE", TEXT_BUFFER(reply)));
         FOR_EACH_TEXT(refused_input,
             "GCODE<[\"M104 S200\"]", "GCODE<[\"M140 S0\"]", "GCODE<[\"G28\"]",
             "GCODE<[\"G0 X50\"]", "GCODE<[\"M221 S50\"]"
@@ -935,12 +935,12 @@ static void test_parked(void)
             RUN_UNTIL(svc.status.state == DENEB_PRINT_STATE_ERROR);
             check_fault(lines);
         } else if (i == 1) {
-            AFTER_OK(close(c.fd), EXPECT_AFTER(c.fd = -1, !request("ABORT", reply, sizeof(reply))));
+            AFTER_OK(close(c.fd), EXPECT_AFTER(c.fd = -1, !request("ABORT", TEXT_BUFFER(reply))));
             RUN_UNTIL(svc.status.state == DENEB_PRINT_STATE_ERROR);
             check_fault(lines);
         } else {
-            EXPECT_AFTER(resume_job(), request("PAUSE", reply, sizeof(reply)) < 0);
-            CHECK_THEN(request("RESUME", reply, sizeof(reply)) < 0, wait_resumed());
+            EXPECT_AFTER(resume_job(), request("PAUSE", TEXT_BUFFER(reply)) < 0);
+            CHECK_THEN(request("RESUME", TEXT_BUFFER(reply)) < 0, wait_resumed());
         }
         end();
     }

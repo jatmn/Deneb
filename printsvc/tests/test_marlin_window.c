@@ -12,7 +12,7 @@ static void observe(deneb_marlin_window_t *w, const char *record)
 static void expect(deneb_marlin_window_t *w, deneb_probe_t probe, const char *expected)
 {
     char output[DENEB_PROBE_BYTES] = "old";
-    assert(deneb_marlin_window_frame(w, probe, output, sizeof(output)) == strlen(expected));
+    assert(deneb_marlin_window_frame(w, probe, TEXT_BUFFER(output)) == strlen(expected));
     assert(!strcmp(output, expected));
 }
 
@@ -104,7 +104,7 @@ static void boundaries(void)
     expect(&w, DENEB_PROBE_M114, "");
     w = deneb_marlin_window_begin(INT32_MAX);
     char tiny[8] = "old";
-    assert(!deneb_marlin_window_frame(&w, DENEB_PROBE_M115, tiny, sizeof(tiny)) && !tiny[0]);
+    assert(!deneb_marlin_window_frame(&w, DENEB_PROBE_M115, TEXT_BUFFER(tiny)) && !tiny[0]);
     expect(&w, (deneb_probe_t)105, "");
     expect(&w, DENEB_PROBE_M115, "N2147483647 M115*28\n");
     expect_after_record(&w, "ok N2147483647 P15 B3", DENEB_PROBE_M115, ""); /* No implicit wrap or line reset. */

@@ -58,9 +58,9 @@ static int action(const char *name, int target)
 {
     char payload[128], frame[160];
     fake_now_ms++; /* every request has its own time */
-    assert(!deneb_material_payload(payload, sizeof(payload), name, target,
+    assert(!deneb_material_payload(TEXT_BUFFER(payload), name, target,
                                    (int)svc.status.head_t_set, deneb_manual_request_now()));
-    assert(deneb_command_format_raw(DENEB_COMMAND_VERB_MACRO, payload, frame, sizeof(frame)) > 0);
+    assert(deneb_command_format_raw(DENEB_COMMAND_VERB_MACRO, payload, TEXT_BUFFER(frame)) > 0);
     return submit(frame);
 }
 

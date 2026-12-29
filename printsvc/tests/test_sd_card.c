@@ -636,10 +636,10 @@ static void stop_during_read(deneb_print_service_t *svc, const deneb_command_t *
     char reply[128], ready;
     assert(!pipe(admission_pipe) && !pipe(read_ready));
     atomic_store(&stall_size, read_size);
-    CHECK_DURING_WAIT(deneb_job_control_accept(svc, cmd, reply, sizeof(reply)), 1000,
+    CHECK_DURING_WAIT(deneb_job_control_accept(svc, cmd, TEXT_BUFFER(reply)), 1000,
                       strstr(reply, "previous file check still stopping"));
     EXPECT_FLAG(svc->job_check, true, read(read_ready[0], &ready, 1) == 1 && deneb_background_action_running(SD_LOCK));
-    assert(!deneb_job_control_abort(svc, reply, sizeof(reply)));
+    assert(!deneb_job_control_abort(svc, TEXT_BUFFER(reply)));
     /* No data or EOF arrives before cancellation releases the card. */
     SLEEP_WHILE(deneb_background_action_running(SD_LOCK), 1000);
     assert(!close(admission_pipe[0]) && !close(admission_pipe[1]));
@@ -652,10 +652,10 @@ static void check_job(void)
     FIXTURE_INIT(deneb_print_service_t, svc, deneb_print_service_init);
     char reply[128];
     deneb_command_t cmd = {.type = DENEB_COMMAND_JOB, .file = "test.gcode"};
-    EXPECT_NEGATIVE(accept_small(&svc, &cmd, reply, sizeof(reply)), !deneb_background_action_running(SD_LOCK)); /* open failure */
+    EXPECT_NEGATIVE(accept_small(&svc, &cmd, TEXT_BUFFER(reply)), !deneb_background_action_running(SD_LOCK)); /* open failure */
 
     /* Linux opens a directory read-only, then fails the metadata read. */
-    EXPECT_RESULT(mkdir(cmd.file, 0700), 0, accept_small(&svc, &cmd, reply, sizeof(reply)) < 0);
+    EXPECT_RESULT(mkdir(cmd.file, 0700), 0, accept_small(&svc, &cmd, TEXT_BUFFER(reply)) < 0);
     EXPECT_FLAG(strstr(reply, "failed to read print job file"), true, svc.status.error.code == DENEB_ERROR_STORAGE);
     assert(!svc.job_active && !svc.job_prepare_stage && !svc.heater_wait.active);
     assert(svc.status.state == DENEB_PRINT_STATE_IDLE && svc.job_stream.fd == -1);
@@ -664,7 +664,7 @@ static void check_job(void)
 
     /* Admission refusal and Stop during a longer scan both release the
      * shared card lease without sending a job or cleanup command. */
-    EXPECT_AFTER(put(cmd.file, "G1 X1\nG10\n"), accept_small(&svc, &cmd, reply, sizeof(reply)) < 0);
+    EXPECT_AFTER(put(cmd.file, "G1 X1\nG10\n"), accept_small(&svc, &cmd, TEXT_BUFFER(reply)) < 0);
     assert(!strcmp(svc.status.error.detail, "unsupported G-code G10 on line 2"));
     CHECK_THEN(!deneb_background_action_running(SD_LOCK), put_format(cmd.file, "w", ";%32768s\nG11\n", ""));
     stop_during_read(&svc, &cmd, 4096); /* metadata */
@@ -673,7 +673,7 @@ static void check_job(void)
     put_format(ufp.file, "w", ";%70000s\nM105\n", "");
     stop_during_read(&svc, &ufp, 66000); /* heap-backed ZIP tail */
     assert(!unlink(ufp.file));
-    CHECK_DURING_WAIT(deneb_job_control_accept(&svc, &cmd, reply, sizeof(reply)), 1000,
+    CHECK_DURING_WAIT(deneb_job_control_accept(&svc, &cmd, TEXT_BUFFER(reply)), 1000,
                       strstr(reply, "previous file check still stopping"));
     while (svc.job_check) {
         deneb_print_service_poll_job(&svc);
@@ -684,13 +684,13 @@ static void check_job(void)
 
     /* An ordinary readable job without optional metadata is still valid. */
     put(cmd.file, "; fixture\nG1 X1\n");
-    EXPECT_AFTER(identity(CID, 'b'), accept_small(&svc, &cmd, reply, sizeof(reply)) < 0);
+    EXPECT_AFTER(identity(CID, 'b'), accept_small(&svc, &cmd, TEXT_BUFFER(reply)) < 0);
     assert(!svc.job_active && strstr(reply, "storage unavailable"));
-    EXPECT_AFTER(identity(CID, 'a'), !accept_small(&svc, &cmd, reply, sizeof(reply)));
+    EXPECT_AFTER(identity(CID, 'a'), !accept_small(&svc, &cmd, TEXT_BUFFER(reply)));
     assert(svc.job_active && deneb_background_action_running(SD_LOCK));
     EXPECT_AFTER(svc.status.fault = 1, deneb_print_service_poll_job(&svc) < 0);
     CHECK_THEN(!deneb_background_action_running(SD_LOCK), deneb_print_service_close(&svc));
-    EXPECT_AFTER(deneb_print_service_init(&svc), !accept_small(&svc, &cmd, reply, sizeof(reply)));
+    EXPECT_AFTER(deneb_print_service_init(&svc), !accept_small(&svc, &cmd, TEXT_BUFFER(reply)));
     EXPECT_AFTER(deneb_print_service_close(&svc), !deneb_background_action_running(SD_LOCK));
 }
 

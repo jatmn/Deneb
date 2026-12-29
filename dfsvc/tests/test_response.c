@@ -126,12 +126,12 @@ static void test_local_http(void)
     };
     pid_t pid = serve_replies(replies, sizeof(replies) / sizeof(replies[0]));
     char out[64];
-    EXPECT_RESULT(local_api_request("GET", STATUS, NULL, out, sizeof(out)), 200, strcmp(out, "\"idle\"") == 0);
-    EXPECT_RESULT(local_api_request("PUT", ACTION, "resume", out, sizeof(out)), 409, strcmp(out, "conflict") == 0);
+    EXPECT_TEXT_FROM(out, 200, "\"idle\"", local_api_request, "GET", STATUS, NULL);
+    EXPECT_TEXT_FROM(out, 409, "conflict", local_api_request, "PUT", ACTION, "resume");
     assert(local_api_request("GET", STATUS, NULL, out, 1) == 204 && !out[0]);
     EXPECT_RESULT(local_api_request("GET", STATUS, NULL, out, 8), 200, strcmp(out, "1234567") == 0);
     assert(local_api_request("GET", STATUS, NULL, out, 8) == -1 && !out[0]);
-    CHECK_THEN(local_api_request("GET", STATUS, NULL, out, sizeof(out)) == -1 && !out[0], finish_replies(pid));
+    CHECK_THEN(local_api_request("GET", STATUS, NULL, TEXT_BUFFER(out)) == -1 && !out[0], finish_replies(pid));
 }
 
 static void test_coalesced_reply(bool close_writer)
@@ -349,8 +349,7 @@ static void test_masked_frames(void)
     fail_after = sizeof(captured);
     FOR_FIXTURE_ROWS(i, lengths, (const size_t), 0, 125, 126, 8191, 65535) {
         size_t length = lengths[i];
-        for (size_t j = 0; j < length; j++)
-            text[j] = (char)('a' + j % 26);
+        RUN_SLICE(size_t, j, text, 0, length, text[j] = (char)('a' + j % 26));
         text[length] = '\0';
         EXPECT_AFTER(capture_size = largest_write = 0, ws_send_text(&ws, text) == 0);
         size_t mask_offset = length < 126 ? 2 : 4;
@@ -380,8 +379,7 @@ static const char *check_action_status(bool success)
         mask = 4;
     }
     FIXTURE_OUTPUT(static char response[256], len < sizeof(response) && capture_size == len + mask + 4);
-    for (size_t j = 0; j < len; ++j)
-        response[j] = (char)(captured[mask + 4 + j] ^ captured[mask + j % 4]);
+    RUN_SLICE(size_t, j, response, 0, len, response[j] = (char)(captured[mask + 4 + j] ^ captured[mask + j % 4]));
     EXPECT_AFTER(response[len] = 0, strstr(response, success ? "\"status\":\"success\"" : "\"status\":\"failed\""));
     return response;
 }
@@ -391,7 +389,7 @@ static void check_update_rpc(void *peer)
     zmq_msg_t message;
     EXPECT_RESULT(zmq_msg_init(&message), 0, zmq_msg_recv(&message, peer, 0) > 0 && zmq_msg_more(&message));
     char action[32] = "", source[32] = "", target[96] = "";
-    EXPECT_RESULT(read_key_parts(&message, action, sizeof(action), source, sizeof(source), target, sizeof(target)), 0,
+    EXPECT_RESULT(read_key_parts(&message, TEXT_BUFFER(action), TEXT_BUFFER(source), TEXT_BUFFER(target)), 0,
         !strcmp(action, "rpc-request") && !strcmp(source, "connector"));
     assert(strstr(target, "coordinator::digitalfactory::handling@execute|D") == target);
     assert(zmq_msg_recv(&message, peer, 0) > 0 && !zmq_msg_more(&message));
@@ -509,8 +507,7 @@ static void test_printer_rename(void)
     /* Success, a failure after the first package was saved, then a failed
      * live hostname change. */
     for (int i = 0; i < 3; ++i) {
-        for (int j = 0; j < 3; ++j)
-            put(packages[j], "old\n");
+        RUN_TABLE(j, packages, put(packages[j], "old\n"));
         assert(!setenv("FAIL_COMMIT", i == 1 ? "system" : "", 1));
         fail_hostname = i == 2;
         strcpy(running_name, "Before");

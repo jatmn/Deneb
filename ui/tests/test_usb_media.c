@@ -957,11 +957,9 @@ static void check_material_import(void)
     /* The catalog limit, through one reply of the full size. */
     assert(!system("rm -rf -- a.xml.fdm_material sub d1 .hidden.xml notes.txt"));
     assert(!mkdir("many", 0700));
-    for (int i = 0; i <= USB_IMPORT_MATERIAL_LIMIT; ++i) {
-        char name[48], guid[40];
-        snprintf(name, sizeof(name), "many/%03d.xml", i);
-        put_profile(name, fixture_format(guid, "%08x-0000-4000-8000-000000000000", i + 1), 1, "");
-    }
+    for (int i = 0; i <= USB_IMPORT_MATERIAL_LIMIT; ++i)
+        put_profile(fixture_text(48, "many/%03d.xml", i),
+                    fixture_text(40, "%08x-0000-4000-8000-000000000000", (unsigned)i + 1), 1, "");
     assert(usb_import_materials(&reply) == USB_IMPORT_OK);
     assert(reply.count == USB_IMPORT_MATERIAL_LIMIT && reply.refused == 1 && !material_pending);
 

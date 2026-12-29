@@ -158,6 +158,18 @@ static inline int reply_clock_ms(struct timespec *out, int64_t ms)
     REQUIRE_FIXTURE_ARRAY(table); \
     EXPECT_RANGE(size_t, index, 0, sizeof(table) / sizeof((table)[0]), check); \
 } while (0)
+/* A reply or a partial exchange may account for only part of the
+ * fixture array. Check each index before using it, including on replay
+ * when a step can change the count. A signed stop can mean no replies. */
+#define RUN_SLICE(type, index, table, first, stop, action) do { \
+    REQUIRE_FIXTURE_ARRAY(table); \
+    for (type index = (first); index < (stop); ++index) { \
+        FAIL_FIXTURE_IF((uintmax_t)index >= sizeof(table) / sizeof((table)[0]), \
+                        "%s index %ju outside fixture\n", #table, (uintmax_t)index); \
+        action; \
+    } \
+} while (0)
+
 #define RUN_TABLE(index, table, action) do { \
     REQUIRE_FIXTURE_ARRAY(table); \
     for (size_t index = 0; index < sizeof(table) / sizeof((table)[0]); ++index) \
@@ -468,10 +480,28 @@ checked_text(char *out, size_t size, const char *format, ...)
 #define COPY_RECORD(array, data, size, last) FIXTURE_RECORD(memcpy, array, data, size, last)
 #define FILL_RECORD(array, byte, size, last) FIXTURE_RECORD(memset, array, byte, size, last)
 
+/* Pass an entire text destination to a host call. Selecting an array
+ * type here prevents sizeof(pointer) from silently shortening a record.
+ * Tests of a smaller limit still pass the explicit size. */
+#define TEXT_BUFFER(array) (array), _Generic(&(array), char (*)[]: sizeof(array))
+
+/* Check for a terminator before comparing text from a call.
+ * Keep the return code separate from the expected contents. */
+#define EXPECT_TEXT_RESULT(out, result, expected, call) do { \
+    EXPECT_RESULT(call, result, memchr(out, '\0', sizeof(out))); \
+    EXPECT_TEXT_EQ(out, expected); \
+} while (0)
+#define EXPECT_TEXT_FROM(out, result, expected, reader, ...) \
+    EXPECT_TEXT_RESULT(out, result, expected, reader(__VA_ARGS__, TEXT_BUFFER(out)))
+#define EXPECT_TEXT_AFTER(out, expected, writer, ...) do { \
+    EXPECT_AFTER(writer(__VA_ARGS__, TEXT_BUFFER(out)), memchr(out, '\0', sizeof(out))); \
+    EXPECT_TEXT_EQ(out, expected); \
+} while (0)
+
 /* Scratch text lives until the end of the calling block. Use fixture_format
  * for existing arrays, including fields that must be updated in place. */
 #define fixture_text(size, ...) checked_text((char[size]){0}, (size), __VA_ARGS__)
-#define fixture_format(array, ...) checked_text((array), sizeof(array), __VA_ARGS__)
+#define fixture_format(array, ...) checked_text(TEXT_BUFFER(array), __VA_ARGS__)
 
 /* Input strings must fit in the actual array before the event reads
  * them. In particular do not run a refusal test on a truncated request. */
@@ -493,7 +523,7 @@ static inline int fixture_count(int length, size_t size)
 }
 
 #define fixture_length(array, ...) \
-    fixture_count(snprintf((array), sizeof(array), __VA_ARGS__), sizeof(array))
+    fixture_count(snprintf(TEXT_BUFFER(array), __VA_ARGS__), sizeof(array))
 
 /* Build a nonempty record in the caller's array. Keep the checked byte
  * count when the peer will send or compare exactly that much data. */

@@ -464,8 +464,7 @@ static void run_prime(size_t nozzle)
     deneb_gcode_rewrite_t prime;
     float ratio = strtof(deneb_print_profile_nozzle_choice(nozzle)->size, NULL) / 0.4f;
     assert(deneb_gcode_rewrite_special("G280", ratio, &prime) == 1 && prime.count == 13);
-    for (size_t i = 0; i < prime.count; i++)
-        run(prime.commands[i]);
+    RUN_SLICE(size_t, i, prime.commands, 0, prime.count, run(prime.commands[i]));
 }
 
 /* The prime feeds on its way from Z2 to Z6, then pulls 6.5 mm back higher up,
@@ -636,9 +635,8 @@ static void test_tracker(void)
         t = (deneb_position_tracker_t){0};
         for (int job = 0; job < 2; job++) {
             deneb_position_tracker_start_job(&t);
-            for (size_t p = 0; p < sizeof(prepare) / sizeof(*prepare); p++) {
-                CHECK_THEN(!deneb_position_tracker_trusted(&t), deneb_position_tracker_sent(&t, prepare[p]));
-            }
+            RUN_TABLE(p, prepare,
+                CHECK_THEN(!deneb_position_tracker_trusted(&t), deneb_position_tracker_sent(&t, prepare[p])));
             FIXTURE_RESULT(bool trusted, !job || cases[i].next_job, deneb_position_tracker_trusted(&t) == trusted);
             if (!job) {
                 deneb_position_tracker_sent(&t, cases[i].line);
@@ -664,9 +662,7 @@ static void test_tracker(void)
         }
         deneb_position_tracker_sent(&t, cleared[i].set);
         deneb_position_tracker_sent(&t, "G0 X105 Y0 Z1");
-        for (size_t p = 0; p < sizeof(undo) / sizeof(*undo); p++) {
-            CHECK_THEN(!deneb_position_tracker_trusted(&t), deneb_position_tracker_sent(&t, undo[p]));
-        }
+        RUN_TABLE(p, undo, CHECK_THEN(!deneb_position_tracker_trusted(&t), deneb_position_tracker_sent(&t, undo[p])));
         assert(deneb_position_tracker_trusted(&t) == cleared[i].ends);
     }
 }

@@ -366,16 +366,10 @@ static bool uci_called(const char *operation, const char *package)
     return uci_log_matches(true, (const char *[]){line, NULL});
 }
 
-static void read_store(const char *directory, const char *package, char text[1024])
-{
-    read_fixture_text(fixture_text(64, "%s/%s", directory, package), text, 1023);
-}
-
 static void expect_store(const char *package, const char *saved, const char *staged)
 {
-    char text[1024];
-    EXPECT_AFTER(read_store("config", package, text), !strcmp(text, saved));
-    EXPECT_AFTER(read_store("staged", package, text), !strcmp(text, staged));
+    EXPECT_FILE_TEXT(fixture_text(64, "config/%s", package), 1023, saved);
+    EXPECT_FILE_TEXT(fixture_text(64, "staged/%s", package), 1023, staged);
 }
 
 /* Fail to save each package in turn, then to change the running name. The
@@ -388,7 +382,7 @@ static void check_failed_save(void (*import)(lv_event_t *), const char *key,
     bool named = !strcmp(packages[0], "ultimaker");
     assert(count <= 4 && !strcmp(running_name, "fixture"));
     for (size_t i = 0; i < count; i++)
-        read_store("config", packages[i], before[i]);
+        read_fixture_text(fixture_text(64, "config/%s", packages[i]), before[i], 1023);
     for (size_t failed = 0; failed < count + named; failed++) {
         fail_hostname = failed == count;
         if (!fail_hostname) {
@@ -450,10 +444,8 @@ int main(void)
     assert(!mkdir("config", 0700) && !mkdir("staged", 0700));
     char saved[4][32], staged[4][32];
     for (size_t i = 0; i < 4; i++) {
-        snprintf(saved[i], sizeof(saved[i]), "config/%s", packages[i]);
-        snprintf(staged[i], sizeof(staged[i]), "staged/%s", packages[i]);
-        put(saved[i], "installed\n");
-        put(staged[i], "");
+        put(fixture_format(saved[i], "config/%s", packages[i]), "installed\n");
+        put(fixture_format(staged[i], "staged/%s", packages[i]), "");
     }
     assert(setenv("PATH", ".", 1) == 0);
     put("wifi.txt", "ssid=Fixture Network\npassword=Bob's $guest key\ncountry=ca\n");
@@ -500,7 +492,7 @@ int main(void)
     /* Neither a preexisting interface edit nor one staged during the reset
      * should be saved or discarded by the touchscreen. */
     char before[1024], after[1024];
-    read_store("config", "network", before);
+    read_fixture_text("config/network", before, 1023);
     const char edit[] = EXPECTED_ETH ".metric=7\n";
     for (int concurrent = 0; concurrent <= 1; ++concurrent) {
         AFTER_OK(unlink("uci-calls"), put(concurrent ? "concurrent" : "staged/network", edit));
@@ -533,7 +525,7 @@ int main(void)
     AFTER_OK(unlink("uci-calls"), start(reset_eth_cb));
     reset_eth_cb(NULL); /* A second tap cannot replace the pending job. */
     finish("Ethernet reset to DHCP");
-    EXPECT_AFTER(read_store("config", "network", after), strstr(after, EXPECTED_ETH ".proto=dhcp\n"));
+    EXPECT_AFTER(read_fixture_text("config/network", after, 1023), strstr(after, EXPECTED_ETH ".proto=dhcp\n"));
     assert(!eth_setup_is_static());
     EXPECT_AFTER(eth_setup_get_status(status, sizeof(status)), !strcmp(status, "wire (DHCP)"));
     expect_uci_call("2|set|" EXPECTED_ETH ".hostname=\n");
@@ -548,7 +540,7 @@ int main(void)
     put("eth.txt", "ip=192.0.2.81\n");
     run_action(import_eth_cb, "New Ethernet 192.0.2.81");
     DRIVE_VALUE(fail_network_reload, true, run_action(reset_eth_cb, "Ethernet saved. Network restart failed."));
-    EXPECT_AFTER(read_store("config", "network", after), strstr(after, EXPECTED_ETH ".proto=dhcp\n"));
+    EXPECT_AFTER(read_fixture_text("config/network", after, 1023), strstr(after, EXPECTED_ETH ".proto=dhcp\n"));
     assert(!eth_setup_is_static());
     fail_network_reload = false;
 

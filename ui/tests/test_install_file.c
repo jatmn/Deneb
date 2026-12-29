@@ -105,12 +105,11 @@ static enum install_file_kind classify_named(const char *name, const struct inst
 static void expect(const char *name, enum install_file_kind identified, enum install_file_kind final)
 {
     enum install_file_kind kind = identify_from(name, -1);
-    if (kind != identified)
-        fprintf(stderr, "%s: identified %s\n", name, install_file_kind_name(kind));
-    CHECK_THEN(kind == identified, kind = classify_named(name, &trusted, NULL));
-    if (kind != final)
-        fprintf(stderr, "%s: classified %s\n", name, install_file_kind_name(kind));
-    assert(kind == final);
+    FAIL_FIXTURE_IF(kind != identified, "%s: identified %s, expected %s\n", name,
+                    install_file_kind_name(kind), install_file_kind_name(identified));
+    kind = classify_named(name, &trusted, NULL);
+    FAIL_FIXTURE_IF(kind != final, "%s: classified %s, expected %s\n", name,
+                    install_file_kind_name(kind), install_file_kind_name(final));
 }
 
 static void store(const char *name)
@@ -172,16 +171,15 @@ static void check_deneb(void)
     EXPECT_AFTER(verify_calls = 0, identify_from("update.deneb", -1) == INSTALL_FILE_DENEB_UNVERIFIED && !verify_calls);
 
     /* Damage anywhere in the signed bytes, including metadata digits. */
-    size_t offsets[] = {0, 40, 64, 100, blob.size - 81, blob.size - 76, blob.size - 72, blob.size - 1};
-    unsigned char *original = fixture_alloc(blob.size);
-    memcpy(original, blob.data, blob.size);
-    for (size_t i = 0; i < sizeof(offsets) / sizeof(*offsets); ++i) {
-        blob.data[offsets[i]] ^= 1;
+    FOR_FIXTURE_ROWS(i, offsets, (const size_t),
+        0, 40, 64, 100, blob.size - 81, blob.size - 76, blob.size - 72, blob.size - 1,
+    ) {
+        unsigned char *byte = &blob.data[offsets[i]];
+        *byte ^= 1;
         EXPECT_AFTER(store("damaged.deneb"), classify_named("damaged.deneb", &trusted, NULL) ==
                      (offsets[i] == blob.size - 72 ? INSTALL_FILE_UNKNOWN : INSTALL_FILE_DENEB_BAD_SIGNATURE));
-        memcpy(blob.data, original, blob.size);
+        *byte ^= 1;
     }
-    free(original);
 
     /* An unsigned envelope with an absurd length still fails on its
      * signature first. Nothing else is parsed. */
@@ -307,9 +305,7 @@ static void check_profile(void)
         " \"compat_version\":\"1.0\", \"metadata_version\":\"1.1\", \"n\": [1, {\"a\": null}]}",
     ) {
         const char *reason = profile_reason(valid[i]);
-        if (reason)
-            fprintf(stderr, "profile %zu: %s\n", i, reason);
-        assert(!reason);
+        FAIL_FIXTURE_IF(reason, "profile %zu: %s\n", i, reason);
     }
     FOR_FIXTURE_ROWS(i, refused, (static const char *const),
         /* Required members only inside a string or a nested object. */
@@ -325,9 +321,8 @@ static void check_profile(void)
         "[]",
     ) {
         const char *reason = profile_reason(refused[i]);
-        if (!reason || strcmp(reason, "printer profile required"))
-            fprintf(stderr, "refused profile %zu: %s\n", i, reason ? reason : "accepted");
-        assert(reason && !strcmp(reason, "printer profile required"));
+        FAIL_FIXTURE_IF(!reason || strcmp(reason, "printer profile required"),
+                        "refused profile %zu: %s\n", i, reason ? reason : "accepted");
     }
 }
 

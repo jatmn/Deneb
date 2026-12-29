@@ -33,7 +33,7 @@ static inline void init_with_controller(deneb_print_service_t *svc, int fd)
 /* All callers here pass a local reply array. Tests of an explicit
  * capacity use the underlying entry point directly. */
 #define IPC_REPLY(service, frame, buffer) \
-    deneb_printsvc_ipc_handle_frame((service), (frame), (buffer), sizeof(buffer))
+    deneb_printsvc_ipc_handle_frame((service), (frame), TEXT_BUFFER(buffer))
 
 static inline int reply_result(const char *reply)
 {

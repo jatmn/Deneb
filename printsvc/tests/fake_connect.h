@@ -325,7 +325,7 @@ static void fake_take(fake_connect_t *f, const char *line)
     bool slow = fake_waits(line);
     if (slow && f->moving)
         fake_arrive(f);
-    fake_run(f, line, report, sizeof(report));
+    fake_run(f, line, TEXT_BUFFER(report));
     if (slow && !f->stopped)
         fake_arrive(f);
     SAMPLE_WHEN(slow ? f->takes : f->each, f->busy_until, fake_now_ms + (slow ? f->takes : f->each));

@@ -525,8 +525,7 @@ static void expect_part_routes(bool nozzle, bool bed)
     READ_STATUS_SNAPSHOT(response);
     for (size_t i = 0; i < 2; ++i) {
         CHECK_THEN(formats[i](&response, part, sizeof(part)) > 0, expect_missing_flags(part, nozzle, false));
-        assert(deneb_printer_status_response_format_um_hotend(&response, (int)i, part,
-                                                              sizeof(part)) > 0);
+        assert(deneb_printer_status_response_format_um_hotend(&response, (int)i, TEXT_BUFFER(part)) > 0);
         expect_missing_flags(part, nozzle, false);
     }
 }
@@ -553,7 +552,7 @@ static void test_missing_readings(void *pub, uint64_t *previous)
         publish_complete(pub, temps, samples[i].fields);
         READ_STATUS_SNAPSHOT(response);
         response.profile.nozzle_id = "0.4";
-        assert(deneb_printer_status_response_format_um_root(&response, rest, sizeof(rest)) > 0);
+        assert(deneb_printer_status_response_format_um_root(&response, TEXT_BUFFER(rest)) > 0);
         EXPECT_FRAGMENTS(rest, "\"bed\":{\"temperature\":{\"current\":0.0,",
             "\"hotend\":{\"id\":\"0.4\",\"serial\":\"\",\"temperature\":{\"current\":0.0,");
         expect_missing_flags(next_event(previous, __func__), nozzle, bed);
@@ -590,7 +589,7 @@ static void test_job_warning(void *pub, uint64_t *previous)
         publish_complete(pub, "\"req\":\"PREPARE\"", samples[i].fields);
         const char *event = next_event(previous, __func__);
         READ_STATUS_SNAPSHOT(response);
-        int n = deneb_printer_status_response_format_um_root(&response, rest, sizeof(rest));
+        int n = deneb_printer_status_response_format_um_root(&response, TEXT_BUFFER(rest));
         assert(n > 0 && (size_t)n == strlen(rest));
         FOR_EACH_TEXT(view, event + strlen("data: "), rest)
             expect_string(view, "job_warning", 128, samples[i].visible ? state.job_warning : NULL);
@@ -615,11 +614,11 @@ static void test_long_status_event(void *pub, uint64_t *previous)
     char file_json[256], firmware_json[128], machine_json[32];
     memset(filename, '"', sizeof(filename) - sizeof(".gcode"));
     memcpy(filename + sizeof(filename) - sizeof(".gcode"), ".gcode", sizeof(".gcode"));
-    fill_quotes(firmware, sizeof(firmware));
-    fill_quotes(machine, sizeof(machine));
-    deneb_json_escape_string(filename, file_json, sizeof(file_json));
-    deneb_json_escape_string(firmware, firmware_json, sizeof(firmware_json));
-    deneb_json_escape_string(machine, machine_json, sizeof(machine_json));
+    fill_quotes(TEXT_BUFFER(firmware));
+    fill_quotes(TEXT_BUFFER(machine));
+    deneb_json_escape_string(filename, TEXT_BUFFER(file_json));
+    deneb_json_escape_string(firmware, TEXT_BUFFER(firmware_json));
+    deneb_json_escape_string(machine, TEXT_BUFFER(machine_json));
 
     FIXTURE_LINE(frame, 1536,
         "10001<{\"file\":\"%s\",\"firmware\":\"%s\",\"machineType\":\"%s\","
@@ -647,7 +646,7 @@ static void test_long_status_event(void *pub, uint64_t *previous)
     READ_STATUS_SNAPSHOT(response);
     response.profile.material_guid = DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID;
     char rest[DENEB_PRINTER_ROOT_CAP];
-    int bytes = deneb_printer_status_response_format_um_root(&response, rest, sizeof(rest));
+    int bytes = deneb_printer_status_response_format_um_root(&response, TEXT_BUFFER(rest));
     assert(bytes >= 2048 && (size_t)bytes == strlen(rest));
     EXPECT_FRAGMENTS(rest, "\"nozzle_temp_missing\":true,", "\"bed_temp_missing\":true,");
     expect_string(rest, "error_detail", 128, filename);
@@ -689,7 +688,7 @@ static void check_cluster_job(void *pub, const char *req, const char *extra, con
         return;
     assert(!strcmp(plain.state, strcmp(expected, "paused") ? "printing" : "paused"));
     assert(deneb_print_job_summary_format_cluster_active_response(&job, "11111111-2222-4333-8aaa-bbbbbbbbbbbb",
-                                                                  "2026-01-01T00:00:00.000Z", json, sizeof(json)) > 0);
+                                                                  "2026-01-01T00:00:00.000Z", TEXT_BUFFER(json)) > 0);
     EXPECT_AFTER(snprintf(field, sizeof(field), "\"status\":\"%s\"", expected), strstr(json, field));
 }
 
@@ -730,11 +729,11 @@ static void test_worst_case_status_event(void)
     deneb_print_backend_route_t saved_route = backend_route;
     char url[256] = "", route[256], event[STATUS_EVENT_CAP];
 
-    fill_quotes(state.filename, sizeof(state.filename));
-    fill_quotes(state.firmware, sizeof(state.firmware));
-    fill_quotes(state.machine_type, sizeof(state.machine_type));
+    fill_quotes(TEXT_BUFFER(state.filename));
+    fill_quotes(TEXT_BUFFER(state.firmware));
+    fill_quotes(TEXT_BUFFER(state.machine_type));
     state.nozzle_temp_cur = state.nozzle_temp_set = -FLT_MAX;
-    fill_quotes(state.job_material, sizeof(state.job_material));
+    fill_quotes(TEXT_BUFFER(state.job_material));
     state.bed_temp_cur = state.bed_temp_set = state.topcap_temp_cur = -FLT_MAX;
     state.pos_x = state.pos_y = state.pos_z = state.progress = -FLT_MAX;
     state.nozzle_temp_missing = state.bed_temp_missing = state.print_interrupted = true;
@@ -761,9 +760,9 @@ static void test_worst_case_status_event(void)
     /* Pad the route URL until the route fields fill their 255-byte buffer. */
     backend_route.status_url = url;
     backend_route.command_url = "";
-    int base = deneb_print_backend_route_json_fields(&backend_route, route, sizeof(route));
+    int base = deneb_print_backend_route_json_fields(&backend_route, TEXT_BUFFER(route));
     CHECK_THEN(base > 0 && base < 255, memset(url, 'u', (size_t)(255 - base)));
-    assert(deneb_print_backend_route_json_fields(&backend_route, route, sizeof(route)) == 255);
+    assert(deneb_print_backend_route_json_fields(&backend_route, TEXT_BUFFER(route)) == 255);
 
     ++status_revision;
     const char *wire = checked_event(NULL, false, __func__);
@@ -772,7 +771,7 @@ static void test_worst_case_status_event(void)
     }
 
     assert(!strcmp(backend_zmq_get_status_label(), DENEB_PRINT_PHASE_NAME_PRE_PRINT));
-    fill_quotes(state.job_warning, sizeof(state.job_warning));
+    fill_quotes(TEXT_BUFFER(state.job_warning));
     size_t len = serialize_status_event(event);
     EXPECT_FLAG(len > 0 && len == strlen(event), true, !strcmp(event + len - 3, "}\n\n"));
     if (strstr(event, "\"job_warning\"")) {
@@ -786,11 +785,11 @@ static void test_worst_case_status_event(void)
     EXPECT_FLAG(strstr(event, "\"print_interrupted\":true,"), true, !strstr(event, "\"diagnostics\""));
     state.has_error = true;
     printer_state_t previous = state;
-    EXPECT_AFTER(fill_quotes(state.error_detail, sizeof(state.error_detail)), status_fields_changed(&previous));
+    EXPECT_AFTER(fill_quotes(TEXT_BUFFER(state.error_detail)), status_fields_changed(&previous));
     previous = state;
-    EXPECT_AFTER(fill_quotes(state.error_key, sizeof(state.error_key)), status_fields_changed(&previous));
+    EXPECT_AFTER(fill_quotes(TEXT_BUFFER(state.error_key)), status_fields_changed(&previous));
     previous = state;
-    EXPECT_AFTER(fill_quotes(state.error_category, sizeof(state.error_category)), status_fields_changed(&previous));
+    EXPECT_AFTER(fill_quotes(TEXT_BUFFER(state.error_category)), status_fields_changed(&previous));
     assert(!status_fields_changed(&state));
     EXPECT_AFTER(len = serialize_status_event(event), len > 0 && len == strlen(event));
     expect_string(event + strlen("data: "), "error_detail", sizeof(state.error_detail), state.error_detail);
@@ -798,7 +797,7 @@ static void test_worst_case_status_event(void)
     char rest[DENEB_PRINTER_ROOT_CAP];
     backend_zmq_get_printer_status_response(&response);
     response.profile.material_guid = DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID;
-    assert(deneb_printer_status_response_format_um_root(&response, rest, sizeof(rest)) > 0);
+    assert(deneb_printer_status_response_format_um_root(&response, TEXT_BUFFER(rest)) > 0);
     assert(strstr(rest, "\"job_run\":\"18446744073709551615\","));
     state = saved;
     backend_route = saved_route;
@@ -917,7 +916,7 @@ static void check_fault_help(const char *er, const char *advice)
     char event[STATUS_EVENT_CAP], rest[DENEB_PRINTER_ROOT_CAP];
     READ_STATUS_SNAPSHOT(response);
     assert(serialize_status_event(event));
-    assert(deneb_printer_status_response_format_um_root(&response, rest, sizeof(rest)) > 0);
+    assert(deneb_printer_status_response_format_um_root(&response, TEXT_BUFFER(rest)) > 0);
     FOR_EACH_TEXT(view, event + strlen("data: "), rest) {
         EXPECT_FLAG(!strstr(view, "\"error_advice\":"), !advice, !strstr(view, "\"error_code\":") == !er);
         if (advice)

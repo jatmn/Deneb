@@ -58,7 +58,7 @@ static void set(const char *line)
 static void material(const char *action, int target, int previous)
 {
     char payload[160], frame[176];
-    assert(!deneb_material_payload(payload, sizeof(payload), action, target, previous,
+    assert(!deneb_material_payload(TEXT_BUFFER(payload), action, target, previous,
                                    deneb_manual_request_now()));
     fake_send_ok(&svc, fixture_format(frame, "MACRO<%s", payload));
     run(STEP);
@@ -191,7 +191,7 @@ static void test_commands(void)
             rc = strchr(line, '\t') ? -1 : IPC_REPLY(&svc, frame, reply);
         } else {
             put_format(path, "w", "%s\n", line);
-            DRIVE_VALUE(rc, deneb_gcode_control_run_file(&svc, path, reply, sizeof(reply)), assert(!unlink(path)));
+            DRIVE_VALUE(rc, deneb_gcode_control_run_file(&svc, path, TEXT_BUFFER(reply)), assert(!unlink(path)));
         }
         run(2 * MINUTE);
         bool on = f.target[0] || f.target[1];

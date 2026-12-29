@@ -17,8 +17,8 @@ static int send_request(deneb_print_service_t *svc, unsigned index, uint64_t pre
                         uint64_t request)
 {
     char payload[128];
-    assert(!deneb_buildplate_level_payload(index, previous, request, payload, sizeof(payload)));
-    assert(deneb_command_format_raw(DENEB_COMMAND_VERB_MACRO, payload, last_frame, sizeof(last_frame)) > 0);
+    assert(!deneb_buildplate_level_payload(index, previous, request, TEXT_BUFFER(payload)));
+    assert(deneb_command_format_raw(DENEB_COMMAND_VERB_MACRO, payload, TEXT_BUFFER(last_frame)) > 0);
     int result = send_ipc_frame(svc, last_frame);
     EXPECT_WHEN(!result, svc->status.manual_id == request);
     return result;
@@ -177,7 +177,7 @@ int main(void)
     first = svc.status.manual_id;
     EXPECT_RESULT(send_ipc_frame(&svc, "GCODE<[\"G90\"]"), 0, !(svc.status.manual_id & DENEB_MANUAL_REQUEST_BIT));
     char reply[128];
-    EXPECT_NEGATIVE(deneb_job_control_cancel_manual(&svc, first, reply, sizeof(reply)), svc.gcode_queue_active);
+    EXPECT_NEGATIVE(deneb_job_control_cancel_manual(&svc, first, TEXT_BUFFER(reply)), svc.gcode_queue_active);
     EXPECT_AFTER(drain(&svc), step(&svc, 1, first) < 0);
     assert(step(&svc, 1, svc.status.manual_id) < 0);
 

@@ -63,7 +63,7 @@ static int macro(const char *lines)
 {
     char reply[256];
     put("range.gcode", lines);
-    (void)deneb_gcode_control_run_file(&svc, "range.gcode", reply, sizeof(reply));
+    (void)deneb_gcode_control_run_file(&svc, "range.gcode", TEXT_BUFFER(reply));
     assert(!remove("range.gcode"));
     run(30);
     return reply_result(reply);
@@ -428,8 +428,7 @@ static void place_home(place_t *w, int axis)
 static void place_after(place_t *w, const char *line)
 {
     bool named[3];
-    for (int i = 0; i < 3; ++i)
-        named[i] = strchr(line, axes[i]);
+    RUN_TABLE(i, named, named[i] = strchr(line, axes[i]));
     if (!strcmp(line, "G90") || !strcmp(line, "G91")) {
         w->relative = line[2] == '1';
     } else if (!strncmp(line, "G28", 3)) {
@@ -477,8 +476,7 @@ static void test_random_requests(void)
         if (chance < 0.2)
             want = (place_t){0};
         /* Without its motor an axis can be pushed anywhere. */
-        for (int i = 0; i < 3; ++i)
-            SAMPLE_WHEN(!f.homed[i], f.at[i], fixture_sample() * end[i]);
+        RUN_TABLE(i, f.homed, SAMPLE_WHEN(!f.homed[i], f.at[i], fixture_sample() * end[i]));
 
         bool relative = want.relative, ready = p->ready;
         char lines[256] = "";
@@ -492,8 +490,7 @@ static void test_random_requests(void)
         FIXTURE_RESULT(int result, macro(lines), result >= 0);
         notes |= (unsigned)result;
         alone += relative && !ready && p->ready;
-        for (size_t i = 0; i < f.count; ++i)
-            moved += f.log[i][0] == 'G' && f.log[i][1] <= '1';
+        RUN_SLICE(size_t, i, f.log, 0, f.count, moved += f.log[i][0] == 'G' && f.log[i][1] <= '1');
         for (int i = 0; i < 3; ++i) {
             assert(p->known[i] == want.known[i] && (f.homed[i] || !p->known[i]));
             if (p->known[i])

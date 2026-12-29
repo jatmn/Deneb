@@ -69,7 +69,7 @@ static bool check_review(const char *path, const char *guid, const char *nozzle,
     /* An empty size would normalize to the default nozzle. */
     char size[sizeof(meta.nozzle_size)];
     if (!meta.nozzle_size[0] ||
-        deneb_print_profile_normalize_nozzle_size(meta.nozzle_size, size, sizeof(size)) ||
+        deneb_print_profile_normalize_nozzle_size(meta.nozzle_size, TEXT_BUFFER(size)) ||
         strcmp(size, nozzle)) {
         fprintf(stderr, "%s: nozzle: expected '%s', got '%s'\n", path, nozzle,
                 meta.nozzle_size);

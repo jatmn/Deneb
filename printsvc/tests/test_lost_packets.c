@@ -279,8 +279,7 @@ static bool shut_down(void)
             (strcmp(f.log[rest - 1], shutdown[1]) && strcmp(f.log[rest - 1], shutdown[2]))))
             break;
     write_log(text);
-    for (size_t i = 0; i < rest; ++i)
-        used += strlen(f.log[i]) + 1;
+    RUN_SLICE(size_t, i, f.log, 0, rest, used += strlen(f.log[i]) + 1);
     return !strncmp(text, expected, used) && !f.target[FAKE_NOZZLE] && !f.target[FAKE_BED];
 }
 

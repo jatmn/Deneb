@@ -23,8 +23,8 @@ static int action(const char *action, int target, int previous)
 {
     char payload[128];
     uint64_t request = deneb_manual_request_now();
-    assert(!deneb_material_payload(payload, sizeof(payload), action, target, previous, request));
-    assert(deneb_command_format_raw(DENEB_COMMAND_VERB_MACRO, payload, last_frame, sizeof(last_frame)) > 0);
+    assert(!deneb_material_payload(TEXT_BUFFER(payload), action, target, previous, request));
+    assert(deneb_command_format_raw(DENEB_COMMAND_VERB_MACRO, payload, TEXT_BUFFER(last_frame)) > 0);
     int result = send_ipc_frame(&svc, last_frame);
     /* Switching off and ending a load early are no operations of their own. */
     EXPECT_WHEN(!result && target && strcmp(action, "finish"), svc.status.manual_id == request);
@@ -158,7 +158,7 @@ static void heat(void)
 
 static void cancel(bool in_flight)
 {
-    FIXTURE_OUTPUT(char reply[128], !deneb_job_control_cancel_manual(&svc, svc.status.manual_id, reply, sizeof(reply)));
+    FIXTURE_OUTPUT(char reply[128], !deneb_job_control_cancel_manual(&svc, svc.status.manual_id, TEXT_BUFFER(reply)));
     if (in_flight)
         ack(); /* what the controller was busy with */
     for (int i = 0; i < 16 && svc.abort_cleanup_pending; i++) {
@@ -246,7 +246,7 @@ static void check_park(const char *dir)
     snprintf(path, sizeof(path), "%s/feed.gcode", dir);
     FOR_EACH_TEXT(extrusion, "M83\nG1 E20 F300\nM82\n", "G92 E0\nG1 E1\n",
                                              "G92 E5\n", "G92 E0 E5\n", "G92 X0 E0\n") {
-        EXPECT_AFTER(put(path, extrusion), deneb_gcode_control_run_file(&svc, path, reply, sizeof(reply)) < 0);
+        EXPECT_AFTER(put(path, extrusion), deneb_gcode_control_run_file(&svc, path, TEXT_BUFFER(reply)) < 0);
         assert(!svc.gcode_queue_active && !*sent_lines() && !unlink(path));
     }
     AFTER_OK(action("set", 0, 210), ack());
@@ -271,7 +271,7 @@ static void check_installed_macros(const char *dir)
         }
         assert(!fclose(f));
         while (*sent_lines()) {}
-        FAIL_FIXTURE_IF(deneb_gcode_control_run_file(&svc, path, reply, sizeof(reply)),
+        FAIL_FIXTURE_IF(deneb_gcode_control_run_file(&svc, path, TEXT_BUFFER(reply)),
                         "%s: %s\n", entry->d_name, reply);
         for (int i = 0; i < 64 && svc.gcode_queue_active; i++) {
             CHECK_THEN(deneb_gcode_control_poll(&svc) >= 0, ack());

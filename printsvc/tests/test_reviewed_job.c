@@ -217,7 +217,7 @@ static deneb_backend_status_state_t published_status(const deneb_status_t *statu
 {
     char frame[1536], retained[128] = "";
     FIXTURE_BACKEND_STATE(state);
-    assert(deneb_status_serialize_frame(status, frame, sizeof(frame)) > 0);
+    assert(deneb_status_serialize_frame(status, TEXT_BUFFER(frame)) > 0);
     APPLY_SNAPSHOT(state, frame + 6, retained, 42);
     return state;
 }
@@ -242,7 +242,7 @@ static void check_file_refusal(const char *job)
     refuse(job);
     FIXTURE_RESULT(uint64_t id, observe().file_refusal_id, id && id != first);
     acknowledge(first, DENEB_COMMAND_STALE);
-    int n = deneb_status_serialize_frame(&svc.status, frame, sizeof(frame));
+    int n = deneb_status_serialize_frame(&svc.status, TEXT_BUFFER(frame));
     assert(n > 0 && strstr(frame, "\"fileRefusalId\":\""));
     char *field = strstr(frame, "\"fileRefusalId\":");
     FOR_EACH_TEXT(bad_value, "0", "1", "\"0\"", "\"01\"", "\"+1\"", "\"1x\"", "\"1",
@@ -300,7 +300,7 @@ static int dispatch_upload(const deneb_pending_job_t *upload, deneb_start_attemp
         .tracker = upload->tracker, .attempt = attempt
     };
     char frame[512], reply[256];
-    assert(attempt.high && deneb_command_format_job(&plan, frame, sizeof(frame)) > 0);
+    assert(attempt.high && deneb_command_format_job(&plan, TEXT_BUFFER(frame)) > 0);
     int rc = IPC_REPLY(&svc, frame, reply);
     if (error) {
         assert(rc < 0 && strstr(reply, error) && !svc.job_check && !svc.job_active);
@@ -811,14 +811,14 @@ static void check_admission(void)
 
     /* Split the first CRLF across 64 KiB reads, then stream two commands. */
     EXPECT_AFTER(put_format("sample.gcode", "w", ";%65534s\r\nG1 X1\r\nG1 X2\r\n", ""), accepted(job) && svc.job_active);
-    assert(deneb_gcode_stream_next(&svc.job_stream, line, sizeof(line)) == 1);
+    assert(deneb_gcode_stream_next(&svc.job_stream, TEXT_BUFFER(line)) == 1);
     assert(!strcmp(line, "G1 X1") && svc.job_stream.line_number == 2);
-    assert(deneb_gcode_stream_next(&svc.job_stream, line, sizeof(line)) == 1);
+    assert(deneb_gcode_stream_next(&svc.job_stream, TEXT_BUFFER(line)) == 1);
     assert(!strcmp(line, "G1 X2") && svc.job_stream.line_number == 3);
     assert(!unlinkat(root, setting, 0) && !close(root));
     assert(!unlink("tmp/deneb-maintenance.lock") && !unlink("tmp/deneb-admin.lock"));
     assert(!rmdir(settings) && !rmdir("etc") && !rmdir("tmp"));
-    EXPECT_FLAG(svc.status.job_warning[0], false, !deneb_gcode_stream_next(&svc.job_stream, line, sizeof(line)));
+    EXPECT_FLAG(svc.status.job_warning[0], false, !deneb_gcode_stream_next(&svc.job_stream, TEXT_BUFFER(line)));
     reset_service();
 
     long_fixture("G11");
@@ -881,8 +881,8 @@ static void check_admission(void)
     assert(deneb_gcode_stream_end_prepare(&svc.job_stream));
     int changed = open("sample.gcode", O_WRONLY);
     FINISH_HANDLE(changed, changed >= 0 && pwrite(changed, "9", 1, original.st_size - 2) == 1);
-    EXPECT_RESULT(deneb_gcode_stream_next(&svc.job_stream, line, sizeof(line)), 1, !strcmp(line, "G1 X1"));
-    assert(deneb_gcode_stream_next(&svc.job_stream, line, sizeof(line)) < 0);
+    EXPECT_TEXT_FROM(line, 1, "G1 X1", deneb_gcode_stream_next, &svc.job_stream);
+    assert(deneb_gcode_stream_next(&svc.job_stream, TEXT_BUFFER(line)) < 0);
     mask_times = 0;
     reset_service();
 
@@ -916,7 +916,7 @@ static void check_admission(void)
     assert(deneb_print_service_poll_job(&svc) >= 0);
     assert(svc.job_active && svc.flow.sent_count && svc.job_stream.line_number == 0);
     assert(svc.heater_wait.active && svc.status.bed_t_set == 40 && svc.status.head_t_set == 175);
-    EXPECT_RESULT(deneb_gcode_stream_next(&svc.job_stream, line, sizeof(line)), 1, !strcmp(line, "G1 X1"));
+    EXPECT_TEXT_FROM(line, 1, "G1 X1", deneb_gcode_stream_next, &svc.job_stream);
     /* A writer after the first preparation command takes the Stop path.
      * Exercise the deferred cleanup, including its final acknowledgement. */
     FIXTURE_PIPE(wire);
@@ -971,8 +971,8 @@ static void check_snapshot(void)
     assert(ftruncate(svc.job_stream.fd, 0) == -1 && errno == EPERM);
     EXPECT_AFTER(long_fixture("G11\n"), deneb_gcode_stream_current(&svc.job_stream));
     EXPECT_FLAG(deneb_gcode_stream_protected(&svc.job_stream), true, deneb_gcode_stream_end_prepare(&svc.job_stream));
-    EXPECT_RESULT(deneb_gcode_stream_next(&svc.job_stream, line, sizeof(line)), 1, !strcmp(line, "G1 X1"));
-    EXPECT_RESULT(deneb_gcode_stream_next(&svc.job_stream, line, sizeof(line)), 1, !strcmp(line, "G1 X2"));
+    EXPECT_TEXT_FROM(line, 1, "G1 X1", deneb_gcode_stream_next, &svc.job_stream);
+    EXPECT_TEXT_FROM(line, 1, "G1 X2", deneb_gcode_stream_next, &svc.job_stream);
     reset_service();
     expect_refusal(job, "unsupported G-code G11 on line 3");
     fixture(1);
@@ -1003,14 +1003,14 @@ static void check_saved_job(void)
     /* A new upload may accept a first card, a saved start never does. */
     assert(storage_enroll);
     snprintf(path, sizeof(path), DENEB_PRINT_JOB_SPOOL_NAME "/%s", name);
-    assert(!deneb_print_job_file_spool_path(name, published, sizeof(published)));
+    assert(!deneb_print_job_file_spool_path(name, TEXT_BUFFER(published)));
     AFTER_OK(mkdir(DENEB_PRINT_JOB_SPOOL_NAME, 0700), fixture(1));
     assert(!rename("sample.gcode", path));
     int fd = open(path, O_RDONLY);
     char frame[512], token[65], reply[256], line[64];
     deneb_print_job_file_metadata_t meta;
     assert(fd >= 0 && !deneb_print_job_review(fd, &meta, token) && !close(fd));
-    assert(deneb_command_format_reviewed_job(published, token, frame, sizeof(frame)) > 0);
+    assert(deneb_command_format_reviewed_job(published, token, TEXT_BUFFER(frame)) > 0);
     EXPECT_RESULT(rename(DENEB_PRINT_JOB_SPOOL_NAME, "moved"), 0, !symlink("moved", DENEB_PRINT_JOB_SPOOL_NAME));
     refuse(frame);
     EXPECT_RESULT(unlink(DENEB_PRINT_JOB_SPOOL_NAME), 0, !rename("moved", DENEB_PRINT_JOB_SPOOL_NAME));
@@ -1034,9 +1034,9 @@ static void check_saved_job(void)
     deneb_status_filename_context_t ctx = deneb_status_state_filename_context(&panel);
     char display[128];
     deneb_status_payload_resolve_filename_value(panel.filename, 1, &ctx, &ctx,
-        retained, sizeof(retained), display, sizeof(display));
+        TEXT_BUFFER(retained), TEXT_BUFFER(display));
     EXPECT_STRING(display, name, deneb_status_state_has_print_name(&panel, display));
-    EXPECT_RESULT(deneb_gcode_stream_next(&svc.job_stream, line, sizeof(line)), 1, !strcmp(line, "M105"));
+    EXPECT_TEXT_FROM(line, 1, "M105", deneb_gcode_stream_next, &svc.job_stream);
     reset_service();
     assert(!unlink(path) && !rmdir(DENEB_PRINT_JOB_SPOOL_NAME));
 }
@@ -1062,7 +1062,7 @@ int main(void)
     char frame[512], token[65], reply[256], line[64];
     deneb_print_job_file_metadata_t meta;
     assert(!deneb_print_job_review(fd, &meta, token) && meta.print_time_seconds == 42);
-    assert(deneb_command_format_reviewed_job("sample.gcode", token, frame, sizeof(frame)) > 0);
+    assert(deneb_command_format_reviewed_job("sample.gcode", token, TEXT_BUFFER(frame)) > 0);
     refuse("REVIEWED_JOB<{\"file\":\"sample.gcode\"}");
     refuse("REVIEWED_JOB<{\"file\":\"sample.gcode\",\"review\":\"invalid\"}");
     DRIVE_VALUE(mask_times, 1, fixture(2));
@@ -1087,11 +1087,11 @@ int main(void)
 
     fixture(3);
     EXPECT_AFTER(fd = open("sample.gcode", O_RDONLY), fd >= 0 && !deneb_print_job_review(fd, &meta, token));
-    assert(deneb_command_format_reviewed_job("sample.gcode", token, frame, sizeof(frame)) > 0);
+    assert(deneb_command_format_reviewed_job("sample.gcode", token, TEXT_BUFFER(frame)) > 0);
     assert(accepted(frame) && svc.job_active && svc.status.time_total == 42);
     EXPECT_SERVICE(&svc, !strcmp(svc.status.source, "USB"), strstr(svc.status.job_warning, "M105 on line 2:"));
     assert(!unlink("sample.gcode") && !close(fd));
-    EXPECT_RESULT(deneb_gcode_stream_next(&svc.job_stream, line, sizeof(line)), 1, !strcmp(line, "M105"));
+    EXPECT_TEXT_FROM(line, 1, "M105", deneb_gcode_stream_next, &svc.job_stream);
     deneb_print_service_close(&svc);
     return finish_workdir("/", directory, "old.gcode");
 }
