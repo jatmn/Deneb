@@ -817,10 +817,7 @@ static void drive_service_job_prepare(deneb_print_service_t *svc)
 {
     assert(svc != NULL);
     for (int guard = 0; svc->job_prepare_stage != 0 && guard < 128; guard++) {
-        if (svc->heater_wait.active) {
-            SAMPLE_WHEN(svc->heater_wait.wait_bed, svc->status.bed_t_cur, svc->heater_wait.bed_target);
-            SAMPLE_WHEN(svc->heater_wait.wait_head, svc->status.head_t_cur, svc->heater_wait.head_target);
-        }
+        assert(!svc->heater_wait.active); /* Cold job or preheat already confirmed. */
         assert(poll_job_after_drain(svc) >= 0);
     }
     CHECK_THEN(svc->job_prepare_stage == 0, deneb_flow_clear_inflight(&svc->flow));

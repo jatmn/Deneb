@@ -140,16 +140,14 @@ unsigned long long usb_media_id(int fd)
 {
     COUNT_EVENT(live_checks, assert(fd >= 0));
     struct stat st;
-    if (fd >= 0) {
-        if (fstat(fd, &st))
-            return 0;
-        if (S_ISREG(st.st_mode) && !access("hold-file", F_OK)) {
-            AFTER_OK(close(open("reading-file", O_CREAT | O_WRONLY, 0600)), sleep(20));
-        }
-        if (!access(S_ISDIR(st.st_mode) ? "wrong-directory" : "wrong-file", F_OK) ||
-            (live_checks == 2 && !access("swap-during-scan", F_OK)))
-            return atomic_load(&mount_id) + 1;
+    if (fstat(fd, &st))
+        return 0;
+    if (S_ISREG(st.st_mode) && !access("hold-file", F_OK)) {
+        AFTER_OK(close(open("reading-file", O_CREAT | O_WRONLY, 0600)), sleep(20));
     }
+    if (!access(S_ISDIR(st.st_mode) ? "wrong-directory" : "wrong-file", F_OK) ||
+        (live_checks == 2 && !access("swap-during-scan", F_OK)))
+        return atomic_load(&mount_id) + 1;
     return usb_present ? atomic_load(&mount_id) : 0;
 }
 static deneb_sd_state_t media = DENEB_SD_MISSING;

@@ -60,7 +60,6 @@ deneb_sd_state_t deneb_sd_accept_replacement(uint64_t token)
 
 COUNTED_RESPONSE(const printer_state_t *, backend_get_state, (void), state_reads, &observed)
 int backend_has_active_print_context(void) { return observed.is_printing || observed.is_paused; }
-int backend_has_abort_print_context(void) { return 0; }
 int backend_is_ready(void) { return 1; }
 int backend_manual_action_allowed(void) { return !observed.is_printing; }
 int backend_print_start_allowed(void) { return 0; }

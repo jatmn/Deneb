@@ -443,10 +443,10 @@ static void test_material_save(const material_browser_t *b, const deneb_material
     use_path(false);
 }
 
-/* Browser fixtures: GUID n carries the given names, or identity only. */
-FIXTURE_ACTION(void label_row(unsigned n, const char *brand, const char *type, const char *color),
-    !brand || (type && color),
-    write_profile("w", fixture_text(64, "%08x-0000-0000-0000-00000000000b", n), 1, brand, type, color))
+static void label_row(unsigned n, const char *brand, const char *type, const char *color)
+{
+    write_profile("w", fixture_text(64, "%08x-0000-0000-0000-00000000000b", n), 1, brand, type, color);
+}
 
 /* Every row at the current level, across all pages. A row is never blank,
  * a page never exceeds its bound and rows keep the catalog order. */

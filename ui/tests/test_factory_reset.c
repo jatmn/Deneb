@@ -16,12 +16,8 @@
 #include <sys/resource.h>
 
 static deneb_sd_state_t card_state = DENEB_SD_READY;
-deneb_sd_state_t deneb_sd_inspect(deneb_sd_info_t *out, bool check_empty STUB_UNUSED)
-{
-    if (out)
-        *out = (deneb_sd_info_t){0};
-    return card_state;
-}
+STUB_RESPONSE(deneb_sd_state_t, deneb_sd_inspect, (deneb_sd_info_t *out, bool check_empty),
+              FIXTURE_REPLY(!out && !check_empty, card_state))
 
 FIXTURE_READING(bool same(const char *path, const char *text),
     char data[128], !strcmp(read_fixture_text(path, data, sizeof(data) - 1), text))
