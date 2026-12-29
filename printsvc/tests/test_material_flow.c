@@ -350,8 +350,7 @@ static void check_load_end(void)
             assert(action("finish", 210, 210) < 0);
         } else {
             svc.material_drain_ms = 1; /* the planned time is over */
-            assert(!deneb_gcode_control_poll(&svc) && !panel_phase());
-            assert(action("finish", 210, 210) < 0);
+            EXPECT_SERVICE(&svc, !deneb_gcode_control_poll(&svc) && !panel_phase(), action("finish", 210, 210) < 0);
         }
         STEP_WHILE(6, svc.status.head_t_set, EXPECT_AFTER(ack(), !deneb_gcode_control_poll(&svc)));
         /* The controller wrote this before it read M104 S0. The page that

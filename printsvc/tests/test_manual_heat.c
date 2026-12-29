@@ -71,8 +71,7 @@ static void material(const char *action, int target, int previous)
 static void expect_off(long long idle, double nozzle, double bed)
 {
     run(30 * MINUTE - 10 * STEP - idle);
-    assert(f.target[0] == nozzle && f.target[1] == bed && !report().heat_off_id);
-    assert(svc.status.state == DENEB_PRINT_STATE_MANUAL_HEATING);
+    EXPECT_STATE_AFTER(&svc, f.target[0] == nozzle && f.target[1] == bed && !report().heat_off_id, MANUAL_HEATING);
     size_t from = f.count;
     EXPECT_AFTER(run(20 * STEP), !f.target[0] && !f.target[1] && f.count == from + 2);
     assert(!strcmp(f.log[from], "M104 S0") && !strcmp(f.log[from + 1], "M140 S0"));
@@ -124,8 +123,7 @@ static void test_confirmation(void)
         f.unheard = trouble[i].unheard;
         broken_writes = trouble[i].broken;
         EXPECT_AFTER(run(40 * STEP), !f.lost && !f.unheard && !broken_writes);
-        assert(!f.target[0] && !f.target[1] && report().heat_off_id);
-        assert(svc.status.state == DENEB_PRINT_STATE_IDLE);
+        EXPECT_STATE_AFTER(&svc, !f.target[0] && !f.target[1] && report().heat_off_id, IDLE);
         /* The printer works as before. */
         EXPECT_AFTER(set("M140 S50"), f.target[1] == 50 && !report().heat_off_id);
         fake_stop(&f, &svc);

@@ -441,8 +441,7 @@ static void check_unknown(void)
         append_bytes(&blob, text, strlen(text));
         store("file.gcode");
         int fd = checked_fd(open("file.gcode", O_RDONLY | O_CLOEXEC));
-        assert(install_file_classify(fd, &trusted, NULL) == INSTALL_FILE_UNKNOWN);
-        assert(!close(fd));
+        FINISH_HANDLE(fd, install_file_classify(fd, &trusted, NULL) == INSTALL_FILE_UNKNOWN);
     }
     assert(install_file_classify(-1, &trusted, NULL) == INSTALL_FILE_UNKNOWN);
     int dir = open(".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
@@ -568,13 +567,11 @@ static void check_usign(void)
             write_text("bad.pub", keys[i]);
         struct install_file_usign broken = {"./usign", i ? "bad.pub" : keys[0], false};
         fd = open("signed.bin", O_RDONLY | O_CLOEXEC);
-        assert(fd >= 0 && !install_file_usign_verify(&broken, fd, 100000, signature) && broken.error);
-        assert(!close(fd));
+        FINISH_HANDLE(fd, fd >= 0 && !install_file_usign_verify(&broken, fd, 100000, signature) && broken.error);
     }
     struct install_file_usign absent = {"./no-usign", "usign.pub", false};
     fd = open("signed.bin", O_RDONLY | O_CLOEXEC);
-    assert(fd >= 0 && !install_file_usign_verify(&absent, fd, 100000, signature) && absent.error);
-    assert(!close(fd));
+    FINISH_HANDLE(fd, fd >= 0 && !install_file_usign_verify(&absent, fd, 100000, signature) && absent.error);
 
     /* Through the classifier: the verdict comes from usign, and a check
      * that did not run is reported to the caller. */

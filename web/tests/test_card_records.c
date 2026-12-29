@@ -102,8 +102,7 @@ bool deneb_sd_lease_current(const deneb_sd_lease_t *lease)
     change = NORMAL;
     if (action == OTHER_WRITER) {
         /* This point is after the parent's read, before its publication. */
-        pid_t child = fixture_fork();
-        if (!child) {
+        FIXTURE_CHILD(child) {
             assert(!close(lease->volume));
             readers = 0;
             deneb_print_history_entry_t other = {.name = "other.gcode"};

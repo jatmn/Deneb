@@ -52,8 +52,7 @@ static void add_entry(const char *path)
 
 static void check_failed_wait(int error)
 {
-    pid_t pid = fixture_fork();
-    if (!pid) {
+    FIXTURE_CHILD(pid) {
         alarm(5);
         for (;;)
             pause();

@@ -162,8 +162,7 @@ static void check_disabled(void)
      * token and refuse the controller step even under the lock. */
     assert(!deneb_factory_reset_card());
     int lock = deneb_background_action_exclusive(DENEB_SETUP_LOCK);
-    assert(lock >= 0 && !deneb_factory_reset_step(DENEB_RESET_PRINTER_DEFAULTS, 7));
-    assert(!close(lock));
+    FINISH_HANDLE(lock, lock >= 0 && !deneb_factory_reset_step(DENEB_RESET_PRINTER_DEFAULTS, 7));
     assert_untouched();
     assert_overlay_intact();
 }
@@ -296,8 +295,7 @@ static void check_preflight(void)
 /* If the boot guard cannot be written, no reset step may start. */
 static void check_guard_failure(void)
 {
-    pid_t child = fixture_fork();
-    if (!child) {
+    FIXTURE_CHILD(child) {
         open_reset(7);
         struct rlimit limit = {0, 0};
         assert(signal(SIGXFSZ, SIG_IGN) != SIG_ERR && !setrlimit(RLIMIT_FSIZE, &limit));
@@ -313,8 +311,7 @@ static void check_guard_failure(void)
  * handler. The parent has no inherited lock or in-memory reset state. */
 static void check_ui_crash(void)
 {
-    pid_t child = fixture_fork();
-    if (!child) {
+    FIXTURE_CHILD(child) {
         crash_in_controller = true;
         screen_mgr_push(&screen_factory_reset);
         send_click(dialog.confirm);

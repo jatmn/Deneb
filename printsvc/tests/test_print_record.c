@@ -23,10 +23,7 @@ WRAP_HOST_CALL(int, fsync, int fd)
 {
     /* One pass at a time, or an older record could replace a newer one. */
     assert(atomic_fetch_add(&confirming, 1) == 0);
-    assert(!pthread_mutex_lock(&card_lock));
-    while (atomic_load(&slow_card))
-        assert(!pthread_cond_wait(&card_answers, &card_lock));
-    assert(!pthread_mutex_unlock(&card_lock));
+    WITH_FIXTURE_LOCK(card_lock, WAIT_WHILE_LOCKED(card_lock, card_answers, atomic_load(&slow_card)));
     int rc = __real_fsync(fd);
     atomic_fetch_add(&confirmed, 1);
     if (atomic_exchange(&fail_next, false)) {
@@ -405,9 +402,7 @@ static void wait_for_card(void)
 
 static void end_slow_card(void)
 {
-    assert(!pthread_mutex_lock(&card_lock));
-    EXPECT_AFTER(atomic_store(&slow_card, false), !pthread_cond_broadcast(&card_answers));
-    assert(!pthread_mutex_unlock(&card_lock));
+    WITH_FIXTURE_LOCK(card_lock, EXPECT_AFTER(atomic_store(&slow_card, false), !pthread_cond_broadcast(&card_answers)));
 }
 
 /* The end of the service waits in short sleeps. While the card has not

@@ -291,8 +291,7 @@ static psa_status_t fixture_generate_random(uint8_t *out, size_t len)
 #ifdef DENEB_IMAGE_STORAGE
 static void test_transfer_lifetime(void)
 {
-    pid_t pid = fixture_fork();
-    if (!pid) {
+    FIXTURE_CHILD(pid) {
         report_transfer(DENEB_DF_TRANSFER_RECEIVING);
         assert(deneb_df_transfer_read() == DENEB_DF_TRANSFER_RECEIVING);
         _exit(0); /* No normal shutdown. */

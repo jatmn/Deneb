@@ -460,8 +460,7 @@ static void assert_connection(test_tls_server_t *server, const char *host,
     assert(getsockname(server->listener.fd, (struct sockaddr *)&address, &address_len) == 0);
 
     // The default TF-PSA-Crypto build has no locks for its global state.
-    pid_t pid = fixture_fork();
-    if (pid == 0) {
+    FIXTURE_CHILD(pid) {
         alarm(5);
         EXPECT_AFTER(mbedtls_psa_crypto_free(), psa_crypto_init() == PSA_SUCCESS);
         do {

@@ -176,8 +176,7 @@ static void create_uci(void)
 
 static void fresh_process(const char *mode)
 {
-    pid_t child = fixture_fork();
-    if (!child) {
+    FIXTURE_CHILD(child) {
         execl("/proc/self/exe", "deneb-setup-tests", mode, (char *)NULL);
         _exit(1);
     }
@@ -524,8 +523,7 @@ static void fail_retry(mode_t type)
 
 static void interrupt_retry(mode_t type)
 {
-    pid_t child = fixture_fork();
-    if (!child) {
+    FIXTURE_CHILD(child) {
         interrupt_sync = type;
         click(-1, "Try again");
         _exit(1); /* Did not reach the requested sync. */

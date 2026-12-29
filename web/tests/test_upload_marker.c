@@ -282,8 +282,7 @@ int main(void)
         put(files[i][0], files[i][1]);
     int commands[2], result;
     assert(!socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, commands));
-    pid_t child = fixture_fork();
-    if (!child) {
+    FIXTURE_CHILD(child) {
         close(commands[0]);
         run_service(commands[1]);
     }

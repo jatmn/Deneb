@@ -449,8 +449,7 @@ static void check_interrupted(enum crash step, bool existing)
     open_card();
     free_blocks = RESERVE_BLOCKS + 1;
     if (existing) put(JOB, OLD_JOB);
-    pid_t api = fixture_fork();
-    if (!api) {
+    FIXTURE_CHILD(api) {
         api_print_upload_t upload;
         crash = step;
         if (receive(&upload, "job.gcode", NEW_JOB)) _exit(1);

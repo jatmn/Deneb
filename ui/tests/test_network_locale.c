@@ -35,12 +35,11 @@ static bool fail_ntp_restart;
 static void hold_worker(void)
 {
     assert(!pthread_equal(pthread_self(), ui_thread));
-    pthread_mutex_lock(&worker_lock);
+    assert(!pthread_mutex_lock(&worker_lock));
     worker_waiting = true;
-    pthread_cond_signal(&worker_cond);
-    while (!worker_released)
-        pthread_cond_wait(&worker_cond, &worker_lock);
-    pthread_mutex_unlock(&worker_lock);
+    assert(!pthread_cond_signal(&worker_cond));
+    WAIT_WHILE_LOCKED(worker_lock, worker_cond, !worker_released);
+    assert(!pthread_mutex_unlock(&worker_lock));
 }
 
 /* The touchscreen checks for the file before starting the worker. */
@@ -219,25 +218,19 @@ static void expect_rename(const char *name, const char *dhcp_option)
 
 static void start(void (*event)(lv_event_t *))
 {
-    pthread_mutex_lock(&worker_lock);
+    assert(!pthread_mutex_lock(&worker_lock));
     worker_waiting = false;
     worker_released = false;
-    pthread_mutex_unlock(&worker_lock);
+    assert(!pthread_mutex_unlock(&worker_lock));
 
     EXPECT_AFTER(event(NULL), active_callback && network_busy());
-    pthread_mutex_lock(&worker_lock);
-    while (!worker_waiting)
-        pthread_cond_wait(&worker_cond, &worker_lock);
-    pthread_mutex_unlock(&worker_lock);
+    WITH_FIXTURE_LOCK(worker_lock, WAIT_WHILE_LOCKED(worker_lock, worker_cond, !worker_waiting));
     EXPECT_AFTER(active_callback((lv_timer_t *)&timer_token), active_callback && network_busy());
 }
 
 static void finish(const char *expected)
 {
-    pthread_mutex_lock(&worker_lock);
-    worker_released = true;
-    pthread_cond_signal(&worker_cond);
-    pthread_mutex_unlock(&worker_lock);
+    WITH_FIXTURE_LOCK(worker_lock, EXPECT_AFTER(worker_released = true, !pthread_cond_signal(&worker_cond)));
 
     STEP_WHILE(2000, atomic_load(&job_running), usleep(1000));
     assert(!atomic_load(&job_running) && network_busy());

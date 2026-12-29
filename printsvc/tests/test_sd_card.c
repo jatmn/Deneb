@@ -395,8 +395,7 @@ static void check_marker_exit(void)
     assert(!pipe2(output, O_NONBLOCK));
     atomic_store(marker_gate, -1);
     alarm(20);
-    pid_t caller = fixture_fork();
-    if (!caller) {
+    FIXTURE_CHILD(caller) {
         assert(layout_marker(makedev(179, 0)) == MARKER_UNKNOWN);
         assert(hold_marker_reader() > 0);
         _exit(0);
@@ -407,8 +406,7 @@ static void check_marker_exit(void)
     FIXTURE_OUTPUT(char byte, read(output[0], &byte, 1) == 0 && !close(output[0]));
     /* A fresh status command has no in-process record of the orphan.
      * It must fail closed without starting another read on the same card. */
-    pid_t retry = fixture_fork();
-    if (!retry)
+    FIXTURE_CHILD(retry)
         _exit(layout_marker(makedev(179, 0)) == MARKER_UNKNOWN ? 0 : 1);
     expect_child_exit(retry, 0);
     pid_t last = atomic_exchange(marker_gate, 0);
@@ -418,8 +416,7 @@ static void check_marker_exit(void)
     EXPECT_RESULT(last, reader, waitpid(-1, NULL, WNOHANG) == -1 && errno == ECHILD);
 
     /* Once the original child exits, the next command reads the card. */
-    pid_t recovered = fixture_fork();
-    if (!recovered)
+    FIXTURE_CHILD(recovered)
         _exit(layout_marker(makedev(179, 0)) == 0 ? 0 : 1);
     expect_child_exit(recovered, 0);
     alarm(0);
@@ -482,8 +479,7 @@ static void check_mkfs_wait(void)
 {
     assert(format_io_idle() && !finish_mkfs(-1));
     alarm(5);
-    pid_t child = fixture_fork();
-    if (!child) {
+    FIXTURE_CHILD(child) {
         for (;;) pause();
     }
     EXPECT_OVERRIDE(pending_format_io, child, 0, !format_io_idle());
@@ -1159,8 +1155,7 @@ static void check_mount(void)
     check_split_unavailable();
     EXPECT_AFTER(put(SD_DEVICE, "DENEBSD1"), !deneb_sd_acquire(&lease));
     int log_fd = openat(lease.volume, "deneb-logs", O_RDONLY | O_DIRECTORY);
-    assert(log_fd >= 0 && deneb_sd_log_partition_current(&lease, log_fd));
-    assert(!close(log_fd));
+    FINISH_HANDLE(log_fd, log_fd >= 0 && deneb_sd_log_partition_current(&lease, log_fd));
     EXPECT_AFTER(deneb_sd_release(&lease), !fixture_SYS_umount2(SD_DATA, MNT_DETACH));
     EXPECT_AFTER(put(P2 "/size", "5713299"), deneb_sd_prepare() == DENEB_SD_NO_VOLUME && !mounted && !logs);
     put(P2 "/size", "5713300");
@@ -1591,8 +1586,7 @@ static void check_first_setup(void)
     io_test->scanning = false;
     field_t saved;
     int fd = open(SD_DEVICE, O_RDWR | O_TRUNC);
-    assert(fd >= 0 && !ftruncate(fd, 1024) && pwrite(fd, "x", 1, 1023) == 1);
-    assert(!close(fd));
+    FINISH_HANDLE(fd, fd >= 0 && !ftruncate(fd, 1024) && pwrite(fd, "x", 1, 1023) == 1);
     EXPECT_AFTER(identity(SD_RECEIPT, 'a'), deneb_sd_prepare() == DENEB_SD_NO_VOLUME); /* even a matching receipt */
     assert(!execute_layout(0, true, format_fixture, &model) && !model.calls);
     assert(!unlink(SD_RECEIPT));

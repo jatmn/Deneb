@@ -471,42 +471,37 @@ static const atomic_bool *publish_cancel;
 bool __wrap_usb_media_publish(const atomic_bool *cancel, usb_print_mount_t *receipt)
 {
     *receipt = (usb_print_mount_t){0};
-    pthread_mutex_lock(&mount_lock);
+    assert(!pthread_mutex_lock(&mount_lock));
     publishes++;
     publish_cancel = cancel;
     publishing = true;
-    pthread_cond_broadcast(&mount_moved);
-    while (hold_publish)
-        pthread_cond_wait(&mount_moved, &mount_lock);
+    assert(!pthread_cond_broadcast(&mount_moved));
+    WAIT_WHILE_LOCKED(mount_lock, mount_moved, hold_publish);
     named = true;
     publishing = false;
     bool refreshed = !stale_mount;
-    pthread_mutex_unlock(&mount_lock);
+    assert(!pthread_mutex_unlock(&mount_lock));
     return refreshed;
 }
 
 void __wrap_usb_media_unpublish(void)
 {
-    pthread_mutex_lock(&mount_lock);
-    named = false;
-    pthread_mutex_unlock(&mount_lock);
+    WITH_FIXTURE_LOCK(mount_lock, named = false);
 }
 
 static bool mount_state(bool *busy)
 {
-    pthread_mutex_lock(&mount_lock);
+    assert(!pthread_mutex_lock(&mount_lock));
     bool result = named;
     if (busy)
         *busy = publishing;
-    pthread_mutex_unlock(&mount_lock);
+    assert(!pthread_mutex_unlock(&mount_lock));
     return result;
 }
 
 static void check_stale_mount(void)
 {
-    pthread_mutex_lock(&mount_lock);
-    stale_mount = true;
-    pthread_mutex_unlock(&mount_lock);
+    WITH_FIXTURE_LOCK(mount_lock, stale_mount = true);
     screen_mgr_push(&screen_print);
     const char *warning = locale_get("update.incomplete");
     STEP_WHILE(400, !visible_label(warning), wait_for_panel_worker(1));
@@ -515,9 +510,7 @@ static void check_stale_mount(void)
     lv_obj_t *list = lv_obj_get_parent(notice);
     assert(lv_obj_get_child_count(list) == 2 && find_label(list, locale_get("print.saved")));
     screen_mgr_pop();
-    pthread_mutex_lock(&mount_lock);
-    stale_mount = false;
-    pthread_mutex_unlock(&mount_lock);
+    WITH_FIXTURE_LOCK(mount_lock, stale_mount = false);
 }
 
 /* Closing Print while its publish is in flight must leave no name for
@@ -528,10 +521,10 @@ static void check_print_mount_on_close(void)
     STEP_WHILE(400, mount_state(&busy) || busy, usleep(5000));
     assert(!mount_state(&busy) && !busy);
 
-    pthread_mutex_lock(&mount_lock);
+    assert(!pthread_mutex_lock(&mount_lock));
     hold_publish = true;
     unsigned before = publishes;
-    pthread_mutex_unlock(&mount_lock);
+    assert(!pthread_mutex_unlock(&mount_lock));
     screen_mgr_push(&screen_print);
     for (int i = 0; i < 400 && !busy; i++) {
         mount_state(&busy);
@@ -541,10 +534,7 @@ static void check_print_mount_on_close(void)
     assert(busy && publishes == before + 1);
     EXPECT_SCREEN(screen_mgr_pop(), atomic_load(publish_cancel));
 
-    pthread_mutex_lock(&mount_lock);
-    hold_publish = false;
-    pthread_cond_broadcast(&mount_moved);
-    pthread_mutex_unlock(&mount_lock);
+    WITH_FIXTURE_LOCK(mount_lock, EXPECT_AFTER(hold_publish = false, !pthread_cond_broadcast(&mount_moved)));
     STEP_WHILE(400, mount_state(&busy) || busy, usleep(5000));
     assert(!mount_state(&busy) && !busy);
     tick_count(8);

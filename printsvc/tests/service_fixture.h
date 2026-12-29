@@ -61,6 +61,11 @@ static inline int send_ipc_frame(deneb_print_service_t *svc, const char *frame)
     assert(fixture_effect); \
 } while (0)
 
+#define EXPECT_STATE_AFTER(service, call, state_name) \
+    EXPECT_SERVICE(service, call, (service)->status.state == DENEB_PRINT_STATE_##state_name)
+#define EXPECT_STATE_WITH(service, state_name, effect) \
+    EXPECT_SERVICE(service, (service)->status.state == DENEB_PRINT_STATE_##state_name, effect)
+
 #define EXPECT_MOTION_PROGRESS(service, effect) \
     EXPECT_SERVICE(service, deneb_print_service_poll_motion(service) > 0, effect)
 #define EXPECT_MOTION_ERROR(service, effect) \

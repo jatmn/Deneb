@@ -29,8 +29,8 @@ static pthread_mutex_t retiring = PTHREAD_MUTEX_INITIALIZER;
 
 static void wait_for_retirement(void *unused STUB_UNUSED)
 {
-    pthread_mutex_lock(&retiring);
-    pthread_mutex_unlock(&retiring);
+    assert(!pthread_mutex_lock(&retiring));
+    assert(!pthread_mutex_unlock(&retiring));
 }
 
 static int block_read, entered, stalled[2], change_review;
@@ -66,11 +66,11 @@ WRAP_HOST_CALL(int, deneb_print_job_file_extract_ufp_thumbnail_fd, int source, i
     if (no_thumbnail)
         return __real_deneb_print_job_file_extract_ufp_thumbnail_fd(source, output);
     assert(write(output, "pixels", 6) == 6);
-    pthread_mutex_lock(&lock);
+    assert(!pthread_mutex_lock(&lock));
     ++extracts;
-    pthread_cond_signal(&gate);
+    assert(!pthread_cond_signal(&gate));
     int block = block_decode;
-    pthread_mutex_unlock(&lock);
+    assert(!pthread_mutex_unlock(&lock));
     if (block) {
         char byte;
         read(stalled[0], &byte, 1);
@@ -87,16 +87,16 @@ WRAP_HOST_CALL(ssize_t, pwrite, int fd, const void *buf, size_t n, off_t pos)
 
 WRAP_HOST_CALL(ssize_t, pread, int fd, void *buf, size_t n, off_t pos)
 {
-    pthread_mutex_lock(&lock);
+    assert(!pthread_mutex_lock(&lock));
     if (fail_digest_read && n == 32 && --fail_digest_read == 0) {
-        pthread_mutex_unlock(&lock);
+        assert(!pthread_mutex_unlock(&lock));
         return fail_syscall(EIO);
     }
     if (block_read && n != 4096) {
         block_read = 0;
         entered = 1;
-        pthread_cond_signal(&gate);
-        pthread_mutex_unlock(&lock);
+        assert(!pthread_cond_signal(&gate));
+        assert(!pthread_mutex_unlock(&lock));
         /* No writer supplies data. Stop must interrupt this read. */
         ssize_t result;
         pthread_cleanup_push(wait_for_retirement, NULL);
@@ -104,7 +104,7 @@ WRAP_HOST_CALL(ssize_t, pread, int fd, void *buf, size_t n, off_t pos)
         pthread_cleanup_pop(0);
         return result;
     }
-    pthread_mutex_unlock(&lock);
+    assert(!pthread_mutex_unlock(&lock));
     ssize_t got = __real_pread(fd, buf, n, pos);
     if (change_review && !pos && n > 4096 && got >= 8) {
         /* Only alter the parser's read, leaving the preview and metadata
@@ -159,7 +159,7 @@ static void refuse(const char *frame)
     if (svc.job_check)
         rc = finish_check();
     assert(rc < 0);
-    EXPECT_SERVICE(&svc, !svc.job_active && svc.job_stream.fd < 0, svc.status.state == DENEB_PRINT_STATE_IDLE);
+    EXPECT_STATE_AFTER(&svc, !svc.job_active && svc.job_stream.fd < 0, IDLE);
 }
 
 static void expect_refusal(const char *frame, const char *detail)
@@ -173,8 +173,7 @@ static void long_fixture(const char *tail)
 {
     FIXTURE_RESULT(FILE *f, fopen("sample.gcode", "w"), f && fputs("G1 X1\n;", f) >= 0);
     EXPECT_RANGE(int, i, 7, 65533, fputc('x', f) != EOF);
-    assert(fputc('\n', f) != EOF && fputs(tail, f) >= 0);
-    assert(!fclose(f));
+    FINISH_HANDLE(f, fputc('\n', f) != EOF && fputs(tail, f) >= 0);
 }
 
 static int finish_check(void)
@@ -625,21 +624,19 @@ static void check_thumbnails(void)
     EXPECT_AFTER(long_fixture("G1 X3\n"), !rename("sample.gcode", "sample.ufp"));
     block_decode = 1;
     EXPECT_RESULT(pipe(stalled), 0, !IPC_REPLY(&svc, job, reply));
-    pthread_mutex_lock(&lock);
-    while (!extracts)
-        pthread_cond_wait(&gate, &lock);
+    assert(!pthread_mutex_lock(&lock));
+    WAIT_WHILE_LOCKED(lock, gate, !extracts);
     assert(svc.job_check && !access(staged, F_OK));
     EXPECT_ACCEPTED(&svc, "ABORT<{}", reply, !svc.job_active && fixture_missing(active));
     char cancelled[sizeof(staged)];
     strcpy(cancelled, staged);
     block_decode = 0;
-    pthread_mutex_unlock(&lock);
+    assert(!pthread_mutex_unlock(&lock));
 
     restart(job);
     assert(!close(stalled[0]) && !close(stalled[1]));
     EXPECT_FLAG(fixture_missing(cancelled), true, svc.job_check && fixture_missing(active));
-    assert(!finish_check() && svc.job_active && extracts == 2);
-    assert(fixture_missing(staged));
+    EXPECT_SERVICE(&svc, !finish_check() && svc.job_active && extracts == 2, fixture_missing(staged));
     FILE *f = fopen(active, "rb");
     EXPECT_FLAG(f && fread(pixels, 1, sizeof(pixels), f) == 6 && !fclose(f), true, !memcmp(pixels, "pixels", 6));
     reset_service();
@@ -873,13 +870,10 @@ static void check_admission(void)
     int writer = checked_fd(open("sample.gcode", O_WRONLY | O_NONBLOCK));
     EXPECT_AFTER(refuse(job), !svc.flow.sent_count && !close(writer));
     assert(!pipe(stalled));
-    pthread_mutex_lock(&lock);
-    EXPECT_AFTER(INPUT_STEP(block_read, 1, pthread_mutex_unlock(&lock)), !IPC_REPLY(&svc, job, reply));
-    pthread_mutex_lock(&lock);
-    while (!entered)
-        pthread_cond_wait(&gate, &lock);
-    EXPECT_AFTER(pthread_mutex_unlock(&lock), svc.job_check && !deneb_print_service_poll_job(&svc));
-    pthread_mutex_lock(&retiring);
+    EXPECT_AFTER(WITH_FIXTURE_LOCK(lock, block_read = 1), !IPC_REPLY(&svc, job, reply));
+    EXPECT_AFTER(WITH_FIXTURE_LOCK(lock, WAIT_WHILE_LOCKED(lock, gate, !entered)),
+                 svc.job_check && !deneb_print_service_poll_job(&svc));
+    assert(!pthread_mutex_lock(&retiring));
     EXPECT_ACCEPTED(&svc, "ABORT<{}", reply,
                     !svc.job_active && !svc.abort_cleanup_pending && !svc.flow.sent_count);
     assert(svc.job_stream.fd < 0 && svc.status.state == DENEB_PRINT_STATE_IDLE);
@@ -897,7 +891,7 @@ static void check_admission(void)
     EXPECT_AFTER(deneb_pending_job_file_release_claim(fd, &plan), !close(fd));
     EXPECT_AFTER(deneb_print_service_poll_job(&svc), deneb_pending_job_file_has_conflict_default());
     EXPECT_RESULT(deneb_pending_job_file_clear_default(), 0, !unlink(DENEB_PENDING_JOB_PATH ".lock"));
-    pthread_mutex_unlock(&retiring);
+    assert(!pthread_mutex_unlock(&retiring));
 
     /* A fresh check can start while the pipe is still open and empty. Nothing
      * is sent for a job refused then, so its plate needs no confirmation. */
@@ -924,8 +918,7 @@ static void check_admission(void)
     /* Once preparation ends, streamed block hashes guard later edits. */
     assert(deneb_gcode_stream_end_prepare(&svc.job_stream));
     int changed = open("sample.gcode", O_WRONLY);
-    assert(changed >= 0 && pwrite(changed, "9", 1, original.st_size - 2) == 1);
-    assert(!close(changed));
+    FINISH_HANDLE(changed, changed >= 0 && pwrite(changed, "9", 1, original.st_size - 2) == 1);
     EXPECT_RESULT(deneb_gcode_stream_next(&svc.job_stream, line, sizeof(line)), 1, !strcmp(line, "G1 X1"));
     assert(deneb_gcode_stream_next(&svc.job_stream, line, sizeof(line)) < 0);
     mask_times = 0;

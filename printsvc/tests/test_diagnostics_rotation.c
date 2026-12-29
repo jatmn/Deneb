@@ -280,8 +280,7 @@ static void test_oversize_in_place(void)
     EXPECT_RANGE(unsigned int, i, 0, 1200, fwrite(line, 1, sizeof(line), legacy) == sizeof(line));
     memcpy(line, "most recent complete fault", sizeof("most recent complete fault") - 1);
     assert(fwrite(line, 1, sizeof(line), legacy) == sizeof(line));
-    assert(fputs("interrupted legacy record", legacy) >= 0);
-    assert(fclose(legacy) == 0);
+    FINISH_HANDLE(legacy, fputs("interrupted legacy record", legacy) >= 0);
     FIXTURE_RESULT(struct stat before, log_stat(PRIMARY), before.st_size > LIMIT);
     /* An existing writable file can be compacted without a directory entry. */
     assert(chmod("primary", 0500) == 0);

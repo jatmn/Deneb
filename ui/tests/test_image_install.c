@@ -167,8 +167,7 @@ static int copy_named(const char *name)
 {
     int fd = checked_fd(image_install_private());
     int source = checked_fd(open(name, O_RDONLY | O_CLOEXEC));
-    assert(image_install_copy(source, fd, NULL) == IMAGE_INSTALL_COPIED);
-    assert(!close(source));
+    FINISH_HANDLE(source, image_install_copy(source, fd, NULL) == IMAGE_INSTALL_COPIED);
     return fd;
 }
 
@@ -301,8 +300,7 @@ static void check_copy_failures(void)
     /* A directory and a file larger than the firmware partition. */
     fd = image_install_private();
     EXPECT_AFTER(source = open("usb", O_RDONLY | O_DIRECTORY | O_CLOEXEC), fd >= 0 && source >= 0);
-    assert(image_install_copy(source, fd, NULL) == IMAGE_INSTALL_COPY_FAILED);
-    assert(!close(source));
+    FINISH_HANDLE(source, image_install_copy(source, fd, NULL) == IMAGE_INSTALL_COPY_FAILED);
     source = open("usb/huge.bin", O_CREAT | O_RDWR | O_TRUNC | O_CLOEXEC, 0600);
     assert(source >= 0 && !ftruncate(source, 0x1f30000 + 1));
     assert(image_install_copy(source, fd, NULL) == IMAGE_INSTALL_WRONG_BOARD);

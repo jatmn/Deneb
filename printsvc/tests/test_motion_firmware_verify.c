@@ -588,8 +588,7 @@ static void simulate_bootloader(int fd, sim_mode_t mode, int reset_read_fd,
             const char *name = mode == SIM_INSTALLED_RACE ?
                 "receipt-dir/motion-controller-firmware.sha256" :
                 "receipt-dir/.motion-controller-firmware.sha256.new";
-            assert(symlinkat("other", dir, name) == 0);
-            assert(close(dir) == 0);
+            FINISH_HANDLE(dir, symlinkat("other", dir, name) == 0);
         }
         expect_leave_progmode(fd, &seq, mode == SIM_INSTALLED_BAD_LEAVE ? 0xc0 : 0x00);
         return;
@@ -886,8 +885,7 @@ static pid_t start_socket(socket_fds_t *fds, const char *binary, const char *con
                           const char *image, const char *cache, enum cache_source cache_mode)
 {
     EXPECT_WHEN(cache_mode == CACHE_PIPE, pipe(fds->receipt) == 0);
-    pid_t child = fixture_fork();
-    if (!child) {
+    FIXTURE_CHILD(child) {
         close(fds->peer[0]);
         close(fds->output[0]);
         connect_verifier(fds->peer[1], fds->output[1], image);
@@ -1027,8 +1025,7 @@ static void run_pty_case(const pty_fixture_t *peer, const char *fail_dir_fsync,
     if (peer->reset)
         open_reset_line(reset_pipe);
 
-    pid_t child = fixture_fork();
-    if (child == 0) {
+    FIXTURE_CHILD(child) {
         close(master);
         close(output[0]);
         close(ready_pipe[0]);
@@ -1142,8 +1139,7 @@ static void check_verifier_lock(const char *binary, const char *image_path, cons
 
     int output[2], ready[2];
     EXPECT_RESULT(pipe(output), 0, pipe2(ready, O_CLOEXEC) == 0);
-    pid_t owner = fixture_fork();
-    if (!owner) {
+    FIXTURE_CHILD(owner) {
         close(master);
         close(output[0]);
         close(ready[0]);
@@ -1165,8 +1161,7 @@ static void check_verifier_lock(const char *binary, const char *image_path, cons
     expect_sign_on(master, &seq, "AVRISP_2", false);
     if (!reset_dir) {
         FIXTURE_PIPE(other);
-        pid_t contender = fixture_fork();
-        if (!contender) {
+        FIXTURE_CHILD(contender) {
             close(master);
             close(output[0]);
             close(other[0]);

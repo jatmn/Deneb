@@ -135,6 +135,18 @@ static inline double fixture_sample(void)
 } while (0)
 #define RUN_STEPS(count, action) STEP_WHILE(count, true, action)
 
+/* A failed wait is not a wakeup. Test the predicate under the same lock
+ * after each notification. Only use fall-through steps in WITH_FIXTURE_LOCK. */
+#define WAIT_WHILE_LOCKED(lock, condition, pending) do { \
+    while (pending) \
+        assert(!pthread_cond_wait(&(condition), &(lock))); \
+} while (0)
+#define WITH_FIXTURE_LOCK(lock, action) do { \
+    assert(!pthread_mutex_lock(&(lock))); \
+    action; \
+    assert(!pthread_mutex_unlock(&(lock))); \
+} while (0)
+
 /* Let the peer release the gate. A checked wait tests the intermediate
  * state or deadline before each sleep, including the first. */
 #define SLEEP_WHILE(pending, usec) do { \
@@ -389,6 +401,13 @@ static inline pid_t fixture_fork(void)
     return pid;
 }
 
+/* A child must exec, terminate or be killed by its parent. Falling
+ * through must never run the parent's checks or mutate its fixtures.
+ * Reserve exit 125 for a child that returned unexpectedly. */
+#define FIXTURE_CHILD(name) \
+    pid_t name = fixture_fork(); \
+    for (; name == 0; _exit(125))
+
 static inline void expect_child_exit(pid_t pid, int code)
 {
     FIXTURE_OUTPUT(int status, waitpid(pid, &status, 0) == pid);
@@ -429,19 +448,27 @@ static inline int fixture_descriptor(int fd, const char *operation, const char *
     return fd;
 }
 
+/* Diagnose delayed I/O errors separately from the final operation. An
+ * unsuccessful close still consumes the handle. Never retry it. */
+#define FINISH_HANDLE(handle, check) do { \
+    CHECK_FIXTURE((check), "before closing " #handle, #check); \
+    if (_Generic((handle), int: close, FILE *: fclose)(handle) != 0) { \
+        perror(__FILE__ ": closing " #handle " after " #check); \
+        abort(); \
+    } \
+} while (0)
+
 /* Keep short writes visible, including on streams with injected errors. */
 static inline void fixture_write_fd(int fd, const void *bytes, size_t size)
 {
     assert(fd >= 0);
-    assert(write(fd, bytes, size) == (ssize_t)size);
-    assert(!close(fd));
+    FINISH_HANDLE(fd, write(fd, bytes, size) == (ssize_t)size);
 }
 
 static inline void replace_fixture_fd(int fd, int target)
 {
     assert(fd >= 0);
-    assert(dup2(fd, target) == target);
-    assert(!close(fd));
+    FINISH_HANDLE(fd, dup2(fd, target) == target);
 }
 
 static inline void *fixture_alloc(size_t size)

@@ -1010,8 +1010,7 @@ static void check_import(void)
     begin_copy(true);
     int stage = open(DENEB_PRINT_JOB_LOCAL_SCAN_DIR "/" DENEB_PRINT_JOB_USB_STAGE_NAME "/" DENEB_PRINT_JOB_USB_STAGE_FILE, O_WRONLY | O_NOFOLLOW);
     assert(stage >= 0 && pwrite(stage, "9", 1, strlen(model) - 2) == 1);
-    assert(!futimens(stage, (struct timespec[2]){{1, 0}, {1, 0}}));
-    assert(!close(stage));
+    FINISH_HANDLE(stage, (!futimens(stage, (struct timespec[2]){{1, 0}, {1, 0}})));
     finish_copy("print.changed");
     assert(access(path, F_OK) && access(DENEB_PRINT_JOB_LOCAL_SCAN_DIR "/" DENEB_PRINT_JOB_USB_STAGE_NAME, F_OK));
     begin_copy(true);

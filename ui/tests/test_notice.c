@@ -181,8 +181,7 @@ static void test_interrupted_screen(void)
         .history_saved = 1,
     };
     int cwd = open(".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-    assert(cwd >= 0 && !deneb_print_record_save(cwd, DENEB_PRINT_RECORD_INTERRUPTED, &record));
-    assert(!close(cwd));
+    FINISH_HANDLE(cwd, cwd >= 0 && !deneb_print_record_save(cwd, DENEB_PRINT_RECORD_INTERRUPTED, &record));
     assert(!notice_screen_pending());
     state.print_interrupted = true;
     EXPECT_AFTER(state.print_interrupted_known = true, !notice_screen_pending()); /* Only with a live service. */
@@ -370,8 +369,7 @@ int main(void)
     test_update_screen(dir);
     test_plate();
 
-    assert(!unlinkat(dir, DENEB_BOOTED_VERSION_NAME, 0) && !unlinkat(dir, DENEB_IMAGE_VERSION_NAME, 0));
-    assert(!close(dir));
+    FINISH_HANDLE(dir, !unlinkat(dir, DENEB_BOOTED_VERSION_NAME, 0) && !unlinkat(dir, DENEB_IMAGE_VERSION_NAME, 0));
     assert(!rmdir(DENEB_UPDATE_NOTICE_DIR) && !chdir("..") && !rmdir(tmp));
     puts("notice tests passed");
     return 0;

@@ -35,16 +35,15 @@ static const char *lost_after; /* The card is lost once this file is saved. */
 usb_import_result_t usb_import_materials(usb_material_import_t *result)
 {
     assert(!pthread_equal(pthread_self(), ui_thread));
-    pthread_mutex_lock(&lock);
+    assert(!pthread_mutex_lock(&lock));
     ++reads;
     reading = true;
-    pthread_cond_broadcast(&changed);
-    while (!released)
-        pthread_cond_wait(&changed, &lock);
+    assert(!pthread_cond_broadcast(&changed));
+    WAIT_WHILE_LOCKED(lock, changed, !released);
     *result = next_reply;
     reading = released = false;
-    pthread_cond_broadcast(&changed);
-    pthread_mutex_unlock(&lock);
+    assert(!pthread_cond_broadcast(&changed));
+    assert(!pthread_mutex_unlock(&lock));
     return result->status;
 }
 
@@ -66,22 +65,13 @@ STUB_RESPONSE(bool, deneb_sd_lease_current, (const deneb_sd_lease_t *lease),
 
 STUB_CALLBACK(deneb_sd_release, (deneb_sd_lease_t *lease), leases && !close(lease->volume), --leases)
 
-static void wait_reading(void)
-{
-    pthread_mutex_lock(&lock);
-    while (!reading)
-        pthread_cond_wait(&changed, &lock);
-    pthread_mutex_unlock(&lock);
-}
-
 static void release_reply(void)
 {
-    pthread_mutex_lock(&lock);
+    assert(!pthread_mutex_lock(&lock));
     released = true;
-    pthread_cond_broadcast(&changed);
-    while (released)
-        pthread_cond_wait(&changed, &lock);
-    pthread_mutex_unlock(&lock);
+    assert(!pthread_cond_broadcast(&changed));
+    WAIT_WHILE_LOCKED(lock, changed, released);
+    assert(!pthread_mutex_unlock(&lock));
     /* The reply is out, but the worker may not have moved the state yet. */
     assert(import_worker_running && !pthread_join(import_worker, NULL));
     import_worker_running = false;
@@ -96,7 +86,7 @@ static void start_import(const usb_material_import_t *reply)
 {
     next_reply = *reply;
     EXPECT_AFTER(import_material_cb(NULL), import_timer && !strcmp(shown(), locale_get("material.importing")));
-    wait_reading();
+    WITH_FIXTURE_LOCK(lock, WAIT_WHILE_LOCKED(lock, changed, !reading));
 }
 
 /* Tap Import, let the child answer, and run the save timer once. */
