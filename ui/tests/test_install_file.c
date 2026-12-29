@@ -23,8 +23,7 @@ static const char key[] = "test-key";
  * for Ed25519 only to check that the classifier asks before parsing. */
 static void sign_bytes(const unsigned char *bytes, size_t length, const char *label, uint8_t out[64])
 {
-    deneb_sha256_t sha;
-    deneb_sha256_init(&sha);
+    FIXTURE_INIT(deneb_sha256_t, sha, deneb_sha256_init);
     deneb_sha256_update(&sha, bytes, length);
     deneb_sha256_final(&sha, out);
     memset(out + 32, 0, 32);

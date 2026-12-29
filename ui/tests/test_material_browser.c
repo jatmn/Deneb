@@ -663,8 +663,7 @@ static void test_grouping_and_order(void)
     EXPECT_AFTER(save_choice(&b, second, selected, true, ""), !truncate("held", 0));
     save_choice(&b, builtin, selected, true, NULL);
     use_path(false);
-    assert(!unlink("held") && !unlink("selected"));
-    assert(!unlink("uci"));
+    CLEAN_PATHS({unlink, "held"}, {unlink, "selected"}, {unlink, "uci"});
     browser_clear(&b);
     clear_profiles();
 }
@@ -786,11 +785,10 @@ int main(void)
     deneb_material_record_t rejected;
     const deneb_material_identity_t known = {"known", 1};
     char *stock = NULL;
-    size_t length;
     EXPECT_AFTER(INPUT_STEP(card_ready, false, browser_load(&b)), !b.unavailable && !leases);
     expect_builtin_order(&b);
     assert(deneb_material_catalog_lookup(id, &rejected));
-    assert(!deneb_material_catalog_build_response(NULL, 0, "profiles", &stock, &length));
+    FIXTURE_OUTPUT(size_t length, !deneb_material_catalog_build_response(NULL, 0, "profiles", &stock, &length));
     assert(!strcmp(stock, "[]") && !leases);
     free(stock);
     stock = NULL;

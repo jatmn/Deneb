@@ -476,11 +476,10 @@ int main(int argc, char **argv)
     assert(svc.status.manual_id == prior && svc.status.manual_state == DENEB_MANUAL_COMPLETE);
     EXPECT_RESULT(action("load", 210, 210), 0, !strcmp(svc.gcode_queue[3], "G1 E180 F60")); /* three minutes */
     assert(svc.status.manual_id != prior);
-    char reply[128];
     hold();
     long long now = deneb_service_context_monotonic_ms();
     assert(svc.material_drain_ms > now + 175000 && svc.material_drain_ms <= now + 182000);
-    assert(deneb_job_control_cancel_manual(&svc, prior, reply, sizeof(reply)) < 0);
+    FIXTURE_OUTPUT(char reply[128], deneb_job_control_cancel_manual(&svc, prior, reply, sizeof(reply)) < 0);
     cancel(false);
     check_panel_sample(false);
     EXPECT_AFTER(heat(), !action("feed", 210, 210)); /* does not wait for the stopped load */

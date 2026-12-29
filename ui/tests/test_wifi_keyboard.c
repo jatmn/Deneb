@@ -30,8 +30,7 @@ WRAP_HOST_CALL(void, lv_label_set_text, lv_obj_t *label, const char *text)
 static void done(const char *text, void *user)
 {
     assert(!editor && user == expected);
-    if (expected[0]) assert(text && !strcmp(text, expected));
-    else assert(!text);
+    EXPECT_BRANCH(expected[0], text && !strcmp(text, expected), !text);
     callbacks++;
 }
 

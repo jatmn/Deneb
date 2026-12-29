@@ -7,8 +7,7 @@
 WRAP_HOST_CALL(int, rename, const char *old_path, const char *new_path)
 {
     const char *mode = getenv("DENEB_HISTORY_TEST_RENAME");
-    if (mode && strcmp(mode, "fail") == 0)
-        return fail_syscall(EIO);
+    FAIL_SYSCALL_WHEN(mode && strcmp(mode, "fail") == 0, EIO);
     if (mode && strcmp(mode, "hold") == 0) {
         puts("ready");
         fflush(stdout);

@@ -56,10 +56,9 @@ for member in "${defaults[@]}"; do
 done
 echo 1.2.3 > root/etc/deneb/version
 mkdir root/etc/rc.d
-ln -s ../init.d/deneb-printsvc root/etc/rc.d/S94deneb-printsvc
-ln -s ../init.d/deneb-ui root/etc/rc.d/S96deneb-ui
-ln -s ../init.d/deneb-web root/etc/rc.d/S98deneb-web
-ln -s ../init.d/deneb-mdns root/etc/rc.d/S99deneb-mdns
+for link in S94deneb-printsvc S96deneb-ui S98deneb-web S99deneb-mdns; do
+    ln -s "../init.d/${link:3}" "root/etc/rc.d/$link"
+done
 # End the image as OpenWrt's pad-rootfs step does: fill the last 64 KiB
 # flash block with 0xff and put a JFFS2 end marker on the next one.
 end_marker() {
@@ -398,17 +397,17 @@ reject_staged "$names" "${inputs[@]}" "$staged"
 cp saved "$staged/UPDATE.SH"
 reject_staged "$names" "${inputs[@]}" "$staged"
 rm "$staged/UPDATE.SH"
-regular='expected a regular staged file without links: update.sh'
-for kind in symlink hardlink fifo directory; do
-    case $kind in
-        symlink) ln -s ../saved "$staged/update.sh" ;;
-        hardlink) ln saved "$staged/update.sh" ;;
-        fifo) mkfifo "$staged/update.sh" ;;
-        directory) mkdir "$staged/update.sh" ;;
-    esac
-    reject_staged "$regular" "${inputs[@]}" "$staged"
-    if [[ $kind == directory ]]; then rmdir "$staged/update.sh"; else rm "$staged/update.sh"; fi
-done
+reject_substitute() {
+    local cleanup=$1
+    shift
+    "$@" "$staged/update.sh"
+    reject_staged 'expected a regular staged file without links: update.sh' "${inputs[@]}" "$staged"
+    "$cleanup" "$staged/update.sh"
+}
+reject_substitute rm ln -s ../saved
+reject_substitute rm ln saved
+reject_substitute rm mkfifo
+reject_substitute rmdir mkdir
 mv saved "$staged/update.sh"
 for member in update.sh manifest.txt firmware.bin legacy.info; do
     printf X | dd of="$staged/$member" bs=1 conv=notrunc status=none
@@ -755,32 +754,28 @@ install_runs() {
         fail "asked for a write on abandoned output, status $status"
     stage
 
-    # Init takes over: the script ends by signal and the image stays for the writer.
-    for moment in takeover takeover-waiting; do
-        begin
-        touch "mock/$moment"
-        status=0
-        # The outer shell would report the signal on our stderr.
-        { "${shell[@]}" "$exercise" >log 2>&1 || status=$?; } 2>/dev/null
-        rm "mock/$moment"
-        [[ $status == 143 ]] || { cat log >&2; fail "expected the script to end by SIGTERM ($moment), got $status"; }
-        expected=$'test\nwrite'
-        if [[ $moment == takeover-waiting ]]; then expected+=$'\nsleep\nsleep'; fi
-        [[ $(cat mock/calls) == "$expected" ]] || fail "unexpected calls ($moment)"
-        grep -Fxq 'Deneb: writing the image. Do not switch the printer off.' log
-        if grep -Fq 'did not start' log; then fail "reported a failed start after the $moment"; fi
-        staged_image "$moment"
-        stage
-    done
-    # A returned updater, even one that reports an error, waits out the
-    # full time. A wait that cannot start does not shorten it.
-    for outcome in write-error returned sleep-fails; do
+    # Init takes over by signal or the updater returns. Each condition starts
+    # with a clean log and a fresh staged package.
+    for outcome in takeover takeover-waiting write-error returned sleep-fails; do
         begin
         if [[ $outcome != returned ]]; then touch "mock/$outcome"; fi
         status=0
-        "${shell[@]}" "$exercise" >log 2>&1 || status=$?
+        if [[ $outcome == takeover* ]]; then
+            # The outer shell would report the signal on our stderr.
+            { "${shell[@]}" "$exercise" >log 2>&1 || status=$?; } 2>/dev/null
+        else
+            "${shell[@]}" "$exercise" >log 2>&1 || status=$?
+        fi
         if [[ $outcome != returned ]]; then rm "mock/$outcome"; fi
-        if [[ $outcome == sleep-fails ]]; then
+        if [[ $outcome == takeover* ]]; then
+            [[ $status == 143 ]] || { cat log >&2; fail "expected the script to end by SIGTERM ($outcome), got $status"; }
+            expected=$'test\nwrite'
+            if [[ $outcome == takeover-waiting ]]; then expected+=$'\nsleep\nsleep'; fi
+            [[ $(cat mock/calls) == "$expected" ]] || fail "unexpected calls ($outcome)"
+            grep -Fxq 'Deneb: writing the image. Do not switch the printer off.' log
+            if grep -Fq 'did not start' log; then fail "reported a failed start after the $outcome"; fi
+            staged_image "$outcome"
+        elif [[ $outcome == sleep-fails ]]; then
             waited_out 'failed waits'
             [[ $(wc -l < mock/tries) == 39 ]] || fail 'counted a failed wait'
         else

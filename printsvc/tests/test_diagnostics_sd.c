@@ -121,11 +121,6 @@ static bool contains(const char *path, const char *marker)
     return fixture_contains(path, marker, false);
 }
 
-static unsigned descriptor_count(void)
-{
-    return count_fd_entries(true);
-}
-
 #ifdef DENEB_STORAGE_SESSION
 #define main session_main
 #include "../src/storage_session.c"
@@ -148,8 +143,7 @@ WRAP_HOST_CALL(int, renameat2, int from, const char *old, int to, const char *na
         occupy_backup = false;
         put_text(PREVIOUS, "wx", "private\n");
     }
-    if (fail_move && !--fail_move)
-        return fail_syscall(EIO);
+    FAIL_SYSCALL_WHEN(fail_move && !--fail_move, EIO);
     return __real_renameat2(from, old, to, name, flags);
 }
 
@@ -177,8 +171,7 @@ WRAP_HOST_CALL(ssize_t, pread, int fd, void *data, size_t length, off_t offset)
 
 WRAP_HOST_CALL(ssize_t, write, int fd, const void *data, size_t length)
 {
-    if (fail_write)
-        return fail_syscall(ENOSPC);
+    FAIL_SYSCALL_WHEN(fail_write, ENOSPC);
     ssize_t n = __real_write(fd, data, length);
     if (replace_after_write && n > 0) {
         replace_after_write = false;
@@ -203,8 +196,7 @@ deneb_sd_state_t deneb_sd_inspect(deneb_sd_info_t *info, bool scan)
 
 WRAP_HOST_CALL(int, fsync, int fd)
 {
-    if (++syncs == fail_sync)
-        return fail_syscall(EIO);
+    FAIL_SYSCALL_WHEN(++syncs == fail_sync, EIO);
     EXPECT_WHEN(occupy_name && syncs == 1, !close(open(CURRENT, O_WRONLY | O_CREAT | O_EXCL, 0600)));
     EXPECT_WHEN(expose_dir && syncs == 1, !chmod(LOGS, 0770));
     if (syncs == 1 && swap_slot) {
@@ -245,16 +237,16 @@ static void failed_open_tests(void)
     FIXTURE_RESULT(FILE *file, fopen(CURRENT, "wx"), file && fputs(DENEB_SD_LOG_HEADER, file) >= 0);
     assert(!fseek(file, 4096, SEEK_SET) && fputc('\n', file) >= 0 && !fclose(file));
     assert(!close(open(PREVIOUS, O_WRONLY | O_CREAT | O_EXCL, 0600)));
-    unsigned before = descriptor_count();
+    unsigned before = open_fds();
     /* The first pin succeeds but the empty previous file is refused. */
     EXPECT_RANGE(int, i, 0, 8, deneb_sd_log_probe() < 0);
-    assert(descriptor_count() == before);
+    assert(open_fds() == before);
     put(PREVIOUS, DENEB_SD_LOG_HEADER "previous\n");
     /* Both pins succeed before the log opener fails reading the tail. */
     for (int i = 0; i < 8; ++i) {
         EXPECT_AFTER(fail_tail_read = true, deneb_sd_log_probe() < 0 && !fail_tail_read);
     }
-    assert(descriptor_count() == before && acquired == released);
+    assert(open_fds() == before && acquired == released);
     assert(!unlink(CURRENT) && !unlink(PREVIOUS));
 }
 
@@ -350,8 +342,7 @@ WRAP_HOST_CALL(int, nanosleep, const struct timespec *delay, struct timespec *le
 WRAP_HOST_CALL(ssize_t, recvmsg, int fd, struct msghdr *msg, int flags)
 {
     ssize_t n = __real_recvmsg(fd, msg, flags);
-    if (n > 0 && fail_receive && !--fail_receive)
-        return fail_syscall(EIO);
+    FAIL_SYSCALL_WHEN(n > 0 && fail_receive && !--fail_receive, EIO);
     return n;
 }
 
@@ -563,7 +554,7 @@ static void queue_recovery(void)
 
 static void receiver_recovery(void)
 {
-    unsigned descriptors = descriptor_count(), before = starts;
+    unsigned descriptors = open_fds(), before = starts;
     deneb_status_t status = {0};
     test_time = 300;
     fail_receive = 2; /* Lose the status after receiving log_open. */
@@ -576,14 +567,14 @@ static void receiver_recovery(void)
     test_time = 360;
     EXPECT_AFTER(deneb_diagnostics_log_status(&status, 0), starts == before + 2 && deneb_sd_log_running());
     EXPECT_AFTER(finish_writer(), contains(CURRENT, "event=status") && !unlink(CURRENT));
-    assert(descriptor_count() == descriptors);
+    assert(open_fds() == descriptors);
 
     /* Shutdown after a receiver failure must cancel any future retry. */
     EXPECT_AFTER(fail_receive = 1, !deneb_diagnostics_log_open(NULL));
     wait_for(&writer_done);
     deneb_diagnostics_log_close();
     test_time += 120;
-    EXPECT_AFTER(deneb_diagnostics_log_status(&status, 1), starts == before + 3 && descriptor_count() == descriptors);
+    EXPECT_AFTER(deneb_diagnostics_log_status(&status, 1), starts == before + 3 && open_fds() == descriptors);
     test_time = 0;
 }
 
@@ -725,8 +716,7 @@ static void recover_first_record(void)
             continue;
         }
         FILE *file = fixture_stream(path, "wx");
-        if (i == 1 || i == 15)
-            assert(fputs(DENEB_SD_LOG_HEADER "event=log_open component=deneb-printsvc", file) >= 0);
+        EXPECT_WHEN(i == 1 || i == 15, fputs(DENEB_SD_LOG_HEADER "event=log_open component=deneb-printsvc", file) >= 0);
         EXPECT_WHEN(i == 2, fputs("event=log_open component=deneb-printsvc\n", file) >= 0);
         EXPECT_WHEN(i == 15, fputs(" recovered=yes\n", file) >= 0);
         assert(!fclose(file));
@@ -737,14 +727,14 @@ static void recover_first_record(void)
 #ifdef DENEB_STORAGE_SESSION
     /* A pre-rename failure keeps the stage. A failure syncing the rename
      * leaves only the recovered record, without appending the new probe. */
-    unsigned before = descriptor_count();
+    unsigned before = open_fds();
     off_t length = bytes(path);
     expect_probe_failure(1, "log_probe=failed\n");
     assert(access(CURRENT, F_OK) && bytes(path) == length);
     expect_probe_failure(2, "log_probe=skipped log_recovery=unconfirmed\n");
     assert(fixture_missing(path));
     assert(bytes(CURRENT) == length && contains(CURRENT, "recovered=yes"));
-    assert(!contains(CURRENT, "event=storage_probe") && descriptor_count() == before);
+    assert(!contains(CURRENT, "event=storage_probe") && open_fds() == before);
     assert(!rename(CURRENT, path));
 #endif
     assert(attempt() && contains(CURRENT, "recovered=yes"));
@@ -927,8 +917,7 @@ int main(void)
 #endif
     assert(acquired == released);
     assert(access("internal.log", F_OK) && access("fallback.log", F_OK));
-    assert(!unlink(CURRENT) && !unlink(PREVIOUS));
-    assert(!unlink("approval"));
-    assert(!rmdir(LOGS) && !rmdir("card") && !chdir("/") && !rmdir(tmp));
+    CLEAN_PATHS({unlink, CURRENT}, {unlink, PREVIOUS}, {unlink, "approval"}, {rmdir, LOGS}, {rmdir, "card"},
+                {chdir, "/"}, {rmdir, tmp});
     return 0;
 }

@@ -79,8 +79,7 @@ static void check_release_button(void)
     alarm(2);
     assert(deneb_check_release("1.0.0", stable) == DENEB_RELEASE_FAILED);
     alarm(0);
-    assert(!unlink("stall") && !unlink("release-called"));
-    assert(!unlink("release-reply") && !unlink("mock-release"));
+    CLEAN_PATHS({unlink, "stall"}, {unlink, "release-called"}, {unlink, "release-reply"}, {unlink, "mock-release"});
 }
 
 static void scan_and_wait(lv_obj_t *scan)
@@ -452,9 +451,8 @@ void test_image_maintenance(void)
     EXPECT_AFTER(simulate_power_cycle(), next_step == RESTART + 1);
     for (int i = PRINT_FILES; i <= DENEB_LOGS; i++)
         assert(fixture_missing(names[i]));
-    char data[4];
     int owner = open("card/owner", O_RDONLY);
-    assert(owner >= 0 && read(owner, data, 4) == 4 && !memcmp(data, "user", 4) && !close(owner));
+    FIXTURE_OUTPUT(char data[4], owner >= 0 && read(owner, data, 4) == 4 && !memcmp(data, "user", 4) && !close(owner));
     assert(!unlink("card/owner") && !rmdir("card") && !unlink(DENEB_RESET_INPUT));
     executor = NULL;
 }

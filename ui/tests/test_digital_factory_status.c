@@ -28,10 +28,8 @@ WRAP_HOST_CALL(int, system, const char *command)
             /* Run the real worker and lock trap, substituting only the local
              * bridge executable. Wait for the background job in this fixture. */
             const char *api = strstr(command, "/usr/bin/deneb-api");
-            char local[1024];
-            int n = snprintf(local, sizeof(local), "%.*s./bridge%s wait",
-                             (int)(api - command), command, api + strlen("/usr/bin/deneb-api"));
-            assert(n > 0 && (size_t)n < sizeof(local));
+            FIXTURE_LINE(local, 1024, "%.*s./bridge%s wait",
+                (int)(api - command), command, api + strlen("/usr/bin/deneb-api"));
             return __real_system(local);
         }
         return launch_result;

@@ -84,16 +84,16 @@ reject_local() {
         grep -Fq "$1" local.log
     done
 }
-echo local > "$repo/printsvc/new file.c"
-reject_local 'printsvc/new file.c'
-git -C "$repo" add -f 'printsvc/new file.c'
-echo edit >> "$repo/printsvc/new file.c"
+stage_local_edit() {
+    echo local > "$repo/$1"
+    reject_local "$1"
+    git -C "$repo" add -f "$1"
+    echo edit >> "$repo/$1"
+}
+stage_local_edit 'printsvc/new file.c'
 recipe=image/packages/deneb-fixture/Makefile
 mkdir "$repo/image/packages/deneb-fixture"
-echo local > "$repo/$recipe"
-reject_local "$recipe"
-git -C "$repo" add -f "$recipe"
-echo edit >> "$repo/$recipe"
+stage_local_edit "$recipe"
 echo changed >> "$lvgl/src/module.c"
 reject_local 'clean ui/lib/lvgl'
 git -C "$lvgl" add src/module.c
@@ -513,16 +513,13 @@ pins=$(git -C "$here" show "$commit:image/openwrt-pin.sh")
 openwrt_rev=$(sed -n 's/^OPENWRT_COMMIT=//p' <<< "$pins")
 # Check the SPDX entry and the exact human-readable citation against
 # the same expected repository, revision, path and source description.
+citation=([1]='busybox 1.1-r1 | GPL-2.0-only' [2]='libstdcpp6 3~git | MIT Zlib')
 check_source() {
-    local dir=$1 index=$2 repo=$3 rev=$4 path=$5 info=$6 package
+    local dir=$1 index=$2 repo=$3 rev=$4 path=$5 info=$6
     jq -e --argjson index "$index" --arg location "git+https://github.com/$repo.git@$rev${path:+#$path}" \
         --arg info "$info" '.packages[$index] | .downloadLocation == $location and .sourceInfo == $info' \
         "$dir/packages.spdx.json" >/dev/null
-    case $index in
-        1) package='busybox 1.1-r1 | GPL-2.0-only' ;;
-        2) package='libstdcpp6 3~git | MIT Zlib' ;;
-    esac
-    grep -Fxq "$package | https://github.com/$repo/tree/$rev${path:+/$path} | $info" "$dir/SOURCES.txt"
+    grep -Fxq "${citation[$index]} | https://github.com/$repo/tree/$rev${path:+/$path} | $info" "$dir/SOURCES.txt"
 }
 jq -e --arg commit "$commit" '.packages[0].downloadLocation == "git+https://github.com/jatmn/Deneb.git@\($commit)"' \
     a/packages.spdx.json >/dev/null

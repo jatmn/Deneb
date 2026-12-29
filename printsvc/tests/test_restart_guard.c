@@ -18,7 +18,7 @@ deneb_pending_job_file_state_t __wrap_deneb_pending_job_file_state_default(void)
 static int send_frame(const char *frame, const char *expected)
 {
     char reply[256];
-    int result = deneb_printsvc_ipc_handle_frame(&svc, frame, reply, sizeof(reply));
+    int result = IPC_REPLY(&svc, frame, reply);
     EXPECT_WHEN(expected, strstr(reply, expected));
     return result;
 }
@@ -80,9 +80,8 @@ int main(void)
         "T0:50.04/0@0 B49.96/0@0\n",
         "T0:49.96/0@0 B50.04/0@0\n"
     ) {
-        char payload[1536];
         sample(rounded[i], true);
-        assert(deneb_status_serialize_payload(&svc.status, payload, sizeof(payload)) > 0);
+        FIXTURE_OUTPUT(char payload[1536], deneb_status_serialize_payload(&svc.status, payload, sizeof(payload)) > 0);
         assert(strstr(payload, "\"headTcur\":50.0,") && strstr(payload, "\"bedTcur\":50.0,"));
         assert(ready() == (i == 0));
     }
@@ -144,7 +143,6 @@ int main(void)
     EXPECT_NEGATIVE(deneb_print_service_poll_motion(&svc), svc.status.fault && !ready());
     close(wire[1]);
     deneb_print_service_close(&svc);
-    assert(!unlink(DENEB_MAINTENANCE_LOCK));
-    assert(!chdir("..") && !rmdir(dir));
+    CLEAN_PATHS({unlink, DENEB_MAINTENANCE_LOCK}, {chdir, ".."}, {rmdir, dir});
     return 0;
 }

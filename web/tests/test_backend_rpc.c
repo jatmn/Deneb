@@ -188,10 +188,8 @@ static void publish_until(void *pub, const char *frame, deneb_manual_state_t man
 
 static void publish_complete(void *pub, const char *fields, const char *extra)
 {
-    char frame[256];
-    int n = snprintf(frame, sizeof(frame), "10001<{\"manualId\":\"9\",\"manualState\":%d%s%s%s%s}",
-                     (int)DENEB_MANUAL_COMPLETE, *fields ? "," : "", fields, *extra ? "," : "", extra);
-    assert(n > 0 && (size_t)n < sizeof(frame));
+    FIXTURE_LINE(frame, 256, "10001<{\"manualId\":\"9\",\"manualState\":%d%s%s%s%s}",
+        (int)DENEB_MANUAL_COMPLETE, *fields ? "," : "", fields, *extra ? "," : "", extra);
     publish_until(pub, frame, DENEB_MANUAL_COMPLETE);
 }
 
@@ -645,8 +643,7 @@ static void test_long_status_event(void *pub, uint64_t *previous)
     deneb_json_escape_string(firmware, firmware_json, sizeof(firmware_json));
     deneb_json_escape_string(machine, machine_json, sizeof(machine_json));
 
-    char frame[1536];
-    int n = snprintf(frame, sizeof(frame),
+    FIXTURE_LINE(frame, 1536,
         "10001<{\"file\":\"%s\",\"firmware\":\"%s\",\"machineType\":\"%s\","
         "\"denebErrorKey\":\"controller_unavailable\",\"denebErrorDetail\":\"%s\","
         "\"denebErrorCategory\":\"serial\",\"flowLastResponse\":\"%s\","
@@ -656,7 +653,6 @@ static void test_long_status_event(void *pub, uint64_t *previous)
         "\"pcbId\":1234567890,\"pcbIdValid\":true,\"denebActive\":true,\"denebStopAllowed\":true,"
         "\"manualId\":\"9\",\"manualState\":%d}",
         file_json, firmware_json, machine_json, file_json, file_json, (int)DENEB_MANUAL_RUNNING);
-    assert(n > 0 && (size_t)n < sizeof(frame));
     publish_until(pub, frame, DENEB_MANUAL_RUNNING);
 
     FIXTURE_RESULT(const char *event, next_event(previous, __func__), strlen(event) > 1056);

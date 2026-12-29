@@ -15,8 +15,7 @@ WRAP_HOST_CALL(int, fsync, int fd)
         hide_in_write = false;
         hid_in_write = deneb_web_pages_set(false);
     }
-    if (fail_sync && !--fail_sync)
-        return fail_syscall(EIO);
+    FAIL_SYSCALL_WHEN(fail_sync && !--fail_sync, EIO);
     return __real_fsync(fd);
 }
 
@@ -96,8 +95,7 @@ int main(void)
     assert(deneb_touch_sound_set(true) && deneb_touch_sound_enabled() == 1);
     assert(deneb_web_pages_set(true) && deneb_web_set_reject_job_warnings(true) == 0);
     assert(deneb_reject_job_warnings() == 1);
-    assert(!unlink("etc/deneb/reject-job-warnings") && !unlink(PREF));
-    assert(!unlink("www/deneb") && !rmdir("www"));
+    CLEAN_PATHS({unlink, "etc/deneb/reject-job-warnings"}, {unlink, PREF}, {unlink, "www/deneb"}, {rmdir, "www"});
 
     assert(!unlink(locks[0]) && !unlink(locks[1]) && !rmdir("tmp"));
     assert(!rmdir("etc/deneb") && !rmdir("etc"));

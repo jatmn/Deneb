@@ -95,18 +95,21 @@ workflow_mode() {
         AVR_PROGRAM=false AVR_PROBE=false STOCK_RAM_VERIFIER=false \
         "$@" bash "$script_dir/workflow-mode.sh" > "$tmp/log" 2>&1
 }
+expect_mode() {
+    local field
+    for field; do
+        grep -Fxq "$field" "$tmp/outputs"
+    done
+}
 for event in pull_request push workflow_dispatch; do
     workflow_mode EVENT_NAME="$event"
-    grep -Fxq 'installed_rootfs=false' "$tmp/outputs"
-    grep -Fxq 'installed_layout=false' "$tmp/outputs"
-    grep -Fxq 'install_image=false' "$tmp/outputs"
+    expect_mode installed_rootfs=false installed_layout=false install_image=false
     incremental=false
     if [[ $event == pull_request ]]; then incremental=true; fi
-    grep -Fxq "incremental=$incremental" "$tmp/outputs"
+    expect_mode "incremental=$incremental"
 done
 workflow_mode INSTALLED_ROOTFS=true
-grep -Fxq 'installed_rootfs=true' "$tmp/outputs"
-grep -Fxq 'installed_layout=false' "$tmp/outputs"
+expect_mode installed_rootfs=true installed_layout=false
 workflow_mode EVENT_NAME=schedule
 cp "$tmp/outputs" "$tmp/scheduled"
 # Both installed profiles take the full build and upload exclusions.
@@ -118,13 +121,8 @@ check_installed_mode() {
         if [[ $input == INSTALLED_LAYOUT && $cache == true ]]; then
             diff -u "$tmp/outputs" "$tmp/scheduled"
         fi
-        grep -Fxq "cache=$cache" "$tmp/outputs"
-        grep -Fxq 'incremental=false' "$tmp/outputs"
-        grep -Fxq 'installed_rootfs=true' "$tmp/outputs"
-        grep -Fxq 'installed_layout=true' "$tmp/outputs"
-        if [[ $input == INSTALL_IMAGE ]]; then
-            grep -Fxq 'install_image=true' "$tmp/outputs"
-        fi
+        expect_mode "cache=$cache" incremental=false installed_rootfs=true installed_layout=true
+        if [[ $input == INSTALL_IMAGE ]]; then expect_mode install_image=true; fi
     done
     for conflict in "$@" INSTALLED_ROOTFS ASKED_INCREMENTAL INSTALL_CANDIDATE INTERACTIVE_RAM \
                     ETHERNET_RAM AVR_PROGRAM AVR_PROBE STOCK_RAM_VERIFIER; do

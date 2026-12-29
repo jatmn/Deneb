@@ -2,6 +2,7 @@
 #ifndef DENEB_TEST_SERVICE_FIXTURE_H
 #define DENEB_TEST_SERVICE_FIXTURE_H
 
+#include "command_format.h"
 #include "service.h"
 #include "status_state.h"
 #include "ipc_zmq.h"
@@ -9,15 +10,9 @@
 
 /* Initialize each fresh object in place. A subsequent reset still calls
  * the initializer directly so that reuse stays visible in each scenario. */
-#define FIXTURE_SERVICE(name) \
-    deneb_print_service_t name; \
-    deneb_print_service_init(&(name))
-#define FIXTURE_STATUS(name) \
-    deneb_status_t name; \
-    deneb_status_init(&(name))
-#define FIXTURE_BACKEND_STATE(name) \
-    deneb_backend_status_state_t name; \
-    deneb_status_state_init(&(name))
+#define FIXTURE_SERVICE(name) FIXTURE_INIT(deneb_print_service_t, name, deneb_print_service_init)
+#define FIXTURE_STATUS(name) FIXTURE_INIT(deneb_status_t, name, deneb_status_init)
+#define FIXTURE_BACKEND_STATE(name) FIXTURE_INIT(deneb_backend_status_state_t, name, deneb_status_state_init)
 #define FIXTURE_PENDING_JOB(name, path) \
     deneb_pending_job_t name; \
     deneb_pending_job_init(&(name), (path))
@@ -36,10 +31,20 @@ static inline void init_with_controller(deneb_print_service_t *svc, int fd)
     attach_controller(svc, fd);
 }
 
+/* All callers here pass a local reply array. Tests of an explicit
+ * capacity use the underlying entry point directly. */
+#define IPC_REPLY(service, frame, buffer) \
+    deneb_printsvc_ipc_handle_frame((service), (frame), (buffer), sizeof(buffer))
+
+static inline int reply_result(const char *reply)
+{
+    return deneb_command_reply_result(reply, strlen(reply));
+}
+
 static inline int send_ipc_frame(deneb_print_service_t *svc, const char *frame)
 {
     char reply[256];
-    return deneb_printsvc_ipc_handle_frame(svc, frame, reply, sizeof(reply));
+    return IPC_REPLY(svc, frame, reply);
 }
 
 /* One service transition. If the call succeeds but the observed state is
@@ -63,11 +68,9 @@ static inline int send_ipc_frame(deneb_print_service_t *svc, const char *frame)
 
 /* Keep the reply in the caller's buffer. Refusals must be negative. */
 #define EXPECT_ACCEPTED(service, request, reply, effect) \
-    EXPECT_SERVICE(service, \
-        deneb_printsvc_ipc_handle_frame((service), (request), (reply), sizeof(reply)) == 0, effect)
+    EXPECT_SERVICE(service, IPC_REPLY(service, request, reply) == 0, effect)
 #define EXPECT_REFUSED(service, request, reply, effect) \
-    EXPECT_SERVICE(service, \
-        deneb_printsvc_ipc_handle_frame((service), (request), (reply), sizeof(reply)) < 0, effect)
+    EXPECT_SERVICE(service, IPC_REPLY(service, request, reply) < 0, effect)
 
 /* Only inspect the wire data once the serializer has emitted bytes. */
 #define EXPECT_FRAME(status, frame, effect) \

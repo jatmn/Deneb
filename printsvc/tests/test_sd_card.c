@@ -195,8 +195,7 @@ static ssize_t fixture_read(int fd, void *buf, size_t size)
         memcpy(buf, "ordinary", 8);
         return 8;
     }
-    if (fd == disk_fd && size == 8 && broken_read)
-        return fail_syscall(EIO);
+    FAIL_SYSCALL_WHEN(fd == disk_fd && size == 8 && broken_read, EIO);
     if (fd == disk_fd && stalled_read >= 0)
         return read(stalled_read, buf, size);
     if (fd == disk_fd && stall == SCAN && size == 16384) {
@@ -684,8 +683,7 @@ static void stop_during_read(deneb_print_service_t *svc, const deneb_command_t *
 
 static void check_job(void)
 {
-    deneb_print_service_t svc;
-    deneb_print_service_init(&svc);
+    FIXTURE_INIT(deneb_print_service_t, svc, deneb_print_service_init);
     char reply[128];
     deneb_command_t cmd = {.type = DENEB_COMMAND_JOB, .file = "test.gcode"};
     EXPECT_NEGATIVE(accept_small(&svc, &cmd, reply, sizeof(reply)), !deneb_background_action_running(SD_LOCK)); /* open failure */
@@ -1237,9 +1235,8 @@ static int fixture_SYS_open_tree(int fd, const char *path, unsigned flags)
 
 static int fixture_SYS_statx(int fd, const char *path, int flags, unsigned mask, void *result)
 {
-    struct stat data;
     assert(!*path && flags == AT_EMPTY_PATH && mask == STATX_MNT_ID_UNIQUE);
-    assert(!fixture_stat(fd, &data) && data.st_dev == mounted);
+    FIXTURE_OUTPUT(struct stat data, !fixture_stat(fd, &data) && data.st_dev == mounted);
     uint64_t mount_id = data_mount;
     if (detach_case == NEW_LOG_MOUNT && unmounts == 2) {
         /* Only deneb-logs has been bind-mounted from the same filesystem. */
@@ -1416,9 +1413,8 @@ static bool await_stall(void)
 
 static void expect_device_tag(const char expected[static 8])
 {
-    char tag[8];
     int fd = open(SD_DEVICE, O_RDONLY);
-    assert(fd >= 0 && read(fd, tag, sizeof(tag)) == sizeof(tag) && !close(fd));
+    FIXTURE_OUTPUT(char tag[8], fd >= 0 && read(fd, tag, sizeof(tag)) == sizeof(tag) && !close(fd));
     if (memcmp(tag, expected, sizeof(tag)))
         fprintf(stderr, "stall %d: expected %.8s, got %.8s\n", stall, expected, tag);
     assert(!memcmp(tag, expected, sizeof(tag)));
@@ -1667,10 +1663,9 @@ static void check_first_setup(void)
         /* Only the log volume was created before its flush stalled. */
         assert(io_test->formatted == (volume ? 1 << 1 : (1 << 1 | 1 << 2)));
         expect_device_tag(volume ? "DENEBSD!" : "DENEBSD1");
-        if (volume)
-            assert(access("./log-fs", F_OK) && access("./data-fs", F_OK));
-        else
-            assert(!rmdir("./data-fs/deneb-uploads") && !rmdir("./data-fs") && !rmdir("./log-fs"));
+        EXPECT_BRANCH(volume,
+            access("./log-fs", F_OK) && access("./data-fs", F_OK),
+            !rmdir("./data-fs/deneb-uploads") && !rmdir("./data-fs") && !rmdir("./log-fs"));
         assert(!rename(P1, "./partition1") && !rename(P2, "./partition2"));
         assert(!truncate(SD_DEVICE, 0) && !truncate(SD_DEVICE, 1024));
     }
@@ -1688,9 +1683,8 @@ static void check_first_setup(void)
 
 static void check_format(void)
 {
-    deneb_sd_layout_t layout;
     model_t model = {0};
-    assert(!offer_format(&layout)); /* no disk sequence */
+    FIXTURE_OUTPUT(deneb_sd_layout_t layout, !offer_format(&layout)); /* no disk sequence */
     put(SD_SYS "/diskseq", "12");
     check_busy_detach();
     assert(!execute_layout(0, false, format_fixture, &model));

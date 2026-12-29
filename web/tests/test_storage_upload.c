@@ -230,8 +230,7 @@ static void check_ufp_space(unsigned blocks, bool enough)
     free_blocks = blocks;
     extracts = 0;
     atomic_bool cancelled = false;
-    http_response_t resp;
-    api_http_response_init(&resp);
+    FIXTURE_INIT(http_response_t, resp, api_http_response_init);
     assert(api_print_job_prepare_upload("body", "multipart", &upload, &resp, &cancelled) < 0);
     EXPECT_RESULT(extracts, (enough ? 1u : 0u), resp.status_code == (enough ? 400 : 507));
     free(resp.body);
@@ -312,8 +311,7 @@ WRAP_HOST_CALL(int, renameat2, int from, const char *src, int to, const char *de
 int __real_renameat(int from, const char *src, int to, const char *dest);
 int __wrap_renameat(int from, const char *src, int to, const char *dest)
 {
-    if (storage == DENEB_SD_READ_ONLY)
-        return fail_syscall(EROFS);
+    FAIL_SYSCALL_WHEN(storage == DENEB_SD_READ_ONLY, EROFS);
     return __real_renameat(from, src, to, dest);
 }
 
@@ -338,11 +336,10 @@ static void check_spool(int swap, bool existing)
     storage_fd = upload.volume_fd;
     /* The Web UI reads the stager's own room. 256 blocks are the 1 MiB reserve. */
     long long units;
-    unsigned long unit;
     EXPECT_AFTER(free_blocks = RESERVE_BLOCKS + 1, api_upload_spool_space(&upload, 4096) == 1);
     assert(api_upload_spool_space(&upload, 4097) == 0);
     EXPECT_AFTER(free_blocks = RESERVE_BLOCKS - 1, api_upload_spool_space(&upload, 0) == 0);
-    assert(!api_upload_room(storage_fd, &units, &unit) && units == -1 && unit == 4096);
+    FIXTURE_OUTPUT(unsigned long unit, !api_upload_room(storage_fd, &units, &unit) && units == -1 && unit == 4096);
     EXPECT_AFTER(free_blocks = RESERVE_BLOCKS + 1, !api_upload_room(storage_fd, &units, &unit) && units == 1);
     assert(api_upload_room(-1, &units, &unit) < 0);
     free_blocks = RESERVE_BLOCKS - 1;
@@ -374,8 +371,7 @@ static void check_spool(int swap, bool existing)
             const char *old = "detached/" DENEB_PRINT_JOB_SPOOL_NAME "/job.gcode";
             EXPECT_AFTER(expect_file(old, "kept"), !unlink(old));
         }
-        assert(!rmdir("detached/" DENEB_PRINT_JOB_SPOOL_NAME));
-        assert(!rmdir("detached"));
+        CLEAN_PATHS({rmdir, "detached/" DENEB_PRINT_JOB_SPOOL_NAME}, {rmdir, "detached"});
     }
 }
 
@@ -431,8 +427,7 @@ static int receive(api_print_upload_t *upload, const char *name, const char *gco
     FIXTURE_RESULT(FILE *file, fopen("multipart", "wb"), file && fputs(body, file) >= 0 && !fclose(file));
     *upload = (api_print_upload_t){ .volume_fd = storage_fd, .spool_fd = -1 };
     atomic_bool cancelled = false;
-    http_response_t resp;
-    api_http_response_init(&resp);
+    FIXTURE_INIT(http_response_t, resp, api_http_response_init);
     int rc = api_print_job_prepare_upload("body", "multipart", upload, &resp, &cancelled);
     int status = rc ? resp.status_code : 0;
     free(resp.body);

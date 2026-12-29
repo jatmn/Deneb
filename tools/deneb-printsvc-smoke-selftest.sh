@@ -66,25 +66,18 @@ reject_phase() {
     edit="/phase=$3 /$4"
     shift 4
     case "$check" in
-        both) reject_summary "$NATIVE_SUMMARY" "$fault" sed "$edit" ;;
-        verify|compare)
-            case_name="${check}_rejects_$fault"
-            invalid_summary="$TMP_DIR/$case_name.summary"
-            sed "$edit" "$NATIVE_SUMMARY" > "$invalid_summary"
-            if [ "$check" = verify ]; then
-                expect_failure "$case_name" sh "$VERIFY" "$@" "$invalid_summary"
-            else
-                expect_failure "$case_name" sh "$COMPARE" "$@" "$STOCK_SUMMARY" "$invalid_summary"
-            fi
-            ;;
+        both) reject_summary "$NATIVE_SUMMARY" "$fault" sed "$edit"; return ;;
+        verify) set -- "$VERIFY" "$@" ;;
+        compare) set -- "$COMPARE" "$@" "$STOCK_SUMMARY" ;;
         *) echo "Unknown summary check: $check" >&2; exit 1 ;;
     esac
+    case_name="${check}_rejects_$fault"
+    invalid_summary="$TMP_DIR/$case_name.summary"
+    sed "$edit" "$NATIVE_SUMMARY" > "$invalid_summary"
+    expect_failure "$case_name" sh "$@" "$invalid_summary"
 }
 
-cleanup() {
-    rm -rf "$TMP_DIR"
-}
-trap cleanup EXIT HUP INT TERM
+trap 'rm -rf "$TMP_DIR"' EXIT HUP INT TERM
 
 mkdir -p "$TMP_DIR"
 
@@ -94,10 +87,9 @@ event() {
 
 # resource_sample TIME PHASE USED_KB UPTIME JIFFIES LOAD
 resource_sample() {
-    event "$1" "sample=$2 mem_total_kb=250000 mem_used_kb=$3"
-    event "$1" "sample=$2 uptime_seconds=$4"
-    event "$1" "sample=$2 cpu_total_jiffies=$5"
-    event "$1" "sample=$2 load1=$6"
+    for field in "mem_total_kb=250000 mem_used_kb=$3" "uptime_seconds=$4" "cpu_total_jiffies=$5" "load1=$6"; do
+        event "$1" "sample=$2 $field"
+    done
 }
 
 {

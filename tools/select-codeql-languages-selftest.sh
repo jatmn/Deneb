@@ -10,7 +10,7 @@ init_repo "$repo" "CodeQL selector self-test"
 
 # Two cases touch multiple files before their commit.
 mkdir -p "$repo/docs" "$repo/ui/locales"
-commit_file "$repo" base README.md init
+commit "$repo" base README.md init
 
 ALL_JSON='["c-cpp","javascript-typescript","python","actions"]'
 
@@ -23,11 +23,7 @@ check_selection() {
 
 # Each case needs a distinct parent so the real PR diff isolates its inputs.
 check_change() {
-    if [[ $# == 4 ]]; then
-        commit_file "$repo" "$1" "$3" "$4"
-    else
-        commit "$repo" "$1"
-    fi
+    commit "$repo" "$1" "${@:3}"
     check_selection "$2" pull_request
 }
 

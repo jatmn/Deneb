@@ -39,12 +39,6 @@ static bool exists(const char *path)
     return !lstat(path, &st);
 }
 
-static void dirs(const char *const *paths)
-{
-    for (; *paths; ++paths)
-        assert(!mkdir(*paths, 0700));
-}
-
 #define HOME "home/3D/"
 #define ROM_SHADOW "root:$6$denebdefaultroot$hash::0:99999:7:::\n"
 static const char *const deneb_files[] = {
@@ -55,42 +49,48 @@ static const char *const deneb_files[] = {
     HOME "deneb-print-active", HOME ".deneb-print-active.tmp",
     HOME "deneb-print-interrupted", HOME ".deneb-print-interrupted.tmp",
     HOME "deneb-materials/pla.xml.fdm_material", HOME "deneb-logs/printsvc.log",
-    HOME "deneb-logs/.printsvc.log.00.tmp", NULL
+    HOME "deneb-logs/.printsvc.log.00.tmp"
 };
 static const char *const owner_files[] = {
     HOME "owner.gcode", HOME "notes/readme.txt", HOME "deneb-print-history.json.bak",
     HOME "deneb-print-active.bak", HOME "notes/deneb-print-interrupted",
     HOME "deneb-uploads-old/keep.gcode", HOME ".deneb-usb-import/notes.txt",
-    HOME ".deneb-usb-import/sub/keep.txt", NULL
+    HOME ".deneb-usb-import/sub/keep.txt"
 };
 
 static void card_fixture(void)
 {
-    static const char *const paths[] = {
+    FOR_EACH_TEXT(path,
         "sys", "sys/class", "sys/class/block", "sys/class/block/mmcblk0", "home", HOME,
         HOME "deneb-uploads", HOME "deneb-uploads/nested", HOME "deneb-materials",
         HOME "deneb-logs", HOME "notes", HOME "deneb-uploads-old", HOME ".deneb-usb-import",
-        HOME ".deneb-usb-import/sub", NULL
-    };
-    dirs(paths);
+        HOME ".deneb-usb-import/sub")
+        assert(!mkdir(path, 0700));
     put("sys/class/block/mmcblk0/diskseq", "7\n");
-    for (const char *const *f = deneb_files; *f; ++f)
-        put(*f, "deneb");
-    for (const char *const *f = owner_files; *f; ++f)
-        put(*f, "owner");
+    for (size_t i = 0; i < sizeof(deneb_files) / sizeof(*deneb_files); ++i)
+        put(deneb_files[i], "deneb");
+    for (size_t i = 0; i < sizeof(owner_files) / sizeof(*owner_files); ++i)
+        put(owner_files[i], "owner");
     /* A link inside Deneb's folder is removed. Its target stays. */
     assert(!symlink("../owner.gcode", HOME "deneb-uploads/link.gcode"));
 }
 
+static const struct { const char *file, *text; } overlay[] = {
+    {"overlay/upper/etc/shadow", "root:$6$owner$changed:0:0:99999:7:::\n"},
+    {"overlay/upper/etc/config/dropbear", "option enable '1'\n"},
+    {"overlay/upper/etc/deneb/setup-v1.complete", ""},
+    {"overlay/upper/etc/deneb/web-auth.conf", "secret"},
+    {"overlay/upper/root/.ssh/authorized_keys", "key"},
+};
+
 static void linux_fixture(void)
 {
-    static const char *const paths[] = {
+    FOR_EACH_TEXT(path,
         "tmp", "etc", "etc/init.d", "sbin", "proc", "proc/self", "overlay", "overlay/upper",
         "overlay/upper/etc", "overlay/upper/etc/config", "overlay/upper/etc/deneb",
         "overlay/upper/www", "overlay/upper/root", "overlay/upper/root/.ssh",
-        "rom", "rom/etc", "rom/etc/deneb", "rom/www", NULL
-    };
-    dirs(paths);
+        "rom", "rom/etc", "rom/etc/deneb", "rom/www")
+        assert(!mkdir(path, 0700));
     script("etc/init.d/dropbear",
            "case $1 in\n"
            "stop) rm -f ssh-running ;;\n"
@@ -102,11 +102,8 @@ static void linux_fixture(void)
     script("sbin/reboot", "test $# = 0 || exit 2\ntouch rebooted\n");
     put("ssh-running", "");
     put("ssh-enabled", "");
-    put("overlay/upper/etc/shadow", "root:$6$owner$changed:0:0:99999:7:::\n");
-    put("overlay/upper/etc/config/dropbear", "option enable '1'\n");
-    put("overlay/upper/etc/deneb/setup-v1.complete", "");
-    put("overlay/upper/etc/deneb/web-auth.conf", "secret");
-    put("overlay/upper/root/.ssh/authorized_keys", "key");
+    for (size_t i = 0; i < sizeof(overlay) / sizeof(*overlay); ++i)
+        put(overlay[i].file, overlay[i].text);
     assert(!symlink("../usr/share/deneb/empty", "overlay/upper/www/deneb"));
     put("rom/etc/shadow", ROM_SHADOW);
     assert(!symlink("../usr/share/deneb/www", "rom/www/deneb"));
@@ -126,19 +123,13 @@ static void assert_overlay_intact(void)
     ssize_t n = readlink("overlay/upper/www/deneb", target, sizeof(target));
     assert(n == (ssize_t)strlen("../usr/share/deneb/empty") &&
            !memcmp(target, "../usr/share/deneb/empty", (size_t)n));
-    assert(same("overlay/upper/etc/shadow", "root:$6$owner$changed:0:0:99999:7:::\n"));
-    assert(same("overlay/upper/etc/config/dropbear", "option enable '1'\n"));
-    assert(same("overlay/upper/etc/deneb/setup-v1.complete", ""));
-    assert(same("overlay/upper/etc/deneb/web-auth.conf", "secret"));
-    assert(same("overlay/upper/root/.ssh/authorized_keys", "key"));
+    EXPECT_TABLE(i, overlay, same(overlay[i].file, overlay[i].text));
 }
 
 static void assert_card(bool deneb_present)
 {
-    for (const char *const *f = deneb_files; *f; ++f)
-        assert(exists(*f) == deneb_present);
-    for (const char *const *f = owner_files; *f; ++f)
-        assert(same(*f, "owner"));
+    EXPECT_TABLE(i, deneb_files, exists(deneb_files[i]) == deneb_present);
+    EXPECT_TABLE(i, owner_files, same(owner_files[i], "owner"));
 }
 
 static void assert_untouched(void)

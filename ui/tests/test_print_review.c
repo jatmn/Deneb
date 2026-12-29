@@ -12,9 +12,8 @@
 #include <sys/statvfs.h>
 #include <sys/syscall.h>
 
-static lv_obj_t *covering_page(void) { return lv_obj_create(lv_screen_active()); }
-const screen_ops_t screen_material = { .name = "menu.material", .create = covering_page, .show_back = true };
-const screen_ops_t screen_status = { .name = "menu.status", .create = covering_page, .show_back = true };
+const screen_ops_t screen_material = { .name = "menu.material", .create = empty_page, .show_back = true };
+const screen_ops_t screen_status = { .name = "menu.status", .create = empty_page, .show_back = true };
 const screen_ops_t screen_material_confirm = { .name = "material.change" };
 
 /* The review pages may only send the reviewed job. Any other command
@@ -501,8 +500,7 @@ static void write_text(const char *path, const char *text)
 
 static void write_job(const char *name, const char *guid, const char *nozzle, const fixture_buffer_t *png)
 {
-    char path[64];
-    snprintf(path, sizeof(path), "usb/%s", name);
+    FIXTURE_LINE(path, 64, "usb/%s", name);
     fixture_buffer_t b = {0};
     put_text(&b, fixture_text(160, ";FLAVOR:Griffin\n; material_guid: %s\n; nozzle_size: %s\n", guid, nozzle));
     if (png)
@@ -568,7 +566,7 @@ static char starting[64];
 /* Send the job, then cover the Print page before its next refresh. */
 static void start_covered(void)
 {
-    static const screen_ops_t covering = {.name = "covering", .create = covering_page};
+    static const screen_ops_t covering = {.name = "covering", .create = empty_page};
     EXPECT_SCREEN(start_file("match.gcode"), shown(starting));
     screen_mgr_push(&covering);
 }
@@ -810,8 +808,7 @@ static void check_unconfirmed_material(void)
     EXPECT_BUTTON("print.start", sent_jobs == before + 2 && !strcmp(screen_mgr_current_name(), "menu.print"));
 }
 
-static lv_obj_t *root_create(void) { return lv_obj_create(lv_screen_active()); }
-static const screen_ops_t root = { .name = "root", .create = root_create };
+static const screen_ops_t root = { .name = "root", .create = empty_page };
 
 static void check_folders(const char *pla)
 {
@@ -1218,8 +1215,7 @@ WRAP_HOST_CALL(int, fsync, int fd)
         atomic_store(&sync_waiting, true);
         SLEEP_WHILE(atomic_load(&hold_sync), 1000);
     }
-    if (atomic_load(&fail_sync))
-        return fail_syscall(EIO);
+    FAIL_SYSCALL_WHEN(atomic_load(&fail_sync), EIO);
     return __real_fsync(fd);
 }
 

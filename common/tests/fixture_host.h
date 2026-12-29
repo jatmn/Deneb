@@ -72,6 +72,15 @@ static inline double fixture_sample(void)
         assert((check) && "when " #condition); \
 } while (0)
 
+/* Include the actual branch in failures. Only evaluate the selected
+ * check, which may consume a resource or inspect errno from the probe. */
+#define EXPECT_BRANCH(probe, yes, no) do { \
+    if (probe) \
+        assert((yes) && "when " #probe); \
+    else \
+        assert((no) && "unless " #probe); \
+} while (0)
+
 /* Check every element in [first, end), reporting the exact failing index.
  * Keep the counter type and re-evaluate the upper bound on every pass. */
 #define EXPECT_RANGE(type, index, first, end, check) do { \
@@ -214,6 +223,12 @@ static inline double fixture_sample(void)
     destination; \
     CHECK_FIXTURE((check), "writing " #destination, #check)
 
+/* Keep a fresh fixture and its initializer together. The initializer
+ * receives the final address, including for objects with internal pointers. */
+#define FIXTURE_INIT(type, name, init) \
+    type name; \
+    init(&(name))
+
 /* Declare local endpoints and sample clocks where the test installs its
  * syscall overrides. Only expose the result after a successful call. */
 #define FIXTURE_PIPE(name) \
@@ -240,10 +255,7 @@ static inline bool fixture_missing(const char *path)
 
 static inline void expect_presence(const char *path, bool present)
 {
-    if (present)
-        assert(!access(path, F_OK));
-    else
-        assert(fixture_missing(path));
+    EXPECT_BRANCH(present, !access(path, F_OK), fixture_missing(path));
 }
 
 /* A failed lookup must stop the test before a metadata check can read
@@ -284,6 +296,17 @@ static inline int fixture_count(int length, size_t size)
 #define fixture_length(array, ...) \
     fixture_count(snprintf((array), sizeof(array), __VA_ARGS__), sizeof(array))
 
+/* Build a nonempty record in the caller's array. Keep the checked byte
+ * count when the peer will send or compare exactly that much data. */
+#define FIXTURE_MESSAGE(text, capacity, count, ...) \
+    char text[capacity]; \
+    int count = fixture_length(text, __VA_ARGS__)
+#define FIXTURE_LINE(text, capacity, ...) \
+    char text[capacity]; \
+    fixture_length(text, __VA_ARGS__)
+#define FIXTURE_SUFFIX(path, stem, suffix) \
+    FIXTURE_LINE(path, sizeof(stem) + sizeof(suffix), "%s" suffix, stem)
+
 /* PATH can exceed the fixed-size buffers used for individual filenames. */
 static inline void prepend_tools(const char *dir, const char *path)
 {
@@ -293,6 +316,16 @@ static inline void prepend_tools(const char *dir, const char *path)
     EXPECT_AFTER(checked_text(search, size, "%s:%s", dir, path), !setenv("PATH", search, 1));
     free(search);
 }
+
+/* Paths are stable names, resolved in order. A return to the parent
+ * changes where subsequent entries are removed. Stop at the first error. */
+#define CLEAN_PATHS(...) do { \
+    const struct { int (*act)(const char *); const char *path; } paths_[] = {__VA_ARGS__}; \
+    for (size_t i_ = 0; i_ < sizeof(paths_) / sizeof(*paths_); ++i_) { \
+        FAIL_FIXTURE_IF(paths_[i_].act(paths_[i_].path) != 0, \
+                        "cleanup step %zu (%s) failed: %s\n", i_, paths_[i_].path, strerror(errno)); \
+    } \
+} while (0)
 
 /* The mutable template belongs to the calling block, including cleanup. */
 #define fixture_dir(prefix) checked_dir(mkdtemp((char[]){prefix "-XXXXXX"}))
@@ -328,6 +361,13 @@ static inline int fail_syscall(int error)
     errno = error;
     return -1;
 }
+
+/* The match can count calls or inspect a descriptor. Resolve it once,
+ * before evaluating the error for the chosen device. */
+#define FAIL_SYSCALL_WHEN(match, error) do { \
+    if (match) \
+        return fail_syscall(error); \
+} while (0)
 
 /* A one-shot fault stays armed through unrelated calls. Consume it before
  * setting errno, and never inspect the match while the fault is disarmed. */

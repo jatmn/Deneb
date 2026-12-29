@@ -10,8 +10,7 @@
 
 const screen_ops_t screen_status, screen_print, screen_maintenance, screen_material;
 const screen_ops_t screen_temp, screen_settings, screen_jog, screen_language;
-static lv_obj_t *blank(void) { return lv_obj_create(lv_screen_active()); }
-const screen_ops_t screen_network = { .name = "settings.network", .create = blank };
+const screen_ops_t screen_network = { .name = "settings.network", .create = empty_page };
 
 /* The setup captures show a simulated card. Inspecting or preparing real
  * media, starting the wizard or saving its marker fails the test. */

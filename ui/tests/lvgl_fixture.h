@@ -27,10 +27,21 @@ static inline void start_framebuffer(void)
     assert(!fb_driver_init());
 }
 
+static inline lv_obj_t *empty_page(void)
+{
+    return lv_obj_create(lv_screen_active());
+}
+
 static inline void open_test_screen(const screen_ops_t *root)
 {
     screen_mgr_init();
     screen_mgr_push(root);
+}
+
+static inline void destroy_page(const screen_ops_t *screen, lv_obj_t *page)
+{
+    screen->destroy();
+    lv_obj_delete(page);
 }
 
 static inline void stop_graphics(void)

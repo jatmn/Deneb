@@ -50,9 +50,8 @@ static bool check_review(const char *path, const char *guid, const char *nozzle,
         fprintf(stderr, "%s: open failed: %s\n", path, strerror(errno));
         return false;
     }
-    deneb_print_job_file_metadata_t meta;
     char token[65];
-    deneb_print_job_file_metadata_init(&meta);
+    FIXTURE_INIT(deneb_print_job_file_metadata_t, meta, deneb_print_job_file_metadata_init);
     bool valid = deneb_print_job_review(fd, &meta, token) >= 0;
     if (!valid)
         fprintf(stderr, "%s: review failed\n", path);

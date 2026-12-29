@@ -106,9 +106,8 @@ static void reopen_page(int expected)
 static void check_record(int expected)
 {
     int fd = open(WARNINGS, O_RDONLY | O_NOFOLLOW);
-    struct stat st;
     char text[3];
-    assert(fd >= 0 && !fstat(fd, &st));
+    FIXTURE_OUTPUT(struct stat st, fd >= 0 && !fstat(fd, &st));
     assert(S_ISREG(st.st_mode) && st.st_nlink == 1 && st.st_uid == geteuid() && (st.st_mode & 0777) == 0600);
     assert(read(fd, text, sizeof(text)) == 2 && text[0] == '0' + expected && text[1] == '\n');
     assert(!close(fd) && access("etc/deneb/.reject-job-warnings.tmp", F_OK));
@@ -216,9 +215,8 @@ int main(int argc, char **argv)
         check_preference("settings.job_warnings", "job_warnings.hint", "tmp/deneb-admin.lock", NULL);
     }
     close_panel(display);
-    assert(!unlink(RECORD) && !unlink(STARTUP) && !unlink(WARNINGS));
-    assert(!rmdir("etc/deneb") && !rmdir("etc"));
-    assert(!unlink("tmp/deneb-maintenance.lock") && !unlink("tmp/deneb-admin.lock") && !rmdir("tmp"));
-    assert(!unlink("locales") && !chdir("..") && !rmdir(dir));
+    CLEAN_PATHS({unlink, RECORD}, {unlink, STARTUP}, {unlink, WARNINGS}, {rmdir, "etc/deneb"}, {rmdir, "etc"},
+                {unlink, "tmp/deneb-maintenance.lock"}, {unlink, "tmp/deneb-admin.lock"}, {rmdir, "tmp"},
+                {unlink, "locales"}, {chdir, ".."}, {rmdir, dir});
     return 0;
 }

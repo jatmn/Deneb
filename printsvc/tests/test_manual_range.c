@@ -53,8 +53,8 @@ static int command(const char *frame)
 {
     char reply[256];
     size_t from = f.count;
-    (void)fake_send(&svc, frame, reply, sizeof(reply));
-    int result = deneb_command_reply_result(reply, strlen(reply));
+    (void)IPC_REPLY(&svc, frame, reply);
+    int result = reply_result(reply);
     EXPECT_AFTER(run(30), result >= 0 || f.count == from);
     assert(!svc.status.fault && svc.status.state != DENEB_PRINT_STATE_ERROR);
     assert(result < 0 || svc.status.manual_state == DENEB_MANUAL_COMPLETE);
@@ -68,25 +68,23 @@ static int macro(const char *lines)
     (void)deneb_gcode_control_run_file(&svc, "range.gcode", reply, sizeof(reply));
     assert(!remove("range.gcode"));
     run(30);
-    return deneb_command_reply_result(reply, strlen(reply));
+    return reply_result(reply);
 }
 
 static int jog(char axis, float distance)
 {
-    char frame[160];
     FIXTURE_OUTPUT(deneb_gcode_jog_sequence_t seq, !deneb_gcode_build_jog_sequence(axis, distance, &seq));
-    assert(deneb_command_format_gcode(seq.lines, 3, frame, sizeof(frame)) > 0);
+    FIXTURE_OUTPUT(char frame[160], deneb_command_format_gcode(seq.lines, 3, frame, sizeof(frame)) > 0);
     return command(frame);
 }
 
 /* What the Web service sends for a position request. */
 static int api(const char *json)
 {
-    char frame[160];
     deneb_gcode_motion_plan_t plan;
     assert(deneb_gcode_plan_motion_from_json(json, &plan) == DENEB_GCODE_MOTION_PLAN_OK);
     assert(plan.kind == DENEB_GCODE_MOTION_PLAN_ABSOLUTE_POSITION);
-    assert(deneb_command_format_gcode(plan.absolute_lines, 2, frame, sizeof(frame)) > 0);
+    FIXTURE_OUTPUT(char frame[160], deneb_command_format_gcode(plan.absolute_lines, 2, frame, sizeof(frame)) > 0);
     return command(frame);
 }
 
@@ -179,7 +177,7 @@ static void job(const char *lines)
 {
     char reply[256];
     bool parked = false;
-    EXPECT_AFTER(put("range.gcode", lines), !fake_send(&svc, "JOB<{\"file\":\"range.gcode\"}", reply, sizeof(reply)));
+    EXPECT_AFTER(put("range.gcode", lines), !IPC_REPLY(&svc, "JOB<{\"file\":\"range.gcode\"}", reply));
     for (int i = 0; i < 2000 && svc.status.state != DENEB_PRINT_STATE_COMPLETE; ++i) {
         fake_turn(&f, &svc, 20);
         if (!strcmp(f.log[f.count - 1], "G0 X105 Y0 F9000")) {
@@ -304,8 +302,8 @@ static void test_position_lost(void)
     assert(at_position(20, 30, 207));
 
     /* Stop interrupts a move somewhere on its way. */
-    assert(!fake_send(&svc, "GCODE<[\"G91\",\"G1 Z-50 F300\",\"G90\"]", reply, sizeof(reply)));
-    EXPECT_AFTER(fake_turn(&f, &svc, 20), !fake_send(&svc, "ABORT<{}", reply, sizeof(reply)));
+    assert(!IPC_REPLY(&svc, "GCODE<[\"G91\",\"G1 Z-50 F300\",\"G90\"]", reply));
+    EXPECT_AFTER(fake_turn(&f, &svc, 20), !IPC_REPLY(&svc, "ABORT<{}", reply));
     EXPECT_AFTER(run(60), svc.status.manual_state == DENEB_MANUAL_CANCELLED);
     CHECK_HOMING(jog('Z', -1) == HOMES, "G28 Z");
 
@@ -536,10 +534,9 @@ static void test_restart_during_move(void)
     static const char first[] = "GCODE<[\"G91\",\"G1 Z-50 F300\",\"G90\"]";
     for (int turns = 0; turns < 3; ++turns)
         for (int homed = 0; homed < 2; ++homed) {
-            char reply[256];
             power_on();
             EXPECT_WHEN(homed, command(CENTER) == 0);
-            assert(!fake_send(&svc, first, reply, sizeof(reply)));
+            FIXTURE_OUTPUT(char reply[256], !IPC_REPLY(&svc, first, reply));
             RUN_STEPS(turns, fake_turn(&f, &svc, 20));
             FIXTURE_RESULT(bool busy, svc.gcode_queue_active, busy || turns);
             fake_restart(&f);

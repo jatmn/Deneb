@@ -159,8 +159,7 @@ int main(void)
             EXPECT_FLAG(strstr(message, "4 GB minimum"), true, strstr(message, "8 GB recommended"));
         }
         EXPECT_WHEN(state == DENEB_SD_CHANGED, strstr(message, "No data erased"));
-        if (state == DENEB_SD_PREPARING)
-            assert(strstr(message, "Keep power on") && strstr(message, "Reopen Print"));
+        EXPECT_WHEN(state == DENEB_SD_PREPARING, strstr(message, "Keep power on") && strstr(message, "Reopen Print"));
         if (state == DENEB_SD_READ_ONLY || state == DENEB_SD_NO_VOLUME)
             assert(strstr(message, "another microSD card"));
     }

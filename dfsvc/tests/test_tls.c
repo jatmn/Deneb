@@ -229,12 +229,10 @@ static void serve_websocket(test_tls_server_t *server)
         FIXTURE_RESULT(char *end, strstr(nonce, "\r\n"), end && end - nonce == 24);
         *end = '\0';
         FIXTURE_OUTPUT(char accept[32], ws_expected_accept(nonce, accept) == 0);
-        char response[256];
-        int len = snprintf(response, sizeof(response),
-                           "HTTP/1.1 101 Switching Protocols\r\n"
-                           "Upgrade: websocket\r\nConnection: Upgrade\r\n"
-                           "Sec-WebSocket-Accept: %s\r\n\r\n", accept);
-        assert(len > 0 && (size_t)len < sizeof(response));
+        FIXTURE_MESSAGE(response, 256, len,
+            "HTTP/1.1 101 Switching Protocols\r\n"
+            "Upgrade: websocket\r\nConnection: Upgrade\r\n"
+            "Sec-WebSocket-Accept: %s\r\n\r\n", accept);
         if (server->sessions) {
             assert(mbedtls_ssl_write(&ssl, (const uint8_t *)response, (size_t)len) == len);
             serve_session(&ssl, server->sessions);

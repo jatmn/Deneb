@@ -41,15 +41,10 @@ static void stop(void)
     assert(!rmdir(settings) && !unlink(path));
 }
 
-static bool sent(const char *command)
-{
-    return fake_find(&f, 0, command) < f.count;
-}
-
 /* Print until the controller has this command. */
 static void until(const char *command)
 {
-    EXPECT_AFTER(STEP_WHILE(100, !sent(command), fake_turn(&f, &svc, 50)), sent(command));
+    EXPECT_AFTER(STEP_WHILE(100, !fake_sent(&f, command), fake_turn(&f, &svc, 50)), fake_sent(&f, command));
 }
 
 /* Print until the job waits for this heater. */
@@ -79,8 +74,8 @@ static void expect_reason(const char *key, const char *category, const char *det
             result = label;
     }
     assert(svc.status.state == DENEB_PRINT_STATE_IDLE && !svc.status.fault && !svc.job_active);
-    assert(sent("M401") && !strcmp(f.log[f.count - 1], "M84"));
-    assert(!f.target[0] && !f.target[1] && !sent("G1 X10 Y10"));
+    assert(fake_sent(&f, "M401") && !strcmp(f.log[f.count - 1], "M84"));
+    assert(!f.target[0] && !f.target[1] && !fake_sent(&f, "G1 X10 Y10"));
     assert(seen.has_error && !strcmp(seen.error_key, key) && !strcmp(seen.error_detail, detail));
     assert(!strcmp(seen.error_category, category) && !strcmp(result, key));
 
@@ -126,7 +121,7 @@ static void test_slow_heaters(void)
     f.current[FAKE_BED] = 60;
     f.current[FAKE_NOZZLE] = 210;
     until_wait(FAKE_BED);
-    EXPECT_AFTER(hold(29 * MINUTE, DENEB_PRINT_STATE_PREPARING), !sent("G1 X10 Y10"));
+    EXPECT_AFTER(hold(29 * MINUTE, DENEB_PRINT_STATE_PREPARING), !fake_sent(&f, "G1 X10 Y10"));
     f.current[FAKE_BED] = 110;
     until("G1 X10 Y10");
     stop();
@@ -171,10 +166,11 @@ static void test_pause(bool warm)
     RUN_STEPS(60, fake_turn(&f, &svc, STEP));
     f.current[FAKE_NOZZLE] = 210;
     RUN_STEPS(23 * 60, fake_turn(&f, &svc, STEP));
-    assert(svc.job_active && !svc.status.fault && !sent("G1 X10 Y10"));
+    assert(svc.job_active && !svc.status.fault && !fake_sent(&f, "G1 X10 Y10"));
     if (warm) {
         f.current[FAKE_BED] = 110;
-        EXPECT_AFTER(STEP_WHILE(20, !sent("G1 X10 Y10"), fake_turn(&f, &svc, STEP)), sent("G1 X10 Y10"));
+        EXPECT_AFTER(STEP_WHILE(20, !fake_sent(&f, "G1 X10 Y10"), fake_turn(&f, &svc, STEP)),
+                     fake_sent(&f, "G1 X10 Y10"));
         stop();
         return;
     }
@@ -265,7 +261,8 @@ static void test_lost_file(void)
 
     replace_fixture_fd(open(".", O_RDONLY | O_DIRECTORY | O_CLOEXEC), svc.job_stream.fd);
     STEP_WHILE(20000, svc.status.state == DENEB_PRINT_STATE_PRINTING, fake_turn(&f, &svc, 50));
-    EXPECT_RESULT(svc.status.state, DENEB_PRINT_STATE_ABORTING, sent("G1 X50 Y20") && !sent("G1 X100 Y20"));
+    EXPECT_RESULT(svc.status.state, DENEB_PRINT_STATE_ABORTING,
+                  fake_sent(&f, "G1 X50 Y20") && !fake_sent(&f, "G1 X100 Y20"));
     expect_reason("job_unreadable", "storage", "job stream read failed");
 }
 

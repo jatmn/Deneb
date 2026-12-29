@@ -99,10 +99,9 @@ static pid_t serve_replies(const local_reply_t *replies, size_t count)
             assert(memcmp(body, "resume", 6) == 0);
         }
 
-        char header[1024];
-        int n = snprintf(header, sizeof(header), "HTTP/1.1 %d Fixture\r\n"
-                         "Connection: close\r\nContent-Type: application/json\r\n",
-                         reply->status);
+        FIXTURE_MESSAGE(header, 1024, n, "HTTP/1.1 %d Fixture\r\n"
+            "Connection: close\r\nContent-Type: application/json\r\n",
+            reply->status);
         size_t body_size = strlen(reply->body);
         if (!reply->close_delimited)
             n += snprintf(header + n, sizeof(header) - (size_t)n, "cOnTeNt-LeNgTh: %zu\r\n",
@@ -342,10 +341,9 @@ static void test_transfer(void)
         capture_size = 0;
         handle_print_request(&ws, "{\"job_id\":\"fixture\",\"job_name\":\"private.gcode\","
             "\"job_instance_uuid\":\"" JOB_UUID "\",\"download_url\":\"https://fixture.invalid/private\"}");
-        char reply[128];
-        int n = snprintf(reply, sizeof(reply), "{\"payload\":{\"job_id\":\"fixture\","
-                         "\"status\":\"%s\"},\"type\":\"print_response\"}", i == 3 ? "queued" : "failed");
-        assert(n > 0 && n < 126 && capture_size == (size_t)n + 6);
+        FIXTURE_MESSAGE(reply, 128, n, "{\"payload\":{\"job_id\":\"fixture\","
+            "\"status\":\"%s\"},\"type\":\"print_response\"}", i == 3 ? "queued" : "failed");
+        assert(n < 126 && capture_size == (size_t)n + 6);
         EXPECT_RANGE(int, j, 0, n, (captured[j + 6] ^ captured[2 + j % 4]) == reply[j]);
 #ifdef DENEB_IMAGE_STORAGE
         assert(deneb_df_transfer_read() == expected[i]);
@@ -596,8 +594,7 @@ static void test_job_filename(void)
 int main(void)
 {
     const char *tmp = getenv("TMPDIR");
-    char dir[256];
-    fixture_length(dir, "%s/deneb-df-response.XXXXXX", tmp ? tmp : "/tmp");
+    FIXTURE_LINE(dir, 256, "%s/deneb-df-response.XXXXXX", tmp ? tmp : "/tmp");
     assert(mkdtemp(dir) && chdir(dir) == 0);
     assert(setenv("PATH", "/nonexistent", 1) == 0); /* Use built-in UCI/IP fallbacks. */
     test_job_filename();

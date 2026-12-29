@@ -55,7 +55,7 @@ static void record_change(void)
 
 static int submit(const char *frame)
 {
-    return fake_send(&svc, frame, reply, sizeof(reply));
+    return IPC_REPLY(&svc, frame, reply);
 }
 
 static int action(const char *name, int target)
@@ -122,7 +122,7 @@ static void end(void)
 static void no_resume(const char *reason, int result)
 {
     deneb_print_state_t state = svc.status.state;
-    EXPECT_AFTER(EXPECT_UNSENT(submit("RESUME<{}"), reason), deneb_command_reply_result(reply, strlen(reply)) == result);
+    EXPECT_AFTER(EXPECT_UNSENT(submit("RESUME<{}"), reason), reply_result(reply) == result);
     assert(svc.status.state == state);
 }
 
@@ -330,8 +330,7 @@ static void test_same_print(void)
 /* What the touchscreen reads from the same report */
 static deneb_backend_status_state_t seen(void)
 {
-    deneb_backend_status_state_t state;
-    deneb_status_state_init(&state);
+    FIXTURE_BACKEND_STATE(state);
     fake_observe(&svc, &state, NULL);
     return state;
 }

@@ -203,8 +203,7 @@ static void test_synthetic_sequences(void)
             assert(result == TLS_FINGERPRINT_INVALID);
         } else {
             assert(result == TLS_FINGERPRINT_OK);
-            deneb_sha256_t ctx;
-            deneb_sha256_init(&ctx);
+            FIXTURE_INIT(deneb_sha256_t, ctx, deneb_sha256_init);
             deneb_sha256_update(&ctx, der, len);
             EXPECT_AFTER(deneb_sha256_final(&ctx, expected), memcmp(digest, expected, 32) == 0);
         }
@@ -288,22 +287,19 @@ static void test_malformed(void)
     assert(from_text(empty, digest) == TLS_FINGERPRINT_INVALID);
 
     /* Whatever follows the END line is never parsed. */
-    char followed[sizeof(tls_fixture) + 64];
-    snprintf(followed, sizeof(followed), "%s%s", tls_fixture, TLS_FIXTURE_TRAILER);
+    FIXTURE_LINE(followed, sizeof(tls_fixture) + 64, "%s%s", tls_fixture, TLS_FIXTURE_TRAILER);
     EXPECT_RESULT(from_text(followed, digest), TLS_FINGERPRINT_OK, memcmp(digest, fixture_digest, 32) == 0);
 }
 
 static void test_read(void)
 {
     FIXTURE_RESULT(char *dir, fixture_dir("./tls-read"), chdir(dir) == 0);
-    uint8_t digest[32];
 
-    assert(tls_fingerprint_read("tls", "server.pem", digest) == TLS_FINGERPRINT_ABSENT);
+    FIXTURE_OUTPUT(uint8_t digest[32], tls_fingerprint_read("tls", "server.pem", digest) == TLS_FINGERPRINT_ABSENT);
     EXPECT_RESULT(mkdir("tls", 0700), 0, tls_fingerprint_read("tls", "server.pem", digest) == TLS_FINGERPRINT_ABSENT);
 
     /* The installed layout: the certificate, then the key. */
-    char combined[sizeof(tls_fixture) + 64];
-    int len = snprintf(combined, sizeof(combined), "%s%s", tls_fixture, TLS_FIXTURE_TRAILER);
+    FIXTURE_MESSAGE(combined, sizeof(tls_fixture) + 64, len, "%s%s", tls_fixture, TLS_FIXTURE_TRAILER);
     write_file("tls/server.pem", combined, (size_t)len);
     memset(digest, 0, sizeof(digest));
     assert(tls_fingerprint_read("tls", "server.pem", digest) == TLS_FINGERPRINT_OK);

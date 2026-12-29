@@ -17,8 +17,7 @@ static void after_copy(void);
 static bool fail_write;
 static ssize_t test_pwrite(int fd, const void *buffer, size_t length, off_t offset)
 {
-    if (fail_write)
-        return fail_syscall(ENOSPC);
+    FAIL_SYSCALL_WHEN(fail_write, ENOSPC);
     return pwrite(fd, buffer, length, offset);
 }
 #define pread test_pread
@@ -500,8 +499,7 @@ static enum image_install_verdict prepare_choice(int index)
     }
     assert(!ui.preparing && atomic_load(&worker_state) == IDLE);
     EXPECT_RANGE(int, i, 0, ui.count, lv_obj_is_hidden(ui.files[i]));
-    if (!image_install_offered(ui.plan.verdict))
-        assert(ui.fd < 0 && lv_obj_has_state(ui.confirm, LV_STATE_DISABLED));
+    EXPECT_WHEN(!image_install_offered(ui.plan.verdict), ui.fd < 0 && lv_obj_has_state(ui.confirm, LV_STATE_DISABLED));
     return ui.plan.verdict;
 }
 
@@ -684,10 +682,7 @@ static void expect_install_handoff(const char *command, const unsigned char *ima
     assert(!strcmp(lv_label_get_text(installing_status), locale_get("install.installing")));
     EXPECT_SCREEN(run_write(), sysupgrade_calls() == 1);
     assert(same_bytes("sysupgrade.log", command, strlen(command)));
-    if (image)
-        assert(same_bytes("sysupgrade.image", image, size));
-    else
-        assert(file_size("sysupgrade.image") == (off_t)size);
+    EXPECT_BRANCH(image, same_bytes("sysupgrade.image", image, size), file_size("sysupgrade.image") == (off_t)size);
     assert(!strcmp(lv_label_get_text(installing_status), locale_get("install.installing")));
     simulate_restart();
     assert(!unlink("sysupgrade.image"));

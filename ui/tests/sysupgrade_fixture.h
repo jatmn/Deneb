@@ -11,8 +11,7 @@ static int fail_fd = -1;
 static off_t fail_from;
 static ssize_t test_pread(int fd, void *buffer, size_t length, off_t offset)
 {
-    if (fd == fail_fd && offset + (off_t)length > fail_from)
-        return fail_syscall(EIO);
+    FAIL_SYSCALL_WHEN(fd == fail_fd && offset + (off_t)length > fail_from, EIO);
     return pread(fd, buffer, length, offset);
 }
 

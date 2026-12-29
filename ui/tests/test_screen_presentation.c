@@ -303,11 +303,10 @@ int __wrap_system(const char *command)
     return 0;
 }
 
-static lv_obj_t *root_create(void) { return lv_obj_create(lv_screen_active()); }
 static void root_refresh(void) { root_refreshes++; }
 static const screen_ops_t root_screen = {
     .name = "root",
-    .create = root_create,
+    .create = empty_page,
     .refresh = root_refresh,
     .refresh_period_ms = 250,
 };

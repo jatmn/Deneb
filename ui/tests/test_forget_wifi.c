@@ -149,6 +149,13 @@ static void review_wifi(void)
     EXPECT_FLAG(find_label(lv_layer_top(), "Synthetic key"), false, !find_label(lv_screen_active(), "Synthetic key"));
 }
 
+static void save_wpa3(const char *result)
+{
+    review_wifi();
+    tap("Save WPA3");
+    await_result(result);
+}
+
 static void saved_mode(const char *expected)
 {
     FILE *mode = fopen("committed-mode", "r");
@@ -156,10 +163,6 @@ static void saved_mode(const char *expected)
     assert(mode && fgets(result, sizeof(result), mode) && !strcmp(result, expected) && !fclose(mode));
 }
 
-static lv_obj_t *notice_create(void)
-{
-    return lv_obj_create(lv_screen_active());
-}
 
 /* The longest name must leave the replacement warning and both
  * localized choices readable on the 320x240 panel. */
@@ -190,8 +193,7 @@ static void check_languages(const char *locales)
         EXPECT_FLAG(name && note && cancel, true, lv_obj_get_y2(name) < lv_obj_get_y(note));
         assert(lv_obj_get_y2(note) < lv_obj_get_y(lv_obj_get_parent(cancel)));
         FOR_EACH_TEXT(mode, "WPA2", "WPA3") {
-            char text[128];
-            assert(!locale_format_s(text, sizeof(text), "network.save_wifi_fmt", mode));
+            FIXTURE_OUTPUT(char text[128], !locale_format_s(text, sizeof(text), "network.save_wifi_fmt", mode));
             lv_obj_t *save = find_label(top, text);
             assert(save && lv_obj_get_width(save) <= lv_obj_get_content_width(lv_obj_get_parent(save)));
         }
@@ -219,7 +221,7 @@ static void test_setup_wifi(const char *locales)
 
     /* A notice can cover Network without destroying it. */
     enter_name();
-    static const screen_ops_t notice = { .name = "notice.title", .create = notice_create };
+    static const screen_ops_t notice = { .name = "notice.title", .create = empty_page };
     EXPECT_SCREEN(screen_mgr_push(&notice), !lv_obj_get_child_count(top));
     screen_mgr_pop();
     review_wifi();
@@ -233,14 +235,10 @@ static void test_setup_wifi(const char *locales)
     assert(!lv_obj_get_child_count(top) && access("committed-mode", F_OK) && access("reloaded", F_OK));
 
     put("second-iface", "");
-    review_wifi();
-    tap("Save WPA3");
-    await_result("settings.save_unconfirmed");
+    save_wpa3("settings.save_unconfirmed");
     assert(!unlink("second-iface") && access("committed-mode", F_OK) && access("reloaded", F_OK));
     put("missing-wireless", "");
-    review_wifi();
-    tap("Save WPA3");
-    await_result("admin.unknown");
+    save_wpa3("admin.unknown");
     assert(!unlink("missing-wireless") && access("reloaded", F_OK));
 
     review_wifi();
@@ -251,9 +249,7 @@ static void test_setup_wifi(const char *locales)
     check_followed();
     saved_mode("psk2");
     assert(!unlink("reloaded") && !rename("sbin/wifi", "sbin/off"));
-    review_wifi();
-    tap("Save WPA3");
-    await_result("network.wifi_reload");
+    save_wpa3("network.wifi_reload");
     EXPECT_AFTER(saved_mode("sae"), access("reloaded", F_OK) && !rename("sbin/off", "sbin/wifi"));
     assert(!unlink("committed-mode"));
     screen_mgr_replace(&screen_network);

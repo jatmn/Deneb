@@ -110,10 +110,9 @@ static void request(char *cmd, const char *arg, int code)
     }
     close(channel[1]);
     FIXTURE_OUTPUT(int status, waitpid(pid, &status, 0) == pid);
-    if (code < 0)
-        assert(WIFSIGNALED(status) && WTERMSIG(status) == SIGKILL);
-    else
-        assert(WIFEXITED(status) && WEXITSTATUS(status) == code);
+    EXPECT_BRANCH(code < 0,
+        WIFSIGNALED(status) && WTERMSIG(status) == SIGKILL,
+        WIFEXITED(status) && WEXITSTATUS(status) == code);
     ssize_t n = read(channel[0], reply, sizeof(reply));
     assert(n >= 0 && n < (ssize_t)sizeof(reply) && (n == 0) == (code != 0));
     reply[n] = 0;
@@ -227,9 +226,8 @@ static int strays(const char *folder, char path[256], const char *job)
             continue;
         ++count;
         char name[256];
-        struct stat st;
         assert(snprintf(name, sizeof(name), "%s/%s", folder, entry->d_name) < 256);
-        assert(!lstat(name, &st));
+        FIXTURE_OUTPUT(struct stat st, !lstat(name, &st));
         if (S_ISDIR(st.st_mode))
             count += strays(name, path, NULL);
         else if (path)
@@ -369,8 +367,7 @@ int main(void)
     check_list();
     check_save();
     check_root();
-    assert(!unlink("receipt") && !unlink("pending.json.lock") && !rmdir("local"));
-    assert(!rmdir("usb"));
-    assert(!chdir("..") && !rmdir(dir));
+    CLEAN_PATHS({unlink, "receipt"}, {unlink, "pending.json.lock"}, {rmdir, "local"}, {rmdir, "usb"},
+                {chdir, ".."}, {rmdir, dir});
     return 0;
 }

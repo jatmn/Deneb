@@ -194,7 +194,7 @@ static void test_commands(void)
         run(29 * MINUTE);
         if (i % 2) {
             snprintf(frame, sizeof(frame), "GCODE<[\"%s\"]", line);
-            rc = strchr(line, '\t') ? -1 : fake_send(&svc, frame, reply, sizeof(reply));
+            rc = strchr(line, '\t') ? -1 : IPC_REPLY(&svc, frame, reply);
         } else {
             put_format(path, "w", "%s\n", line);
             rc = deneb_gcode_control_run_file(&svc, path, reply, sizeof(reply));

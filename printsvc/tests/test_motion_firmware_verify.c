@@ -297,10 +297,7 @@ static void assert_receipt_invalidated(const char *image_path, const char *cache
     char hash[65];
     expect_receipt(image_path, cache_path, hash, DENEB_MOTION_FW_PROGRAM_REQUIRED);
     struct stat st;
-    if (stat(cache_path, &st) == 0)
-        assert(st.st_size == 0);
-    else
-        assert(errno == ENOENT);
+    EXPECT_BRANCH(stat(cache_path, &st) == 0, st.st_size == 0, errno == ENOENT);
 }
 
 static uint8_t flash[0x3e000];
@@ -681,10 +678,9 @@ static void simulate_bootloader(int fd, sim_mode_t mode, int reset_read_fd,
     /* Validate the programmed flash image contents before readback. */
     if (mode == SIM_WRITE_CARRIED || stock) {
         /* Independent reference from GNU objcopy -I ihex -O binary. */
-        deneb_sha256_t sha;
         uint8_t digest[32];
         char hex[65];
-        deneb_sha256_init(&sha);
+        FIXTURE_INIT(deneb_sha256_t, sha, deneb_sha256_init);
         deneb_sha256_update(&sha, flash, 71816);
         deneb_sha256_final(&sha, digest);
         deneb_sha256_hex(digest, hex);
@@ -999,10 +995,7 @@ static int open_test_pty(const char **slave_name, int *shared_slave)
 
 static void select_fault(const char *name, const char *value)
 {
-    if (value)
-        assert(setenv(name, value, 1) == 0);
-    else
-        assert(!unsetenv(name));
+    EXPECT_BRANCH(value, setenv(name, value, 1) == 0, !unsetenv(name));
 }
 
 /* Share launch arguments only. Each scenario opens and checks its own PTY. */
@@ -1089,10 +1082,9 @@ static void run_pty_case(const pty_fixture_t *peer, const char *fail_dir_fsync,
     if (!peer->busy && master >= 0 && exit_code != POWER_CUT) {
         int slave_check = checked_fd(open(slave_name, O_RDWR | O_NOCTTY));
         FIXTURE_OUTPUT(struct termios2 tio, ioctl(slave_check, TCGETS2, &tio) == 0);
-        if (uart_failure)
-            assert(tio.c_ispeed == 250000 && tio.c_ospeed == 250000);
-        else
-            assert(tio.c_ispeed == 9600 && tio.c_ospeed == 19200 && (tio.c_lflag & ECHOK));
+        EXPECT_BRANCH(uart_failure,
+            tio.c_ispeed == 250000 && tio.c_ospeed == 250000,
+            tio.c_ispeed == 9600 && tio.c_ospeed == 19200 && (tio.c_lflag & ECHOK));
         /* Every session configured the port, so none may leave it echoing. */
         assert(!expect_session || !(tio.c_lflag & (ECHO | ECHONL)));
         assert(close(slave_check) == 0);
@@ -1236,8 +1228,7 @@ static void installed_receipt_tests(const char *binary, const char *hex, const c
     }
     assert(fchmodat(root, "receipt-dir", 0700, 0) == 0);
     run_pty_case(&installed, NULL, SIM_INSTALLED_FOREIGN_DIR, refused, 14);
-    char path[4096];
-    fixture_length(path, "%s/receipt-dir/motion-controller-firmware.sha256", dir);
+    FIXTURE_LINE(path, 4096, "%s/receipt-dir/motion-controller-firmware.sha256", dir);
 #define EXPECT_NO_RECEIPT(mode, code, message) \
     EXPECT_AFTER(run_pty_case(&installed, NULL, mode, message, code), fixture_missing(path))
     EXPECT_NO_RECEIPT(SIM_INSTALLED_BAD_PADDING, 10, bad_padding);
@@ -1523,8 +1514,7 @@ int main(int argc, char **argv)
     const char *tmp = getenv("TMPDIR");
     if (!tmp || !*tmp)
         tmp = "/tmp";
-    char image_path[4096];
-    fixture_length(image_path, "%s/deneb-readback-XXXXXX", tmp);
+    FIXTURE_LINE(image_path, 4096, "%s/deneb-readback-XXXXXX", tmp);
     FIXTURE_RESULT(int fd, mkstemp(image_path), fd >= 0 && close(fd) == 0);
 
     /* Existing read-only socket tests. */
@@ -1556,8 +1546,7 @@ int main(int argc, char **argv)
                 "Invalid Intel HEX application image\n", 3, true);
 
     write_image(image_path, valid_image, sizeof(valid_image) - 1);
-    char cache_path[sizeof(image_path) + sizeof(".sha256")];
-    assert(snprintf(cache_path, sizeof(cache_path), "%s.sha256", image_path) > 0);
+    FIXTURE_SUFFIX(cache_path, image_path, ".sha256");
     FIXTURE_OUTPUT(char hash[65], deneb_motion_firmware_hash_file(image_path, hash) == 0);
     write_image(cache_path, hash, strlen(hash));
     expect_receipt(image_path, cache_path, hash, DENEB_MOTION_FW_CACHE_MATCH);
@@ -1787,13 +1776,10 @@ int main(int argc, char **argv)
         char probe_dir[4096];
         EXPECT_AFTER(fixture_length(probe_dir, "%s/deneb-fsync-probe-XXXXXX", tmp), mkdtemp(probe_dir) != NULL);
 
-        char receipt_dir[sizeof(probe_dir) + sizeof("/receipt-dir")];
-        assert(snprintf(receipt_dir, sizeof(receipt_dir), "%s/receipt-dir", probe_dir) > 0);
+        FIXTURE_SUFFIX(receipt_dir, probe_dir, "/receipt-dir");
         assert(mkdir(receipt_dir, 0700) == 0);
 
-        char default_receipt[sizeof(receipt_dir) + sizeof("/motion-controller-firmware.sha256")];
-        assert(snprintf(default_receipt, sizeof(default_receipt),
-                        "%s/motion-controller-firmware.sha256", receipt_dir) > 0);
+        FIXTURE_SUFFIX(default_receipt, receipt_dir, "/motion-controller-firmware.sha256");
         write_image(default_receipt, hash, strlen(hash));
         expect_receipt(image_path, default_receipt, hash, DENEB_MOTION_FW_CACHE_MATCH);
 
@@ -1815,7 +1801,6 @@ int main(int argc, char **argv)
         assert(rmdir(probe_dir) == 0);
     }
 
-    assert(unlink(cache_path) == 0);
-    assert(unlink(image_path) == 0);
+    CLEAN_PATHS({unlink, cache_path}, {unlink, image_path});
     return 0;
 }

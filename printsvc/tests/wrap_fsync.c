@@ -75,8 +75,7 @@ int __wrap_fsync(int fd)
                                    !strcmp(fault, "replace-and-fail"))) {
             if (rename(stage, DENEB_MOTION_FW_DIR "/saved") != 0 || symlink("saved", stage) != 0)
                 _exit(98);
-            if (!strcmp(fault, "replace-and-fail"))
-                return fail_syscall(EIO);
+            FAIL_SYSCALL_WHEN(!strcmp(fault, "replace-and-fail"), EIO);
         }
 #endif
         if ((S_ISDIR(st.st_mode) && !strcmp(fault, "1")) ||

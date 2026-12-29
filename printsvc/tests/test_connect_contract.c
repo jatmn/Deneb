@@ -46,6 +46,13 @@ static void read_table(const char *name, const char *header, unsigned rows,
     CHECK(fclose(f) == 0);
 }
 
+/* A response only advances its own flow. Keep the packet and result
+ * with the next observation, including the old capacity after a duplicate. */
+#define CHECK_REPLY(link, packet, sequence, comparison, effect) do { \
+    CHECK(deneb_flow_handle_response((link), (packet), (sequence)) comparison); \
+    CHECK((effect) && "after " #packet); \
+} while (0)
+
 static void check_packet(char **field)
 {
     char *end;
@@ -70,8 +77,7 @@ static void check_packet(char **field)
     if (!strcmp(command, "M401"))
         CHECK(!strcmp(command, DENEB_GCODE_STOP_MATERIAL));
 
-    deneb_flow_control_t flow;
-    deneb_flow_init(&flow);
+    FIXTURE_INIT(deneb_flow_control_t, flow, deneb_flow_init);
     flow.next_sequence = (uint8_t)expected;
     uint8_t wire[128], seq;
     size_t n;
@@ -95,21 +101,17 @@ static void check_packet(char **field)
     CHECK(strlen(ack) == 7 && ack[0] == 'o');
     char saved = ack[6];
     ack[6] = saved == '0' ? '1' : '0';
-    CHECK(deneb_flow_handle_response(&flow, ack, NULL) < 0);
-    CHECK(deneb_flow_inflight(&flow) == 1 && !flow.controller_free_space_known);
+    CHECK_REPLY(&flow, ack, NULL, < 0, deneb_flow_inflight(&flow) == 1 && !flow.controller_free_space_known);
     ack[6] = saved;
-    CHECK(deneb_flow_handle_response(&flow, ack, NULL) == 1);
-    CHECK(flow.controller_free_space == 15 && deneb_flow_inflight(&flow) == 0);
+    CHECK_REPLY(&flow, ack, NULL, == 1, flow.controller_free_space == 15 && deneb_flow_inflight(&flow) == 0);
     CHECK(flow.ack_count == 1);
-    CHECK(deneb_flow_handle_response(&flow, ack, NULL) == 0);
-    CHECK(flow.ack_count == 1 && deneb_flow_inflight(&flow) == 0);
+    CHECK_REPLY(&flow, ack, NULL, == 0, flow.ack_count == 1 && deneb_flow_inflight(&flow) == 0);
 }
 
 static void check_response(char **field)
 {
     const char *sample = field[3], *kind = field[2];
-    deneb_status_t s;
-    deneb_status_init(&s);
+    FIXTURE_INIT(deneb_status_t, s, deneb_status_init);
     deneb_status_parse_result_t parsed = deneb_status_parse_marlin_line(&s, sample);
     if (!strcmp(kind, "sensors")) {
         CHECK(parsed == DENEB_PARSE_TEMPERATURE && s.head_t_cur == 23.5f && !s.head_t_set);
@@ -155,8 +157,7 @@ static void check_stop(char **field)
         CHECK(!strcmp(field[2], "silent") && !strcmp(field[3], "-"));
         return;
     }
-    deneb_status_t status;
-    deneb_status_init(&status);
+    FIXTURE_INIT(deneb_status_t, status, deneb_status_init);
     CHECK(deneb_status_parse_marlin_line(&status, field[3]) == DENEB_PARSE_FAULT);
     CHECK(status.fault && status.state == DENEB_PRINT_STATE_ERROR);
     CHECK(!strcmp(status.error.category, field[2]));
@@ -170,37 +171,29 @@ static void check_flow(void)
     char ack[] = "o070FEE";
     check_packet((char *[]){"7", "M105", "FFFF07044D31303589BB", ack});
     deneb_flow_control_t flow;
-    deneb_status_t status;
-    deneb_heater_wait_t wait;
-    deneb_status_init(&status);
-    deneb_heater_wait_init(&wait);
+    FIXTURE_INIT(deneb_status_t, status, deneb_status_init);
+    FIXTURE_INIT(deneb_heater_wait_t, wait, deneb_heater_wait_init);
     deneb_flow_init(&flow);
     uint8_t a[64], b[64], seq;
     size_t n, m;
     CHECK(deneb_flow_prepare_packet(&flow, "M115", a, sizeof(a), &n, &seq) == 0 && seq == 0);
-    CHECK(deneb_flow_handle_response(&flow, "o0000BD", NULL) == 1);
-    CHECK(!deneb_flow_can_send(&flow));
-    CHECK(deneb_flow_handle_response(&flow, "q0003D5", NULL) < 0);
-    CHECK(!deneb_flow_can_send(&flow));
-    CHECK(deneb_flow_handle_response(&flow, "q0003D4", NULL) == 0);
-    CHECK(flow.controller_free_space == 3 && deneb_flow_can_send(&flow));
+    CHECK_REPLY(&flow, "o0000BD", NULL, == 1, !deneb_flow_can_send(&flow));
+    CHECK_REPLY(&flow, "q0003D5", NULL, < 0, !deneb_flow_can_send(&flow));
+    CHECK_REPLY(&flow, "q0003D4", NULL, == 0, flow.controller_free_space == 3 && deneb_flow_can_send(&flow));
     CHECK(deneb_flow_prepare_packet(&flow, "M105", a, sizeof(a), &n, &seq) == 0 && seq == 1);
     /* A delayed duplicate must not overwrite newer capacity information. */
-    CHECK(deneb_flow_handle_response(&flow, "o0000BD", NULL) == 0);
-    CHECK(flow.controller_free_space == 2 && deneb_flow_inflight(&flow) == 1);
-    CHECK(deneb_flow_handle_response(&flow, "r01050C", &seq) < 0);
-    CHECK(flow.resend_count == 0 && deneb_flow_inflight(&flow) == 1);
+    CHECK_REPLY(&flow, "o0000BD", NULL, == 0, flow.controller_free_space == 2 && deneb_flow_inflight(&flow) == 1);
+    CHECK_REPLY(&flow, "r01050C", &seq, < 0, flow.resend_count == 0 && deneb_flow_inflight(&flow) == 1);
     CHECK(deneb_flow_handle_response(&flow, "r01050B", &seq) == 2 && seq == 1);
     CHECK(flow.controller_free_space == 5 && flow.resend_count == 1);
     CHECK(deneb_flow_get_resend_packet(&flow, seq, b, sizeof(b), &m) == 0);
     CHECK(n == m && !memcmp(a, b, n));
     /* A delayed ACK for retired sequence 0 says nothing about the resend
      * of sequence 1. A second request for 1 must still be suppressed. */
-    CHECK(deneb_flow_handle_response(&flow, "o0000BD", NULL) == 0);
-    CHECK(flow.handling_resend && flow.controller_free_space == 5 && flow.ack_count == 1);
+    CHECK_REPLY(&flow, "o0000BD", NULL, == 0,
+                flow.handling_resend && flow.controller_free_space == 5 && flow.ack_count == 1);
     CHECK(deneb_flow_handle_response(&flow, "q0003D4", NULL) == 0);
-    CHECK(deneb_flow_handle_response(&flow, "r01050B", &seq) == 0);
-    CHECK(flow.controller_free_space == 3);
+    CHECK_REPLY(&flow, "r01050B", &seq, == 0, flow.controller_free_space == 3);
     CHECK(flow.handling_resend && flow.resend_count == 1 && deneb_flow_inflight(&flow) == 1);
     CHECK(deneb_motion_observer_handle_line(&status, &wait, &flow,
                                             "Error:24V power check failed", NULL) < 0);
@@ -211,8 +204,7 @@ static void check_flow(void)
     /* After its ACK a controller cannot miss sequence 1 any more, unless it
      * has lost count. The service must not go on as if nothing happened. */
     CHECK(deneb_flow_handle_response(&flow, "q0003D4", NULL) == 0);
-    CHECK(deneb_flow_handle_response(&flow, "r01050B", &seq) == 3);
-    CHECK(flow.controller_free_space == 3 && flow.resend_count == 1);
+    CHECK_REPLY(&flow, "r01050B", &seq, == 3, flow.controller_free_space == 3 && flow.resend_count == 1);
 
     deneb_flow_init(&flow);
     CHECK(deneb_flow_handle_response(&flow,
@@ -222,8 +214,7 @@ static void check_flow(void)
     deneb_flow_resync_to_expected(&flow);
     CHECK(deneb_flow_prepare_packet(&flow, "M105", a, sizeof(a), &n, &seq) == 0 && seq == 254);
     CHECK(deneb_flow_prepare_packet(&flow, "M114", a, sizeof(a), &n, &seq) == 0 && seq == 0);
-    CHECK(deneb_flow_handle_response(&flow, "o000FF8", NULL) == 1);
-    CHECK(flow.ack_count == 2 && !deneb_flow_inflight(&flow));
+    CHECK_REPLY(&flow, "o000FF8", NULL, == 1, flow.ack_count == 2 && !deneb_flow_inflight(&flow));
 
     /* After eight requests without an answer the last one is repeated as the same
      * packet, also with the last number before zero. One that Stop has retired

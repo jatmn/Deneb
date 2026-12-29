@@ -56,8 +56,7 @@ static struct {
 
 WRAP_HOST_CALL(int, getifaddrs, struct ifaddrs **result)
 {
-    if (!unlink("fail-interfaces"))
-        return fail_syscall(ENOBUFS);
+    FAIL_SYSCALL_WHEN(!unlink("fail-interfaces"), ENOBUFS);
     FILE *file = fopen("interfaces", "r");
     if (!file)
         return __real_getifaddrs(result);

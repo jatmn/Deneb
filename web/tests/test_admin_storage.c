@@ -76,8 +76,7 @@ static void inspect(const char *selection, int expected)
 {
     http_request_t req = { .method = "POST", .image_https = 1, .content_type = "text/plain" };
     req.body_len = snprintf(req.body, sizeof(req.body), "%s", selection);
-    http_response_t resp;
-    api_http_response_init(&resp);
+    FIXTURE_INIT(http_response_t, resp, api_http_response_init);
     acquisitions = 0;
     EXPECT_AFTER(api_admin_inspect(&req, &resp), resp.admin_action == ADMIN_INSPECT && !acquisitions);
     EXPECT_AFTER(stored_files(&resp), acquisitions == 1 && volume < 0 && resp.status_code == expected);
@@ -101,8 +100,7 @@ static void check_files(void)
     assert(!close(open("receipt", O_CREAT | O_WRONLY, 0600)));
     int file = open(path, O_CREAT | O_WRONLY, 0600);
     assert(file >= 0 && write(file, ";test", 5) == 5 && !close(file));
-    http_response_t resp;
-    api_http_response_init(&resp);
+    FIXTURE_INIT(http_response_t, resp, api_http_response_init);
     select_file(&resp);
     during_read = FILE_CHANGED;
     inspect(resp.file_request, 409);
@@ -179,18 +177,16 @@ int __wrap_fstatvfs(int fd, struct statvfs *fs)
 static void check_storage(unsigned blocks, const char *expected)
 {
     http_request_t req = { .method = "GET", .image_https = 1 };
-    http_response_t resp;
-    api_http_response_init(&resp);
+    FIXTURE_INIT(http_response_t, resp, api_http_response_init);
     free_blocks = blocks;
     acquisitions = readings = 0;
     EXPECT_AFTER(api_admin_storage_get(&req, &resp), resp.admin_action == ADMIN_STORAGE && !acquisitions);
     EXPECT_AFTER(read_storage(&resp), acquisitions == 1 && readings == !lease_result);
     assert(volume < 0);
     assert(resp.body);
-    if (expected)
-        assert(resp.status_code == 200 && !strcmp(resp.body, expected));
-    else
-        assert(resp.status_code == 503 && !strstr(resp.body, "free_bytes"));
+    EXPECT_BRANCH(expected,
+        resp.status_code == 200 && !strcmp(resp.body, expected),
+        resp.status_code == 503 && !strstr(resp.body, "free_bytes"));
     char *named = fixture_text(64, "\"outcome\":\"rejected\",\"reason\":\"%s\"}", reason ? reason : "");
     assert(!strstr(resp.body, "reason") == !reason && (!reason || strstr(resp.body, named)));
     free(resp.body);
@@ -204,8 +200,7 @@ const printer_state_t *backend_zmq_get_state(void) { return &live; }
 static void check_diagnostics(void)
 {
     http_request_t req = { .method = "GET", .image_https = 1 };
-    http_response_t resp;
-    api_http_response_init(&resp);
+    FIXTURE_INIT(http_response_t, resp, api_http_response_init);
     FIXTURE_OUTPUT(char root[] = "logs-XXXXXX", mkdtemp(root) && !chdir(root) && !mkdir(DENEB_SD_LOG_DIR, 0700));
     FILE *log = fopen(DENEB_SD_LOG_DIR "/" DENEB_SD_LOG_NAME, "w");
     assert(log && fputs(DENEB_SD_LOG_HEADER "ts=\"t1\" event=log_open component=deneb-printsvc\n", log) >= 0);

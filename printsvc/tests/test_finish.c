@@ -17,7 +17,7 @@ typedef struct {
 static size_t print_job(fake_connect_t *f, deneb_print_service_t *svc, const char *last)
 {
     char frame[128], reply[256];
-    EXPECT_AFTER(fixture_format(frame, "JOB<{\"file\":\"%s\"}", path), !fake_send(svc, frame, reply, sizeof(reply)));
+    EXPECT_AFTER(fixture_format(frame, "JOB<{\"file\":\"%s\"}", path), !IPC_REPLY(svc, frame, reply));
     size_t from = f->count;
     for (int i = 0; i < 400 && svc->status.state != DENEB_PRINT_STATE_COMPLETE; ++i) {
         fake_turn(f, svc, 50);
@@ -126,7 +126,7 @@ static void check_stop(double nozzle, double cut, double flow)
         deneb_print_service_t svc;
         put_format(path, "w", "M190 S60\nM109 S%g\nM83\nG1 X90 Y90 Z10 E1500 F9000\n"
                               "M221 S%g\n", nozzle, flow);
-        EXPECT_AFTER(fake_start(&f, &svc), !fake_send(&svc, "JOB<{\"file\":\"finish.gcode\"}", reply, sizeof(reply)));
+        EXPECT_AFTER(fake_start(&f, &svc), !IPC_REPLY(&svc, "JOB<{\"file\":\"finish.gcode\"}", reply));
         for (int i = 0; i < 400 && !svc.finish_cleanup_pending; ++i) {
             fake_turn(&f, &svc, 50);
             fake_heat(&f);
@@ -138,7 +138,7 @@ static void check_stop(double nozzle, double cut, double flow)
             size_t stop = f.count;
             f.cut = svc.finish_cleanup_pending == DENEB_FINISH_MOVE ? cut : 0;
             pulled |= fake_find(&f, 0, "G1 X10 Y10 E-6.5 F9000") < stop;
-            assert(!fake_send(&svc, "ABORT<{}", reply, sizeof(reply)));
+            assert(!IPC_REPLY(&svc, "ABORT<{}", reply));
             STEP_WHILE(100, svc.abort_cleanup_pending, fake_turn(&f, &svc, 50));
             assert(svc.status.state == DENEB_PRINT_STATE_IDLE && !svc.status.fault);
             assert(fake_find(&f, stop, "M401") < f.count);

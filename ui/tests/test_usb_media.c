@@ -118,8 +118,7 @@ static int mock_stat(const char *path, struct stat *st)
     assert(sscanf(path, "/dev/sd%c1%c", &letter, &end) == 1 && letter >= 'a' && letter <= 'p');
     if (identity_fixture)
         second_disk = access("earlier", F_OK) ? 0 : 'a';
-    if (no_partition || (letter != disk && letter != second_disk))
-        return fail_syscall(ENOENT);
+    FAIL_SYSCALL_WHEN(no_partition || (letter != disk && letter != second_disk), ENOENT);
     *st = (struct stat){.st_mode=S_IFBLK, .st_rdev=makedev(8, first_partition(letter))};
     return 0;
 }
@@ -165,14 +164,12 @@ static bool fail_attributes;
 static int mock_ioctl(int fd, unsigned long request, void *out)
 {
     if (request == FAT_IOCTL_GET_ATTRIBUTES) {
-        if (fail_attributes || !on_usb(fd))
-            return fail_syscall(fail_attributes ? EIO : ENOTTY);
+        FAIL_SYSCALL_WHEN(fail_attributes || !on_usb(fd), fail_attributes ? EIO : ENOTTY);
         *(__u32 *)out = fat_attributes;
         return 0;
     }
     assert(request == BLKGETDISKSEQ);
-    if (fd != partition_fd || !same_object(fd, partition_file))
-        return fail_syscall(ENOTTY);
+    FAIL_SYSCALL_WHEN(fd != partition_fd || !same_object(fd, partition_file), ENOTTY);
     *(unsigned long long *)out = sequence;
     return 0;
 }
@@ -337,10 +334,7 @@ static void await_reply(short events)
 
 static void set_replacement(bool replaced)
 {
-    if (replaced)
-        assert(!close(open("replacement", O_CREAT | O_EXCL | O_WRONLY, 0600)));
-    else
-        assert(!unlink("replacement"));
+    EXPECT_BRANCH(replaced, !close(open("replacement", O_CREAT | O_EXCL | O_WRONLY, 0600)), !unlink("replacement"));
 }
 
 /* Make the helper take this long over every reply, or stop that. */
@@ -907,9 +901,8 @@ static void check_text_import(void)
 
 static void put_profile(const char *name, const char *guid, int version, const char *labels)
 {
-    char xml[512];
-    int n = fixture_length(xml, "<fdmmaterial><metadata><GUID>%s</GUID><version>%d</version>"
-                                "%s</metadata></fdmmaterial>", guid, version, labels);
+    FIXTURE_MESSAGE(xml, 512, n, "<fdmmaterial><metadata><GUID>%s</GUID><version>%d</version>"
+        "%s</metadata></fdmmaterial>", guid, version, labels);
     put(name, xml, (size_t)n);
 }
 
@@ -1029,10 +1022,9 @@ static void check_material_import(void)
 /* The parts are in a hidden folder, which the import skips. */
 static void zip(const char *archive, const char *members)
 {
-    char command[1024];
-    int n = snprintf(command, sizeof(command), "cd .parts && \"" DENEB_TEST_CMAKE
-                     "\" -E tar cf ../%s --format=zip %s", archive, members);
-    assert(n > 0 && (size_t)n < sizeof(command) && !system(command));
+    FIXTURE_LINE(command, 1024, "cd .parts && \"" DENEB_TEST_CMAKE
+        "\" -E tar cf ../%s --format=zip %s", archive, members);
+    assert(!system(command));
 }
 
 static void count_member(void *context, const unsigned char *data, size_t size)

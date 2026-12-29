@@ -85,8 +85,7 @@ static const char *logd_message(const char *line)
  * logd looks for the end of a timestamp, so the tag itself was dropped. */
 static void check_log_header(void)
 {
-    char header[64];
-    assert(ui_watch_log_header(header, sizeof(header), 1234, 0) == 36);
+    FIXTURE_OUTPUT(char header[64], ui_watch_log_header(header, sizeof(header), 1234, 0) == 36);
     assert(!strcmp(header, "<28>Jan  1 00:00:00 deneb-ui[1234]: "));
     assert(!strcmp(logd_message(header), "deneb-ui[1234]: "));
     assert(ui_watch_log_header(header, sizeof(header), 12, 1767225599) > 0);
@@ -317,8 +316,7 @@ uint32_t lv_timer_handler(void)
 void backend_poll(void)
 {
     if (test_zmq_fd >= 0 && status_polls > 0) {
-        char b;
-        assert(read(test_zmq_fd, &b, 1) == 1);
+        FIXTURE_OUTPUT(char b, read(test_zmq_fd, &b, 1) == 1);
         status_polls++;
         if (b == 'z') {
             signal_handler(SIGTERM);

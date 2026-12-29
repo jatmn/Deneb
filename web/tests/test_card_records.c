@@ -295,8 +295,7 @@ static void history_tests(const deneb_print_history_entry_t *entry)
 static int fail_sync;
 WRAP_HOST_CALL(int, fsync, int fd)
 {
-    if (fail_sync && !--fail_sync)
-        return fail_syscall(EIO);
+    FAIL_SYSCALL_WHEN(fail_sync && !--fail_sync, EIO);
     int rc = __real_fsync(fd);
     if (!rc && fail_stage_stat && !fail_at_creation)
         failed_stage = fd;
@@ -341,8 +340,7 @@ static void catalog_response_tests(void)
     const http_request_t req = { .method = "GET" };
     FOR_FIXTURE_ROWS(i, results, (const int), DENEB_SD_LEASE_READ_ONLY, DENEB_SD_LEASE_UNAVAILABLE, 0 ) {
         lease_error = results[i];
-        http_response_t resp;
-        api_http_response_init(&resp);
+        FIXTURE_INIT(http_response_t, resp, api_http_response_init);
         api_cluster_materials_get(&req, &resp);
         FIXTURE_OUTPUT(char headers[1024], !readers && api_http_serialize_headers(&resp, headers, sizeof(headers)) > 0);
         assert(resp.body && resp.body_len == strlen(resp.body));
@@ -352,10 +350,9 @@ static void catalog_response_tests(void)
             assert(strstr(headers, "\r\nX-Deneb-Material-Catalog: stock-only\r\n"));
         } else {
             assert(!strstr(headers, "X-Deneb-Material-Catalog:"));
-            if (lease_error)
-                assert(resp.status_code == 503 && !strstr(resp.body, GUID));
-            else
-                assert(resp.status_code == 200 && strstr(resp.body, GUID));
+            EXPECT_BRANCH(lease_error,
+                resp.status_code == 503 && !strstr(resp.body, GUID),
+                resp.status_code == 200 && strstr(resp.body, GUID));
         }
         free(resp.body);
     }

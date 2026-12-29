@@ -382,7 +382,6 @@ static void check_refusal(lv_display_t *display)
     EXPECT_SCREEN(INPUT_STEP(observed, idle, tick(display)), screen_mgr_depth() == 1 && !pauses && !resumes && !stops);
 }
 
-static lv_obj_t *plain_page(void) { return lv_obj_create(lv_screen_active()); }
 
 /* One pass of the panel loop, then the pages' own refresh. */
 static bool poll_fault(lv_display_t *display)
@@ -447,7 +446,7 @@ static void check_seen_reports(lv_display_t *display)
 /* The panel loop opens each fault and refusal once, over any page. */
 static void check_fault_poll(lv_display_t *display)
 {
-    static const screen_ops_t below = {.name = "below", .create = plain_page, .show_back = true};
+    static const screen_ops_t below = {.name = "below", .create = empty_page, .show_back = true};
     printer_state_t idle = observed;
     unsigned sent = acknowledgements;
     EXPECT_SCREEN(screen_mgr_push(&below), !poll_fault(display) && showing("below"));

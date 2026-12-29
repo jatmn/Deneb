@@ -69,7 +69,6 @@ int main(void)
     fd = open("old", O_RDONLY | O_NOFOLLOW);
     assert(fd >= 0 && read(fd, after, sizeof(after)) == sizeof(after) && !close(fd));
     EXPECT_RESULT(memcmp(after, "999999999999999999 ", 19), 0, !memcmp(after + 19, line + 19, sizeof(after) - 19));
-    assert(!unlink(DENEB_ACTIVITY_PATH) && !unlink("old") && !rmdir("tmp"));
-    assert(!chdir("/") && !rmdir(root));
+    CLEAN_PATHS({unlink, DENEB_ACTIVITY_PATH}, {unlink, "old"}, {rmdir, "tmp"}, {chdir, "/"}, {rmdir, root});
     return 0;
 }

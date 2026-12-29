@@ -679,10 +679,9 @@ static void test_setup(void)
     test_lost_light_command();
     test_light_recovery();
     fresh_process("--restart-off"); /* The commit succeeded but its reply was lost. */
-    assert(!unlink(".uci/deneb") && !rmdir(".uci"));
-    assert(!unlink("deneb.frame_light") && !unlink(DENEB_FRAME_LIGHT_ENABLED_UCI_KEY));
-    assert(!unlink(DENEB_FRAME_LIGHT_BRIGHTNESS_UCI_KEY));
-    assert(!unlink("deneb.system.nozzle_size") && !unlink("deneb.system.language"));
+    CLEAN_PATHS({unlink, ".uci/deneb"}, {rmdir, ".uci"}, {unlink, "deneb.frame_light"},
+                {unlink, DENEB_FRAME_LIGHT_ENABLED_UCI_KEY}, {unlink, DENEB_FRAME_LIGHT_BRIGHTNESS_UCI_KEY},
+                {unlink, "deneb.system.nozzle_size"}, {unlink, "deneb.system.language"});
     EXPECT_AFTER(test_image_maintenance(), !setup_complete());
     EXPECT_AFTER(fresh_process("--defaults"), deneb_setup_begin() && deneb_setup_active());
     check_message("microSD");

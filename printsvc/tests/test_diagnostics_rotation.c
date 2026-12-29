@@ -385,8 +385,7 @@ int main(void)
     test_external_truncate_near_limit();
     test_clip_boundaries();
     test_clip_failure();
-    assert(rmdir("primary") == 0);
-    assert(rmdir("fallback") == 0);
+    CLEAN_PATHS({rmdir, "primary"}, {rmdir, "fallback"});
     EXPECT_RESULT(chdir("/"), 0, rmdir(dir) == 0);
     return 0;
 }

@@ -150,9 +150,8 @@ int main(void)
     EXPECT_RESULT(deneb_gcode_control_poll(&svc), 0, svc.gcode_queue_index == 2);
     FIXTURE_RESULT(uint64_t first, svc.status.manual_id, step(&svc, 1, first) < 0);
     EXPECT_AFTER(cancel(&svc), !svc.gcode_queue_active && svc.abort_cleanup_pending);
-    char frame[1536];
     deneb_backend_status_state_t panel = {0};
-    assert(deneb_status_serialize_payload(&svc.status, frame, sizeof(frame)) > 0);
+    FIXTURE_OUTPUT(char frame[1536], deneb_status_serialize_payload(&svc.status, frame, sizeof(frame)) > 0);
     assert(!deneb_status_state_apply_json(&panel, NULL, frame, NULL, 0, NULL, 0));
     assert(!panel.is_printing && !panel.native_active && !panel.native_stop_allowed);
     assert(panel.manual_id == first && panel.manual_state == DENEB_MANUAL_CANCELLING);

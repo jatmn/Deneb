@@ -15,8 +15,7 @@ static uint16_t pixels[240][320];
 WRAP_HOST_CALL(ssize_t, read, int fd, void *data, size_t length)
 {
     if (fragment) {
-        if (++read_calls == 1)
-            return fail_syscall(EINTR);
+        FAIL_SYSCALL_WHEN(++read_calls == 1, EINTR);
         if (length > 3)
             length = 3;
     }
@@ -54,11 +53,14 @@ int __wrap_pclose(FILE *f)
     return command_status;
 }
 
+#define ABOUT_CARD(page, card, index) \
+    lv_obj_t *page = screen_about.create(); \
+    lv_obj_update_layout(page); \
+    lv_obj_t *card = lv_obj_get_child(page, index)
+
 static void check_id(const char *id, bool expect_code)
 {
-    lv_obj_t *page = screen_about.create();
-    lv_obj_update_layout(page);
-    lv_obj_t *card = lv_obj_get_child(page, 1);
+    ABOUT_CARD(page, card, 1);
     assert(!strcmp(lv_label_get_text(lv_obj_get_child(card, 1)), id));
     assert(lv_obj_get_child_count(card) == (expect_code ? 6 : 5));
     if (expect_code) {
@@ -76,17 +78,14 @@ static void check_id(const char *id, bool expect_code)
     lv_obj_t *cert = lv_obj_get_child(card, -1);
     lv_obj_scroll_to_view_recursive(cert, LV_ANIM_OFF);
     assert(lv_obj_is_visible(cert) && strstr(lv_label_get_text(cert), "R-R-UVB-2PC"));
-    screen_about.destroy();
-    lv_obj_delete(page);
+    destroy_page(&screen_about, page);
 }
 
 static void check(const char *content, const char *prefix)
 {
     if (content)
         put_text(DENEB_OS_RELEASE, "wx", content);
-    lv_obj_t *page = screen_about.create();
-    lv_obj_update_layout(page);
-    lv_obj_t *card = lv_obj_get_child(page, 0);
+    ABOUT_CARD(page, card, 0);
     lv_obj_t *title = lv_obj_get_child(card, 0);
     lv_obj_t *name = lv_obj_get_child(title, 0);
     lv_obj_t *revision = lv_obj_get_child(title, 1);
@@ -102,14 +101,12 @@ static void check(const char *content, const char *prefix)
     EXPECT_FLAG(lv_area_get_width(&visible) >= size.x && lv_area_get_height(&visible) >= size.y, true,
         lv_obj_get_x2(name) < lv_obj_get_x(revision) || lv_obj_get_y2(name) < lv_obj_get_y(revision));
     const char *platform = lv_label_get_text(lv_obj_get_child(card, 1));
-    struct utsname os;
     char kernel[25], expected[80];
-    assert(!uname(&os) && sscanf(os.release, "%24[0-9.]", kernel) == 1);
+    FIXTURE_OUTPUT(struct utsname os, !uname(&os) && sscanf(os.release, "%24[0-9.]", kernel) == 1);
     EXPECT_AFTER(snprintf(expected, sizeof(expected), "%s%s", prefix, kernel), !strcmp(platform, expected));
     assert(!strstr(platform, "Stock") && !strstr(platform, "extra"));
     EXPECT_TEXT_EQ(lv_label_get_text(lv_obj_get_child(card, 3)), locale_get("about.description"));
-    screen_about.destroy();
-    lv_obj_delete(page);
+    destroy_page(&screen_about, page);
     EXPECT_WHEN(content, !unlink(DENEB_OS_RELEASE));
 }
 
@@ -122,17 +119,14 @@ static void check_notices(const char *catalogs)
         assert(!locale_set(languages[i]));
         /* A catalog that did not load would show English here. */
         assert(!i == !strcmp(locale_get("about.description"), locale_english("about.description")));
-        lv_obj_t *page = screen_about.create();
-        lv_obj_update_layout(page);
-        lv_obj_t *card = lv_obj_get_child(page, 0);
+        ABOUT_CARD(page, card, 0);
         lv_obj_t *line = lv_obj_get_child(card, 5);
         const char *text = lv_label_get_text(line);
         assert(!strcmp(text, locale_get("about.notices")) && strchr(text, '>'));
         const lv_font_t *font = lv_obj_get_style_text_font(line, 0);
         assert(lv_obj_get_height(line) == lv_font_get_line_height(font));
         assert(lv_obj_get_width(line) <= lv_obj_get_content_width(card));
-        screen_about.destroy();
-        lv_obj_delete(page);
+        destroy_page(&screen_about, page);
     }
     assert(!locale_set("en") && !unlink("locales"));
 }

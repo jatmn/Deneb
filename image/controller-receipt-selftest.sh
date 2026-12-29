@@ -33,6 +33,14 @@ boot_shells() {
     if command -v busybox > /dev/null && busybox sh -c : 2> /dev/null; then shells+=('busybox sh'); fi
 }
 
+boot_log() {
+    if [[ -n $2 ]]; then
+        grep -Fq -- "$2" "$root/log" || fail "$1: log lacks: $2"
+    else
+        [[ ! -s $root/log ]] || fail "$1: unexpected $3: $(< "$root/log")"
+    fi
+}
+
 if [[ ${BASH_SOURCE[0]} != "$0" ]]; then return; fi
 
 hook="$script_dir/packages/deneb-avr/files/deneb-controller-receipt.init"
@@ -42,19 +50,17 @@ setting() {
 }
 config="$repo_root/printsvc/src/config.h"
 verifier_source="$repo_root/printsvc/src/motion_firmware_verify.c"
-grep -Fq "#define DENEB_MOTION_FW_HEX \"$(setting FIRMWARE)\"" "$config" ||
-    fail "FIRMWARE is not the carried firmware of the installed image"
+check_define() {
+    grep -Fq "#define $2 \"$3\"" "$1" || fail "$4"
+}
+check_define "$config" DENEB_MOTION_FW_HEX "$(setting FIRMWARE)" "FIRMWARE is not the carried firmware of the installed image"
 receipt=$(setting RECEIPT)
-grep -Fq "#define DENEB_MOTION_FW_DIR \"${receipt%/*}\"" "$config" ||
-    fail "RECEIPT is not in the receipt directory"
-grep -Fq "#define DENEB_MOTION_FW_NAME \"${receipt##*/}\"" "$config" ||
-    fail "RECEIPT does not have the receipt's name"
+check_define "$config" DENEB_MOTION_FW_DIR "${receipt%/*}" "RECEIPT is not in the receipt directory"
+check_define "$config" DENEB_MOTION_FW_NAME "${receipt##*/}" "RECEIPT does not have the receipt's name"
 grep -Fq '#define RECEIPT_STAGE "." DENEB_MOTION_FW_NAME ".new"' "$verifier_source" ||
     fail "the verifier's unfinished receipt has another name"
-grep -Fq "#define DENEB_AVR_UART_PATH \"$(setting UART)\"" "$verifier_source" ||
-    fail "UART is not the port the verifier is pinned to"
-grep -Fq "#define DENEB_AVR_RESET_PATH \"$(setting RESET)\"" "$verifier_source" ||
-    fail "RESET is not the reset line the verifier is pinned to"
+check_define "$verifier_source" DENEB_AVR_UART_PATH "$(setting UART)" "UART is not the port the verifier is pinned to"
+check_define "$verifier_source" DENEB_AVR_RESET_PATH "$(setting RESET)" "RESET is not the reset line the verifier is pinned to"
 last_attempt=$(setting LAST_ATTEMPT)
 [[ ${last_attempt%/*} == "${receipt%/*}" ]] || fail "LAST_ATTEMPT is not in the receipt directory"
 [[ $(grep -o '"\.motion-controller-write\.[0-9]*"' "$verifier_source" | tail -n 1) == "\"${last_attempt##*/}\"" ]] ||
@@ -188,12 +194,8 @@ expect_not_run() {
     "${@:3}"
     run_boot "$1"
     [[ ! -e $root/calls ]] || fail "$shell: $1: the verifier ran"
-    if [[ -n ${2-} ]]; then
-        grep -Fq -- "$2" "$root/log" || fail "$shell: $1: log lacks: $2"
-        grep -Fq -- '-p daemon.err' "$root/log" || fail "$shell: $1: not logged as an error"
-    else
-        [[ ! -s $root/log ]] || fail "$shell: $1: unexpected log: $(< "$root/log")"
-    fi
+    boot_log "$shell: $1" "${2-}" log
+    [[ -z ${2-} ]] || grep -Fq -- '-p daemon.err' "$root/log" || fail "$shell: $1: not logged as an error"
 }
 expect_run() {
     run_boot "$1"
@@ -204,7 +206,7 @@ fd3=share/firmware.hex:read
 fd4=gpio/value:write
 CALL
     [[ $(wc -l < "$root/log") == 1 ]] || fail "$shell: $1: expected one log line"
-    grep -Fq -- "$2" "$root/log" || fail "$shell: $1: log lacks: $2"
+    boot_log "$shell: $1" "$2" log
     grep -Fq -- "-t deneb-controller-receipt -p daemon.$3 " "$root/log" ||
         fail "$shell: $1: not logged as $3"
 }

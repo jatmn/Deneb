@@ -145,8 +145,7 @@ int usb_media_hidden(int fd)
     static const char *const hidden[] = {"usb/System Volume Information", "usb/hidden.gcode"};
     struct stat opened, named;
     assert(!fstat(fd, &opened) && (fcntl(fd, F_GETFL) & O_ACCMODE) == O_RDONLY);
-    if (!stat("usb/unreadable.gcode", &named) && named.st_ino == opened.st_ino)
-        return fail_syscall(EIO);
+    FAIL_SYSCALL_WHEN(!stat("usb/unreadable.gcode", &named) && named.st_ino == opened.st_ino, EIO);
     for (size_t i = 0; i < sizeof(hidden) / sizeof(*hidden) && access("not-hidden", F_OK); ++i)
         if (!stat(hidden[i], &named) && named.st_ino == opened.st_ino)
             return 1;
@@ -1220,8 +1219,7 @@ static void check_update_info(void)
     check_update_scan(scan, deneb_found(1));
     screen_mgr_pop();
     usb_present = false;
-    assert(!unlink("usb/test.bin") && !rmdir("usb"));
-    assert(!unlink("usign") && !unlink("update-key.pub"));
+    CLEAN_PATHS({unlink, "usb/test.bin"}, {rmdir, "usb"}, {unlink, "usign"}, {unlink, "update-key.pub"});
 }
 
 static void wait_for_storage(lv_obj_t *web, const char *message)

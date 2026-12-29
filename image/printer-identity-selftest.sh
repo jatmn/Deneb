@@ -135,11 +135,7 @@ boot_expect() {
     if [[ -e $root/uci-defaults/$step ]]; then state=again; fi
     [[ -z $(find "$root/delta" -type f -size +0) ]] || fail "$label: changes were not saved"
     [[ $state == "$3" ]] || fail "$label: next boot is $state, expected $3"
-    if [[ -n ${4-} ]]; then
-        grep -Fq -- "$4" "$root/log" || fail "$label: log lacks: $4"
-    else
-        [[ ! -s $root/log ]] || fail "$label: unexpected output: $(< "$root/log")"
-    fi
+    boot_log "$label" "${4-}" output
 }
 expect_wifi_name() {
     local wifi

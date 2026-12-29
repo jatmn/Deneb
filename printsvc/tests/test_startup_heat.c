@@ -44,23 +44,19 @@ static void check_refused(void)
         "MACRO<{\"macro\":\"preheat\"}", "RESUME<{}",
     };
     char reply[256];
-    for (size_t i = 0; i < sizeof(frames) / sizeof(frames[0]); ++i) {
-        assert(fake_send(&svc, frames[i], reply, sizeof(reply)) < 0);
-        assert(strstr(reply, "switching off heaters after a restart, try again"));
-    }
-    for (size_t i = 0; i < sizeof(questions) / sizeof(questions[0]); ++i) {
-        assert(fake_send(&svc, questions[i], reply, sizeof(reply)) < 0);
-        assert(i == 3 || deneb_command_reply_result(reply, strlen(reply)) == DENEB_COMMAND_STALE);
-    }
+    for (size_t i = 0; i < sizeof(frames) / sizeof(frames[0]); ++i)
+        EXPECT_REFUSED(&svc, frames[i], reply, strstr(reply, "switching off heaters after a restart, try again"));
+    for (size_t i = 0; i < sizeof(questions) / sizeof(questions[0]); ++i)
+        EXPECT_REFUSED(&svc, questions[i], reply, i == 3 || reply_result(reply) == DENEB_COMMAND_STALE);
     /* Pause does not wait for a print that prepares: there is none. */
-    EXPECT_NEGATIVE(fake_send(&svc, "PAUSE<{}", reply, sizeof(reply)), strstr(reply, "no active print to pause"));
-    assert(deneb_command_reply_result(reply, strlen(reply)) != DENEB_COMMAND_PREPARING);
+    EXPECT_NEGATIVE(IPC_REPLY(&svc, "PAUSE<{}", reply), strstr(reply, "no active print to pause"));
+    assert(reply_result(reply) != DENEB_COMMAND_PREPARING);
     /* Stop needs nothing more, also from a client that still shows the last
      * print. The reply says that nothing was stopped: a waiting job stays. */
     unsigned sent = svc.flow.sent_count;
     for (size_t i = 0; i < 2; ++i) {
-        assert(!fake_send(&svc, stops[i], reply, sizeof(reply)) && !svc.abort_cleanup_pending);
-        assert(deneb_command_reply_result(reply, strlen(reply)) == DENEB_COMMAND_NOTHING_STOPPED);
+        assert(!IPC_REPLY(&svc, stops[i], reply) && !svc.abort_cleanup_pending);
+        assert(reply_result(reply) == DENEB_COMMAND_NOTHING_STOPPED);
         assert(svc.flow.sent_count == sent && strstr(reply, "switching off heaters"));
     }
 }
@@ -68,9 +64,8 @@ static void check_refused(void)
 /* What a client makes of the status that the service publishes now. */
 static bool looks_ready(void)
 {
-    deneb_backend_status_state_t s;
     char payload[1536], retained[128] = "";
-    deneb_status_state_init(&s);
+    FIXTURE_BACKEND_STATE(s);
     EXPECT_AFTER(deneb_print_service_refresh_diagnostics(&svc), !svc.status.pause_unavailable);
     assert(deneb_status_serialize_payload(&svc.status, payload, sizeof(payload)) > 0);
     assert(!deneb_status_state_apply_json(&s, NULL, payload, retained, sizeof(retained), NULL, 1));
@@ -120,17 +115,16 @@ static void check_ready_and_stop(void)
     size_t from = f.count;
     f.current[FAKE_NOZZLE] = f.current[FAKE_BED] = 24;
     RUN_STEPS(150, fake_turn(&f, &svc, 10));
-    EXPECT_TABLE(i, questions, !fake_send(&svc, questions[i], reply, sizeof(reply)));
+    EXPECT_TABLE(i, questions, !IPC_REPLY(&svc, questions[i], reply));
     EXPECT_FLAG(f.count == from && svc.status.state == DENEB_PRINT_STATE_IDLE, true, !svc.startup_status_probe_pending);
-    assert(!fake_send(&svc, "GCODE<[\"M104 S180\"]", reply, sizeof(reply)));
+    assert(!IPC_REPLY(&svc, "GCODE<[\"M104 S180\"]", reply));
     RUN_STEPS(1000, fake_turn(&f, &svc, 10));
     assert(f.target[FAKE_NOZZLE] == 180 && fake_find(&f, from, "M104 S0") == f.count);
     assert(svc.status.state == DENEB_PRINT_STATE_MANUAL_HEATING && !svc.status.fault);
     /* Stop ends the heating, but not in place of another print. */
-    assert(fake_send(&svc, stops[1], reply, sizeof(reply)) < 0);
-    assert(deneb_command_reply_result(reply, strlen(reply)) == DENEB_COMMAND_STALE);
-    assert(!fake_send(&svc, stops[0], reply, sizeof(reply)) && svc.abort_cleanup_pending);
-    assert(!deneb_command_reply_result(reply, strlen(reply)));
+    EXPECT_REFUSED(&svc, stops[1], reply, reply_result(reply) == DENEB_COMMAND_STALE);
+    assert(!IPC_REPLY(&svc, stops[0], reply) && svc.abort_cleanup_pending);
+    assert(!reply_result(reply));
     fake_stop(&f, &svc);
 }
 
@@ -240,12 +234,11 @@ static void test_silent_controller(void)
 static void test_fault(void)
 {
     static const char fault[] = "Error:Thermal runaway\n";
-    char reply[256];
     EXPECT_AFTER(start(0, 210, 60), write(f.fd, fault, sizeof(fault) - 1) == sizeof(fault) - 1);
     EXPECT_AFTER(RUN_STEPS(100, fake_turn(&f, &svc, 10)), svc.status.fault && svc.startup_heat_off);
     assert(!f.target[FAKE_NOZZLE] && !f.target[FAKE_BED]);
-    assert(fake_send(&svc, "GCODE<[\"M104 S200\"]", reply, sizeof(reply)) < 0);
-    assert(!fake_send(&svc, "ABORT<{}", reply, sizeof(reply)));
+    FIXTURE_OUTPUT(char reply[256], IPC_REPLY(&svc, "GCODE<[\"M104 S200\"]", reply) < 0);
+    assert(!IPC_REPLY(&svc, "ABORT<{}", reply));
     assert(strstr(reply, "controller recovery required"));
     fake_stop(&f, &svc);
 }
