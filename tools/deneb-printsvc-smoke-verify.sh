@@ -364,10 +364,7 @@ function unique_field(line, key,    fields, n, i, found) {
     return found
 }
 function valid_driver_rss(line,    rss) {
-    # Arguments of a quoted final command are not samples.
-    sub(/[[:space:]]command="[^"]*"[[:space:]]*$/, "", line)
     if (line ~ /(^|[[:space:]])command=("|.*[[:space:]]vmrss_kb=)/) return 0
-    if (unique_field(line, "sample=") !~ /^sample=(initial|final)$/) return 0
     if (unique_field(line, "pid=") !~ /^pid=[0-9]+$/) return 0
     rss = unique_field(line, "vmrss_kb=")
     return rss ~ /^vmrss_kb=[0-9]+$/ && substr(rss, length("vmrss_kb=") + 1) + 0 > 0
@@ -387,9 +384,6 @@ BEGIN {
     check_all()
 }
 { sub(/\r$/, "") }
-(stock || requires("--native")) && /(^|[[:space:]])sample=(initial|final)[[:space:]]/ && /[[:space:]](pid|command)=/ && $0 ~ driver {
-    if (!valid_driver_rss($0)) bad_rss[$0 ~ /(^|[[:space:]])sample=initial[[:space:]]/ ? "initial" : "final"] = 1
-}
 function check_keys(    i, key, seen) {
     for (i = 1; i <= NF; i++) {
         if ($i !~ /^[a-z_]+=/) continue
@@ -397,11 +391,19 @@ function check_keys(    i, key, seen) {
         if (seen[key]++) duplicate_proof = key
     }
 }
-function proof_record(line) {
-    sub(/[[:space:]]command="[^"]*"[[:space:]]*$/, "", line)
-    return line ~ /(^|[[:space:]])phase=firmware-proof([[:space:]]|$)/
+# Only the recorder fields can supply proof. Leave command text available
+# for driver matching on process rows.
+{
+    record = $0
+    sub(/[[:space:]]command="[^"]*"[[:space:]]*$/, "", record)
 }
-proof_record($0) {
+(stock || requires("--native")) && record ~ /(^|[[:space:]])sample=/ && /[[:space:]](pid|command)=/ && $0 ~ driver {
+    stage = substr(unique_field(record, "sample="), length("sample=") + 1)
+    if (!length(stage) || !valid_driver_rss(record))
+        bad_rss[stage == "initial" || stage == "final" ? stage : "workflow"] = 1
+}
+record ~ /(^|[[:space:]])phase=firmware-proof([[:space:]]|$)/ {
+    $0 = record
     check_keys()
     have_proof = 1
     for (field in proof_fields)
@@ -426,7 +428,8 @@ proof_record($0) {
 END {
     reporting = 1
     check_all()
-    if (!resources_requested && (bad_rss["initial"] || bad_rss["final"])) report(0, "invalid driver RSS")
+    if (bad_rss["workflow"] || (!resources_requested && (bad_rss["initial"] || bad_rss["final"])))
+        report(0, "invalid driver RSS")
     if (failures) {
         fflush()
         print failures " verification failure(s)" > "/dev/stderr"

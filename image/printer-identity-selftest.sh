@@ -96,7 +96,7 @@ set_ethernet() {
 
 # usage: make_root [ADDRESS [TYPE]]  (no address: no Ethernet port)
 make_root() {
-    reset_boot_root
+    seed_clean "$root" "$tmp/fresh"
     if [[ -n ${1-} ]]; then set_ethernet "$@"; fi
 }
 # An update brings the step back and keeps the settings.

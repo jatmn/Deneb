@@ -10,15 +10,13 @@
 
 set -euo pipefail
 
-script_dir=$(cd -- "$(dirname -- "$0")" && pwd)
+# shellcheck source=image/check-image-policy-selftest.sh
+source "$(dirname -- "$0")/check-image-policy-selftest.sh"
 checker="$script_dir/check-no-python.sh"
 
-# shellcheck source=image/check-image-policy-selftest.sh
-source "$script_dir/check-image-policy-selftest.sh"
 require_host_tools cc readelf strings
 
-tmp=$(mktemp -d)
-trap cleanup_restricted_tree EXIT
+permission_workspace rootfs
 
 # Seed a clean OpenWrt-like rootfs with apk metadata, shell scripts, and a
 # normal ELF binary so false positives are also tested.
@@ -79,7 +77,6 @@ expect_fail() {
 }
 
 clean_manifest="$tmp/clean.manifest"
-root="$tmp/rootfs"
 
 build_rootfs "$tmp/clean-rootfs"
 

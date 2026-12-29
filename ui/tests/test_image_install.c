@@ -371,8 +371,7 @@ static void check_swap_after_copy(void)
     unsigned char *original = keep_payload(payload);
     int fd = copy_named(usb_update);
     struct image_install_plan plan;
-    write_raw_openwrt(usb_update);
-    assert(check_with(fd, 0, "1.2.0", "2022.4.4", &plan) == IMAGE_INSTALL_UPDATE);
+    EXPECT_AFTER(write_raw_openwrt(usb_update), check_with(fd, 0, "1.2.0", "2022.4.4", &plan) == IMAGE_INSTALL_UPDATE);
     CHECK_THEN(same_bytes(DENEB_INSTALL_FILE, original, payload), image_install_discard(fd));
     /* The other way: a raw OpenWrt copy stays refused after the stick
      * gets a valid update. */

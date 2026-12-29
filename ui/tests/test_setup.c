@@ -380,8 +380,7 @@ static void test_lost_light_command(void)
             check_light_warning(page, "Light unknown. Choose On or Off.");
             lv_slider_set_value(page.slider, 40, LV_ANIM_OFF);
             lv_obj_send_event(page.slider, LV_EVENT_RELEASED, NULL);
-            deneb_frame_light_state_t saved;
-            assert(light_calls == 1 && !deneb_frame_light_read_saved_state(&saved));
+            FIXTURE_OUTPUT(deneb_frame_light_state_t saved, light_calls == 1 && !deneb_frame_light_read_saved_state(&saved));
             CHECK_THEN(saved.enabled && saved.brightness == 63, lv_slider_set_value(page.slider, 63, LV_ANIM_OFF));
         }
         EXPECT_CLICK_WITH(page.on, lost_light_call, 0, light_calls == 2 && !strcmp(light_command[1], "M142 w161"));

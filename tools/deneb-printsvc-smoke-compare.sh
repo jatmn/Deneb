@@ -94,11 +94,10 @@ read_summary() {
         # The recorder quotes the final command. Arguments inside those quotes
         # are not samples. Reject duplicate counters and ambiguous trailing fields.
         function driver_rss(line,    fields, n, i, value, pid, samples) {
-            sub(/[[:space:]]command="[^"]*"[[:space:]]*$/, "", line)
             if (line ~ /(^|[[:space:]])command=("|.*[[:space:]]vmrss_kb=)/) return 0
             n = split(line, fields)
             for (i = 1; i <= n; i++) {
-                if (fields[i] ~ /^sample=/ && samples++) return 0
+                if (fields[i] ~ /^sample=/ && (samples++ || fields[i] == "sample=")) return 0
                 if (fields[i] ~ /^pid=/ && (pid++ || fields[i] !~ /^pid=[0-9]+$/)) return 0
                 if (fields[i] !~ /^vmrss_kb=/) continue
                 if (value) return 0
@@ -124,11 +123,14 @@ read_summary() {
             return v
         }
         { sub(/\r$/, "") }
-        function proof_record(line) {
-            sub(/[[:space:]]command="[^"]*"[[:space:]]*$/, "", line)
-            return line ~ /(^|[[:space:]])phase=firmware-proof([[:space:]]|$)/
+        # Only the recorder fields can supply proof. Leave command text available
+        # for driver matching on process rows.
+        {
+            record = $0
+            sub(/[[:space:]]command="[^"]*"[[:space:]]*$/, "", record)
         }
-        proof_record($0) {
+        record ~ /(^|[[:space:]])phase=firmware-proof([[:space:]]|$)/ {
+            $0 = record
             if ($0 !~ / phase=firmware-proof (.* )?rc=0 .*firmware=[A-Za-z0-9_.:-]+/) invalid("firmware-proof metadata")
             if (scalar("phase") != "firmware-proof" || scalar("rc") != "0") invalid("firmware-proof result")
             firmware = scalar("firmware")
@@ -160,16 +162,17 @@ read_summary() {
         # a sample or summing a second run into the primary measurements.
         NR == FNR && / phase=boot-sync-ready / && !boot++ { elapsed = scalar("elapsed_seconds") }
         NR == FNR && / phase=job-throughput / && !job++ { throughput = scalar("bytes_per_second") }
-        /(^|[[:space:]])sample=(initial|final)[[:space:]]/ {
-            if (NR == FNR) {
-                sample = scalar("sample")
-                if (!(sample in mem) && / mem_used_kb=/) mem[sample] = scalar("mem_used_kb")
-                if (!(sample in cpu) && / cpu_total_jiffies=/) cpu[sample] = scalar("cpu_total_jiffies")
+        record ~ /(^|[[:space:]])sample=/ {
+            value = 0
+            if (/[[:space:]](pid|command)=/ && $0 ~ driver) {
+                value = driver_rss(record)
+                if (!value) invalid("driver RSS")
             }
-            if ($0 !~ /[[:space:]](pid|command)=/ || $0 !~ driver) next
-            value = driver_rss($0)
-            if (!value) invalid("driver RSS")
-            if (NR == FNR) rss[sample] += value
+            if (NR != FNR || record !~ /(^|[[:space:]])sample=(initial|final)[[:space:]]/) next
+            sample = scalar("sample")
+            if (!(sample in mem) && record ~ / mem_used_kb=/) mem[sample] = scalar("mem_used_kb")
+            if (!(sample in cpu) && record ~ / cpu_total_jiffies=/) cpu[sample] = scalar("cpu_total_jiffies")
+            if (value) rss[sample] += value
         }
         END {
             if (failed) exit 1

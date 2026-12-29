@@ -385,8 +385,7 @@ static void check_fault_poll(lv_display_t *display)
     EXPECT_HANDLED(display, "storage_fault", "storage", "failed to open job file", 0, showing("error.title"));
     EXPECT_HANDLED(display, "command_fault", "command", "M204 on line 21", 5,
                    showing("refusal.title") && screen_mgr_depth() == 3);
-    EXPECT_AFTER(observed.connected = false, poll_fault(display) && showing("below"));
-    assert(!poll_fault(display));
+    EXPECT_AFTER(observed.connected = false, poll_fault(display) && showing("below") && !poll_fault(display));
     EXPECT_AND_POP(observed.connected = true, poll_fault(display) && showing("refusal.title"));
     EXPECT_AFTER(observed.connected = false, !poll_fault(display));
     EXPECT_AFTER(observed.connected = true, !poll_fault(display) && showing("below"));

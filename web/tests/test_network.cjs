@@ -14,6 +14,7 @@ const location = {protocol: 'http:'};
 let confirmed = false, admin = false, usb = false, clicked = false, blob, revoked;
 let reply = {saved: true, reload: true};
 let storage = () => Promise.resolve({free_bytes: 1 << 30});
+const rejection = reason => Object.assign(new Error(), {rejected: true, reason});
 const questions = [];
 const calls = [], transfers = [];
 class FakeRequest {
@@ -101,10 +102,14 @@ function recordPost(route, requests, respond) {
     });
 }
 
+function answerPrompt(answer, action) {
+    confirmed = answer;
+    return action();
+}
+
 async function decline(button, prompt, attempts) {
     const before = attempts.length;
-    confirmed = false;
-    expectSettled(await button.onclick(), () => questions.at(-1), prompt);
+    expectSettled(await answerPrompt(false, () => button.onclick()), () => questions.at(-1), prompt);
     assert.equal(attempts.length, before);
     confirmed = true;
 }
@@ -127,7 +132,7 @@ async function usbFolderRefresh(dir, seen, copies) {
         rows.some(row => primary(row) === target);
     const part = n => ({name: 'part' + n + '.gcode', bytes: 10, id: drive.repeat(64)});
     recordPost('usb', seen, body => {
-        if (scan) throw Object.assign(new Error(), {rejected: true, reason: scan});
+        if (scan) throw rejection(scan);
         if (body === '0\n' + dir.name) return {files: [{folder: true, name: 'Sub'}], more: false};
         assert.ok(body === '0\n' + nested || body === '8\n' + nested, body);
         return body[0] === '0' ? {files: Array.from({length: 8}, (_, i) => part(i)), more: true} :
@@ -173,13 +178,10 @@ async function usbFolderRefresh(dir, seen, copies) {
     expectSettled(await refresh(), () => result.textContent, '9–10');
     assert.ok(!field('usb-prev').hidden && field('usb-next').hidden);
     expectSettled(await decline(primary(rows[1]), prompt, copies), () => rows.length, 2);
-    copy = async () => { throw Object.assign(new Error(), {rejected: true, reason: 'exists'}); };
+    copy = async () => { throw rejection('exists'); };
     await pick(primary(rows[1]), 'web.usb.exists');
     // A changed or removed drive keeps Refresh until a page lists again.
-    for (const reason of ['changed', 'absent']) {
-        scan = reason;
-        await refresh();
-    }
+    for (scan of ['changed', 'absent']) await refresh();
     scan = '';
     drive = 'c';
     const count = copies.length;
@@ -199,11 +201,10 @@ async function checkAccount(account, kind, name, prompts, slot, key, replacement
     await account.onclick();
     context.Deneb.ui.lastStatus.plate_waiting = false;
     assert.equal(questions.length, prompts);
-    confirmed = false;
-    expectSettled(await account.onclick(), () => questions.at(-1), 'web.files.account_prompt\n' + name);
+    const ask = answer => answerPrompt(answer, () => account.onclick());
+    expectSettled(await ask(false), () => questions.at(-1), 'web.files.account_prompt\n' + name);
     assert.equal(receipts.get(slot), key);
-    confirmed = true;
-    const stale = account.onclick();
+    const stale = ask(true);
     receipts.set(slot, replacement);
     expectSettled(await stale, () => receipts.get(slot), replacement);
     receipts.set(slot, key);
@@ -310,7 +311,7 @@ async function run() {
     usb = true;
     expectSettled(await client.loadUpload(), () => field('usb-card').hidden, false);
     const usable = storage;
-    storage = () => Promise.reject(Object.assign(new Error(), {rejected: true, reason: 'too_small'}));
+    storage = () => Promise.reject(rejection('too_small'));
     expectSettled(await client.loadUpload(), () => field('upload-space').textContent, 'web.card.too_small');
     // Coming back to Jobs waits for a new reading. A format in Settings keeps
     // it waiting, and the older advice may be to switch the printer off.
@@ -326,7 +327,7 @@ async function run() {
     context.Deneb.api.get = url => url === '/deneb/config' ? config() : readApi(url);
     const reopened = client.loadUpload();
     context.Deneb.api.get = readApi;
-    answerOld(Promise.reject(Object.assign(new Error(), {rejected: true, reason: 'changed'})));
+    answerOld(Promise.reject(rejection('changed')));
     expectSettled(await returning, () => field('upload-space').textContent, '');
     await nextTurn(() => config.resolve({image_admin: true, usb_jobs: true}));
     assert.notEqual(storage.resolve, answerOld);
@@ -337,13 +338,11 @@ async function run() {
     field('wifi-ssid').value = 'é'.repeat(17);
     field('wifi-password').value = 'Synthetic value';
     field('wifi-security').value = 'sae';
-    confirmed = true;
-    expectSettled(await client.save(), () => field('wifi-result').textContent, 'web.wifi.invalid');
+    const saveWifi = answer => answerPrompt(answer, () => client.save());
+    expectSettled(await saveWifi(true), () => field('wifi-result').textContent, 'web.wifi.invalid');
     field('wifi-ssid').value = 'Test test';
-    confirmed = false;
-    expectSettled(await client.save(), () => calls.length, 0);
-    confirmed = true;
-    const saving = expectNow(() => client.save(), () => field('wifi-password').value, '');
+    expectSettled(await saveWifi(false), () => calls.length, 0);
+    const saving = expectNow(() => saveWifi(true), () => field('wifi-password').value, '');
     assert.ok(field('wifi-save').disabled);
     client.save();
     expectSequence(await saving, () => calls, [['/deneb/admin/wifi', 'sae\nTest test\nSynthetic value']]);
@@ -456,14 +455,12 @@ async function run() {
         context.Deneb.ui.lastStatus.plate_waiting = true;
         return '1'.repeat(32);
     };
-    confirmed = true;
-    expectSettled(await client.upload(), () => checked);
+    expectSettled(await answerPrompt(true, () => client.upload()), () => checked);
     expectNotSent();
     assert.equal(field('upload-file').value, file.name);
     client.reserveUpload = reserveUpload;
     delete context.Deneb.ui.lastStatus.plate_waiting;
-    confirmed = false;
-    await client.upload();
+    await answerPrompt(false, () => client.upload());
     // Declining keeps the chosen file and sends nothing.
     expectNotSent(0, '');
     assert.equal(questions.at(-1), 'web.upload.confirm\nfixture.ufp');
@@ -473,8 +470,7 @@ async function run() {
     // size, so it is only warned about.
     storage = () => Promise.resolve({free_bytes: 9});
     file.name = 'fixture.gcode';
-    confirmed = true;
-    await client.upload();
+    await answerPrompt(true, () => client.upload());
     checkStopped('web.upload.too_large', 0);
     assert.equal(field('upload-space').textContent, 'web.upload.free 0 MiB');
     assert.equal(questions.length, 0);
@@ -494,7 +490,7 @@ async function run() {
     // is asked or reserved. The chosen file stays for when it is fixed.
     const asked = questions.length;
     for (const [reason, text] of [['changed', 'web.card.changed'], ['missing', 'web.card.missing']]) {
-        storage = () => Promise.reject(Object.assign(new Error(), {rejected: true, reason}));
+        storage = () => Promise.reject(rejection(reason));
         expectSettled(await client.upload(), () => field('upload-space').textContent, text);
         expectNotSent();
     }

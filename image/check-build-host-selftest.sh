@@ -9,17 +9,15 @@
 
 set -euo pipefail
 
-script_dir=$(cd -- "$(dirname -- "$0")" && pwd)
+# shellcheck source=image/check-image-policy-selftest.sh
+source "$(dirname -- "$0")/check-image-policy-selftest.sh"
 checker="$script_dir/check-build-host.sh"
 
 # The fixtures set every mode themselves; the caller's umask must not
 # decide the result.
 umask 077
 
-# shellcheck source=image/check-image-policy-selftest.sh
-source "$script_dir/check-image-policy-selftest.sh"
-tmp=$(mktemp -d)
-trap cleanup_restricted_tree EXIT
+permission_workspace root
 
 build_a=/build/host-a/openwrt
 build_b=/srv/checkout/deneb
@@ -63,7 +61,6 @@ expect_fail() {
 }
 
 paths=(--build-path "$build_a" --build-path "$build_b")
-root="$tmp/root"
 
 # Preserve the baseline permissions even with the restrictive test umask.
 build_rootfs "$tmp/clean-rootfs"

@@ -134,8 +134,7 @@ static void check_stale_connected_report(void)
     FIXTURE_OUTPUT(struct stat calls, !stat("uci-calls", &calls));
     SNAPSHOT_BEFORE(lookups, calls.st_size, put("binding", "bound"));
     DRIVE_VALUE(launch_result, 0, write_live_report());
-    expect_status(tick += DF_BINDING_REFRESH_MS, false, true, connected, lookups);
-    assert(digital_factory_link_live());
+    EXPECT_AFTER(expect_status(tick += DF_BINDING_REFRESH_MS, false, true, connected, lookups), digital_factory_link_live());
 
     /* That report still confirms an earlier request that timed out. */
     AFTER_OK(mkdir(DF_CONNECT_FAILED, 0700), release_live_report());

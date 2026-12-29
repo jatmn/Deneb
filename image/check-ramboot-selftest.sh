@@ -20,7 +20,8 @@
 
 set -euo pipefail
 
-script_dir=$(cd -- "$(dirname -- "$0")" && pwd)
+# shellcheck source=image/check-image-policy-selftest.sh
+source "$(dirname -- "$0")/check-image-policy-selftest.sh"
 checker="$script_dir/check-ramboot.sh"
 
 # --fixtures DIR runs every check as usual and leaves its files in DIR, an
@@ -34,8 +35,7 @@ elif (( $# )); then
     printf 'usage: %s [--fixtures EMPTY_DIRECTORY]\n' "$0" >&2
     exit 2
 else
-    tmp=$(mktemp -d)
-    trap 'rm -rf "$tmp"' EXIT
+    audit_workspace
 fi
 
 # Stand-in dtc: rejects any invocation other than "-I dtb -O dts -- FILE".
@@ -242,9 +242,6 @@ EOF
 };
 EOF
 } > "$clean_dts"
-
-# shellcheck source=image/check-image-policy-selftest.sh
-source "$script_dir/check-image-policy-selftest.sh"
 
 expect_pass() {
     check_pass "$1" bash "$checker" "${@:2}" --dtc "$fake_dtc"

@@ -647,8 +647,7 @@ static void check_drive_of_start(const printer_state_t idle)
 static void check_unconfirmed_material(void)
 {
     const char *label = deneb_print_profile_material_choice(0)->label;
-    unsigned before = sent_jobs;
-    assert(shows_key("print_conflict.title") && shown("Unknown   /   0.4"));
+    FIXTURE_RESULT(unsigned before, sent_jobs, shows_key("print_conflict.title") && shown("Unknown   /   0.4"));
     EXPECT_BUTTON("print.start", sent_jobs == before && showing("print_conflict.title"));
     conflict_row(locale_get("menu.material"), "Unknown", label, NULL);
     assert(shows_key("print_conflict.check_loaded") && !shows_key("status.nozzle"));
@@ -695,8 +694,7 @@ static void check_hidden(void)
     put("usb/hidden.gcode", "G1 X1\n");
     hidden_folder = inode("usb/System Volume Information");
     DRIVE_VALUE(hidden_file, inode("usb/hidden.gcode"), open_print_files(NULL));
-    int visible = file_count;
-    assert(shown("Visible") && shown("match.gcode") && !shows_key("update.incomplete"));
+    FIXTURE_RESULT(int visible, file_count, shown("Visible") && shown("match.gcode") && !shows_key("update.incomplete"));
     CHECK_AND_POP(!shown("System Volume Information") && !shown("hidden.gcode"));
 
     hidden_folder = hidden_file = 0;
@@ -1389,8 +1387,8 @@ static void check_action_layout(const char *locales)
 {
     FIXTURE_RESULT(int cwd, open(".", O_RDONLY | O_DIRECTORY), cwd >= 0 && !chdir(locales));
     review.mismatch = true;
-    FOR_FIXTURE_ROWS(i, languages, (const char *), "en", "de", "fr", "nl", "zh-Hans", "en-pirate", "en-1337") {
-        EXPECT_RESULT(locale_set(languages[i]), 0, (!strcmp(locale_get("print.import"), "Save G-code")) == (i == 0));
+    for (size_t i = 0; i < sizeof(panel_catalogs) / sizeof(*panel_catalogs); ++i) {
+        EXPECT_RESULT(locale_set(panel_catalogs[i]), 0, (!strcmp(locale_get("print.import"), "Save G-code")) == (i == 0));
         lv_obj_t *page = laid_out(render_review(true, false));
         lv_area_t start = fitted_button(page, "print.start");
         FIXTURE_RESULT(lv_area_t save, fitted_button(page, "print.import"), start.x2 < save.x1);

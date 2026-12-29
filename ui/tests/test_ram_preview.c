@@ -239,6 +239,9 @@ FIXTURE_SEQUENCE(void select_row(unsigned rows, int row, const char *name), name
     FIXTURE_RESULT(lv_obj_t *content, layout_page(), lv_obj_get_child_count(content) == rows),
     EXPECT_CLICK(child_at(content, row), showing(name)))
 
+FIXTURE_ACTION(void refresh_network(void), showing("settings.network"), select_row(8, 2, "settings.network"))
+FIXTURE_ACTION(void refresh_admin(void), showing("settings.admin"), select_row(7, -1, "settings.admin"))
+
 /* A title label directly followed by its value in the same column. */
 FIXTURE_MEASUREMENT(bool page_pair(const char *title, const char *value),
     lv_obj_t *heading = find_widget(layout_page(), &lv_label_class, title, false),
@@ -266,8 +269,7 @@ STUB_CALLBACK(deneb_sd_release, (deneb_sd_lease_t *lease),
 int deneb_settings_save_planned(deneb_settings_plan_t plan, void *context, char *const assignments[])
 {
     char *assignment = assignments[0];
-    deneb_print_profile_materials_t now;
-    assert(!deneb_print_profile_read_materials(&now) && plan(&now, context) == 1);
+    FIXTURE_OUTPUT(deneb_print_profile_materials_t now, !deneb_print_profile_read_materials(&now) && plan(&now, context) == 1);
     assert(!strcmp(assignment, DENEB_PROFILE_MATERIAL_KEY "=00000020-0000-0000-0000-000000000001"));
     /* The material selected before is still in the nozzle. */
     assert(!strcmp(assignments[1], DENEB_PROFILE_NOZZLE_MATERIAL_KEY
@@ -377,10 +379,8 @@ static void check_temperatures(void)
     temperatures = (printer_state_t){.connected = true, .nozzle_temp_cur = 27, .bed_temp_cur = 22};
     EXPECT_AFTER(select_row(7, 3, "menu.temp"), page_text("27\u00b0C") && page_text("22\u00b0C"));
     EXPECT_FLAG(page_message("preview.read_only"), true, !page_message("temp.set") && !page_message("temp.cooldown"));
-    temperatures.nozzle_temp_missing = true;
-    EXPECT_SCREEN(screen_temp.refresh(), !page_text("27\u00b0C") && page_text("22\u00b0C"));
-    temperatures.has_error = true;
-    EXPECT_AFTER(screen_temp.refresh(), page_message("preview.fault") && page_text("22\u00b0C"));
+    EXPECT_SCREEN_WITH(temperatures.nozzle_temp_missing, true, screen_temp.refresh(), !page_text("27\u00b0C") && page_text("22\u00b0C"));
+    EXPECT_INPUT(temperatures.has_error, true, screen_temp.refresh(), page_message("preview.fault") && page_text("22\u00b0C"));
     fixture_format(temperatures.error_key, "controller_unavailable");
     EXPECT_AFTER(screen_temp.refresh(), !page_text("22\u00b0C") && page_message("status.lost"));
     SAMPLE_FIELDS(temperatures, has_error, false, connected, false);
@@ -579,8 +579,7 @@ static void check_usb_review(void)
     /* The extra job can appear anywhere in readdir order. */
     add_entry("usb/extra.gcode");
     tap_and_finish_scan(refresh);
-    lv_obj_t *overflow = page_child(1);
-    assert(lv_obj_get_child_count(overflow) == 34 && has_text(overflow, "Page 1"));
+    FIXTURE_RESULT(lv_obj_t *overflow, page_child(1), lv_obj_get_child_count(overflow) == 34 && has_text(overflow, "Page 1"));
     EXPECT_FLAG(has_key(overflow, "update.incomplete"), false, file_count == MAX_FILES && more_files);
     print_file_entry_t first[MAX_FILES];
     memcpy(first, file_entries, sizeof(first));
@@ -641,8 +640,7 @@ static void check_usb_review(void)
 
     /* Removal clears the pager. */
     fail_next_page_lookup(overflow);
-    usb_present = false;
-    EXPECT_REFRESH(USB_LOOKUP_READY, !retry_listing && !scanning && !file_offset && !file_count);
+    DRIVE_VALUE(usb_present, false, EXPECT_REFRESH(USB_LOOKUP_READY, !retry_listing && !scanning && !file_offset && !file_count));
     assert(has_key(overflow, "preview.no_usb"));
     DRIVE_VALUE(usb_present, true, assert(!unlink("usb/extra.gcode")));
     expect_full_page(refresh);
@@ -765,8 +763,7 @@ static void check_usb_review(void)
     assert(page_pair("File requires", "Unknown   /   0.4"));
     /* The fixture has no preview, so the review shows the fallback frame. */
     EXPECT_FLAG(!picture.data && page_message("print.no_preview"), true, page_message("print_conflict.title"));
-    EXPECT_FLAG(page_message("preview.read_only"), true, !page_message("print.start"));
-    assert(!page_message("print_conflict.continue"));
+    EXPECT_FLAG(page_message("preview.read_only"), true, !page_message("print.start") && !page_message("print_conflict.continue"));
     /* Late, ready and late again keep the review open. Only loss closes it. */
     identity = LATE;
     RUN_STEPS(8, EXPECT_SCREEN(screen_review.refresh(), kept_drive == mount_id &&
@@ -1084,14 +1081,11 @@ int main(int argc, char **argv)
     RUN_STEPS(2, screen_mgr_pop());
     EXPECT_SCREEN(select_row(7, 6, "menu.settings"), !page_message("settings.touch_sound"));
     EXPECT_FLAG(page_message("settings.startup_sound"), false, !page_message("settings.job_warnings"));
-    select_row(9, 2, "settings.network");
-    assert(page_text("Connecting to Fixture...") && page_text("not connected"));
+    EXPECT_SCREEN(select_row(9, 2, "settings.network"), page_text("Connecting to Fixture...") && page_text("not connected"));
     FIXTURE_RESULT(const char *cert_title, locale_get("network.web_cert_label"), page_pair(cert_title, "Not created yet"));
-    DRIVE_VALUE(link_up, true, select_row(8, 2, "settings.network"));
-    assert(page_text("Connected to Fixture (radio)") && page_text("192.0.2.42 (static)"));
-    EXPECT_SCREEN(INPUT_STEP(wired_dhcp, true, select_row(8, 2, "settings.network")), page_text("192.0.2.42 (DHCP)"));
-    link_up = false;
-    EXPECT_SCREEN(select_row(8, 2, "settings.network"), !page_text("192.0.2.42") && page_text("not connected"));
+    EXPECT_SCREEN_WITH(link_up, true, refresh_network(), page_text("Connected to Fixture (radio)") && page_text("192.0.2.42 (static)"));
+    EXPECT_SCREEN_WITH(wired_dhcp, true, refresh_network(), page_text("192.0.2.42 (DHCP)"));
+    EXPECT_SCREEN_WITH(link_up, false, refresh_network(), !page_text("192.0.2.42") && page_text("not connected"));
     EXPECT_AFTER(locked(3, "network.wifi_power"), !page_message("network.disconnect_wifi"));
     CHECK_THEN(!page_message("network.setup_wifi"), locked(4, "network.import_wifi"));
     locked(5, "network.import_eth");
@@ -1109,15 +1103,14 @@ int main(int argc, char **argv)
     lv_obj_t *web = page_child(3);
     CHECK_THEN(lv_obj_is_disabled(ssh), wait_for_storage(web, locale_get("admin.card_idle")));
     /* A failed refresh leaves the previous card result visible. */
-    EXPECT_SCREEN_WITH(fail_worker, true, select_row(7, -1, "settings.admin"), page_message("settings.save_failed"));
+    EXPECT_SCREEN_WITH(fail_worker, true, refresh_admin(), page_message("settings.save_failed"));
     EXPECT_FLAG(page_message("admin.card_idle"), true, !lv_obj_is_disabled(web));
-    DRIVE_PAIR(fail_worker, false, media, DENEB_SD_READY, select_row(7, -1, "settings.admin"));
+    DRIVE_PAIR(fail_worker, false, media, DENEB_SD_READY, refresh_admin());
     wait_for_storage(web, "microSD ready on partition 2");
-    media = DENEB_SD_CHANGED;
-    EXPECT_SCREEN(select_row(7, -1, "settings.admin"), !page_text("microSD ready on partition 2"));
+    EXPECT_SCREEN_WITH(media, DENEB_SD_CHANGED, refresh_admin(), !page_text("microSD ready on partition 2"));
     EXPECT_AFTER(wait_for_storage(web, locale_get("storage.changed")), !page_message("admin.card_idle"));
     assert(!page_message("storage.replace"));
-    DRIVE_VALUE(media, DENEB_SD_MISSING, select_row(7, -1, "settings.admin"));
+    DRIVE_VALUE(media, DENEB_SD_MISSING, refresh_admin());
     EXPECT_AFTER(wait_for_storage(web, locale_get("admin.card_missing")), lv_obj_is_disabled(ssh));
     EXPECT_LABEL(caption_of(ssh), "SSH disabled", page_text("RAM preview. No changes to network settings."));
     assert(page_text("HTTPS status only. Anyone on this network can view it while enabled."));
@@ -1132,7 +1125,7 @@ int main(int argc, char **argv)
     EXPECT_SCREEN(wait_for_storage(web, locale_get("admin.clock_unset")), clock_set);
     DRIVE_VALUE(time_arrives, false, send_click(web));
     EXPECT_AFTER(wait_for_storage(web, locale_get("admin.unknown")), !page_message("admin.clock_unset"));
-    select_row(7, -1, "settings.admin");
+    refresh_admin();
     EXPECT_AFTER(wait_for_storage(web, locale_get("admin.card_missing")), !page_message("admin.unknown"));
     CHECK_THEN(!page_message("admin.clock_unset"), check_admin_text());
     CHECK_THEN(!close(locale_dir) && !close(work_dir), stop_graphics());

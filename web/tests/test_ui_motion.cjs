@@ -782,8 +782,7 @@ async function checkRecovery(app) {
     }, 'deadline');
     const aborting = expectNow(() => app.cmdAbort(),
         () => fields['abort-print-btn'].disabled && fields['pause-print-btn'].disabled);
-    ui.currentPage = 'status';
-    checkStatus(running, () => fields['abort-print-btn'].disabled);
+    expectNow(() => openWithStatus('status', running), () => fields['abort-print-btn'].disabled);
     app.cmdAbort();
     expectSequence(await finish(aborting, expire), () => stops.map(s => [s.method, s.path, s.action, s.signal.aborted]),
         [['PUT', '/print_job/state', 'abort', true]]);
@@ -813,10 +812,8 @@ async function checkRecovery(app) {
     app.jog('X', 1);
     assert.deepEqual(commands.slice(3).map(([, body]) => body.temperature ?? body), ['pause', 'resume', 200, 50, 10]);
 
-    for (const bad of ['', '-1', '111', '2.5', '1e2']) {
-        fields['bed-val'].value = bad;
-        expectSettled(await app.setBed(), () => commands.length, 8);
-    }
+    for (const bad of ['', '-1', '111', '2.5', '1e2'])
+        expectSettled(await enter(fields['bed-val'], bad, () => app.setBed()), () => commands.length, 8);
 
     // Pressing a jog button leaves the step field first. A refused step must
     // refuse the jog too, not move by the step from before.
@@ -858,12 +855,11 @@ async function checkRecovery(app) {
     alerts.said = [];
     expectList(() => dispatchTwice(() => ui.showError('Fixture')), () => alerts.said, ['Fixture', 'Fixture']);
     // A preset or a valid entry replaces it.
-    expectNow(() => app.setMotionStep(1), () => stepField.value, '1');
-    assert.equal(stepField['aria-invalid'], 'false');
+    app.setMotionStep(1);
+    expectFields(stepField, {value: '1', 'aria-invalid': 'false'});
     assert.equal(described.textContent, '1');
     app.jog('X', 1);
-    stepField.value = '07';
-    expectNow(() => app.motion.setStepFromInput(), () => stepField.value, '7');
+    expectNow(() => enter(stepField, '07', () => app.motion.setStepFromInput()), () => stepField.value, '7');
     expectList(() => app.jog('X', -1), () => commands.splice(8), [['X', 1], ['X', -7]]);
     await nextTurn();
     app.setMotionStep(10);
@@ -999,6 +995,11 @@ async function checkRecovery(app) {
     app.api.get.resolve({current: print, pending: [], history: [{name: 'saved.gcode'}]});
     expectSettled(await Promise.resolve(), () => currentJob().readouts.name.textContent, 'new.gcode');
     assert.equal(savedJobName(), 'saved.gcode');
+}
+
+function enter(input, value, submit) {
+    input.value = value;
+    return submit();
 }
 
 // Dispatch both events before any pending work from the first can settle.
@@ -1272,10 +1273,10 @@ async function settings() {
     assert.equal(fields['ssh-toggle']['aria-pressed'], 'true');
     fields['ssh-pair'].value = ' 0000 1111 2222 3333';
     fields['ssh-password'].value = 'fixture value';
-    fields['ssh-confirm'].value = 'mismatch';
-    expectSettled(await app.saveSSH(true), () => updates.length, 1);
-    fields['ssh-confirm'].value = 'fixture value';
-    expectSequence(await app.saveSSH(true), () => updates[1], ['/deneb/admin/password', '0000111122223333\nfixture value']);
+    const submitSSH = value => enter(fields['ssh-confirm'], value, () => app.saveSSH(true));
+    expectSettled(await submitSSH('mismatch'), () => updates.length, 1);
+    expectSequence(await submitSSH('fixture value'), () => updates[1],
+        ['/deneb/admin/password', '0000111122223333\nfixture value']);
     for (const id of ['ssh-password', 'ssh-confirm', 'ssh-pair']) assert.equal(fields[id].value, '');
     app.ui.showError = () => {};
     fields['ssh-pair'].value = 'fixture';
@@ -1656,8 +1657,7 @@ async function language() {
     assert.equal(context.document.title, 'Réglages · Deneb');
     assert.equal(context.document.documentElement.lang, 'fr');
     assert.equal(select.value, 'fr');
-    select.value = '';
-    expectNow(() => i18n.apply(), () => select.value, 'fr');
+    expectNow(() => enter(select, '', () => i18n.apply()), () => select.value, 'fr');
 
     // Jobs can arrive before the catalog. The same rows then change language.
     // A decision that was already sent stays sent.
@@ -1872,6 +1872,8 @@ runChecks(async function jobsLogin() {
     assert.equal(submit.disabled, false);
     assert.deepEqual(errors, ['web.login.failed']);
 
+    const signIn = () => app.signIn();
+    const submitPassword = (action = signIn) => enter(password, 'test', action);
     const wait = elements['login-wait'] = {};
     const {said: notices} = elements['login-status'] = loadScripts.element();
     app.i18n.t = (key, fallback) => key === 'web.login.wait' ? fallback : key;
@@ -1882,15 +1884,13 @@ runChecks(async function jobsLogin() {
         retries++;
         return answer(429, {retry_after: 15});
     };
-    password.value = 'test';
-    expectMatch(await app.signIn(), () => app.ui.pages.login(), /role="status" id="login-status"><\/div>/);
+    expectMatch(await submitPassword(), () => app.ui.pages.login(), /role="status" id="login-status"><\/div>/);
     assert.match(app.ui.pages.login(), /role="timer" id="login-wait"/);
     assert.equal(password.value, '');
     assert.equal(submit.disabled, true);
     assert.match(wait.textContent, /15/);
     assert.deepEqual(notices, ['web.login.paused']);
-    password.value = 'test';
-    app.signIn();
+    submitPassword();
     elapsed = 14200;
     expectMatch(tick(), () => wait.textContent, /\b1\b/);
     assert.deepEqual(notices, ['web.login.paused'], 'ticks stay out of the live region');
@@ -1916,12 +1916,10 @@ runChecks(async function jobsLogin() {
         return answer(200, {token, expires});
     };
     location.protocol = 'http:';
-    password.value = 'test';
-    expectSettled(await app.signIn(), () => posts, 0);
+    expectSettled(await submitPassword(), () => posts, 0);
     assert.equal(errors.at(-1), 'web.login.https');
     location.protocol = 'https:';
-    password.value = 'test';
-    expectSettled(await dispatchTwice(() => app.signIn()), () => posts, 1);
+    expectSettled(await submitPassword(() => dispatchTwice(signIn)), () => posts, 1);
     assert.equal(stored.get('deneb_token'), token);
     assert.equal(location.hash, '#/jobs');
     assert.deepEqual(streams, ['/api/v1/deneb/events?token=' + token]);

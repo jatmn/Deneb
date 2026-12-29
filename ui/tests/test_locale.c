@@ -237,8 +237,7 @@ int main(int argc, char **argv)
         bool english = !strcmp(languages[i].code, "en");
         check_preview_text(english);
         check_setup_and_connections(english);
-        char material[128];
-        assert(locale_format_s(material, sizeof(material), "material.set_fmt", "Sample PLA") == 0);
+        FIXTURE_OUTPUT(char material[128], locale_format_s(material, sizeof(material), "material.set_fmt", "Sample PLA") == 0);
         EXPECT_FLAG(strstr(material, "Sample PLA"), true, strcmp(locale_current(), languages[i].code) == 0);
         CHECK_THEN(strcmp(locale_get(key), languages[i].home) == 0, check_material_guidance(english));
         assert(strstr(locale_get("usb.busy"), locale_get("menu.print")));

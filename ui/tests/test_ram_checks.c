@@ -284,8 +284,7 @@ int main(int argc, char **argv)
     check_widths();
     check_mapping();
     locale_deinit();
-    fb_driver_deinit();
-    lv_deinit();
+    stop_framebuffer();
     AFTER_OK(fclose(light), fclose(button));
     close_fixture_pair(events);
 }

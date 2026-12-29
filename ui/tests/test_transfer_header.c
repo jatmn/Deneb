@@ -22,8 +22,8 @@ int main(int argc, char **argv)
     const char *keys[] = {NULL, "digital_factory.receiving", "digital_factory.receive_failed",
                           "digital_factory.check_jobs"};
     const char *english[] = {NULL, "Receiving print", "Transfer failed", "Unconfirmed. Check Jobs"};
-    FOR_FIXTURE_ROWS(i, langs, (const char *), "en", "de", "fr", "nl", "zh-Hans", "en-pirate", "en-1337") {
-        EXPECT_TRANSITION(!locale_set(langs[i]), screen_mgr_rebuild_stack(), label_reads(title, locale_get(status.name)));
+    for (size_t i = 0; i < sizeof(panel_catalogs) / sizeof(*panel_catalogs); ++i) {
+        EXPECT_TRANSITION(!locale_set(panel_catalogs[i]), screen_mgr_rebuild_stack(), label_reads(title, locale_get(status.name)));
         for (int state = DENEB_DF_TRANSFER_RECEIVING; state <= DENEB_DF_TRANSFER_UNCONFIRMED; state++) {
             FIXTURE_CLOCK(now, CLOCK_MONOTONIC);
             deneb_df_transfer_record_t record = {state, (uint32_t)now.tv_sec};
@@ -59,7 +59,6 @@ int main(int argc, char **argv)
     screen_mgr_update_transfer(true);
     FINISH_HANDLE(fd, strstr(lv_label_get_text(title), locale_get(keys[DENEB_DF_TRANSFER_UNCONFIRMED])));
     EXPECT_AFTER(screen_mgr_update_transfer(true), label_reads(title, locale_get(df.name)));
-    AFTER_OK(unlink(DENEB_DF_TRANSFER_FILE), fb_driver_deinit());
-    lv_deinit();
+    AFTER_OK(unlink(DENEB_DF_TRANSFER_FILE), stop_framebuffer());
     locale_deinit();
 }

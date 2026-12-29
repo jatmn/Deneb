@@ -9,18 +9,13 @@
 # result stops the boot.
 set -euo pipefail
 
-script_dir=$(cd "$(dirname "$0")" && pwd)
+# shellcheck source=image/check-image-policy-selftest.sh
+source "$(dirname -- "$0")/check-image-policy-selftest.sh"
 repo_root=$(cd "$script_dir/.." && pwd)
 # The identity test uses the same isolated first-boot environment.
 # The script under test runs in another directory, so keep tmp absolute.
-tmp=$(mktemp -d)
+audit_workspace
 tmp=$(cd "$tmp" && pwd)
-trap 'rm -rf -- "$tmp"' EXIT
-
-fail() {
-    printf 'FAIL: %s\n' "$*" >&2
-    exit 1
-}
 
 root="$tmp/root"
 # Both copied hooks expand the private root when sourced. Temporary directory
@@ -30,12 +25,6 @@ boot_root="\${DENEB_TEST_ROOT:?}"
 
 shells=(sh)
 if command -v busybox > /dev/null && busybox sh -c : 2> /dev/null; then shells+=('busybox sh'); fi
-
-# Each case can remove files, change modes or leave an interrupted write.
-reset_boot_root() {
-    rm -rf -- "$root"
-    cp -a "$tmp/fresh" "$root"
-}
 
 boot_log() {
     if [[ -n $2 ]]; then
@@ -155,7 +144,7 @@ STANDIN
 prepare_verifier
 
 make_root() {
-    reset_boot_root
+    seed_clean "$root" "$tmp/fresh"
     echo "${1:-0}" > "$root/answer.status"
     if [[ $# == 2 ]]; then printf '%s\n' "$2" > "$root/answer.err"; fi
 }

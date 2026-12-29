@@ -139,9 +139,7 @@ FIXTURE_ACTION(void send_reply(lv_obj_t *button, int rc, unsigned commands, unsi
 
 FIXTURE_PROBE(lv_obj_t *dismiss_button(lv_obj_t *page), row_item(page, 0, -1))
 
-FIXTURE_READING(const char *body_text(lv_obj_t *page, int index),
-    lv_obj_t *body = row_item(page, 0, 1),
-    lv_label_get_text(child_at(body, index)))
+FIXTURE_PROBE(lv_obj_t *body_label(lv_obj_t *page, int index), child_at(row_item(page, 0, 1), index))
 
 static void test_interrupted_screen(void)
 {
@@ -158,8 +156,8 @@ static void test_interrupted_screen(void)
 
     lv_obj_t *page = screen_notice.create();
     EXPECT_FLAG(screen_notice.name && !strcmp(screen_notice.name, "notice.title"), true, !screen_notice.show_back);
-    EXPECT_RESULT(strcmp(body_text(page, 0), "Bracket.gcode"), 0, strstr(body_text(page, 1), "42%"));
-    assert(!strcmp(body_text(page, 2), locale_get("notice.interrupted_body")));
+    EXPECT_LABEL(body_label(page, 0), "Bracket.gcode", strstr(lv_label_get_text(body_label(page, 1)), "42%"));
+    assert_label(body_label(page, 2), locale_get("notice.interrupted_body"));
 
     /* Only the dismissal verb is sent. A refusal keeps the screen open. */
     send_reply(dismiss_button(page), -1, 1, 0);
@@ -183,7 +181,7 @@ static void test_interrupted_screen(void)
 
     /* Without readable details the screen still informs. */
     CHECK_THEN(!unlink(DENEB_PRINT_RECORD_INTERRUPTED), state.print_interrupted = true);
-    EXPECT_AFTER(page = screen_notice.create(), !strcmp(body_text(page, 0), locale_get("notice.interrupted_body")));
+    EXPECT_AFTER(page = screen_notice.create(), label_reads(body_label(page, 0), locale_get("notice.interrupted_body")));
     destroy_page(&screen_notice, page);
     state.print_interrupted = false;
 }
@@ -194,7 +192,7 @@ static void test_heat_off_screen(void)
     EXPECT_AFTER(sends = pops = 0, !notice_screen_pending());
     EXPECT_INPUT(state.heat_off_id, 1000, state.connected = false, !notice_screen_pending());
     EXPECT_AFTER(state.connected = true, notice_screen_pending());
-    FIXTURE_RESULT(lv_obj_t *page, screen_notice.create(), !strcmp(body_text(page, 0), locale_get("notice.heat_off_body")));
+    FIXTURE_RESULT(lv_obj_t *page, screen_notice.create(), label_reads(body_label(page, 0), locale_get("notice.heat_off_body")));
     EXPECT_AFTER(state.connected = false, !notice_screen_close_if_cleared());
     EXPECT_AFTER(state.connected = true, !notice_screen_close_if_cleared());
 
@@ -204,7 +202,7 @@ static void test_heat_off_screen(void)
 
     /* A material change in a pause: the plate stays warm. */
     SAMPLE_FIELDS(state, heat_off_id, 1500, is_paused, true);
-    EXPECT_AFTER(page = screen_notice.create(), !strcmp(body_text(page, 0), locale_get("notice.heat_off_paused")));
+    EXPECT_AFTER(page = screen_notice.create(), label_reads(body_label(page, 0), locale_get("notice.heat_off_paused")));
     destroy_page(&screen_notice, page);
     state.is_paused = false;
 
@@ -217,7 +215,7 @@ static void test_heat_off_screen(void)
 
     /* An interrupted print comes first and does not swallow this one. */
     SAMPLE_FIELDS(state, heat_off_id, 3000, print_interrupted, state.print_interrupted_known = true);
-    EXPECT_AFTER(page = screen_notice.create(), !strcmp(body_text(page, 0), locale_get("notice.interrupted_body")));
+    EXPECT_AFTER(page = screen_notice.create(), label_reads(body_label(page, 0), locale_get("notice.interrupted_body")));
     send_click(dismiss_button(page));
     destroy_page(&screen_notice, page);
     EXPECT_AFTER(state.print_interrupted = false, sends == 1 && notice_screen_pending());
@@ -234,7 +232,7 @@ static void test_update_screen(int dir)
     lv_obj_t *page = screen_notice.create();
     char expected[256];
     locale_format_ss(expected, sizeof(expected), "notice.updated_fmt", "0.0.0-test+0123456789ab", "0.0.1-old");
-    CHECK_THEN(!strcmp(body_text(page, 0), expected), EXPECT_CLICK(dismiss_button(page), pops == 1 && sends == 0)); /* Nothing goes to the print service. */
+    CHECK_THEN(label_reads(body_label(page, 0), expected), EXPECT_CLICK(dismiss_button(page), pops == 1 && sends == 0)); /* Nothing goes to the print service. */
     CHECK_THEN(!fixture_entry(dir, DENEB_UPDATE_NOTICE_NAME) && !notice_screen_pending(), destroy_page(&screen_notice, page));
     /* The next touchscreen start shows nothing. */
     EXPECT_AFTER(notice_screen_check_update(), !notice_screen_pending());
@@ -284,8 +282,7 @@ static void test_plate(void)
     assert(plate_screen_poll("app.name") && pushed == 2);
     /* Back defers the question. Entering Status offers it again. */
     EXPECT_FLAG(plate_screen_poll("app.name"), false, plate_screen_poll("menu.status") && pushed == 3);
-    page = screen_plate.create();
-    EXPECT_AFTER(btn = dismiss_button(page), !lv_obj_is_disabled(btn));
+    EXPECT_INPUT(page, screen_plate.create(), btn = dismiss_button(page), !lv_obj_is_disabled(btn));
     /* The tap is handled at the expiry boundary, before the main loop
      * polls: nothing is sent until fresh readings arrive. */
     DRIVE_VALUE(state.last_update_ms, lv_tick_get(), lv_tick_inc(DENEB_STATUS_STALE_MS));

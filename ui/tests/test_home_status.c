@@ -98,7 +98,6 @@ int main(void)
     }
     assert(!deneb_setup_active());
 
-    fb_driver_deinit();
-    lv_deinit();
+    stop_framebuffer();
     return finish_workdir("..", dir, NULL);
 }

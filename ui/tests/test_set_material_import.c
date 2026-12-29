@@ -62,10 +62,11 @@ FIXTURE_SEQUENCE(void release_reply(void), import_worker_running,
     CHECK_THEN(import_worker_running && !pthread_join(import_worker, NULL), import_worker_running = false))
 
 FIXTURE_PROBE(const char *shown(void), lv_label_get_text(status_label))
+FIXTURE_PROBE(bool status_is(const char *key), !strcmp(shown(), locale_get(key)))
 
 FIXTURE_SEQUENCE(void start_import(const usb_material_import_t *reply), reply,
     next_reply = *reply,
-    EXPECT_AFTER(import_material_cb(NULL), import_timer && !strcmp(shown(), locale_get("material.importing")));
+    EXPECT_AFTER(import_material_cb(NULL), import_timer && status_is("material.importing"));
     WITH_FIXTURE_LOCK(lock, WAIT_WHILE_LOCKED(lock, changed, !reading)))
 
 /* Tap Import, let the child answer, and run the save timer once. */
@@ -159,7 +160,7 @@ int main(void)
         {USB_IMPORT_FAILED, "usb.read_failed"},
         {USB_IMPORT_INVALID, "usb.read_failed"},
     ) {
-        EXPECT_INPUT(reply.status, failures[i].status, import_once(&reply), !strcmp(shown(), locale_get(failures[i].key)));
+        EXPECT_INPUT(reply.status, failures[i].status, import_once(&reply), status_is(failures[i].key));
         assert(!saved(1));
     }
 
@@ -201,20 +202,18 @@ int main(void)
     EXPECT_AFTER(review_action(false), access("attempted", F_OK));
     send_click(blue);
     WITH_OVERRIDE(lease_fails, true, false,
-        EXPECT_AFTER(review_action(true), !strcmp(shown(), locale_get("storage.unavailable")) && access("attempted", F_OK)));
+        EXPECT_AFTER(review_action(true), status_is("storage.unavailable") && access("attempted", F_OK)));
     create_flag("fail");
     /* With the switch on, this names what the nozzle holds. The material
      * before it is gone. */
     DRIVE_VALUE(in_nozzle, true, send_click(blue));
-    EXPECT_AFTER(review_action(true), !strcmp(shown(), locale_get("settings.save_failed")) && !unlink("fail"));
+    EXPECT_AFTER(review_action(true), status_is("settings.save_failed") && !unlink("fail"));
     EXPECT_FLAG(recorded_old_material(), false, !unlink("attempted") && access("selected", F_OK));
     /* Without it this is the next material, and the old one is still in there. */
     DRIVE_VALUE(in_nozzle, false, send_click(blue));
-    EXPECT_AFTER(review_action(true), recorded_old_material());
-    assert(!unlink("attempted") && !access("selected", F_OK));
+    EXPECT_AFTER(review_action(true), recorded_old_material() && !unlink("attempted") && !access("selected", F_OK));
     CHECK_THEN(!strcmp(current_guid, reply.records[1].guid) && lv_obj_is_hidden(status_label), release_reply());
-    save_usb_materials(import_timer);
-    assert(!lv_obj_is_hidden(status_label) && !strcmp(shown(), locale_get("usb.read_failed")));
+    EXPECT_AFTER(save_usb_materials(import_timer), !lv_obj_is_hidden(status_label) && status_is("usb.read_failed"));
     blue = child_at(material_list, 1);
     EXPECT_LABEL(caption_of(blue), LV_SYMBOL_OK, label_reads(child_at(blue, 1), "2. Blue"));
     /* A later selection supersedes the error. A subsequent successful
@@ -227,14 +226,14 @@ int main(void)
     send_click(child_at(material_list, 1));
     release_reply();
     EXPECT_AFTER(save_usb_materials(import_timer), !lv_obj_is_hidden(status_label) && !strcmp(shown(), expected));
-    EXPECT_AFTER(review_action(true), !strcmp(shown(), locale_get("material.changed")) && access("attempted", F_OK));
+    EXPECT_AFTER(review_action(true), status_is("material.changed") && access("attempted", F_OK));
     assert(!strcmp(current_guid, reply.records[1].guid));
 
     /* A profile can also disappear on disk without a picker refresh. */
     FOR_FIXTURE_ROWS(i, path, (const int), 1, 0, 1)
         send_click(child_at(material_list, path[i]));
     assert(!unlink("profiles/10000000-0000-0000-0000-000000000003.json"));
-    EXPECT_AFTER(review_action(true), !strcmp(shown(), locale_get("material.changed")) && access("attempted", F_OK));
+    EXPECT_AFTER(review_action(true), status_is("material.changed") && access("attempted", F_OK));
     assert(!unlink("uci") && !unlink("selected") && !leases);
 
     /* Profiles the child refused, or a record the catalog refuses, make the
@@ -245,8 +244,7 @@ int main(void)
         .guid = "../escape", .brand = "Sample", .type = "PETG", .color = "Blue", .version = 1,
     };
     import_once(&reply);
-    char count[] = "1";
-    assert(!locale_format_s(expected, sizeof(expected), "material.import_incomplete_fmt", count));
+    FIXTURE_RESULT(char count[], "1", !locale_format_s(expected, sizeof(expected), "material.import_incomplete_fmt", count));
     assert(!strcmp(shown(), expected) && saved(4));
     assert(access("escape.json", F_OK) && access("../escape.json", F_OK));
     SAMPLE_FIELDS(reply, count, 1, refused, 3);
@@ -265,7 +263,7 @@ int main(void)
     reply.refused = 0;
     reply.records[0] = sample(6, "Sample", 1);
     start_import(&reply);
-    EXPECT_AFTER(import_material_cb(NULL), !strcmp(shown(), locale_get("network.import_running")));
+    EXPECT_AFTER(import_material_cb(NULL), status_is("network.import_running"));
 
     /* Closing the screen abandons the read. Nothing from it is saved, and the
      * next screen can import once the worker has finished. */

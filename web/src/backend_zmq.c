@@ -201,97 +201,6 @@ const char *backend_zmq_get_status_event(size_t *len, uint64_t *revision)
     *revision = 1;
     return event;
 }
-const char *backend_zmq_get_status_label(void)
-{
-    return deneb_print_status_label_with_req(
-        state.connected, state.has_error, state.is_paused, state.is_printing,
-        state.current_req, state.has_native_active && state.native_active);
-}
-void backend_zmq_get_job_summary(deneb_print_job_summary_t *summary)
-{
-    bool paused = state.is_paused;
-    const char *uuid = state.uuid;
-#ifdef DENEB_TEST_TRACE_PENDING
-    paused = paused || access("paused-job", F_OK) == 0;
-    if (paused)
-        uuid = access("replacement-job", F_OK) == 0 ?
-            "22222222-2222-4333-8aaa-bbbbbbbbbbbb" :
-            "11111111-2222-4333-8aaa-bbbbbbbbbbbb";
-#endif
-    deneb_print_job_summary_init(summary, state.filename, uuid,
-                                 state.source, state.has_error && !backend_zmq_print_start_allowed(),
-                                 paused, state.is_printing,
-                                 state.time_total, state.time_left,
-                                 state.progress);
-}
-void backend_zmq_get_printer_status_response(
-    deneb_printer_status_response_t *status)
-{
-    deneb_printer_status_response_init(status);
-    if (!status)
-        return;
-
-    status->nozzle_temp_cur = state.nozzle_temp_cur;
-    status->nozzle_temp_set = state.nozzle_temp_set;
-    status->bed_temp_cur = state.bed_temp_cur;
-    status->bed_temp_set = state.bed_temp_set;
-    status->nozzle_temp_missing = state.nozzle_temp_missing;
-    status->bed_temp_missing = state.bed_temp_missing;
-    status->frame_light_pct = state.frame_light_pct;
-    status->pos_x = state.pos_x;
-    status->pos_y = state.pos_y;
-    status->pos_z = state.pos_z;
-    status->connected = state.connected;
-    status->plate_waiting = state.connected && state.plate_id;
-    status->is_printing = state.is_printing;
-    status->is_paused = state.is_paused;
-    status->resume_needs_stop = state.resume_needs_stop;
-    status->pause_unavailable = state.pause_unavailable;
-    status->has_error = state.has_error;
-    status->native_active = state.native_active;
-    status->native_stop_allowed = state.native_stop_allowed;
-    status->has_native_active = state.has_native_active;
-    status->has_native_stop_allowed = state.has_native_stop_allowed;
-    status->manual_action_allowed = backend_zmq_manual_action_allowed();
-    status->print_start_allowed = backend_zmq_print_start_allowed();
-    status->topcap_present = state.topcap_present;
-    status->topcap_temp_cur = state.topcap_temp_cur;
-    status->firmware = state.firmware;
-    status->file_refusal_id = state.file_refusal_id;
-    status->job_run = state.job_run;
-    status->machine_type = state.machine_type;
-    status->pcb_id = state.pcb_id;
-    status->pcb_id_valid = state.pcb_id_valid;
-    status->progress = state.progress;
-    status->time_total = state.time_total;
-    status->time_left = state.time_left;
-    status->filename = state.filename;
-    status->status_label = backend_zmq_get_status_label();
-    status->error_key = state.error_key;
-    status->error_category = state.error_category;
-    status->error_detail = state.error_detail;
-}
-int backend_zmq_has_active_job(void)
-{
-    deneb_print_job_summary_t summary;
-
-    backend_zmq_get_job_summary(&summary);
-    return summary.active;
-}
-int backend_zmq_manual_action_allowed(void)
-{
-#ifdef DENEB_RAM_PREVIEW
-    return 0;
-#endif
-    return !deneb_status_state_manual_busy(&state) &&
-        deneb_print_manual_action_allowed(state.connected, state.has_error,
-                                             state.is_paused,
-                                             state.is_printing);
-}
-deneb_print_backend_t backend_zmq_get_print_backend(void) { return backend_route.backend; }
-const char *backend_zmq_get_print_backend_name(void) { return deneb_print_backend_name(backend_route.backend); }
-const char *backend_zmq_get_print_backend_status_url(void) { return backend_route.status_url; }
-const char *backend_zmq_get_print_backend_command_url(void) { return backend_route.command_url; }
 int backend_zmq_send_command(const char *cmd, const char *args)
 {
 #ifdef DENEB_TEST_TRACE_PENDING
@@ -942,6 +851,8 @@ const char *backend_zmq_get_status_event(size_t *len, uint64_t *revision)
     return status_event;
 }
 
+#endif /* BACKEND_ZMQ_STUB */
+
 const char *backend_zmq_get_status_label(void)
 {
     return deneb_print_status_label_with_req(
@@ -949,6 +860,25 @@ const char *backend_zmq_get_status_label(void)
         state.current_req, state.has_native_active && state.native_active);
 }
 
+#ifdef BACKEND_ZMQ_STUB
+void backend_zmq_get_job_summary(deneb_print_job_summary_t *summary)
+{
+    bool paused = state.is_paused;
+    const char *uuid = state.uuid;
+#ifdef DENEB_TEST_TRACE_PENDING
+    paused = paused || access("paused-job", F_OK) == 0;
+    if (paused)
+        uuid = access("replacement-job", F_OK) == 0 ?
+            "22222222-2222-4333-8aaa-bbbbbbbbbbbb" :
+            "11111111-2222-4333-8aaa-bbbbbbbbbbbb";
+#endif
+    deneb_print_job_summary_init(summary, state.filename, uuid,
+                                 state.source, state.has_error && !backend_zmq_print_start_allowed(),
+                                 paused, state.is_printing,
+                                 state.time_total, state.time_left,
+                                 state.progress);
+}
+#else
 void backend_zmq_get_job_summary(deneb_print_job_summary_t *summary)
 {
     int native_active = state.has_native_active && state.native_active;
@@ -969,6 +899,8 @@ void backend_zmq_get_job_summary(deneb_print_job_summary_t *summary)
         }
     }
 }
+
+#endif
 
 void backend_zmq_get_printer_status_response(
     deneb_printer_status_response_t *status)
@@ -1016,6 +948,7 @@ void backend_zmq_get_printer_status_response(
     status->error_key = state.error_key;
     status->error_category = state.error_category;
     status->error_detail = state.error_detail;
+#ifndef BACKEND_ZMQ_STUB
     status->job_warning = live_job_warning(&state);
     status->flow_last_response = state.flow_last_response;
     status->history_revision = history_revision;
@@ -1025,6 +958,7 @@ void backend_zmq_get_printer_status_response(
     status->flow_resend = state.flow_resend;
     status->flow_reject = state.flow_reject;
     status->job_line_number = state.job_line_number;
+#endif
 }
 
 int backend_zmq_has_active_job(void)
@@ -1066,6 +1000,7 @@ const char *backend_zmq_get_print_backend_command_url(void)
     return backend_route.command_url;
 }
 
+#ifndef BACKEND_ZMQ_STUB
 static int backend_zmq_send_frame(const char *buf, size_t len)
 {
     if (!rpc_sock) return -1;

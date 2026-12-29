@@ -184,7 +184,7 @@ static void test_setup_wifi(const char *locales)
     EXPECT_SCREEN(screen_mgr_replace(&screen_network), !lv_obj_get_child_count(top));
     review_wifi();
     DRIVE_VALUE(stopping, true, tap("Save WPA3"));
-    EXPECT_AFTER(stopping = false, active_label("material.busy"));
+    EXPECT_AFTER(stopping = false, shows_key("material.busy"));
     review_wifi();
     WITH_OVERRIDE(setup_ready, false, true, tap("Save WPA2"));
     assert(!lv_obj_get_child_count(top) && access("committed-mode", F_OK) && access("reloaded", F_OK));
@@ -253,8 +253,7 @@ int main(int argc, char **argv)
     FOR_FIXTURE_ROWS(i, switches, (static const struct { const char *radio, *station; bool on; }),
         {"0", "0", true}, {"1", "0", false}, {"0", "1", false}, {"00", "0", false}, {"0", "", false}
     ) {
-        radio_off = switches[i].radio;
-        EXPECT_AFTER(station_off = switches[i].station, wifi_setup_is_enabled() == switches[i].on);
+        EXPECT_INPUT(radio_off, switches[i].radio, station_off = switches[i].station, wifi_setup_is_enabled() == switches[i].on);
     }
     radio_off = station_off = "1";
     start_framebuffer();
@@ -267,18 +266,16 @@ int main(int argc, char **argv)
 
     tap_key("network.disconnect_wifi");
     EXPECT_INPUT(idle, false, tap_key("network.disconnect_wifi"), screen_mgr_depth() == 1 && access("committed-mode", F_OK));
-    CHECK_THEN(active_label("install.busy"), idle = true);
+    CHECK_THEN(shows_key("install.busy"), idle = true);
     EXPECT_SCREEN_OVERRIDE(shown_ssid, "Previous network", saved,
                            tap_key("network.disconnect_wifi"), visible_label(shown_ssid));
     tap_key("network.disconnect_wifi");
     EXPECT_AFTER(await_result("network.forget_failed"), access("committed-mode", F_OK) && access("reloaded", F_OK));
     RUN_STEPS(2, tap_key("network.disconnect_wifi"));
-    EXPECT_SCREEN(await_result("network.wifi_disconnected"), !access("reloaded", F_OK));
-    assert(!active_label("network.disconnect_wifi"));
+    EXPECT_SCREEN(await_result("network.wifi_disconnected"), !access("reloaded", F_OK) && !shows_key("network.disconnect_wifi"));
     EXPECT_PATH_INFO("etc/config/wireless", st, (st.st_mode & 0777) == 0600);
     saved_mode("removed");
-    fb_driver_deinit();
-    lv_deinit();
+    stop_framebuffer();
     assert(!unlink("reloaded") && !unlink("sbin/wifi"));
     assert(deneb_wifi_forget(saved) == 1 && !unlink("committed-mode"));
     assert(!unlink("etc/config/wireless") && !rmdir("etc/config") && !rmdir("etc"));

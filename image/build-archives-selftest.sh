@@ -5,15 +5,12 @@
 
 set -euo pipefail
 
-script_dir=$(cd -- "$(dirname -- "$0")" && pwd)
+# shellcheck source=image/check-image-policy-selftest.sh
+source "$(dirname -- "$0")/check-image-policy-selftest.sh"
 # shellcheck source=image/build-archives.sh
 . "$script_dir/build-archives.sh"
 
-tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
-
-# shellcheck source=image/check-image-policy-selftest.sh
-source "$script_dir/check-image-policy-selftest.sh"
+audit_workspace
 
 # 1. Identity.
 # Keep the headers and hunks explicit for patches applied to a checkout.
