@@ -2501,8 +2501,7 @@ static void test_status_payload_pending_file_opens(void)
 
     deneb_pending_job_init(&pending, "/home/3D/replacement.gcode");
     EXPECT_AFTER(pending.tracker = 43, deneb_pending_job_write_default(&pending) == 0);
-    assert(strcmp(resolve_name(&f, NULL), "replacement.gcode") == 0);
-    assert(deneb_pending_job_file_clear_default() == 0);
+    EXPECT_STRING(resolve_name(&f, NULL), "replacement.gcode", deneb_pending_job_file_clear_default() == 0);
 
     assert(strcmp(resolve_name(&f, NULL), "retained.gcode") == 0);
     EXPECT_AFTER(f.retained[0] = '\0', strcmp(resolve_name(&f, NULL), "previous.gcode") == 0);
@@ -3089,8 +3088,7 @@ static void test_status_payload_helpers(void)
     EXPECT_RESULT(payload.flow_sent, 55, payload.flow_ack == 52);
     EXPECT_RESULT(payload.flow_resend, 1, payload.flow_reject == 2);
     EXPECT_RESULT(payload.job_line_number, 54, payload.progress > 49.9f && payload.progress < 50.1f);
-    assert(payload.nozzle_temp_cur > 199.4f);
-    assert(payload.observation.file == payload.file);
+    EXPECT_FLAG(payload.nozzle_temp_cur > 199.4f, true, payload.observation.file == payload.file);
     EXPECT_FLAG(payload.has_native_active, false, !payload.has_native_stop_allowed);
 
     FOR_FIXTURE_ROWS(i, reports, (static const struct { const char *state, *key, *faults; bool error; }),
@@ -3565,8 +3563,7 @@ static void pending_dispatch_block_cleanup(pending_dispatch_fake_t *fake)
 static int pending_dispatch_fake_abort(void *ctx)
 {
     pending_dispatch_fake_t *fake = (pending_dispatch_fake_t *)ctx;
-    if (!fake || fake->fail_abort)
-        return -1;
+    RETURN_ERROR_IF(!fake || fake->fail_abort, -1);
     COUNT_EVENT(fake->abort_calls, pending_dispatch_block_cleanup(fake));
     return fake->lost_reply ? DENEB_COMMAND_UNCONFIRMED : 0;
 }
@@ -3575,13 +3572,10 @@ static int pending_dispatch_fake_job(void *ctx,
                                      const deneb_print_job_start_plan_t *plan)
 {
     pending_dispatch_fake_t *fake = (pending_dispatch_fake_t *)ctx;
-    if (!fake || !plan)
-        return -1;
+    RETURN_ERROR_IF(!fake || !plan, -1);
     COUNT_EVENT(fake->job_calls, pending_dispatch_block_cleanup(fake));
-    if (fake->fail_job)
-        return -1;
-    if (fake->lost_reply)
-        return DENEB_COMMAND_UNCONFIRMED;
+    RETURN_ERROR_IF(fake->fail_job, -1);
+    RETURN_ERROR_IF(fake->lost_reply, DENEB_COMMAND_UNCONFIRMED);
     SAMPLE_TEXT(*fake, job_path, plan->path, job_source, plan->source);
     SAMPLE_TEXT(*fake, job_uuid, plan->uuid, job_cloud_job_id, plan->cloud_job_id);
     fake->tracker = plan->tracker;
@@ -3678,8 +3672,7 @@ static void test_pending_job_dispatch_helpers(void)
         replacement.tracker = loaded.tracker;
         EXPECT_AFTER(replacement.material_change_required = 1, deneb_pending_job_write_default(&replacement) == 0);
         assert(deneb_pending_job_dispatch_default(DENEB_PRINT_REQ_PREPARE, &ops) == 0);
-        assert(!strcmp(fake.job_path, "/home/3D/new.gcode"));
-        assert(deneb_pending_job_file_clear_default() == 0);
+        EXPECT_STRING(fake.job_path, "/home/3D/new.gcode", deneb_pending_job_file_clear_default() == 0);
         deneb_pending_job_action_plan_t plan;
         assert(deneb_pending_job_file_plan_action(&loaded, first[i], &plan) == 0);
         assert(deneb_pending_job_file_finish_action(NULL, &loaded, &plan) == 0);
@@ -4331,9 +4324,7 @@ static void test_material_catalog_helpers(void)
                                              TEXT_BUFFER(parsed_guid),
                                              &version) == 0);
     umask(old_mask);
-    struct stat record;
-    EXPECT_RESULT(stat(catalog_record, &record), 0,
-        (record.st_mode & 0777) == 0644);
+    EXPECT_PATH_INFO(catalog_record, record, (record.st_mode & 0777) == 0644);
     const deneb_material_identity_t builtin = {"builtin", 3};
     EXPECT_RESULT(deneb_material_catalog_build_response(&builtin, 1, catalog_dir, &body,
             &body_len), 0, body_len == strlen(body));
@@ -6234,11 +6225,15 @@ static void test_service_firmware_probe_retries_until_bounded(void)
 
 /* Follow controller identity from the service status through the published
  * payload, the Web status state and the /api/v1/printer root. */
-static void assert_api_identity(const deneb_status_t *status,
-                                const char *firmware, const char *machine,
-                                int pcb_id, int valid, const char *state_name)
+enum identity_sample { NO_REPORT, MARLIN_BANNER, STOCK_REPORT, CONNECT_REPORT };
+static void assert_api_identity(const deneb_status_t *status, enum identity_sample sample)
 {
-    deneb_printer_status_response_t response;
+    static const struct { const char *firmware, *machine; int pcb; bool valid; const char *identity; } reports[] = {
+        [NO_REPORT] = {"", "", 0, false, DENEB_CONTROLLER_IDENTITY_UNKNOWN},
+        [MARLIN_BANNER] = {"Marlin", "", 0, false, DENEB_CONTROLLER_IDENTITY_PARTIAL},
+        [STOCK_REPORT] = {"Apr  4 2022 13:13:25", "", 4, true, DENEB_CONTROLLER_IDENTITY_PARTIAL},
+        [CONNECT_REPORT] = {"Jan 01 2000 00:00:00", "E2", 4, true, DENEB_CONTROLLER_IDENTITY_COMPLETE},
+    };
     char retained[128] = "", payload[1536], root[DENEB_PRINTER_ROOT_CAP];
     char value[96], expected[128];
 
@@ -6246,16 +6241,17 @@ static void assert_api_identity(const deneb_status_t *status,
     assert(!strstr(payload, "\"machineType\":\"none\""));
     FIXTURE_BACKEND_STATE(state);
     APPLY_SNAPSHOT(state, payload, retained, 1);
-    deneb_printer_status_response_init(&response);
+    FIXTURE_INIT(deneb_printer_status_response_t, response, deneb_printer_status_response_init);
     response.firmware = state.firmware;
     response.machine_type = state.machine_type;
     response.pcb_id = state.pcb_id;
     EXPECT_AFTER(response.pcb_id_valid = state.pcb_id_valid,
         deneb_printer_status_response_format_um_root(&response, TEXT_BUFFER(root)) > 0);
-    EXPECT_TEXT_FROM(value, 0, firmware, deneb_json_get_value, root, "firmware");
-    EXPECT_TEXT_FROM(value, 0, machine, deneb_json_get_value, root, "machine_type");
+    EXPECT_TEXT_FROM(value, 0, reports[sample].firmware, deneb_json_get_value, root, "firmware");
+    EXPECT_TEXT_FROM(value, 0, reports[sample].machine, deneb_json_get_value, root, "machine_type");
     EXPECT_AFTER(fixture_format(expected, "\"pcb_id\":%d,\"pcb_id_valid\":%s,\"controller_identity\":\"%s\",",
-                                pcb_id, valid ? "true" : "false", state_name), strstr(root, expected) != NULL);
+                                reports[sample].pcb, reports[sample].valid ? "true" : "false",
+                                reports[sample].identity), strstr(root, expected) != NULL);
 }
 
 #define CHECK_IDENTITY(build, machine, valid, expected) \
@@ -6266,23 +6262,20 @@ static void test_controller_identity_states(void)
 
     /* Missing: nothing reported yet. Empty fields, never a placeholder. */
     FIXTURE_STATUS(status);
-    assert_api_identity(&status, "", "", 0, 0, DENEB_CONTROLLER_IDENTITY_UNKNOWN);
+    assert_api_identity(&status, NO_REPORT);
 
     /* Partial: a generic banner names firmware but not the machine or board. */
     expect_report(&status, "FIRMWARE_NAME:Marlin SOURCE_CODE_URL:example", DENEB_PARSE_VERSION);
-    assert_api_identity(&status, "Marlin", "", 0, 0,
-                        DENEB_CONTROLLER_IDENTITY_PARTIAL);
+    assert_api_identity(&status, MARLIN_BANNER);
 
     /* Populated: the Connect line supplies all three together. */
     expect_report(&status, " MACHINE_TYPE:E2 PCB_ID:4 BUILD:\"Jan 01 2000 00:00:00\"", DENEB_PARSE_VERSION);
-    assert_api_identity(&status, "Jan 01 2000 00:00:00", "E2", 4, 1,
-                        DENEB_CONTROLLER_IDENTITY_COMPLETE);
+    assert_api_identity(&status, CONNECT_REPORT);
 
     /* Later partial reports cannot downgrade a complete report. */
     expect_report(&status, " PCB_ID:4 BUILD:\"Apr  4 2022 13:13:25\"", DENEB_PARSE_VERSION);
     expect_report(&status, "FIRMWARE_NAME:Marlin", DENEB_PARSE_VERSION);
-    assert_api_identity(&status, "Jan 01 2000 00:00:00", "E2", 4, 1,
-                        DENEB_CONTROLLER_IDENTITY_COMPLETE);
+    assert_api_identity(&status, CONNECT_REPORT);
 
     /* Any one field alone is partial; a placeholder board ID is not valid. */
     CHECK_IDENTITY(NULL, NULL, 0, DENEB_CONTROLLER_IDENTITY_UNKNOWN);
@@ -6301,8 +6294,7 @@ static void test_service_late_m115_updates_identity(void)
         " MACHINE_TYPE:E2 PCB_ID:4 BUILD:\"Jan 01 2000 00:00:00\"\n";
     FIXTURE_CONTROLLER(svc, peer, startup_probes(&svc, DENEB_PRINT_STATE_IDLE, "FIRMWARE_NAME:Marlin\n", false));
     assert(svc.firmware_probe_pending);
-    assert_api_identity(&svc.status, "Marlin", "", 0, 0,
-                        DENEB_CONTROLLER_IDENTITY_PARTIAL);
+    assert_api_identity(&svc.status, MARLIN_BANNER);
 
     /* Stock 1.5.3 under simavr sends this two-field M115 response. Do
      * not borrow the missing machine name from a profile or PCB ID. */
@@ -6312,8 +6304,7 @@ static void test_service_late_m115_updates_identity(void)
     const char tail[] = "2022 13:13:25\"\n";
     write_exact(peer, tail, sizeof(tail) - 1);
     EXPECT_SERVICE(&svc, deneb_print_service_poll_motion(&svc) >= 0, svc.firmware_probe_pending);
-    assert_api_identity(&svc.status, "Apr  4 2022 13:13:25", "", 4, 1,
-                        DENEB_CONTROLLER_IDENTITY_PARTIAL);
+    assert_api_identity(&svc.status, STOCK_REPORT);
 
     /* Retries are exhausted: the service stops asking. */
     svc.firmware_probe_attempts = 6;
@@ -6322,8 +6313,7 @@ static void test_service_late_m115_updates_identity(void)
 
     EXPECT_AFTER(write_exact(peer, late, sizeof(late) - 1), deneb_print_service_poll_motion(&svc) >= 0);
     EXPECT_FLAG(controller_quiet(peer), true, !svc.firmware_probe_pending);
-    assert_api_identity(&svc.status, "Jan 01 2000 00:00:00", "E2", 4, 1,
-                        DENEB_CONTROLLER_IDENTITY_COMPLETE);
+    assert_api_identity(&svc.status, CONNECT_REPORT);
 
     close_controller_fixture(&svc, peer);
     test_monotonic_ms = -1;

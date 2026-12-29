@@ -25,8 +25,7 @@ static void expect_reply(void *output, const char *bridge)
     assert(snprintf(expected, sizeof(expected), "%s/rpc@reply|D1", bridge) > 0);
     assert(!strcmp(action, "rpc-reply") && !strcmp(source, SOURCE) && !strcmp(target, expected));
     assert(zmq_msg_recv(&reply, output, 0) == 11 && !zmq_msg_more(&reply));
-    assert(!memcmp(zmq_msg_data(&reply), "\x81\xa8" "accepted\xc3", 11));
-    assert(!zmq_msg_close(&reply));
+    EXPECT_FLAG(memcmp(zmq_msg_data(&reply), "\x81\xa8" "accepted\xc3", 11), false, !zmq_msg_close(&reply));
     FIXTURE_OUTPUT(char extra, zmq_recv(output, &extra, 1, ZMQ_DONTWAIT) < 0 && errno == EAGAIN);
 }
 #endif

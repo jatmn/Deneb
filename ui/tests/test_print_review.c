@@ -893,8 +893,7 @@ static void begin_copy(bool pause)
     FIXTURE_RESULT(bool archive, shown("Parts/gear.ufp"), archive != shows_key("print.start"));
     second_tap("print.import");
     EXPECT_SCREEN(click_key("print.import"), copying && shows_key("print.importing"));
-    if (!archive)
-        assert(lv_obj_has_state(active_button("print.start"), LV_STATE_DISABLED));
+    EXPECT_WHEN(!archive, lv_obj_has_state(active_button("print.start"), LV_STATE_DISABLED));
     if (pause)
         EXPECT_AFTER(STEP_WHILE(5000, !atomic_load(&copy_waiting) && !atomic_load(&copy.done), usleep(1000)),
                      atomic_load(&copy_waiting));
@@ -1457,8 +1456,7 @@ static void check_pages(const char *dir)
     start_file("mismatch.gcode");
     check_row(locale_get("status.nozzle"), "0.4 mm", "0.8 mm");
     EXPECT_SCREEN(screen_mgr_rebuild_stack(), showing("print_conflict.title"));
-    assert(shows_key("print.changed"));
-    assert(lv_obj_is_disabled(active_button("print_conflict.continue")));
+    EXPECT_FLAG(shows_key("print.changed"), true, lv_obj_is_disabled(active_button("print_conflict.continue")));
     EXPECT_BUTTON("print_conflict.cancel", shows_key("print.changed") && !shows_key("print.start"));
     EXPECT_SCREEN(click(LV_SYMBOL_LEFT), showing("menu.print") && sent_jobs == 3);
 

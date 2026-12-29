@@ -52,8 +52,7 @@ int backend_send_gcode(const char *gcode)
     assert(light_calls < 2 && gcode && strlen(gcode) < sizeof(light_command[0]));
     memcpy(light_command[light_calls], gcode, strlen(gcode) + 1);
     ++light_calls;
-    if (light_calls == lost_light_call)
-        return DENEB_COMMAND_UNCONFIRMED;
+    RETURN_ERROR_IF(light_calls == lost_light_call, DENEB_COMMAND_UNCONFIRMED);
     return light_calls == reject_light_call ? -1 : 0;
 }
 

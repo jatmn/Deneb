@@ -239,8 +239,7 @@ static int fixture_stat(int fd, struct stat *st)
             }
         }
     }
-    if (!result && logs && !lstat(SD_DATA "/deneb-logs", &data) && data.st_ino == st->st_ino)
-        st->st_dev = logs;
+    SAMPLE_WHEN(!result && logs && !lstat(SD_DATA "/deneb-logs", &data) && data.st_ino == st->st_ino, st->st_dev, logs);
     return result;
 }
 
@@ -252,8 +251,7 @@ static int fixture_SYS_fsopen(const char *type, unsigned flags)
     assert(flags == FSOPEN_CLOEXEC && deneb_background_action_running(SD_LOCK));
     CHECK_THEN(!strcmp(type, "ext4") || !strcmp(type, "vfat"), fat = !strcmp(type, "vfat"));
     masked = dirs_masked = false;
-    if (fat_only && !fat)
-        return -1;
+    RETURN_ERROR_IF(fat_only && !fat, -1);
     return open(".", O_DIRECTORY | O_RDONLY);
 }
 

@@ -153,8 +153,7 @@ static void fake_run(fake_connect_t *f, const char *line, char *report, size_t s
         fake_ignore(f, line, code);
         return;
     }
-    if ((letter == 'M' && code == 400) || (letter == 'G' && (code == 28 || code == 92)))
-        f->last_e = 0; /* they wait until the moves have ended */
+    SAMPLE_WHEN((letter == 'M' && code == 400) || (letter == 'G' && (code == 28 || code == 92)), f->last_e, 0); /* they wait until the moves have ended */
     if (letter == 'G' && code <= 1) {
         double from[4];
         memcpy(from, f->pos, sizeof(from));

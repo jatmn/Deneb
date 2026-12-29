@@ -323,8 +323,7 @@ static void set_reply_delay(unsigned delay_ms)
         assert(!unlink("reply-delay"));
         return;
     }
-    FILE *slow = fopen("reply-delay", "wx");
-    assert(slow && fprintf(slow, "%u\n", delay_ms) > 0 && !fclose(slow));
+    FIXTURE_RESULT(FILE *slow, fopen("reply-delay", "wx"), slow && fprintf(slow, "%u\n", delay_ms) > 0 && !fclose(slow));
 }
 
 /* A helper that takes this long over every reply still answers a screen
@@ -1128,8 +1127,7 @@ int main(int argc, char **argv)
     alternate_mount = open(".", O_DIRECTORY | O_RDONLY);
     assert(alternate_mount >= 0 && same_object(alternate_mount, fd));
     EXPECT_AFTER(reads = sequence_reads, usb_media_on_mount(fd) && !usb_media_on_mount(alternate_mount));
-    assert(sequence_reads == reads);
-    assert(!usb_media_id(alternate_mount) && usb_media_id(fd) == 101);
+    EXPECT_RESULT(sequence_reads, reads, !usb_media_id(alternate_mount) && usb_media_id(fd) == 101);
     EXPECT_RESULT(close(alternate_mount), 0, !usb_media_root("101", path, sizeof(path)));
     EXPECT_AFTER(sequence_text = NULL, !usb_media_id(fd) && !disk_sequence());
     EXPECT_AFTER(sequence_text = "102\n", !usb_media_id(fd) && disk_sequence() == 102);

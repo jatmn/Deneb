@@ -81,8 +81,7 @@ static void replay(const struct sample *sample, bool refuse)
             assert(stream.last_wait_target == (i == 0 ? 60 : i == 1 ? 210 : 0));
             assert(stream.last_layer_zero == (i == 2));
         }
-        assert(stream.line_number == sample->wall_line);
-        assert(!deneb_gcode_stream_next(&stream, TEXT_BUFFER(command)));
+        EXPECT_RESULT(stream.line_number, sample->wall_line, !deneb_gcode_stream_next(&stream, TEXT_BUFFER(command)));
     }
     deneb_gcode_stream_close(&stream);
     assert(!fclose(f));

@@ -180,8 +180,7 @@ ssize_t __wrap_recvfrom(int fd, void *data, size_t size, int flags,
                         struct sockaddr *src, socklen_t *srclen)
 {
     assert(fd == FIXTURE_SOCKET && size >= sizeof(cura_query) && flags == 0);
-    if (!pending_query)
-        return -1;
+    RETURN_ERROR_IF(!pending_query, -1);
 
     struct sockaddr_in *address = (struct sockaddr_in *)src;
     *address = (struct sockaddr_in){.sin_family = AF_INET,

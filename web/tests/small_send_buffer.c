@@ -106,10 +106,8 @@ int test_pending_idle(void)
 {
     /* A second descriptor must not be able to claim the queue here. */
     require_fixture(deneb_pending_job_file_lock(DENEB_PENDING_JOB_PATH) < 0);
-    if (unlink("service-busy") == 0)
-        return DENEB_COMMAND_STALE;
-    if (unlink("idle-reply-lost") == 0)
-        return DENEB_COMMAND_UNCONFIRMED;
+    RETURN_ERROR_IF(unlink("service-busy") == 0, DENEB_COMMAND_STALE);
+    RETURN_ERROR_IF(unlink("idle-reply-lost") == 0, DENEB_COMMAND_UNCONFIRMED);
     return 0;
 }
 
@@ -125,8 +123,7 @@ WRAP_HOST_CALL(int, deneb_print_job_file_metadata_load, const char *path,
         STEP_WHILE(500, access("release-metadata", F_OK), usleep(10000));
         require_fixture(!unlink("release-metadata"));
     }
-    if (unlink("fail-metadata-read") == 0)
-        return -1;
+    RETURN_ERROR_IF(unlink("fail-metadata-read") == 0, -1);
     return __real_deneb_print_job_file_metadata_load(path, meta);
 }
 
@@ -194,8 +191,7 @@ WRAP_HOST_CALL(int, backend_zmq_send_command, const char *cmd, const char *args)
     if (!strcmp(cmd, DENEB_COMMAND_VERB_DISMISS_NOTICE) && !access("interrupted", F_OK)) {
         FILE *log = fopen("notice-command", "a");
         require_fixture(log && fprintf(log, "%s\n", args) >= 0 && !fclose(log));
-        if (!unlink("lose-dismissal"))
-            return DENEB_COMMAND_UNCONFIRMED;
+        RETURN_ERROR_IF(!unlink("lose-dismissal"), DENEB_COMMAND_UNCONFIRMED);
         /* Reply now. The test publishes the new status separately. */
         return 0;
     }

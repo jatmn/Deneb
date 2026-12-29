@@ -34,8 +34,7 @@ WRAP_HOST_CALL(int, fsync, int fd)
     /* One pass at a time, or an older record could replace a newer one. */
     assert(atomic_fetch_add(&confirming, 1) == 0);
     WITH_FIXTURE_LOCK(card_lock, WAIT_WHILE_LOCKED(card_lock, card_answers, atomic_load(&slow_card)));
-    if (atomic_load(&waiting_for_exit))
-        assert(!pthread_setspecific(writer_exit, &waiting_for_exit));
+    EXPECT_WHEN(atomic_load(&waiting_for_exit), !pthread_setspecific(writer_exit, &waiting_for_exit));
     int rc = __real_fsync(fd);
     atomic_fetch_add(&confirmed, 1);
     if (atomic_exchange(&fail_next, false)) {
@@ -54,8 +53,7 @@ FAIL_WORKER_START_WHEN(no_threads)
  * card volume, so the history writer and record share one directory. */
 int __wrap_deneb_sd_acquire_ready(deneb_sd_lease_t *lease)
 {
-    if (card_missing)
-        return DENEB_SD_LEASE_ABSENT;
+    RETURN_ERROR_IF(card_missing, DENEB_SD_LEASE_ABSENT);
     lease->volume = open(".", O_DIRECTORY | O_RDONLY | O_CLOEXEC);
     lease->lock = lease->volume >= 0 ? fcntl(lease->volume, F_DUPFD_CLOEXEC, 0) : -1;
     if (lease->lock < 0) {
@@ -98,8 +96,7 @@ static int history_count(const char *needle)
 
 static void check_interrupted_history(int expected)
 {
-    assert(history_count("\"state\":\"interrupted\"") == expected);
-    assert(history_count("boat \\\"v2\\\".gcode") == 1);
+    EXPECT_RESULT(history_count("\"state\":\"interrupted\""), expected, history_count("boat \\\"v2\\\".gcode") == 1);
 }
 
 static void printing(deneb_status_t *status, const char *file, const char *uuid,

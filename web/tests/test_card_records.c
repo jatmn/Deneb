@@ -71,8 +71,7 @@ int deneb_sd_acquire_ready(deneb_sd_lease_t *lease)
     ++acquisitions;
     if (lease_error)
         return lease_error;
-    if (!ready)
-        return -1;
+    RETURN_ERROR_IF(!ready, -1);
     lease->volume = checked_fd(open("card", O_RDONLY | O_DIRECTORY));
     COUNT_EVENT(readers, return 0);
 }
@@ -140,8 +139,7 @@ static void leased_history_tests(const deneb_print_history_entry_t *entry)
     /* A replacement after approval must not receive this job. */
     assert(!rename("card", "original") && !mkdir("card", 0700));
     EXPECT_NEGATIVE(deneb_print_history_append_leased(&lease, entry), fixture_missing(HISTORY));
-    assert(fixture_missing("original/" DENEB_HISTORY_NAME));
-    assert(!rmdir("card") && !rename("original", "card"));
+    EXPECT_FLAG(fixture_missing("original/" DENEB_HISTORY_NAME), true, !rmdir("card") && !rename("original", "card"));
 
     /* Only the original lease is available. Its lock lasts until release. */
     EXPECT_RESULT(deneb_print_history_append_leased(&lease, entry), 0, acquisitions == acquired);
@@ -544,8 +542,7 @@ int main(void)
     assert(!unlink(HISTORY) && !mkfifo(HISTORY, 0600));
     assert(deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, &entry));
     assert(!unlink(HISTORY) && !symlink("../flash/target", HISTORY));
-    assert(deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, &entry));
-    assert(!unlink(HISTORY) && !readers);
+    EXPECT_FLAG(deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, &entry), true, !unlink(HISTORY) && !readers);
     assert(!rmdir("card") && !rmdir("flash") && !chdir("/") && !rmdir(tmp));
     return 0;
 }

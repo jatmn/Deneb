@@ -454,8 +454,7 @@ static void check_change(void)
     signed_printer_update();
     grow_fd = write_file("changing.deneb", blob.data, blob.size);
     const struct install_file_verifier changing = {verify_then_grow, (void *)key};
-    assert(classify_named("changing.deneb", &changing, NULL) == INSTALL_FILE_UNKNOWN);
-    assert(!close(grow_fd));
+    EXPECT_RESULT(classify_named("changing.deneb", &changing, NULL), INSTALL_FILE_UNKNOWN, !close(grow_fd));
 }
 
 static void write_text(const char *name, const char *text)

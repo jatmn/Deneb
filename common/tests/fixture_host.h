@@ -625,6 +625,14 @@ static inline void expect_child_exit(pid_t pid, int code)
     assert(WIFEXITED(status) && WEXITSTATUS(status) == code);
 }
 
+/* A scripted refusal must stay negative. A stale request or missing
+ * lease represented by zero would silently simulate a successful reply. */
+#define RETURN_ERROR_IF(condition, code) do { \
+    _Static_assert((code) < 0, "expected an error from " #condition); \
+    if (condition) \
+        return (code); \
+} while (0)
+
 /* System call doubles return -1 and expose the injected error to the caller. */
 static inline int fail_syscall(int error)
 {

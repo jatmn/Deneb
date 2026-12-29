@@ -38,12 +38,9 @@ WRAP_HOST_CALL(struct dirent *, readdir, DIR *dir)
 
 int deneb_sd_acquire_ready(deneb_sd_lease_t *lease)
 {
-    if (maintenance)
-        return DENEB_SD_LEASE_UNAVAILABLE;
-    if (read_only)
-        return DENEB_SD_LEASE_READ_ONLY;
-    if (!card_ready)
-        return DENEB_SD_LEASE_ABSENT;
+    RETURN_ERROR_IF(maintenance, DENEB_SD_LEASE_UNAVAILABLE);
+    RETURN_ERROR_IF(read_only, DENEB_SD_LEASE_READ_ONLY);
+    RETURN_ERROR_IF(!card_ready, DENEB_SD_LEASE_ABSENT);
     lease->volume = checked_fd(open(".", O_RDONLY | O_DIRECTORY));
     COUNT_EVENT(leases, return 0);
 }
@@ -703,8 +700,7 @@ int main(void)
     EXPECT_AFTER(put_format("sample.gcode", "wx", job, id), !preview_current("sample.gcode", &preview));
     assert(!unlink("sample.gcode"));
     EXPECT_RESULT(symlink("archive.ufp", "sample.gcode"), 0, !preview_current("sample.gcode", &preview));
-    assert(!close(fd));
-    assert(!unlink("sample.gcode") && !unlink("archive.ufp"));
+    EXPECT_RESULT(close(fd), 0, !unlink("sample.gcode") && !unlink("archive.ufp"));
     add_material("Blue");
     material_browser_t b = {0};
     deneb_material_record_t rejected;

@@ -215,8 +215,7 @@ static void check_versions(void)
     EXPECT_AFTER(write_fixture("version", "1.2.0\n\0", 7), !install_file_read_version("version", version));
     write_text("release", "1.2.0\n");
     assert(!unlink("version") && !symlink("release", "version"));
-    assert(!install_file_read_version("version", version));
-    assert(!unlink("version") && !mkdir("version", 0700));
+    EXPECT_FLAG(install_file_read_version("version", version), false, !unlink("version") && !mkdir("version", 0700));
     assert(!install_file_read_version("version", version));
     EXPECT_RESULT(rmdir("version"), 0, !install_file_read_version("version", version));
     AFTER_OK(unlink("release"), write_text("version", "1.2.0\n"));
@@ -365,8 +364,7 @@ static void check_verdicts(void)
      * read-only. Any later change to the copy is detected. */
     size_t payload = write_printer_update("1.3.0");
     int fd = copy_named("usb/update.deneb");
-    struct image_install_plan plan;
-    assert(check_with(fd, 0, "1.2.0", "2022.4.4", &plan) == IMAGE_INSTALL_UPDATE);
+    FIXTURE_OUTPUT(struct image_install_plan plan, check_with(fd, 0, "1.2.0", "2022.4.4", &plan) == IMAGE_INSTALL_UPDATE);
     assert(!strcmp(plan.os, "1.3.0") && !strcmp(plan.controller, "2022.4.4") && plan.size == payload);
     assert(same_bytes(DENEB_INSTALL_FILE, blob.data, payload));
     EXPECT_PATH_INFO(DENEB_INSTALL_FILE, st, (st.st_mode & 0777) == 0400);

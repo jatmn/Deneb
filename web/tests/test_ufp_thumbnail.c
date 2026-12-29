@@ -12,8 +12,7 @@ static void check_model_stream(size_t declared, deneb_ufp_model_result_t expecte
     atomic_bool cancelled = false;
     EXPECT_FLAG(output && !pipe(input), true, write(input[1], "data", 4) == 4 && !close(input[1]));
     assert(drain_ufp_model(input[0], fileno(output), declared, &cancelled) == expected);
-    assert(lseek(fileno(output), 0, SEEK_END) == (declared < 4 ? 0 : 4));
-    assert(!close(input[0]) && !fclose(output));
+    EXPECT_RESULT(lseek(fileno(output), 0, SEEK_END), (declared < 4 ? 0 : 4), !close(input[0]) && !fclose(output));
 }
 
 static void put_entry(FILE *file, const char *name)

@@ -73,8 +73,7 @@ STUB_RESPONSE(int, api_cluster_material_session, (const http_request_t *req),
 
 static int acquire(deneb_sd_lease_t *lease)
 {
-    if (storage != DENEB_SD_READY)
-        return -1;
+    RETURN_ERROR_IF(storage != DENEB_SD_READY, -1);
     DRIVE_VALUE(lease->lock, deneb_background_action_share("lock"), return lease->lock < 0 ? -1 : 0);
 }
 
@@ -385,8 +384,7 @@ static void check_failed_restore(bool during_publish)
         assert(!unlinkat(stage, name, 0) && !rmdir(kept));
     }
     assert(!close(stage) && !close(upload.volume_fd));
-    assert(during_publish ? !unlink(JOB) : !rmdir(JOB));
-    assert(!rmdir(DENEB_PRINT_JOB_SPOOL_DIR) && !rmdir("card"));
+    EXPECT_FLAG(during_publish ? !unlink(JOB) : !rmdir(JOB), true, !rmdir(DENEB_PRINT_JOB_SPOOL_DIR) && !rmdir("card"));
 }
 
 /* The worker's own path from a received body to a staged, synced file. */

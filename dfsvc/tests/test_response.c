@@ -21,8 +21,7 @@ static psa_status_t fixture_generate_random(uint8_t *out, size_t len);
 static bool approved = true;
 int deneb_sd_acquire_ready(deneb_sd_lease_t *lease)
 {
-    if (!approved)
-        return -1;
+    RETURN_ERROR_IF(!approved, -1);
     DRIVE_VALUE(lease->volume, open(".", O_RDONLY | O_DIRECTORY | O_CLOEXEC), return lease->volume < 0 ? -1 : 0);
 }
 STUB_RESPONSE(bool, deneb_sd_lease_current, (const deneb_sd_lease_t *lease), approved && lease->volume >= 0)
@@ -258,8 +257,7 @@ static unsigned masks;
 static int fixture_ssl_write(mbedtls_ssl_context *ssl STUB_UNUSED, const unsigned char *buf, size_t len)
 {
     SAMPLE_WHEN(len > largest_write, largest_write, len);
-    if (capture_size == fail_after)
-        return MBEDTLS_ERR_NET_SEND_FAILED;
+    RETURN_ERROR_IF(capture_size == fail_after, MBEDTLS_ERR_NET_SEND_FAILED);
     size_t count = len < 13 ? len : 13;
     SAMPLE_WHEN(count > fail_after - capture_size, count, fail_after - capture_size);
     CHECK_THEN(count <= sizeof(captured) - capture_size, memcpy(captured + capture_size, buf, count));
@@ -469,8 +467,7 @@ WRAP_RESPONSE(int, gethostname, (char *name, size_t len), snprintf(name, len, "%
 int __wrap_sethostname(const char *name, size_t len)
 {
     assert(len == strlen(name) && len < sizeof(running_name));
-    if (fail_hostname)
-        return -1;
+    RETURN_ERROR_IF(fail_hostname, -1);
     memcpy(running_name, name, len + 1);
     return 0;
 }
@@ -515,8 +512,7 @@ static void test_printer_rename(void)
         char calls[512] = "";
         FILE *log = fopen("calls", "a+");
         assert(log && fread(calls, 1, sizeof(calls), log) == strlen(expected[i]));
-        assert(!strcmp(calls, expected[i]));
-        assert(!fclose(log) && !unlink("calls"));
+        EXPECT_STRING(calls, expected[i], !fclose(log) && !unlink("calls"));
     }
     assert(!setenv("PATH", "/nonexistent", 1) && !unlink("uci") && !rmdir("config"));
 }

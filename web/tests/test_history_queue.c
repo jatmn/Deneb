@@ -53,8 +53,7 @@ bool deneb_sd_approval_current(int pin)
 int deneb_sd_acquire_ready(deneb_sd_lease_t *lease)
 {
     assert(!held && lease);
-    if (!present)
-        return -1;
+    RETURN_ERROR_IF(!present, -1);
     held = lease;
     DRIVE_VALUE(lease->volume, checked_fd(open(".", O_RDONLY | O_DIRECTORY)), return 0);
 }
@@ -203,8 +202,7 @@ int main(void)
     int oldest[2];
     for (int i = 0; i < 18; ++i) {
         int pin = queue_job(&job);
-        if (i < 2)
-            oldest[i] = pin;
+        SAMPLE_WHEN(i < 2, oldest[i], pin);
         wait_writer();
         EXPECT_WHEN(i >= 16, fcntl(oldest[i - 16], F_GETFD) < 0);
         assert(history_queue_overflow_dropped() == (i < 16 ? 0u : (unsigned)i - 15));

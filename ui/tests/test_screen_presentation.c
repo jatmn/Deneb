@@ -1264,8 +1264,7 @@ static void select_material(const char *type, bool in_nozzle)
     click(type);
     click("Generic");
     lv_obj_t *row = lv_obj_get_parent(active_label("material.in_nozzle"));
-    lv_obj_t *answer = lv_obj_get_child_by_type(row, 0, &lv_switch_class);
-    assert(!lv_obj_is_checked(answer)); /* never assumed */
+    FIXTURE_RESULT(lv_obj_t *answer, lv_obj_get_child_by_type(row, 0, &lv_switch_class), !lv_obj_is_checked(answer)); /* never assumed */
     if (in_nozzle)
         lv_obj_add_state(answer, LV_STATE_CHECKED);
     lv_obj_t *confirm = lv_obj_get_child(lv_obj_get_parent(row), -1);
@@ -1690,8 +1689,7 @@ int main(int argc, char **argv)
     EXPECT_AFTER(set_and_park(245), showing(screen_material_workflow.name));
     lv_obj_t *load = active_button("material.load_short");
     /* Residual heat and the commanded setpoint alone cannot confirm a probe. */
-    assert(lv_obj_is_disabled(load));
-    assert(lv_obj_is_disabled(active_button("material.unload_short")));
+    EXPECT_FLAG(lv_obj_is_disabled(load), true, lv_obj_is_disabled(active_button("material.unload_short")));
     assert(!lv_obj_is_disabled(active_button("material.stop")));
     CHECK_THEN(active_label("status.wait"), publish_material_sample());
     show_steps(false);

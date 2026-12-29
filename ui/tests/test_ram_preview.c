@@ -299,10 +299,8 @@ WRAP_HOST_CALL(void *, realloc, void *old, size_t bytes)
 
 int deneb_sd_acquire_ready(deneb_sd_lease_t *lease)
 {
-    if (catalog_busy)
-        return DENEB_SD_LEASE_UNAVAILABLE;
-    if (!catalog_present)
-        return DENEB_SD_LEASE_ABSENT;
+    RETURN_ERROR_IF(catalog_busy, DENEB_SD_LEASE_UNAVAILABLE);
+    RETURN_ERROR_IF(!catalog_present, DENEB_SD_LEASE_ABSENT);
     DRIVE_VALUE(lease->volume, checked_fd(open(".", O_RDONLY | O_DIRECTORY)), return 0);
 }
 
@@ -414,8 +412,7 @@ static void check_certificate_card(const char *title)
     put("tls/server.pem", "-----BEGIN CERTIFICATE-----\nnot base64\n-----END CERTIFICATE-----\n");
     screen_mgr_pop();
     EXPECT_SCREEN(select_row(9, 2, "settings.network"), has_pair(root(), title, locale_get("network.web_cert_invalid")));
-    assert(!page_text(tls_fixture_display));
-    assert(!unlink("tls/server.pem") && !rmdir("tls"));
+    EXPECT_FLAG(page_text(tls_fixture_display), false, !unlink("tls/server.pem") && !rmdir("tls"));
 }
 
 static void locked(int row, const char *key)

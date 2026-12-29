@@ -164,10 +164,8 @@ static void test_synthetic_sequences(void)
             continue;
         size_t header = len < 130 ? 2 : len < 259 ? 3 : 4;
         der[0] = 0x30;
-        if (header > 2)
-            der[1] = (uint8_t)(0x80 | (header - 2));
-        if (header == 4)
-            der[2] = (uint8_t)((len - header) >> 8);
+        SAMPLE_WHEN(header > 2, der[1], (uint8_t)(0x80 | (header - 2)));
+        SAMPLE_WHEN(header == 4, der[2], (uint8_t)((len - header) >> 8));
         der[header - 1] = (uint8_t)(len - header);
         for (size_t i = header; i < len; i++)
             der[i] = (uint8_t)(i * 7 + len);

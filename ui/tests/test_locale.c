@@ -163,8 +163,7 @@ static void placeholders(const char *text, char *out, size_t size)
 static void check_catalog(const char *code)
 {
     static char text[MAX_FILE_SIZE];
-    char *name = fixture_text(32, "%s.json", code);
-    assert(*read_fixture_text(name, text, sizeof(text)));
+    FIXTURE_RESULT(char *name, fixture_text(32, "%s.json", code), *read_fixture_text(name, text, sizeof(text)));
 
     int faults = 0;
     for (int i = 0; i < EN_DEFAULT_COUNT; i++) {
@@ -298,8 +297,7 @@ int main(int argc, char **argv)
         EXPECT_AFTER(check_light_format(brightness, false), strcmp(setting, saved));
         assert((!strcmp(setting, "Setting: %s at %d%%")) == english);
         assert((!strcmp(saved, "Saved: %s at %d%%")) == english);
-        assert((!strcmp(brightness, "Brightness: %d%%")) == english);
-        assert(*light && *save && strcmp(light, save));
+        EXPECT_RESULT((!strcmp(brightness, "Brightness: %d%%")), english, *light && *save && strcmp(light, save));
         assert((!strcmp(light, "Light unknown. Choose On or Off.")) == english);
         assert((!strcmp(save, "Save unconfirmed. Choose On or Off.")) == english);
         assert(strcmp(locale_get("print.page"), languages[i].page) == 0);

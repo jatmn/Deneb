@@ -203,8 +203,7 @@ static int strays(const char *folder, char path[256], const char *job)
         if (i < sizeof(known) / sizeof(*known))
             continue;
         ++count;
-        char name[256];
-        assert(snprintf(name, sizeof(name), "%s/%s", folder, entry->d_name) < 256);
+        FIXTURE_LINE(name, 256, "%s/%s", folder, entry->d_name);
         FIXTURE_OUTPUT(struct stat st, !lstat(name, &st));
         if (S_ISDIR(st.st_mode))
             count += strays(name, path, NULL);

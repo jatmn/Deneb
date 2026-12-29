@@ -96,8 +96,7 @@ WRAP_RESPONSE(int, gethostname, (char *name, size_t size),
 int __wrap_sethostname(const char *name, size_t length)
 {
     EXPECT_RESULT(pthread_equal(pthread_self(), ui_thread), 0, length == strlen(name) && length < sizeof(running_name));
-    if (fail_hostname)
-        return -1;
+    RETURN_ERROR_IF(fail_hostname, -1);
     memcpy(running_name, name, length + 1);
     put_format("uci-calls", "a", "sethostname %s\n", name);
     return 0;

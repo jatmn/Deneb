@@ -260,8 +260,7 @@ static void test_level_failed_abort(bool leaving_screen)
     else
         level_cancel_cb(NULL);
     /* A failed Cancel RPC is not evidence that the move ended. */
-    assert(cancel_requested == admitted_operation);
-    assert(level_workflow.state == DENEB_BUILDPLATE_LEVEL_STATE_MOVING);
+    EXPECT_RESULT(cancel_requested, admitted_operation, level_workflow.state == DENEB_BUILDPLATE_LEVEL_STATE_MOVING);
     assert(level_operation_id == admitted_operation && active_timer);
     AFTER_OK(strcmp(level_status_text(), "level.cancel_unconfirmed"), observed.manual_id = admitted_operation);
     EXPECT_MOTION(active_timer(NULL), level_workflow.moving && level_operation_id == admitted_operation);

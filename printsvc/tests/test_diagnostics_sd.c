@@ -77,8 +77,7 @@ int __wrap_deneb_sd_acquire_action(deneb_sd_lease_t *lease, bool enroll)
     assert(!pthread_mutex_unlock(&gate));
 #endif
     assert(acquired == released);
-    if (!ready)
-        return -1;
+    RETURN_ERROR_IF(!ready, -1);
     lease->volume = checked_fd(open("card", O_RDONLY | O_DIRECTORY | O_CLOEXEC));
     COUNT_EVENT(acquired, return 0);
 }
@@ -205,8 +204,7 @@ static void expect_probe_failure(unsigned failed_sync, const char *expected)
     syncs = 0;
     EXPECT_AFTER(fail_sync = failed_sync, !fflush(stdout));
     int saved = dup(STDOUT_FILENO);
-    FILE *result = tmpfile();
-    assert(saved >= 0 && result && dup2(fileno(result), STDOUT_FILENO) == STDOUT_FILENO);
+    FIXTURE_RESULT(FILE *result, tmpfile(), saved >= 0 && result && dup2(fileno(result), STDOUT_FILENO) == STDOUT_FILENO);
     assert(session_main(2, args) == 1 && !fflush(stdout));
     CHECK_THEN(dup2(saved, STDOUT_FILENO) == STDOUT_FILENO && !close(saved), rewind(result));
     FIXTURE_OUTPUT(char line[160], fgets(line, sizeof(line), result));
@@ -382,8 +380,7 @@ int deneb_printsvc_ipc_run(deneb_print_service_t *svc, const volatile sig_atomic
         /* Every start with a controller first switches the heaters off. */
         assert(svc->startup_heat_off == !dry_run);
     }
-    if (fail_queue)
-        return -1;
+    RETURN_ERROR_IF(fail_queue, -1);
     return FIXTURE_REPLY(!raise(SIGTERM) && *stop && deneb_sd_log_running(), 0);
 }
 

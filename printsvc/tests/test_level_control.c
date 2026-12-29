@@ -16,8 +16,7 @@ static char last_frame[160];
 static int send_request(deneb_print_service_t *svc, unsigned index, uint64_t previous,
                         uint64_t request)
 {
-    char payload[128];
-    assert(!deneb_buildplate_level_payload(index, previous, request, TEXT_BUFFER(payload)));
+    FIXTURE_OUTPUT(char payload[128], !deneb_buildplate_level_payload(index, previous, request, TEXT_BUFFER(payload)));
     assert(deneb_command_format_raw(DENEB_COMMAND_VERB_MACRO, payload, TEXT_BUFFER(last_frame)) > 0);
     int result = send_ipc_frame(svc, last_frame);
     EXPECT_WHEN(!result, svc->status.manual_id == request);

@@ -267,8 +267,7 @@ static void test_restart(void)
 /* A job owns its heaters, also through a long pause. Its heat ends the notice. */
 static void test_job(void)
 {
-    FILE *file = fopen(path, "w");
-    assert(file && fputs("M140 S60\nM104 S200\nM190 S60\nM109 S200\n", file) >= 0);
+    FIXTURE_RESULT(FILE *file, fopen(path, "w"), file && fputs("M140 S60\nM104 S200\nM190 S60\nM109 S200\n", file) >= 0);
     EXPECT_RANGE(int, i, 0, 400, fputs("G1 X20\nG1 X10\n", file) >= 0);
     AFTER_OK(fclose(file), start());
     set("M104 S200");

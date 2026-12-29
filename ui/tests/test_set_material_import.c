@@ -45,8 +45,7 @@ usb_import_result_t usb_import_materials(usb_material_import_t *result)
 int deneb_sd_acquire(deneb_sd_lease_t *lease)
 {
     assert(pthread_equal(pthread_self(), ui_thread));
-    if (lease_fails)
-        return -1;
+    RETURN_ERROR_IF(lease_fails, -1);
     lease->volume = checked_fd(open(".", O_RDONLY | O_DIRECTORY | O_CLOEXEC));
     COUNT_EVENT(leases, return 0);
 }
@@ -124,8 +123,7 @@ static void review_action(bool confirm)
 
 static bool recorded_old_material(void)
 {
-    char lines[256];
-    assert(*read_fixture_text("attempted", lines, sizeof(lines) - 1));
+    FIXTURE_OUTPUT(char lines[256], *read_fixture_text("attempted", lines, sizeof(lines) - 1));
     return strstr(lines, DENEB_PROFILE_NOZZLE_MATERIAL_KEY "=" DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID);
 }
 
@@ -237,8 +235,7 @@ int main(void)
      * before it is gone. */
     DRIVE_VALUE(in_nozzle, true, send_click(blue));
     EXPECT_AFTER(review_action(true), !strcmp(shown(), locale_get("settings.save_failed")) && !unlink("fail"));
-    assert(!recorded_old_material());
-    assert(!unlink("attempted") && access("selected", F_OK));
+    EXPECT_FLAG(recorded_old_material(), false, !unlink("attempted") && access("selected", F_OK));
     /* Without it this is the next material, and the old one is still in there. */
     DRIVE_VALUE(in_nozzle, false, send_click(blue));
     EXPECT_AFTER(review_action(true), recorded_old_material());

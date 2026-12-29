@@ -490,7 +490,6 @@ int main(void)
     EXPECT_SLOW_POLL(start + 8 * 60000, samples == 9 && logged("RSS grew 2048 KiB to 10240 KiB"));
     assert(logged("slow status 250 ms") && logged(NULL));
 
-    assert(!close(log_fd));
-    assert(!unlink("log") && !fchdir(cwd) && !rmdir(dir) && !close(cwd));
+    EXPECT_RESULT(close(log_fd), 0, !unlink("log") && !fchdir(cwd) && !rmdir(dir) && !close(cwd));
     return 0;
 }

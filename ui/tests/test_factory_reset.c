@@ -295,8 +295,7 @@ static void check_ui_crash(void)
         send_click(dialog.confirm);
         _exit(1);
     }
-    int status;
-    assert(waitpid(child, &status, 0) == child && WIFSIGNALED(status) && WTERMSIG(status) == SIGKILL);
+    FIXTURE_OUTPUT(int status, waitpid(child, &status, 0) == child && WIFSIGNALED(status) && WTERMSIG(status) == SIGKILL);
     assert(!exists("ssh-running") && !exists("ssh-enabled") && !exists("rebooted"));
     assert(deneb_background_action_share(DENEB_SETUP_LOCK) < 0 && errno == EBUSY);
     assert(deneb_background_action_exclusive(DENEB_SETUP_LOCK) < 0 && errno == EBUSY);
