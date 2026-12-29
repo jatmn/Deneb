@@ -169,8 +169,7 @@ static void finish_first_point(uint64_t operation)
 {
     admitted_operation = operation;
     EXPECT_MOTION(level_next_cb(NULL), active_timer && level_sent_step == DENEB_BUILDPLATE_LEVEL_STEP_1);
-    assert(!level_sent_previous);
-    observe_operation(admitted_operation, DENEB_MANUAL_COMPLETE);
+    CHECK_THEN(!level_sent_previous, observe_operation(admitted_operation, DENEB_MANUAL_COMPLETE));
     EXPECT_MOTION(active_timer(NULL), level_workflow.step_count == 1);
 }
 
@@ -233,8 +232,7 @@ static void test_level_restart(void)
         } else {
             admitted_operation++;
             EXPECT_AFTER(level_next_cb(NULL), active_timer && level_sent_step == DENEB_BUILDPLATE_LEVEL_STEP_2);
-            assert(level_sent_previous == observed.manual_id);
-            level_cancel_cb(NULL);
+            CHECK_THEN(level_sent_previous == observed.manual_id, level_cancel_cb(NULL));
             observe_operation(admitted_operation, DENEB_MANUAL_CANCELLED);
             active_timer(NULL);
             ++before;
@@ -541,8 +539,7 @@ static void test_material_load_end(bool early, bool stop_too_late)
     if (!early) {
         /* Nobody has seen the new material yet, so the old one counts. */
         assert(!strcmp(shown_status, "material.loaded_check") && workflow_state.target_temp_c == 190);
-        assert(!material_loads && nozzle_holds_other && hotter_target == 190);
-        workflow_load_cb(NULL);
+        CHECK_THEN(!material_loads && nozzle_holds_other && hotter_target == 190, workflow_load_cb(NULL));
     }
     assert(!strcmp(shown_status, "material.loaded") && material_loads == 1);
     assert(!nozzle_holds_other && !hotter_target && !load_unconfirmed);
@@ -639,8 +636,7 @@ static void test_material_paused_suggestion(void)
         propose_temperature();
         poll_material_temperature();
         EXPECT_MOTION(workflow_update(), !proposal_open && workflow_state.target_temp_c == cases[i].expected);
-        assert(slider_least == cases[i].print && slider_shown == cases[i].expected);
-        material_workflow_destroy();
+        CHECK_THEN(slider_least == cases[i].print && slider_shown == cases[i].expected, material_workflow_destroy());
     }
     old_temp = 0;
     old_guid[0] = '\0';

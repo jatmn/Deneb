@@ -195,15 +195,21 @@ static inline void send_click(lv_obj_t *target)
 
 /* A render or navigation step can replace every widget on the page.
  * Diagnose the resulting stack without keeping pointers to the old page. */
-#define EXPECT_SCREEN(action, effect) do { \
-    action; \
-    if (!(effect)) { \
+#define CHECK_SCREEN(condition, when, expected) do { \
+    if (!(condition)) { \
         const char *page_name = screen_mgr_current_name(); \
-        fprintf(stderr, "%s:%d: after %s on screen %s (depth %d), expected %s\n", \
-                __FILE__, __LINE__, #action, page_name ? page_name : "(unnamed)", \
-                screen_mgr_depth(), #effect); \
+        fprintf(stderr, "%s:%d: %s on screen %s (depth %d), expected %s\n", \
+                __FILE__, __LINE__, when, page_name ? page_name : "(unnamed)", screen_mgr_depth(), expected); \
         abort(); \
     } \
+} while (0)
+#define EXPECT_SCREEN(action, effect) do { \
+    action; \
+    CHECK_SCREEN((effect), "after " #action, #effect); \
+} while (0)
+#define CHECK_AND_POP(check) do { \
+    CHECK_SCREEN((check), "before pop", #check); \
+    screen_mgr_pop(); \
 } while (0)
 
 #define EXPECT_LABEL(label, text, effect) EXPECT_STRING(lv_label_get_text(label), text, effect)

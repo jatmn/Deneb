@@ -38,8 +38,7 @@ static void cancel(deneb_print_service_t *svc)
 static void drain(deneb_print_service_t *svc)
 {
     for (int i = 0; i < 16 && svc->gcode_queue_active; ++i) {
-        assert(deneb_gcode_control_poll(svc) >= 0);
-        acknowledge_inflight(&svc->flow, NULL);
+        CHECK_THEN(deneb_gcode_control_poll(svc) >= 0, acknowledge_inflight(&svc->flow, NULL));
         svc->flow.moves_made = svc->move_check.waiting; /* so its report says */
     }
     assert(svc->status.manual_state == DENEB_MANUAL_COMPLETE);

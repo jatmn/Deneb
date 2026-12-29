@@ -11,7 +11,7 @@ const { digestAnswer } = require('./digest_client.cjs');
 const { socketAddress } = require('./socket_address.cjs');
 const {
     reportFailure, expectFields, expectJson, expectStatus, localReply, startReply, pollEvery, unusedPort,
-    fixtureRoot, writeFixture, countDescriptors, startService, stopService, withFileSync
+    fixtureRoot, writeFixture, inject, countDescriptors, startService, stopService, withFileSync
 } = require('./service_fixture.cjs');
 const { deflateSync } = require('node:zlib');
 
@@ -883,8 +883,7 @@ async function testMultipartFileRange({root, temp, spool, pendingJob, apiSocket,
         for (const dir of [spool, temp]) assert.deepEqual(fs.readdirSync(dir), []);
         return response;
     }
-    fs.writeFileSync(path.join(root, 'fail-metadata-read'), '');
-    await rejectFile(gcode, /^HTTP\/1\.1 503 Service Unavailable\r\n/);
+    await inject(root, 'fail-metadata-read', () => rejectFile(gcode, /^HTTP\/1\.1 503 Service Unavailable\r\n/));
 
     // Six large but finite coordinates used to truncate the JSON reply.
     // These are the names in the header of a Cura print.

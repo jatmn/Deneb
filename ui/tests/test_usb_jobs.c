@@ -86,8 +86,7 @@ static void request(char *cmd, const char *arg, int code)
     FIXTURE_PIPE(channel);
     FIXTURE_CHILD(pid) {
         close(channel[0]);
-        assert(dup2(channel[1], STDOUT_FILENO) == STDOUT_FILENO);
-        close(channel[1]);
+        CHECK_THEN(dup2(channel[1], STDOUT_FILENO) == STDOUT_FILENO, close(channel[1]));
         if (!strcmp(cmd, SAVE))
             pass_queue();
         char *args[] = {"deneb-ui", cmd, (char *)arg, NULL};
@@ -141,8 +140,7 @@ static void check_list(void)
     put("usb/MOVE_BUILDPLATE_DOWN.ufp", "internal");
     put("usb/empty.gcode", "");
     assert(!symlink("Parts", "usb/link") && !symlink("wifi.json", "usb/link.gcode"));
-    assert(!mkfifo("usb/pipe.gcode", 0600));
-    request(LIST, "0\n", 0);
+    AFTER_OK(mkfifo("usb/pipe.gcode", 0600), request(LIST, "0\n", 0));
     assert(!strcmp(reply, "{\"files\":[{\"name\":\"Parts\",\"folder\":true}],\"more\":false}"));
     request(LIST, "0\nlink", 4);
     request(LIST, "0\nParts", 0);
@@ -250,8 +248,7 @@ static void check_save(void)
     request(SAVE, arg, 4);
     --disk;
     WITH_OVERRIDE(foreign, true, false, request(SAVE, arg, 4));
-    assert(!rename("receipt", "old"));
-    put("receipt", "replacement");
+    AFTER_OK(rename("receipt", "old"), put("receipt", "replacement"));
     request(SAVE, arg, 4);
     assert(!unlink("old"));
     select_job(arg, "gear.GCODE");
@@ -312,13 +309,11 @@ static void check_save(void)
         assert(file && fgets(reply, sizeof(reply), file) && !strcmp(reply, "G1 X9\n") && !fclose(file));
         assert(!unlink(kept[i]));
     }
-    assert(!rmdir(SPOOL "/.upload-web123"));
-    request(SAVE, arg, 5);
+    AFTER_OK(rmdir(SPOOL "/.upload-web123"), request(SAVE, arg, 5));
     assert(!unlink("usb/Parts/青/gear.GCODE"));
     FILE *file = fopen(saved, "r");
     CHECK_AND_UNLINK(saved, file && fgets(reply, sizeof(reply), file) && !strcmp(reply, "G1 X2\n") && !fclose(file));
-    assert(!mkdir("3D", 0700));
-    put("3D/model.gcode", "G1 X3\n");
+    AFTER_OK(mkdir("3D", 0700), put("3D/model.gcode", "G1 X3\n"));
     assert(!system("\"" DENEB_TEST_CMAKE "\" -E tar cf usb/Parts/青/Macro-Lens.ufp --format=zip 3D/model.gcode"));
     select_job(arg, "Macro-Lens.ufp");
     EXPECT_AFTER(request(SAVE, arg, 0), !strcmp(reply, "{\"saved\":true,\"name\":\"Macro-Lens.gcode\"}"));
@@ -342,8 +337,7 @@ int main(void)
 {
     char *dir = fixture_workdir("web-usb");
     request(LIST, "0\n", 2);
-    assert(!mkdir("usb", 0700));
-    request(LIST, "0\n", 3);
+    AFTER_OK(mkdir("usb", 0700), request(LIST, "0\n", 3));
     put("receipt", "approved");
     request(LIST, "0\n", 3);
     assert(!mkdir("local", 0700) && !mkdir("usb/Parts", 0700) && !mkdir("usb/Parts/青", 0700));

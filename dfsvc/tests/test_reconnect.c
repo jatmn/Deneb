@@ -143,8 +143,7 @@ int main(void)
     publish_request(output, bridge, CONNECT_SERVICE "@execute|D1");
     start = monotonic_ms();
     EXPECT_AFTER(wait_for_retry(input, input, 3, &want_connect, &connect_requested), monotonic_ms() - start < 2000);
-    assert(want_connect && connect_requested);
-    expect_reply(output, bridge);
+    CHECK_THEN(want_connect && connect_requested, expect_reply(output, bridge));
 
     start = monotonic_ms();
     EXPECT_AFTER(wait_for_retry(input, input, 0, &want_connect, &connect_requested), monotonic_ms() - start < 100);
@@ -197,8 +196,7 @@ int main(void)
         int64_t elapsed = monotonic_ms() - start;
         EXPECT_RESULT(pthread_join(pub_tid, NULL), 0, elapsed >= 50 && elapsed < 1000);
     }
-    assert(!want_connect && !connect_requested);
-    expect_reply(output, bridge);
+    CHECK_THEN(!want_connect && !connect_requested, expect_reply(output, bridge));
 
     /* A replacement session wins when the socket and a command are both ready.
      * Unrelated traffic must not starve the readable socket. */
@@ -206,8 +204,7 @@ int main(void)
     assert(write(sv[1], "x", 1) == 1);
     EXPECT_AFTER(publish_request(output, bridge, CONNECT_SERVICE "@execute|D1"),
         ws_wait_readable_or_command(&idle_ws, input, input, 500, &want_connect, &connect_requested) == 0);
-    assert(want_connect && connect_requested);
-    expect_reply(output, bridge);
+    CHECK_THEN(want_connect && connect_requested, expect_reply(output, bridge));
     connect_requested = false;
     EXPECT_AFTER(publish_request(output, bridge, "other::service"),
         ws_wait_readable_or_command(&idle_ws, input, input, 500, &want_connect, &connect_requested) == 1);
@@ -219,8 +216,7 @@ int main(void)
         ws_wait_readable_or_command(&idle_ws, input, input, 500, &want_connect, &connect_requested) == 1);
     EXPECT_AFTER(publish_request(output, bridge, DISCONNECT_SERVICE "@execute|D1"),
         ws_wait_readable_or_command(&idle_ws, input, input, 500, &want_connect, &connect_requested) == 0);
-    assert(!want_connect && !connect_requested);
-    expect_reply(output, bridge);
+    CHECK_THEN(!want_connect && !connect_requested, expect_reply(output, bridge));
 
     mbedtls_ssl_free(&idle_ws.ssl);
     close_fixture_pair(sv);

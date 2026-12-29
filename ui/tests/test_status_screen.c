@@ -123,8 +123,7 @@ static const struct {
 
 static void show_language(lv_display_t *display, size_t i)
 {
-    assert(!locale_set(languages[i].code));
-    screen_mgr_rebuild_stack();
+    AFTER_OK(locale_set(languages[i].code), screen_mgr_rebuild_stack());
     tick(display);
 }
 
@@ -476,8 +475,7 @@ static void check_fault_poll(lv_display_t *display)
     EXPECT_AFTER(observed.file_refusal_id = 5, !poll_fault(display) && showing("below"));
     EXPECT_AFTER(observed.file_refusal_id = 6, poll_fault(display) && showing("refusal.title"));
     EXPECT_HANDLED(display, "thermal_fault", "thermal", "Error:HEATER_ERROR:0", 0, showing("below"));
-    assert(poll_fault(display) && showing("error.title"));
-    screen_mgr_pop();
+    CHECK_AND_POP(poll_fault(display) && showing("error.title"));
 
     screen_mgr_pop();
     check_seen_reports(display);
@@ -497,8 +495,7 @@ static void check_fault_poll(lv_display_t *display)
     EXPECT_OVERRIDE(typing, true, false, !poll_fault(display) && showing("below"));
     while (screen_mgr_depth() < SCREEN_STACK_MAX)
         screen_mgr_push(&below);
-    assert(!poll_fault(display) && showing("below"));
-    screen_mgr_pop();
+    CHECK_AND_POP(!poll_fault(display) && showing("below"));
     assert(poll_fault(display) && showing("error.title") && screen_mgr_depth() == SCREEN_STACK_MAX);
     lv_indev_delete(input);
 
@@ -953,8 +950,7 @@ int main(void)
     observed = (printer_state_t){0};
     stopping = false;
     stops = 0;
-    assert(!locale_set("nl"));
-    screen_mgr_rebuild_stack();
+    AFTER_OK(locale_set("nl"), screen_mgr_rebuild_stack());
     assert_label(state_label, locale_get(WAIT_KEY));
     assert_label(file_label, "Geen bestand geladen");
     EXPECT_TICK_LABEL(display, state_label, locale_get(WAIT_KEY));

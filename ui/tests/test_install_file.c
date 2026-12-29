@@ -526,8 +526,7 @@ static void check_usign(void)
     FIXTURE_OUTPUT(bool error, usign_run("0", signature, &error) && !error);
     size_t length;
     char *text = slurp("usign-args", NULL);
-    assert(!strcmp(text, "-V\n-q\n-p\nusign.pub\n-x\n/proc/self/fd/3\n-m\n-\n"));
-    free(text);
+    CHECK_THEN(!strcmp(text, "-V\n-q\n-p\nusign.pub\n-x\n/proc/self/fd/3\n-m\n-\n"), free(text));
     text = slurp("usign-signature", NULL);
     assert(!strcmp(text, "untrusted comment: deneb\n"
                          "RWQxMjM0NTY3OHJycnJycnJycnJycnJycnJycnJycnJycnJycnJycnJyAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=\n"));

@@ -158,8 +158,7 @@ static void pass(int shift)
                                                                "Touch   5 / 5   within 15 px"));
     assert(label_reads(view.reading, "Reset   400 ms   /   6520 ms"));
     const char *summary = lv_label_get_text(view.detail);
-    assert(!strncmp(summary, "Link OK    |    ", 16) && strstr(summary, " MiB available"));
-    ram_checks_close();
+    CHECK_THEN(!strncmp(summary, "Link OK    |    ", 16) && strstr(summary, " MiB available"), ram_checks_close());
 }
 
 /* The lines are single and centred, so a long translation would run off the
@@ -216,15 +215,13 @@ static void check_widths(void)
             measured++;
         }
     }
-    assert(measured == 7 * (44 + 4));
-    lv_obj_delete(label);
+    CHECK_THEN(measured == 7 * (44 + 4), lv_obj_delete(label));
 }
 
 /* The screen follows the chosen language. The log line keeps the English text. */
 static void translated(void)
 {
-    assert(!locale_set("de"));
-    pin(light, false);
+    AFTER_OK(locale_set("de"), pin(light, false));
     int saved = dup(STDERR_FILENO);
     FIXTURE_RESULT(FILE *log, tmpfile(), saved >= 0 && log && dup2(fileno(log), STDERR_FILENO) >= 0);
     ram_checks_open(NULL);
@@ -236,15 +233,13 @@ static void translated(void)
     assert(label_reads(view.prompt, "Hintergrundlicht prüfen"));
     assert(label_reads(view.detail, "Vor neuem Versuch zurück zum Status"));
     lv_obj_t *back = lv_obj_get_child(view.panel, 4);
-    assert(label_reads(lv_obj_get_child(back, 0), "Zum Status"));
-    ram_checks_close();
+    CHECK_THEN(label_reads(lv_obj_get_child(back, 0), "Zum Status"), ram_checks_close());
     pin(light, true);
     pin(button, true);
     EXPECT_AFTER(ram_checks_open(NULL), view.timer && label_reads(view.stage, "CONTROLLER"));
     EXPECT_LABEL(view.prompt, "Live-Meldungen werden geprüft", label_reads(view.detail, "Drucker im Leerlauf lassen"));
     EXPECT_AFTER(acknowledge_link(), label_reads(view.stage, "BERÜHRUNG     1 / 5"));
-    assert(label_reads(view.prompt, "Goldenen Punkt antippen"));
-    ram_checks_close();
+    CHECK_THEN(label_reads(view.prompt, "Goldenen Punkt antippen"), ram_checks_close());
     pin(button, false);
     assert(!locale_set("en"));
 }

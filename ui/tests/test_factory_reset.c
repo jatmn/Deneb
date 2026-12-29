@@ -227,8 +227,7 @@ static void check_exclusions(void)
     int upload = checked_fd(deneb_background_action_share(DENEB_SETUP_LOCK));
     open_reset(0);
     send_click(dialog.cancel);
-    assert(!close(upload));
-    open_reset(7);
+    AFTER_OK(close(upload), open_reset(7));
     upload = checked_fd(deneb_background_action_share(DENEB_SETUP_LOCK));
     EXPECT_CLICK(dialog.confirm, !dialog.card && dialog.lock < 0);
     assert(!close(upload));
@@ -319,8 +318,7 @@ static void check_ui_crash(void)
     /* A surviving guard is not proof of a live exclusive owner. */
     assert(!deneb_factory_reset_step(DENEB_RESET_PRINT_FILES, 7));
     EXPECT_OPEN(screen_factory_reset, !dialog.card && dialog.lock < 0 && lv_obj_is_disabled(dialog.confirm));
-    assert(label_reads(dialog.status, locale_get("reset.blocked")));
-    send_click(dialog.confirm);
+    CHECK_THEN(label_reads(dialog.status, locale_get("reset.blocked")), send_click(dialog.confirm));
     send_click(dialog.cancel);
     assert_card(true);
     assert_overlay_intact();
@@ -340,8 +338,7 @@ static void check_failed_controller_step(void)
     assert_overlay_intact();
     assert(!exists("rebooted"));
     /* Nothing new can take a card lease until the restart. */
-    assert(deneb_background_action_share(DENEB_SETUP_LOCK) < 0 && errno == EWOULDBLOCK);
-    screen_mgr_pop();
+    CHECK_AND_POP(deneb_background_action_share(DENEB_SETUP_LOCK) < 0 && errno == EWOULDBLOCK);
     assert(!close(dialog.lock));
     EXPECT_AFTER(dialog.lock = -1, deneb_background_action_share(DENEB_SETUP_LOCK) < 0 && errno == EBUSY);
     assert(!unlink(DENEB_SETUP_LOCK)); /* Fresh /tmp for the next trial. */

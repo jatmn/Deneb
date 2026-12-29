@@ -127,8 +127,7 @@ static void test_unknown_position(void)
     EXPECT_AFTER(CHECK_HOMING(jog('X', 10) == HOMES, "G28 Z", "G28 X"), at_position(10, 120, 207));
     EXPECT_AFTER(CHECK_HOMING(jog('Y', -10) == HOMES, "G28 Y"), at_position(10, 210, 207));
     CHECK_HOMING(jog('X', 1) == 0 && jog('Y', -1) == 0 && jog('Z', -1) == 0, NULL);
-    assert(at_position(11, 209, 206));
-    fake_stop(&f, &svc);
+    CHECK_THEN(at_position(11, 209, 206), fake_stop(&f, &svc));
 
     /* The buttons for the build plate, and both head axes in one move. */
     EXPECT_AFTER(power_on(), command(UP) == HOMES);
@@ -227,8 +226,7 @@ static void test_plate_first(void)
             HOMED(from, "G28 Z", "G28");
         else
             HOMED(from, "G28 X Y Z");
-        assert(at_position(request ? 0 : 105, request ? 220 : 0, 207));
-        fake_stop(&f, &svc);
+        CHECK_THEN(at_position(request ? 0 : 105, request ? 220 : 0, 207), fake_stop(&f, &svc));
     }
     power_on();
     f.at[2] = 5;
@@ -517,8 +515,7 @@ static void test_random_requests(void)
         EXPECT_RESULT(p->relative, want.relative, !p->ready || (f.relative == want.relative && !f.offset[2]));
     }
     /* Both notes, many moves, and G91 before the first of them. */
-    assert(moved > 4000 && notes == (HOMES | SHORT) && alone > 10);
-    fake_stop(&f, &svc);
+    CHECK_THEN(moved > 4000 && notes == (HOMES | SHORT) && alone > 10, fake_stop(&f, &svc));
 }
 
 /* The controller starts again after so many turns of a jog, and takes the next

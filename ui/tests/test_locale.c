@@ -127,8 +127,7 @@ static void test_overlay(void)
     const char extra[] = "extra.title";
     CHECK_AND_UNLINK("fixture.custom.json", locale_get(extra) == extra);
 
-    assert(mkdir("nested", 0700) == 0);
-    check_rejected_locale_path("nested/custom", "nested/custom.json");
+    AFTER_OK(mkdir("nested", 0700), check_rejected_locale_path("nested/custom", "nested/custom.json"));
     check_rejected_locale_path("nested\\custom", "nested\\custom.json");
     check_rejected_locale_path("nested..custom", "nested..custom.json");
     assert(rmdir("nested") == 0);
@@ -270,8 +269,7 @@ int main(int argc, char **argv)
         char material[128];
         assert(locale_format_s(material, sizeof(material), "material.set_fmt", "Sample PLA") == 0);
         EXPECT_FLAG(strstr(material, "Sample PLA"), true, strcmp(locale_current(), languages[i].code) == 0);
-        assert(strcmp(locale_get(key), languages[i].home) == 0);
-        check_material_guidance(english);
+        CHECK_THEN(strcmp(locale_get(key), languages[i].home) == 0, check_material_guidance(english));
         assert(strstr(locale_get("usb.busy"), locale_get("menu.print")));
         const char *archive = locale_get("print.archive");
         assert(strstr(archive, "G-code") && strstr(archive, "USB"));

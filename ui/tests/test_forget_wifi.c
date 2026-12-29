@@ -243,8 +243,7 @@ static void test_setup_wifi(const char *locales)
     await_result("network.wifi_configured");
     check_followed();
     saved_mode("psk2");
-    assert(!unlink("reloaded") && !rename("sbin/wifi", "sbin/off"));
-    save_wpa3("network.wifi_reload");
+    CHECK_THEN(!unlink("reloaded") && !rename("sbin/wifi", "sbin/off"), save_wpa3("network.wifi_reload"));
     EXPECT_AFTER(saved_mode("sae"), access("reloaded", F_OK) && !rename("sbin/off", "sbin/wifi"));
     assert(!unlink("committed-mode"));
     screen_mgr_replace(&screen_network);

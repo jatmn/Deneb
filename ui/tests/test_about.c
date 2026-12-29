@@ -118,8 +118,7 @@ static void check_notices(const char *catalogs)
         assert(!strcmp(text, locale_get("about.notices")) && strchr(text, '>'));
         const lv_font_t *font = lv_obj_get_style_text_font(line, 0);
         assert(lv_obj_get_height(line) == lv_font_get_line_height(font));
-        assert(lv_obj_get_width(line) <= lv_obj_get_content_width(card));
-        destroy_page(&screen_about, page);
+        CHECK_THEN(lv_obj_get_width(line) <= lv_obj_get_content_width(card), destroy_page(&screen_about, page));
     }
     assert(!locale_set("en") && !unlink("locales"));
 }

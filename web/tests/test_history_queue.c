@@ -70,8 +70,7 @@ int deneb_print_history_append_leased(const deneb_sd_lease_t *lease,
                                       const deneb_print_history_entry_t *entry)
 {
     assert(held == lease && approved_volume >= 0 && lease->volume == approved_volume);
-    assert(fcntl(approved_volume, F_GETFD) >= 0);
-    atomic_store(&appending, true);
+    CHECK_THEN(fcntl(approved_volume, F_GETFD) >= 0, atomic_store(&appending, true));
     EXPECT_RESULT(pthread_mutex_lock(&card_gate), 0, !pthread_mutex_unlock(&card_gate));
     atomic_store(&appending, false);
     assert(!strcmp(entry->name, "fixture") && !strcmp(entry->state, "completed"));
@@ -159,15 +158,13 @@ static void replacement_retry(deneb_print_history_entry_t job)
     history_queue_retry(500);
     EXPECT_AFTER(wait_writer(), writes == before && history_queue_pending() == 1);
     assert(history_queue_approval_dropped() == 1 && !history_queue_overflow_dropped());
-    assert(fcntl(original, F_GETFD) < 0 && fcntl(replacement, F_GETFD) >= 0);
-    history_queue_retry(505);
+    CHECK_THEN(fcntl(original, F_GETFD) < 0 && fcntl(replacement, F_GETFD) >= 0, history_queue_retry(505));
     EXPECT_AFTER(wait_writer(), writes == before + 1 && !history_queue_pending());
     assert(history_queue_approval_dropped() == 1 && !history_queue_unconfirmed());
     assert(fcntl(replacement, F_GETFD) < 0);
     EXPECT_AFTER(history_queue_close(), !history_queue_approval_dropped());
 
-    assert(!pthread_mutex_lock(&card_gate));
-    history_queue_begin();
+    AFTER_OK(pthread_mutex_lock(&card_gate), history_queue_begin());
     replace_receipt();
     history_queue_finish(&job);
     EXPECT_AFTER(history_queue_close(), history_queue_flushing());
@@ -202,13 +199,11 @@ int main(void)
     queue_job(&job);
     EXPECT_AFTER(wait_writer(), history_queue_retry(30) == revision + 2);
     EXPECT_AFTER(wait_writer(), writes == 3 && !held);
-    assert(history_queue_unconfirmed() && !history_queue_pending());
-    history_queue_begin();
+    CHECK_THEN(history_queue_unconfirmed() && !history_queue_pending(), history_queue_begin());
     replace_receipt();
     history_queue_finish(&job);
     EXPECT_AFTER(wait_writer(), writes == 3 && fcntl(last_pin, F_GETFD) < 0);
-    assert(history_queue_unconfirmed() && history_queue_approval_dropped() == 1);
-    history_queue_finish(&job); /* No receipt pinned at job start. */
+    CHECK_THEN(history_queue_unconfirmed() && history_queue_approval_dropped() == 1, history_queue_finish(&job)); /* No receipt pinned at job start. */
     assert(history_queue_approval_dropped() == 2 && !history_queue_pending());
     present = false;
     queue_job(&job);

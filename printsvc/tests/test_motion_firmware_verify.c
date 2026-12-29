@@ -163,8 +163,7 @@ static void reply(int fd, uint8_t sequence, const uint8_t *data, size_t len,
     uint8_t frame[6 + 256 + 3] = {
         0x1b, sequence, (uint8_t)(len >> 8), (uint8_t)len, 0x0e
     };
-    assert(len + 6 <= sizeof(frame));
-    memcpy(frame + 5, data, len);
+    CHECK_THEN(len + 6 <= sizeof(frame), memcpy(frame + 5, data, len));
     frame[5 + len] = checksum(frame, 5 + len);
     if (scenario == PEER_CHECKSUM)
         frame[5 + len] ^= 1;
@@ -184,8 +183,7 @@ static void expect_page_reply(int fd, uint8_t sequence, uint32_t word,
                               const uint8_t *payload, size_t count, bool slow_reply,
                               uint8_t trailing_status)
 {
-    assert(count == 256 && word % 128 == 0 && word < 0x1f000);
-    expect_load_address(fd, sequence, word, 0);
+    CHECK_THEN(count == 256 && word % 128 == 0 && word < 0x1f000, expect_load_address(fd, sequence, word, 0));
     const uint8_t read_flash[] = { 0x14, (uint8_t)(count >> 8), (uint8_t)count, 0x20 };
     expect_request(fd, (uint8_t)(sequence + 1), read_flash, sizeof(read_flash));
     if (slow_reply) {
@@ -1235,13 +1233,11 @@ static void installed_receipt_tests(const char *binary, const char *hex, const c
     assert(fstatat(root, "receipt-dir/saved", &st, AT_SYMLINK_NOFOLLOW) == 0 && st.st_size == 4);
     assert(unlinkat(root, "receipt-dir/saved", 0) == 0 && unlink(path) == 0);
     /* What cannot be removed stops the check before the reset. */
-    assert(mkdirat(root, stage, 0700) == 0);
-    run_pty_case(&installed, NULL, SIM_INSTALLED_PREFLIGHT, refused, 14);
+    AFTER_OK(mkdirat(root, stage, 0700), run_pty_case(&installed, NULL, SIM_INSTALLED_PREFLIGHT, refused, 14));
     assert(unlinkat(root, stage, AT_REMOVEDIR) == 0);
     run_pty_case(&installed, NULL, SIM_INSTALLED_STAGE_RACE, exists, 17);
     EXPECT_RESULT(unlinkat(root, stage, 0), 0, fixture_missing(path));
-    assert(symlink("missing", path) == 0);
-    run_pty_case(&installed, NULL, SIM_INSTALLED_PREFLIGHT, exists, 17);
+    AFTER_OK(symlink("missing", path), run_pty_case(&installed, NULL, SIM_INSTALLED_PREFLIGHT, exists, 17));
     CHECK_AND_UNLINK(path, lstat(path, &st) == 0 && S_ISLNK(st.st_mode));
     run_pty_case(&installed, NULL, SIM_INSTALLED_RACE, exists, 17);
     CHECK_AND_UNLINK(path, lstat(path, &st) == 0 && S_ISLNK(st.st_mode));
@@ -1284,8 +1280,7 @@ static void installed_receipt_tests(const char *binary, const char *hex, const c
                  "Controller receipt published but directory sync failed\n", 16);
     expect_receipt(hex, path, hash, DENEB_MOTION_FW_CACHE_MATCH);
     run_pty_case(&installed, NULL, SIM_INSTALLED_PREFLIGHT, exists, 17);
-    assert(unlink(path) == 0);
-    run_pty_case(&installed, NULL, SIM_INSTALLED_VERIFY, readback_ok, 0);
+    AFTER_OK(unlink(path), run_pty_case(&installed, NULL, SIM_INSTALLED_VERIFY, readback_ok, 0));
     assert(stat(path, &st) == 0 && (st.st_mode & 0777) == 0600 && st.st_size == 65);
     expect_receipt(hex, path, hash, DENEB_MOTION_FW_CACHE_MATCH);
     write_image(path, "old", 3);
@@ -1445,8 +1440,7 @@ static void installed_repair_tests(const char *writer, const char *plain,
         if (publications[i].staged >= 0) {
             assert(fstatat(root, stage, &st, AT_SYMLINK_NOFOLLOW) == 0 &&
                    st.st_size == publications[i].staged);
-            assert(fixture_missing(receipt));
-            run_repair(binary, verify, hex, dir, NULL, none, readback_ok, 0);
+            CHECK_THEN(fixture_missing(receipt), run_repair(binary, verify, hex, dir, NULL, none, readback_ok, 0));
             assert(repair.programs == 0 && count_marks(root) == 0);
         }
         assert(fstatat(root, stage, &st, AT_SYMLINK_NOFOLLOW) < 0 && errno == ENOENT);
@@ -1725,15 +1719,13 @@ int main(int argc, char **argv)
             assert(!nanosleep(&(struct timespec){.tv_nsec = 30000000L}, NULL));
         }
         if (filled) {
-            assert(queued_bytes(reader) == filled + 1);
-            drain_prefill(reader, filled);
+            CHECK_THEN(queued_bytes(reader) == filled + 1, drain_prefill(reader, filled));
         }
         uint8_t levels[2];
         EXPECT_AFTER(read_exact(reader, levels, fault == RETRY ? 2 : 1), levels[0] == '0');
         assert(!close(reader));
         if (fault == RETRY) {
-            assert(levels[1] == '1');
-            simulate_bootloader(fds.peer[0], SIM_SESSION_READ_OK, -1, image_path, NULL);
+            CHECK_THEN(levels[1] == '1', simulate_bootloader(fds.peer[0], SIM_SESSION_READ_OK, -1, image_path, NULL));
         }
         expect_eof_and_close(fds.peer[0]);
         if (fault == TIMEOUT)
@@ -1774,8 +1766,7 @@ int main(int argc, char **argv)
         run_pty_case(&retry, "0", SIM_WRITE_OK_COMPACT, program_ok, 0);
 
         /* Also cover absent parent directory (walks up to existing ancestor '.'). */
-        assert(rmdir(receipt_dir) == 0);
-        run_pty_case(&retry, "1", SIM_WRITE_CACHE_FAIL, cache_failure, 14);
+        AFTER_OK(rmdir(receipt_dir), run_pty_case(&retry, "1", SIM_WRITE_CACHE_FAIL, cache_failure, 14));
         run_pty_case(&retry, "0", SIM_WRITE_OK_COMPACT, program_ok, 0);
         assert(rmdir(probe_dir) == 0);
     }

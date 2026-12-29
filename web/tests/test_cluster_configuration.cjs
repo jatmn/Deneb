@@ -2,7 +2,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const {fixtureRoot, reportFailure, expectFields, localReply,
-    writeFixture, startService, stopService} = require('./service_fixture.cjs');
+    writeFixture, consumeText, inject, startService, stopService} = require('./service_fixture.cjs');
 const path = require('node:path');
 const { socketAddress } = require('./socket_address.cjs');
 const { setTimeout: delay } = require('node:timers/promises');
@@ -211,10 +211,9 @@ async function checkPendingActions(socketPath, tmp) {
         assert.deepEqual(accepted(), beforeClear);
         assert.deepEqual(await state('resume'), {message: 'OK'});
         assert.deepEqual(accepted(), [...beforeClear, 'RESUME']);
-        assert.equal(fs.readFileSync(file, 'utf8'), untracked);
+        consumeText(file, untracked);
 
         // With no queue, cluster Resume still targets the paused job.
-        fs.unlinkSync(file);
         assert.deepEqual(await action('resume'), {message: 'OK'});
 
         // A Pause that comes too early says so on both routes, and works later.
@@ -253,8 +252,7 @@ async function checkPendingActions(socketPath, tmp) {
         assert.equal(await remove(guid, 204), '');
         assert.deepEqual(accepted(), [...beforeStop, 'ABORT', 'ABORT']);
         assert.equal(pending().uuid, fallbackGuid);
-        fs.writeFileSync(path.join(tmp, 'replacement-job'), '');
-        assert.deepEqual(await action('stop', 200, fallbackGuid), {message: 'OK'});
+        assert.deepEqual(await inject(tmp, 'replacement-job', () => action('stop', 200, fallbackGuid)), {message: 'OK'});
         assertAbsent(file);
         await state('stop');
         assert.deepEqual(accepted(), [...beforeStop, 'ABORT', 'ABORT', 'ABORT']);
@@ -380,8 +378,7 @@ async function checkHeader(socketPath, tmp, store) {
     assert.deepEqual(await validate(header, unconfirmed), notLoaded);
     // No selection yet means Generic PLA. Settings that cannot be read do not.
     assert.deepEqual(await validate(header, ''), []);
-    store('fail-show', '');
-    assert.deepEqual(await validate(header), notLoaded);
+    assert.deepEqual(await inject(tmp, 'fail-show', () => validate(header)), notLoaded);
     fs.unlinkSync(path.join(tmp, 'fail-show'));
 }
 
@@ -608,8 +605,7 @@ exit 1
         const beforePersistent = calls().length;
         await checkSnapshot(1, beforePersistent + 6);
         // A refresh taking longer than the interval must still get a cooldown.
-        store('fail-slow', '');
-        await checkSnapshot(1, beforePersistent + 12, 'one retry must be immediate', 8000);
+        await inject(tmp, 'fail-slow', () => checkSnapshot(1, beforePersistent + 12, 'one retry must be immediate', 8000));
         await checkSnapshot(3, beforePersistent + 12, 'persistent failure reran UCI on every poll');
         await delay(5100);
         await checkSnapshot(1, beforePersistent + 18, 'failed refresh was never retried');

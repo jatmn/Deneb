@@ -437,18 +437,14 @@ static void service_shutdown(void)
     blocked_reason = "No matching controller firmware receipt";
     check_blocked_start(argv);
     assert(!fflush(stderr) && contains("startup", blocked_reason));
-    assert(!mkdir("receipt", 0700));
-    check_blocked_start(argv);
-    assert(!rmdir("receipt") && !mkfifo("receipt", 0600));
-    check_blocked_start(argv);
+    AFTER_OK(mkdir("receipt", 0700), check_blocked_start(argv));
+    CHECK_THEN(!rmdir("receipt") && !mkfifo("receipt", 0600), check_blocked_start(argv));
     assert(!unlink("receipt"));
     FIXTURE_OUTPUT(char digest[65], !deneb_motion_firmware_hash_file("controller.hex", digest));
     FILE *receipt = fopen("receipt", "wx");
-    assert(receipt && fprintf(receipt, "%064d\n", 0) == 65 && !fclose(receipt));
-    check_blocked_start(argv);
+    CHECK_THEN(receipt && fprintf(receipt, "%064d\n", 0) == 65 && !fclose(receipt), check_blocked_start(argv));
     receipt = fopen("receipt", "w");
-    assert(receipt && fprintf(receipt, "%s\nextra", digest) == 70 && !fclose(receipt));
-    check_blocked_start(argv);
+    CHECK_THEN(receipt && fprintf(receipt, "%s\nextra", digest) == 70 && !fclose(receipt), check_blocked_start(argv));
     assert(!truncate("receipt", 65) && !rename("receipt", "actual") && !symlink("actual", "receipt"));
     check_blocked_start(argv);
     assert(!unlink("receipt") && !rename("actual", "receipt"));
@@ -462,8 +458,7 @@ static void service_shutdown(void)
     assert(!deneb_motion_firmware_hash_file(TEST_STOCK_HEX, digest));
     EXPECT_AFTER(receipt = fopen("receipt", "w"), receipt && fprintf(receipt, "%s\n", digest) == 65 && !fclose(receipt));
     check_blocked_start(argv);
-    assert(!unlink("controller.hex") && !mkfifo("controller.hex", 0600));
-    check_blocked_start(argv);
+    CHECK_THEN(!unlink("controller.hex") && !mkfifo("controller.hex", 0600), check_blocked_start(argv));
     assert(!unlink("controller.hex"));
     startup_hex = TEST_STOCK_HEX;
     EXPECT_AFTER(blocked_reason = NULL, service_main(1, argv) == -1 && motion_opens == 1 && !deneb_sd_log_running());
@@ -481,8 +476,7 @@ static void service_shutdown(void)
     assert(!contains("startup", "microSD diagnostics writable"));
     ready = true;
     EXPECT_AFTER(dry_run = true, !service_main(2, argv) && !deneb_sd_log_running());
-    assert(motion_opens == 1 && !unlink("receipt"));
-    wait_for(&writer_done);
+    CHECK_THEN(motion_opens == 1 && !unlink("receipt"), wait_for(&writer_done));
     assert(!fflush(stderr) && dup2(saved, STDERR_FILENO) >= 0 && !close(saved));
     assert(contains("startup", "microSD diagnostics writable") && !unlink("startup"));
     CHECK_AND_UNLINK(CURRENT, contains(CURRENT, "event=log_open") && contains(CURRENT, "event=log_close"));
@@ -515,8 +509,7 @@ static void queue_recovery(void)
         EXPECT_AFTER(deneb_diagnostics_log_status(&status, 0), !drop_next && sends == before + expected_sends[i]);
     }
     finish_writer();
-    assert(!fflush(stderr) && dup2(saved, STDERR_FILENO) >= 0 && !close(saved));
-    rewind(report);
+    CHECK_THEN(!fflush(stderr) && dup2(saved, STDERR_FILENO) >= 0 && !close(saved), rewind(report));
     char line[256];
     /* The writer can wake between the two rejected attempts. */
     unsigned rejected = 0;
@@ -573,8 +566,7 @@ static void change_approval(bool first_use)
     deneb_sd_log_enqueue(&old);
     assert(!close(open("replacement", O_CREAT | O_EXCL | O_RDWR, 0600)));
     assert(!rename("replacement", "approval"));
-    assert(!pthread_mutex_unlock(&gate));
-    wait_for(&first_release);
+    AFTER_OK(pthread_mutex_unlock(&gate), wait_for(&first_release));
     EXPECT_AFTER(finish_writer(), acquired == before + 2 && released == acquired);
     assert(contains(CURRENT, "event=log_close") && !contains(CURRENT, "event=log_open"));
     assert(!contains(CURRENT, "previous job") && !unlink(CURRENT));
@@ -616,8 +608,7 @@ static void exported_summary(void)
     strcpy(status.file, "/home/3D/Private part.gcode");
     strcpy(status.firmware, "Apr  4 2022 13:13:25");
     deneb_command_t command = {.file = "/home/3D/Private part.gcode", .macro = "Private.gcode"};
-    assert(!deneb_diagnostics_log_open(NULL));
-    deneb_diagnostics_log_command(&command, 0, 3);
+    AFTER_OK(deneb_diagnostics_log_open(NULL), deneb_diagnostics_log_command(&command, 0, 3));
     deneb_diagnostics_log_status(&status, 1);
     status.job_line_number = 42;
     status.state = DENEB_PRINT_STATE_ERROR;
@@ -654,8 +645,7 @@ static void exported_summary(void)
     /* Without the card the rest of the summary is still saved. */
     ready = false;
     json = deneb_diagnostics_report(&shown, "v1", &count);
-    assert(json && strstr(json, "\"last_fault\":null,\n\"log\":null}\n"));
-    free(json);
+    CHECK_THEN(json && strstr(json, "\"last_fault\":null,\n\"log\":null}\n"), free(json));
     ready = true;
     assert(!unlink(CURRENT));
 }
@@ -663,8 +653,7 @@ static void exported_summary(void)
 static void session_tests(void)
 {
     assert(!sem_init(&first_release, 0, 0) && !sem_init(&writer_done, 0, 0));
-    assert(deneb_diagnostics_log_open("internal.log") == -1);
-    service_shutdown();
+    CHECK_THEN(deneb_diagnostics_log_open("internal.log") == -1, service_shutdown());
     queue_recovery();
     receiver_recovery();
     exported_summary();

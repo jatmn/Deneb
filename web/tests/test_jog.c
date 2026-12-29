@@ -15,8 +15,7 @@ int backend_zmq_send_command(const char *verb, const char *payload)
 {
     bool ack = !strcmp(verb, "ACK_FILE_REJECT");
     assert(ack || !strcmp(verb, "MACRO"));
-    assert(strlen(payload) < sizeof(frame));
-    strcpy(frame, payload);
+    CHECK_THEN(strlen(payload) < sizeof(frame), strcpy(frame, payload));
     calls++;
     if (ack) return refusal_reply;
     return lost ? -1 : 0;

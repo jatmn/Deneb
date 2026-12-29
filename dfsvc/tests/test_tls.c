@@ -437,8 +437,7 @@ static void assert_release_command(const test_tls_server_t *server, const char *
     int result = release_command(2, args);
     assert(!release_port);
     release_ca = NULL;
-    assert(dup2(saved, STDOUT_FILENO) == STDOUT_FILENO);
-    close(saved);
+    CHECK_THEN(dup2(saved, STDOUT_FILENO) == STDOUT_FILENO, close(saved));
     char output[64];
     ssize_t count = read(channel[0], output, sizeof(output));
     close(channel[0]);
@@ -659,8 +658,7 @@ static void test_release(test_tls_server_t *server)
 
 int main(int argc, char **argv)
 {
-    assert(argc == 5);
-    fixture_length(status_path, "%s.status", argv[2]);
+    CHECK_THEN(argc == 5, fixture_length(status_path, "%s.status", argv[2]));
     const char text[] = {'o', 'k', '\r', '\n'};
     const char bytes[] = {'o', 'k', '\0', 'x'};
     assert(ws_upgrade_header_is_text(text, sizeof(text)));

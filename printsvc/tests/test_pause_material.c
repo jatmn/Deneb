@@ -84,15 +84,13 @@ static void print(const char *job)
 /* The next job, after somebody has cleared the plate */
 static void print_next(const char *job)
 {
-    assert(deneb_plate_clear(&svc, svc.status.plate_id));
-    print(job);
+    CHECK_THEN(deneb_plate_clear(&svc, svc.status.plate_id), print(job));
 }
 
 static void start(const char *job)
 {
     fake_start(&f, &svc);
-    assert(!mkdir(settings, 0700) && deneb_plate_restore(&svc, settings));
-    print(job);
+    CHECK_THEN(!mkdir(settings, 0700) && deneb_plate_restore(&svc, settings), print(job));
 }
 
 static void end(void)
@@ -357,8 +355,7 @@ static void test_refused(void)
     EXPECT_UNSENT(action("set", 205), "target below the one of the print");
     no_resume("material change in progress", DENEB_COMMAND_CHANGING);
     assert(!submit("PAUSE<{}") && svc.park.stage == DENEB_PARK_CHANGING);
-    assert(!action("set", 0));
-    no_resume("material change in progress", DENEB_COMMAND_CHANGING);
+    AFTER_OK(action("set", 0), no_resume("material change in progress", DENEB_COMMAND_CHANGING));
     RUN_UNTIL(idle_change(), 50);
     check_ended();
     resume();
@@ -425,8 +422,7 @@ static void complete(void)
         held_back("no material loaded", DENEB_COMMAND_CHANGING);
         change(RUN_OUT);
     }
-    assert(!reported("needsLoad"));
-    same(held(), before);
+    CHECK_THEN(!reported("needsLoad"), same(held(), before));
     finish_and_compare(false);
 }
 
@@ -475,8 +471,7 @@ static void test_stopped(void)
         EXPECT_FLAG(!svc.job_active && !svc.gcode_queue_active && !svc.status.fault, true,
             svc.status.manual_state == (moment == WAITING ? DENEB_MANUAL_COMPLETE : DENEB_MANUAL_CANCELLED));
         assert(!f.target[0] && !f.target[1] && !reported("changeTarget"));
-        assert(fake_find(&f, from, "M401") < f.count);
-        no_resume("no active print", -1);
+        CHECK_THEN(fake_find(&f, from, "M401") < f.count, no_resume("no active print", -1));
         EXPECT_UNSENT(action("set", 215), "build plate not confirmed clear");
         end();
     }
@@ -526,16 +521,14 @@ static void test_link_lost(void)
             (void)deneb_print_service_poll_job(&svc);
         }
         assert(svc.status.state == DENEB_PRINT_STATE_ERROR && !svc.job_active);
-        assert(svc.status.manual_state != DENEB_MANUAL_RUNNING);
-        end();
+        CHECK_THEN(svc.status.manual_state != DENEB_MANUAL_RUNNING, end());
 
         reach(moment);
         double fed = f.fed;
         f.lost = UINT_MAX;
         wait_minutes(32); /* the heat limit finds it at the latest */
         assert(svc.status.state == DENEB_PRINT_STATE_ERROR && !svc.job_active && f.fed == fed);
-        assert(svc.status.manual_state != DENEB_MANUAL_RUNNING);
-        end();
+        CHECK_THEN(svc.status.manual_state != DENEB_MANUAL_RUNNING, end());
     }
 }
 
@@ -548,8 +541,7 @@ static void test_no_replay(void)
     EXPECT_AFTER(f.lost = 1, !action("load", 230));
     RUN_UNTIL(!f.lost, 50);
     double fed = f.fed;
-    assert(!cancel());
-    fake_answer(&f, "", 'r', f.next);
+    CHECK_THEN(!cancel(), fake_answer(&f, "", 'r', f.next));
     EXPECT_AFTER(check_fault("cancelled motion resend refused"), f.fed == fed);
 }
 
@@ -587,8 +579,7 @@ static void test_lost_command(void)
         RUN_UNTIL(fake_find(&f, from, "M401") < f.count, 20);
         tip = f.fed;
         RUN_UNTIL(idle_change(), 100);
-        assert(!f.lost && !f.unheard && svc.status.manual_state == DENEB_MANUAL_COMPLETE);
-        check_ended();
+        CHECK_THEN(!f.lost && !f.unheard && svc.status.manual_state == DENEB_MANUAL_COMPLETE, check_ended());
         complete();
     }
 }
@@ -685,8 +676,7 @@ static void test_not_recorded(void)
         uint64_t before_id = svc.status.manual_id;
         EXPECT_UNSENT(action(names[i % 2], 230), "material change not recorded in the settings");
         EXPECT_AFTER(RUN_STEPS(20, turn(100)), svc.status.manual_id == before_id && !svc.status.needs_load);
-        assert(svc.park.stage == DENEB_PARK_CHANGING && f.target[0] == 230);
-        record_change();
+        CHECK_THEN(svc.park.stage == DENEB_PARK_CHANGING && f.target[0] == 230, record_change());
         change(RUN_OUT);
         complete();
     }
@@ -804,8 +794,7 @@ int main(void)
 {
     char dir[] = "./change-XXXXXX";
     signal(SIGPIPE, SIG_IGN);
-    assert(mkdtemp(dir) && !chdir(dir) && !setenv("PATH", ".", 1));
-    record_change();
+    CHECK_THEN(mkdtemp(dir) && !chdir(dir) && !setenv("PATH", ".", 1), record_change());
     test_same_print();
     test_refused();
     test_cancelled();

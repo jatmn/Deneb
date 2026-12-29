@@ -284,6 +284,20 @@ static inline double fixture_sample(void)
 #define CHECK_FIXTURE(condition, source, expected) \
     FAIL_FIXTURE_IF(!(condition), "%s, expected %s\n", source, expected)
 
+/* The next step can replace the UI, release a resource or consume a reply.
+ * Report the blocked step only on a failure. Never repeat the probe. */
+#define CHECK_THEN(check, step) do { \
+    CHECK_FIXTURE((check), "before " #step, #check); \
+    step; \
+} while (0)
+
+/* Preserve the return value for failures in setup and command admission. */
+#define AFTER_OK(call, step) do { \
+    const __typeof__(call) fixture_rc = (call); \
+    FAIL_FIXTURE_IF(fixture_rc != 0, "%s returned %lld before %s\n", #call, (long long)fixture_rc, #step); \
+    step; \
+} while (0)
+
 /* Validate the request before evaluating a fixture's reply. In particular,
  * a failed check must not advance a scripted peer or open a descriptor. */
 #define FIXTURE_REPLY(check, reply) \

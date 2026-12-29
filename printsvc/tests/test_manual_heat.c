@@ -219,8 +219,7 @@ static void test_material(void)
     EXPECT_AFTER(run(30 * STEP), svc.gcode_queue_active && f.target[0] == 210);
     while (svc.gcode_queue_active)
         run(STEP);
-    assert(svc.status.manual_state == DENEB_MANUAL_COMPLETE);
-    expect_off(0, 210, 0);
+    CHECK_THEN(svc.status.manual_state == DENEB_MANUAL_COMPLETE, expect_off(0, 210, 0));
 
     /* The head may have been moved since, so it comes back to the front
      * before the nozzle heats again. */
@@ -278,17 +277,14 @@ static void test_job(void)
     FILE *file = fopen(path, "w");
     assert(file && fputs("M140 S60\nM104 S200\nM190 S60\nM109 S200\n", file) >= 0);
     EXPECT_RANGE(int, i, 0, 400, fputs("G1 X20\nG1 X10\n", file) >= 0);
-    assert(!fclose(file));
-    start();
+    AFTER_OK(fclose(file), start());
     set("M104 S200");
     expect_off(5 * STEP, 200, 0);
     fake_send_ok(&svc, "JOB<{\"file\":\"manual.gcode\",\"uuid\":\"12345678-1234-4123-8123-123456789abc\"}");
     STEP_WHILE(60, fake_find(&f, 0, "G1 X20") == f.count, run(STEP));
-    assert(fake_find(&f, 0, "G1 X20") < f.count && !report().heat_off_id);
-    fake_send_ok(&svc, "PAUSE<{}");
+    CHECK_THEN(fake_find(&f, 0, "G1 X20") < f.count && !report().heat_off_id, fake_send_ok(&svc, "PAUSE<{}"));
     EXPECT_AFTER(run(180 * MINUTE), svc.status.state == DENEB_PRINT_STATE_PAUSED && f.target[1] == 60);
-    assert(!report().heat_off_id);
-    fake_stop(&f, &svc);
+    CHECK_THEN(!report().heat_off_id, fake_stop(&f, &svc));
     assert(!unlink(path));
 }
 

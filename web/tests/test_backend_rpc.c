@@ -125,8 +125,7 @@ static void test_preview_lifetime(void *pub)
     expire_status();
     expect_preview(uuid, false);
     check_preview_after(pub, idle, uuid, true);
-    assert(unlink(DENEB_PENDING_JOB_PATH) == 0);
-    expect_preview(uuid, false);
+    AFTER_OK(unlink(DENEB_PENDING_JOB_PATH), expect_preview(uuid, false));
 
     check_preview_after(pub, job, uuid, true);
     expire_status();
@@ -170,8 +169,7 @@ static void publish_until(void *pub, const char *frame, deneb_manual_state_t man
     int n = (int)strlen(frame);
     uint32_t previous_update = state.last_update_ms;
     for (int i = 0; i < 400; ++i) {
-        assert(zmq_send(pub, frame, (size_t)n, 0) == n);
-        backend_zmq_poll();
+        CHECK_THEN(zmq_send(pub, frame, (size_t)n, 0) == n, backend_zmq_poll());
         if (state.connected && state.last_update_ms != previous_update &&
             state.manual_id == 9 && state.manual_state == manual_state)
             return;
@@ -405,8 +403,7 @@ static void test_stopped_job_name(void *pub)
         char *body = get_jobs_body(), expected[64];
         snprintf(expected, sizeof(expected), "\"history\":[{\"name\":\"%s\"", cases[i].name);
         assert(strstr(body, "\"current\":null") && strstr(body, expected));
-        assert(strstr(body, "\"state\":\"stopped\""));
-        free(body);
+        CHECK_THEN(strstr(body, "\"state\":\"stopped\""), free(body));
         assert(!unlink(DENEB_PRINT_HISTORY_PATH));
     }
 }
@@ -534,8 +531,7 @@ static void expect_part_routes(bool nozzle, bool bed)
     char part[640];
     READ_STATUS_SNAPSHOT(response);
     for (size_t i = 0; i < 2; ++i) {
-        assert(formats[i](&response, part, sizeof(part)) > 0);
-        expect_missing_flags(part, nozzle, false);
+        CHECK_THEN(formats[i](&response, part, sizeof(part)) > 0, expect_missing_flags(part, nozzle, false));
         assert(deneb_printer_status_response_format_um_hotend(&response, (int)i, part,
                                                               sizeof(part)) > 0);
         expect_missing_flags(part, nozzle, false);
@@ -774,8 +770,7 @@ static void test_worst_case_status_event(void)
     backend_route.status_url = url;
     backend_route.command_url = "";
     int base = deneb_print_backend_route_json_fields(&backend_route, route, sizeof(route));
-    assert(base > 0 && base < 255);
-    memset(url, 'u', (size_t)(255 - base));
+    CHECK_THEN(base > 0 && base < 255, memset(url, 'u', (size_t)(255 - base)));
     assert(deneb_print_backend_route_json_fields(&backend_route, route, sizeof(route)) == 255);
 
     ++status_revision;
@@ -1275,8 +1270,7 @@ static void test_pending_recovery(void)
 
     /* The reply arrives after the idle check times out. A retry must
      * obtain a fresh answer and leave the uncertain JOB claim intact. */
-    assert(send_pending(&shown, DENEB_COMMAND_VERB_ABORT) == -1);
-    expect_frame(peer, "CHECK_IDLE<{}");
+    CHECK_THEN(send_pending(&shown, DENEB_COMMAND_VERB_ABORT) == -1, expect_frame(peer, "CHECK_IDLE<{}"));
     const char idle[] = "{\"status\":\"ok\",\"message\":\"idle\"}";
     assert(zmq_send(peer, idle, sizeof(idle) - 1, 0) >= 0);
     assert(send_pending(&shown, DENEB_PRINT_REQ_PREPARE) == DENEB_COMMAND_UNCONFIRMED);

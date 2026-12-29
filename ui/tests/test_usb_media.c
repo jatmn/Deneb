@@ -96,8 +96,7 @@ static FILE *mock_info(const char *path, const char *mode)
             FILE *slow = fopen("reply-delay", "r");
             unsigned delay;
             if (slow) {
-                assert(fscanf(slow, "%u", &delay) == 1 && !fclose(slow));
-                usleep(delay * 1000);
+                CHECK_THEN(fscanf(slow, "%u", &delay) == 1 && !fclose(slow), usleep(delay * 1000));
             }
         }
     }
@@ -367,14 +366,12 @@ static void check_slow_replies(unsigned delay_ms, unsigned period_ms)
         assert(current == (round % 2 ? 100 : 101) && late_since < 0 && !late_reply);
         assert(usb_milliseconds() - start < DENEB_USB_TIMEOUT_MS / 2);
     }
-    assert(identity_pid == pid && !retired_identity);
-    set_reply_delay(0);
+    CHECK_THEN(identity_pid == pid && !retired_identity, set_reply_delay(0));
 }
 
 static void resume_identity_reader(pid_t pid)
 {
-    assert(!kill(pid, SIGCONT));
-    await_reply(POLLIN);
+    AFTER_OK(kill(pid, SIGCONT), await_reply(POLLIN));
 }
 
 static void expect_same_reader(pid_t pid, unsigned long long expected)
@@ -424,8 +421,7 @@ static void check_identity_timeout(void)
     await_reply(POLLIN);
     clock_skew_ms += 1000;
     assert(usb_media_lookup(&current) == USB_LOOKUP_READY && current == 100 && !late_reply);
-    assert(identity_pid == pid);
-    set_reply_delay(0);
+    CHECK_THEN(identity_pid == pid, set_reply_delay(0));
 
     /* An answer that waited longer than the limit is stale: the stick was
      * replaced meanwhile. The next lookup must discard that packet and ask
@@ -451,8 +447,7 @@ static void check_identity_timeout(void)
     EXPECT_AFTER(clock_skew_ms += DENEB_USB_TIMEOUT_MS - 1000, usb_media_lookup(&current) == USB_LOOKUP_PENDING);
     usb_media_lookup_end();
     clock_skew_ms += DENEB_USB_TIMEOUT_MS - 1000;
-    assert(usb_media_lookup(&current) == USB_LOOKUP_PENDING && identity_pid == pid);
-    resume_identity_reader(pid);
+    CHECK_THEN(usb_media_lookup(&current) == USB_LOOKUP_PENDING && identity_pid == pid, resume_identity_reader(pid));
     expect_same_reader(pid, 101);
 
     /* A tap wants a reading of its own. With a slow helper a refresh has
@@ -484,8 +479,7 @@ static void check_identity_timeout(void)
     FIXTURE_OUTPUT(siginfo_t info = {0}, !kill(pid, SIGKILL) && !waitid(P_PID, pid, &info, WEXITED | WNOWAIT));
     await_reply(POLLHUP);
     EXPECT_AFTER(current = 100, usb_media_lookup(&current) == USB_LOOKUP_FAILED && !current && identity_fd < 0);
-    assert(!identity_pid && !retired_identity);
-    expect_identity(101);
+    CHECK_THEN(!identity_pid && !retired_identity, expect_identity(101));
     EXPECT_AFTER(pid = identity_pid, pid > 0 && !kill(pid, SIGKILL) && !waitid(P_PID, pid, &info, WEXITED | WNOWAIT));
     EXPECT_AFTER(expect_identity(101), identity_pid > 0 && identity_pid != pid && !retired_identity);
 
@@ -523,20 +517,15 @@ static void check_identity_timeout(void)
      * uses the first one, not with a new helper either. A new search finds
      * it, and so does that screen once its own drive has gone. */
     expect_identity(100);
-    assert(!close(open("earlier", O_CREAT | O_EXCL | O_WRONLY, 0600)));
-    expect_identity_with(100, 100);
+    AFTER_OK(close(open("earlier", O_CREAT | O_EXCL | O_WRONLY, 0600)), expect_identity_with(100, 100));
     stop_identity();
     expect_identity_with(100, 100);
     expect_identity(7);
     expect_identity_with(100, 100);
-    assert(!close(open("absent", O_CREAT | O_EXCL | O_WRONLY, 0600)));
-    expect_identity_with(100, 7);
-    assert(!unlink("absent"));
-    expect_identity_with(7, 7);
-    assert(!unlink("earlier"));
-    expect_identity_with(7, 100);
-    assert(!close(identity_fd));
-    expect_child_exit(identity_pid, 0);
+    AFTER_OK(close(open("absent", O_CREAT | O_EXCL | O_WRONLY, 0600)), expect_identity_with(100, 7));
+    AFTER_OK(unlink("absent"), expect_identity_with(7, 7));
+    AFTER_OK(unlink("earlier"), expect_identity_with(7, 100));
+    AFTER_OK(close(identity_fd), expect_child_exit(identity_pid, 0));
     assert(!chdir("..") && !rmdir(dir));
     alarm(0);
 }
@@ -740,8 +729,7 @@ static void swap_file(void)
     char data[USB_IMPORT_TEXT_MAX];
     int fd = open("wifi.txt", O_RDONLY);
     ssize_t n = fd >= 0 ? read(fd, data, sizeof(data)) : -1;
-    assert(n > 0 && !close(fd) && !rename("wifi.txt", "held.txt"));
-    put("wifi.txt", data, (size_t)n);
+    CHECK_THEN(n > 0 && !close(fd) && !rename("wifi.txt", "held.txt"), put("wifi.txt", data, (size_t)n));
 }
 
 /* Every failed or refused import leaves nothing mounted and no descriptor. */
@@ -816,8 +804,7 @@ static void check_text_import(void)
 
     /* Both network files, read whole through a read-only mount. */
     EXPECT_AFTER(fresh_child(ROOT), read_text("wifi.txt", &reply) == USB_IMPORT_OK && reply.length == sizeof(wifi) - 1);
-    assert(!memcmp(reply.data, wifi, reply.length));
-    expect_unmounted(fds, true);
+    CHECK_THEN(!memcmp(reply.data, wifi, reply.length), expect_unmounted(fds, true));
     expect_text_import("eth.txt", &reply, USB_IMPORT_OK, 14, fds);
 
     check_import_failures(fds, &reply, NULL);
@@ -853,8 +840,7 @@ static void check_text_import(void)
     for (int i = 0; i < 2; ++i) {
         before_open = i ? swap_file : swap_link;
         EXPECT_AFTER(fresh_child(ROOT), read_text("wifi.txt", &reply) == USB_IMPORT_INVALID && !reply.length);
-        assert(!before_open);
-        expect_unmounted(fds, true);
+        CHECK_THEN(!before_open, expect_unmounted(fds, true));
         assert(!unlink("wifi.txt") && !rename("held.txt", "wifi.txt"));
     }
 
@@ -999,8 +985,7 @@ static void check_material_import(void)
     assert(reply.count == USB_IMPORT_MATERIAL_LIMIT && reply.refused == 1 && !material_pending);
 
     /* The entry limit stops the walk and reports it. */
-    assert(!mkdir("crowd", 0700));
-    numbered_files("crowd/%05d", 0, USB_IMPORT_MATERIAL_ENTRIES, 0600, "", 0);
+    AFTER_OK(mkdir("crowd", 0700), numbered_files("crowd/%05d", 0, USB_IMPORT_MATERIAL_ENTRIES, 0600, "", 0));
     EXPECT_AFTER(scan_materials(&reply), reply.refused >= 1);
     expect_unmounted(fds, true);
     import_tree = false;
@@ -1062,8 +1047,7 @@ static void check_material_archives(void)
     EXPECT_AFTER(scan_materials(&reply), reply.count == 2 && !reply.refused);
     const deneb_material_record_t *found = find_record(&reply, GUID_NEW);
     assert(found && found->version == 2 && !strcmp(found->type, "ASA"));
-    assert(find_record(&reply, GUID_B)->version == b->version + 1);
-    expect_unmounted(fds, true);
+    CHECK_THEN(find_record(&reply, GUID_B)->version == b->version + 1, expect_unmounted(fds, true));
 
     /* A print job has its materials in a folder, where the path can be longer
      * than the reader keeps. Its other parts are no profiles, and FAT names can
@@ -1111,8 +1095,7 @@ static void check_material_archives(void)
     off_t last = st.st_size;
     while (last-- && memcmp(bytes + last, "PK\1\2", 4))
         ;
-    assert(last > 0 && pwrite(fd, "XX", 2, last) == 2);
-    check_archive_members(fd, 7, -1, false);
+    CHECK_THEN(last > 0 && pwrite(fd, "XX", 2, last) == 2, check_archive_members(fd, 7, -1, false));
     assert(!close(fd));
 
     import_tree = false;

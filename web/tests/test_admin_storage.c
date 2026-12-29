@@ -72,8 +72,7 @@ static void inspect(const char *selection, int expected)
     acquisitions = 0;
     EXPECT_AFTER(api_admin_inspect(&req, &resp), resp.admin_action == ADMIN_INSPECT && !acquisitions);
     EXPECT_AFTER(stored_files(&resp), acquisitions == 1 && volume < 0 && resp.status_code == expected);
-    assert(resp.body && !!strstr(resp.body, "nozzle_mm") == (expected == 200));
-    free(resp.body);
+    CHECK_THEN(resp.body && !!strstr(resp.body, "nozzle_mm") == (expected == 200), free(resp.body));
 }
 
 static void select_file(http_response_t *resp)
@@ -112,8 +111,7 @@ static void check_files(void)
     EXPECT_AFTER(strcpy(saved.storage.filename, "./part.gcode"), !api_upload_spool_reprint_current(&saved));
     EXPECT_AFTER(strcpy(saved.storage.filename, "part.gcode"), api_upload_spool_reprint_current(&saved));
     int writer = open(DENEB_PRINT_JOB_SPOOL_NAME, O_RDONLY | O_DIRECTORY);
-    assert(writer >= 0 && flock(writer, LOCK_EX | LOCK_NB));
-    inspect(resp.file_request, 503);
+    CHECK_THEN(writer >= 0 && flock(writer, LOCK_EX | LOCK_NB), inspect(resp.file_request, 503));
     EXPECT_AFTER(api_print_job_release_upload(&saved), !flock(writer, LOCK_EX | LOCK_NB) && !close(writer));
     during_read = READ_ERROR;
     inspect(resp.file_request, 503);
@@ -178,8 +176,7 @@ static void check_storage(unsigned blocks, const char *expected)
         resp.status_code == 200 && !strcmp(resp.body, expected),
         resp.status_code == 503 && !strstr(resp.body, "free_bytes"));
     char *named = fixture_text(64, "\"outcome\":\"rejected\",\"reason\":\"%s\"}", reason ? reason : "");
-    assert(!strstr(resp.body, "reason") == !reason && (!reason || strstr(resp.body, named)));
-    free(resp.body);
+    CHECK_THEN(!strstr(resp.body, "reason") == !reason && (!reason || strstr(resp.body, named)), free(resp.body));
 }
 
 static printer_state_t live;

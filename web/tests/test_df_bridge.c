@@ -47,8 +47,7 @@ static void publish(void *pub, const char *action, const char *target,
 {
     FIXTURE_OUTPUT(mp_buf_t key = {0}, mp_encode_key(&key, 0, action, "digitalfactory", target) == 0);
     assert(zmq_send(pub, key.buf, key.len, ZMQ_SNDMORE) == (int)key.len);
-    assert(zmq_send(pub, data, size, 0) == (int)size);
-    free(key.buf);
+    CHECK_THEN(zmq_send(pub, data, size, 0) == (int)size, free(key.buf));
 }
 
 static void test_action_messages(void)

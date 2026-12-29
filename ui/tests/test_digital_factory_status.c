@@ -151,8 +151,7 @@ static void check_stale_connected_report(void)
     assert(digital_factory_link_live());
 
     /* That report still confirms an earlier request that timed out. */
-    assert(!mkdir(DF_CONNECT_FAILED, 0700));
-    release_live_report();
+    AFTER_OK(mkdir(DF_CONNECT_FAILED, 0700), release_live_report());
     expect_status(tick += DF_BINDING_REFRESH_MS, true, true, connected, lookups + 1);
     assert(access(DF_CONNECT_FAILED, F_OK));
     EXPECT_RESULT(digital_factory_link_live(), 0, label_reads(connect_label, "Retry connection"));
@@ -257,8 +256,7 @@ int main(int argc, char **argv)
     expect_status(10000, true, true, offline, 2);
 
     /* Keep the offline status unchanged when the binding is removed. */
-    assert(unlink("binding") == 0);
-    expect_status(14000, true, true, offline, 2);
+    AFTER_OK(unlink("binding"), expect_status(14000, true, true, offline, 2));
     expect_status(15000, true, false, offline, 3);
     assert(unlink(DF_STATUS_FILE) == 0);
     write_file("binding", "bound");
@@ -289,8 +287,7 @@ int main(int argc, char **argv)
 
     assert(unlink("binding") == 0);
     write_file(DF_STATUS_FILE, "state=disconnected\n");
-    assert(rmdir(DF_LOCK_DIR) == 0);
-    expect_status(28000, true, false, offline, 8);
+    AFTER_OK(rmdir(DF_LOCK_DIR), expect_status(28000, true, false, offline, 8));
 
     /* A shell launch failure cannot strand a lock or a pending status. */
     write_live_report();

@@ -4,6 +4,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const {inject} = require('./service_fixture.cjs');
 const loadScripts = require('./load_scripts.cjs');
 const {delayedRequest, nextTurn, expectSettled, expectSequence, expectMatch} = loadScripts;
 
@@ -133,8 +134,7 @@ module.exports = async function checkNotices(root, request, web, token) {
     card = fields['jobs-notices'] = {};
     await refresh('a new card must not offer the same dismissal');
     // A pre-dismissal status frame can arrive after the command reply.
-    fs.writeFileSync(file('queued-interruption'), '');
-    await refresh('a queued frame must not restore the dismissed record');
+    await inject(root, 'queued-interruption', () => refresh('a queued frame must not restore the dismissed record'));
     fs.unlinkSync(print);
     await refresh('the dismissed record is gone but status is still catching up');
     saveUpdate('2.2');
@@ -149,8 +149,7 @@ module.exports = async function checkNotices(root, request, web, token) {
     expectSettled(await rows[1].onclick(), () => writes.length, 6);
 
     async function unreadableInterruption(count) {
-        fs.writeFileSync(file('interrupted'), '');
-        expectSequence(await refresh(), () => rows.map(el => el.tag), ['p']);
+        expectSequence(await inject(root, 'interrupted', refresh), () => rows.map(el => el.tag), ['p']);
         assert.match(rows[0].textContent, /interrupted\n.*microSD/);
         assert.equal(writes.length, count);
     }
@@ -159,8 +158,7 @@ module.exports = async function checkNotices(root, request, web, token) {
     fs.unlinkSync(file('interrupted'));
     fs.unlinkSync(print);
     fs.unlinkSync(file('queued-interruption'));
-    fs.writeFileSync(file('next-interruption'), '');
-    await unreadableInterruption(6);
+    await inject(root, 'next-interruption', () => unreadableInterruption(6));
 
     // An observed clear also retires the dismissal, even if the fixture
     // reuses the same status timestamp.

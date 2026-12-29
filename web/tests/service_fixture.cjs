@@ -136,6 +136,12 @@ function expectJson(reply, status, message) {
     return JSON.parse(expectStatus(reply, status, message).data);
 }
 
+function privateResult(reply, status, message) {
+    expectStatus(reply, status, message);
+    assert.match(reply.headers['cache-control'], /no-store/);
+    return JSON.parse(reply.data);
+}
+
 // Raw replies for the local API, UTF-8 for the tracked proxy. A split
 // upload must not start its response deadline until its last write.
 function startReply(options, timeout, message, {trackSocket, encoding} = {}) {
@@ -182,7 +188,7 @@ function reportFailure(error) {
 }
 
 module.exports = {
-    reportFailure, expectFields, expectJson, expectReplies, expectStatus,
+    reportFailure, expectFields, expectJson, expectReplies, expectStatus, privateResult,
     fixtureRoot, consumeText, writeFixture, inject, countDescriptors, listenLocal, unusedPort, withFileSync, pollEvery,
     signalExit, startService, stopService, startReply, localReply, previewCertificate
 };

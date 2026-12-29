@@ -114,12 +114,10 @@ static void test_http_wait(void)
     EXPECT_FLAG(len > sizeof(sa_family_t) + 1 && len <= sizeof(addr), true, addr.sun_path[0] == '\0');
     assert(listen(listen_fd, 1) == 0);
     int extra = socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0);
-    assert(extra >= 0 && connect(extra, (struct sockaddr *)&addr, len) == 0);
-    handle_accept();
+    CHECK_THEN(extra >= 0 && connect(extra, (struct sockaddr *)&addr, len) == 0, handle_accept());
     FIXTURE_OUTPUT(char response[128] = {0}, read(extra, response, sizeof(response) - 1) > 0);
     assert(!strcmp(response, "HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"));
-    assert(read(extra, response, sizeof(response)) == 0);
-    close(extra);
+    CHECK_THEN(read(extra, response, sizeof(response)) == 0, close(extra));
     close(listen_fd);
     EXPECT_AFTER(listen_fd = -1, next_wait_ms(now, -1) == 50);
     EXPECT_AFTER(expire_http(now + 49), waiting_count == MAX_PENDING_HTTP);
@@ -127,8 +125,7 @@ static void test_http_wait(void)
     assert(next_wait_ms(now + 50, -1) == 50);
     EXPECT_AFTER(expire_http(now + 100), !waiting_count && next_wait_ms(now + 100, -1) == -1);
     for (int i = 0; i < MAX_PENDING_HTTP; ++i) {
-        assert(fcntl(peers[i][0], F_GETFD) == -1 && errno == EBADF);
-        close(peers[i][1]);
+        CHECK_THEN(fcntl(peers[i][0], F_GETFD) == -1 && errno == EBADF, close(peers[i][1]));
     }
 }
 
@@ -174,8 +171,7 @@ int main(void)
     }
     assert(sse_client_count == MAX_SSE_CLIENTS);
     /* An over-capacity connection must have no unowned server descriptor. */
-    assert(fcntl(peers[MAX_SSE_CLIENTS][0], F_GETFD) == -1 && errno == EBADF);
-    close(peers[MAX_SSE_CLIENTS][1]);
+    CHECK_THEN(fcntl(peers[MAX_SSE_CLIENTS][0], F_GETFD) == -1 && errno == EBADF, close(peers[MAX_SSE_CLIENTS][1]));
 
     EXPECT_AFTER(INPUT_STEP(now, monotonic_ms(), sse_push_status(now)), snapshot_requests == 1);
     assert_event(peers[0][1], status_event);
@@ -215,16 +211,14 @@ int main(void)
     assert(errno == EAGAIN || errno == EWOULDBLOCK);
     ++status_revision;
     EXPECT_AFTER(sse_push_status(now + SSE_PUSH_INTERVAL_MS), sse_client_count == 0);
-    assert(fcntl(slow[0], F_GETFD) == -1 && errno == EBADF);
-    close(slow[1]);
+    CHECK_THEN(fcntl(slow[0], F_GETFD) == -1 && errno == EBADF, close(slow[1]));
 
     /* A failed snapshot cannot extend a dashboard's last good reading. */
     FIXTURE_SOCKET_PAIR(stale, SOCK_STREAM);
     sse_register_client(stale[0], status_revision);
     status_event[0] = '\0';
     EXPECT_AFTER(sse_push_status(now + SSE_PUSH_INTERVAL_MS + SSE_KEEPALIVE_MS), sse_client_count == 0);
-    assert(recv(stale[1], fill, 1, MSG_DONTWAIT) == 0);
-    close(stale[1]);
+    CHECK_THEN(recv(stale[1], fill, 1, MSG_DONTWAIT) == 0, close(stale[1]));
 
     char path[108], lock[116];
     snprintf(path, sizeof(path), "%s/api-%ld.sock", getenv("TMPDIR") ? getenv("TMPDIR") : "/tmp", (long)getpid());

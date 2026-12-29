@@ -41,8 +41,7 @@ static void wait_readback(int expected, bool warning)
     lv_obj_t *off = button(jobs ? "job_warnings.warn" : "diagnostics.off");
     lv_obj_t *on = button(jobs ? "job_warnings.reject" : "diagnostics.on");
     STEP_WHILE(1000, lv_obj_is_disabled(on), tick_after_worker(1000, 101));
-    assert(!lv_obj_is_disabled(on) && !lv_obj_is_disabled(off));
-    lv_obj_update_layout(on);
+    CHECK_THEN(!lv_obj_is_disabled(on) && !lv_obj_is_disabled(off), lv_obj_update_layout(on));
     visible(off);
     EXPECT_AFTER(visible(on), lv_obj_is_checked(off) == (expected == 0));
     EXPECT_FLAG(lv_obj_is_checked(on), (expected == 1), (find_label(off, LV_SYMBOL_OK) != NULL) == (expected == 0));
@@ -120,8 +119,7 @@ static void check_preference(const char *key, const char *hint, const char *lock
     visible(active_label(hint));
     int held = checked_fd(deneb_background_action_exclusive(lock));
     choose_and_check(on, 0, true);
-    assert(!close(held));
-    choose_and_check(on, 1, false);
+    AFTER_OK(close(held), choose_and_check(on, 1, false));
     if (other_sound_enabled)
         assert(other_sound_enabled() == 0);
     else
@@ -139,8 +137,7 @@ int main(int argc, char **argv)
     assert(!mkdir("tmp", 0700) && !mkdir("etc", 0700) && !mkdir("etc/deneb", 0700));
     lv_display_t *display = create_panel();
     setup_test_display(display, finish_frame);
-    assert(!locale_init("en"));
-    open_test_screen(&screen_settings);
+    AFTER_OK(locale_init("en"), open_test_screen(&screen_settings));
     EXPECT_SCREEN(open_and_check("settings.startup_sound", 0), access(STARTUP, F_OK));
     screen_mgr_pop();
     EXPECT_SCREEN(open_and_check("settings.touch_sound", 0), !writes && access(RECORD, F_OK));
@@ -172,10 +169,8 @@ int main(int argc, char **argv)
     put(STARTUP, "1\nX");
     open_and_check("settings.startup_sound", -1);
     choose_and_check("diagnostics.off", 0, false);
-    assert(!unlink(STARTUP) && !symlink("touch-sound", STARTUP));
-    choose_and_check("diagnostics.on", -1, true);
-    assert(!unlink(STARTUP) && deneb_touch_sound_enabled() == 0);
-    screen_mgr_pop();
+    CHECK_THEN(!unlink(STARTUP) && !symlink("touch-sound", STARTUP), choose_and_check("diagnostics.on", -1, true));
+    CHECK_AND_POP(!unlink(STARTUP) && deneb_touch_sound_enabled() == 0);
 
     open_and_check("settings.job_warnings", 1);
     lock = checked_fd(deneb_background_action_exclusive("tmp/deneb-maintenance.lock"));

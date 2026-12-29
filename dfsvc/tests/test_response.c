@@ -133,8 +133,7 @@ static void test_local_http(void)
     assert(local_api_request("GET", STATUS, NULL, out, 1) == 204 && !out[0]);
     EXPECT_RESULT(local_api_request("GET", STATUS, NULL, out, 8), 200, strcmp(out, "1234567") == 0);
     assert(local_api_request("GET", STATUS, NULL, out, 8) == -1 && !out[0]);
-    assert(local_api_request("GET", STATUS, NULL, out, sizeof(out)) == -1 && !out[0]);
-    finish_replies(pid);
+    CHECK_THEN(local_api_request("GET", STATUS, NULL, out, sizeof(out)) == -1 && !out[0], finish_replies(pid));
 }
 
 static void test_coalesced_reply(bool close_writer)
@@ -173,8 +172,7 @@ static void status_reply(char out[static 8192], const char *printers, const char
     if (fallback)
         replies[count++] = (local_reply_t){"GET", STATUS, jobs ? 200 : 503, fallback, 0, false};
     pid_t pid = serve_replies(replies, count);
-    assert(build_status_response(out, 8192));
-    finish_replies(pid);
+    CHECK_THEN(build_status_response(out, 8192), finish_replies(pid));
 }
 
 static void test_status_json(void)
@@ -221,8 +219,7 @@ static void test_plate_removal(void)
     assert(!df_printer_is_idle());
     assert(!df_printer_is_idle());
     assert(df_printer_is_idle());
-    assert(df_printer_is_idle());
-    finish_replies(pid);
+    CHECK_THEN(df_printer_is_idle(), finish_replies(pid));
 }
 
 static void install_command(const char *name, const char *script)
@@ -273,8 +270,7 @@ static int fixture_ssl_write(mbedtls_ssl_context *ssl STUB_UNUSED, const unsigne
     size_t count = len < 13 ? len : 13;
     if (count > fail_after - capture_size)
         count = fail_after - capture_size;
-    assert(count <= sizeof(captured) - capture_size);
-    memcpy(captured + capture_size, buf, count);
+    CHECK_THEN(count <= sizeof(captured) - capture_size, memcpy(captured + capture_size, buf, count));
     capture_size += count;
     return (int)count;
 }
@@ -293,8 +289,7 @@ static void test_transfer_lifetime(void)
 {
     FIXTURE_CHILD(pid) {
         report_transfer(DENEB_DF_TRANSFER_RECEIVING);
-        assert(deneb_df_transfer_read() == DENEB_DF_TRANSFER_RECEIVING);
-        _exit(0); /* No normal shutdown. */
+        CHECK_THEN(deneb_df_transfer_read() == DENEB_DF_TRANSFER_RECEIVING, _exit(0)); /* No normal shutdown. */
     }
     EXPECT_AFTER(expect_child_exit(pid, 0), deneb_df_transfer_read() == DENEB_DF_TRANSFER_NONE);
     int fd = open(DENEB_DF_TRANSFER_FILE, O_WRONLY | O_CLOEXEC);

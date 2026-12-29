@@ -252,8 +252,7 @@ static void history_tests(const deneb_print_history_entry_t *entry)
     EXPECT_AFTER(change = SWAP_FILE, deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, entry) < 0);
     assert(change == NORMAL && !readers);
     EXPECT_AFTER(check_file(HISTORY, "[]"), !unlink(HISTORY) && !rename("saved", HISTORY));
-    assert(!deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, entry));
-    find_one(CORRUPT "*");
+    AFTER_OK(deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, entry), find_one(CORRUPT "*"));
     EXPECT_PATH_INFO(changed_path, st, st.st_size == DENEB_PRINT_HISTORY_MAX_BYTES + 1);
     assert(!unlink(changed_path) && !unlink(HISTORY));
 
@@ -279,8 +278,7 @@ static void history_tests(const deneb_print_history_entry_t *entry)
     assert(!deneb_print_history_read_default_array_or_empty(out, sizeof(out)));
     assert(!deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, entry));
     EXPECT_AFTER(history_slots(CORRUPT, "", true), !deneb_print_history_read_default_array_or_empty(out, sizeof(out)));
-    assert(!unlink(HISTORY));
-    put_text(HISTORY, "wx", "malformed");
+    AFTER_OK(unlink(HISTORY), put_text(HISTORY, "wx", "malformed"));
     int both = DENEB_HISTORY_BLOCKED | DENEB_HISTORY_UNAVAILABLE;
     assert(deneb_print_history_read_default_array_or_empty(out, sizeof(out)) == both);
     assert(!truncate(HISTORY, DENEB_PRINT_HISTORY_MAX_BYTES + 1));
@@ -341,8 +339,7 @@ static void catalog_response_tests(void)
         FIXTURE_OUTPUT(char headers[1024], !readers && api_http_serialize_headers(&resp, headers, sizeof(headers)) > 0);
         assert(resp.body && resp.body_len == strlen(resp.body));
         if (lease_error == DENEB_SD_LEASE_READ_ONLY) {
-            assert(resp.status_code == 200);
-            check_builtin_list(resp.body);
+            CHECK_THEN(resp.status_code == 200, check_builtin_list(resp.body));
             assert(strstr(headers, "\r\nX-Deneb-Material-Catalog: stock-only\r\n"));
         } else {
             assert(!strstr(headers, "X-Deneb-Material-Catalog:"));
@@ -479,8 +476,7 @@ static void profile_quota_tests(void)
 static void profile_publication_tests(void)
 {
     fail_sync = 1; /* temporary file */
-    assert(save_profile(3) < 0 && !fail_sync);
-    check_file(RECORD, "{\"guid\":\"" GUID "\",\"version\":2}");
+    CHECK_THEN(save_profile(3) < 0 && !fail_sync, check_file(RECORD, "{\"guid\":\"" GUID "\",\"version\":2}"));
     fail_sync = 2; /* catalog directory */
     assert(save_profile(3) == DENEB_MATERIAL_UNCONFIRMED && !fail_sync);
     check_file(RECORD, "{\"guid\":\"" GUID "\",\"version\":3}");
@@ -535,8 +531,7 @@ static void profile_version_tests(void)
     assert(!deneb_material_catalog_lookup(GUID, &saved));
     assert(!strcmp(saved.guid, ALIAS_GUID) && saved.version == 1 && !saved.brand[0]);
     assert(!save_profile(2) && fixture_missing(RECORD));
-    assert(save_profile(1) < 0);
-    check_file(alias, "{\"guid\":\"" ALIAS_GUID "\",\"version\":2}");
+    CHECK_THEN(save_profile(1) < 0, check_file(alias, "{\"guid\":\"" ALIAS_GUID "\",\"version\":2}"));
     assert(!unlink(alias) && !save_profile(2));
 }
 
@@ -553,8 +548,7 @@ int main(void)
     EXPECT_AFTER(ready = true, deneb_print_history_append_entry("other", &entry));
     leased_history_tests(&entry);
     assert(!deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, &entry));
-    assert(!save_profile(1));
-    catalog_response_tests();
+    CHECK_THEN(!save_profile(1), catalog_response_tests());
     entry.name = "next.gcode";
     EXPECT_AFTER(removed = true, deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, &entry));
     assert(access(HISTORY ".tmp", F_OK) && save_profile(2));

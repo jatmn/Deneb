@@ -263,8 +263,7 @@ int main(void)
 {
     char *tmp = fixture_workdir("./marker");
     shared = mmap(NULL, sizeof(*shared), PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
-    assert(shared != MAP_FAILED);
-    atomic_store(&shared->startable, 1);
+    CHECK_THEN(shared != MAP_FAILED, atomic_store(&shared->startable, 1));
     const char *dirs[] = {"card", DENEB_PRINT_JOB_SPOOL_DIR, "dev", "tmp", "etc", "etc/deneb", "sys",
                           "sys/class", "sys/class/block", SYS, SYS "/device", SYS "/mmcblk0p1"};
     umask(077);
@@ -299,8 +298,7 @@ int main(void)
      * the finished upload stays on the card for another start. */
     EXPECT_AFTER(job_delay_ms = STUCK_MS, upload(true, "201", NULL) == JOB_REFUSED && !access(JOB, F_OK));
     EXPECT_STRING(shared->error, "storage unavailable or maintenance active", atomic_load(&shared->startable));
-    assert(deneb_pending_job_file_state_default() == DENEB_PENDING_JOB_ABSENT);
-    forget_job();
+    CHECK_THEN(deneb_pending_job_file_state_default() == DENEB_PENDING_JOB_ABSENT, forget_job());
 
     /* Another card in the slot after publication starts nothing. */
     job_delay_ms = 0;

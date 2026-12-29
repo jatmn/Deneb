@@ -309,8 +309,7 @@ static void test_notice_replacement(enum successor next)
     }
     if (next == INTERRUPT_AGAIN) {
         /* Power is lost again. History works after the restart. */
-        assert(!rmdir(DENEB_HISTORY_NAME));
-        start_idle(&t, &status, 1700002000);
+        AFTER_OK(rmdir(DENEB_HISTORY_NAME), start_idle(&t, &status, 1700002000));
         assert(t.notice && !t.history_pending && !strcmp(t.interrupted.file, "next.gcode"));
         assert(count(DENEB_HISTORY_NAME, "\"state\":\"interrupted\"") == 2);
         assert(count(DENEB_HISTORY_NAME, "boat \\\"v2\\\".gcode") == 1);
@@ -329,8 +328,7 @@ static void test_notice_replacement(enum successor next)
 
     EXPECT_RECORD(DENEB_PRINT_RECORD_INTERRUPTED, r, !r.history_saved);
 
-    assert(!rmdir(DENEB_HISTORY_NAME));
-    settle(&t, &status, 47999, 1700001047);
+    AFTER_OK(rmdir(DENEB_HISTORY_NAME), settle(&t, &status, 47999, 1700001047));
     assert(t.history_pending && !count(DENEB_HISTORY_NAME, DENEB_PRINT_RECORD_STATE));
     settle(&t, &status, 48000, 1700001048);
     assert(!t.history_pending && !t.notice && !exists(DENEB_PRINT_RECORD_INTERRUPTED));
@@ -382,8 +380,7 @@ static void test_history_retry(bool failed_revert)
         /* Another notice's memory never forces an append. */
         deneb_print_record_t other = first;
         snprintf(other.uuid, sizeof(other.uuid), "%s", "other");
-        assert(!deneb_print_record_save(dir, DENEB_PRINT_RECORD_INTERRUPTED, &r));
-        expect_saved(dir, &r, &other);
+        AFTER_OK(deneb_print_record_save(dir, DENEB_PRINT_RECORD_INTERRUPTED, &r), expect_saved(dir, &r, &other));
     } else {
         /* A crash right after the mark looks the same: no second append. */
         deneb_print_record_tracker_t t;
@@ -464,8 +461,7 @@ static void test_slow_card(void)
         else if (event == 2)
             printing(&status, "next.gcode", "33333333-2222-4333-8aaa-bbbbbbbbbbbb", 1000, 990);
         deneb_print_record_tracker_poll(&t, &status, 4000, 1700000003);
-        assert(t.tracking == (event != 1) && t.pass && !exists(DENEB_PRINT_RECORD_ACTIVE));
-        end_slow_card();
+        CHECK_THEN(t.tracking == (event != 1) && t.pass && !exists(DENEB_PRINT_RECORD_ACTIVE), end_slow_card());
         EXPECT_AFTER(settle(&t, &status, 5000, 1700000004), !t.dirty && !t.clear_pending);
         if (event == 1) {
             assert(!exists(DENEB_PRINT_RECORD_ACTIVE));
@@ -488,8 +484,7 @@ static void test_slow_card(void)
             atomic_store(&slow_card, true);
         if (event) {
             settle(&t, &status, 1000, 1700001000);
-            assert(t.notice && t.history_pending && !rmdir(DENEB_HISTORY_NAME));
-            atomic_store(&slow_card, true);
+            CHECK_THEN(t.notice && t.history_pending && !rmdir(DENEB_HISTORY_NAME), atomic_store(&slow_card, true));
             deneb_print_record_tracker_poll(&t, &status, 17000, 1700001016);
         } else {
             deneb_print_record_tracker_poll(&t, &status, 1000, 1700001000);
@@ -540,8 +535,7 @@ static void test_slow_recovery(void)
         assert(t.moved && !exists(DENEB_PRINT_RECORD_ACTIVE));
         assert(t.history_pending == refused && exists(DENEB_PRINT_RECORD_INTERRUPTED) == refused);
         if (refused) {
-            assert(!rmdir(DENEB_HISTORY_NAME));
-            settle(&t, &status, t.history_next_ms, 1700001020);
+            AFTER_OK(rmdir(DENEB_HISTORY_NAME), settle(&t, &status, t.history_next_ms, 1700001020));
         }
         assert(!t.notice && !t.history_pending && !t.dismiss_pending);
         assert(!exists(DENEB_PRINT_RECORD_INTERRUPTED));
@@ -729,8 +723,7 @@ static void test_service_sends_nothing(bool reviewed)
     assert(!svc.job_active && !svc.gcode_queue_active && !svc.gcode_queue_count);
     assert(!svc.heater_wait.active && !svc.abort_cleanup_pending && !svc.finish_cleanup_pending);
     assert(svc.status.bed_t_set == 0.0f && svc.status.head_t_set == 0.0f);
-    assert(svc.serial.fd < 0 && !svc.serial_ready);
-    deneb_print_service_close(&svc);
+    CHECK_THEN(svc.serial.fd < 0 && !svc.serial_ready, deneb_print_service_close(&svc));
 }
 
 int main(void)

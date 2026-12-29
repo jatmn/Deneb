@@ -68,8 +68,7 @@ static void check_slow_page(void)
     CHECK_DURING_WAIT(!atomic_load(&entered), 1000, now_ms() < deadline);
     /* The UI can still refresh, leave and reopen Print during fstatat.
      * Only the new first page can be published when the read returns. */
-    assert(!poll_device_page(&notice) && !file_entries && !file_count);
-    discard_device_page();
+    CHECK_THEN(!poll_device_page(&notice) && !file_entries && !file_count, discard_device_page());
     file_offset = 0;
     EXPECT_AFTER(queue_device_page(true), !poll_device_page(&notice) && device_queued && device_running);
     EXPECT_AFTER(atomic_store(&pause_read, false), !finish_page() && file_count == MAX_FILES && more_files);
@@ -103,8 +102,7 @@ static void check_file_sources(void)
     numbered_files(jobs, 0, MAX_FILES, 0666, "", 0);
     assert(!scan_device_files(true) && file_count == MAX_FILES && !more_files);
     numbered_files(jobs, MAX_FILES, MAX_FILES + 1, 0666, "", 0);
-    assert(!scan_device_files(true) && file_count == MAX_FILES && more_files);
-    check_slow_page();
+    CHECK_THEN(!scan_device_files(true) && file_count == MAX_FILES && more_files, check_slow_page());
     print_file_entry_t first[MAX_FILES];
     memcpy(first, file_entries, sizeof(first));
     file_offset = MAX_FILES;

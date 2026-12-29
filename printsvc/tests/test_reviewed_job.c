@@ -590,8 +590,7 @@ static void check_interrupted_upload(void)
             EXPECT_AFTER(settle_record(3000, 1700000120), deneb_pending_job_file_has_pending_default());
         }
         upload.tracker = other.tracker;
-        assert(!deneb_pending_job_file_clear_default());
-        restart_service();
+        AFTER_OK(deneb_pending_job_file_clear_default(), restart_service());
     }
     assert(!unlink(DENEB_PENDING_JOB_PATH ".lock"));
     unlink(DENEB_PRINT_RECORD_INTERRUPTED);
@@ -636,8 +635,7 @@ static void check_thumbnails(void)
     EXPECT_ACCEPTED(&svc, job, reply, svc.job_check && fixture_missing(active));
     EXPECT_AFTER(svc.status.head_t_set = 175, finish_check() < 0 && !svc.job_active && extracts == 3);
     assert(fixture_missing(staged));
-    assert(fixture_missing(active));
-    reset_service();
+    CHECK_THEN(fixture_missing(active), reset_service());
 
     /* A small file without an image still starts and leaves no stage. */
     EXPECT_AFTER(fixture(1), !rename("sample.gcode", "sample.ufp"));
@@ -645,8 +643,7 @@ static void check_thumbnails(void)
     EXPECT_AFTER(staged[0] = 0, accepted(job) && svc.job_active && svc.status.time_total == 42);
     EXPECT_FLAG(staged[0] && fixture_missing(staged), true, fixture_missing(active));
     no_thumbnail = 0;
-    assert(!unlink("sample.ufp"));
-    reset_service();
+    AFTER_OK(unlink("sample.ufp"), reset_service());
 }
 
 static void check_plate(void)
@@ -679,12 +676,10 @@ static void check_plate(void)
     assert(state.plate_id == token && !strcmp(state.plate_job_uuid, svc.status.uuid));
     EXPECT_FLAG(state.uuid[0], false, IPC_REPLY(&svc, clear, reply) < 0);
     EXPECT_ACCEPTED(&svc, "ABORT<{}", reply, !svc.job_active && svc.status.plate_id == token);
-    assert(!svc.status.uuid[0] && !strcmp(svc.status.plate_job_uuid, state.plate_job_uuid));
-    refuse(job);
+    CHECK_THEN(!svc.status.uuid[0] && !strcmp(svc.status.plate_job_uuid, state.plate_job_uuid), refuse(job));
     /* Simulate a separate service that has lost all in-memory state. */
     EXPECT_AFTER(reset_service(), deneb_plate_restore(&svc, "settings"));
-    assert(svc.status.plate_id && svc.status.plate_id != token);
-    refuse(clear);
+    CHECK_THEN(svc.status.plate_id && svc.status.plate_id != token, refuse(clear));
     refuse("PLATE_CLEAR<{}");
     refuse("PLATE_CLEAR<{\"id\":\"18446744073709551616\"}");
     refuse("PLATE_CLEAR<{\"id\":\"01\"}");
@@ -700,8 +695,7 @@ static void check_plate(void)
     assert(!svc.flow.sent_count);
     EXPECT_AFTER(ROUND_TRIP_STATUS(svc.status, payload, state, retained, 43), !state.plate_id);
     EXPECT_AFTER(fixture(1), accepted(job) && svc.status.plate_id);
-    assert(!IPC_REPLY(&svc, "ABORT<{}", reply));
-    refuse(clear);
+    AFTER_OK(IPC_REPLY(&svc, "ABORT<{}", reply), refuse(clear));
     deneb_print_service_close(&svc);
     CLEAN_PATHS({unlink, "settings/plate-occupied"}, {rmdir, "settings"}, {unlink, "sample.gcode"});
     deneb_print_service_init(&svc);
@@ -736,10 +730,8 @@ static void check_policy_retry(int deferred)
     char frame[512];
     EXPECT_AFTER(review_sample(frame), accepted(frame) && svc.job_active && svc.status.error.code == DENEB_ERROR_NONE);
     /* A corrected file may start before the old notice is dismissed. */
-    assert(!observe().file_refusal_id);
-    check_ack_reply(previous, DENEB_COMMAND_STALE);
-    assert(svc.job_active && svc.status.error.code == DENEB_ERROR_NONE);
-    reset_service();
+    CHECK_THEN(!observe().file_refusal_id, check_ack_reply(previous, DENEB_COMMAND_STALE));
+    CHECK_THEN(svc.job_active && svc.status.error.code == DENEB_ERROR_NONE, reset_service());
     assert(!unlinkat(root, "reject-job-warnings", 0) && !close(root));
 }
 
@@ -818,8 +810,7 @@ static void check_admission(void)
     fixture(1);
     int root = open(settings, O_DIRECTORY | O_RDONLY);
     assert(root >= 0 && !deneb_record_file_write(root, setting, "0", 1));
-    assert(deneb_reject_job_warnings() == -1);
-    expect_refusal(job, "job policy refused M105 on line 2");
+    CHECK_THEN(deneb_reject_job_warnings() == -1, expect_refusal(job, "job policy refused M105 on line 2"));
     /* Following the link would admit the job. Keep the Warn bytes valid. */
     assert(deneb_set_reject_job_warnings(false) && deneb_reject_job_warnings() == 0);
     assert(!renameat(root, setting, root, "warn"));
@@ -833,8 +824,7 @@ static void check_admission(void)
         EXPECT_WHEN(explicit_off, deneb_set_reject_job_warnings(false));
         assert(deneb_reject_job_warnings() == 0);
         svc.job_policy_dir = settings;
-        assert(accepted(job) && svc.job_active && strstr(svc.status.job_warning, "M105"));
-        reset_service();
+        CHECK_THEN(accepted(job) && svc.job_active && strstr(svc.status.job_warning, "M105"), reset_service());
     }
     EXPECT_AFTER(svc.job_policy_dir = settings, deneb_set_reject_job_warnings(true) && deneb_reject_job_warnings() == 1);
 
@@ -888,8 +878,7 @@ static void check_admission(void)
 
     /* A fresh check can start while the pipe is still open and empty. Nothing
      * is sent for a job refused then, so its plate needs no confirmation. */
-    assert(!mkdir("settings", 0700) && deneb_plate_restore(&svc, "settings"));
-    restart(job);
+    CHECK_THEN(!mkdir("settings", 0700) && deneb_plate_restore(&svc, "settings"), restart(job));
     EXPECT_RESULT(finish_check(), 0, svc.status.plate_id && !access("settings/plate-occupied", F_OK));
     assert(!close(stalled[0]) && !close(stalled[1]));
     EXPECT_AFTER(contend_after_stat = 1, deneb_print_service_poll_job(&svc) < 0);
@@ -1037,8 +1026,7 @@ static void check_saved_job(void)
     assert(storage_enroll);
     snprintf(path, sizeof(path), DENEB_PRINT_JOB_SPOOL_NAME "/%s", name);
     assert(!deneb_print_job_file_spool_path(name, published, sizeof(published)));
-    assert(!mkdir(DENEB_PRINT_JOB_SPOOL_NAME, 0700));
-    fixture(1);
+    AFTER_OK(mkdir(DENEB_PRINT_JOB_SPOOL_NAME, 0700), fixture(1));
     assert(!rename("sample.gcode", path));
     int fd = open(path, O_RDONLY);
     char frame[512], token[65], reply[256], line[64];
@@ -1102,13 +1090,10 @@ int main(void)
     mask_times = 1;
     fixture(2);
     refuse(frame); /* Same inode, size and timestamps. */
-    assert(!rename("sample.gcode", "old.gcode"));
-    fixture(1);
+    AFTER_OK(rename("sample.gcode", "old.gcode"), fixture(1));
     refuse(frame); /* New regular file with identical bytes. */
-    assert(!unlink("sample.gcode") && !symlink("old.gcode", "sample.gcode"));
-    refuse(frame);
-    assert(!unlink("sample.gcode") && !mkfifo("sample.gcode", 0600));
-    refuse(frame);
+    CHECK_THEN(!unlink("sample.gcode") && !symlink("old.gcode", "sample.gcode"), refuse(frame));
+    CHECK_THEN(!unlink("sample.gcode") && !mkfifo("sample.gcode", 0600), refuse(frame));
     assert(!unlink("sample.gcode") && !close(fd));
 
     mask_times = 0;
@@ -1122,8 +1107,7 @@ int main(void)
     strcpy(svc.status.job_material, "PETG");
     EXPECT_ACCEPTED(&svc, frame, reply,
                     svc.job_check && !svc.status.job_warning[0] && !svc.status.job_material[0]);
-    assert(!finish_check() && svc.job_active && !svc.status.job_material[0]);
-    reset_service();
+    CHECK_THEN(!finish_check() && svc.job_active && !svc.status.job_material[0], reset_service());
 
     fixture(3);
     EXPECT_AFTER(fd = open("sample.gcode", O_RDONLY), fd >= 0 && !deneb_print_job_review(fd, &meta, token));

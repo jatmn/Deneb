@@ -166,8 +166,7 @@ static void check_built_in_choices(void)
         for (unsigned type = 0; type < types; ++type) {
             scrolled |= lv_obj_get_scroll_bottom(screen) > 0;
             open_from_bottom(lv_obj_get_child(material_list, (int32_t)type));
-            assert(browser.depth == 2 && lv_obj_get_child_count(material_list));
-            open_from_bottom(NULL);
+            CHECK_THEN(browser.depth == 2 && lv_obj_get_child_count(material_list), open_from_bottom(NULL));
         }
         open_from_bottom(NULL);
     }
@@ -246,8 +245,7 @@ int main(void)
     send_click(lv_obj_get_child(material_list, 0));  /* PETG */
     assert(lv_obj_get_child_count(material_list) == 2);
     lv_obj_t *blue = lv_obj_get_child(material_list, 1);
-    assert(label_reads(lv_obj_get_child(blue, 0), "2. Blue"));
-    send_click(blue);
+    CHECK_THEN(label_reads(lv_obj_get_child(blue, 0), "2. Blue"), send_click(blue));
     EXPECT_AFTER(review_action(false), access("attempted", F_OK));
     send_click(blue);
     WITH_OVERRIDE(lease_fails, true, false,
@@ -265,8 +263,7 @@ int main(void)
     send_click(blue);
     EXPECT_AFTER(review_action(true), recorded_old_material());
     assert(!unlink("attempted") && !access("selected", F_OK));
-    assert(!strcmp(current_guid, reply.records[1].guid) && lv_obj_is_hidden(status_label));
-    release_reply();
+    CHECK_THEN(!strcmp(current_guid, reply.records[1].guid) && lv_obj_is_hidden(status_label), release_reply());
     save_usb_materials(import_timer);
     assert(!lv_obj_is_hidden(status_label) && !strcmp(shown(), locale_get("usb.read_failed")));
     blue = lv_obj_get_child(material_list, 1);
@@ -334,8 +331,7 @@ int main(void)
     EXPECT_RANGE(size_t, i, 0, sizeof(import_reply), !((const unsigned char *)&import_reply)[i]);
 
     /* Closing after the read but before the save also drops the reply. */
-    assert(set_material_create());
-    start_import(&reply);
+    CHECK_THEN(set_material_create(), start_import(&reply));
     EXPECT_AFTER(release_reply(), atomic_load(&import_state) == IMPORT_READ);
     EXPECT_AFTER(set_material_destroy(), !import_timer && atomic_load(&import_state) == IMPORT_IDLE &&
                  !saved("10000000-0000-0000-0000-000000000006") && reads == 13);

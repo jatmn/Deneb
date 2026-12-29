@@ -49,8 +49,7 @@ static int fake_open(const char *path, int flags, ...)
 
 static ssize_t fake_read(int fd, void *buf, size_t n)
 {
-    assert(fd == 1 && n == sizeof("ultimaker,um2-connect"));
-    memcpy(buf, "ultimaker,um2-connect", n);
+    CHECK_THEN(fd == 1 && n == sizeof("ultimaker,um2-connect"), memcpy(buf, "ultimaker,um2-connect", n));
     if (other_board) ((char *)buf)[n - 1] = 'X';
     return n;
 }

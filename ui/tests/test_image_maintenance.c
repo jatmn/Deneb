@@ -77,8 +77,7 @@ static void check_release_button(void)
     assert(!unlink("fail"));
     write_fixture("stall", "", 0);
     alarm(2);
-    assert(deneb_check_release("1.0.0", stable) == DENEB_RELEASE_FAILED);
-    alarm(0);
+    CHECK_THEN(deneb_check_release("1.0.0", stable) == DENEB_RELEASE_FAILED, alarm(0));
     CLEAN_PATHS({unlink, "stall"}, {unlink, "release-called"}, {unlink, "release-reply"}, {unlink, "mock-release"});
 }
 
@@ -132,8 +131,7 @@ static void check_usb(void)
     assert(strstr(lv_label_get_text(count), "Insert a USB"));
     EXPECT_SCREEN(scan_and_wait(scan, 1000, ALLOW_INTERRUPTED), strstr(lv_label_get_text(count), "USB install files  1"));
     check_update_text();
-    assert(!mkdir("other", 0700));
-    write_fixture("other/unrelated", "", 0);
+    AFTER_OK(mkdir("other", 0700), write_fixture("other/unrelated", "", 0));
     /* Replace the populated root with an empty one, remove it, then
      * recreate it. Each stable rescan should find zero candidates. */
     FOR_FIXTURE_ROWS(i, changes, (const enum root_change), REPLACE, REMOVE, APPEAR) {
@@ -234,8 +232,7 @@ static void check_usb_kinds(void)
     scan_and_wait(scan, 1000, ALLOW_INTERRUPTED);
     EXPECT_AFTER(text = lv_label_get_text(found), strstr(text, "USB install files  4"));
     assert(label_reads(notice, locale_get("update.disabled")));
-    assert(lv_color_eq(lv_obj_get_style_text_color(notice, 0), lv_color_hex(UI_COLOR_WARN)));
-    screen_mgr_pop();
+    CHECK_AND_POP(lv_color_eq(lv_obj_get_style_text_color(notice, 0), lv_color_hex(UI_COLOR_WARN)));
     const char *names[] = {"update.deneb", "huge.bin", "firmware.img", "openwrt.bin", "Deneb.deneb", "notes.txt"};
     char path[32];
     for (size_t i = 0; i < sizeof(names) / sizeof(*names); ++i) {
@@ -320,8 +317,7 @@ static void check_refusals(void)
     assert(lv_color_eq(lv_obj_get_style_text_color(warning, 0), lv_color_hex(UI_COLOR_DANGER)));
     EXPECT_LAYOUT(card, !lv_obj_get_scroll_bottom(card) && lv_obj_get_y2(card) < lv_obj_get_y(dialog.status));
     assert(lv_obj_get_y2(dialog.status) < lv_obj_get_y(lv_obj_get_parent(dialog.confirm)));
-    assert(lv_obj_is_disabled(dialog.confirm));
-    attempt_refused();
+    CHECK_THEN(lv_obj_is_disabled(dialog.confirm), attempt_refused());
 
     static const struct reset_executor fake = {idle_card, simulate};
     executor = &fake;
@@ -349,8 +345,7 @@ static void check_refusals(void)
     int upload = checked_fd(deneb_background_action_share(DENEB_SETUP_LOCK));
     attempt_refused();
     EXPECT_OPEN(screen_factory_reset, !dialog.card);
-    assert(!close(upload));
-    attempt_refused();
+    AFTER_OK(close(upload), attempt_refused());
 }
 
 static void check_reset_locked(const char *message)
@@ -418,8 +413,7 @@ void test_image_maintenance(void)
     assert(!unlink("usign") && !unlink("update-key.pub"));
     write_fixture(DENEB_SETUP_DIR "/setup-v1.complete", "", 0);
     check_refusals();
-    assert(!mkdir("card", 0700));
-    write_fixture("card/owner", "user", 4);
+    AFTER_OK(mkdir("card", 0700), write_fixture("card/owner", "user", 4));
     for (int i = PRINT_FILES; i <= DENEB_LOGS; i++)
         write_fixture(names[i], "test", 4);
 

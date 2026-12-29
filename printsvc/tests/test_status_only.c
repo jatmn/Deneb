@@ -81,11 +81,9 @@ static void test_reconnect(void)
     int peer = prepare_link();
     assert(!deneb_status_monitor_poll(&monitor, &svc, 23000, false));
     /* Only one request until the first answer: the number may be wrong. */
-    assert(svc.serial_ready && deneb_flow_inflight(&svc.flow) == 1);
-    report(peer, "ok\nT0:23.5\n");
+    CHECK_THEN(svc.serial_ready && deneb_flow_inflight(&svc.flow) == 1, report(peer, "ok\nT0:23.5\n"));
     EXPECT_MONITOR(&monitor, &svc, 23100, false, deneb_flow_inflight(&svc.flow) == 3);
-    assert(svc.status.head_report_count == 1 && isnan(svc.status.head_report_target));
-    expect_offline(&svc);
+    CHECK_THEN(svc.status.head_report_count == 1 && isnan(svc.status.head_report_target), expect_offline(&svc));
     EXPECT_AFTER(report(peer, "B21.0/0.0@0\n"), deneb_status_monitor_poll(&monitor, &svc, 23200, false));
     assert(svc.status.error.code == DENEB_ERROR_NONE && svc.status.bed_t_cur == 21);
 
@@ -122,8 +120,7 @@ static void test_reconnect(void)
     expect_fault_snapshot(&svc.status, true, true);
     unsigned before = opens;
     assert(!deneb_status_monitor_poll(&monitor, &svc, 60000, false));
-    assert(opens == before && svc.status.error.code == DENEB_ERROR_THERMAL);
-    close(peer);
+    CHECK_THEN(opens == before && svc.status.error.code == DENEB_ERROR_THERMAL, close(peer));
 }
 
 static void test_controller_identity(void)
@@ -132,8 +129,7 @@ static void test_controller_identity(void)
     int peer = prepare_link();
     EXPECT_RESULT(deneb_print_service_open_motion(&svc), 0, deneb_print_service_poll_motion(&svc) == 0);
     unsigned char startup[30];
-    assert(recv(peer, startup, 10, MSG_WAITALL) == 10 && !memcmp(startup + 4, "M105", 4));
-    expect_quiet(peer);
+    CHECK_THEN(recv(peer, startup, 10, MSG_WAITALL) == 10 && !memcmp(startup + 4, "M105", 4), expect_quiet(peer));
     EXPECT_AFTER(report(peer, "ok\n"), deneb_print_service_poll_motion(&svc) > 0);
     assert(recv(peer, startup, sizeof(startup), MSG_WAITALL) == sizeof(startup));
     report(peer, "FIRMWARE_NAME:Marlin\nok\nok\nok\n");
@@ -157,8 +153,7 @@ static void test_controller_identity(void)
     close(peer);
     peer = prepare_link();
     EXPECT_RESULT(deneb_print_service_open_motion(&svc), 0, !svc.status.pcb_id_valid && svc.status.pcb_id == 0);
-    assert(!svc.status.machine_type[0] && !svc.status.firmware[0]);
-    deneb_print_service_close(&svc);
+    CHECK_THEN(!svc.status.machine_type[0] && !svc.status.firmware[0], deneb_print_service_close(&svc));
     close(peer);
 }
 
@@ -174,8 +169,7 @@ int main(void)
     FOR_EACH_TEXT(frame, "JOB<{}", "ABORT<{}", "ACK_FILE_REJECT<123", "GCODE<{\"gcode\":[\"G28\"]}") {
         EXPECT_REFUSED(&svc, frame, reply, strstr(reply, "controller status only"));
     }
-    assert(!deneb_print_service_has_active_work(&svc));
-    expect_quiet(wire[1]);
+    CHECK_THEN(!deneb_print_service_has_active_work(&svc), expect_quiet(wire[1]));
 
     svc.startup_status_probe_pending = 1;
     EXPECT_AFTER(svc.firmware_probe_pending = 1, deneb_print_service_poll_motion(&svc) == 0);

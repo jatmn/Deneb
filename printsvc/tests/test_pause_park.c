@@ -118,8 +118,7 @@ static void move(const char *line)
         t->feedrate = c.feedrate;
         return;
     }
-    assert(c.move_count < 32);
-    snprintf(c.moves[c.move_count++], sizeof(c.moves[0]), "%s", line);
+    CHECK_THEN(c.move_count < 32, snprintf(c.moves[c.move_count++], sizeof(c.moves[0]), "%s", line));
     if ((from[X] != to[X] || from[Y] != to[Y]) && to[Z] < c.lowest_travel)
         c.lowest_travel = to[Z];
     assert(from[Z] == to[Z] || (from[X] == to[X] && from[Y] == to[Y]));
@@ -231,8 +230,7 @@ static void sequence_error(unsigned received)
 {
     FIXTURE_MESSAGE(error, 128, size, "Error:ProtoError:Sequence number is unexpected "
         "(received, expected): %u,%u\n", received, c.expected);
-    assert(write(c.fd, error, (size_t)size) == size);
-    answer('r', c.expected);
+    CHECK_THEN(write(c.fd, error, (size_t)size) == size, answer('r', c.expected));
 }
 
 /* After a fault: the stop, both heaters off, and then only temperatures. */
@@ -655,8 +653,7 @@ static void test_no_target(void)
     EXPECT_AFTER(RUN_STEPS(20, step()), c.move_count == moves && svc.status.state == DENEB_PRINT_STATE_PAUSED);
     assert(!request("ABORT", reply, sizeof(reply)));
     RUN_UNTIL(svc.status.state == DENEB_PRINT_STATE_IDLE);
-    assert(c.move_count == moves && c.stop_count && c.bed_target == 0 && c.released);
-    end();
+    CHECK_THEN(c.move_count == moves && c.stop_count && c.bed_target == 0 && c.released, end());
 }
 
 /* Pause after a line and one more move. */
@@ -702,8 +699,7 @@ static void test_skipped_arc(void)
             jobs[i].arc, jobs[i].then));
         print_lines(reference_lines - 4 - jobs[i].moves);
         EXPECT_AFTER(PAUSE_AND_WAIT(), !strcmp(c.job[c.job_lines - 1].command, jobs[i].arc));
-        assert(c.planned[E] != c.logical[E]);
-        check_held(60);
+        CHECK_THEN(c.planned[E] != c.logical[E], check_held(60));
         EXPECT_AFTER(resume_and_wait(), !c.move_count);
         print_lines(reference_lines - 4);
         PAUSE_AND_WAIT();
@@ -889,8 +885,7 @@ static bool trouble_at(trouble_t what, bool resuming, int n)
          * first move, leaves a working pause. */
         assert(what <= SHIFT);
         if (!resuming) {
-            assert(c.move_count == 0 || what != SHIFT || c.received > n);
-            resume_job();
+            CHECK_THEN(c.move_count == 0 || what != SHIFT || c.received > n, resume_job());
             c.lose_reply = c.lose_command = c.corrupt = 0;
             c.garble_position = c.shift_position = 0;
             wait_resumed();
@@ -926,13 +921,11 @@ static void test_deadlines(void)
             RUN_UNTIL(svc.status.state == DENEB_PRINT_STATE_PAUSED ||
                       svc.status.state == DENEB_PRINT_STATE_ERROR);
             if (late) {
-                assert(now_ms - began < 61000);
-                check_fault(c.job_lines);
+                CHECK_THEN(now_ms - began < 61000, check_fault(c.job_lines));
                 end();
                 continue;
             }
-            assert(now_ms - began > 118000);
-            check_pause(hold ? 0 : 15, 16.5f);
+            CHECK_THEN(now_ms - began > 118000, check_pause(hold ? 0 : 15, 16.5f));
             resume_and_wait();
             finish_and_compare();
         }
@@ -968,8 +961,7 @@ static void test_parked(void)
             check_fault(lines);
         } else {
             EXPECT_AFTER(resume_job(), request("PAUSE", reply, sizeof(reply)) < 0);
-            assert(request("RESUME", reply, sizeof(reply)) < 0);
-            wait_resumed();
+            CHECK_THEN(request("RESUME", reply, sizeof(reply)) < 0, wait_resumed());
         }
         end();
     }

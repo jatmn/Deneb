@@ -46,8 +46,7 @@ static void hold_worker(void)
 net_usb_config_result_t __wrap_net_find_usb_config(const char *filename,
                                                   char *path, int size)
 {
-    assert(pthread_equal(pthread_self(), ui_thread));
-    snprintf(path, size, "%s", filename);
+    CHECK_THEN(pthread_equal(pthread_self(), ui_thread), snprintf(path, size, "%s", filename));
     return NET_USB_CONFIG_FOUND;
 }
 
@@ -55,8 +54,7 @@ net_usb_config_result_t __wrap_net_find_usb_config(const char *filename,
 net_usb_config_result_t __wrap_net_read_usb_config(const char *filename, char *text,
                                                   size_t size, size_t *length)
 {
-    assert(!pthread_equal(pthread_self(), ui_thread));
-    hold_worker();
+    CHECK_THEN(!pthread_equal(pthread_self(), ui_thread), hold_worker());
     if (worker_usb_result != NET_USB_CONFIG_FOUND) {
         *length = 0;
         return worker_usb_result;
@@ -83,8 +81,7 @@ WRAP_HOST_CALL(FILE *, popen, const char *command, const char *mode)
 
 WRAP_HOST_CALL(int, system, const char *command)
 {
-    assert(command);
-    hold_worker();
+    CHECK_THEN(command, hold_worker());
     if (!strcmp(command, "uci revert " EXPECTED_ETH))
         return __real_system(command);
     if (strstr(command, "/etc/init.d/network reload")) {
@@ -157,8 +154,7 @@ void lv_label_set_text(lv_obj_t *obj, const char *text)
         snprintf(shown_hostname, sizeof(shown_hostname), "%s", text);
         return;
     }
-    assert(obj == status_label);
-    snprintf(shown, sizeof(shown), "%s", text);
+    CHECK_THEN(obj == status_label, snprintf(shown, sizeof(shown), "%s", text));
 }
 
 /* Only an open page reads its labels again. */
@@ -412,8 +408,7 @@ static void check_failed_save(void (*import)(lv_event_t *), const char *key,
             snprintf(flag, sizeof(flag), "fail-%s", packages[failed]);
             put(flag, "");
         }
-        assert(!unlink("uci-calls"));
-        run_action(import, locale_get(key));
+        AFTER_OK(unlink("uci-calls"), run_action(import, locale_get(key)));
         for (size_t i = 0; i < count; i++) {
             assert(uci_called("commit", packages[i]) == (!fail_hostname && i <= failed));
             assert(uci_called("import", packages[i]) == (!fail_hostname && i < failed));
@@ -551,8 +546,7 @@ int main(void)
         assert(!unlink(failure_point));
     }
 
-    assert(!unlink("uci-calls"));
-    start(reset_eth_cb);
+    AFTER_OK(unlink("uci-calls"), start(reset_eth_cb));
     reset_eth_cb(NULL); /* A second tap cannot replace the pending job. */
     finish("Ethernet reset to DHCP");
     EXPECT_AFTER(read_store("config", "network", after), strstr(after, EXPECTED_ETH ".proto=dhcp\n"));

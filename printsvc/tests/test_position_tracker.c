@@ -617,8 +617,7 @@ static void test_arcs(void)
         };
         const float start[] = {105, 100, 1, 0};
         float to[4] = {0, 0, 1, 1};
-        assert(word(arc, 'X', &to[X]) && word(arc, 'Y', &to[Y]));
-        deneb_position_tracker_sent(&t, arc);
+        CHECK_THEN(word(arc, 'X', &to[X]) && word(arc, 'Y', &to[Y]), deneb_position_tracker_sent(&t, arc));
         bool skips = !arc_lines(arc, start, to), sure = !t.doubt[E];
         assert(skips ? !sure : sure || close_call(arc, start, to, &(bool){false}));
         certain += sure;
@@ -646,8 +645,7 @@ static void test_tracker(void)
         for (int job = 0; job < 2; job++) {
             deneb_position_tracker_start_job(&t);
             for (size_t p = 0; p < sizeof(prepare) / sizeof(*prepare); p++) {
-                assert(!deneb_position_tracker_trusted(&t));
-                deneb_position_tracker_sent(&t, prepare[p]);
+                CHECK_THEN(!deneb_position_tracker_trusted(&t), deneb_position_tracker_sent(&t, prepare[p]));
             }
             FIXTURE_RESULT(bool trusted, !job || cases[i].next_job, deneb_position_tracker_trusted(&t) == trusted);
             if (!job) {
@@ -675,8 +673,7 @@ static void test_tracker(void)
         deneb_position_tracker_sent(&t, cleared[i].set);
         deneb_position_tracker_sent(&t, "G0 X105 Y0 Z1");
         for (size_t p = 0; p < sizeof(undo) / sizeof(*undo); p++) {
-            assert(!deneb_position_tracker_trusted(&t));
-            deneb_position_tracker_sent(&t, undo[p]);
+            CHECK_THEN(!deneb_position_tracker_trusted(&t), deneb_position_tracker_sent(&t, undo[p]));
         }
         assert(deneb_position_tracker_trusted(&t) == cleared[i].ends);
     }

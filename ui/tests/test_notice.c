@@ -88,8 +88,7 @@ static void test_update_records(int dir)
     EXPECT_AFTER(expect_update(dir, "1.1.0", &n, NULL), notice_for(dir, "1.1.0", &n) == 0);
 
     /* Factory reset wipes both files: the next start is a first start. */
-    assert(!unlinkat(dir, DENEB_BOOTED_VERSION_NAME, 0));
-    expect_update(dir, "1.2.0", &n, NULL);
+    AFTER_OK(unlinkat(dir, DENEB_BOOTED_VERSION_NAME, 0), expect_update(dir, "1.2.0", &n, NULL));
     expect_booted(dir, "1.2.0");
 
     /* A torn or corrupt version record is replaced without a notice. */
@@ -209,8 +208,7 @@ static void test_interrupted_screen(void)
     send_reply(dismiss_button(page), -1, 4, 1);
     /* A confirmed clear closes the notice without another command. */
     EXPECT_AFTER(state.print_interrupted_known = true, notice_screen_close_if_cleared());
-    assert(sends == 4 && pops == 2);
-    destroy_page(&screen_notice, page);
+    CHECK_THEN(sends == 4 && pops == 2, destroy_page(&screen_notice, page));
 
     /* Without readable details the screen still informs. */
     assert(!unlink(DENEB_PRINT_RECORD_INTERRUPTED));
