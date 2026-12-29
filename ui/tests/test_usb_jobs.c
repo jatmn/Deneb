@@ -193,11 +193,9 @@ static int count_entry(const char *name, const struct stat *st, int type, struct
     return 0;
 }
 
-static unsigned card_entries(const char *folder)
-{
-    card_count = 0;
-    return FIXTURE_REPLY(!nftw(folder, count_entry, 4, FTW_PHYS), card_count);
-}
+FIXTURE_READING(unsigned card_entries(const char *folder),
+    card_count = 0,
+    FIXTURE_REPLY(!nftw(folder, count_entry, 4, FTW_PHYS), card_count))
 
 static void check_save(void)
 {

@@ -4,12 +4,10 @@
 
 #include <ctype.h>
 
-static void check_rejected_locale_path(const char *lang, const char *filename)
-{
-    EXPECT_AFTER(put(filename, "{\"menu.status\":\"Unexpected locale\"}"), locale_set(lang) == 0);
+FIXTURE_SEQUENCE(void check_rejected_locale_path(const char *lang, const char *filename), lang && filename,
+    EXPECT_AFTER(put(filename, "{\"menu.status\":\"Unexpected locale\"}"), locale_set(lang) == 0),
     EXPECT_STRING(locale_current(), lang, strcmp(locale_get("menu.status"), "Home") == 0);
-    assert(unlink(filename) == 0);
-}
+    assert(unlink(filename) == 0))
 
 static void check_material_guidance(bool english)
 {
@@ -32,12 +30,10 @@ static void check_material_guidance(bool english)
     assert(strstr(current, "Sample PLA"));
 }
 
-static void check_light_format(const char *format, bool has_state)
-{
-    const char *percent = strchr(format, '%');
+FIXTURE_SEQUENCE(void check_light_format(const char *format, bool has_state), format,
+    const char *percent = strchr(format, '%'),
     REQUIRE_BEFORE_IF(has_state, percent && !strncmp(percent, "%s", 2), percent = strchr(percent + 2, '%'));
-    assert(percent && !strcmp(percent, "%d%%"));
-}
+    assert(percent && !strcmp(percent, "%d%%")))
 
 static void check_storage_and_notices(bool english)
 {

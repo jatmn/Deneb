@@ -580,12 +580,11 @@ static void test_release_framing(void)
     }
 }
 
-static void check_release_reply(test_tls_server_t *server, const char *response, const char *output)
-{
-    server->release_reply = response;
+FIXTURE_SEQUENCE(void check_release_reply(test_tls_server_t *server, const char *response, const char *output),
+    server && response,
+    server->release_reply = response,
     server->release_output = output;
-    assert_connection(server, "localhost", NULL);
-}
+    assert_connection(server, "localhost", NULL))
 
 static void test_release(test_tls_server_t *server)
 {

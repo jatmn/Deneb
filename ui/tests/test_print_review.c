@@ -474,12 +474,10 @@ static void select_during_pause(void)
     EXPECT_SCREEN_WITH(observed.is_paused, false, screen_print.refresh(), !strcmp(selected_path, "usb/match.gcode"));
 }
 
-static void open_file(const char *name)
-{
-    fixture_format(selected_name, "%s", name);
+FIXTURE_SEQUENCE(void open_file(const char *name), name,
+    fixture_format(selected_name, "%s", name),
     fixture_format(selected_path, "usb/%s", name);
-    EXPECT_SCREEN(click_key("print.review"), showing("print.review"));
-}
+    EXPECT_SCREEN(click_key("print.review"), showing("print.review")))
 
 FIXTURE_SEQUENCE(void start_file(const char *name), name,
     open_file(name),
@@ -1138,13 +1136,11 @@ static void open_second_page(void)
     EXPECT_SCREEN(wait_for_files(), file_offset == MAX_FILES && file_count == 1);
 }
 
-static void replace_before_delete(const char *name, const char *path, const char *backup,
-                                  const char *contents)
-{
-    EXPECT_AFTER(ask_to_delete(name), !rename(path, backup));
+FIXTURE_SEQUENCE(void replace_before_delete(const char *name, const char *path, const char *backup,
+        const char *contents), name && path && backup && contents,
+    EXPECT_AFTER(ask_to_delete(name), !rename(path, backup)),
     put(path, contents);
-    EXPECT_AFTER(expect_refusal("print.changed"), !access(path, F_OK));
-}
+    EXPECT_AFTER(expect_refusal("print.changed"), !access(path, F_OK)))
 
 static void check_delete(unsigned before, unsigned checks)
 {

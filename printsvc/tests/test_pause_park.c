@@ -204,18 +204,14 @@ static void execute(const char *line, char *reply, size_t size)
     } else ADVANCE_WHEN(!strcmp(line, "M401"), c.stop_count, 1);
 }
 
-static void answer(char code, uint8_t sequence)
-{
-    char packet[9];
-    EXPECT_AFTER(format_sync_line(code, sequence, 15, packet), write(c.fd, packet, 8) == 8);
-}
+FIXTURE_SEQUENCE(void answer(char code, uint8_t sequence), c.fd >= 0,
+    char packet[9],
+    EXPECT_AFTER(format_sync_line(code, sequence, 15, packet), write(c.fd, packet, 8) == 8))
 
-static void sequence_error(unsigned received)
-{
+FIXTURE_SEQUENCE(void sequence_error(unsigned received), c.fd >= 0,
     FIXTURE_MESSAGE(error, 128, size, "Error:ProtoError:Sequence number is unexpected "
-        "(received, expected): %u,%u\n", received, c.expected);
-    CHECK_THEN(write(c.fd, error, (size_t)size) == size, answer('r', c.expected));
-}
+        "(received, expected): %u,%u\n", received, c.expected),
+    CHECK_THEN(write(c.fd, error, (size_t)size) == size, answer('r', c.expected)))
 
 /* After a fault: the stop, both heaters off, and then only temperatures. */
 static void check_shutdown(const char *line)
@@ -405,11 +401,8 @@ static void finish_and_compare(void)
     end();
 }
 
-static void check_held(float bed)
-{
-    assert(svc.status.state == DENEB_PRINT_STATE_PAUSED && !svc.status.fault);
-    assert(!c.move_count && c.nozzle_target == 0 && c.bed_target == bed);
-}
+FIXTURE_ACTION(void check_held(float bed), svc.status.state == DENEB_PRINT_STATE_PAUSED && !svc.status.fault,
+    assert(!c.move_count && c.nozzle_target == 0 && c.bed_target == bed))
 
 /* A zero lift means the head must hold in place. */
 static void check_pause(float lift_to, float pulled_back)

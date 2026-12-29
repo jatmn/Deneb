@@ -256,11 +256,9 @@ static bool simulate(enum reset_step step, uint64_t card)
     return true;
 }
 
-static void attempt_refused(void)
-{
-    EXPECT_CLICK(dialog.confirm, !dialog.card && dialog.lock < 0 && next_step == SSH_OFF);
-    CHECK_THEN(!access(DENEB_SETUP_DIR "/setup-v1.complete", F_OK), send_click(dialog.cancel));
-}
+FIXTURE_SEQUENCE(void attempt_refused(void), dialog.confirm,
+    EXPECT_CLICK(dialog.confirm, !dialog.card && dialog.lock < 0 && next_step == SSH_OFF),
+    CHECK_THEN(!access(DENEB_SETUP_DIR "/setup-v1.complete", F_OK), send_click(dialog.cancel)))
 
 static void check_button(void)
 {

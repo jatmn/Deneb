@@ -734,7 +734,8 @@ static void test_jog_rejection_feedback(void)
     observed.manual_state = DENEB_MANUAL_COMPLETE;
     EXPECT_RESPONSE_WITH(observed.plate_id, 42, home_xy_btn_cb, "level.plate");
     sent_gcode[0] = '\0';
-    EXPECT_MOTION(home_z_btn_cb(NULL), !sent_gcode[0] && !strcmp(shown_status, "level.plate"));
+    EXPECT_MOTION(INPUT_STEP(shown_status, NULL, home_z_btn_cb(NULL)),
+                  !sent_gcode[0] && shown_status && !strcmp(shown_status, "level.plate"));
     expect_response(bed_up_btn_cb, "level.plate");
     DRIVE_VALUE(observed.plate_id, 0, EXPECT_RESPONSE_WITH(macro_rc, -1, home_xy_btn_cb, "jog.unconfirmed"));
 

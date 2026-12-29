@@ -481,12 +481,10 @@ static void review_nozzle(lv_obj_t *button, bool confirm, const char *expected)
     EXPECT_WHEN(strcmp(expected, "0.6 mm"), fixture_missing("deneb.system.nozzle_size"));
 }
 
-static void check_storage_message(deneb_sd_state_t card, const char *message)
-{
-    DRIVE_VALUE(media, card, click(-1, "Next"));
+FIXTURE_SEQUENCE(void check_storage_message(deneb_sd_state_t card, const char *message), message,
+    DRIVE_VALUE(media, card, click(-1, "Next")),
     check_message(message);
-    click(-2, "Back");
-}
+    click(-2, "Back"))
 
 static void test_setup(void)
 {

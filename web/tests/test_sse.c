@@ -133,13 +133,12 @@ const char *backend_zmq_get_status_event(size_t *len, uint64_t *revision)
     return status_event;
 }
 
-static void assert_event(int fd, const char *expected)
-{
-    char received[sizeof(status_event)];
+FIXTURE_SEQUENCE(void assert_event(int fd, const char *expected), fd >= 0 && expected,
+    char received[sizeof(status_event)],
     size_t length = strlen(expected);
-    assert(recv(fd, received, length, MSG_WAITALL | MSG_DONTWAIT) == (ssize_t)length);
-    assert(memcmp(received, expected, length) == 0);
-}
+    CHECK_THEN(length <= sizeof(received),
+        assert(recv(fd, received, length, MSG_WAITALL | MSG_DONTWAIT) == (ssize_t)length));
+    assert(memcmp(received, expected, length) == 0))
 
 static void assert_quiet(int fd)
 {

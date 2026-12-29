@@ -288,10 +288,8 @@ static lv_obj_t *reading_create(void)
     reading = lv_label_create(page);
     return page;
 }
-static void reading_refresh(void)
-{
-    lv_label_set_text_fmt(reading, "%d seconds", backend_get_state()->time_left);
-}
+FIXTURE_ACTION(void reading_refresh(void), reading,
+    lv_label_set_text_fmt(reading, "%d seconds", backend_get_state()->time_left))
 static const screen_ops_t reading_screen = {
     .name = "menu.temp",
     .create = reading_create,
@@ -495,13 +493,11 @@ static void check_print_mount_on_close(void)
     EXPECT_AFTER(usleep(50000), !mount_state(NULL) && publishes == before + 1);
 }
 
-static void check_readings(lv_obj_t *nozzle, lv_obj_t *bed,
-                           const char *nozzle_text, const char *bed_text)
-{
-    tick_count(1);
+FIXTURE_SEQUENCE(void check_readings(lv_obj_t *nozzle, lv_obj_t *bed,
+        const char *nozzle_text, const char *bed_text), nozzle && bed && nozzle_text && bed_text,
+    tick_count(1),
     assert_label(nozzle, nozzle_text);
-    assert_label(bed, bed_text);
-}
+    assert_label(bed, bed_text))
 
 static void check_temperature_readings(void)
 {
@@ -648,22 +644,18 @@ static const char unconfirmed_pla[] =
 static unsigned starts, aborts;
 static bool allow_start, replace_during_abort;
 
-static void queue_fixture(int tracker, const char *first, const char *second)
-{
+FIXTURE_ACTION(void queue_fixture(int tracker, const char *first, const char *second), first != NULL,
     put_format(DENEB_PENDING_JOB_PATH, "w", "[{\"name\":\"Test.gcode\",\"path\":\"/fixture/Test.gcode\","
                "\"deneb_tracker\":%d,\"configuration_changes_required\": [%s%s%s]}]",
-               tracker, first, second ? ", " : "", second ? second : "");
-}
+               tracker, first, second ? ", " : "", second ? second : ""))
 
 static int permit_start(void *ctx) { (void)ctx; return allow_start; }
 
 static bool lose_start_reply;
 
-static int record_start(void *ctx STUB_UNUSED, const deneb_print_job_start_plan_t *plan)
-{
-    assert(!strcmp(plan->path, "/fixture/Test.gcode"));
-    COUNT_EVENT(starts, return lose_start_reply ? DENEB_COMMAND_UNCONFIRMED : 0);
-}
+FIXTURE_ACTION(int record_start(void *ctx STUB_UNUSED, const deneb_print_job_start_plan_t *plan),
+    plan && !strcmp(plan->path, "/fixture/Test.gcode"),
+    COUNT_EVENT(starts, return lose_start_reply ? DENEB_COMMAND_UNCONFIRMED : 0))
 
 static bool fail_cleanup;
 

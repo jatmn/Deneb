@@ -68,12 +68,10 @@ static void release_reply(void)
 
 FIXTURE_PROBE(const char *shown(void), lv_label_get_text(status_label))
 
-static void start_import(const usb_material_import_t *reply)
-{
-    next_reply = *reply;
+FIXTURE_SEQUENCE(void start_import(const usb_material_import_t *reply), reply,
+    next_reply = *reply,
     EXPECT_AFTER(import_material_cb(NULL), import_timer && !strcmp(shown(), locale_get("material.importing")));
-    WITH_FIXTURE_LOCK(lock, WAIT_WHILE_LOCKED(lock, changed, !reading));
-}
+    WITH_FIXTURE_LOCK(lock, WAIT_WHILE_LOCKED(lock, changed, !reading)))
 
 /* Tap Import, let the child answer, and run the save timer once. */
 static void import_once(const usb_material_import_t *reply)

@@ -30,12 +30,10 @@ expect_failure() {
 # write_patch FILE PATH...
 # Write a patch that changes one line in each PATH.
 write_patch() {
-    local file=$1 path
-    shift
-    : > "$file"
-    for path in "$@"; do
-        printf -- '--- a/%s\n+++ b/%s\n@@ -1 +1 @@\n-old\n+new\n' "$path" "$path" >> "$file"
-    done
+    local path
+    for path in "${@:2}"; do
+        printf -- '--- a/%s\n+++ b/%s\n@@ -1 +1 @@\n-old\n+new\n' "$path" "$path"
+    done > "$1"
 }
 mkdir -p "$tmp/patches" "$tmp/patches-changed" "$tmp/patches-none"
 write_patch "$tmp/patches/001-a.patch" include/host-build.mk
@@ -78,10 +76,12 @@ inputs=(image/splash/deneb-{splash,activity}.h image/splash/prepare.sh tools/png
         assets/branding/deneb-boot-320x240.png assets/branding/deneb-splash.rgb565.sha256 common/lodepng/lodepng.{c,h})
 touch "${inputs[@]/#/"$tmp"/splash/}"
 splash_host=$(archive_host_patches_sha256 "$splash_dir")
+splash_tree=$(archive_patches_sha256 "$splash_dir")
 for input in "${inputs[@]}"; do
-    before=$(archive_patches_sha256 "$splash_dir")
     echo changed >> "$tmp/splash/$input"
-    [ "$before" != "$(archive_patches_sha256 "$splash_dir")" ] || fail "stale splash after changing $input"
+    before=$splash_tree
+    splash_tree=$(archive_patches_sha256 "$splash_dir")
+    [ "$before" != "$splash_tree" ] || fail "stale splash after changing $input"
     [ "$splash_host" = "$(archive_host_patches_sha256 "$splash_dir")" ] || fail "$input invalidated host tools"
 done
 
@@ -100,8 +100,7 @@ check_diff() {
 # including parent segments, since the classifier sees the raw diff.
 check_paths() {
     local expected=$1 prefix=$2 path
-    shift 2
-    for path; do
+    for path in "${@:3}"; do
         write_patch "$tmp/one.patch" "$prefix$path"
         check_patch "$expected" "$prefix$path"
     done
@@ -168,8 +167,7 @@ check_diff "a context diff" '*** a/package/Makefile\n--- b/package/Makefile\n***
 
 # The identity of the tools leaves out the patches that do not reach them;
 # the identity of the build tree leaves out none.
-mkdir -p "$tmp/patches-more"
-cp "$tmp/patches/001-a.patch" "$tmp/patches-more/"
+cp -R "$tmp/patches" "$tmp/patches-more"
 write_patch "$tmp/patches-more/002-package.patch" package/network/services/hostapd/Makefile
 write_patch "$tmp/patches-more/003-device.patch" target/linux/ramips/image/mt76x8.mk \
     target/linux/ramips/mt76x8/base-files/etc/board.d/02_network
@@ -197,15 +195,14 @@ check_invalidation() {
     [ "$identity" != "$(archive_identity commit-one "$tmp/$1" "$tmp/$2" "$3")" ] ||
         fail "archive identity did not change for $*"
 }
-check_invalidation patches-changed config /work
+patched_identity=$(archive_identity commit-one "$tmp/patches-changed" "$tmp/config" /work)
+[[ $identity != "$patched_identity" ]] || fail "archive identity did not change for patches-changed config /work"
 check_invalidation patches-none config /work
 check_invalidation patches config-compiler /work
 check_invalidation patches config /elsewhere
 expect_failure "a configuration without toolchain options got an identity" archive_identity commit-one "$tmp/patches" "$tmp/config-no-toolchain" /work >/dev/null
 
-BUILD_ARCHIVE_FORMAT=$((BUILD_ARCHIVE_FORMAT + 1))
-raised_identity=$(archive_identity commit-one "$tmp/patches" "$tmp/config" /work)
-BUILD_ARCHIVE_FORMAT=$((BUILD_ARCHIVE_FORMAT - 1))
+raised_identity=$(BUILD_ARCHIVE_FORMAT=$((BUILD_ARCHIVE_FORMAT + 1)) archive_identity commit-one "$tmp/patches" "$tmp/config" /work)
 [ "$identity" != "$raised_identity" ] || fail "raising BUILD_ARCHIVE_FORMAT kept the identity"
 
 # 2. A work directory as the tools and toolchain stages leave it.
@@ -249,9 +246,10 @@ check_archive() {
     expect_state "$dir" "$kind" "$identity" usable
     expect_state "$dir" "$kind" "$other_identity" different
     [[ -z $(find "$dir" -mindepth 1 ! -name "$kind.tar" ! -name "$kind.id") ]] || fail "extra $kind files"
-    members=$(tar -tf "$dir/$kind.tar")
+    # Match whole member names even when one is a prefix of another.
+    members=$'\n'$(tar -tf "$dir/$kind.tar")$'\n'
     for wanted in "${required_files[@]}"; do
-        grep -Fxq "$wanted" <<< "$members" || fail "$kind archive lacks $wanted"
+        [[ $members == *$'\n'"$wanted"$'\n'* ]] || fail "$kind archive lacks $wanted"
     done
     while (( $# )); do
         if grep -Eq "$1" <<< "$members"; then
@@ -341,7 +339,8 @@ check_archive "$tree_cache" build-tree \
 # 6. Restore the build tree into a fresh checkout with a feed and a download
 # directory. Every stamp in the archive is given one time, later than the
 # time the checkout gets and earlier than now.
-find "$work" -exec touch -h -d '2020-06-01 00:00:00 UTC' {} +
+stamp_date='2020-06-01 00:00:00 UTC'
+find "$work" -exec touch -h -d "$stamp_date" {} +
 build_tree_archive_write "$work" "$tree_cache" "$identity" || fail "rewriting the build tree archive failed"
 
 checkout="$tmp/checkout"
@@ -363,27 +362,25 @@ ln -s "$tmp/downloads" "$checkout/dl"
 checkout_time=$(date -u -d '2020-01-01 00:00:00 UTC' +%s)
 build_tree_restore "$checkout" "$tree_cache" "$checkout_time" || fail "restoring the build tree failed"
 
-file_time() {
-    stat -c %Y -- "$1"
-}
 stamp="$checkout/build_dir/target-test/dropbear-2025/.built"
 [ -f "$stamp" ] || fail "the restore did not bring back the package stamps"
 if [ -e "$checkout/private-key.pem" ] || [ -e "$checkout/public-key.pem" ]; then
     fail "the restore brought a key pair into the checkout"
 fi
-[ "$(file_time "$stamp")" -eq "$(date -u -d '2020-06-01 00:00:00 UTC' +%s)" ] ||
-    fail "the restore changed the time of a stamp"
+stamp_time=$(stat -c %Y -- "$stamp")
+[[ $stamp_time == "$(date -u -d "$stamp_date" +%s)" ]] || fail "the restore changed the time of a stamp"
 for aged in \
     "$checkout/package/example/Makefile" \
     "$checkout/package/example/new-file" \
     "$checkout/feeds/packages/net/example/Makefile" \
     "$tmp/downloads/example.tar.xz"
 do
-    [ "$(file_time "$aged")" -eq "$checkout_time" ] || fail "$aged did not get the checkout time"
-    [ "$(file_time "$aged")" -lt "$(file_time "$stamp")" ] || fail "$aged is not older than the restored stamps"
+    aged_time=$(stat -c %Y -- "$aged")
+    [[ $aged_time == "$checkout_time" ]] || fail "$aged did not get the checkout time"
+    (( aged_time < stamp_time )) || fail "$aged is not older than the restored stamps"
 done
 for kept in "$checkout/.config" "$checkout/files/etc/example"; do
-    [ "$(file_time "$kept")" -gt "$(file_time "$stamp")" ] ||
+    [ "$(stat -c %Y -- "$kept")" -gt "$stamp_time" ] ||
         fail "$kept, which image/build.sh writes for each build, lost its time"
 done
 
@@ -422,21 +419,19 @@ for inside in "$tmp/b-work" "$tmp/b-work/cache" "$tmp/b-work/dl"; do
 done
 
 # A work directory records what its tools were made from.
-mark_identity=$(archive_identity commit-one "$tmp/patches" "$tmp/config" /work)
-mark_patched=$(archive_identity commit-one "$tmp/patches-changed" "$tmp/config" /work)
-[ "$mark_identity" != "$mark_patched" ] || fail "the two identities for the work directory record are equal"
+[[ $identity != "$patched_identity" ]] || fail "the two identities for the work directory record are equal"
 mkdir -p "$tmp/w-mark"
 check_record() {
     [[ $(work_dir_tools_state "$tmp/w-mark" "$1") == "$2" ]] || fail "expected $2 for $3"
 }
-check_record "$mark_identity" unmarked "a new work directory"
-work_dir_tools_mark "$tmp/w-mark" "$mark_identity"
-check_record "$mark_identity" same "the recorded identity"
-check_record "$mark_patched" different "a patch that reaches the toolchain"
-work_dir_tools_mark "$tmp/w-mark" "$mark_patched"
-check_record "$mark_identity" different "a replaced record"
+check_record "$identity" unmarked "a new work directory"
+work_dir_tools_mark "$tmp/w-mark" "$identity"
+check_record "$identity" same "the recorded identity"
+check_record "$patched_identity" different "a patch that reaches the toolchain"
+work_dir_tools_mark "$tmp/w-mark" "$patched_identity"
+check_record "$identity" different "a replaced record"
 : > "$tmp/w-mark/$WORK_DIR_TOOLS_ID"
-check_record "$mark_identity" different "an empty record"
+check_record "$identity" different "an empty record"
 
 # A work directory is prepared the same way every time. A patch that
 # creates a file must apply again after an earlier build applied it.
@@ -470,7 +465,7 @@ printf 'src\n' > "$co/deneb-src/file"
 printf 'pkg\n' > "$co/package/deneb/old/Makefile"
 printf 'built\n' > "$co/build_dir/stamp"
 printf 'config\n' > "$co/.config"
-work_dir_tools_mark "$co" "$mark_identity"
+work_dir_tools_mark "$co" "$identity"
 : > "$co/.deneb-installed-rootfs"
 co_prepare || { cat "$tmp/co.log" >&2; fail "a second preparation of the same work directory failed"; }
 [ "$(cat "$co/target/Makefile")" = "$(printf 'one\ntwo')" ] ||
@@ -485,7 +480,7 @@ fi
 if [ ! -f "$co/build_dir/stamp" ] || [ ! -f "$co/.config" ]; then
     fail "the preparation removed files that OpenWrt ignores"
 fi
-[ "$(work_dir_tools_state "$co" "$mark_identity")" = same ] ||
+[ "$(work_dir_tools_state "$co" "$identity")" = same ] ||
     fail "the preparation removed the record of the host tools"
 [ -e "$co/.deneb-installed-rootfs" ] || fail "the preparation removed a profile marker"
 # A patch that does not apply stops the preparation.

@@ -75,13 +75,11 @@ static void write_live_report(void)
     live_report = hold_exclusive(open(DF_STATUS_FILE, O_RDONLY | O_CLOEXEC));
 }
 
-static void expect_status(uint32_t at, bool can_connect, bool can_disconnect,
-                          const char *label, off_t lookup_calls)
-{
-    EXPECT_INPUT(tick, at, refresh_status(), lv_obj_is_disabled(connect_button) == !can_connect);
+FIXTURE_SEQUENCE(void expect_status(uint32_t at, bool can_connect, bool can_disconnect,
+        const char *label, off_t lookup_calls), label && connect_button && disconnect_button,
+    EXPECT_INPUT(tick, at, refresh_status(), lv_obj_is_disabled(connect_button) == !can_connect),
     EXPECT_FLAG(lv_obj_is_disabled(disconnect_button), !can_disconnect, label_reads(status_label, label));
-    EXPECT_PATH_INFO("uci-calls", calls, calls.st_size == lookup_calls);
-}
+    EXPECT_PATH_INFO("uci-calls", calls, calls.st_size == lookup_calls))
 
 #define EXPECT_BLOCKED_DISCONNECT(commands) \
     EXPECT_CLICK(confirm_button, lv_obj_is_disabled(confirm_button) && manual_commands == (commands))

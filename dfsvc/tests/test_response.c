@@ -135,12 +135,10 @@ static void test_coalesced_reply(bool close_writer)
     close_fixture_pair(pair);
 }
 
-static void make_array(char *out, size_t length, char fill)
-{
-    SAMPLE_PAIR(out[0], '[', out[1], '"');
+FIXTURE_SEQUENCE(void make_array(char *out, size_t length, char fill), out && length >= 4,
+    SAMPLE_PAIR(out[0], '[', out[1], '"'),
     memset(out + 2, fill, length - 4);
-    memcpy(out + length - 2, "\"]", 3);
-}
+    memcpy(out + length - 2, "\"]", 3))
 
 /* A successful response must provide a complete string of its own.
  * A previous reply must not supply a matching field or a terminator. */
@@ -283,13 +281,12 @@ static void expect_frame(const char *expected, size_t length)
 }
 
 /* Each command gets one complete response, including the correct action or job identity. */
-static void expect_response(const char *type, const char *identity, const char *status)
-{
+FIXTURE_SEQUENCE(void expect_response(const char *type, const char *identity, const char *status),
+    type && identity && status,
     FIXTURE_MESSAGE(expected, 256, n, "{\"payload\":{%s,\"status\":\"%s\"},\"type\":\"%s_response\"}",
-                    identity, status, type);
+                    identity, status, type),
     EXPECT_WHEN(!strcmp(type, "print"), n < 126);
-    expect_frame(expected, n);
-}
+    expect_frame(expected, n))
 
 static void test_transfer(void)
 {

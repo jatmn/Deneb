@@ -50,12 +50,10 @@ static void remove_log(const char *path)
     EXPECT_WHEN(unlink(path) != 0, errno == ENOENT);
 }
 
-static void close_primary(const char *other)
-{
-    deneb_diagnostics_log_close();
+FIXTURE_SEQUENCE(void close_primary(const char *other), other,
+    deneb_diagnostics_log_close(),
     remove_log(PRIMARY);
-    remove_log(other);
-}
+    remove_log(other))
 
 /* Numbered records of `width` bytes, including the newline. */
 static void write_records(const char *path, unsigned int count, size_t width)

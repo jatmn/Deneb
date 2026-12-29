@@ -222,11 +222,9 @@ static const char *const translations[] = {"nl", "de", "fr", "zh-Hans", "en-pira
 
 /* LOCALE_DIR is the working directory. Load a catalog from the source tree,
  * then return to the fixture directory. */
-static void language(const char *code)
-{
-    assert(code && !fchdir(locale_dir) && !locale_set(code) && !fchdir(work_dir));
-    assert(!strcmp(code, "en") || strcmp(locale_get("menu.status"), "Home"));
-}
+FIXTURE_ACTION(void language(const char *code),
+    code && !fchdir(locale_dir) && !locale_set(code) && !fchdir(work_dir),
+    assert(!strcmp(code, "en") || strcmp(locale_get("menu.status"), "Home")))
 
 /* The preview's own setup text follows the language and fits. */
 static void check_setup_text(const char *key)
@@ -440,10 +438,8 @@ static void finish_delayed_scan(void)
     EXPECT_AFTER(RELEASE_READER(page_message("usb.waiting")), page_message("update.incomplete"));
 }
 
-static void refresh_print_with(usb_lookup_t lookup)
-{
-    DRIVE_VALUE(identity, lookup, screen_print.refresh());
-}
+FIXTURE_ACTION(void refresh_print_with(usb_lookup_t lookup), screen_print.refresh,
+    DRIVE_VALUE(identity, lookup, screen_print.refresh()))
 
 FIXTURE_ACTION(void scan_with_held_reader(lv_obj_t *button), button,
     DRIVE_ATOMIC(&delay_reap, true, tap_and_finish_scan(button)))
@@ -474,12 +470,10 @@ static void select_for_review(lv_obj_t *list, int row, lv_obj_t *review, bool la
     }
 }
 
-static void hold_directory_scan(lv_obj_t *button)
-{
-    add_entry("hold-scan");
+FIXTURE_SEQUENCE(void hold_directory_scan(lv_obj_t *button), button,
+    add_entry("hold-scan"),
     send_click(button);
-    WAIT_FOR_READER(access("reading", F_OK), ENOENT);
-}
+    WAIT_FOR_READER(access("reading", F_OK), ENOENT))
 
 static void fail_next_page_lookup(lv_obj_t *overflow)
 {

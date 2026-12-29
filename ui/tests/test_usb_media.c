@@ -572,12 +572,11 @@ static void expect_summary(const char *name)
     CHECK_AND_UNLINK(name, !memcmp(text, summary, sizeof(summary) - 1));
 }
 
-static void export_text(unsigned fds, enum drive_fault change, const char *text, int result, unsigned flushes)
-{
-    fresh_child(change);
+FIXTURE_SEQUENCE(void export_text(unsigned fds, enum drive_fault change, const char *text, int result, unsigned flushes),
+    text,
+    fresh_child(change),
     EXPECT_RESULT(usb_media_write(text), result, syncs == flushes);
-    expect_unmounted(fds, flushes || result == DENEB_EXPORT_EXISTS || change == SWAP_DISK);
-}
+    expect_unmounted(fds, flushes || result == DENEB_EXPORT_EXISTS || change == SWAP_DISK))
 
 static void check_export(void)
 {
@@ -821,12 +820,11 @@ static void check_text_import(void)
 #define GUID_B "0e01be8c-e425-4fb1-b4a3-b79f255f1db9"
 #define GUID_C "44a029e6-e31b-4c9e-a12f-9282e29a92ff"
 
-static void put_profile(const char *name, const char *guid, int version, const char *labels)
-{
+FIXTURE_SEQUENCE(void put_profile(const char *name, const char *guid, int version, const char *labels),
+    name && guid && labels,
     FIXTURE_MESSAGE(xml, 512, n, "<fdmmaterial><metadata><GUID>%s</GUID><version>%d</version>"
-        "%s</metadata></fdmmaterial>", guid, version, labels);
-    put(name, xml, (size_t)n);
-}
+        "%s</metadata></fdmmaterial>", guid, version, labels),
+    put(name, xml, (size_t)n))
 
 static const deneb_material_record_t *find_record(const usb_material_import_t *reply, const char *guid)
 {

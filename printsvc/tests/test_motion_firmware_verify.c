@@ -694,11 +694,9 @@ static void exec_verifier(const char *const *argv)
     _exit(127);
 }
 
-static void expect_eof_and_close(int fd)
-{
-    char extra = 0;
-    EXPECT_RESULT(read(fd, &extra, 1), 0, close(fd) == 0);
-}
+FIXTURE_SEQUENCE(void expect_eof_and_close(int fd), fd >= 0,
+    char extra = 0,
+    EXPECT_RESULT(read(fd, &extra, 1), 0, close(fd) == 0))
 
 FIXTURE_READING(size_t queued_bytes(int fd),
     FIXTURE_OUTPUT(int count, ioctl(fd, FIONREAD, &count) == 0 && count >= 0), (size_t)count)

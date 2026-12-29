@@ -338,14 +338,12 @@ static void use_path(bool here)
 }
 
 /* NULL leaves the nozzle record alone and "" explicitly clears it. */
-static void expect_material_save(const char *guid, const char *nozzle, bool commit)
-{
-    char expected[256];
+FIXTURE_SEQUENCE(void expect_material_save(const char *guid, const char *nozzle, bool commit), guid,
+    char expected[256],
     const char *record = nozzle ? fixture_text(96, "-P set deneb.system.nozzle_material_guid=%s\n", nozzle) : "";
     fixture_format(expected, "-P set deneb.system.material_guid=%s\n%s%s",
                    guid, record, commit ? "-p commit deneb\n" : "");
-    EXPECT_AFTER(EXPECT_FILE_TEXT("uci.log", 256, expected), !unlink("uci.log"));
-}
+    EXPECT_AFTER(EXPECT_FILE_TEXT("uci.log", 256, expected), !unlink("uci.log")))
 
 /* The save faults capture the staging directory. The picker supplies a prior selection. */
 static const char material_uci[] =
@@ -442,10 +440,9 @@ static void test_material_save(const material_browser_t *b, const deneb_material
     use_path(false);
 }
 
-static void label_row(unsigned n, const char *brand, const char *type, const char *color)
-{
-    write_profile("w", fixture_text(64, "%08x-0000-0000-0000-00000000000b", n), 1, brand, type, color);
-}
+FIXTURE_ACTION(void label_row(unsigned n, const char *brand, const char *type, const char *color),
+    brand && type && color,
+    write_profile("w", fixture_text(64, "%08x-0000-0000-0000-00000000000b", n), 1, brand, type, color))
 
 /* Every row at the current level, across all pages. A row is never blank,
  * a page never exceeds its bound and rows keep the catalog order. */
@@ -588,11 +585,9 @@ static void check_identity_record(const char *guid)
     assert(!leases);
 }
 
-static void write_incomplete(unsigned number, char suffix, const char *name)
-{
+FIXTURE_ACTION(void write_incomplete(unsigned number, char suffix, const char *name), name,
     put_format("fixture.xml", "w", "<GUID>%08x-0000-0000-0000-00000000000%c</GUID><version>1</version>"
-               "<name>%s</name>", number, suffix, name);
-}
+               "<name>%s</name>", number, suffix, name))
 
 /* A profile without a brand, type or color name is stored by identity
  * only. It never makes a blank row or splits a group, and a newer

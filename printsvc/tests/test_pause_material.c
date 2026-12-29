@@ -62,13 +62,11 @@ FIXTURE_PROBE(int cancel(void),
     submit(fixture_text(96, "CANCEL_MANUAL<{\"operation\":\"%" PRIu64 "\"}",
         svc.status.manual_id)))
 
-static void print(const char *job)
-{
-    char frame[192];
+FIXTURE_SEQUENCE(void print(const char *job), job,
+    char frame[192],
     put(path, job);
     fixture_format(frame, "JOB<{\"file\":\"%s\",\"uuid\":\"" UUID "\"}", path);
-    DRIVE_VALUE(first, f.count, CHECK_THEN(!submit(frame), changing = opened = false));
-}
+    DRIVE_VALUE(first, f.count, CHECK_THEN(!submit(frame), changing = opened = false)))
 
 /* The next job, after somebody has cleared the plate */
 FIXTURE_ACTION(void print_next(const char *job), job,
@@ -101,12 +99,10 @@ static void end(void)
 
 /* All clients can tell whether Resume waits for the change to end, or for the
  * person to say what is loaded. */
-static void no_resume(const char *reason, int result)
-{
-    deneb_print_state_t state = svc.status.state;
+FIXTURE_SEQUENCE(void no_resume(const char *reason, int result), reason,
+    deneb_print_state_t state = svc.status.state,
     EXPECT_AFTER(EXPECT_UNSENT(submit("RESUME<{}"), reason), reply_result(reply) == result);
-    assert(svc.status.state == state);
-}
+    assert(svc.status.state == state))
 
 FIXTURE_ACTION(void held_back(const char *reason, int result), reason,
     EXPECT_AFTER(no_resume(reason, result), svc.status.state == DENEB_PRINT_STATE_PAUSED && !svc.status.head_t_set))
@@ -126,10 +122,8 @@ FIXTURE_ACTION(void wait_minutes(int minutes), minutes >= 0 && minutes <= INT_MA
 FIXTURE_PROBE(bool idle_change(void),
     svc.status.manual_state != DENEB_MANUAL_RUNNING && !svc.pause_position_probe_pending)
 
-static void open_change(int target)
-{
-    CHECK_THEN(!action("set", target), changing = opened = true);
-}
+FIXTURE_ACTION(void open_change(int target), !action("set", target),
+    changing = opened = true)
 
 static void heat(int target)
 {

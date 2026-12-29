@@ -50,11 +50,9 @@ static void open_offer(void)
     assert(strstr(lv_label_get_text(dialog.plan), "2789 MiB  /  1024 MiB"));
 }
 
-static void close_prompt_screen(void)
-{
-    int depth = screen_mgr_depth();
-    EXPECT_CLICK(dialog.cancel, screen_mgr_depth() == depth - 1);
-}
+FIXTURE_SEQUENCE(void close_prompt_screen(void), dialog.cancel,
+    int depth = screen_mgr_depth(),
+    EXPECT_CLICK(dialog.cancel, screen_mgr_depth() == depth - 1))
 
 static void check_replacement(const screen_ops_t *origin)
 {

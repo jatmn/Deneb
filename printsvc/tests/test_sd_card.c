@@ -206,12 +206,10 @@ static ssize_t fixture_read(int fd, void *buf, size_t size)
     return read(fd, buf, size);
 }
 
-static void identity(const char *path, char digit)
-{
-    char text[34];
+FIXTURE_SEQUENCE(void identity(const char *path, char digit), path,
+    char text[34],
     FILL_RECORD(text, digit, 32, '\n');
-    DRIVE_VALUE(text[33], '\0', put(path, text));
-}
+    DRIVE_VALUE(text[33], '\0', put(path, text)))
 
 static int fixture_stat(int fd, struct stat *st)
 {
@@ -1283,15 +1281,13 @@ FIXTURE_ACTION(void release_stall(void), io_test && io_test != MAP_FAILED,
 
 /* After the table, a filesystem flush, marker write or marker flush
  * stalls. Each wait must end on time without reporting success. */
-static void check_stalled_request(struct format_context *ctx)
-{
-    FIXTURE_CLOCK(start, CLOCK_MONOTONIC);
+FIXTURE_SEQUENCE(void check_stalled_request(struct format_context *ctx), ctx,
+    FIXTURE_CLOCK(start, CLOCK_MONOTONIC),
     assert(stall == FLUSH_VOLUME ?
            !request_io(ctx, IO_LOGS, makedev(179, 1), DENEB_MKFS_TIMEOUT_MS) :
            !request_io(ctx, IO_MARK, makedev(179, 0), DENEB_MKFS_TIMEOUT_MS));
     FIXTURE_RESULT(long long elapsed, elapsed_ms(&start), elapsed >= DENEB_MKFS_TIMEOUT_MS - 1 && elapsed < 3000);
-    assert(ctx->failed);
-}
+    assert(ctx->failed))
 
 FIXTURE_PROBE(struct format_context locked_format(void),
     ((struct format_context){.lock = checked_fd(deneb_sd_format_lock()), .published = -1}))
@@ -1420,12 +1416,11 @@ static void check_accept_stall(void)
     confirmed_model = previous;
 }
 
-static void prepare_until_stalled(model_t *model, const char *sequence)
-{
-    io_test->refreshes = io_test->formatted = 0;
+FIXTURE_SEQUENCE(void prepare_until_stalled(model_t *model, const char *sequence),
+    model && io_test && sequence,
+    io_test->refreshes = io_test->formatted = 0,
     io_test->stalled = io_test->release = false;
-    EXPECT_INPUT(model->calls, 0, prepare_card(sequence), await_stall() && deneb_sd_format_lock() < 0);
-}
+    EXPECT_INPUT(model->calls, 0, prepare_card(sequence), await_stall() && deneb_sd_format_lock() < 0))
 
 static void check_first_setup(void)
 {

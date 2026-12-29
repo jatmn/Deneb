@@ -117,12 +117,11 @@ static void settle(deneb_print_record_tracker_t *t, const deneb_status_t *status
     } while (t->pass);
 }
 
-static void start_idle(deneb_print_record_tracker_t *t, deneb_status_t *status, long long wall_s)
-{
-    tracker(t);
+FIXTURE_SEQUENCE(void start_idle(deneb_print_record_tracker_t *t, deneb_status_t *status, long long wall_s),
+    t && status,
+    tracker(t),
     deneb_status_init(status);
-    settle(t, status, 1000, wall_s);
-}
+    settle(t, status, 1000, wall_s))
 
 #define EXPECT_IDLE_RECORD(t, status, wall, effect) EXPECT_AFTER(start_idle(t, status, wall), effect)
 

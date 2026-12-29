@@ -1010,13 +1010,11 @@ static void *command_peer(const char *url)
     return peer;
 }
 
-static void expect_frame(void *peer, const char *expected)
-{
-    char request[512];
+FIXTURE_SEQUENCE(void expect_frame(void *peer, const char *expected), peer && expected,
+    char request[512],
     FIXTURE_RESULT(int n, zmq_recv(peer, request, sizeof(request), 0), n > 0 && (size_t)n <= sizeof(request));
     FAIL_FIXTURE_IF((size_t)n != strlen(expected) || memcmp(request, expected, n),
-                    "Expected %s, received %d bytes: %.*s\n", expected, n, n, request);
-}
+                    "Expected %s, received %d bytes: %.*s\n", expected, n, n, request))
 
 FIXTURE_ACTION(void reply_to(void *peer, const char *frame, const char *reply), peer && reply,
     EXPECT_AFTER(expect_frame(peer, frame), zmq_send(peer, reply, strlen(reply), 0) == (int)strlen(reply)))

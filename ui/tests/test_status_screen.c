@@ -50,11 +50,9 @@ int backend_stop_print(void)
     return reply;
 }
 
-static void assert_no_job_details(void)
-{
-    assert(!lv_obj_is_visible(material_label) && !lv_obj_is_visible(time_total_label));
-    assert(label_reads(time_left_label, "--:--"));
-}
+FIXTURE_ACTION(void assert_no_job_details(void),
+    !lv_obj_is_visible(material_label) && !lv_obj_is_visible(time_total_label),
+    assert(label_reads(time_left_label, "--:--")))
 
 static unsigned flush_delay, slow_pages, slow_renders;
 
