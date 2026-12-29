@@ -2,12 +2,10 @@
 'use strict';
 // Host-only server setup and teardown for the image transport tests.
 const { spawnSync } = require('node:child_process');
-const { once } = require('node:events');
-const fs = require('node:fs');
-const {fixtureRoot, signalExit, startService, unusedPort} = require('./service_fixture.cjs');
-const path = require('node:path');
+const {
+    fs, path, once, delay, fixtureRoot, inject, signalExit, startService, unusedPort
+} = require('./service_fixture.cjs');
 const {socketAddress} = require('./socket_address.cjs');
-const { setTimeout: delay } = require('node:timers/promises');
 
 const files = path.resolve(__dirname, '../../image/packages/deneb-web/files');
 
@@ -52,7 +50,9 @@ async function startProxy(root, children, lighttpd, configure) {
 
 module.exports = function imageServer(prefix, api, lighttpd, px5g) {
     const root = fixtureRoot(prefix);
-    const helper = path.join(root, 'px5g');
+    const atRoot = (...parts) => path.join(root, ...parts);
+    const trigger = (flag, send) => inject(root, flag, send);
+    const helper = atRoot('px5g');
     const socket = socketAddress(root, 'api.sock');
     const staged = path.resolve(path.dirname(api), 'image-www');
     const children = [];
@@ -98,7 +98,7 @@ module.exports = function imageServer(prefix, api, lighttpd, px5g) {
         });
     }
 
-    return { root, helper, socket, staged, installPx5g, generate, prepareProxy, startApi, run };
+    return { root, atRoot, trigger, helper, socket, staged, installPx5g, generate, prepareProxy, startApi, run };
 };
 
 module.exports.waitFor = waitFor;

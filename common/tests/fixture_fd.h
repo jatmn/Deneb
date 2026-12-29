@@ -5,6 +5,9 @@
 #include "fixture_host.h"
 #include <dirent.h>
 
+FIXTURE_READING(inline FILE *fixture_stream(const char *path, const char *mode),
+    FIXTURE_RESULT(FILE *file, fopen(path, mode), file), file)
+
 /* Blocking controller streams can split a frame. Retry only interrupted
  * calls. EOF or a write that makes no progress is a failed exchange. */
 static inline void transfer_exact(int fd, unsigned char *dst, const unsigned char *src, size_t len)

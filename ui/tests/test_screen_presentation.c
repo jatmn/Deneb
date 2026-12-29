@@ -1,6 +1,5 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #include "../../common/tests/fixture_file.h"
-#include "../../common/tests/fixture_fd.h"
 #include "backend_comm.h"
 #include "command_format.h"
 #include "gcode_command.h"
@@ -446,12 +445,6 @@ static void check_print_mount_on_close(void)
     EXPECT_AFTER(usleep(50000), !mount_state(NULL) && publishes == before + 1);
 }
 
-FIXTURE_SEQUENCE(void check_readings(lv_obj_t *nozzle, lv_obj_t *bed,
-        const char *nozzle_text, const char *bed_text), nozzle && bed && nozzle_text && bed_text,
-    tick_count(1),
-    assert_label(nozzle, nozzle_text);
-    assert_label(bed, bed_text))
-
 static void check_temperature_readings(void)
 {
     observed = (printer_state_t){.connected = true, .nozzle_temp_cur = 23, .bed_temp_cur = 18};
@@ -463,13 +456,14 @@ static void check_temperature_readings(void)
     lv_obj_t *limit = laid_out(require_visible(locale_get("temp.auto_off")));
     FIXTURE_RESULT(lv_area_t area, widget_bounds(limit), area.x1 >= 8 && area.x2 <= 311 && area.y2 <= 235);
 
-    EXPECT_INPUT(observed.connected, false, check_readings(nozzle, bed, "--", "--"), label_reads(target, "0\u00b0C"));
+    EXPECT_INPUT(observed.connected, false,
+                 EXPECT_FRAME(tick_count(1), {nozzle, "--"}, {bed, "--"}), label_reads(target, "0\u00b0C"));
     observed.connected = observed.has_error = true;
     observed.nozzle_temp_missing = observed.bed_temp_missing = true;
     observed.nozzle_temp_cur = observed.bed_temp_cur = 0;
-    check_readings(nozzle, bed, "--", "--");
-    WITH_OVERRIDE(observed.bed_temp_missing, false, true, check_readings(nozzle, bed, "--", "0\u00b0C"));
-    DRIVE_VALUE(observed.nozzle_temp_missing, false, check_readings(nozzle, bed, "0\u00b0C", "--"));
+    EXPECT_FRAME(tick_count(1), {nozzle, "--"}, {bed, "--"});
+    WITH_OVERRIDE(observed.bed_temp_missing, false, true, EXPECT_FRAME(tick_count(1), {nozzle, "--"}, {bed, "0\u00b0C"}));
+    DRIVE_VALUE(observed.nozzle_temp_missing, false, EXPECT_FRAME(tick_count(1), {nozzle, "0\u00b0C"}, {bed, "--"}));
     observed.has_error = observed.bed_temp_missing = false;
     EXPECT_AND_POP(INPUT_STEP(observed.bed_temp_cur, 20, tick_count(1)), label_reads(bed, "20\u00b0C"));
 }

@@ -2,7 +2,6 @@
 /* The HTTPS fixture measures its working directory. Exercise the image
  * worker here with a simulated card and the real upload reserve. */
 #include "../src/api_admin.c"
-#include "../../common/tests/fixture_fd.h"
 #include "diagnostics_log_extract.h"
 #include "../../common/tests/fixture_file.h"
 #include <sys/statvfs.h>

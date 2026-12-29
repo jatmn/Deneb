@@ -1451,34 +1451,31 @@ static const screen_ops_t screen_review = {
 #ifdef BACKEND_COMM_STUB
 /* Catalog capture: a placeholder name, a nozzle and material mismatch
  * and a preview drawn here as a plain block. Nothing is read from USB. */
-#define EXAMPLE_RGB565(r, g, b) \
-    (uint16_t)(((r) & 0xf8) << 8 | ((g) & 0xfc) << 3 | (b) >> 3)
-
 static lv_obj_t *review_example(bool archive)
 {
     snprintf(selected_name, sizeof(selected_name), "%s",
              archive ? "Lenses/Macro Lens Cap.ufp" : "Bracket.gcode");
     review = (print_preview_t){ .nozzle = "0.4", .mismatch = true,
-                                .material_mismatch = true, .nozzle_mismatch = true };
-    if (!archive)
-        review.required.print_time_seconds = 6322;
+                                .material_mismatch = true, .nozzle_mismatch = true,
+                                .required.nozzle_size = "0.6",
+                                .required.print_time_seconds = archive ? 0 : 6322 };
     snprintf(review.loaded, sizeof(review.loaded), "%s", deneb_print_profile_material_choice(0)->guid);
     snprintf(review.required.material_guid, sizeof(review.required.material_guid), "%s",
              deneb_print_profile_material_choice(2)->guid);
-    snprintf(review.required.nozzle_size, sizeof(review.required.nozzle_size), "0.6");
     unsigned char *pixels = malloc(picture.data_size);
     for (unsigned y = 0; pixels && y < 116; y++) {
         for (unsigned x = 0; x < 116; x++) {
             /* Front, top and side faces of a block on the decoder backdrop. */
-            uint16_t color = EXAMPLE_RGB565(10, 10, 26);
+            lv_color_t color = lv_color_make(10, 10, 26);
             if (x >= 24 && x < 84 && y >= 44 && y < 96)
-                color = EXAMPLE_RGB565(229, 169, 59);
+                color = lv_color_make(229, 169, 59);
             else if (y >= 28 && y < 44 && x >= 24 + (44 - y) && x < 84 + (44 - y))
-                color = EXAMPLE_RGB565(245, 208, 130);
+                color = lv_color_make(245, 208, 130);
             else if (x >= 84 && x < 100 && y + (x - 84) >= 44 && y + (x - 84) < 96)
-                color = EXAMPLE_RGB565(150, 105, 30);
-            pixels[(y * 116 + x) * 2] = color & 0xff;
-            pixels[(y * 116 + x) * 2 + 1] = color >> 8;
+                color = lv_color_make(150, 105, 30);
+            uint16_t rgb = lv_color_to_u16(color);
+            pixels[(y * 116 + x) * 2] = rgb & 0xff;
+            pixels[(y * 116 + x) * 2 + 1] = rgb >> 8;
         }
     }
     picture.data = pixels;

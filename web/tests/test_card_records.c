@@ -1,6 +1,5 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #include "material_catalog.h"
-#include "../../common/tests/fixture_fd.h"
 #include "api_cluster.h"
 #include "print_history.h"
 #include "print_profile.h"

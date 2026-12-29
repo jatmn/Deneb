@@ -1,16 +1,14 @@
 // SPDX-License-Identifier: MPL-2.0
 'use strict';
-const assert = require('node:assert/strict');
 const {expectSettled} = require('./load_scripts.cjs');
-const fs = require('node:fs');
 const http = require('node:http');
-const {fixtureRoot, countDescriptors, expectFields, previewCertificate,
-    signalExit, startService, unusedPort} = require('./service_fixture.cjs');
-const path = require('node:path');
+const {
+    assert, fs, path, once, fixtureRoot, countDescriptors, expectFields, previewCertificate, signalExit,
+    startService, unusedPort
+} = require('./service_fixture.cjs');
 const { socketAddress } = require('./socket_address.cjs');
 const tls = require('node:tls');
 const { execFileSync, spawn, spawnSync } = require('node:child_process');
-const { once } = require('node:events');
 const {waitFor, proxyConfig} = require('./image_server.cjs');
 
 const cwd = fixtureRoot('deneb-preview-');

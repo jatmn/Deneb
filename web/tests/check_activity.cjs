@@ -1,14 +1,11 @@
 // SPDX-License-Identifier: MPL-2.0
 'use strict';
-const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
-const {expectStatus, privateResult, withFileSync} = require('./service_fixture.cjs');
+const {assert, fs, expectStatus, privateResult, withFileSync} = require('./service_fixture.cjs');
 
 // Exercise the installed route with the fixture's Web password enabled.
-module.exports = async function checkActivity(root, request, web, session) {
+module.exports = async function checkActivity({request, web, file: locate}, session) {
     const url = '/api/v1/deneb/admin/activity';
-    const file = path.join(root, 'deneb-remote.activity');
+    const file = locate('deneb-remote.activity');
     async function read() {
         const body = privateResult(await request(true, url, 'GET', '', session), 200);
         assert.deepEqual(Object.keys(body), ['events']);

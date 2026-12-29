@@ -1,7 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #define _GNU_SOURCE
 #include "../../common/tests/fixture_file.h"
-#include "../../common/tests/fixture_fd.h"
 #include "service_fixture.h"
 #include "print_record.h"
 #include "print_record_tracker.h"

@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 'use strict';
 // Host-only TLS handshake probes for the image HTTPS tests.
-const assert = require('node:assert/strict');
-const {listenLocal} = require('./service_fixture.cjs');
+const {assert, listenLocal} = require('./service_fixture.cjs');
 const tls = require('node:tls');
 
 // OpenSSL 3 renamed the SSLv3 alert prefix to SSL/TLS.

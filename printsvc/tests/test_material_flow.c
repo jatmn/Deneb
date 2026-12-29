@@ -1,5 +1,4 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-#include "../../common/tests/fixture_fd.h"
 #include "../../common/tests/fixture_file.h"
 #include "manual_fixture.h"
 #include "service_context.h"

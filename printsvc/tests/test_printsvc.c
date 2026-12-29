@@ -1,6 +1,5 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #include "buildplate_level.h"
-#include "../../common/tests/fixture_fd.h"
 #include "../../common/tests/fixture_file.h"
 #include "command.h"
 #include "command_audit.h"

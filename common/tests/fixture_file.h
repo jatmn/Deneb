@@ -2,7 +2,7 @@
 #ifndef DENEB_TEST_FIXTURE_FILE_H
 #define DENEB_TEST_FIXTURE_FILE_H
 
-#include "fixture_host.h"
+#include "fixture_fd.h"
 
 /* Read one complete text fixture. A NUL or a truncated read could
  * otherwise hide extra bytes after the expected text. */

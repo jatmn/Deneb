@@ -236,28 +236,23 @@ static void serve_websocket(test_tls_server_t *server)
             send_record(&ssl, traffic, sizeof(traffic));
         } else if (server->cycle) {
             expect_client_control(&ssl, 0x9);
-            if (server->cycle > PEER_DISCONNECT_CYCLES) {
-                /* One TLS record with a late response still buffered when the
-                 * operator disconnects. Keep the socket quiet until close. */
-                uint8_t frames[] = "\x81\x02" "00" "\x81\x00" "{\"type\":\"connection_response\"}";
-                frames[2] = '0' + server->cycle / 10;
-                SAMPLE_PAIR(frames[3], '0' + server->cycle % 10, frames[5], sizeof(frames) - 1 - 6);
-                send_record(&ssl, frames, sizeof(frames) - 1);
+            /* Send the session label and its follow-up in one TLS record.
+             * The peer closes cleanly or loses transport mid-frame. A local
+             * disconnect leaves a late response buffered until close. */
+            bool local = server->cycle > PEER_DISCONNECT_CYCLES;
+            bool lost = server->cycle & 2;
+            const uint8_t end[] = {lost ? 0x81 : 0x88, 2, 0x03, 0xe8};
+            uint8_t late[] = "\x81\x00" "{\"type\":\"connection_response\"}";
+            uint8_t frames[4 + sizeof(late)] = {0x81, 2, '0' + server->cycle / 10};
+            SAMPLE_PAIR(frames[3], '0' + server->cycle % 10, late[1], sizeof(late) - 3);
+            size_t tail = local ? sizeof(late) - 1 : sizeof(end) - lost;
+            CHECK_THEN(tail <= sizeof(frames) - 4, memcpy(frames + 4, local ? late : end, tail));
+            send_record(&ssl, frames, 4 + tail);
+            if (local)
                 expect_client_control(&ssl, 0x8);
-                goto done;
-            }
-            /* A distinct text frame per session followed by either a clean
-             * WebSocket close or a transport loss during the next frame. */
-            const uint8_t frames[] = {
-                0x81, 2, '0' + server->cycle / 10, '0' + server->cycle % 10,
-                (server->cycle & 2) ? 0x81 : 0x88, 2, 0x03, 0xe8
-            };
-            size_t n = sizeof(frames) - ((server->cycle & 2) ? 1 : 0);
-            send_record(&ssl, frames, n);
         } else if (!server->reject_upgrade && !split) {
             expect_client_control(&ssl, 0x9);
-            const uint8_t frame[] = {0x81, 2, 'o', 'k'};
-            send_record(&ssl, frame, sizeof(frame));
+            send_message(&ssl, "ok");
         } else if (split) {
             /* Split the final CRLF and append a pong and a text frame. */
             const uint8_t end_and_frame[] = {'\n', 0x8a, 0, 0x81, 2, 'o', 'k'};

@@ -39,6 +39,7 @@ reject_summary() {
     shift 2
     invalid_summary="$TMP_DIR/$fault.summary"
     "$@" "$source_summary" > "$invalid_summary"
+    [ -s "$invalid_summary" ] || exit 1
     if [ "$source_summary" = "$NATIVE_SUMMARY" ]; then
         expect_failure "verify_rejects_$fault" sh "$VERIFY" --full "$invalid_summary"
         set -- "$STOCK_SUMMARY" "$invalid_summary"
@@ -49,16 +50,12 @@ reject_summary() {
     expect_failure "compare_rejects_$fault" sh "$COMPARE" "$@"
 }
 
-reject_missing_phase() {
-    reject_summary "$NATIVE_SUMMARY" "${1#verify_rejects_}" grep -v "phase=$2 "
-}
-
 # reject_phase CHECK FAULT PHASE EDIT [VERIFIER_FLAGS...]
 # Keep the trailing space in the address so a shorter phase cannot match
 # another snapshot. A single check keeps its own summary and output files.
 reject_phase() {
     check=$1
-    fault=$2
+    fault=${2#verify_rejects_}
     edit="/phase=$3 /$4"
     shift 4
     case "$check" in
@@ -121,6 +118,11 @@ event() {
     printf '2026-06-08T00:%sZ %s\n' "$1" "$2"
 }
 
+firmware_proof() {
+    event "$1" snapshot=firmware-proof
+    event "$1" "phase=firmware-proof kind=api root_rc=0 bed_rc=0 nozzle_rc=0 airmanager_rc=0 rc=0 firmware=Apr_30_2020 machine_type=E2 pcb_id=4 pcb_id_valid=true bed_current=$2 bed_target=0.0 nozzle_current=$3 nozzle_target=0.0 topcap_present=true topcap_current=$4 status=idle"
+}
+
 # The recorder quotes the entire command, including any arguments.
 python_driver='/usr/bin/python3 /home/cygnus/marlindriver/print_service.py'
 coordinator='/usr/bin/python3 /home/cygnus/coordinator.py'
@@ -146,8 +148,7 @@ resource_sample() {
     process_sample 00:00 initial 111 33000 12000 "$python_driver"
     process_sample 00:00 initial 112 42000 30000 "$coordinator"
     event 00:10 'phase=boot-sync-ready elapsed_seconds=10 uptime_delta_seconds=10 route_body=_print_backend:native_native_only_route:true status=idle status_body=idle rc=0'
-    event 00:11 'snapshot=firmware-proof'
-    event 00:11 'phase=firmware-proof kind=api root_rc=0 bed_rc=0 nozzle_rc=0 airmanager_rc=0 rc=0 firmware=Apr_30_2020 machine_type=E2 pcb_id=4 pcb_id_valid=true bed_current=29.5 bed_target=0.0 nozzle_current=31.2 nozzle_target=0.0 topcap_present=true topcap_current=30.1 status=idle'
+    firmware_proof 00:11 29.5 31.2 30.1
     event 01:00 'phase=job-throughput path=/home/3D/stock.gcode bytes=10000 elapsed_seconds=20 bytes_per_second=500 rc=0'
     event 01:00 'phase=complete-job-position running_z=207.0 final_z=111.0 delta_z=96.000 rc=0'
     resource_sample 02:00 final 122000 220 1500 0.30
@@ -207,8 +208,7 @@ abort_sequence() {
     event 00:02 'phase=client-cura-materials kind=client-get method=GET path=/materials rc=0 body=[]'
     event 00:02 'phase=client-digital-factory-status kind=digital-factory command=deneb-api_digital-factory_status installed=1 rc=0 body=status=timeout'
     event 00:02 'phase=client-proof-complete rc=0'
-    event 00:02 snapshot=firmware-proof
-    event 00:02 'phase=firmware-proof kind=api root_rc=0 bed_rc=0 nozzle_rc=0 airmanager_rc=0 rc=0 firmware=Apr_30_2020 machine_type=E2 pcb_id=4 pcb_id_valid=true bed_current=30.3 bed_target=0.0 nozzle_current=32.8 nozzle_target=0.0 topcap_present=true topcap_current=31.0 status=idle'
+    firmware_proof 00:02 30.3 32.8 31.0
     safety_plan 00:03 heat none none bed_to_40C_nozzle_to_50C_then_cooldown temperature_sensor_fault_or_runaway
     event 00:03 'phase=bed-low-heat kind=api rc=0'
     event 00:03 'phase=nozzle-low-heat kind=api rc=0'
@@ -301,7 +301,7 @@ reject_summary "$NATIVE_SUMMARY" missing_active_stop \
     sed 's/native_stop_allowed:true/native_stop_allowed:false/g'
 
 # The native source audit checks this safety-plan rejection by name.
-reject_missing_phase verify_rejects_missing_physical_safety active-abort-safety
+reject_phase both verify_rejects_missing_physical_safety active-abort-safety d
 
 hide_stop='s/native_stop_allowed:true/native_stop_allowed:false/'
 show_stop='s/native_stop_allowed:false/native_stop_allowed:true/'
@@ -322,16 +322,16 @@ reject_phase verify completed_without_z_travel complete-job-position 's/delta_z=
 reject_phase verify service_restart_active_stuck printer-service-restarted "$make_active" --full
 reject_phase compare missing_local_job local-job-start 'd'
 reject_phase both local_job_missing_stop local-job-accepted 's/native_stop_allowed=true/native_stop_allowed=false/'
-reject_missing_phase missing_complete_running_status status-complete-job-running
-reject_missing_phase missing_complete_fixture_check complete-job-fixture-check
+reject_phase both missing_complete_running_status status-complete-job-running d
+reject_phase both missing_complete_fixture_check complete-job-fixture-check d
 
 reject_phase compare wrong_one_status status-preheat-abort-active \
     '{s/status=printing/status=idle/;s/status:printing/status:idle/;}'
-reject_missing_phase missing_active_abort_status status-active-abort-printing
+reject_phase both missing_active_abort_status status-active-abort-printing d
 reject_phase both active_abort_missing_stop printer-active-abort-printing "$hide_stop"
-reject_missing_phase missing_active_abort_requested_status status-active-abort-requested
-reject_missing_phase missing_job_abort_requested_status status-job-abort-requested
-reject_missing_phase missing_cura_job_abort_requested_status status-cura-job-abort-requested
+reject_phase both missing_active_abort_requested_status status-active-abort-requested d
+reject_phase both missing_job_abort_requested_status status-job-abort-requested d
+reject_phase both missing_cura_job_abort_requested_status status-cura-job-abort-requested d
 
 reject_phase both cura_job_abort_requested_stop_enabled printer-cura-job-abort-requested "$show_stop"
 draining_idle='{s/status=aborting/status=idle/;s/body=aborting/body=idle/;}'
@@ -353,10 +353,8 @@ reject_phase verify zero_nozzle_temp firmware-proof 's/nozzle_current=32.8/nozzl
 # Insert a synthetic driver in the opposite service's evidence, immediately
 # after the selected snapshot or process.
 extra_driver() {
-    awk -v marker="$1" -v record="$2" '
-        { print }
-        $0 ~ marker { print record }
-    ' "$3"
+    sed "/$1/a\\
+$2" "$3"
 }
 reject_summary "$NATIVE_SUMMARY" returned_stock_driver extra_driver snapshot=service-restarted \
     "$(process_sample 00:38 service-restarted 333 33000 12100 "$python_driver")"
@@ -439,19 +437,20 @@ fixture_failure() {
 }
 
 require_commands() {
-    gcode=$1
-    shift
-    for line do
-        grep -Fqx "$line" "$gcode" || fixture_failure "$gcode" "missing command $line"
-    done
+    missing=$(awk '
+        BEGIN { n = ARGC; ARGC = 2 }
+        { found[$0] = 1 }
+        END {
+            for (i = 2; i < n; i++)
+                if (!(ARGV[i] in found)) { print "missing command " ARGV[i]; break }
+        }
+    ' "$@") || fixture_failure "$1" "cannot read fixture"
+    [ -z "$missing" ] || fixture_failure "$1" "$missing"
 }
 
 forbid_commands() {
-    if grep -Eq "$2" "$1"; then
-        fixture_failure "$1" "$3"
-    else
-        [ "$?" -eq 1 ] || fixture_failure "$1" "cannot check $2"
-    fi
+    grep -Eq "$2" "$1" && fixture_failure "$1" "$3"
+    [ "$?" -eq 1 ] || fixture_failure "$1" "cannot check $2"
 }
 
 require_count() {

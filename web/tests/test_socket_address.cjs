@@ -2,12 +2,8 @@
 'use strict';
 // socketAddress() keeps short paths and removes its /tmp alias when the test
 // process ends, whether it exits or is stopped by a signal.
-const assert = require('node:assert/strict');
-const { once } = require('node:events');
 const { spawn } = require('node:child_process');
-const fs = require('node:fs');
-const path = require('node:path');
-const {fixtureRoot} = require('./service_fixture.cjs');
+const {assert, fs, path, once, fixtureRoot} = require('./service_fixture.cjs');
 const { socketAddress } = require('./socket_address.cjs');
 
 const helper = path.join(__dirname, 'socket_address.cjs');

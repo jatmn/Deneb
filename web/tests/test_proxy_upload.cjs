@@ -1,17 +1,14 @@
 // SPDX-License-Identifier: MPL-2.0
-const assert = require('node:assert/strict');
 const { execFileSync } = require('node:child_process');
 const { createHash, randomBytes } = require('node:crypto');
-const { once } = require('node:events');
-const fs = require('node:fs');
 const http = require('node:http');
 const net = require('node:net');
-const path = require('node:path');
 const { digestAnswer } = require('./digest_client.cjs');
 const { socketAddress } = require('./socket_address.cjs');
 const {
-    reportFailure, expectFields, expectJson, expectStatus, localReply, startReply, pollEvery, unusedPort, multipart,
-    fixtureRoot, writeFixture, inject, primeRequest, afterUnlink, countDescriptors, startService, stopService, withFileSync
+    assert, fs, path, once, reportFailure, expectFields, expectJson, expectStatus, localReply, startReply,
+    pollEvery, unusedPort, multipart, fixtureRoot, writeFixture, inject, primeRequest, afterUnlink,
+    countDescriptors, startService, stopService, withFileSync
 } = require('./service_fixture.cjs');
 const { deflateSync } = require('node:zlib');
 

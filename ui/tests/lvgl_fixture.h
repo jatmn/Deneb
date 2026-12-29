@@ -241,6 +241,18 @@ FIXTURE_READING(inline const char *diagnostic_page(void),
     screen_mgr_pop(); \
 } while (0)
 
+/* A refresh can replace the labels. Resolve the fields after the action
+ * and read them in order, with no intervening refresh. */
+typedef struct { lv_obj_t *label; const char *text; } panel_field_t;
+#define CHECK_FRAME(...) do { \
+    const __auto_type frame_ = &((const panel_field_t[]){__VA_ARGS__}); \
+    RUN_TABLE(i_, *frame_, assert_label((*frame_)[i_].label, (*frame_)[i_].text)); \
+} while (0)
+#define EXPECT_FRAME(action, ...) do { \
+    action; \
+    CHECK_FRAME(__VA_ARGS__); \
+} while (0)
+
 #define EXPECT_LABEL(label, text, effect) EXPECT_STRING(lv_label_get_text(label), text, effect)
 #define EXPECT_OPEN(screen, effect) EXPECT_SCREEN(screen_mgr_push(&(screen)), effect)
 #define EXPECT_LAYOUT(object, effect) EXPECT_SCREEN(lv_obj_update_layout(object), effect)

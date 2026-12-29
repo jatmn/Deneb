@@ -1,9 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
 const vm = require('node:vm');
-const {runChecks, expectFields} = require('./service_fixture.cjs');
+const {assert, fs, path, runChecks, expectFields} = require('./service_fixture.cjs');
 const loadScripts = require('./load_scripts.cjs');
 const {atRoute, asyncRoute, delayedRequest, finish, nextTurn, expectNow, expectList, answer,
     expectSettled, expectSequence, expectMatch} = loadScripts;

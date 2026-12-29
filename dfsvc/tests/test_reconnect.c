@@ -49,7 +49,6 @@ FIXTURE_READING(int test_zmq_poll(zmq_pollitem_t *items, int nitems, long timeou
 #undef main
 #undef zmq_poll
 #undef fclose
-#include "../../common/tests/fixture_fd.h"
 #include "bridge_fixture.h"
 
 static const char bridge[] = "deneb/df-bridge/123";

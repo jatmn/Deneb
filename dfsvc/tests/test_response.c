@@ -14,7 +14,6 @@ static psa_status_t fixture_generate_random(uint8_t *out, size_t len);
 #undef psa_generate_random
 #undef mbedtls_ssl_write
 #include "../../common/tests/fixture_file.h"
-#include "../../common/tests/fixture_fd.h"
 #include "digital_factory_transfer.h"
 
 #ifdef DENEB_IMAGE_STORAGE

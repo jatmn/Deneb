@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 'use strict';
-const assert = require('node:assert/strict');
-const {runChecks, expectFields} = require('./service_fixture.cjs');
+const {assert, runChecks, expectFields} = require('./service_fixture.cjs');
 const loadScripts = require('./load_scripts.cjs');
 const {element, atRoute, asyncRoute, delayedRequest, finish, nextTurn,
     expectNow, expectSettled, expectSequence, expectMatch} = loadScripts;

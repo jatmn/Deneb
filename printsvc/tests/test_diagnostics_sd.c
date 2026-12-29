@@ -6,7 +6,6 @@
 #include "sd_card.h"
 
 #include "../../common/tests/fixture_file.h"
-#include "../../common/tests/fixture_fd.h"
 #include <semaphore.h>
 
 #define LOGS "card/deneb-logs"

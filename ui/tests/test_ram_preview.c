@@ -323,9 +323,8 @@ static void check_material_pages(void)
     assert(has_text(child_at(list, -1), LV_SYMBOL_OK) && lv_obj_is_hidden(summary));
     EXPECT_CLICK(forward, lv_obj_get_child_count(list) == 1 && has_text(controls, "2 / 2"));
     assert(has_text(list, "2. Blue31") && !has_text(list, LV_SYMBOL_OK));
-    EXPECT_CLICK(child_at(list, 0),
-                 !material_saves && page_text("Sample16\nPETG\n2. Blue31"));
-    screen_mgr_pop(); /* Back keeps the same color page. */
+    /* Back keeps the same color page. */
+    EXPECT_AND_POP(send_click(child_at(list, 0)), !material_saves && page_text("Sample16\nPETG\n2. Blue31"));
     CHECK_THEN(!material_saves && has_text(controls, "2 / 2"), send_click(child_at(list, 0)));
     send_click(page_child(-1));
     const char *selection = "Current material: Sample16 PETG / 2. Blue31";
@@ -430,9 +429,13 @@ FIXTURE_ACTION(void scan_with_held_reader(lv_obj_t *button), button,
 #define EXPECT_USB_TAP(lookup, button, effect) \
     EXPECT_SCREEN(INPUT_STEP(identity, lookup, send_click(button)), effect)
 
-#define EXPECT_SCAN_WITH(path, button, effect) do { \
-    add_entry(path); \
-    EXPECT_SCAN(button, effect); \
+/* Keep temporary names in the directory until the screen has consumed
+ * the result. The disappearing file and persistent entries have their own lifetimes. */
+#define WITH_SCAN_ENTRY(path, check) do { \
+    const char *entry_ = (path); \
+    add_entry(entry_); \
+    check; \
+    FAIL_FIXTURE_IF(unlink(entry_), "unlinking %s after %s: %s\n", entry_, #check, strerror(errno)); \
 } while (0)
 
 FIXTURE_ACTION(void expect_full_page(lv_obj_t *refresh), refresh,
@@ -551,27 +554,24 @@ static void check_usb_review(void)
     POLL_SCREEN(5000, &screen_print, retired_reader);
     assert(__real_waitpid(second_reader, NULL, WNOHANG) < 0 && errno == ECHILD);
     assert(job_listed());
-    EXPECT_SCAN_WITH("wrong-directory", refresh, rejected_listing());
-    assert(!unlink("wrong-directory"));
+    WITH_SCAN_ENTRY("wrong-directory", EXPECT_SCAN(refresh, rejected_listing()));
     /* A file disappears during both a skipped page and a normal scan. */
     add_entry("usb/gone.gcode");
     struct scan_info skipped;
     assert(scan_print_files("usb", "", file_entries, atomic_load(&mount_id), MAX_FILES, &skipped) < 0);
     assert(fixture_missing("usb/gone.gcode"));
-    EXPECT_SCAN_WITH("usb/gone.gcode", refresh, fixture_missing("usb/gone.gcode"));
+    add_entry("usb/gone.gcode");
+    EXPECT_SCAN(refresh, fixture_missing("usb/gone.gcode"));
     assert(rejected_listing());
     EXPECT_SCAN(refresh, job_listed());
     FOR_EACH_TEXT(rejected,
         "usb/abcdefghijklmnopqrstuvwxyz-abcdefghijklmnopqrstuvwxyz-too-long.gcode",
         "usb/\x80.gcode", "usb/\xc0\x80.ufp", "usb/\xe2\x82.gcode",
         "usb/\xed\xa0\x80.ufp", "usb/\xf4\x90\x80\x80.gcode"
-    ) {
-        EXPECT_SCAN_WITH(rejected, refresh, rejected_listing());
-        assert(!unlink(rejected));
-    }
-    EXPECT_SCAN_WITH("usb/caf\u00e9-\u661f-\U0001f31f.gcode", refresh,
-                     page_text("caf\u00e9-\u661f-\U0001f31f.gcode"));
-    assert(!unlink("usb/caf\u00e9-\u661f-\U0001f31f.gcode"));
+    )
+        WITH_SCAN_ENTRY(rejected, EXPECT_SCAN(refresh, rejected_listing()));
+    WITH_SCAN_ENTRY("usb/caf\u00e9-\u661f-\U0001f31f.gcode",
+                    EXPECT_SCAN(refresh, page_text("caf\u00e9-\u661f-\U0001f31f.gcode")));
     /* test.gcode plus 31 numbered jobs exactly fill the list. */
     const char *jobs = "usb/test%d.gcode";
     numbered_files(jobs, 1, 32, 0666, "", 0);
@@ -644,8 +644,8 @@ static void check_usb_review(void)
     assert(has_key(overflow, "preview.no_usb"));
     DRIVE_VALUE(usb_present, true, assert(!unlink("usb/extra.gcode")));
     expect_full_page(refresh);
-    EXPECT_SCAN_WITH("fail-read", refresh, !job_listed() && scan_incomplete());
-    CHECK_AND_UNLINK("fail-read", lv_obj_get_child_count(page_child(1)) == 1);
+    WITH_SCAN_ENTRY("fail-read", EXPECT_SCAN(refresh, !job_listed() && scan_incomplete() &&
+                                              lv_obj_get_child_count(page_child(1)) == 1));
     numbered_files(jobs, 1, 32, 0, NULL, 0);
     tap_and_finish_scan(refresh);
     FIXTURE_RESULT(lv_obj_t *list, page_child(1), lv_obj_get_child_count(list) == 1 && has_text(list, "test.gcode"));
@@ -679,9 +679,8 @@ static void check_usb_review(void)
     DRIVE_VALUE(identity, USB_LOOKUP_READY, RELEASE_READER(retry_review));
     EXPECT_SCREEN(finish_scan(), showing("print.review") && page_message("print.requirements"));
     EXPECT_SCREEN(screen_mgr_pop(), showing("menu.print") && has_text(list, "test.gcode"));
-    EXPECT_SCAN_WITH("wrong-file", review, page_message("print.changed"));
-    CHECK_AND_POP(!page_message("print.requirements"));
-    assert(!unlink("wrong-file"));
+    WITH_SCAN_ENTRY("wrong-file", EXPECT_AND_POP(tap_and_finish_scan(review),
+                                                page_message("print.changed") && !page_message("print.requirements")));
     /* Refresh clears the list and asks once. Repeated requests would starve the helper. */
     EXPECT_USB_TAP(LATE, refresh, fresh_lookup && retry_listing && !scanning && !has_text(list, "test.gcode"));
     EXPECT_LATE_LISTING(4, scanning_notice(), !kept_drive && retry_listing && !scanning);
@@ -811,18 +810,17 @@ static void check_usb_review(void)
      * hidden too. Neither is listed. The attribute decides, not the name:
      * without it both are ordinary entries. */
     AFTER_OK(mkdir("usb/System Volume Information", 0700), add_entry("usb/hidden.gcode"));
-    EXPECT_SCAN_WITH("usb/shown.gcode", refresh,
-                     file_count == 2 && has_text(list, "Parts") && has_text(list, "shown.gcode"));
+    add_entry("usb/shown.gcode");
+    EXPECT_SCAN(refresh, file_count == 2 && has_text(list, "Parts") && has_text(list, "shown.gcode"));
     assert(!has_text(list, "System Volume Information") && !has_text(list, "hidden.gcode"));
     assert(!scan_incomplete());
-    EXPECT_SCAN_WITH("not-hidden", refresh,
-                     file_count == 4 && has_text(list, "System Volume Information") && has_text(list, "hidden.gcode"));
-    assert(!unlink("not-hidden"));
+    WITH_SCAN_ENTRY("not-hidden", EXPECT_SCAN(refresh, file_count == 4 &&
+        has_text(list, "System Volume Information") && has_text(list, "hidden.gcode")));
     /* An entry whose attributes cannot be read is never taken as visible.
      * The preview shows no list that it could not check. */
-    EXPECT_SCAN_WITH("usb/unreadable.gcode", refresh, !file_count && scan_incomplete());
-    assert(!has_text(list, "shown.gcode") && !has_text(list, "unreadable.gcode"));
-    assert(!unlink("usb/unreadable.gcode") && !unlink("usb/hidden.gcode") && !unlink("usb/shown.gcode"));
+    WITH_SCAN_ENTRY("usb/unreadable.gcode", EXPECT_SCAN(refresh, !file_count && scan_incomplete() &&
+        !has_text(list, "shown.gcode") && !has_text(list, "unreadable.gcode")));
+    assert(!unlink("usb/hidden.gcode") && !unlink("usb/shown.gcode"));
     assert(!rmdir("usb/System Volume Information"));
     EXPECT_SCAN(refresh, file_count == 1 && has_text(list, "Parts"));
     /* A folder tap that meets a failed lookup says that the scan is
@@ -947,10 +945,8 @@ static void check_update_info(void)
     EXPECT_SCREEN_WITH(identity, LOST, screen_update.refresh(),
                        !lv_obj_is_disabled(scan) && scan_incomplete());
     identity = USB_LOOKUP_READY;
-    FOR_EACH_TEXT(fault, "wrong-directory", "wrong-file", "fail-read", "swap-during-scan") {
-        add_entry(fault);
-        EXPECT_AFTER(check_update_scan(scan, locale_get("update.incomplete")), !unlink(fault));
-    }
+    FOR_EACH_TEXT(fault, "wrong-directory", "wrong-file", "fail-read", "swap-during-scan")
+        WITH_SCAN_ENTRY(fault, check_update_scan(scan, locale_get("update.incomplete")));
     /* Fill the directory to the limit. The child must still perform only
      * two live identity checks while checking every candidate's mount. */
     const char *candidates = "usb/candidate%d";

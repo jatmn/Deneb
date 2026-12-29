@@ -1,12 +1,10 @@
 // SPDX-License-Identifier: MPL-2.0
-const assert = require('node:assert/strict');
 const {expectSettled, expectSequence} = require('./load_scripts.cjs');
-const fs = require('node:fs');
-const {fixtureRoot, reportFailure, expectFields, localReply, multipart,
-    writeFixture, consumeText, inject, primeRequest, afterUnlink, startService, stopService} = require('./service_fixture.cjs');
-const path = require('node:path');
+const {
+    assert, fs, path, delay, fixtureRoot, reportFailure, expectFields, localReply, multipart, writeFixture,
+    consumeText, inject, primeRequest, afterUnlink, startService, stopService
+} = require('./service_fixture.cjs');
 const { socketAddress } = require('./socket_address.cjs');
-const { setTimeout: delay } = require('node:timers/promises');
 
 const apiBinary = process.argv[2];
 const guid = '11111111-2222-4333-8aaa-bbbbbbbbbbbb';

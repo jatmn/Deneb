@@ -3,19 +3,14 @@
 
 set -euo pipefail
 
-script_dir="$(cd -- "$(dirname -- "$0")" && pwd)"
-checker="${script_dir}/check-site-links.sh"
+checker="$(dirname -- "$0")/check-site-links.sh"
 work="$(mktemp -d "${TMPDIR:-/tmp}/deneb-site-links.XXXXXX")"
 trap 'rm -rf -- "$work"' EXIT
 
 repo="${work}/repo"
 site="${repo}/website"
-mkdir -p \
-    "${site}/content/docs" \
-    "${site}/static" \
-    "${repo}/docs/touchscreen-screens" \
-    "${repo}/assets/branding"
-
+mkdir -p "${site}"/{content/docs,static} \
+    "${repo}"/{docs/touchscreen-screens,assets/branding}
 printf 'png' > "${repo}/docs/touchscreen-screens/home.png"
 printf 'jpg' > "${repo}/assets/branding/banner.jpg"
 

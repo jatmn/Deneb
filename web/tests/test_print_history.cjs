@@ -1,13 +1,11 @@
 // SPDX-License-Identifier: MPL-2.0
-const assert = require('node:assert/strict');
 const { execFileSync } = require('node:child_process');
-const fs = require('node:fs');
 const {expectSettled, expectSequence} = require('./load_scripts.cjs');
-const {expectReplies, fixtureRoot, localReply, pollEvery, startService,
-    withFileSync, writeFixture, primeRequest} = require('./service_fixture.cjs');
-const path = require('node:path');
+const {
+    assert, fs, path, delay, expectReplies, fixtureRoot, localReply, pollEvery, startService, withFileSync,
+    writeFixture, primeRequest
+} = require('./service_fixture.cjs');
 const { socketAddress } = require('./socket_address.cjs');
-const { setTimeout: delay } = require('node:timers/promises');
 
 const [apiBinary, writerBinary] = process.argv.slice(2);
 const children = [];

@@ -10,7 +10,6 @@
 #include "print_state_rules.h"
 #include "record_file.h"
 
-#include "../../common/tests/fixture_fd.h"
 #include "../../common/tests/fixture_file.h"
 
 /* Hold only the submitting thread's short admission deadline. The real

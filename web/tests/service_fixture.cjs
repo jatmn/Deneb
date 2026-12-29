@@ -235,6 +235,8 @@ function runChecks(first, ...rest) {
 }
 
 module.exports = {
+    // Keep the host suites on the same strict comparisons and promise-based waits.
+    assert, fs, path, once, delay,
     reportFailure, runChecks, expectFields, expectJson, expectReplies, expectStatus, expectOutcome, expectBody, privateResult,
     parseJson, multipart, materialCheck,
     fixtureRoot, consumeText, writeFixture, primeRequest, afterUnlink, inject, countDescriptors, listenLocal, unusedPort, withFileSync, pollEvery,

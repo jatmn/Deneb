@@ -1,6 +1,5 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #define _POSIX_C_SOURCE 200809L
-#include "../../common/tests/fixture_fd.h"
 #include "config.h"
 #include "diagnostics_log.h"
 

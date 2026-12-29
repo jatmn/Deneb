@@ -760,7 +760,4 @@ FIXTURE_READING(inline FILE *fixture_scratch(void),
 /* Acquire the competing writer before asking the service to use the resource. */
 FIXTURE_PROBE(inline int hold_exclusive(int fd), FIXTURE_REPLY(fd >= 0 && !flock(fd, LOCK_EX | LOCK_NB), fd))
 
-FIXTURE_READING(inline FILE *fixture_stream(const char *path, const char *mode),
-    FIXTURE_RESULT(FILE *file, fopen(path, mode), file), file)
-
 #endif
