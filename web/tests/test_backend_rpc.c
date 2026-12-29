@@ -780,8 +780,7 @@ static void check_identity(struct status_stream *s, const char *firmware, const 
     FIXTURE_LINE(expected, 64, "\"controller_identity\":\"%s\",", identity_state);
     FOR_EACH_TEXT(view, event, s->rest) {
         expect_string(view, "firmware", 64, firmware);
-        expect_string(view, "machine_type", 64, machine);
-        assert(strstr(view, pcb) && strstr(view, expected));
+        EXPECT_AFTER(expect_string(view, "machine_type", 64, machine), strstr(view, pcb) && strstr(view, expected));
     }
 }
 
@@ -955,8 +954,7 @@ static void test_status_projections(void)
     backend_route = deneb_print_backend_route_detect();
     FIXTURE_RESULT(void *pub, zmq_socket(zmq_ctx, ZMQ_PUB), pub && zmq_bind(pub, "inproc://deneb-status-regression") == 0);
     EXPECT_AFTER(status_sock = zmq_socket(zmq_ctx, ZMQ_SUB), status_sock);
-    configure_status_socket(status_sock);
-    assert(zmq_connect(status_sock, "inproc://deneb-status-regression") == 0);
+    EXPECT_AFTER(configure_status_socket(status_sock), zmq_connect(status_sock, "inproc://deneb-status-regression") == 0);
     assert(zmq_setsockopt(status_sock, ZMQ_SUBSCRIBE, STATUS_TOPIC, strlen(STATUS_TOPIC)) == 0);
     struct status_stream stream = {.pub = pub};
     test_first_subscription(&stream);
@@ -1107,8 +1105,7 @@ static void test_move_replies(void)
         request.body_len = fixture_length(request.body, "%s", moves[i].request);
         (strstr(request.body, "action") ? api_printer_position_post :
                                           api_printer_position_put)(&request, &response);
-        assert(response.status_code == moves[i].status && !strcmp(response.body, moves[i].body));
-        free(response.body);
+        CHECK_THEN(response.status_code == moves[i].status && !strcmp(response.body, moves[i].body), free(response.body));
     }
     AFTER_OK(pthread_join(thread, NULL), close_rpc_socket());
     assert(zmq_close(peer) == 0);

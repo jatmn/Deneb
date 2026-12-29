@@ -510,6 +510,12 @@ static void fake_settings(const char *older)
 static fake_connect_t f = {.fd = -1};
 static deneb_print_service_t svc;
 
+static inline const char *fake_last(void)
+{
+    assert(f.count && f.count <= sizeof(f.log) / sizeof(*f.log));
+    return f.log[f.count - 1];
+}
+
 static void fake_start(void)
 {
     assert(f.fd == -1);

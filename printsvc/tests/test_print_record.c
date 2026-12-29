@@ -369,8 +369,7 @@ static void test_history_retry(bool failed_revert)
 static void test_interrupted_name(void)
 {
     const char *path = "/home/3D/deneb-uploads/part.gcode";
-    interrupt_file(path, 1700000000);
-    assert(occurrences(record_text(DENEB_PRINT_RECORD_ACTIVE), path) == 1);
+    EXPECT_AFTER(interrupt_file(path, 1700000000), occurrences(record_text(DENEB_PRINT_RECORD_ACTIVE), path) == 1);
 
     RECOVER_RECORD(t, status, 1700001000, t.notice && !strcmp(t.interrupted.file, "part.gcode"));
     const char *text = record_text(DENEB_HISTORY_NAME);

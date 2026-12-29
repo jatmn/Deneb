@@ -1177,8 +1177,7 @@ static void check_delete(unsigned before, unsigned checks)
 
     /* An upload or a print holds the card. */
     int other = checked_fd(card_lock(LOCK_SH));
-    expect_refusal("print.delete_busy");
-    assert(!close(other) && !access(BRACKET, F_OK) && shown("Bracket.gcode"));
+    EXPECT_AFTER(expect_refusal("print.delete_busy"), !close(other) && !access(BRACKET, F_OK) && shown("Bracket.gcode"));
 
     /* A replaced file and a replaced card are not what was shown. */
     replace_before_delete("Bracket.gcode", BRACKET, "previous", "G1 X1\n");
@@ -1469,8 +1468,7 @@ static void check_delete_layout(void)
     FOR_EACH_TEXT(reason, "print.changed", "print.deleting", "print.delete_busy",
                           "print.delete_unknown", "print.delete_failed", "storage.changed") {
         lv_label_set_text(status, locale_get(reason));
-        lv_obj_update_layout(page);
-        assert(panel_bounds(status, 0).y2 < confirm.y1);
+        EXPECT_AFTER(lv_obj_update_layout(page), panel_bounds(status, 0).y2 < confirm.y1);
         assert(lv_obj_get_scroll_bottom(text_card) <= 0);
     }
     lv_label_set_text(require_label(button("print.cancel"), locale_get("print.cancel")),

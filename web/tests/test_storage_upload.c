@@ -177,8 +177,7 @@ static void receive(api_print_upload_t *upload, const char *path, int expected_e
     atomic_bool cancelled = false;
     FIXTURE_INIT(http_response_t, resp, api_http_response_init);
     int rc = api_print_job_prepare_upload("body", path, upload, &resp, &cancelled);
-    assert(expected_error ? rc < 0 && resp.status_code == expected_error : rc == 0);
-    free(resp.body);
+    CHECK_THEN(expected_error ? rc < 0 && resp.status_code == expected_error : rc == 0, free(resp.body));
 }
 
 static void check_ufp_space(unsigned blocks, bool enough)
@@ -195,8 +194,7 @@ static void check_ufp_space(unsigned blocks, bool enough)
     CHECK_THEN(!mkdir("card", 0700), storage_fd = checked_fd(open("card", O_RDONLY | O_DIRECTORY | O_CLOEXEC)));
     api_print_upload_t upload;
     SAMPLE_PAIR(free_blocks, blocks, extracts, 0);
-    receive(&upload, "multipart", enough ? 400 : 507);
-    assert(extracts == (enough ? 1u : 0u));
+    EXPECT_AFTER(receive(&upload, "multipart", enough ? 400 : 507), extracts == (enough ? 1u : 0u));
     EXPECT_AFTER(api_upload_spool_release(&upload), !close(storage_fd) && !unlink("multipart"));
     assert(!rmdir(DENEB_PRINT_JOB_SPOOL_DIR) && !rmdir("card"));
 }
@@ -396,8 +394,7 @@ static void check_interrupted(enum crash step, bool existing)
         crash_at(ROLLED_BACK);
         _exit(1);
     }
-    expect_child_exit(api, 0);
-    assert(!access("replacement", F_OK));
+    EXPECT_AFTER(expect_child_exit(api, 0), !access("replacement", F_OK));
     const char *saved = step == PUBLISHED ? NEW_JOB : existing ? OLD_JOB : NULL;
     assert(hidden_uploads(false) == (step != BEFORE_FOLDER));
     assert(hidden_uploads(true) == ((step >= PARTIAL_FILE && step <= STAGED) ||

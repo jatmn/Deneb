@@ -81,8 +81,7 @@ static void import_once(const usb_material_import_t *reply)
     start_import(reply);
     EXPECT_AFTER(save_usb_materials(import_timer), import_timer && atomic_load(&import_state) == IMPORT_READING);
     EXPECT_AFTER(release_reply(), atomic_load(&import_state) == IMPORT_READ);
-    save_usb_materials(import_timer);
-    assert(!import_timer && atomic_load(&import_state) == IMPORT_IDLE && !leases);
+    EXPECT_AFTER(save_usb_materials(import_timer), !import_timer && atomic_load(&import_state) == IMPORT_IDLE && !leases);
     EXPECT_RANGE(size_t, i, 0, sizeof(import_reply), !((const unsigned char *)&import_reply)[i]);
 }
 

@@ -32,8 +32,7 @@ cat > "$menu/machine_config.json" <<'EOF'
 {"type":"Ultimaker S1","material":"PLA","min_x":0.0,"max_x":220.0,"min_y":0.0,"max_y":208.0,"min_z":0.0,"max_z":207.0}
 EOF
 
-cp "$menu/menu_settings.py" .
-cp "$menu/machine_config.json" .
+cp "$menu/menu_settings.py" "$menu/machine_config.json" .
 
 modules='executor.py controldialog.py machine.py pylvgl.py screen.py style.py'
 directories='gui_companion helpers img navigator screens templates ui_elements __pycache__'
@@ -46,7 +45,7 @@ menu_files() {
     shift
     mkdir -p "$folder"
     for file; do
-        touch "$folder/$file"
+        : > "$folder/$file"
     done
 }
 menu_files gui_companion __init__.py path_companion.py progress_bar_companion.py

@@ -15,7 +15,8 @@ commit() {
         printf '%s\n' "$4" > "$file"
     fi
     git -C "$1" add .
-    git -C "$1" commit -qm "$2"
+    # These disposable histories never need a maintenance process after each commit.
+    git -C "$1" -c maintenance.auto=false commit -qm "$2"
 }
 
 # CI and CodeQL selectors both read the actual diff in a temporary repository.

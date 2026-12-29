@@ -223,8 +223,7 @@ static void session_tests(void)
     assert(!chmod(LOGS, 0700) && !unlink(orphan));
     assert(!close(open(orphan, O_WRONLY | O_CREAT | O_EXCL, 0600)));
     const off_t probe_size = sizeof(first_probe) - sizeof(DENEB_SD_LOG_HEADER);
-    expect_probe_failure(1, "log_probe=failed\n");
-    assert(fixture_missing(CURRENT));
+    EXPECT_AFTER(expect_probe_failure(1, "log_probe=failed\n"), fixture_missing(CURRENT));
     for (unsigned i = 2; i <= 3; i++) {
         expect_probe_failure(i, "log_probe=unconfirmed\n");
         EXPECT_FILE_TEXT(CURRENT, sizeof(first_probe), first_probe);

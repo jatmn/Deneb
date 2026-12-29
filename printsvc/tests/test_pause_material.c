@@ -218,7 +218,7 @@ static void change(change_t kind)
             RUN_STEPS(40, turn(500));
             f.cut = 158; /* so much of the 180 mm is still to come */
             assert(!action("finish", (int)svc.status.head_t_set));
-            RUN_UNTIL(f.fed == fed + 180 || !strcmp(f.log[f.count - 1], "M401"), 20);
+            RUN_UNTIL(f.fed == fed + 180 || !strcmp(fake_last(), "M401"), 20);
             f.cut = 0;
         } else {
             EXPECT_AFTER(RUN_UNTIL(f.fed == fed + 180, 50), reported("\"needsLoad\":true"));
@@ -292,7 +292,7 @@ static deneb_backend_status_state_t seen(void)
 static void test_refused(void)
 {
     start(JOB);
-    RUN_UNTIL(fake_find(&f, 0, "G1 X110 E10") < f.count, 20);
+    RUN_UNTIL(fake_sent(&f, "G1 X110 E10"), 20);
     EXPECT_UNSENT(action("set", 215), "busy");
     EXPECT_AFTER(pause_after("G1 X110 E10"), reported("\"changeTarget\":210") && !reported("needsLoad"));
     deneb_backend_status_state_t panel = seen();
@@ -340,19 +340,21 @@ static void test_refused(void)
 
 typedef enum { OPENING, HEATING, WAITING, UNLOADING, LOADING, CLOSING, MOMENTS } moment_t;
 
-static void start_parked(void)
+static void start_parked(int target)
 {
     start(JOB);
     park_after("G1 X110 E10");
+    if (target)
+        heat(target);
 }
 
 /* Pause, and go on to this moment of a change. */
 static void reach(moment_t moment)
 {
-    start_parked();
+    start_parked(0);
     EXPECT_AFTER(open_change(230), svc.status.material_phase == DENEB_MATERIAL_PHASE_PARK);
     if (moment == OPENING) {
-        RUN_UNTIL(fake_find(&f, 0, "G0 Z205 F1200") < f.count, 20);
+        RUN_UNTIL(fake_sent(&f, "G0 Z205 F1200"), 20);
         return;
     }
     RUN_UNTIL(f.target[0] == 230, 20);
@@ -435,8 +437,7 @@ static void test_stopped(void)
 /* Stop came after an unload. The next print brings its own filament. */
 static void test_next_job(void)
 {
-    start_parked();
-    heat(215);
+    start_parked(215);
     EXPECT_AFTER(move("unload"), !submit("ABORT<{}"));
     RUN_UNTIL(svc.status.state == DENEB_PRINT_STATE_IDLE, 50);
     print_next(JOB);
@@ -485,8 +486,7 @@ static void test_link_lost(void)
 /* The controller asks for a damaged move again, but the person has left. */
 static void test_no_replay(void)
 {
-    start_parked();
-    heat(230);
+    start_parked(230);
     EXPECT_INPUT(f.bad, "G1 E180 F60", f.lost = 1, !action("load", 230));
     RUN_UNTIL(!f.lost, 50);
     double fed = f.fed;
@@ -497,7 +497,7 @@ static void test_no_replay(void)
 /* The head did not arrive in front: the nozzle stays cold. */
 static void test_not_in_front(void)
 {
-    start_parked();
+    start_parked(0);
     size_t from = f.count;
     CHECK_THEN(!action("set", 230), RUN_UNTIL(fake_find(&f, from, "G0 X105 Y0 F9000") < f.count, 20));
     f.pos[FAKE_X] = f.goal[FAKE_X] -= 1;
@@ -516,7 +516,7 @@ static void test_lost_command(void)
         "G92 E-6.50000", "M400",
     };
     for (size_t i = 0; i < 2 * sizeof(commands) / sizeof(*commands); ++i) {
-        start_parked();
+        start_parked(0);
         size_t from = f.count;
         f.bad = commands[i / 2];
         *(i % 2 ? &f.unheard : &f.lost) = 1;
@@ -541,8 +541,7 @@ static void test_gap(void)
         {1, false, false}, {4, false, false}, {8, false, false}, {30, false, false},
         {1, true, true}, {30, true, true}, {100, false, true},
     ) {
-        start_parked();
-        heat(230);
+        start_parked(230);
         f.each = 40; /* the answers come one after the other */
         double fed = f.fed;
         CHECK_THEN(!action("load", 230), f.down_until = fake_now_ms + gaps[i].seconds * 1000);
@@ -567,7 +566,7 @@ static void test_gap(void)
 /* A person can take long. The nozzle goes off, and the print stays paused. */
 static void test_heat_limit(void)
 {
-    start_parked();
+    start_parked(0);
     EXPECT_AFTER(wait_minutes(60), svc.status.state == DENEB_PRINT_STATE_PAUSED && f.target[1] == 60);
     heat(230);
     move("unload"); /* its time counts from its end */
@@ -587,8 +586,7 @@ static void test_heat_limit(void)
 static void test_cold(void)
 {
     for (int late = 0; late < 2; ++late) {
-        start_parked();
-        EXPECT_AFTER(heat(230), !action("load", 230));
+        EXPECT_AFTER(start_parked(230), !action("load", 230));
         if (late) {
             RUN_UNTIL(svc.status.material_phase == DENEB_MATERIAL_PHASE_FEED, 20);
             broken = true;
@@ -611,8 +609,7 @@ static void test_not_recorded(void)
 {
     static const char *const names[] = {"unload", "load"};
     for (int i = 0; i < 4; ++i) {
-        start_parked();
-        heat(230);
+        start_parked(230);
         fake_settings(i / 2 ? "" : FAKE_UNREADABLE);
         uint64_t before_id = svc.status.manual_id;
         EXPECT_UNSENT(action(names[i % 2], 230), "material change not recorded in the settings");
@@ -629,7 +626,7 @@ static void test_not_confirmed(void)
 {
     static const change_t kinds[] = {RUN_OUT, ONLY_HEAT};
     for (int i = 0; i < 4; ++i) {
-        start_parked();
+        start_parked(0);
         change(kinds[i % 2]);
         for (int again = 0; again < 2; ++again) {
             held_back("loaded material not confirmed", DENEB_COMMAND_MATERIAL);
@@ -710,7 +707,7 @@ static void test_inherited_limit(void)
     double limit[2];
     for (change_t kind = NO_CHANGE; kind <= RUN_OUT; ++kind) {
         start(HEAT "M203 E30\n" JOB);
-        RUN_UNTIL(fake_find(&f, 0, "G1 X100 E5 F1500") < f.count, 20);
+        RUN_UNTIL(fake_sent(&f, "G1 X100 E5 F1500"), 20);
         restart_service();
         EXPECT_AFTER(RUN_UNTIL(!svc.startup_heat_off, 50), f.feeder_limit == 30);
         print_next(JOB);

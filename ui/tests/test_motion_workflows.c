@@ -202,8 +202,7 @@ static void test_level_restart(void)
         } else if (attempt == 6 || attempt == 7) {
             observed.manual_state = DENEB_MANUAL_CANCELLED;
             ADVANCE_WHEN(attempt == 7, observed.manual_id, 1);
-            level_update();
-            assert(!strcmp(level_status_text(), attempt == 6 ? "level.cancelled" : "level.failed"));
+            EXPECT_AFTER(level_update(), !strcmp(level_status_text(), attempt == 6 ? "level.cancelled" : "level.failed"));
         } else if (attempt == 4) {
             /* Expiry of this point must not turn a tap on Next into Home. */
             observed.manual_state = DENEB_MANUAL_CANCELLED;
@@ -527,8 +526,7 @@ static void heat_in_pause(uint64_t operation)
     observed.material_phase = DENEB_MATERIAL_PHASE_PARK;
     EXPECT_MOTION(workflow_update(), !strcmp(shown_status, "material.parking"));
     SAMPLE_FIELDS(observed, material_phase, DENEB_MATERIAL_PHASE_NONE, manual_state, DENEB_MANUAL_COMPLETE);
-    publish_hot_nozzle();
-    assert(!strcmp(shown_status, "material.ready_to_move"));
+    EXPECT_AFTER(publish_hot_nozzle(), !strcmp(shown_status, "material.ready_to_move"));
 }
 
 static void test_material_paused(void)

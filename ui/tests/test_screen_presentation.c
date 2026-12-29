@@ -1702,8 +1702,7 @@ int main(int argc, char **argv)
     show_steps(true);
     tap_key("material.load_short");
     screen_mgr_push(&screen_language);
-    advance_ui(DENEB_MANUAL_TIMEOUT_MS + 9500U);
-    assert(label_reads(caption_of(load), locale_get("material.done")));
+    EXPECT_AFTER(advance_ui(DENEB_MANUAL_TIMEOUT_MS + 9500U), label_reads(caption_of(load), locale_get("material.done")));
     EXPECT_SCREEN(tick_count(1), lv_obj_is_disabled(load));
     assert(label_reads(caption_of(load), locale_get("material.load_short")));
     EXPECT_AFTER(click(LV_SYMBOL_LEFT), active_label("material.move_unconfirmed"));

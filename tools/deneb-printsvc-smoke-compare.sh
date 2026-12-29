@@ -94,44 +94,75 @@ fail() {
     failures=$((failures + 1))
 }
 
-# Use the first field for scalar readings. For driver RSS, add every
-# matching field from every process in the requested sample.
-evidence_value() {
-    awk -v record="$2 " -v key="$3=" -v driver="${4-}" '
-        index($0, record) {
-            if (driver != "" && (!index($0, " pid=") || $0 !~ driver))
-                next;
+# Collect the first scalar readings and the sum across matching driver
+# processes in the same pass. Emit identity and resource rows for read.
+read_summary() {
+    LC_ALL=C awk -v driver="$2" '
+        function invalid(reason) {
+            print reason
+            failed = 1
+            exit 1
+        }
+        function scalar(key,    i, value) {
             for (i = 1; i <= NF; i++) {
-                if (index($i, key) != 1)
-                    continue;
-                value = substr($i, length(key) + 1);
-                if (driver == "") {
-                    gsub("\r", "", value);
-                    print value;
-                    exit;
-                }
-                sub(/\r$/, "", value);
-                if (value !~ /^[0-9]+$/)
-                    invalid = 1;
-                total += value + 0;
+                if (index($i, key "=") != 1) continue
+                value = substr($i, length(key) + 2)
+                if (value != "") return value
+                break
+            }
+            invalid("missing " key)
+        }
+        function temperature(key,    v) {
+            v = scalar(key)
+            if (v !~ /^[0-9]+([.][0-9]+)?$/ || v + 0 <= 0) invalid(key " must be positive")
+            return v
+        }
+        { sub(/\r$/, "") }
+        / phase=firmware-proof / && !proof {
+            if ($0 !~ / phase=firmware-proof (.* )?rc=0 .*firmware=[A-Za-z0-9_.:-]+/) invalid("firmware-proof metadata")
+            if ($0 !~ / phase=firmware-proof .*machine_type=[A-Za-z0-9_.:-]+/) invalid("firmware-proof machine type")
+            positive = "([1-9][0-9]*([.][0-9]+)?|0[.][1-9][0-9]*)"
+            if ($0 !~ (" phase=firmware-proof .*bed_current=" positive " .*nozzle_current=" positive))
+                invalid("ambient temperature proof")
+            identity = scalar("firmware") OFS scalar("machine_type") OFS scalar("pcb_id") OFS scalar("pcb_id_valid")
+            proof = identity OFS temperature("bed_current") OFS temperature("nozzle_current")
+        }
+        / phase=boot-sync-ready / && !boot++ { elapsed = scalar("elapsed_seconds") }
+        / phase=job-throughput / && !job++ { throughput = scalar("bytes_per_second") }
+        /(^| )sample=(initial|final) / {
+            sample = scalar("sample")
+            if (!(sample in mem) && / mem_used_kb=/) mem[sample] = scalar("mem_used_kb")
+            if (!(sample in cpu) && / cpu_total_jiffies=/) cpu[sample] = scalar("cpu_total_jiffies")
+            if ($0 !~ / pid=/ || $0 !~ driver) next
+            for (i = 1; i <= NF; i++) {
+                if ($i !~ /^vmrss_kb=/) continue
+                value = substr($i, length("vmrss_kb=") + 1)
+                if (value !~ /^[0-9]+$/) invalid("driver RSS")
+                rss[sample] += value
             }
         }
-        END { if (!invalid && total != "") printf "%.0f\n", total; }
+        END {
+            if (failed) exit 1
+            if (!proof || elapsed == "" || throughput == "") invalid("missing firmware, boot or throughput record")
+            for (i = 0; i < 2; i++) {
+                s = i ? "final" : "initial"
+                if (!(s in rss) || !(s in cpu) || !(s in mem)) invalid("missing " s " resource sample")
+            }
+            print proof
+            printf "%s %s %.0f %.0f %s %s %s %s\n", mem["initial"], mem["final"], rss["initial"], rss["final"],
+                   cpu["initial"], cpu["final"], elapsed, throughput
+        }
     ' "$1"
 }
 
 # Resource samples and reduction rules operate on whole, non-negative
-# counters. Reject malformed readings before the shell interprets them.
+# counters. Reject octal notation and leave enough precision for the
+# RSS sum in awk and percentage products in shell arithmetic.
 require_counter() {
     case "$1" in
-        ''|*[!0-9]*) fail "$2 missing or non-numeric"; return 1 ;;
+        ''|*[!0-9]*|0?*) fail "$2 must be an unsigned decimal counter"; return 1 ;;
     esac
-}
-
-require_temperature() {
-    if ! printf '%s\n' "$1" | awk '{ exit !($0 ~ /^[0-9]+([.][0-9]+)?$/ && $0 + 0 > 0) }'; then
-        fail "$2 must be positive"
-    fi
+    [ "${#1}" -le 15 ] || { fail "$2 exceeds exact counter range"; return 1; }
 }
 
 require_pattern() {
@@ -220,42 +251,7 @@ require_physical_safety_evidence() {
     require_safety_plan complete-job "(($z_plan)|($xyz_plan))" completion
 }
 
-require_firmware_proof() {
-    file="$1"
-    label="$2"
-
-    require_pattern "$file" \
-        ' phase=firmware-proof (.* )?rc=0 .*firmware=[A-Za-z0-9_.:-]+' \
-        "$label summary missing firmware-proof metadata"
-    require_pattern "$file" \
-        ' phase=firmware-proof .*machine_type=[A-Za-z0-9_.:-]+' \
-        "$label summary missing firmware-proof machine type"
-    require_pattern "$file" \
-        ' phase=firmware-proof .*bed_current=([1-9][0-9]*([.][0-9]+)?|0[.][1-9][0-9]*) .*nozzle_current=([1-9][0-9]*([.][0-9]+)?|0[.][1-9][0-9]*)' \
-        "$label summary missing positive ambient bed/nozzle temperatures"
-}
-
 compare_firmware_proof() {
-    stock_firmware="$(evidence_value "$STOCK" phase=firmware-proof firmware)"
-    native_firmware="$(evidence_value "$NATIVE_RESOURCE" phase=firmware-proof firmware)"
-    stock_machine="$(evidence_value "$STOCK" phase=firmware-proof machine_type)"
-    native_machine="$(evidence_value "$NATIVE_RESOURCE" phase=firmware-proof machine_type)"
-    stock_pcb="$(evidence_value "$STOCK" phase=firmware-proof pcb_id)"
-    native_pcb="$(evidence_value "$NATIVE_RESOURCE" phase=firmware-proof pcb_id)"
-    stock_pcb_valid="$(evidence_value "$STOCK" phase=firmware-proof pcb_id_valid)"
-    native_pcb_valid="$(evidence_value "$NATIVE_RESOURCE" phase=firmware-proof pcb_id_valid)"
-    stock_bed="$(evidence_value "$STOCK" phase=firmware-proof bed_current)"
-    native_bed="$(evidence_value "$NATIVE_RESOURCE" phase=firmware-proof bed_current)"
-    stock_nozzle="$(evidence_value "$STOCK" phase=firmware-proof nozzle_current)"
-    native_nozzle="$(evidence_value "$NATIVE_RESOURCE" phase=firmware-proof nozzle_current)"
-
-    require_firmware_proof "$STOCK" stock
-    require_firmware_proof "$NATIVE_RESOURCE" native
-    require_temperature "$stock_bed" "stock bed current temperature"
-    require_temperature "$native_bed" "native bed current temperature"
-    require_temperature "$stock_nozzle" "stock nozzle current temperature"
-    require_temperature "$native_nozzle" "native nozzle current temperature"
-
     if [ "$stock_firmware" != "none" ] &&
        [ "$stock_firmware" != "$native_firmware" ]; then
         fail "native firmware metadata does not match stock: stock=$stock_firmware native=$native_firmware"
@@ -370,20 +366,27 @@ for phase in $idle_phases; do
     require_printer_stop_phase "$phase" false false
 done
 
+# Only split validated rows. An absent counter must not shift the next
+# metric into its place.
+stock=$(read_summary "$STOCK" 'print_service[.]py') || { fail "invalid stock summary: $stock"; exit 1; }
+native=$(read_summary "$NATIVE_RESOURCE" deneb-printsvc) || { fail "invalid native summary: $native"; exit 1; }
+{
+    read -r stock_firmware stock_machine stock_pcb stock_pcb_valid stock_bed stock_nozzle
+    read -r stock_mem stock_final_mem stock_rss stock_final_rss stock_initial_cpu stock_final_cpu stock_boot stock_rate
+} <<EOF
+$stock
+EOF
+{
+    read -r native_firmware native_machine native_pcb native_pcb_valid native_bed native_nozzle
+    read -r native_mem native_final_mem native_rss native_final_rss native_initial_cpu native_final_cpu native_boot native_rate
+} <<EOF
+$native
+EOF
 compare_firmware_proof
-
-for sample in initial final; do
-    compare_pair "mem_used_$sample" "$(evidence_value "$STOCK" "sample=$sample" mem_used_kb)" \
-        "$(evidence_value "$NATIVE_RESOURCE" "sample=$sample" mem_used_kb)" kb lower "$sample memory use"
-done
-for sample in initial final; do
-    compare_pair "driver_rss_$sample" "$(evidence_value "$STOCK" "sample=$sample" vmrss_kb 'print_service[.]py')" \
-        "$(evidence_value "$NATIVE_RESOURCE" "sample=$sample" vmrss_kb deneb-printsvc)" kb lower "$sample print-service RSS"
-done
-stock_initial_cpu=$(evidence_value "$STOCK" sample=initial cpu_total_jiffies)
-native_initial_cpu=$(evidence_value "$NATIVE_RESOURCE" sample=initial cpu_total_jiffies)
-stock_final_cpu=$(evidence_value "$STOCK" sample=final cpu_total_jiffies)
-native_final_cpu=$(evidence_value "$NATIVE_RESOURCE" sample=final cpu_total_jiffies)
+compare_pair mem_used_initial "$stock_mem" "$native_mem" kb lower "initial memory use"
+compare_pair mem_used_final "$stock_final_mem" "$native_final_mem" kb lower "final memory use"
+compare_pair driver_rss_initial "$stock_rss" "$native_rss" kb lower "initial print-service RSS"
+compare_pair driver_rss_final "$stock_final_rss" "$native_final_rss" kb lower "final print-service RSS"
 prior_failures=$failures
 compare_pair cpu_total_initial "$stock_initial_cpu" "$native_initial_cpu" jiffies report
 compare_pair cpu_total_final "$stock_final_cpu" "$native_final_cpu" jiffies report
@@ -391,10 +394,8 @@ if [ "$failures" -eq "$prior_failures" ]; then
     compare_pair cpu_total_interval "$((stock_final_cpu - stock_initial_cpu))" \
         "$((native_final_cpu - native_initial_cpu))" jiffies lower "CPU interval"
 fi
-compare_pair boot_sync_elapsed "$(evidence_value "$STOCK" phase=boot-sync-ready elapsed_seconds)" \
-    "$(evidence_value "$NATIVE_RESOURCE" phase=boot-sync-ready elapsed_seconds)" seconds no_increase "boot-sync elapsed time"
-compare_pair print_throughput "$(evidence_value "$STOCK" phase=job-throughput bytes_per_second)" \
-    "$(evidence_value "$NATIVE_RESOURCE" phase=job-throughput bytes_per_second)" bytes_per_second percent_floor "print throughput" 85
+compare_pair boot_sync_elapsed "$stock_boot" "$native_boot" seconds no_increase "boot-sync elapsed time"
+compare_pair print_throughput "$stock_rate" "$native_rate" bytes_per_second percent_floor "print throughput" 85
 
 if [ "$failures" -ne 0 ]; then
     echo "$failures comparison failure(s)" >&2

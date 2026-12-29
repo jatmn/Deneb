@@ -624,8 +624,7 @@ static void simulate_bootloader(int fd, int reset_read_fd, const verifier_t *tes
         /* No LEAVE between writing and the independent readback session. */
         released = reset_pulse(reset_read_fd, true);
         SAMPLE_FIELDS(*peer, sequence, 0, identity, 0);
-        expect_command(peer, 0x01, PEER_MATCH, 0);
-        assert(clock_ms(CLOCK_REALTIME) - released >= 135);
+        EXPECT_AFTER(expect_command(peer, 0x01, PEER_MATCH, 0), clock_ms(CLOCK_REALTIME) - released >= 135);
         expect_command(peer, 0x10, PEER_MATCH, 0);
         expect_identity(peer, fault == SECOND_IDENTITY ? PEER_WRONG_MODEL : PEER_MATCH);
         if (fault == SECOND_IDENTITY)
@@ -1001,8 +1000,7 @@ static void installed_receipt_tests(const char *binary, const char *hex, const c
     AFTER_OK(symlinkat(".", root, "receipt-dir"), run_pty_case(&installed, NULL, PEER_UNUSED, refused, 14));
     EXPECT_RESULT(unlinkat(root, "receipt-dir", 0), 0, mkdirat(root, "receipt-dir", 0700) == 0);
     FOR_FIXTURE_ROWS(i, unsafe, (const mode_t), 0720, 0702 ) {
-        assert(fchmodat(root, "receipt-dir", unsafe[i], 0) == 0);
-        run_pty_case(&installed, NULL, PEER_UNUSED, refused, 14);
+        AFTER_OK(fchmodat(root, "receipt-dir", unsafe[i], 0), run_pty_case(&installed, NULL, PEER_UNUSED, refused, 14));
     }
     AFTER_OK(fchmodat(root, "receipt-dir", 0700, 0), run_pty_case(&installed, NULL, FOREIGN_DIR, refused, 14));
     FIXTURE_LINE(path, 4096, "%s/%s", dir, receipt_name);
@@ -1041,8 +1039,7 @@ static void installed_receipt_tests(const char *binary, const char *hex, const c
     expect_receipt(hex, path, hash, DENEB_MOTION_FW_PROGRAM_REQUIRED);
     assert(fstatat(root, stage, &st, AT_SYMLINK_NOFOLLOW) == 0 && st.st_size == 65);
     run_pty_case(&installed, NULL, READBACK_PADDING, bad_padding, 10);
-    expect_receipt(hex, path, hash, DENEB_MOTION_FW_PROGRAM_REQUIRED);
-    assert(!fixture_entry(root, stage));
+    EXPECT_AFTER(expect_receipt(hex, path, hash, DENEB_MOTION_FW_PROGRAM_REQUIRED), !fixture_entry(root, stage));
 
     const char *uncertain = "Controller receipt staging cleanup unconfirmed\n";
     EXPECT_AFTER(run_pty_case(&installed, "all", PEER_MATCH, uncertain, 18), lstat(path, &st) < 0 && errno == ENOENT);

@@ -254,8 +254,8 @@ static void test_job(void)
     AFTER_OK(fclose(file), start(NOZZLE));
     expect_off(5 * STEP, 200, 0);
     fake_send_ok(&svc, "JOB<{\"file\":\"manual.gcode\",\"uuid\":\"12345678-1234-4123-8123-123456789abc\"}");
-    STEP_WHILE(60, fake_find(&f, 0, "G1 X20") == f.count, run(STEP));
-    CHECK_THEN(fake_find(&f, 0, "G1 X20") < f.count && !report().heat_off_id, fake_send_ok(&svc, "PAUSE<{}"));
+    STEP_WHILE(60, !fake_sent(&f, "G1 X20"), run(STEP));
+    CHECK_THEN(fake_sent(&f, "G1 X20") && !report().heat_off_id, fake_send_ok(&svc, "PAUSE<{}"));
     EXPECT_AFTER(run(180 * MINUTE), svc.status.state == DENEB_PRINT_STATE_PAUSED && f.target[1] == 60);
     CHECK_THEN(!report().heat_off_id, fake_stop());
     assert(!unlink(path));

@@ -44,8 +44,7 @@ static size_t deneb_update(const char *board, const char *os)
 {
     size_t payload = sysupgrade_image(board);
     FIXTURE_OUTPUT(char metadata[512], !install_file_metadata(os, "2022.4.4", TEXT_BUFFER(metadata)));
-    assert(memchr(metadata, 0, sizeof(metadata)));
-    append_envelope(metadata, NULL);
+    CHECK_THEN(memchr(metadata, 0, sizeof(metadata)), append_envelope(metadata, NULL));
     static const unsigned char signature[64];
     append_bytes(&blob, signature, sizeof(signature));
     return payload;
@@ -318,8 +317,7 @@ static void check_verdicts(void)
     EXPECT_AFTER(stock_payload(), judge("usb/omega2.bin", 0, "1.2.0", "2022.4.4") == IMAGE_INSTALL_STOCK);
     store_sparse("usb/UM2C.img", STOCK_ARCHIVE_SIZE, "\x1f\x8b\x08", 3, NULL, 0, 0);
     assert(judge("usb/UM2C.img", 0, "1.2.0", "2022.4.4") == IMAGE_INSTALL_STOCK_ARCHIVE);
-    legacy_package("usb/old.deneb");
-    assert(judge("usb/old.deneb", 0, "1.2.0", "2022.4.4") == IMAGE_INSTALL_LEGACY);
+    EXPECT_AFTER(legacy_package("usb/old.deneb"), judge("usb/old.deneb", 0, "1.2.0", "2022.4.4") == IMAGE_INSTALL_LEGACY);
     write_text("usb/notes.txt", "notes notes notes notes notes notes notes notes notes notes notes notes notes notes");
     assert(judge("usb/notes.txt", 0, "1.2.0", "2022.4.4") == IMAGE_INSTALL_UNKNOWN);
 #ifdef DENEB_USB_MEDIA

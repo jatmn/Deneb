@@ -158,12 +158,11 @@ static void test_axis_ends(void)
 /* A print that heats up at the front, whatever it finds in the controller. */
 static void job(const char *lines)
 {
-    char reply[256];
     bool parked = false;
-    EXPECT_AFTER(put("range.gcode", lines), !IPC_REPLY(&svc, "JOB<{\"file\":\"range.gcode\"}", reply));
+    EXPECT_AFTER(put("range.gcode", lines), !send_ipc_frame(&svc, "JOB<{\"file\":\"range.gcode\"}"));
     for (int i = 0; i < 2000 && svc.status.state != DENEB_PRINT_STATE_COMPLETE; ++i) {
         fake_turn(20);
-        REQUIRE_BEFORE_IF(!strcmp(f.log[f.count - 1], "G0 X105 Y0 F9000"),
+        REQUIRE_BEFORE_IF(!strcmp(fake_last(), "G0 X105 Y0 F9000"),
             at_position(105, 0, 207) && !f.swept, parked = true);
     }
     assert(svc.status.state == DENEB_PRINT_STATE_COMPLETE && parked);
@@ -182,8 +181,7 @@ static void test_head_homing(void)
         assert(jog('Z', -1) == 0);
         CHECK_HOMING(command(frame) == HOMES, "G28 Z", line);
         assert(command("GCODE<[\"M84 Z\"]") == 0);
-        size_t from = f.count;
-        EXPECT_TRANSITION(command(frame) == HOMES, HOMED(from, "G28 Z", line), f.at[2] == 207);
+        EXPECT_AFTER(CHECK_HOMING(command(frame) == HOMES, "G28 Z", line), f.at[2] == 207);
     }
     /* The controller lowers the plate for these by itself. */
     FOR_EACH_TEXT(homing_line, "G28 Z", "G28 X Z", "G28 X Y Z", "G28 X0 Y0 Z0") {
@@ -235,10 +233,11 @@ static void test_offset_before_job(void)
     EXPECT_RANGE(int, i, 0, 3, f.offset[i] == 0);
 }
 
+static const char jog_plate[] = "GCODE<[\"G91\",\"G1 Z-50 F300\",\"G90\"]";
+
 /* Everything after which the head or the plate can stand somewhere else. */
 static void test_position_lost(void)
 {
-    char reply[256];
     size_t from;
 
     FAKE_SESSION(EXPECT_AFTER(power_on(), command(RELEASE) == 0));
@@ -270,8 +269,8 @@ static void test_position_lost(void)
     assert(at_position(20, 30, 207));
 
     /* Stop interrupts a move somewhere on its way. */
-    assert(!IPC_REPLY(&svc, "GCODE<[\"G91\",\"G1 Z-50 F300\",\"G90\"]", reply));
-    EXPECT_AFTER(fake_turn(20), !IPC_REPLY(&svc, "ABORT<{}", reply));
+    assert(!send_ipc_frame(&svc, jog_plate));
+    EXPECT_AFTER(fake_turn(20), !send_ipc_frame(&svc, "ABORT<{}"));
     EXPECT_AFTER(run(60), svc.status.manual_state == DENEB_MANUAL_CANCELLED);
     CHECK_HOMING(jog('Z', -1) == HOMES, "G28 Z");
 
@@ -315,7 +314,6 @@ static void test_mode_alone(void)
     };
     for (int between = 0; between < CASES; ++between)
         for (size_t i = 0; i < sizeof(moves) / sizeof(moves[0]); ++i) {
-            char frame[64];
             long axis = strchr(axes, moves[i].move[3]) - axes;
             FAKE_SESSION(EXPECT_AFTER(power_on(), command("GCODE<[\"G91\"]") == 0));
             if (between == G90) {
@@ -328,7 +326,7 @@ static void test_mode_alone(void)
             } else if (between == JOB) {
                 job("G1 X10 Y10 Z5 F6000\n");
             }
-            fixture_format(frame, "GCODE<[\"%s\"]", moves[i].move);
+            const char *frame = fixture_text(64, "GCODE<[\"%s\"]", moves[i].move);
             for (int n = 0; n < 2; ++n) {
                 double want = between == NOTHING ? moves[i].relative[n] : moves[i].absolute;
                 assert(command(frame) >= 0);
@@ -479,12 +477,11 @@ static void test_random_requests(void)
  * packet as if nothing had happened. */
 static void test_restart_during_move(void)
 {
-    static const char first[] = "GCODE<[\"G91\",\"G1 Z-50 F300\",\"G90\"]";
     for (int turns = 0; turns < 3; ++turns)
         for (int homed = 0; homed < 2; ++homed) {
             FAKE_SESSION(power_on());
             EXPECT_WHEN(homed, command(CENTER) == 0);
-            FIXTURE_OUTPUT(char reply[256], !IPC_REPLY(&svc, first, reply));
+            assert(!send_ipc_frame(&svc, jog_plate));
             RUN_STEPS(turns, fake_turn(20));
             FIXTURE_RESULT(bool busy, svc.gcode_queue_active, busy || turns);
             fake_restart(&f);

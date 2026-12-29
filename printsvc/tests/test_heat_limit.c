@@ -65,7 +65,7 @@ static void expect_reason(const char *key, const char *category, const char *det
             result = label;
     }
     assert(svc.status.state == DENEB_PRINT_STATE_IDLE && !svc.status.fault && !svc.job_active);
-    assert(fake_sent(&f, "M401") && !strcmp(f.log[f.count - 1], "M84"));
+    assert(fake_sent(&f, "M401") && !strcmp(fake_last(), "M84"));
     assert(!f.target[0] && !f.target[1] && !fake_sent(&f, "G1 X10 Y10"));
     assert(seen.has_error && !strcmp(seen.error_key, key) && !strcmp(seen.error_detail, detail));
     assert(!strcmp(seen.error_category, category) && !strcmp(result, key));

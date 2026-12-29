@@ -256,8 +256,7 @@ static void test_command_format_round_trip(void)
     EXPECT_FORMATTED(frame, "PAUSE<{}", deneb_command_format_raw, DENEB_COMMAND_VERB_PAUSE, NULL);
     EXPECT_FORMATTED(frame, "JOB<{\"file\":\"cube.gcode\"}", deneb_command_format_raw,
                      DENEB_COMMAND_VERB_JOB, "{\"file\":\"cube.gcode\"}");
-    expect_command(frame, &cmd, DENEB_COMMAND_JOB);
-    assert(strcmp(cmd.file, "cube.gcode") == 0);
+    EXPECT_AFTER(expect_command(frame, &cmd, DENEB_COMMAND_JOB), strcmp(cmd.file, "cube.gcode") == 0);
     EXPECT_FORMATTED(frame, "ABORT<{}", deneb_command_format_action, DENEB_COMMAND_VERB_ABORT);
     expect_command(frame, &cmd, DENEB_COMMAND_ABORT);
 }
@@ -4933,6 +4932,10 @@ static void test_stationary_pause_wire_protocol(void)
     }
 }
 
+FIXTURE_READING(uint8_t begin_reheat(deneb_print_service_t *svc, int peer),
+    EXPECT_RESULT(send_ipc_frame(svc, "RESUME<{}"), 0, deneb_print_service_poll_motion(svc) == 0),
+    expect_controller_command(peer, "M104 S190"))
+
 static void test_resume_requires_fresh_heat_confirmation(void)
 {
     static const char hot[] = "T0:190.0/190.0\n";
@@ -4944,8 +4947,8 @@ static void test_resume_requires_fresh_heat_confirmation(void)
         CONTROLLER_LINK(svc, peer, close_quiet_link, start_controller(&svc, PAUSED_JOB));
         if (strchr(replies[i], 'B'))
             deneb_heater_wait_start_bed(&svc.paused_heater_wait, 110, 1);
-        EXPECT_RESULT(send_ipc_frame(&svc, "RESUME<{}"), 0, deneb_print_service_poll_motion(&svc) == 0);
-        assert(answer_command(&svc, peer, "M104 S190", hot) > 0);
+        uint8_t heat = begin_reheat(&svc, peer);
+        assert(poll_after_ack(&svc, peer, heat, hot) > 0);
         uint8_t probe = expect_controller_command(peer, "M105");
         /* A lone stale temperature and the correct ACK cannot resume. */
         assert(poll_report(&svc, peer, hot) > 0);
@@ -4987,10 +4990,7 @@ static void test_rejected_pause_position(void)
     ) {
         for (int reheating = 0; reheating <= 1; ++reheating) {
             CONTROLLER_LINK(svc, peer, close_quiet_link, start_controller(&svc, PAUSED_JOB));
-            if (reheating) {
-                EXPECT_RESULT(send_ipc_frame(&svc, "RESUME<{}"), 0, deneb_print_service_poll_motion(&svc) == 0);
-                expect_controller_command(peer, "M104 S190");
-            }
+            EXPECT_WHEN(reheating, begin_reheat(&svc, peer) != UINT8_MAX);
             write_exact(peer, rejected, strlen(rejected));
             EXPECT_SERVICE(&svc, poll_report(&svc, peer, "X:0 Y:0 Z:0 E:0\n") < 0,
                            svc.status.fault && !svc.paused_position_valid && !svc.job_active);
@@ -5003,8 +5003,8 @@ static void test_rejected_pause_position(void)
 static void test_resume_latches_position_change(void)
 {
     CONTROLLER_LINK(svc, peer, close_quiet_link, start_controller(&svc, PAUSED_JOB));
-    EXPECT_RESULT(send_ipc_frame(&svc, "RESUME<{}"), 0, deneb_print_service_poll_motion(&svc) == 0);
-    assert(answer_command(&svc, peer, "M104 S190", "X:0 Y:0 Z:1 E:0\nX:0 Y:0 Z:0 E:0\n") < 0);
+    uint8_t heat = begin_reheat(&svc, peer);
+    assert(poll_after_ack(&svc, peer, heat, "X:0 Y:0 Z:1 E:0\nX:0 Y:0 Z:0 E:0\n") < 0);
     EXPECT_SHUTDOWN(svc, peer);
     EXPECT_SERVICE(&svc, deneb_print_service_poll_motion(&svc) < 0, deneb_print_service_poll_job(&svc) < 0);
 }
@@ -5068,8 +5068,8 @@ static void expect_faulted_readings(const deneb_print_service_t *svc, bool missi
     assert(!strcmp(screen.error_detail, "Error:HEATER_ERROR:0"));
     assert(svc->status.fault && STOPPED_ON_ERROR(*svc));
     assert(screen.nozzle_temp_missing == missing && screen.bed_temp_missing == missing);
-    assert(screen.nozzle_temp_cur == nozzle && screen.nozzle_temp_set == nozzle_target);
-    assert(screen.bed_temp_cur == bed && screen.bed_temp_set == bed_target);
+    EXPECT_TEMPERATURES(screen.nozzle_temp_cur, nozzle, screen.nozzle_temp_set, nozzle_target);
+    EXPECT_TEMPERATURES(screen.bed_temp_cur, bed, screen.bed_temp_set, bed_target);
     assert(screen.topcap_present == !missing);
 }
 
@@ -5156,8 +5156,7 @@ static void test_faulted_temperatures_stay_live(void)
     check_cooling(&svc, peer, seq, 22, 21);
 
     /* A write that fails is the last one. It may block for a second. */
-    assert(close(peer) == 0);
-    replace_fixture_fd(open("/dev/full", O_WRONLY | O_CLOEXEC), svc.serial.fd);
+    AFTER_OK(close(peer), replace_fixture_fd(open("/dev/full", O_WRONLY | O_CLOEXEC), svc.serial.fd));
     unsigned int sent = svc.flow.sent_count;
     EXPECT_AFTER(RUN_STEPS(20, advance_faulted(&svc, 1000)), svc.flow.sent_count == sent + 1);
     expect_faulted_readings(&svc, true, 0, 0, 0, 0);
@@ -5314,17 +5313,18 @@ static void test_startup_fault_reports_temperatures(void)
     check_cooling(&svc, peer, faulted_request(&svc, peer), 31, 29);
 }
 
+FIXTURE_ACTION(void open_unlinked_job(deneb_print_service_t *svc, const char *path), svc && path,
+    EXPECT_RESULT(deneb_gcode_stream_open(&svc->job_stream, path), 0, unlink(path) == 0))
+
 static void test_pause_after_nozzle_off(void)
 {
     deneb_backend_status_state_t state;
     char payload[1536], retained[128] = "";
     char path[] = "/tmp/deneb-pause-XXXXXX";
-    const char job[] = "M104 S195\nM104 S0\nG1 X20\n";
-    deneb_print_service_t svc;
     char reply[256];
-    create_job_file(path, job);
-    EXPECT_AFTER(deneb_print_service_init(&svc), deneb_gcode_stream_open(&svc.job_stream, path) == 0);
-    unlink(path);
+    create_job_file(path, "M104 S195\nM104 S0\nG1 X20\n");
+    FIXTURE_SERVICE(svc);
+    open_unlinked_job(&svc, path);
     SAMPLE_FIELDS(svc, job_active, 1, status.state, DENEB_PRINT_STATE_PRINTING);
     EXPECT_SERVICE(&svc, deneb_print_service_poll_job(&svc) == 1, svc.status.head_t_set == 195.0f);
     EXPECT_SERVICE(&svc, poll_job_after_drain(&svc) == 1, svc.status.head_t_set == 0.0f);
@@ -5860,8 +5860,7 @@ static void test_flow_control(void)
 
     /* A drained window refuses late resends in either wire format. */
     for (int binary = 0; binary <= 1; ++binary) {
-        drain_probes(&flow, sync, &resend, &seq, 10);
-        assert(deneb_flow_inflight(&flow) == 0);
+        EXPECT_AFTER(drain_probes(&flow, sync, &resend, &seq, 10), deneb_flow_inflight(&flow) == 0);
         FOR_FIXTURE_ROWS(i, late, (static const struct { uint8_t seq; const char *text; }),
             {4, "Resend: 4"}, {220, "Resend: 220"}) {
             format_sync_packet('r', late[i].seq, 5, sync);
@@ -6117,7 +6116,7 @@ static void test_service_slow_status_probes_allow_job_progress(void)
     write_temporary_job(path, sizeof(path), "deneb-slow-probes", "G1 X1\nG1 X2\n");
 
     CONTROLLER_LINK(svc, peer, close_quiet_link, start_controller(&svc, ACTIVE_JOB));
-    EXPECT_RESULT(deneb_gcode_stream_open(&svc.job_stream, path), 0, unlink(path) == 0);
+    open_unlinked_job(&svc, path);
 
     FOR_FIXTURE_ROWS(i, lines, (const char *const), "G1 X1", "G1 X2") {
         /* Each ACK reaches the next IPC tick after the 40 ms deadline. */
@@ -6134,6 +6133,11 @@ static void test_service_slow_status_probes_allow_job_progress(void)
     EXPECT_SERVICE(&svc, deneb_print_service_poll_job(&svc) == 1, svc.finish_cleanup_pending);
 }
 
+FIXTURE_MEASUREMENT(uint8_t expect_startup_command(deneb_print_service_t *svc, int peer, const char *command),
+    CHECK_FIXTURE(deneb_print_service_poll_job(svc) == 1, "sending startup command", command),
+    uint8_t seq = expect_controller_command(peer, command),
+    FIXTURE_REPLY(deneb_print_service_poll_job(svc) == 0, seq))
+
 static void test_service_slow_status_probes_allow_cold_job_homing_drain(void)
 {
     deneb_print_service_t svc;
@@ -6144,19 +6148,14 @@ static void test_service_slow_status_probes_allow_cold_job_homing_drain(void)
     fixture_format(frame, "JOB<{\"file\":\"%s\",\"bedTset\":45,\"headTset\":180}", path);
     EXPECT_ACCEPTED(&svc, frame, reply, svc.heater_wait.active);
 
-    EXPECT_RESULT(poll_motion_at(&svc, 1000), 0, deneb_print_service_poll_job(&svc) == 1);
-    uint8_t mode = expect_controller_command(peer, "G90");
-    assert(deneb_print_service_poll_job(&svc) == 0);
+    assert(poll_motion_at(&svc, 1000) == 0);
+    uint8_t mode = expect_startup_command(&svc, peer, "G90");
     EXPECT_POSITIVE(poll_after_ack(&svc, peer, mode, NULL), deneb_print_service_poll_job(&svc) == 1);
     EXPECT_TABLE(i, startup_resets, answer_command(&svc, peer, startup_resets[i], NULL) > 0);
-    assert(deneb_print_service_poll_job(&svc) == 1);
-    uint8_t home = expect_controller_command(peer, "G28 X Y Z");
-    assert(deneb_print_service_poll_job(&svc) == 0);
+    uint8_t home = expect_startup_command(&svc, peer, "G28 X Y Z");
 
     EXPECT_AFTER(test_monotonic_ms = 1010, poll_after_ack(&svc, peer, home, NULL) > 0);
-    assert(deneb_print_service_poll_job(&svc) == 1);
-    uint8_t park = expect_controller_command(peer, "G0 X105 Y0 F9000");
-    assert(deneb_print_service_poll_job(&svc) == 0);
+    uint8_t park = expect_startup_command(&svc, peer, "G0 X105 Y0 F9000");
     int homing_drain_stage = svc.job_prepare_stage;
 
     EXPECT_AFTER(test_monotonic_ms = 1050, poll_after_ack(&svc, peer, park, NULL) > 0);
@@ -6744,13 +6743,16 @@ static void drain_manual_abort(deneb_print_service_t *svc)
     assert(!svc->abort_cleanup_pending);
 }
 
+FIXTURE_READING(int start_manual_pipe(deneb_print_service_t *svc),
+    deneb_print_service_init(svc), attach_output_pipe(svc))
+
 static void test_manual_operation_boundaries(void)
 {
     deneb_command_t cmd;
     char reply[256], path[256];
     write_temporary_job(path, sizeof(path), "manual", "G90\nG1 X10\nM400\n");
-    FIXTURE_SERVICE(svc);
-    int peer = attach_output_pipe(&svc);
+    deneb_print_service_t svc;
+    int peer = start_manual_pipe(&svc);
     assert(deneb_gcode_control_run_file(&svc, path, TEXT_BUFFER(reply)) == 0);
     uint64_t first_id = svc.status.manual_id;
     assert(first_id > 0 && svc.status.manual_state == DENEB_MANUAL_RUNNING);
@@ -6788,8 +6790,7 @@ static void test_manual_operation_boundaries(void)
 
     /* A transport loss after cleanup acceptance must fail even while a
      * barrier is still in flight. */
-    deneb_print_service_init(&svc);
-    EXPECT_AFTER(peer = attach_output_pipe(&svc), deneb_gcode_control_run_file(&svc, path, TEXT_BUFFER(reply)) == 0);
+    EXPECT_AFTER(peer = start_manual_pipe(&svc), deneb_gcode_control_run_file(&svc, path, TEXT_BUFFER(reply)) == 0);
     assert(ABORT_JOB(&svc, reply) == 0);
     EXPECT_SERVICE(&svc, deneb_job_control_poll_abort_cleanup(&svc) == 0, deneb_flow_inflight(&svc.flow) > 0);
     CLOSE_FIXTURE_FDS(peer, svc.serial.fd);
@@ -6820,11 +6821,15 @@ static void test_manual_controller_failure(void)
     }
 }
 
+FIXTURE_ACTION(void capture_cancel(const deneb_print_service_t *svc, char frame[static 80]),
+    svc && svc->status.manual_id,
+    checked_text(frame, 80, "CANCEL_MANUAL<{\"operation\":\"%" PRIu64 "\"}", svc->status.manual_id))
+
 static void test_manual_cancel_never_replays_motion(void)
 {
     /* The controller asks for a resend of motion it never accepted after the
      * cancel was admitted. Replaying it would move after Cancel. */
-    char cancel[80], resend[32];
+    char cancel[80];
     CONTROLLER_LINK(svc, peer, close_link, start_controller(&svc, NEW_LINK));
     svc.manual_position = (deneb_manual_position_t){.known = {true, true, true}, .ready = true};
     EXPECT_RESULT(send_ipc_frame(&svc, "GCODE<[\"G1 X10\"]"), 0, deneb_print_service_poll_job(&svc) == 0);
@@ -6833,14 +6838,12 @@ static void test_manual_cancel_never_replays_motion(void)
     EXPECT_FLAG(move && move->occupied && move->send_order == 0, true, !strcmp(move->command, "G1 X10"));
     uint8_t moved_sequence = expect_controller_command(peer, move->command);
     CHECK_THEN(moved_sequence == move->sequence, expect_controller_command(peer, "M400"));
-    fixture_format(cancel, "CANCEL_MANUAL<{\"operation\":\"%" PRIu64 "\"}",
-                           svc.status.manual_id);
+    capture_cancel(&svc, cancel);
     EXPECT_RESULT(send_ipc_frame(&svc, cancel), 0, svc.status.manual_state == DENEB_MANUAL_CANCELLING);
     assert(controller_quiet(peer));
 
-    fixture_format(resend, "Resend: %u\n", (unsigned)moved_sequence);
-    assert(write(peer, resend, strlen(resend)) == (ssize_t)strlen(resend));
-    EXPECT_AFTER(test_monotonic_ms = 1000, deneb_print_service_poll_motion(&svc) > 0);
+    controller_report(peer, fixture_text(32, "Resend: %u\n", (unsigned)moved_sequence));
+    assert(poll_motion_at(&svc, 1000) > 0);
     EXPECT_TRANSITION(controller_quiet(peer), test_monotonic_ms += 30, deneb_print_service_poll_motion(&svc) < 0);
     test_monotonic_ms = -1;
     EXPECT_RESULT(svc.status.manual_state, DENEB_MANUAL_ERROR, STOPPED_ON_ERROR(svc));
@@ -6850,12 +6853,9 @@ static void test_manual_cancel_never_replays_motion(void)
 static void test_scoped_manual_cancel(void)
 {
     char reply[256], cancel[80];
-    FIXTURE_SERVICE(svc);
-    int peer = attach_output_pipe(&svc);
+    CONTROLLER_LINK(svc, peer, close_link, start_manual_pipe(&svc));
 
-    assert(send_ipc_frame(&svc, "GCODE<[\"G1 X10\"]") == 0);
-    fixture_format(cancel, "CANCEL_MANUAL<{\"operation\":\"%" PRIu64 "\"}",
-                           svc.status.manual_id);
+    AFTER_OK(send_ipc_frame(&svc, "GCODE<[\"G1 X10\"]"), capture_cancel(&svc, cancel));
     assert(send_ipc_frame(&svc, "CANCEL_MANUAL<{}") < 0);
     assert(svc.gcode_queue_active && svc.status.manual_state == DENEB_MANUAL_RUNNING);
     EXPECT_RESULT(send_ipc_frame(&svc, cancel), 0, send_ipc_frame(&svc, cancel) == 0);
@@ -6864,12 +6864,9 @@ static void test_scoped_manual_cancel(void)
     EXPECT_RESULT(send_ipc_frame(&svc, "GCODE<[\"G1 X20\"]"), 0, send_ipc_frame(&svc, cancel) < 0);
     assert(svc.gcode_queue_active && svc.status.manual_state == DENEB_MANUAL_RUNNING);
     AFTER_OK(ABORT_JOB(&svc, reply), drain_manual_abort(&svc));
-    fixture_format(cancel, "CANCEL_MANUAL<{\"operation\":\"%" PRIu64 "\"}",
-                           svc.status.manual_id);
+    capture_cancel(&svc, cancel);
     svc.job_active = 1;
     EXPECT_SERVICE(&svc, send_ipc_frame(&svc, cancel) < 0, svc.job_active && !svc.abort_cleanup_pending);
-
-    close_link(&svc, peer);
 }
 
 static void test_oversized_manual_payload(void)
@@ -6892,16 +6889,15 @@ static void test_operation_observation(void)
     deneb_status_payload_t payload;
     assert(deneb_status_payload_parse("{\"manualId\":\"18446744073709551615\"}", &payload) == 0);
     assert(payload.manual_id == UINT64_MAX);
+    const uint32_t overdue = DENEB_MANUAL_TIMEOUT_MS + 10000;
     FIXTURE_BACKEND_STATE(state);
     state.connected = true;
     SAMPLE_FIELDS(state, manual_id, 4, manual_state, DENEB_MANUAL_RUNNING);
     assert(deneb_status_state_manual_result(&state, 4, 0) == DENEB_MANUAL_RUNNING);
-    assert(deneb_status_state_manual_result(&state, 4, DENEB_MANUAL_TIMEOUT_MS + 10000) ==
-           DENEB_MANUAL_ERROR);
+    assert(deneb_status_state_manual_result(&state, 4, overdue) == DENEB_MANUAL_ERROR);
     state.manual_state = DENEB_MANUAL_COMPLETE;
     assert(deneb_status_state_manual_result(&state, 4, 100) == DENEB_MANUAL_COMPLETE);
-    assert(deneb_status_state_manual_result(&state, 4, DENEB_MANUAL_TIMEOUT_MS + 10000) ==
-           DENEB_MANUAL_COMPLETE);
+    assert(deneb_status_state_manual_result(&state, 4, overdue) == DENEB_MANUAL_COMPLETE);
     EXPECT_AFTER(state.manual_id = 5, deneb_status_state_manual_result(&state, 4, 5000) == DENEB_MANUAL_ERROR);
     EXPECT_AFTER(state.manual_id = 0, deneb_status_state_manual_result(&state, 4, 5000) == DENEB_MANUAL_ERROR);
     state.manual_id = 4;
@@ -6912,8 +6908,7 @@ static void test_operation_observation(void)
     /* Lost observation keeps the operation pending within its own bound. */
     assert(deneb_status_state_manual_result(&state, 4, 100) == DENEB_MANUAL_RUNNING);
     EXPECT_AFTER(state.manual_id = 5, deneb_status_state_manual_result(&state, 4, 5000) == DENEB_MANUAL_RUNNING);
-    assert(deneb_status_state_manual_result(&state, 4, DENEB_MANUAL_TIMEOUT_MS + 10000) ==
-           DENEB_MANUAL_ERROR);
+    assert(deneb_status_state_manual_result(&state, 4, overdue) == DENEB_MANUAL_ERROR);
 }
 
 static void test_fault_never_replays_motion(void)
@@ -6927,8 +6922,7 @@ static void test_fault_never_replays_motion(void)
     unsigned int before_fault = gcode_stream_close_calls;
     svc.job_active = 1;
     EXPECT_AFTER(svc.status.head_t_set = 180, deneb_motion_sender_send_gcode(&svc.flow, &svc.serial, 1, "G1 X9") == 0);
-    const char *input = "Error:Thermal runaway\nResend: 0\n";
-    assert(write(peer, input, strlen(input)) == (ssize_t)strlen(input));
+    controller_report(peer, "Error:Thermal runaway\nResend: 0\n");
     EXPECT_MOTION_ERROR(&svc, svc.status.fault && STOPPED_ON_ERROR(svc));
     EXPECT_FLAG(!svc.job_active && svc.job_stream.fd == -1, true, fcntl(stream_fd, F_GETFD) == -1 && errno == EBADF);
     assert(gcode_stream_close_calls == before_fault + 1);
@@ -6938,9 +6932,7 @@ static void test_fault_never_replays_motion(void)
     /* The shutdown takes the number that the controller waits for. */
     EXPECT_RESULT(deneb_flow_inflight(&svc.flow), 3, expect_controller_command(peer, "G1 X9") == 0);
     expect_numbered_shutdown(peer, 0);
-    static const char temperatures[] = "T:175.0 /180.0 B:55.0 /60.0\n";
-    assert(write(peer, temperatures, sizeof(temperatures) - 1) ==
-           (ssize_t)(sizeof(temperatures) - 1));
+    controller_report(peer, "T:175.0 /180.0 B:55.0 /60.0\n");
     unsigned int after_fault = gcode_stream_close_calls;
     RUN_STEPS(10, poll_faulted(&svc));
     unsigned int repeated_closes = gcode_stream_close_calls - after_fault;
