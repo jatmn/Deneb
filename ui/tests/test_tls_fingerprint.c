@@ -45,8 +45,7 @@ WRAP_HOST_CALL(int, close, int fd)
         closed_seen = true;
         closed_wiped = true;
         for (size_t i = 0; i < watched_len; i++)
-            if (watched_buf[i])
-                closed_wiped = false;
+            SAMPLE_WHEN(watched_buf[i], closed_wiped, false);
     }
     return __real_close(fd);
 }
@@ -70,8 +69,7 @@ static tls_fingerprint_result_t from_text(const char *pem, uint8_t digest[32])
 
 static void write_file(const char *path, const char *data, size_t len)
 {
-    int fd = checked_fd(open(path, O_WRONLY | O_CREAT | O_TRUNC, 0600));
-    EXPECT_RESULT(write(fd, data, len), (ssize_t)len, close(fd) == 0);
+    fixture_write_fd(open(path, O_WRONLY | O_CREAT | O_TRUNC, 0600), data, len);
 }
 
 /* Replace the first occurrence of from with to in the tls_fixture. */
@@ -102,11 +100,9 @@ static void check_fixture(const char *pem, const char *openssl, uint8_t digest[3
 {
     CHECK_THEN(from_text(pem, digest) == TLS_FINGERPRINT_OK, tls_fingerprint_format(digest, text));
     /* The display differs from OpenSSL's text only at the line breaks. */
-    char joined[TLS_FINGERPRINT_TEXT_SIZE];
-    strcpy(joined, text);
+    FIXTURE_LINE(joined, TLS_FINGERPRINT_TEXT_SIZE, "%s", text);
     for (char *p = joined; *p; p++)
-        if (*p == '\n')
-            *p = ':';
+        SAMPLE_WHEN(*p == '\n', *p, ':');
     assert(strcmp(joined, openssl) == 0);
 
     char *dir = fixture_dir("./tls-openssl");
@@ -137,8 +133,7 @@ static void test_fixture(void)
     assert(memcmp(px5g_digest, fixture_digest, 32) != 0);
 
     /* Lowercase and uppercase nibbles at both ends. */
-    uint8_t edge[32];
-    memset(edge, 0, sizeof(edge));
+    FIXTURE_BYTES(uint8_t, edge, 32, 0);
     edge[0] = 0x0a;
     EXPECT_INPUT(edge[31], 0xf0, tls_fingerprint_format(edge, text), strlen(text) == TLS_FINGERPRINT_TEXT_SIZE - 1);
     assert(!strncmp(text, "0A:00", 5) && !strcmp(text + strlen(text) - 5, "00:F0"));
@@ -148,22 +143,13 @@ static void test_fixture(void)
 /* Wrap DER as PEM with lines of the given width. */
 static char *pem_wrapped(const uint8_t *der, size_t len, size_t width)
 {
-    char *b64 = fixture_base64(der, len);
-    size_t b64_len = strlen(b64);
-    char *pem = fixture_alloc(b64_len + b64_len / width + 64);
-    strcpy(pem, "-----BEGIN CERTIFICATE-----\n");
-    for (size_t i = 0; i < b64_len; i += width) {
-        strncat(pem, b64 + i, width);
-        strcat(pem, "\n");
-    }
-    strcat(pem, "-----END CERTIFICATE-----\n");
-    free(b64);
-    return pem;
-}
-
-static char *pem_of(const uint8_t *der, size_t len)
-{
-    return pem_wrapped(der, len, 64);
+    fixture_buffer_t pem = {0};
+    append_text(&pem, "-----BEGIN CERTIFICATE-----\n");
+    append_base64(&pem, der, len, width, "", "\n");
+    /* Include a spare byte for the blank-line insertion below. */
+    static const char end[] = "-----END CERTIFICATE-----\n\0";
+    append_bytes(&pem, end, sizeof(end));
+    return (char *)pem.data;
 }
 
 /* Every DER length form, padding and final line length agrees with a
@@ -173,26 +159,16 @@ static void test_synthetic_sequences(void)
     static uint8_t der[TLS_FINGERPRINT_MAX_DER + 8];
     for (size_t len = 2; len <= sizeof(der); len++) {
         /* Lengths 130 and 259 have no minimal encoding and are skipped. */
-        size_t header;
-        if (len - 2 < 0x80) {
-            header = 2;
-            der[1] = (uint8_t)(len - 2);
-        } else if (len - 3 >= 0x80 && len - 3 < 0x100) {
-            header = 3;
-            der[1] = 0x81;
-            der[2] = (uint8_t)(len - 3);
-        } else if (len >= 4 + 0x100) {
-            header = 4;
-            der[1] = 0x82;
-            der[2] = (uint8_t)((len - 4) >> 8);
-            der[3] = (uint8_t)(len - 4);
-        } else {
+        if (len == 130 || len == 259)
             continue;
-        }
+        size_t header = len < 130 ? 2 : len < 259 ? 3 : 4;
         der[0] = 0x30;
+        SAMPLE_WHEN(header > 2, der[1], (uint8_t)(0x80 | (header - 2)));
+        SAMPLE_WHEN(header == 4, der[2], (uint8_t)((len - header) >> 8));
+        der[header - 1] = (uint8_t)(len - header);
         for (size_t i = header; i < len; i++)
             der[i] = (uint8_t)(i * 7 + len);
-        char *pem = pem_of(der, len);
+        char *pem = pem_wrapped(der, len, 64);
         uint8_t digest[32], expected[32];
         tls_fingerprint_result_t result = from_text(pem, digest);
         if (len > TLS_FINGERPRINT_MAX_DER) {
@@ -217,7 +193,7 @@ static void test_synthetic_sequences(void)
         {0x30, 0x03, 1, 2, 3, 4},
     };
     for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
-        char *pem = pem_of(bad[i], sizeof(bad[i]));
+        char *pem = pem_wrapped(bad[i], sizeof(bad[i]), 64);
         FIXTURE_OUTPUT(uint8_t digest[32], from_text(pem, digest) == TLS_FINGERPRINT_INVALID);
         free(pem);
     }
@@ -237,7 +213,7 @@ static void test_synthetic_sequences(void)
 
     /* A blank line after a last line of exactly 64 characters. */
     const uint8_t full[48] = {0x30, 46};
-    char *pem = pem_of(full, sizeof(full));
+    char *pem = pem_wrapped(full, sizeof(full), 64);
     FIXTURE_OUTPUT(uint8_t digest[32], from_text(pem, digest) == TLS_FINGERPRINT_OK);
     FIXTURE_RESULT(char *end, strstr(pem, "-----END"), end && end[-1] == '\n' && end[-2] != '\n');
     memmove(end + 1, end, strlen(end) + 1);
@@ -318,11 +294,9 @@ static void test_read(void)
     assert(closed_seen && closed_wiped && watched_len == sizeof(tls_fixture) - 1);
     /* A read error after part of the file. */
     EXPECT_AFTER(watch_reads(100, EIO, 0), tls_fingerprint_read("tls", "server.pem", digest) == TLS_FINGERPRINT_INVALID);
-    assert(closed_seen && closed_wiped && watched_len == 100);
-    watch = false;
+    CHECK_THEN(closed_seen && closed_wiped && watched_len == 100, watch = false);
 
-    assert(tls_fingerprint_read("tls", "", digest) == TLS_FINGERPRINT_INVALID);
-    assert(tls_fingerprint_read("tls", "../tls/server.pem", digest) == TLS_FINGERPRINT_INVALID);
+    EXPECT_EACH_TEXT(arg, tls_fingerprint_read("tls", arg, digest) == TLS_FINGERPRINT_INVALID, "", "../tls/server.pem");
     assert(tls_fingerprint_read(NULL, "server.pem", digest) == TLS_FINGERPRINT_INVALID);
 
     /* Links: the file and the directory. */
@@ -338,8 +312,7 @@ static void test_read(void)
 
     /* Empty, at the size limit and one byte over it. */
     CHECK_PEM("empty.pem", "", 0, digest, TLS_FINGERPRINT_INVALID);
-    static char big[TLS_FINGERPRINT_MAX_FILE + 1];
-    memset(big, 'x', sizeof(big));
+    FIXTURE_BYTES(static char, big, TLS_FINGERPRINT_MAX_FILE + 1, 'x');
     memcpy(big, tls_fixture, sizeof(tls_fixture) - 1);
     CHECK_PEM("limit.pem", big, TLS_FINGERPRINT_MAX_FILE, digest, TLS_FINGERPRINT_OK);
     CHECK_PEM("over.pem", big, sizeof(big), digest, TLS_FINGERPRINT_INVALID);

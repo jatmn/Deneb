@@ -17,8 +17,7 @@ int api_auth_is_setup_complete(void) { return 1; }
 
 int deneb_sd_acquire_action(deneb_sd_lease_t *lease, bool enroll)
 {
-    assert(!enroll);
-    ++acquisitions;
+    CHECK_THEN(!enroll, ++acquisitions);
     if (lease_result) return lease_result;
     CHECK_THEN(volume < 0, volume = checked_fd(open(".", O_RDONLY | O_DIRECTORY | O_CLOEXEC)));
     lease->volume = volume;
@@ -68,8 +67,7 @@ static void inspect(const char *selection, int expected)
     http_request_t req = { .method = "POST", .image_https = 1, .content_type = "text/plain" };
     req.body_len = snprintf(req.body, sizeof(req.body), "%s", selection);
     FIXTURE_INIT(http_response_t, resp, api_http_response_init);
-    acquisitions = 0;
-    EXPECT_AFTER(api_admin_inspect(&req, &resp), resp.admin_action == ADMIN_INSPECT && !acquisitions);
+    EXPECT_INPUT(acquisitions, 0, api_admin_inspect(&req, &resp), resp.admin_action == ADMIN_INSPECT && !acquisitions);
     EXPECT_AFTER(stored_files(&resp), acquisitions == 1 && volume < 0 && resp.status_code == expected);
     CHECK_THEN(resp.body && !!strstr(resp.body, "nozzle_mm") == (expected == 200), free(resp.body));
 }
@@ -79,7 +77,7 @@ static void select_file(http_response_t *resp)
     resp->admin_action = ADMIN_FILES;
     DRIVE_TEXT(resp->file_request, "0", EXPECT_AFTER(stored_files(resp), resp->status_code == 200));
     FIXTURE_RESULT(const char *id, strstr(resp->body, "\"id\":\""), id);
-    snprintf(resp->file_request, sizeof(resp->file_request), "%.64s\npart.gcode", id + 6);
+    fixture_format(resp->file_request, "%.64s\npart.gcode", id + 6);
 }
 
 static void check_files(void)
@@ -100,11 +98,11 @@ static void check_files(void)
     assert(!rename(DENEB_PRINT_JOB_SPOOL_NAME, "moved"));
     EXPECT_RESULT(symlink("moved", DENEB_PRINT_JOB_SPOOL_NAME), 0, !api_upload_spool_reprint_current(&saved));
     EXPECT_RESULT(unlink(DENEB_PRINT_JOB_SPOOL_NAME), 0, !rename("moved", DENEB_PRINT_JOB_SPOOL_NAME));
-    strcpy(saved.storage.dest_path, DENEB_PRINT_JOB_SPOOL_DIR "/other.gcode");
+    fixture_format(saved.storage.dest_path, DENEB_PRINT_JOB_SPOOL_DIR "/other.gcode");
     assert(!api_upload_spool_reprint_current(&saved));
-    strcpy(saved.storage.dest_path, DENEB_PRINT_JOB_SPOOL_DIR "/part.gcode");
-    EXPECT_AFTER(strcpy(saved.storage.filename, "./part.gcode"), !api_upload_spool_reprint_current(&saved));
-    EXPECT_AFTER(strcpy(saved.storage.filename, "part.gcode"), api_upload_spool_reprint_current(&saved));
+    SAMPLE_TEXT(saved.storage, dest_path, DENEB_PRINT_JOB_SPOOL_DIR "/part.gcode", filename, "./part.gcode");
+    assert(!api_upload_spool_reprint_current(&saved));
+    EXPECT_AFTER(fixture_format(saved.storage.filename, "part.gcode"), api_upload_spool_reprint_current(&saved));
     int writer = open(DENEB_PRINT_JOB_SPOOL_NAME, O_RDONLY | O_DIRECTORY);
     CHECK_THEN(writer >= 0 && flock(writer, LOCK_EX | LOCK_NB), inspect(resp.file_request, 503));
     EXPECT_AFTER(api_print_job_release_upload(&saved), !flock(writer, LOCK_EX | LOCK_NB) && !close(writer));
@@ -118,8 +116,7 @@ static void check_files(void)
     FIXTURE_RESULT(int job, open(".", O_DIRECTORY | O_RDONLY), job >= 0 && !flock(job, LOCK_SH));
     for (int attempt = 0; attempt < 3; ++attempt) {
         if (attempt == 1) {
-            assert(!close(job));
-            approved = false;
+            CHECK_THEN(!close(job), approved = false);
         } else if (attempt == 2) {
             approved = true;
             EXPECT_RESULT(rename("receipt", "old"), 0, !close(open("receipt", O_CREAT | O_WRONLY, 0600)));
@@ -145,8 +142,7 @@ static void check_files(void)
 #define LEFTOVER DENEB_PRINT_JOB_SPOOL_NAME "/.upload-abc123"
 int __wrap_fstatvfs(int fd, struct statvfs *fs)
 {
-    assert(volume >= 0 && fd == volume);
-    ++readings;
+    CHECK_THEN(volume >= 0 && fd == volume, ++readings);
     if (stat_error) return -1;
     /* An interrupted upload uses the last free blocks. */
     unsigned available = access(LEFTOVER "/job", F_OK) ? free_blocks : 0;

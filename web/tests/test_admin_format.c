@@ -50,12 +50,10 @@ int deneb_sd_format_lock(void)
 
 deneb_sd_state_t deneb_sd_format(uint64_t token, int lock)
 {
-    assert(token == next_offer);
-    ++formats;
+    CHECK_THEN(token == next_offer, ++formats);
     /* The caller's descriptor holds the lock: no job or upload starts. */
     int probe = deneb_background_action_share(LOCK);
-    if (probe < 0 && lock >= 0 && !flock(lock, LOCK_EX | LOCK_NB))
-        ++held;
+    ADVANCE_WHEN(probe < 0 && lock >= 0 && !flock(lock, LOCK_EX | LOCK_NB), held, 1);
     if (probe >= 0)
         close(probe);
     return result;
@@ -110,8 +108,7 @@ int main(void)
     assert(send(false, "POST", "prepare") == 403 && !offers);
     EXPECT_AFTER(prepare(confirm), send(false, "PUT", confirm) == 403 && !formats);
     EXPECT_AFTER(setup_complete = false, send(true, "POST", "prepare") == 403);
-    assert(send(true, "PUT", confirm) == 403 && !formats);
-    setup_complete = true;
+    CHECK_THEN(send(true, "PUT", confirm) == 403 && !formats, setup_complete = true);
 
     /* No confirmation, a malformed or wrong one, or a reused one. */
     EXPECT_AFTER(prepare(confirm), send(true, "PUT", "") == 400 && send(true, "PUT", "yes") == 400);
@@ -136,8 +133,7 @@ int main(void)
     EXPECT_OVERRIDE(printing, true, false, send(true, "PUT", confirm) == 409 && outcome("rejected") && !formats);
     prepare(confirm);
     EXPECT_AFTER(aborting = true, send(true, "PUT", confirm) == 409 && !formats);
-    assert(send(true, "POST", "prepare") == 409);
-    aborting = false;
+    CHECK_THEN(send(true, "POST", "prepare") == 409, aborting = false);
     EXPECT_OVERRIDE(state.connected, false, true, send(true, "POST", "prepare") == 409);
     supported = false;
     FIXTURE_RESULT(int before, offers, send(true, "POST", "prepare") == 409 && offers == before);

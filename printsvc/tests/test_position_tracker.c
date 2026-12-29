@@ -97,9 +97,7 @@ static bool close_call(const char *line, const float from[], const float to[], b
     double doubt = (0.001 + 4e-6 * radius) * fmax(1, radius / hypot(x, y));
     double whole = hypot(length < 0 ? length + 2 * M_PI * radius : length, rise);
     *lines = !(fabs(length) > doubt && fabs(whole - round(whole)) > doubt + 0.001);
-    if (!(radius > 0))
-        return rise > 0.0004 && rise < 0.003;
-    return rise < 0.003 && length > -doubt && length < 0.001 + doubt;
+    return rise < 0.003 && (radius > 0 ? length > -doubt && length < 0.001 + doubt : rise > 0.0004);
 }
 
 static void model_move(const char *line)
@@ -114,11 +112,9 @@ static void model_move(const char *line)
         if (!named[i])
             continue;
         to[i] = value + (moves_relative(i) ? to[i] : 0);
-        if (i < E && (!mode_known(i) || (!moves_relative(i) && !m.given[i])))
-            known = false;
+        SAMPLE_WHEN(i < E && (!mode_known(i) || (!moves_relative(i) && !m.given[i])), known, false);
     }
-    if (word(line, 'F', &value) && value > 0)
-        m.has_feedrate = true;
+    SAMPLE_WHEN(word(line, 'F', &value) && value > 0, m.has_feedrate, true);
     unsigned count = arc ? arc_lines(line, m.at, to) : 1;
     bool near = arc && (close_call(line, m.at, to, &close_lines) || !known);
     seen.skipped += !count;
@@ -160,8 +156,7 @@ static void model_move(const char *line)
 static void model_accept(void)
 {
     for (int i = X; i <= Z; i++)
-        if (m.planned[i] != m.at[i] || m.near[i])
-            m.sound[i] = false;
+        SAMPLE_WHEN(m.planned[i] != m.at[i] || m.near[i], m.sound[i], false);
     memcpy(m.planned, m.at, sizeof(m.planned));
     memset(m.near, 0, sizeof(m.near));
 }
@@ -196,8 +191,7 @@ static void model_set_position(const char *line)
         if (i == E) {
             SAMPLE_FIELDS(m, planned[E], value, near[E], false);
         } else {
-            if (!m.given[i])
-                m.sound[i] = false;
+            SAMPLE_WHEN(!m.given[i], m.sound[i], false);
             model_accept();
         }
         m.given[i] = true;
@@ -225,8 +219,7 @@ static void model_home_offset(const char *line)
         if (!word(line, "XYZ"[i], &m.offset[i]))
             continue;
         m.told[i] = true;
-        if (m.offset[i] != 0)
-            m.sound[i] = false; /* the tracker does not wait for the G28 */
+        SAMPLE_WHEN(m.offset[i] != 0, m.sound[i], false); /* the tracker does not wait for the G28 */
         seen.cleared += before != 0 && m.offset[i] == 0;
     }
 }
@@ -285,8 +278,7 @@ static bool run(const char *line)
 {
     static const float limit[] = {223, 220, TOP};
     static bool before;
-    assert(lines < (int)(sizeof(program) / sizeof(*program)));
-    DRIVE_TEXT(program[lines++], line, model_run(line));
+    CHECK_THEN(lines < (int)(sizeof(program) / sizeof(*program)), DRIVE_TEXT(program[lines++], line, model_run(line)));
     deneb_position_tracker_sent(&t, line);
 
     bool there = true, sure = m.has_feedrate && m.modes[0] && m.modes[1];
@@ -464,8 +456,7 @@ static void run_prime(size_t nozzle)
     deneb_gcode_rewrite_t prime;
     float ratio = strtof(deneb_print_profile_nozzle_choice(nozzle)->size, NULL) / 0.4f;
     assert(deneb_gcode_rewrite_special("G280", ratio, &prime) == 1 && prime.count == 13);
-    for (size_t i = 0; i < prime.count; i++)
-        run(prime.commands[i]);
+    RUN_SLICE(size_t, i, prime.commands, 0, prime.count, run(prime.commands[i]));
 }
 
 /* The prime feeds on its way from Z2 to Z6, then pulls 6.5 mm back higher up,
@@ -528,7 +519,7 @@ static void check_arc(const char *line, bool runs, const char *then, bool recove
     char arc[64]; /* always with filament, to tell a full circle from nothing */
     static const float from[] = {105, 100, 1, 0};
     float to[4], value;
-    snprintf(arc, sizeof(arc), "%s%s", line, strchr(line, 'E') ? "" : " E1");
+    fixture_format(arc, "%s%s", line, strchr(line, 'E') ? "" : " E1");
     t = (deneb_position_tracker_t){0};
     deneb_position_tracker_start_job(&t);
     RUN_TABLE(p, prepare, deneb_position_tracker_sent(&t, prepare[p]));
@@ -636,9 +627,8 @@ static void test_tracker(void)
         t = (deneb_position_tracker_t){0};
         for (int job = 0; job < 2; job++) {
             deneb_position_tracker_start_job(&t);
-            for (size_t p = 0; p < sizeof(prepare) / sizeof(*prepare); p++) {
-                CHECK_THEN(!deneb_position_tracker_trusted(&t), deneb_position_tracker_sent(&t, prepare[p]));
-            }
+            RUN_TABLE(p, prepare,
+                CHECK_THEN(!deneb_position_tracker_trusted(&t), deneb_position_tracker_sent(&t, prepare[p])));
             FIXTURE_RESULT(bool trusted, !job || cases[i].next_job, deneb_position_tracker_trusted(&t) == trusted);
             if (!job) {
                 deneb_position_tracker_sent(&t, cases[i].line);
@@ -664,9 +654,7 @@ static void test_tracker(void)
         }
         deneb_position_tracker_sent(&t, cleared[i].set);
         deneb_position_tracker_sent(&t, "G0 X105 Y0 Z1");
-        for (size_t p = 0; p < sizeof(undo) / sizeof(*undo); p++) {
-            CHECK_THEN(!deneb_position_tracker_trusted(&t), deneb_position_tracker_sent(&t, undo[p]));
-        }
+        RUN_TABLE(p, undo, CHECK_THEN(!deneb_position_tracker_trusted(&t), deneb_position_tracker_sent(&t, undo[p])));
         assert(deneb_position_tracker_trusted(&t) == cleared[i].ends);
     }
 }

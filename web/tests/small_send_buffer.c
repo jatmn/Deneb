@@ -75,8 +75,7 @@ WRAP_HOST_CALL(int, getifaddrs, struct ifaddrs **result)
             interfaces[count - 1].entry.ifa_next = entry;
         count++;
     }
-    require_fixture(feof(file) && count);
-    assert(!fclose(file));
+    EXPECT_AFTER(require_fixture(feof(file) && count), !fclose(file));
     *result = &interfaces[0].entry;
     return 0;
 }
@@ -107,10 +106,8 @@ int test_pending_idle(void)
 {
     /* A second descriptor must not be able to claim the queue here. */
     require_fixture(deneb_pending_job_file_lock(DENEB_PENDING_JOB_PATH) < 0);
-    if (unlink("service-busy") == 0)
-        return DENEB_COMMAND_STALE;
-    if (unlink("idle-reply-lost") == 0)
-        return DENEB_COMMAND_UNCONFIRMED;
+    RETURN_ERROR_IF(unlink("service-busy") == 0, DENEB_COMMAND_STALE);
+    RETURN_ERROR_IF(unlink("idle-reply-lost") == 0, DENEB_COMMAND_UNCONFIRMED);
     return 0;
 }
 
@@ -126,8 +123,7 @@ WRAP_HOST_CALL(int, deneb_print_job_file_metadata_load, const char *path,
         STEP_WHILE(500, access("release-metadata", F_OK), usleep(10000));
         require_fixture(!unlink("release-metadata"));
     }
-    if (unlink("fail-metadata-read") == 0)
-        return -1;
+    RETURN_ERROR_IF(unlink("fail-metadata-read") == 0, -1);
     return __real_deneb_print_job_file_metadata_load(path, meta);
 }
 
@@ -164,8 +160,7 @@ WRAP_HOST_CALL(const printer_state_t *, backend_zmq_get_state, void)
     if (!access("queued-interruption", F_OK))
         interrupted.notice_sample_ms = 1;
     else SAMPLE_WHEN(!access("next-interruption", F_OK), interrupted.notice_sample_ms, INT64_MAX);
-    if (interrupted.notice_sample_ms)
-        ++interrupted.last_update_ms;
+    ADVANCE_WHEN(interrupted.notice_sample_ms, interrupted.last_update_ms, 1);
     return &interrupted;
 }
 
@@ -196,8 +191,7 @@ WRAP_HOST_CALL(int, backend_zmq_send_command, const char *cmd, const char *args)
     if (!strcmp(cmd, DENEB_COMMAND_VERB_DISMISS_NOTICE) && !access("interrupted", F_OK)) {
         FILE *log = fopen("notice-command", "a");
         require_fixture(log && fprintf(log, "%s\n", args) >= 0 && !fclose(log));
-        if (!unlink("lose-dismissal"))
-            return DENEB_COMMAND_UNCONFIRMED;
+        RETURN_ERROR_IF(!unlink("lose-dismissal"), DENEB_COMMAND_UNCONFIRMED);
         /* Reply now. The test publishes the new status separately. */
         return 0;
     }
@@ -210,13 +204,11 @@ WRAP_HOST_CALL(int, backend_zmq_send_command, const char *cmd, const char *args)
 /* Exercise both sides of the access record's publication boundary. */
 WRAP_HOST_CALL(int, fsync, int fd)
 {
-    struct stat target, actual;
+    struct stat actual;
     if (!fstat(fd, &actual)) {
         int directory = S_ISDIR(actual.st_mode);
-        if (!stat(directory ? "." : ".web-auth.conf.tmp", &target) &&
-            actual.st_ino == target.st_ino && actual.st_dev == target.st_dev &&
-            !unlink(directory ? "fail-auth-directory-sync" : "fail-auth-file-sync"))
-            return fail_syscall(EIO);
+        FAIL_SYSCALL_WHEN(fixture_at(&actual, directory ? "." : ".web-auth.conf.tmp") &&
+                          !unlink(directory ? "fail-auth-directory-sync" : "fail-auth-file-sync"), EIO);
     }
     return __real_fsync(fd);
 }

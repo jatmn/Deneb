@@ -21,25 +21,19 @@ WRAP_HOST_CALL(ssize_t, read, int fd, void *data, size_t length)
 }
 
 /* Keep the real shared identity selection and normalization in the test. */
-FILE *__wrap_popen(const char *command, const char *mode)
+WRAP_HOST_CALL(FILE *, popen, const char *command, const char *mode)
 {
     assert(!strcmp(mode, "r"));
     FILE *f = fixture_scratch();
-    const char *value;
     command_status = 0;
-    if (strstr(command, "ultimaker.option.host_guid"))
-        value = host_guid;
-    else if (strstr(command, "deneb.system.guid"))
-        value = deneb_guid;
-    else {
-        assert(strstr(command, "/address"));
-        value = address;
-    }
+    const char *value = !strcmp(command, "LC_ALL=C exec uci get ultimaker.option.host_guid 2>&1") ? host_guid :
+                        !strcmp(command, "LC_ALL=C exec uci get deneb.system.guid 2>&1") ? deneb_guid :
+                        FIXTURE_REPLY(!strcmp(command, "cat /sys/class/net/eth0/address 2>/dev/null || "
+                                                       "cat /sys/class/net/apcli0/address 2>/dev/null"), address);
     if (value)
         assert(fprintf(f, "%s\n", value) > 0);
     else if (strstr(command, "uci ")) {
-        assert(fputs("uci: Entry not found\n", f) >= 0);
-        command_status = 1 << 8;
+        CHECK_THEN(fputs("uci: Entry not found\n", f) >= 0, command_status = 1 << 8);
     }
     rewind(f);
     return f;
@@ -93,7 +87,7 @@ static void check(const char *content, const char *prefix)
     const char *platform = lv_label_get_text(lv_obj_get_child(card, 1));
     char kernel[25], expected[80];
     FIXTURE_OUTPUT(struct utsname os, !uname(&os) && sscanf(os.release, "%24[0-9.]", kernel) == 1);
-    EXPECT_AFTER(snprintf(expected, sizeof(expected), "%s%s", prefix, kernel), !strcmp(platform, expected));
+    EXPECT_AFTER(fixture_format(expected, "%s%s", prefix, kernel), !strcmp(platform, expected));
     REJECT_FRAGMENTS(platform, "Stock", "extra");
     EXPECT_TEXT_EQ(lv_label_get_text(lv_obj_get_child(card, 3)), locale_get("about.description"));
     destroy_page(&screen_about, page);

@@ -2,7 +2,6 @@
 #ifndef DENEB_TEST_UPDATE_SCREEN_FIXTURE_H
 #define DENEB_TEST_UPDATE_SCREEN_FIXTURE_H
 
-#include "../../common/tests/fixture_host.h"
 #include "binary_fixture.h"
 #include "maintenance_fixture.h"
 
@@ -27,12 +26,6 @@ static lv_obj_t *visible(void)
     lv_obj_update_layout(screen);
     return screen;
 }
-
-/* These screens and test_install_file.c use stand-ins for usign.
- * tools/check-image-update-selftest.sh verifies signatures with OpenSSL
- * and compares with real usign when DENEB_USIGN names its executable. */
-static const char trusted_key[] = "untrusted comment: test key\n"
-                                  "RWQxMjM0NTY3OGtra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tr\n";
 
 static void usign_exits(int status)
 {

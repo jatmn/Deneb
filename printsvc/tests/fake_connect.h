@@ -8,15 +8,14 @@
 #define DENEB_TESTS_FAKE_CONNECT_H
 
 #include "../../common/tests/fixture_file.h"
-#include "crc.h"
 #include "service_fixture.h"
-#include "print_profile.h"
 
 #include <ctype.h>
 #include <math.h>
-#include <sys/socket.h>
 
 enum { FAKE_X, FAKE_Y, FAKE_Z, FAKE_E, FAKE_NOZZLE = 0, FAKE_BED };
+
+typedef fake_command_t fake_log_t[1024];
 
 typedef struct {
     int fd;
@@ -26,7 +25,7 @@ typedef struct {
     size_t len, read;
     unsigned char packet[128];
     size_t got;
-    char log[1024][64]; /* every command except the periodic probes */
+    fake_log_t log; /* every command except the periodic probes */
     size_t count;
     double pos[4];                    /* logical, as M114 reports it */
     double goal[3], steps[3];         /* where the motors go, and what they have counted */
@@ -42,6 +41,7 @@ typedef struct {
     unsigned swept; /* homings that moved the head before the plate was down */
     double at[3], least[3], most[3];  /* where the head and the plate are */
     double fed;                       /* filament pushed through the feeder */
+    double feeder_limit; /* last M203 E accepted on this link */
     double feed, seconds;             /* the last F, and the time in G0 and G1 */
     bool relative, relative_e, homed[3];
     double target[2], current[2];
@@ -147,8 +147,7 @@ static void fake_run(fake_connect_t *f, const char *line, char *report, size_t s
         fake_ignore(f, line, code);
         return;
     }
-    if ((letter == 'M' && code == 400) || (letter == 'G' && (code == 28 || code == 92)))
-        f->last_e = 0; /* they wait until the moves have ended */
+    SAMPLE_WHEN((letter == 'M' && code == 400) || (letter == 'G' && (code == 28 || code == 92)), f->last_e, 0); /* they wait until the moves have ended */
     if (letter == 'G' && code <= 1) {
         double from[4];
         memcpy(from, f->pos, sizeof(from));
@@ -224,8 +223,7 @@ static void fake_run(fake_connect_t *f, const char *line, char *report, size_t s
         fake_arrive(f);
     } else if (letter == 'M' && (code == 18 || code == 84)) {
         for (int i = FAKE_X; i <= FAKE_Z; ++i)
-            if (!strpbrk(line + 1, "XYZE") || strchr(line + 1, "XYZ"[i]))
-                f->homed[i] = false;
+            SAMPLE_WHEN(!strpbrk(line + 1, "XYZE") || strchr(line + 1, "XYZ"[i]), f->homed[i], false);
     } else if (letter == 'M' && code == 105) {
         snprintf(report, size, "T0:%.1f/%.1f@%d B%.1f/%.1f@%d\n", f->current[0],
                  f->target[0], f->target[0] > 0, f->current[1], f->target[1],
@@ -276,7 +274,7 @@ static void fake_answer(fake_connect_t *f, const char *report, char code, unsign
         f->bent--;
         check ^= 1;
     }
-    snprintf(line, sizeof(line), "%s\n%s%02X\n", report, reply, check);
+    fixture_format(line, "%s\n%s%02X\n", report, reply, check);
     if (code == 'o' && f->mute && f->taken == f->mute) {
         char *ack = line + strlen(report);
         if (f->mute_part == FAKE_REPORT)
@@ -320,12 +318,14 @@ static void fake_take(fake_connect_t *f, const char *line)
     f->heard_ms = fake_now_ms;
     if (strcmp(line, "M105") && strcmp(line, "M114") && strcmp(line, "M115")) {
         assert(f->count < sizeof(f->log) / sizeof(f->log[0]));
-        snprintf(f->log[f->count++], sizeof(f->log[0]), "%.63s", line);
+        fixture_format(f->log[f->count++], "%s", line);
     }
+    if (!strncmp(line, "M203", 4))
+        (void)fake_word(line, 'E', &f->feeder_limit);
     bool slow = fake_waits(line);
     if (slow && f->moving)
         fake_arrive(f);
-    fake_run(f, line, report, sizeof(report));
+    fake_run(f, line, TEXT_BUFFER(report));
     if (slow && !f->stopped)
         fake_arrive(f);
     SAMPLE_WHEN(slow ? f->takes : f->each, f->busy_until, fake_now_ms + (slow ? f->takes : f->each));
@@ -351,7 +351,7 @@ static void fake_byte(fake_connect_t *f, unsigned char byte)
     } else if (f->got < 4 + size && byte == 0xff) {
         f->got = 1; /* the next packet starts here */
         return;
-    } else if (f->got == 3 && (!byte || byte > 96)) {
+    } else if (f->got == 3 && (!byte || byte > FAKE_MAX_PAYLOAD)) {
         fake_refuse(f, "Payload size is too big for packet with sequence number: ", f->next, 256);
         return;
     } else if (f->got > 3 && f->got < 4 + size && (byte < 32 || byte > 126)) {
@@ -387,8 +387,7 @@ static void fake_carry(fake_connect_t *f)
             size_t size = f->wire[start + 1], all = start + size + 4;
             unsigned char *packet = f->wire + start - 2;
             char line[256];
-            assert(start >= 2);
-            COPY_RECORD(line, packet + 4, size, '\0');
+            CHECK_THEN(start >= 2, COPY_RECORD(line, packet + 4, size, '\0'));
             bool lost = fake_loses(f, &f->lost, line);
             f->packets++;
             bool hit = !f->hit ? f->bad && !strcmp(line, f->bad) :
@@ -400,8 +399,7 @@ static void fake_carry(fake_connect_t *f)
                 packet[f->hit_byte % (size + 6)] ^= f->hit_bits;
             }
             size_t kept = fake_now_ms < f->down_until ? 0 : lost ? start - 2 : all;
-            assert(f->len + kept <= sizeof(f->in));
-            memcpy(f->in + f->len, f->wire, kept);
+            CHECK_THEN(f->len + kept <= sizeof(f->in), memcpy(f->in + f->len, f->wire, kept));
             f->len += kept;
             f->wired -= all;
             memmove(f->wire, f->wire + all, f->wired);
@@ -455,7 +453,7 @@ static void fake_serve(fake_connect_t *f)
 static void fake_start(fake_connect_t *f, deneb_print_service_t *svc)
 {
     int wire[2];
-    *f = (fake_connect_t){.current = {24, 24}, .feed = 1500, .flushed = 127,
+    *f = (fake_connect_t){.current = {24, 24}, .feed = 1500, .feeder_limit = 45, .flushed = 127,
                           .heard_ms = fake_now_ms};
     deneb_print_service_init(svc);
     AFTER_OK(socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0, wire), attach_controller(svc, wire[0]));

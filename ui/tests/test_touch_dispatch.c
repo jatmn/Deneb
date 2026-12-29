@@ -5,11 +5,10 @@
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif
-#include "../../common/tests/fixture_host.h"
+#include "lvgl_fixture.h"
 #include "drivers/touch_driver.h"
 #include "drivers/touch_sound.h"
 #include "lvgl.h"
-#include "lvgl_fixture.h"
 
 #include <linux/input.h>
 

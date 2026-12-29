@@ -1,7 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-#include "../../common/tests/fixture_host.h"
-#include "../src/screens/screen_print.c"
 #include "binary_fixture.h"
+#include "../src/screens/screen_print.c"
 
 static bool fail_read, remove_candidate;
 static atomic_bool pause_read, entered;
@@ -82,15 +81,13 @@ static void check_file_sources(void)
     EXPECT_AFTER(fail_read = true, !strcmp(scan_device_files(true), "update.incomplete") && !file_count && !fail_read);
     for (int count = 0; count <= 1; ++count) {
         EXPECT_WHEN(count, !close(open("usb/keep.gcode", O_WRONLY | O_CREAT | O_EXCL, 0600)));
-        assert(!close(open("usb/gone.gcode", O_WRONLY | O_CREAT | O_EXCL, 0600)));
-        remove_candidate = true;
+        CHECK_THEN(!close(open("usb/gone.gcode", O_WRONLY | O_CREAT | O_EXCL, 0600)), remove_candidate = true);
         const char *notice = scan_device_files(true);
         EXPECT_FLAG(notice && !strcmp(notice, "update.incomplete") && !remove_candidate, true, file_count == count);
         EXPECT_WHEN(count, !strcmp(file_entries[0].name, "keep.gcode") && !unlink("usb/keep.gcode"));
     }
     /* A stale regular-file hint on an earlier page must not count as a job. */
-    assert(!close(open("usb/gone.gcode", O_WRONLY | O_CREAT | O_EXCL, 0600)));
-    remove_candidate = true;
+    CHECK_THEN(!close(open("usb/gone.gcode", O_WRONLY | O_CREAT | O_EXCL, 0600)), remove_candidate = true);
     EXPECT_OVERRIDE(file_offset, MAX_FILES, 0,
         !strcmp(scan_device_files(false), "update.incomplete") && !remove_candidate && !file_count);
     const char *jobs = "usb/job%d.gcode";
@@ -106,8 +103,7 @@ static void check_file_sources(void)
         job_type = types[i];
         EXPECT_AFTER(metadata_reads = 0, !scan_device_files(false) && metadata_reads == MAX_FILES + 1);
     }
-    assert(file_count == 1 && !more_files);
-    job_type = -1;
+    CHECK_THEN(file_count == 1 && !more_files, job_type = -1);
     EXPECT_RANGE(int, i, 0, MAX_FILES, strcmp(first[i].name, file_entries[0].name));
     EXPECT_RANGE(int, i, 0, file_count, !strncmp(file_entries[i].path, "usb/job", 7));
     numbered_files(jobs, 0, MAX_FILES + 1, 0, NULL, 0);
@@ -122,8 +118,7 @@ static void check_file_sources(void)
     file_offset = MAX_FILES;
     assert(!scan_device_files(false) && file_count == MAX_FILES && more_files && local_files);
     EXPECT_AFTER(file_offset += MAX_FILES, !scan_device_files(false) && file_count == 1 && !more_files && local_files);
-    assert(!strncmp(file_entries[0].path, "local/", 6));
-    file_offset = 0;
+    CHECK_THEN(!strncmp(file_entries[0].path, "local/", 6), file_offset = 0);
     assert(!scan_device_files(true) && file_count == 1 && !strcmp(file_entries[0].name, "new.gcode"));
     assert(!unlink("usb/new.gcode") && !rmdir("usb"));
     numbered_files(jobs, 0, MAX_FILES * 2, 0, NULL, 0);

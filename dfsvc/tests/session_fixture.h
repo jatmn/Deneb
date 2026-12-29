@@ -17,8 +17,7 @@ static void connect_while_connected(void)
     FILE *fp = fopen(DF_STATUS_FILE, "r");
     bool reported = fp != NULL;
     if (reported) {
-        if (!fgets(state, sizeof(state), fp))
-            state[0] = '\0';
+        SAMPLE_WHEN(!fgets(state, sizeof(state), fp), state[0], '\0');
         assert(!fclose(fp));
     }
     if (!connect_phase && !strcmp(state, "state=connected\n")) {
@@ -27,8 +26,7 @@ static void connect_while_connected(void)
         publish_request(connector_pub, "deneb/df-bridge/1", CONNECT_SERVICE "@execute|D1");
         connect_phase = 1;
     } else if (connect_phase == 1 && reported) {
-        assert(!strcmp(state, "state=connected\n"));
-        assert(access(DF_PAIR_REQUEST_FILE, F_OK) && errno == ENOENT);
+        EXPECT_STRING(state, "state=connected\n", access(DF_PAIR_REQUEST_FILE, F_OK) && errno == ENOENT);
 #ifdef DENEB_IMAGE_STORAGE
         int report = open(DF_STATUS_FILE, O_RDONLY);
         assert(report >= 0 && flock(report, LOCK_SH | LOCK_NB) < 0 && errno == EWOULDBLOCK);
@@ -80,9 +78,7 @@ static void expect_message(mbedtls_ssl_context *ssl, const char *type, const cha
     uint8_t header[4], mask[4];
     EXPECT_RESULT(mbedtls_ssl_read(ssl, header, 2), 2, header[0] == 0x81 && (header[1] & 0x80));
     size_t n = header[1] & 0x7f;
-    if (n == 126) {
-        CHECK_THEN(mbedtls_ssl_read(ssl, header, 2) == 2, n = 256 * header[0] + header[1]);
-    }
+    REQUIRE_BEFORE_IF(n == 126, mbedtls_ssl_read(ssl, header, 2) == 2, n = 256 * header[0] + header[1]);
     assert(mbedtls_ssl_read(ssl, mask, 4) == 4);
     FIXTURE_OUTPUT(uint8_t text[1024], n < sizeof(text) && mbedtls_ssl_read(ssl, text, n) == (int)n);
     for (size_t i = 0; i < n; ++i) text[i] ^= mask[i % 4];
@@ -156,14 +152,12 @@ static void run_sessions(const char *port, unsigned count)
     assert(!fclose(uci) && !chmod("uci", 0700));
     /* A rename opens the saved files that it replaces. */
     static const char *const saved[] = {"config/ultimaker", "config/system", "config/network"};
-    assert(!mkdir("config", 0700));
-    EXPECT_RANGE(size_t, i, 0, 3, !fclose(fixture_stream(saved[i], "w")));
+    CHECK_THEN(!mkdir("config", 0700), EXPECT_RANGE(size_t, i, 0, 3, !fclose(fixture_stream(saved[i], "w"))));
     assert(!symlink("uci", "hostname") && !symlink("uci", "ip") && !symlink("uci", "awk"));
     DRIVE_TEXT(status_path, "status", EXPECT_AFTER(create_pair_request(), pair_request_is_fresh()));
     session_ms = 1000;
     sessions_left = count;
     char *args[] = {"deneb-dfsvc", NULL};
     assert(!deneb_connector_main(1, args));
-    assert(!sessions_left && access("replaced", F_OK) && !pair_request_is_fresh());
-    assert(connect_phase == 4);
+    EXPECT_FLAG(!sessions_left && access("replaced", F_OK) && !pair_request_is_fresh(), true, connect_phase == 4);
 }

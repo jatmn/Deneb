@@ -4,9 +4,8 @@
  * real maintenance lock lives in a private temporary directory. The owner
  * itself, with its single-use token and re-acceptance, is covered by the
  * storage fixture in printsvc/tests/test_sd_card.c. */
-#include "../../common/tests/fixture_host.h"
-#include "../src/screens/screen_sd_format.c"
 #include "maintenance_fixture.h"
+#include "../src/screens/screen_sd_format.c"
 #include "background_action.h"
 
 #define LOCK "format.lock"
@@ -40,8 +39,7 @@ uint64_t deneb_sd_format_offer(deneb_sd_layout_t *layout)
 int deneb_sd_format_lock(void)
 {
     /* A print admitted just before the lock: the check under it refuses. */
-    if (print_starts_at_lock)
-        printing = true;
+    SAMPLE_WHEN(print_starts_at_lock, printing, true);
     return deneb_background_action_exclusive(LOCK);
 }
 
@@ -59,8 +57,7 @@ static bool lock_held_by(int lock)
 
 deneb_sd_state_t deneb_sd_format(uint64_t token, int lock)
 {
-    assert(token == next_token);
-    ++formats;
+    CHECK_THEN(token == next_token, ++formats);
     in_format = true;
     if (lock_held_by(lock))
         ++held_during_format;
@@ -77,8 +74,7 @@ static bool status_is(const char *key)
 
 static void settle(const char *key)
 {
-    STEP_WHILE(2000, !status_is(key), poll_screen_worker(refresh));
-    assert(status_is(key));
+    EXPECT_AFTER(STEP_WHILE(2000, !status_is(key), poll_screen_worker(refresh)), status_is(key));
 }
 
 static bool confirm_enabled(void)
@@ -114,8 +110,7 @@ static void check_replacement(const screen_ops_t *origin)
     EXPECT_SCREEN(settle("format.after"), !formats && !replacement_ref && confirm_enabled());
     send_click(dialog.confirm);
     settle("format.done");
-    EXPECT_CLICK(dialog.cancel, formats == 1 && screen_mgr_depth() == depth);
-    assert(showing(origin->name));
+    EXPECT_AFTER(EXPECT_CLICK(dialog.cancel, formats == 1 && screen_mgr_depth() == depth), showing(origin->name));
     formats = 0;
 }
 
@@ -130,8 +125,7 @@ static void check_warning_and_disabled(void)
     for (const char *word = "Print files\0print history\0material catalog\0logs\0other files\0";
          *word; word += strlen(word) + 1)
         assert(strstr(scope, word));
-    assert(status_is("format.disabled") && !confirm_enabled() && !offers);
-    EXPECT_CLICK(dialog.confirm, !formats);
+    CHECK_THEN(status_is("format.disabled") && !confirm_enabled() && !offers, EXPECT_CLICK(dialog.confirm, !formats));
     close_prompt_screen();
     supported = true;
 }

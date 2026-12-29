@@ -2,7 +2,14 @@
 #ifndef DENEB_TEST_SERVICE_FIXTURE_H
 #define DENEB_TEST_SERVICE_FIXTURE_H
 
+#include <sys/socket.h>
 #include "command_format.h"
+#include "crc.h"
+#include "manual_request.h"
+#include "material_workflow.h"
+#include "gcode_control.h"
+#include "job_control.h"
+#include "print_profile.h"
 #include "service.h"
 #include "status_state.h"
 #include "ipc_zmq.h"
@@ -17,11 +24,36 @@
     deneb_pending_job_t name; \
     deneb_pending_job_init(&(name), (path))
 
+/* Accept the full payload. Only the terminator is outside the packet. */
+enum { FAKE_MAX_PAYLOAD = 96 };
+typedef char fake_command_t[FAKE_MAX_PAYLOAD + 1];
+
+/* A numbered controller reply has five payload bytes and two CRC digits.
+ * The flow parser sees a bare packet, the serial peer terminates the line. */
+static inline void format_sync_packet(char code, uint8_t seq, uint8_t space, char out[static 8])
+{
+    assert(snprintf(out, 8, "%c%02X%02X", code, seq, space) == 5);
+    assert(snprintf(out + 5, 3, "%02X", deneb_crc8((const uint8_t *)out, 5)) == 2);
+}
+
+static inline void format_sync_line(char code, uint8_t seq, uint8_t space, char out[static 9])
+{
+    format_sync_packet(code, seq, space, out);
+    memcpy(out + 7, "\n", 2);
+}
+
 /* A borrowed endpoint may survive a service reset. The caller chooses
  * whether to initialize the service or keep the current job and state. */
 static inline void attach_controller(deneb_print_service_t *svc, int fd)
 {
     SAMPLE_FIELDS(*svc, serial.fd, fd, serial_ready, 1);
+}
+
+/* Release only the service endpoint. The test still owns its peer. */
+static inline void detach_controller(deneb_print_service_t *svc)
+{
+    deneb_serial_close(&svc->serial);
+    CHECK_THEN(svc->serial.fd == -1, svc->serial_ready = 0);
 }
 
 static inline void init_with_controller(deneb_print_service_t *svc, int fd)
@@ -33,7 +65,7 @@ static inline void init_with_controller(deneb_print_service_t *svc, int fd)
 /* All callers here pass a local reply array. Tests of an explicit
  * capacity use the underlying entry point directly. */
 #define IPC_REPLY(service, frame, buffer) \
-    deneb_printsvc_ipc_handle_frame((service), (frame), (buffer), sizeof(buffer))
+    deneb_printsvc_ipc_handle_frame((service), (frame), TEXT_BUFFER(buffer))
 
 static inline int reply_result(const char *reply)
 {

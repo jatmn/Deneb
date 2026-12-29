@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-#include "../../common/tests/fixture_file.h"
+#include "settings_fixture.h"
 #include "../src/locale.c"
 
 #include <ctype.h>
@@ -35,9 +35,7 @@ static void check_material_guidance(bool english)
 static void check_light_format(const char *format, bool has_state)
 {
     const char *percent = strchr(format, '%');
-    if (has_state) {
-        CHECK_THEN(percent && !strncmp(percent, "%s", 2), percent = strchr(percent + 2, '%'));
-    }
+    REQUIRE_BEFORE_IF(has_state, percent && !strncmp(percent, "%s", 2), percent = strchr(percent + 2, '%'));
     assert(percent && !strcmp(percent, "%d%%"));
 }
 
@@ -63,7 +61,6 @@ static void test_capacity(void)
     enum { EXTRA_SLOTS = LOCALE_SLOTS - EN_DEFAULT_COUNT, LATE = EN_DEFAULT_COUNT - 1 };
     _Static_assert(EXTRA_SLOTS >= 16, "keep room for JSON-only locale keys");
     char key[MAX_KEY_LEN];
-    char value[16];
 
     /* Every default but the last, every reserved JSON-only slot, one excess
      * key, then the last default and a replacement of the first default once
@@ -77,30 +74,25 @@ static void test_capacity(void)
     assert(fclose(file) == 0);
 
     assert(locale_set("capacity") == 0);
-    for (int i = 1; i < LATE; i++) {
-        EXPECT_AFTER(snprintf(value, sizeof(value), "T%d", i), strcmp(locale_get(en_defaults[i].key), value) == 0);
-    }
+    EXPECT_RANGE(int, i, 1, LATE, !strcmp(locale_get(en_defaults[i].key), fixture_text(16, "T%d", i)));
     for (int i = 0; i < EXTRA_SLOTS; i++) {
-        snprintf(key, sizeof(key), "capacity.extra_%d", i);
-        EXPECT_AFTER(snprintf(value, sizeof(value), "X%d", i), strcmp(locale_get(key), value) == 0);
+        EXPECT_TEXT_EQ(locale_get(fixture_format(key, "capacity.extra_%d", i)), fixture_text(16, "X%d", i));
     }
-    EXPECT_AFTER(snprintf(key, sizeof(key), "capacity.extra_%d", EXTRA_SLOTS), locale_get(key) == key);
+    EXPECT_AFTER(fixture_format(key, "capacity.extra_%d", EXTRA_SLOTS), locale_get(key) == key);
     EXPECT_STRING(locale_get(en_defaults[LATE].key), "Late", strcmp(locale_get(en_defaults[0].key), "Again") == 0);
 
     /* A smaller catalog reuses the first JSON-only slot. */
     EXPECT_RESULT(locale_set("fixture.custom"), 0, strcmp(locale_get("extra.title"), "Extra\n%s and %s") == 0);
-    EXPECT_AFTER(snprintf(key, sizeof(key), "capacity.extra_%d", 0), locale_get(key) == key);
-    EXPECT_AFTER(snprintf(key, sizeof(key), "capacity.extra_%d", EXTRA_SLOTS - 1), locale_get(key) == key);
+    EXPECT_AFTER(fixture_format(key, "capacity.extra_%d", 0), locale_get(key) == key);
+    EXPECT_AFTER(fixture_format(key, "capacity.extra_%d", EXTRA_SLOTS - 1), locale_get(key) == key);
     assert(strcmp(locale_get(en_defaults[0].key), "Again") != 0);
     CHECK_AND_UNLINK("capacity.json", strcmp(locale_get(en_defaults[LATE].key), en_defaults[LATE].val) == 0);
 }
 
 static void test_overlay(void)
 {
-    char directory[] = "./deneb-locale-XXXXXX";
     int cwd = checked_fd(open(".", O_RDONLY));
-    assert(mkdtemp(directory) != NULL);
-    assert(chdir(directory) == 0);
+    char *directory = fixture_workdir("./deneb-locale");
 
     put("fixture.custom.json",
         "{\"menu.status\": \"Old value\",\n"
@@ -130,8 +122,7 @@ static void test_overlay(void)
     check_rejected_locale_path("nested\\custom", "nested\\custom.json");
     check_rejected_locale_path("nested..custom", "nested..custom.json");
     assert(rmdir("nested") == 0);
-    EXPECT_RESULT(fchdir(cwd), 0, close(cwd) == 0);
-    assert(rmdir(directory) == 0);
+    EXPECT_AFTER(EXPECT_RESULT(fchdir(cwd), 0, close(cwd) == 0), rmdir(directory) == 0);
 }
 
 static void check_setup_and_connections(bool english)
@@ -170,16 +161,13 @@ static void placeholders(const char *text, char *out, size_t size)
 static void check_catalog(const char *code)
 {
     static char text[MAX_FILE_SIZE];
-    char *name = fixture_text(32, "%s.json", code);
-    FILE *file = fixture_stream(name, "r");
-    size_t size = fread(text, 1, sizeof(text), file);
-    CHECK_THEN(size > 0 && size < sizeof(text) && feof(file) && !fclose(file), text[size] = '\0');
+    FIXTURE_RESULT(char *name, fixture_text(32, "%s.json", code), *read_fixture_text(name, text, sizeof(text)));
 
     int faults = 0;
     for (int i = 0; i < EN_DEFAULT_COUNT; i++) {
         const char *key = en_defaults[i].key, *english = en_defaults[i].val;
-        char entry[MAX_KEY_LEN + 8], value[MAX_VAL_LEN], expected[32], actual[32];
-        snprintf(entry, sizeof(entry), "\"%s\": \"", key);
+        char value[MAX_VAL_LEN], expected[32], actual[32];
+        const char *entry = fixture_text(MAX_KEY_LEN + 8, "\"%s\": \"", key);
         const char *start = strstr(text, entry);
         if (!start) {
             fprintf(stderr, "%s: %s is missing\n", name, key);
@@ -198,16 +186,11 @@ static void check_catalog(const char *code)
         }
         placeholders(english, expected, sizeof(expected));
         placeholders(value, actual, sizeof(actual));
-        if (strcmp(expected, actual)) {
-            fprintf(stderr, "%s: %s has placeholders \"%s\", English has \"%s\"\n",
-                    name, key, actual, expected);
-            faults++;
-        }
+        COUNT_FAULT_IF(faults, strcmp(expected, actual), "%s: %s has placeholders \"%s\", English has \"%s\"\n",
+                       name, key, actual, expected);
         /* en.json is the built-in table in file form. */
-        if (!strcmp(code, "en") && strcmp(value, english)) {
-            fprintf(stderr, "%s: %s differs from the built-in text\n", name, key);
-            faults++;
-        }
+        COUNT_FAULT_IF(faults, !strcmp(code, "en") && strcmp(value, english),
+                       "%s: %s differs from the built-in text\n", name, key);
     }
     /* English has only the built-in table and would show the bare key. */
     locale_catalog_t *loaded = load_catalog(name);
@@ -304,12 +287,10 @@ int main(int argc, char **argv)
         check_storage_and_notices(english);
         check_light_format(setting, true);
         check_light_format(saved, true);
-        check_light_format(brightness, false);
-        assert(strcmp(setting, saved));
+        EXPECT_AFTER(check_light_format(brightness, false), strcmp(setting, saved));
         assert((!strcmp(setting, "Setting: %s at %d%%")) == english);
         assert((!strcmp(saved, "Saved: %s at %d%%")) == english);
-        assert((!strcmp(brightness, "Brightness: %d%%")) == english);
-        assert(*light && *save && strcmp(light, save));
+        EXPECT_RESULT((!strcmp(brightness, "Brightness: %d%%")), english, *light && *save && strcmp(light, save));
         assert((!strcmp(light, "Light unknown. Choose On or Off.")) == english);
         assert((!strcmp(save, "Save unconfirmed. Choose On or Off.")) == english);
         assert(strcmp(locale_get("print.page"), languages[i].page) == 0);
@@ -323,8 +304,7 @@ int main(int argc, char **argv)
         if (!strncmp(languages[i].code, "en-", 3)) {
             /* Keep critical advice readable even in the novelty locales. */
             assert(strstr(locale_get("error.power"), "24 V"));
-            assert(strstr(locale_get("error.z"), "Do not move or home"));
-            assert(strstr(locale_get("error.xy"), "Do not move or home"));
+            EXPECT_EACH_TEXT(arg, strstr(locale_get(arg), "Do not move or home"), "error.z", "error.xy");
         }
     }
 

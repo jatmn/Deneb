@@ -39,7 +39,7 @@ static void expect_booted(int dir, const char *version)
 {
     char text[DENEB_RECORD_FILE_MAX + 1], value[64];
     assert(deneb_record_file_read(dir, DENEB_BOOTED_VERSION_NAME, text, sizeof(text)) > 0);
-    EXPECT_RESULT(deneb_record_file_field(text, "version", value, sizeof(value)), 0, !strcmp(value, version));
+    EXPECT_TEXT_FROM(value, 0, version, deneb_record_file_field, text, "version");
 }
 
 /* The image's version file, as image/build.sh writes it. */
@@ -92,15 +92,15 @@ static void test_update_records(int dir)
     expect_booted(dir, "1.2.0");
 
     /* A torn or corrupt version record is replaced without a notice. */
-    put_at(dir, DENEB_BOOTED_VERSION_NAME, "deneb-booted-version 1\nversion=0.9.0\n");
-    expect_update(dir, "1.2.0", &n, NULL);
-    expect_booted(dir, "1.2.0");
-    put_at(dir, DENEB_BOOTED_VERSION_NAME, "garbage\nversion=0.9.0\nend=1\n");
-    expect_update(dir, "1.2.0", &n, NULL);
-    put_at(dir, DENEB_BOOTED_VERSION_NAME, "deneb-booted-version 1\nversion=\nend=1\n");
-    expect_update(dir, "1.2.0", &n, NULL);
-    put_at(dir, DENEB_BOOTED_VERSION_NAME, "deneb-booted-version 1\nversion=0.9");
-    expect_update(dir, "1.2.0", &n, NULL);
+    FOR_FIXTURE_ROWS(i, broken, (const char *const),
+        "deneb-booted-version 1\nversion=0.9.0\n", "garbage\nversion=0.9.0\nend=1\n",
+        "deneb-booted-version 1\nversion=\nend=1\n", "deneb-booted-version 1\nversion=0.9"
+    ) {
+        put_at(dir, DENEB_BOOTED_VERSION_NAME, broken[i]);
+        expect_update(dir, "1.2.0", &n, NULL);
+        if (!i)
+            expect_booted(dir, "1.2.0");
+    }
     EXPECT_AFTER(expect_booted(dir, "1.2.0"), !exists(dir, DENEB_UPDATE_NOTICE_NAME));
 
     /* Staging files are never read, and removed. */
@@ -177,8 +177,7 @@ static void test_interrupted_screen(void)
     };
     int cwd = open(".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     FINISH_HANDLE(cwd, cwd >= 0 && !deneb_print_record_save(cwd, DENEB_PRINT_RECORD_INTERRUPTED, &record));
-    assert(!notice_screen_pending());
-    state.print_interrupted = true;
+    CHECK_THEN(!notice_screen_pending(), state.print_interrupted = true);
     EXPECT_AFTER(state.print_interrupted_known = true, !notice_screen_pending()); /* Only with a live service. */
     EXPECT_AFTER(state.connected = true, notice_screen_pending());
 
@@ -192,8 +191,7 @@ static void test_interrupted_screen(void)
     send_reply(dismiss_button(page), 0, 2, 1);
     destroy_page(&screen_notice, page);
     /* The next status frame can trail the reply: do not reopen meanwhile. */
-    assert(!notice_screen_pending());
-    EXPECT_AFTER(state.print_interrupted = false, !notice_screen_pending());
+    EXPECT_TRANSITION(!notice_screen_pending(), state.print_interrupted = false, !notice_screen_pending());
     /* A later notice opens again. */
     EXPECT_AFTER(state.print_interrupted = true, notice_screen_pending());
 
@@ -211,8 +209,7 @@ static void test_interrupted_screen(void)
     CHECK_THEN(sends == 4 && pops == 2, destroy_page(&screen_notice, page));
 
     /* Without readable details the screen still informs. */
-    assert(!unlink(DENEB_PRINT_RECORD_INTERRUPTED));
-    state.print_interrupted = true;
+    CHECK_THEN(!unlink(DENEB_PRINT_RECORD_INTERRUPTED), state.print_interrupted = true);
     EXPECT_AFTER(page = screen_notice.create(), !strcmp(body_text(page, 0), locale_get("notice.interrupted_body")));
     destroy_page(&screen_notice, page);
     state.print_interrupted = false;
@@ -222,8 +219,7 @@ static void test_interrupted_screen(void)
 static void test_heat_off_screen(void)
 {
     EXPECT_AFTER(sends = pops = 0, !notice_screen_pending());
-    state.heat_off_id = 1000;
-    EXPECT_AFTER(state.connected = false, !notice_screen_pending());
+    EXPECT_INPUT(state.heat_off_id, 1000, state.connected = false, !notice_screen_pending());
     EXPECT_AFTER(state.connected = true, notice_screen_pending());
     lv_obj_t *page = screen_notice.create();
     assert(!strcmp(body_text(page, 0), locale_get("notice.heat_off_body")));
@@ -267,8 +263,7 @@ static void test_update_screen(int dir)
     lv_obj_t *page = screen_notice.create();
     char expected[256];
     locale_format_ss(expected, sizeof(expected), "notice.updated_fmt", "0.0.0-test+0123456789ab", "0.0.1-old");
-    assert(!strcmp(body_text(page, 0), expected));
-    EXPECT_CLICK(dismiss_button(page), pops == 1 && sends == 0); /* Nothing goes to the print service. */
+    CHECK_THEN(!strcmp(body_text(page, 0), expected), EXPECT_CLICK(dismiss_button(page), pops == 1 && sends == 0)); /* Nothing goes to the print service. */
     CHECK_THEN(!exists(dir, DENEB_UPDATE_NOTICE_NAME) && !notice_screen_pending(), destroy_page(&screen_notice, page));
     /* The next touchscreen start shows nothing. */
     EXPECT_AFTER(notice_screen_check_update(), !notice_screen_pending());
@@ -323,12 +318,10 @@ static void test_plate(void)
     EXPECT_AFTER(btn = dismiss_button(page), !lv_obj_is_disabled(btn));
     /* The tap is handled at the expiry boundary, before the main loop
      * polls: nothing is sent until fresh readings arrive. */
-    state.last_update_ms = lv_tick_get();
-    lv_tick_inc(DENEB_STATUS_STALE_MS);
+    DRIVE_VALUE(state.last_update_ms, lv_tick_get(), lv_tick_inc(DENEB_STATUS_STALE_MS));
     EXPECT_CLICK(btn, !sends && pops == 1 && !state.connected);
     assert(lv_obj_is_disabled(btn));
-    msg = lv_obj_get_child(lv_obj_get_child(page, 0), 1);
-    assert(label_reads(msg, locale_get("status.wait")));
+    EXPECT_AFTER(msg = lv_obj_get_child(lv_obj_get_child(page, 0), 1), label_reads(msg, locale_get("status.wait")));
     EXPECT_CLICK(btn, !sends && !plate_screen_poll("plate.title") && pops == 1);
     state.connected = true;
     EXPECT_INPUT(state.last_update_ms, lv_tick_get(), screen_plate.refresh(), !lv_obj_is_disabled(btn));

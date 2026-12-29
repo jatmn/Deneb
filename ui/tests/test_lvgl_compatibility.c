@@ -58,10 +58,8 @@ static void test_measured_string_copy(void)
     EXPECT_RESULT(memcmp(dest, "Deneb!", sizeof("Deneb!")), 0, dest[7] == 0x5a);
 
     EXPECT_AFTER(memset(dest, 0x5a, sizeof(dest)), lv_strcpy(dest, "") == dest);
-    assert(dest[0] == '\0');
-    assert(dest[1] == 0x5a);
-    assert(lv_strcat(dest, "") == dest);
-    assert(dest[0] == '\0');
+    EXPECT_FLAG(dest[0] == '\0', true, dest[1] == 0x5a);
+    EXPECT_FLAG(lv_strcat(dest, "") == dest, true, dest[0] == '\0');
     assert(dest[1] == 0x5a);
 }
 

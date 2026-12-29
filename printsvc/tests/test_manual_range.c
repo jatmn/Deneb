@@ -3,9 +3,7 @@
 #include "fake_connect.h"
 #include "buildplate_level.h"
 #include "gcode_command.h"
-#include "gcode_control.h"
 #include "macro_registry.h"
-#include "manual_request.h"
 
 #include <dirent.h>
 
@@ -62,8 +60,7 @@ static int macro(const char *lines)
 {
     char reply[256];
     put("range.gcode", lines);
-    (void)deneb_gcode_control_run_file(&svc, "range.gcode", reply, sizeof(reply));
-    assert(!remove("range.gcode"));
+    EXPECT_AFTER((void)deneb_gcode_control_run_file(&svc, "range.gcode", TEXT_BUFFER(reply)), !remove("range.gcode"));
     run(30);
     return reply_result(reply);
 }
@@ -132,8 +129,7 @@ static void test_unknown_position(void)
     EXPECT_AFTER(power_on(), command(UP) == HOMES);
     EXPECT_AFTER(HOMED(0, "G28 Z"), at_position(100, 120, 206));
     size_t from = f.count;
-    assert(command(DOWN) == 0 && command(DOWN) == SHORT);
-    EXPECT_AFTER(NOT_HOMED(from), at_position(100, 120, 207));
+    EXPECT_TRANSITION(command(DOWN) == 0 && command(DOWN) == SHORT, NOT_HOMED(from), at_position(100, 120, 207));
     assert(command("GCODE<[\"G90\",\"G1 X20 Y30 Z40 F9000\"]") == HOMES);
     EXPECT_AFTER(HOMED(from, "G28 X Y"), at_position(20, 30, 40));
     fake_stop(&f, &svc);
@@ -152,16 +148,14 @@ static void test_axis_ends(void)
     /* The report: Home, then +50 mm in X three times. */
     assert(jog('X', 50) == 0 && jog('X', 50) == 0);
     EXPECT_RESULT(jog('X', 50), SHORT, at_position(223, 0, 207));
-    assert(jog('X', 1) == SHORT && jog('Y', -1) == SHORT && jog('Z', 1) == SHORT);
-    assert(at_position(223, 0, 207));
+    EXPECT_FLAG(jog('X', 1) == SHORT && jog('Y', -1) == SHORT && jog('Z', 1) == SHORT, true, at_position(223, 0, 207));
     EXPECT_RANGE(int, i, 0, 4, jog('X', -50) == 0 && jog('Y', 50) == 0 && jog('Z', -50) == 0);
     assert(jog('X', -50) == SHORT && jog('Y', 50) == SHORT && jog('Z', -50) == SHORT);
     assert(at_position(0, 220, 0));
     EXPECT_RESULT(command(UP), SHORT, at_position(0, 220, 0));
     /* Other parts of a shortened move stay as they are. */
     assert(command("GCODE<[\"G90\",\"G0 X500 Y12.5 Z-1 F1200\"]") == SHORT);
-    assert(at_position(223, 12.5, 0) && f.feed == 1200);
-    HOMED(0, "G28 X Y Z");
+    CHECK_THEN(at_position(223, 12.5, 0) && f.feed == 1200, HOMED(0, "G28 X Y Z"));
     assert(command("GCODE<[\"G1 Xnan\"]") == REFUSED && command("GCODE<[\"G1 Yinf\"]") == REFUSED);
     EXPECT_RESULT(jog('X', -1), 0, at_position(222, 12.5, 0));
     fake_stop(&f, &svc);
@@ -175,10 +169,8 @@ static void job(const char *lines)
     EXPECT_AFTER(put("range.gcode", lines), !IPC_REPLY(&svc, "JOB<{\"file\":\"range.gcode\"}", reply));
     for (int i = 0; i < 2000 && svc.status.state != DENEB_PRINT_STATE_COMPLETE; ++i) {
         fake_turn(&f, &svc, 20);
-        if (!strcmp(f.log[f.count - 1], "G0 X105 Y0 F9000")) {
-            assert(at_position(105, 0, 207) && !f.swept);
-            parked = true;
-        }
+        REQUIRE_BEFORE_IF(!strcmp(f.log[f.count - 1], "G0 X105 Y0 F9000"),
+            at_position(105, 0, 207) && !f.swept, parked = true);
     }
     assert(svc.status.state == DENEB_PRINT_STATE_COMPLETE && parked);
     assert(!remove("range.gcode"));
@@ -197,8 +189,7 @@ static void test_head_homing(void)
         CHECK_HOMING(command(frame) == HOMES, "G28 Z", line);
         assert(command("GCODE<[\"M84 Z\"]") == 0);
         size_t from = f.count;
-        assert(command(frame) == HOMES);
-        EXPECT_AFTER(HOMED(from, "G28 Z", line), f.at[2] == 207);
+        EXPECT_TRANSITION(command(frame) == HOMES, HOMED(from, "G28 Z", line), f.at[2] == 207);
         fake_stop(&f, &svc);
     }
     /* The controller lowers the plate for these by itself. */
@@ -241,8 +232,7 @@ static void test_api_position(void)
     size_t from = f.count;
     EXPECT_RESULT(api("{\"x\":-0.0,\"y\":219.999,\"z\":0.05}"), 0, at_position(0, 219.999, 0.05));
     assert(api("{\"x\":123.456,\"speed\":300}") == 0 && f.feed == 18000);
-    assert(at_position(123.456, 219.999, 0.05));
-    NOT_HOMED(from);
+    CHECK_THEN(at_position(123.456, 219.999, 0.05), NOT_HOMED(from));
     fake_stop(&f, &svc);
 }
 
@@ -273,8 +263,7 @@ static void test_position_lost(void)
     assert(command("GCODE<[\"M18 X\"]") == 0 && jog('Z', -1) == 0 && jog('X', 1) == HOMES);
     /* This releases the feeder alone. */
     DRIVE_VALUE(from, f.count, assert(macro("M84 E\n") == 0 && macro("M18 E0\n") == 0));
-    assert(jog('X', 1) == 0 && jog('Z', -1) == 0);
-    NOT_HOMED(from);
+    CHECK_THEN(jog('X', 1) == 0 && jog('Z', -1) == 0, NOT_HOMED(from));
     /* A command that this service does not know. */
     assert(command("GCODE<[\"M42 P13 S0\"]") == 0 && jog('Z', -1) == HOMES);
 
@@ -351,7 +340,7 @@ static void test_mode_alone(void)
             } else if (between == JOB) {
                 job("G1 X10 Y10 Z5 F6000\n");
             }
-            snprintf(frame, sizeof(frame), "GCODE<[\"%s\"]", moves[i].move);
+            fixture_format(frame, "GCODE<[\"%s\"]", moves[i].move);
             for (int n = 0; n < 2; ++n) {
                 double want = between == NOTHING ? moves[i].relative[n] : moves[i].absolute;
                 assert(command(frame) >= 0);
@@ -373,9 +362,7 @@ static void test_macros_after_mode(void)
         bool moves = false;
         if (!strstr(entry->d_name, ".gcode"))
             continue;
-        snprintf(path, sizeof(path), "%s/%s", DENEB_MACRO_SOURCE, entry->d_name);
-        FILE *file = fixture_stream(path, "r");
-        EXPECT_AFTER(lines[fread(lines, 1, sizeof(lines) - 1, file)] = '\0', feof(file) && !fclose(file));
+        read_fixture_text(fixture_format(path, "%s/%s", DENEB_MACRO_SOURCE, entry->d_name), lines, sizeof(lines) - 1);
         for (int relative = 0; relative < 2; ++relative) {
             EXPECT_AFTER(power_on(), command("GCODE<[\"G90\",\"G1 X50 Y60 Z70 F6000\"]") == HOMES);
             assert(command(relative ? "GCODE<[\"G91\"]" : "GCODE<[\"G90\"]") == 0);
@@ -388,8 +375,7 @@ static void test_macros_after_mode(void)
             memcpy(place[relative], f.at, sizeof(place[0]));
             fake_stop(&f, &svc);
         }
-        assert(!memcmp(place[0], place[1], sizeof(place[0])));
-        moving += moves;
+        CHECK_THEN(!memcmp(place[0], place[1], sizeof(place[0])), moving += moves);
     }
     assert(!closedir(dir) && moving >= 10);
 }
@@ -428,8 +414,7 @@ static void place_home(place_t *w, int axis)
 static void place_after(place_t *w, const char *line)
 {
     bool named[3];
-    for (int i = 0; i < 3; ++i)
-        named[i] = strchr(line, axes[i]);
+    RUN_TABLE(i, named, named[i] = strchr(line, axes[i]));
     if (!strcmp(line, "G90") || !strcmp(line, "G91")) {
         w->relative = line[2] == '1';
     } else if (!strncmp(line, "G28", 3)) {
@@ -440,8 +425,7 @@ static void place_after(place_t *w, const char *line)
                 place_home(w, i);
     } else if (!strncmp(line, "M84", 3) || !strncmp(line, "M18", 3)) {
         for (int i = 0; i < 3; ++i)
-            if (named[i] || !line[3])
-                w->known[i] = false;
+            SAMPLE_WHEN(named[i] || !line[3], w->known[i], false);
     } else if (line[0] == 'G' && (named[0] || named[1] || named[2])) {
         bool head = (named[0] && !w->known[0]) || (named[1] && !w->known[1]);
         if (!w->known[2] || head)
@@ -477,8 +461,7 @@ static void test_random_requests(void)
         if (chance < 0.2)
             want = (place_t){0};
         /* Without its motor an axis can be pushed anywhere. */
-        for (int i = 0; i < 3; ++i)
-            SAMPLE_WHEN(!f.homed[i], f.at[i], fixture_sample() * end[i]);
+        RUN_TABLE(i, f.homed, SAMPLE_WHEN(!f.homed[i], f.at[i], fixture_sample() * end[i]));
 
         bool relative = want.relative, ready = p->ready;
         char lines[256] = "";
@@ -492,8 +475,7 @@ static void test_random_requests(void)
         FIXTURE_RESULT(int result, macro(lines), result >= 0);
         notes |= (unsigned)result;
         alone += relative && !ready && p->ready;
-        for (size_t i = 0; i < f.count; ++i)
-            moved += f.log[i][0] == 'G' && f.log[i][1] <= '1';
+        RUN_SLICE(size_t, i, f.log, 0, f.count, moved += f.log[i][0] == 'G' && f.log[i][1] <= '1');
         for (int i = 0; i < 3; ++i) {
             assert(p->known[i] == want.known[i] && (f.homed[i] || !p->known[i]));
             if (p->known[i])
@@ -544,8 +526,8 @@ static void test_lines(void)
         char frame[96];
         /* Without an axis G92 changes nothing. */
         int expect = strcmp(input, "G92") ? REFUSED : 0;
-        EXPECT_AFTER(snprintf(frame, sizeof(frame), "GCODE<[\"G90\",\"%s\"]", input), command(frame) == expect);
-        EXPECT_AFTER(snprintf(frame, sizeof(frame), "G90\n%s\n", input), macro(frame) == expect);
+        EXPECT_AFTER(fixture_format(frame, "GCODE<[\"G90\",\"%s\"]", input), command(frame) == expect);
+        EXPECT_AFTER(fixture_format(frame, "G90\n%s\n", input), macro(frame) == expect);
     }
     assert(macro("M2060e-1 X5\n") == REFUSED && macro("M206E0 X5\n") == REFUSED);
     assert(macro("G92 E0\n") == 0 && command("GCODE<[\"G28 X0\"]") == 0);
@@ -562,7 +544,7 @@ static void test_lines(void)
     FOR_EACH_TEXT(intervening, "M220 S100", "M42 P13 S0", "M117 G90", "T0", "M114") {
         char frame[96];
         double y = f.at[1];
-        snprintf(frame, sizeof(frame), "GCODE<[\"G91\",\"%s\",\"G1 Y10\",\"G90\"]", intervening);
+        fixture_format(frame, "GCODE<[\"G91\",\"%s\",\"G1 Y10\",\"G90\"]", intervening);
         if (strncmp(intervening, "M42", 3)) {
             EXPECT_RESULT(command(frame), 0, at_position(223, y + 10, 200));
         } else {

@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-#include "../../common/tests/fixture_host.h"
+#include "log_fixture.h"
 
 /* Intercept the log destination even when the host has a system logger. */
 #define sendto test_sendto
@@ -14,12 +14,7 @@ ssize_t test_sendto(int fd, const void *buf, size_t len, int flags,
     const struct sockaddr_un *addr = (const struct sockaddr_un *)to;
     assert(size == sizeof(*addr) && addr->sun_family == AF_UNIX);
     EXPECT_STRING(addr->sun_path, "/dev/log", (fcntl(fd, F_GETFL) & O_NONBLOCK) && (fcntl(fd, F_GETFD) & FD_CLOEXEC));
-    FIXTURE_MESSAGE(message, 80, length, "deneb-ui[%d]: main loop stalled for at least 3 s",
-        (int)getpid());
-    /* Priority, then the 16-byte timestamp logd drops, then the tag. */
-    const char *line = buf;
-    assert(flags == 0 && len == 20 + (size_t)length && !memcmp(line, "<28>", 4) && line[19] == ' ');
-    assert(!memcmp(line + 20, message, (size_t)length));
+    assert(flags == 0 && ui_warning_is(buf, len, "main loop stalled for at least 3 s"));
     return FIXTURE_REPLY(write(notified[1], "!", 1) == 1, (ssize_t)len);
 }
 

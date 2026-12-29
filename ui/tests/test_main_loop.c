@@ -30,6 +30,7 @@ int test_clock_gettime(clockid_t id, struct timespec *ts);
 #undef sysconf
 #undef fopen
 #undef clock_gettime
+#include "log_fixture.h"
 
 static char *statm;
 static unsigned samples;
@@ -51,17 +52,11 @@ void test_syslog(int level STUB_UNUSED, const char *format STUB_UNUSED, ...)
  * Each one carries the deneb-ui identity, PID and daemon.warning. */
 static bool logged(const char *expected)
 {
-    char tag[32], line[160];
-    int size = snprintf(tag, sizeof(tag), "deneb-ui[%d]: ", (int)getpid());
+    char line[160];
     ssize_t n = recv(log_fd, line, sizeof(line) - 1, MSG_DONTWAIT);
     if (!expected)
         return n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK);
-    if (n < 20 + size)
-        return false;
-    line[n] = '\0';
-    /* logd keeps what follows the priority and the 16-byte timestamp. */
-    return !memcmp(line, "<28>", 4) && line[19] == ' ' &&
-           !memcmp(line + 20, tag, (size_t)size) && !strcmp(line + 20 + size, expected);
+    return n >= 0 && ui_warning_is(line, (size_t)n, expected);
 }
 
 /* What OpenWrt logd stores as the message: after the priority it drops a
@@ -180,8 +175,7 @@ STUB_RESPONSE(bool, plate_screen_poll, (const char *current STUB_UNUSED),
 static unsigned stop_checks;
 bool stop_screen_close_if_over(void)
 {
-    assert(!strcmp(page, "stop.title") && !fault_checks);
-    stop_checks++;
+    CHECK_THEN(!strcmp(page, "stop.title") && !fault_checks, stop_checks++);
     page = NULL;
     return true;
 }
@@ -189,8 +183,7 @@ bool stop_screen_close_if_over(void)
 static unsigned answered_checks;
 bool print_conflict_close_if_answered(void)
 {
-    assert(!strcmp(screen_mgr_current_name(), "print_conflict.title"));
-    answered_checks++;
+    CHECK_THEN(!strcmp(screen_mgr_current_name(), "print_conflict.title"), answered_checks++);
     if (!page)
         return false;
     assert(!fault_checks);
@@ -271,8 +264,7 @@ void backend_poll(void)
         return;
     }
     CHECK_THEN(status_polls == 0 || now_ms - last_status_ms >= 50, last_status_ms = now_ms);
-    if (status_polls++ == 0)
-        now_ms += first_poll_cost_ms;
+    ADVANCE_WHEN(status_polls++ == 0, now_ms, first_poll_cost_ms);
 }
 
 STUB_RESPONSE(const char *, screen_mgr_current_name, (void),
@@ -297,8 +289,7 @@ void screen_mgr_push(const screen_ops_t *ops)
         assert(notice_waiting && notice_prompts == 0 && conflict_prompts == 0);
         COUNT_EVENT(notice_prompts, return);
     }
-    assert(ops == &screen_print_conflict && conflict_prompts == 0);
-    conflict_prompts++;
+    CHECK_THEN(ops == &screen_print_conflict && conflict_prompts == 0, conflict_prompts++);
     prompt_time_ms = now_ms;
 }
 
@@ -368,8 +359,7 @@ int main(void)
         reset_fixture(4000, 1008, LV_NO_TIMER_READY, 5);
         card_retries = cards[i].left;
         card = cards[i].answer;
-        card_attempts = 0;
-        EXPECT_LOOP(conflict_checks == 2 && card_attempts == cards[i].attempts);
+        DRIVE_VALUE(card_attempts, 0, EXPECT_LOOP(conflict_checks == 2 && card_attempts == cards[i].attempts));
         assert(card_retries == cards[i].after);
     }
 
@@ -380,8 +370,7 @@ int main(void)
     card = DENEB_SD_UNKNOWN;
     card_attempts = 0;
     DRIVE_VALUE(card_slow, true, EXPECT_LOOP(status_polls == 21 && conflict_checks == 2));
-    assert(!card_worker && card_attempts == 1 && card_retries == 4);
-    card_slow = false;
+    CHECK_THEN(!card_worker && card_attempts == 1 && card_retries == 4, card_slow = false);
     reset_fixture(4000, 50, LV_NO_TIMER_READY, 0);
     EXPECT_LOOP(card_attempts == 2 && card_retries == 3);
     card_retries = 0;
@@ -395,20 +384,17 @@ int main(void)
     /* Setup, factory reset and a running installation keep the screen. */
     FOR_FIXTURE_ROWS(i, kept, (static const char *const), "setup.title", "settings.factory_reset", "install.updating") {
         page = kept[i];
-        setup_active = i == 0;
-        reset_fixture(4000, 50, LV_NO_TIMER_READY, 0);
+        DRIVE_VALUE(setup_active, i == 0, reset_fixture(4000, 50, LV_NO_TIMER_READY, 0));
         EXPECT_LOOP(!fault_checks && !plate_checks);
     }
     /* The Stop question closes once its job is over, before a fault page
      * can cover it. The fault then opens at once. */
     page = "stop.title";
-    fault_open = true;
-    reset_fixture(4000, 50, LV_NO_TIMER_READY, 0);
+    DRIVE_VALUE(fault_open, true, reset_fixture(4000, 50, LV_NO_TIMER_READY, 0));
     EXPECT_LOOP(stop_checks == 1 && !page && fault_checks == 1 && !notice_checks);
     /* So does the mismatch page after an answer from another client. */
     page = "print_conflict.title";
-    answered_checks = 0;
-    reset_fixture(4000, 50, LV_NO_TIMER_READY, 0);
+    DRIVE_VALUE(answered_checks, 0, reset_fixture(4000, 50, LV_NO_TIMER_READY, 0));
     EXPECT_LOOP(answered_checks == 1 && !page && fault_checks == 1 && !notice_checks);
     fault_open = false;
 
@@ -417,8 +403,7 @@ int main(void)
     /* Only a working status screen with a prompt service reply may chime.
      * The touch event ends each run, even if the backend never connects. */
     panel.connected = true;
-    startup_sound = true;
-    reset_fixture(5000, 50, LV_NO_TIMER_READY, 0);
+    DRIVE_VALUE(startup_sound, true, reset_fixture(5000, 50, LV_NO_TIMER_READY, 0));
     EXPECT_LOOP(!startup_sound && !chimes); /* No touch device. */
     test_touch_fd = pfd[0];
     for (int i = 0; i < 5; ++i) {
@@ -433,8 +418,7 @@ int main(void)
     reset_fixture(5000, 5000, LV_NO_TIMER_READY, 0);
     test_touch_fd = pfd[0];
     test_zmq_fd = -1;
-    touch_services = 0;
-    EXPECT_LOOP(touch_services == 1 && sleeps == 0);
+    DRIVE_VALUE(touch_services, 0, EXPECT_LOOP(touch_services == 1 && sleeps == 0));
     test_touch_fd = -1;
 
     /* Event-driven mode also wakes immediately from poll() on readable ZMQ status fd. */
@@ -485,8 +469,7 @@ int main(void)
         statm = values[i];
         reset_fixture(start + (2 + i) * 60000, 1, 1, 0);
         EXPECT_LOOP(samples == i + 3);
-        assert(i != 2 || logged("RSS grew 1024 KiB to 5120 KiB"));
-        assert(logged(NULL));
+        EXPECT_FLAG(i != 2 || logged("RSS grew 1024 KiB to 5120 KiB"), true, logged(NULL));
     }
 
     /* A stalled logger: its queue is full and nobody reads it. Both
@@ -503,12 +486,10 @@ int main(void)
      * warning still started its minute and moved the RSS baseline. */
     for (char line[2]; queued; --queued)
         assert(recv(log_fd, line, sizeof(line), MSG_DONTWAIT) == 1 && line[0] == 'x');
-    assert(logged(NULL));
-    statm = "4096 2560";
+    CHECK_THEN(logged(NULL), statm = "4096 2560");
     EXPECT_SLOW_POLL(start + 8 * 60000, samples == 9 && logged("RSS grew 2048 KiB to 10240 KiB"));
     assert(logged("slow status 250 ms") && logged(NULL));
 
-    assert(!close(log_fd));
-    assert(!unlink("log") && !fchdir(cwd) && !rmdir(dir) && !close(cwd));
+    EXPECT_RESULT(close(log_fd), 0, !unlink("log") && !fchdir(cwd) && !rmdir(dir) && !close(cwd));
     return 0;
 }

@@ -21,8 +21,7 @@ static psa_status_t fixture_generate_random(uint8_t *out, size_t len);
 static bool approved = true;
 int deneb_sd_acquire_ready(deneb_sd_lease_t *lease)
 {
-    if (!approved)
-        return -1;
+    RETURN_ERROR_IF(!approved, -1);
     DRIVE_VALUE(lease->volume, open(".", O_RDONLY | O_DIRECTORY | O_CLOEXEC), return lease->volume < 0 ? -1 : 0);
 }
 STUB_RESPONSE(bool, deneb_sd_lease_current, (const deneb_sd_lease_t *lease), approved && lease->volume >= 0)
@@ -110,8 +109,7 @@ static pid_t serve_replies(const local_reply_t *replies, size_t count)
 
 static void finish_replies(pid_t pid)
 {
-    expect_child_exit(pid, 0);
-    assert(unlink(API_SOCKET_PATH) == 0);
+    EXPECT_AFTER(expect_child_exit(pid, 0), unlink(API_SOCKET_PATH) == 0);
 }
 
 static void test_local_http(void)
@@ -126,12 +124,12 @@ static void test_local_http(void)
     };
     pid_t pid = serve_replies(replies, sizeof(replies) / sizeof(replies[0]));
     char out[64];
-    EXPECT_RESULT(local_api_request("GET", STATUS, NULL, out, sizeof(out)), 200, strcmp(out, "\"idle\"") == 0);
-    EXPECT_RESULT(local_api_request("PUT", ACTION, "resume", out, sizeof(out)), 409, strcmp(out, "conflict") == 0);
+    EXPECT_TEXT_FROM(out, 200, "\"idle\"", local_api_request, "GET", STATUS, NULL);
+    EXPECT_TEXT_FROM(out, 409, "conflict", local_api_request, "PUT", ACTION, "resume");
     assert(local_api_request("GET", STATUS, NULL, out, 1) == 204 && !out[0]);
     EXPECT_RESULT(local_api_request("GET", STATUS, NULL, out, 8), 200, strcmp(out, "1234567") == 0);
     assert(local_api_request("GET", STATUS, NULL, out, 8) == -1 && !out[0]);
-    CHECK_THEN(local_api_request("GET", STATUS, NULL, out, sizeof(out)) == -1 && !out[0], finish_replies(pid));
+    CHECK_THEN(local_api_request("GET", STATUS, NULL, TEXT_BUFFER(out)) == -1 && !out[0], finish_replies(pid));
 }
 
 static void test_coalesced_reply(bool close_writer)
@@ -145,8 +143,7 @@ static void test_coalesced_reply(bool close_writer)
     /* With the writer open, the EOF check must see EAGAIN. */
     EXPECT_WHEN(close_writer, shutdown(pair[0], SHUT_WR) == 0);
     int status = local_api_read_response(pair[1], headers, sizeof(headers), out, sizeof(out));
-    assert(status == (close_writer ? 200 : -1));
-    EXPECT_WHEN(close_writer, strcmp(out, "\"idle\"") == 0);
+    CHECK_THEN(status == (close_writer ? 200 : -1), EXPECT_WHEN(close_writer, strcmp(out, "\"idle\"") == 0));
     close_fixture_pair(pair);
 }
 
@@ -260,8 +257,7 @@ static unsigned masks;
 static int fixture_ssl_write(mbedtls_ssl_context *ssl STUB_UNUSED, const unsigned char *buf, size_t len)
 {
     SAMPLE_WHEN(len > largest_write, largest_write, len);
-    if (capture_size == fail_after)
-        return MBEDTLS_ERR_NET_SEND_FAILED;
+    RETURN_ERROR_IF(capture_size == fail_after, MBEDTLS_ERR_NET_SEND_FAILED);
     size_t count = len < 13 ? len : 13;
     SAMPLE_WHEN(count > fail_after - capture_size, count, fail_after - capture_size);
     CHECK_THEN(count <= sizeof(captured) - capture_size, memcpy(captured + capture_size, buf, count));
@@ -271,8 +267,7 @@ static int fixture_ssl_write(mbedtls_ssl_context *ssl STUB_UNUSED, const unsigne
 
 static psa_status_t fixture_generate_random(uint8_t *out, size_t len)
 {
-    assert(len == 4);
-    ++masks;
+    CHECK_THEN(len == 4, ++masks);
     for (size_t i = 0; i < len; i++)
         out[i] = (uint8_t)(17 * masks + 41 * i);
     return PSA_SUCCESS;
@@ -349,8 +344,7 @@ static void test_masked_frames(void)
     fail_after = sizeof(captured);
     FOR_FIXTURE_ROWS(i, lengths, (const size_t), 0, 125, 126, 8191, 65535) {
         size_t length = lengths[i];
-        for (size_t j = 0; j < length; j++)
-            text[j] = (char)('a' + j % 26);
+        RUN_SLICE(size_t, j, text, 0, length, text[j] = (char)('a' + j % 26));
         text[length] = '\0';
         EXPECT_AFTER(capture_size = largest_write = 0, ws_send_text(&ws, text) == 0);
         size_t mask_offset = length < 126 ? 2 : 4;
@@ -380,8 +374,7 @@ static const char *check_action_status(bool success)
         mask = 4;
     }
     FIXTURE_OUTPUT(static char response[256], len < sizeof(response) && capture_size == len + mask + 4);
-    for (size_t j = 0; j < len; ++j)
-        response[j] = (char)(captured[mask + 4 + j] ^ captured[mask + j % 4]);
+    RUN_SLICE(size_t, j, response, 0, len, response[j] = (char)(captured[mask + 4 + j] ^ captured[mask + j % 4]));
     EXPECT_AFTER(response[len] = 0, strstr(response, success ? "\"status\":\"success\"" : "\"status\":\"failed\""));
     return response;
 }
@@ -391,7 +384,7 @@ static void check_update_rpc(void *peer)
     zmq_msg_t message;
     EXPECT_RESULT(zmq_msg_init(&message), 0, zmq_msg_recv(&message, peer, 0) > 0 && zmq_msg_more(&message));
     char action[32] = "", source[32] = "", target[96] = "";
-    EXPECT_RESULT(read_key_parts(&message, action, sizeof(action), source, sizeof(source), target, sizeof(target)), 0,
+    EXPECT_RESULT(read_key_parts(&message, TEXT_BUFFER(action), TEXT_BUFFER(source), TEXT_BUFFER(target)), 0,
         !strcmp(action, "rpc-request") && !strcmp(source, "connector"));
     assert(strstr(target, "coordinator::digitalfactory::handling@execute|D") == target);
     assert(zmq_msg_recv(&message, peer, 0) > 0 && !zmq_msg_more(&message));
@@ -426,8 +419,7 @@ static void test_firmware_action(void)
             "\"payload\":{\"cluster_printer_id\":\"fixture\",\"action_id\":\"" JOB_UUID "\","
             "\"action\":\"update_firmware\",\"action_details\":{\"type\":\"update_firmware\","
             "\"value\":{\"schedule_update\":%s}}}}", i ? "true" : "false");
-        capture_size = 0;
-        handle_printer_action_request(pub, &ws, request);
+        DRIVE_VALUE(capture_size, 0, handle_printer_action_request(pub, &ws, request));
         bool forwarded = stock && i < 2;
         const char *response = check_action_status(forwarded);
         EXPECT_FRAGMENTS(response, "\"type\":\"printer_action_response\"", "\"action_id\":\"" JOB_UUID "\"",
@@ -475,8 +467,7 @@ WRAP_RESPONSE(int, gethostname, (char *name, size_t len), snprintf(name, len, "%
 int __wrap_sethostname(const char *name, size_t len)
 {
     assert(len == strlen(name) && len < sizeof(running_name));
-    if (fail_hostname)
-        return -1;
+    RETURN_ERROR_IF(fail_hostname, -1);
     memcpy(running_name, name, len + 1);
     return 0;
 }
@@ -509,25 +500,19 @@ static void test_printer_rename(void)
     /* Success, a failure after the first package was saved, then a failed
      * live hostname change. */
     for (int i = 0; i < 3; ++i) {
-        for (int j = 0; j < 3; ++j)
-            put(packages[j], "old\n");
+        RUN_TABLE(j, packages, put(packages[j], "old\n"));
         assert(!setenv("FAIL_COMMIT", i == 1 ? "system" : "", 1));
         fail_hostname = i == 2;
         strcpy(running_name, "Before");
-        capture_size = 0;
-        handle_printer_action_request(NULL, &ws, request);
+        DRIVE_VALUE(capture_size, 0, handle_printer_action_request(NULL, &ws, request));
         EXPECT_AFTER(check_action_status(i == 0), !strcmp(running_name, i == 0 ? EXPECTED_NAME : "Before"));
         for (int j = 0; j < 3; ++j) {
-            char saved[8] = "";
-            FILE *config = fopen(packages[j], "r");
-            assert(config && fgets(saved, sizeof(saved), config) && !fclose(config));
-            assert(!strcmp(saved, i == 0 ? "new\n" : "old\n") && !unlink(packages[j]));
+            EXPECT_AFTER(EXPECT_FILE_TEXT(packages[j], 8, i == 0 ? "new\n" : "old\n"), !unlink(packages[j]));
         }
         char calls[512] = "";
         FILE *log = fopen("calls", "a+");
         assert(log && fread(calls, 1, sizeof(calls), log) == strlen(expected[i]));
-        assert(!strcmp(calls, expected[i]));
-        assert(!fclose(log) && !unlink("calls"));
+        EXPECT_STRING(calls, expected[i], !fclose(log) && !unlink("calls"));
     }
     assert(!setenv("PATH", "/nonexistent", 1) && !unlink("uci") && !rmdir("config"));
 }

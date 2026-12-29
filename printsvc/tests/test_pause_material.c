@@ -3,8 +3,6 @@
  * is the same job with the same pause and no change: the controller has to get
  * the same commands from Resume on, and to be in the same state before it. */
 #include "fake_connect.h"
-#include "manual_request.h"
-#include "material_workflow.h"
 #include "plate.h"
 
 static const char path[] = "change.gcode", settings[] = "change-settings";
@@ -58,9 +56,9 @@ static int action(const char *name, int target)
 {
     char payload[128], frame[160];
     fake_now_ms++; /* every request has its own time */
-    assert(!deneb_material_payload(payload, sizeof(payload), name, target,
+    assert(!deneb_material_payload(TEXT_BUFFER(payload), name, target,
                                    (int)svc.status.head_t_set, deneb_manual_request_now()));
-    assert(deneb_command_format_raw(DENEB_COMMAND_VERB_MACRO, payload, frame, sizeof(frame)) > 0);
+    assert(deneb_command_format_raw(DENEB_COMMAND_VERB_MACRO, payload, TEXT_BUFFER(frame)) > 0);
     return submit(frame);
 }
 
@@ -74,10 +72,8 @@ static void print(const char *job)
 {
     char frame[192];
     put(path, job);
-    snprintf(frame, sizeof(frame), "JOB<{\"file\":\"%s\",\"uuid\":\"" UUID "\"}", path);
-    first = f.count;
-    assert(!submit(frame));
-    changing = opened = false;
+    fixture_format(frame, "JOB<{\"file\":\"%s\",\"uuid\":\"" UUID "\"}", path);
+    DRIVE_VALUE(first, f.count, CHECK_THEN(!submit(frame), changing = opened = false));
 }
 
 /* The next job, after somebody has cleared the plate */
@@ -145,8 +141,7 @@ static bool idle_change(void)
 
 static void open_change(int target)
 {
-    assert(!action("set", target));
-    changing = opened = true;
+    CHECK_THEN(!action("set", target), changing = opened = true);
 }
 
 static void heat(int target)
@@ -167,8 +162,7 @@ static void check_ended(void)
 {
     assert(svc.status.state == DENEB_PRINT_STATE_PAUSED && !svc.status.fault);
     assert(svc.park.stage == DENEB_PARK_PARKED && svc.job_active);
-    assert(!f.target[0] && !svc.status.head_t_set && f.target[1] == 60);
-    changing = false;
+    CHECK_THEN(!f.target[0] && !svc.status.head_t_set && f.target[1] == 60, changing = false);
 }
 
 
@@ -183,18 +177,7 @@ static void resume(void)
     FAIL_FIXTURE_IF(submit("RESUME<{}"), "%s\n", reply);
     no_resume("pause/resume already pending", -1);
     record_change();
-    opened = false;
-    RUN_UNTIL(svc.status.state == DENEB_PRINT_STATE_PRINTING, 50);
-}
-
-/* The feeder limit that the controller has after so many commands */
-static double limit_at(size_t count)
-{
-    double limit = 45;
-    for (size_t i = 0; i < count; ++i)
-        if (!strncmp(f.log[i], "M203", 4))
-            (void)fake_word(f.log[i], 'E', &limit);
-    return limit;
+    DRIVE_VALUE(opened, false, RUN_UNTIL(svc.status.state == DENEB_PRINT_STATE_PRINTING, 50));
 }
 
 typedef struct {
@@ -207,7 +190,7 @@ static held_t before; /* as Pause left it */
 
 static held_t held(void)
 {
-    return (held_t){f.pos[FAKE_E], f.flow, limit_at(f.count), tip - f.fed, f.relative, f.relative_e};
+    return (held_t){f.pos[FAKE_E], f.flow, f.feeder_limit, tip - f.fed, f.relative, f.relative_e};
 }
 
 static void same(held_t a, held_t b)
@@ -239,8 +222,7 @@ static void change(change_t kind)
     for (int i = 0; i < (kind == TWICE ? 2 : 1); ++i) {
         heat(i ? 240 : 215);
         if (kind == ONLY_HEAT) {
-            assert(!action("set", 0));
-            RUN_UNTIL(idle_change(), 50);
+            CHECK_THEN(!action("set", 0), RUN_UNTIL(idle_change(), 50));
             break;
         }
         if (kind != RUN_OUT) {
@@ -275,7 +257,7 @@ static void change(change_t kind)
 /* Compare every command after Resume to the same print with no change. */
 static void finish_and_compare(bool reference)
 {
-    static char rest[1024][64];
+    static fake_log_t rest;
     static size_t count;
     size_t from = f.count;
     resume();
@@ -287,8 +269,7 @@ static void finish_and_compare(bool reference)
         count = f.count - from;
         memcpy(rest, f.log + from, count * sizeof(*rest));
     } else {
-        assert(f.count - from == count);
-        EXPECT_RANGE(size_t, i, 0, count, !strcmp(f.log[from + i], rest[i]));
+        CHECK_THEN(f.count - from == count, EXPECT_RANGE(size_t, i, 0, count, !strcmp(f.log[from + i], rest[i])));
     }
     end();
 }
@@ -342,7 +323,7 @@ static void test_refused(void)
     EXPECT_UNSENT(action("feed", 0), "material action unavailable");
     for (int hot = 0; hot < 2; ++hot) {
         for (size_t i = 0; i < sizeof(raw) / sizeof(*raw); ++i) {
-            snprintf(frame, sizeof(frame), "GCODE<[\"%s\"]", raw[i]);
+            fixture_format(frame, "GCODE<[\"%s\"]", raw[i]);
             EXPECT_AFTER(EXPECT_UNSENT(submit(frame), ""), !strstr(reply, "bad command"));
         }
         if (!hot)
@@ -406,8 +387,7 @@ static void reach(moment_t moment)
     RUN_UNTIL(svc.status.material_phase == DENEB_MATERIAL_PHASE_FEED, 20);
     turn(5000);
     if (moment == CLOSING) {
-        assert(!action("finish", 230));
-        tip = f.fed;
+        CHECK_THEN(!action("finish", 230), tip = f.fed);
         RUN_UNTIL(svc.park.stage == DENEB_PARK_CLOSING, 20);
     }
 }
@@ -448,8 +428,7 @@ static void test_cancelled(void)
         EXPECT_AFTER(RUN_UNTIL(idle_change(), 50),
             svc.status.manual_state == (i == WAITING || i == CLOSING ? DENEB_MANUAL_COMPLETE : DENEB_MANUAL_CANCELLED));
         EXPECT_UNSENT(cancel(), "manual operation is not active");
-        f.cut = 0;
-        check_ended();
+        DRIVE_VALUE(f.cut, 0, check_ended());
         FIXTURE_RESULT(bool moved, moment == UNLOADING || moment == LOADING, svc.status.needs_load == moved);
         assert(!moved || fabs(f.fed - fed) == 100); /* the rest of the move is dropped */
         complete();
@@ -533,8 +512,7 @@ static void test_no_replay(void)
 {
     start_parked();
     heat(230);
-    f.bad = "G1 E180 F60";
-    EXPECT_AFTER(f.lost = 1, !action("load", 230));
+    EXPECT_INPUT(f.bad, "G1 E180 F60", f.lost = 1, !action("load", 230));
     RUN_UNTIL(!f.lost, 50);
     double fed = f.fed;
     CHECK_THEN(!cancel(), fake_answer(&f, "", 'r', f.next));
@@ -546,8 +524,7 @@ static void test_not_in_front(void)
 {
     start_parked();
     size_t from = f.count;
-    assert(!action("set", 230));
-    RUN_UNTIL(fake_find(&f, from, "G0 X105 Y0 F9000") < f.count, 20);
+    CHECK_THEN(!action("set", 230), RUN_UNTIL(fake_find(&f, from, "G0 X105 Y0 F9000") < f.count, 20));
     f.pos[FAKE_X] = f.goal[FAKE_X] -= 1;
     size_t to = f.count;
     EXPECT_AFTER(RUN_UNTIL(svc.status.state == DENEB_PRINT_STATE_ERROR, 20), fake_find(&f, to, "M104 S230") == f.count);
@@ -573,8 +550,7 @@ static void test_lost_command(void)
         assert(!action("load", 230));
         EXPECT_AFTER(RUN_UNTIL(svc.status.material_phase == DENEB_MATERIAL_PHASE_FEED, 100), !action("finish", 230));
         RUN_UNTIL(fake_find(&f, from, "M401") < f.count, 20);
-        tip = f.fed;
-        RUN_UNTIL(idle_change(), 100);
+        DRIVE_VALUE(tip, f.fed, RUN_UNTIL(idle_change(), 100));
         CHECK_THEN(!f.lost && !f.unheard && svc.status.manual_state == DENEB_MANUAL_COMPLETE, check_ended());
         complete();
     }
@@ -594,8 +570,7 @@ static void test_gap(void)
         heat(230);
         f.each = 40; /* the answers come one after the other */
         double fed = f.fed;
-        assert(!action("load", 230));
-        f.down_until = fake_now_ms + gaps[i].seconds * 1000;
+        CHECK_THEN(!action("load", 230), f.down_until = fake_now_ms + gaps[i].seconds * 1000);
         broken = gaps[i].cold;
         while (fake_now_ms < f.down_until)
             turn(50);
@@ -603,16 +578,14 @@ static void test_gap(void)
         assert(f.fed == fed && svc.status.manual_state == DENEB_MANUAL_RUNNING);
         if (gaps[i].ends) {
             EXPECT_AFTER(RUN_UNTIL(idle_change(), 50), svc.status.manual_state == DENEB_MANUAL_ERROR && f.fed == fed);
-            broken = false;
-            check_ended();
+            DRIVE_VALUE(broken, false, check_ended());
             change(RUN_OUT);
         } else {
             RUN_UNTIL(f.fed == fed + 180, 50);
             EXPECT_INPUT(tip, f.fed, RUN_UNTIL(idle_change(), 500), svc.status.manual_state == DENEB_MANUAL_COMPLETE);
             check_ended();
         }
-        f.each = 0;
-        complete();
+        DRIVE_VALUE(f.each, 0, complete());
     }
 }
 
@@ -629,8 +602,7 @@ static void test_heat_limit(void)
     assert(svc.status.manual_state == DENEB_MANUAL_COMPLETE);
     /* Set again as often as it takes */
     EXPECT_AFTER(heat(230), !reported("heatOffId"));
-    assert(!action("set", 0));
-    RUN_UNTIL(idle_change(), 50);
+    CHECK_THEN(!action("set", 0), RUN_UNTIL(idle_change(), 50));
     check_ended();
     complete();
 }
@@ -697,8 +669,7 @@ static void test_not_confirmed(void)
             EXPECT_AFTER(fake_settings(""), !submit("RESUME<{}"));
             record_change();
         }
-        assert(!submit("ABORT<{}"));
-        RUN_UNTIL(svc.status.state == DENEB_PRINT_STATE_IDLE, 50);
+        CHECK_THEN(!submit("ABORT<{}"), RUN_UNTIL(svc.status.state == DENEB_PRINT_STATE_IDLE, 50));
         end();
     }
 }
@@ -770,12 +741,12 @@ static void test_inherited_limit(void)
         start(HEAT "M203 E30\n" JOB);
         RUN_UNTIL(fake_find(&f, 0, "G1 X100 E5 F1500") < f.count, 20);
         restart_service();
-        EXPECT_AFTER(RUN_UNTIL(!svc.startup_heat_off, 50), limit_at(f.count) == 30);
+        EXPECT_AFTER(RUN_UNTIL(!svc.startup_heat_off, 50), f.feeder_limit == 30);
         print_next(JOB);
         park_after("G1 X110 E10");
         change(kind);
         resume();
-        limit[kind] = limit_at(f.count);
+        limit[kind] = f.feeder_limit;
         RUN_UNTIL(svc.status.state == DENEB_PRINT_STATE_COMPLETE && !svc.finish_cleanup_pending, 50);
         end();
     }

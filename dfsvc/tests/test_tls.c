@@ -130,12 +130,10 @@ static bool fixture_upgrade_header_is_text(const char *header, size_t length)
 
 static int fixture_ssl_read(mbedtls_ssl_context *ssl, unsigned char *buf, size_t len)
 {
-    if (count_upgrade_reads)
-        ++upgrade_reads;
+    ADVANCE_WHEN(count_upgrade_reads, upgrade_reads, 1);
     if (!first_retry) {
         int n = mbedtls_ssl_read(ssl, buf, len);
-        if (session_ms && n > 0)
-            session_ms += READ_MS;
+        ADVANCE_WHEN(session_ms && n > 0, session_ms, READ_MS);
         return n;
     }
     switch (++retry_reads) {
@@ -308,7 +306,7 @@ static void expect_buffered_frame(ws_client_t *client, const char *expected)
 {
     EXPECT_RESULT(mbedtls_net_poll(&client->net, MBEDTLS_NET_POLL_READ, 0), 0, ws_wait_readable(client, 250) == 1);
     char message[16];
-    EXPECT_RESULT(ws_read_text(client, message, sizeof(message)), 0, strcmp(message, expected) == 0);
+    EXPECT_TEXT_FROM(message, 0, expected, ws_read_text, client);
 }
 
 static void assert_buffered_frames(ws_client_t *client)
@@ -316,14 +314,14 @@ static void assert_buffered_frames(ws_client_t *client)
     assert(upgrade_reads <= 4);
     char message[16];
     assert(mbedtls_net_poll(&client->net, MBEDTLS_NET_POLL_READ, 0) == 0);
-    EXPECT_RESULT(ws_wait_readable(client, 250), 1, ws_read_text(client, message, sizeof(message)) == 1);
+    EXPECT_RESULT(ws_wait_readable(client, 250), 1, ws_read_text(client, TEXT_BUFFER(message)) == 1);
     expect_buffered_frame(client, "ok");
     assert(ws_send_control(client, 0x9, NULL, 0) == 0);
-    EXPECT_RESULT(ws_wait_readable(client, 1000), 1, ws_read_text(client, message, sizeof(message)) == 1);
+    EXPECT_RESULT(ws_wait_readable(client, 1000), 1, ws_read_text(client, TEXT_BUFFER(message)) == 1);
     expect_buffered_frame(client, "one");
     expect_buffered_frame(client, "two");
     assert(ws_send_control(client, 0x9, NULL, 0) == 0);
-    EXPECT_RESULT(ws_wait_readable(client, 1000), 1, ws_read_text(client, message, sizeof(message)) == 1);
+    EXPECT_RESULT(ws_wait_readable(client, 1000), 1, ws_read_text(client, TEXT_BUFFER(message)) == 1);
 }
 
 static void check_confirmation(ws_client_t *client, unsigned budget_ms)
@@ -339,12 +337,11 @@ static void check_confirmation(ws_client_t *client, unsigned budget_ms)
     while (session_ms < 1000 + PONGS * READ_MS) {
         /* A TLS 1.3 ticket can wake the poll without a WebSocket frame. */
         EXPECT_RESULT(ws_wait_readable(client, 1000), 1,
-            !read_and_handle_ws_message(pub, client, &state, pin, sizeof(pin), &status, &last_rx, &want, false));
+            !read_and_handle_ws_message(pub, client, &state, TEXT_BUFFER(pin), &status, &last_rx, &want, false));
         assert(state == DF_STATE_RECONNECTING && last_rx == 1000 && !status);
     }
-    if (budget_ms < DF_WS_PING_TIMEOUT_MS)
-        session_ms = last_rx + DF_WS_PING_TIMEOUT_MS - budget_ms;
-    int rc = read_and_handle_ws_message(pub, client, &state, pin, sizeof(pin),
+    SAMPLE_WHEN(budget_ms < DF_WS_PING_TIMEOUT_MS, session_ms, last_rx + DF_WS_PING_TIMEOUT_MS - budget_ms);
+    int rc = read_and_handle_ws_message(pub, client, &state, TEXT_BUFFER(pin),
                                         &status, &last_rx, &want, false);
     if (budget_ms < DF_WS_PING_TIMEOUT_MS) {
         assert(rc < 0 && state == DF_STATE_RECONNECTING && !status);
@@ -353,15 +350,14 @@ static void check_confirmation(ws_client_t *client, unsigned budget_ms)
         assert(budget_ms < 5 * READ_MS ? left > 4 : left == 4);
     } else {
         assert(!rc && state == DF_STATE_CONNECTED && status == session_ms && last_rx == session_ms);
-        assert(!read_and_handle_ws_message(pub, client, &state, pin, sizeof(pin),
+        assert(!read_and_handle_ws_message(pub, client, &state, TEXT_BUFFER(pin),
                                            &status, &last_rx, &want, false));
         assert(last_rx > status && last_rx == session_ms);
         EXPECT_AFTER(state = DF_STATE_ENTER_PIN,
-            !read_and_handle_ws_message(pub, client, &state, pin, sizeof(pin), &status, &last_rx, &want, true));
+            !read_and_handle_ws_message(pub, client, &state, TEXT_BUFFER(pin), &status, &last_rx, &want, true));
         assert(state == DF_STATE_ENTER_PIN && last_rx == session_ms);
         /* A connected report belongs to the session until disconnect. */
-        write_status_file(DF_STATE_DISCONNECTED, "");
-        assert(!unlink(DF_STATUS_FILE));
+        EXPECT_AFTER(write_status_file(DF_STATE_DISCONNECTED, ""), !unlink(DF_STATUS_FILE));
     }
     session_ms = 0;
     client->read_deadline_ms = deadline;
@@ -392,33 +388,31 @@ static void disconnect_with_buffered_response(ws_client_t *client)
     bool want = true, requested = false;
     publish_request(bridge, source, DISCONNECT_SERVICE "@execute|D1");
     assert(ws_wait_readable_or_command(client, service, service, 5000, &want, &requested) == 0);
-    assert(!want && !requested);
-    EXPECT_AFTER(expect_reply(bridge, source), mbedtls_ssl_check_pending(&client->ssl));
+    EXPECT_TRANSITION(!want && !requested, expect_reply(bridge, source), mbedtls_ssl_check_pending(&client->ssl));
     ws_send_close(client);
 
     publish_request(bridge, source, CONNECT_SERVICE "@execute|D1");
     EXPECT_AFTER(wait_for_retry(service, service, 1, &want, &requested), want && requested);
-    expect_reply(bridge, source);
-    assert(!zmq_close(bridge) && !zmq_close(service) && !zmq_ctx_term(ctx));
+    EXPECT_AFTER(expect_reply(bridge, source), !zmq_close(bridge) && !zmq_close(service) && !zmq_ctx_term(ctx));
 }
 
 static void assert_session_end(ws_client_t *client, unsigned cycle)
 {
     assert(ws_send_control(client, 0x9, NULL, 0) == 0);
     char message[16], expected[16];
-    snprintf(expected, sizeof(expected), "%02u", cycle);
+    fixture_format(expected, "%02u", cycle);
     int64_t deadline = monotonic_ms() + 2000;
     int rc;
     do {
         assert(monotonic_ms() < deadline);
-        CHECK_THEN(ws_wait_readable(client, 1000) == 1, rc = ws_read_text(client, message, sizeof(message)));
+        CHECK_THEN(ws_wait_readable(client, 1000) == 1, rc = ws_read_text(client, TEXT_BUFFER(message)));
     } while (rc == WS_READ_IDLE);
     assert(rc == 0 && !strcmp(message, expected));
     if (cycle > PEER_DISCONNECT_CYCLES) {
         disconnect_with_buffered_response(client);
         return;
     }
-    EXPECT_RESULT(ws_wait_readable(client, 1000), 1, ws_read_text(client, message, sizeof(message)) < 0);
+    EXPECT_RESULT(ws_wait_readable(client, 1000), 1, ws_read_text(client, TEXT_BUFFER(message)) < 0);
 }
 
 static void assert_release_command(const test_tls_server_t *server, const char *port)
@@ -497,11 +491,11 @@ static void assert_connection(test_tls_server_t *server, const char *host,
         // The TLS 1.3 peer waits for our ping while these reads yield the loop.
         assert_idle_retries(&client, message, sizeof(message));
         assert(ws_send_control(&client, 0x9, NULL, 0) == 0);
-        int received = ws_read_text(&client, message, sizeof(message));
+        int received = ws_read_text(&client, TEXT_BUFFER(message));
         int64_t deadline = monotonic_ms() + 1000;
         while (received == WS_READ_IDLE) {
             assert(monotonic_ms() < deadline && ws_wait_readable(&client, 1000) == 1);
-            received = ws_read_text(&client, message, sizeof(message));
+            received = ws_read_text(&client, TEXT_BUFFER(message));
         }
         EXPECT_RESULT(received, 0, strcmp(message, "ok") == 0);
     }

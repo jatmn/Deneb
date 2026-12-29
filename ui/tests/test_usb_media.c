@@ -81,7 +81,8 @@ static FILE *mock_info(const char *path, const char *mode)
     if (!strcmp(path, "/proc/self/mountinfo"))
         data = mount_table;
     else {
-        FIXTURE_OUTPUT(char letter, sscanf(path, "/sys/block/sd%c/diskseq", &letter) == 1 && strstr(path, "/diskseq"));
+        int end = 0;
+        FIXTURE_OUTPUT(char letter, sscanf(path, "/sys/block/sd%c/diskseq%n", &letter, &end) == 1 && !path[end]);
         if (letter != disk) {
             return FIXTURE_REPLY(letter == second_disk, fmemopen("7\n", 2, "r"));
         }
@@ -95,31 +96,29 @@ static FILE *mock_info(const char *path, const char *mode)
             /* Take this many milliseconds over every reading. */
             FILE *slow = fopen("reply-delay", "r");
             unsigned delay;
-            if (slow) {
-                CHECK_THEN(fscanf(slow, "%u", &delay) == 1 && !fclose(slow), usleep(delay * 1000));
-            }
+            REQUIRE_BEFORE_IF(slow, fscanf(slow, "%u", &delay) == 1 && !fclose(slow), usleep(delay * 1000));
         }
     }
     return data ? fmemopen((void *)data, strlen(data), "r") : NULL;
 }
 static char *mock_path(const char *path, char *out)
 {
-    FIXTURE_OUTPUT(int number, sscanf(path, "/sys/dev/block/8:%d", &number) == 1 && number % 16 == 1);
+    int end = 0;
+    FIXTURE_OUTPUT(int number, sscanf(path, "/sys/dev/block/8:%3d%n", &number, &end) == 1 && !path[end] && number % 16 == 1);
     FIXTURE_RESULT(char letter, 'a' + number / 16, letter == disk || letter == second_disk);
     return FIXTURE_REPLY(snprintf(out, PATH_MAX, "%s/block/sd%c/sd%c1", sys_path, letter, letter) < PATH_MAX, out);
 }
 static bool no_partition;
 static int mock_stat(const char *path, struct stat *st)
 {
-    char letter, end;
-    assert(sscanf(path, "/dev/sd%c1%c", &letter, &end) == 1 && letter >= 'a' && letter <= 'p');
+    int end = 0;
+    FIXTURE_OUTPUT(char letter, sscanf(path, "/dev/sd%c1%n", &letter, &end) == 1 && !path[end] && letter >= 'a' && letter <= 'p');
     SAMPLE_WHEN(identity_fixture, second_disk, access("earlier", F_OK) ? 0 : 'a');
     FAIL_SYSCALL_WHEN(no_partition || (letter != disk && letter != second_disk), ENOENT);
     *st = (struct stat){.st_mode=S_IFBLK, .st_rdev=makedev(8, first_partition(letter))};
     return 0;
 }
-static int source_set, readonly;
-static bool utf8_set, mask_set, swap_disk, fail_create;
+static bool readonly, swap_disk, fail_create;
 /* Export and print-mount fixtures. */
 static bool writable, publishing, swap_at_sync, fail_move;
 static int volume_fd = -1;
@@ -131,8 +130,7 @@ static int mock_umount2(const char *target, int flags)
 }
 static int mock_open(const char *path, int flags)
 {
-    char expected[] = "/dev/sda1";
-    EXPECT_AFTER(expected[strlen("/dev/sd")] = disk, !strcmp(path, expected));
+    assert(!strcmp(path, fixture_text(sizeof("/dev/sda1"), "/dev/sd%c1", disk)));
     assert(flags == (O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW));
     return partition_fd = fcntl(partition_file, F_DUPFD_CLOEXEC, 0);
 }
@@ -142,13 +140,9 @@ static int mock_fstat(int fd, struct stat *st)
     assert(fd >= 0);
     if (!same_object(fd, partition_file))
         return fstat(fd, st);
-    char path[] = "/dev/sda1";
-    path[strlen("/dev/sd")] = disk;
-    int rc = mock_stat(path, st);
+    int rc = mock_stat(fixture_text(sizeof("/dev/sda1"), "/dev/sd%c1", disk), st);
     /* Reuse the validated descriptor number before BLKGETDISKSEQ. */
-    if (substitute_fd >= 0) {
-        CHECK_THEN(dup2(substitute_fd, fd) == fd, substitute_fd = -1);
-    }
+    REQUIRE_BEFORE_IF(substitute_fd >= 0, dup2(substitute_fd, fd) == fd, substitute_fd = -1);
     return rc;
 }
 static unsigned long long unique_id = 101;
@@ -170,39 +164,38 @@ static long mock_syscall(long call, ...)
     va_list args;
     va_start(args, call);
     int rc = 0;
+    /* The read-only mount has one extra option. Both flows must finish
+     * creating the filesystem on the descriptor returned by fsopen. */
+    static int fs = -1;
+    static char source[48];
+    static size_t next;
+    static const struct { int op; const char *key, *value; } config[] = {
+        {FSCONFIG_SET_FLAG, "ro", NULL},
+        {FSCONFIG_SET_STRING, "source", source},
+        {FSCONFIG_SET_STRING, "utf8", "1"},
+        {FSCONFIG_SET_STRING, "umask", "077"},
+        {FSCONFIG_CMD_CREATE, NULL, NULL},
+    };
     if (call == SYS_fsopen) {
         EXPECT_STRING(va_arg(args, const char *), "vfat", va_arg(args, int) == FSOPEN_CLOEXEC);
-        source_set = readonly = 0;
-        utf8_set = mask_set = false;
         EXPECT_AFTER(source_fd = partition_fd, source_fd >= 0 && fcntl(source_fd, F_GETFD) >= 0);
-        rc = open("/dev/null", O_RDONLY);
+        fixture_format(source, "/proc/self/fd/%d", source_fd);
+        readonly = !writable;
+        next = writable ? 1 : 0;
+        rc = fs = checked_fd(open("/dev/null", O_RDONLY));
     } else if (call == SYS_fsconfig) {
-        assert(va_arg(args, int) >= 0);
-        int op = va_arg(args, int);
-        if (op == FSCONFIG_CMD_CREATE) {
-            assert(source_set && readonly == !writable && utf8_set && mask_set);
-            SAMPLE_WHEN(fail_create, rc, -1);
-        } else {
-            const char *key = va_arg(args, const char *);
-            if (op == FSCONFIG_SET_FLAG) {
-                CHECK_THEN(!readonly && !strcmp(key, "ro"), readonly = 1);
-            } else if (!strcmp(key, "source")) {
-                assert(op == FSCONFIG_SET_STRING && !source_set);
-                assert(!strcmp(va_arg(args, const char *), fixture_text(48, "/proc/self/fd/%d", source_fd)));
-                source_set = 1;
-            } else if (!strcmp(key, "utf8")) {
-                EXPECT_FLAG(op == FSCONFIG_SET_STRING && !utf8_set, true, !strcmp(va_arg(args, const char *), "1"));
-                utf8_set = true;
-            } else {
-                assert(op == FSCONFIG_SET_STRING && !strcmp(key, "umask") && !mask_set);
-                assert(!strcmp(va_arg(args, const char *), "077"));
-                mask_set = true;
-            }
-        }
+        assert(readonly == !writable && next < sizeof(config) / sizeof(*config));
+        EXPECT_RESULT(va_arg(args, int), fs, fcntl(fs, F_GETFD) >= 0);
+        assert(va_arg(args, int) == config[next].op);
+        const char *key = va_arg(args, const char *);
+        const char *value = va_arg(args, const char *);
+        EXPECT_BRANCH(config[next].key, key && !strcmp(key, config[next].key), !key);
+        EXPECT_BRANCH(config[next].value, value && !strcmp(value, config[next].value), !value);
+        CHECK_THEN(!va_arg(args, int), SAMPLE_WHEN(config[next].op == FSCONFIG_CMD_CREATE && fail_create, rc, -1));
+        ++next;
     } else if (call == SYS_fsmount) {
-        assert(source_set && readonly == !writable && utf8_set && mask_set &&
-               fcntl(source_fd, F_GETFD) >= 0);
-        assert(va_arg(args, int) >= 0 && va_arg(args, int) == FSMOUNT_CLOEXEC);
+        assert(readonly == !writable && next == sizeof(config) / sizeof(*config) && !fail_create && fcntl(source_fd, F_GETFD) >= 0);
+        EXPECT_RESULT(va_arg(args, int), fs, fcntl(fs, F_GETFD) >= 0 && va_arg(args, int) == FSMOUNT_CLOEXEC);
         /* Never executable, set-ID or device files. Only the export writes. */
         assert(va_arg(args, int) == ((writable ? 0 : MOUNT_ATTR_RDONLY) | MOUNT_ATTR_NODEV |
                                      MOUNT_ATTR_NOSUID | MOUNT_ATTR_NOEXEC));
@@ -297,7 +290,7 @@ static void expect_identity(unsigned long long expected) { expect_identity_with(
 
 static pid_t pause_lookup(void)
 {
-    assert(!close(open("stall", O_CREAT | O_EXCL | O_WRONLY, 0600)));
+    add_entry("stall");
     unsigned long long current = 100;
     assert(usb_media_lookup(&current) == USB_LOOKUP_PENDING && !current && late_reply && identity_pid > 0);
     long long until = usb_milliseconds() + 5000;
@@ -324,12 +317,10 @@ static void set_replacement(bool replaced)
 /* Make the helper take this long over every reply, or stop that. */
 static void set_reply_delay(unsigned delay_ms)
 {
-    if (!delay_ms) {
+    if (delay_ms) {
+        FIXTURE_RESULT(FILE *slow, fixture_stream("reply-delay", "wx"), fprintf(slow, "%u\n", delay_ms) > 0 && !fclose(slow));
+    } else
         assert(!unlink("reply-delay"));
-        return;
-    }
-    FILE *slow = fopen("reply-delay", "wx");
-    assert(slow && fprintf(slow, "%u\n", delay_ms) > 0 && !fclose(slow));
 }
 
 /* A helper that takes this long over every reply still answers a screen
@@ -387,7 +378,7 @@ static void check_identity_timeout(void)
     /* The first helper after boot starts slowly. Thirty lookups over more
      * than 300 ms all wait for that one helper: none replaces it, and none
      * reports a failure that a scan would show as incomplete. */
-    assert(!close(open("cold-start", O_CREAT | O_EXCL | O_WRONLY, 0600)));
+    add_entry("cold-start");
     unsigned long long current = 100;
     assert(usb_media_lookup(&current) == USB_LOOKUP_PENDING && !current && identity_pid > 0);
     pid_t pid = identity_pid;
@@ -490,13 +481,11 @@ static void check_identity_timeout(void)
         EXPECT_WHEN(i, identity_pid == second_pid && retired_identity == held_pid);
         assert(!waitid(P_PID, stalled, &info, WEXITED | WNOWAIT));
         assert(info.si_code == CLD_KILLED && info.si_status == SIGKILL);
-        if (!i) {
-            EXPECT_AFTER(expect_identity(100), identity_pid != held_pid && retired_identity == held_pid);
-        }
+        EXPECT_AFTER_IF(!i, expect_identity(100), identity_pid != held_pid && retired_identity == held_pid);
     }
     /* Freeing either slot must allow a new lookup while the other stays held. */
     EXPECT_INPUT(held_pid, 0, expect_identity(100), retired_identity == second_pid && identity_pid != second_pid);
-    DRIVE_VALUE(second_pid, 0, assert(!close(open("absent", O_CREAT | O_EXCL | O_WRONLY, 0600))));
+    DRIVE_VALUE(second_pid, 0, add_entry("absent"));
     EXPECT_AFTER(expect_identity(0), !retired_identity && !unlink("absent"));
 
     /* A second drive under an earlier letter is no change for a screen that
@@ -564,10 +553,9 @@ static const char summary[] = "{\"schema\":2,\"deneb\":\"v1.2\",\"connected\":0,
 
 static void expect_summary(const char *name)
 {
-    char text[sizeof(summary) + 1];
-    int fd = open(name, O_RDONLY | O_NOFOLLOW);
-    assert(fd >= 0 && read(fd, text, sizeof(text)) == sizeof(summary) - 1 && !close(fd));
-    assert(!memcmp(text, summary, sizeof(summary) - 1) && !unlink(name));
+    int fd = checked_fd(open(name, O_RDONLY | O_NOFOLLOW));
+    FIXTURE_OUTPUT(char text[sizeof(summary) + 1], read(fd, text, sizeof(text)) == sizeof(summary) - 1 && !close(fd));
+    CHECK_AND_UNLINK(name, !memcmp(text, summary, sizeof(summary) - 1));
 }
 
 static void check_export(void)
@@ -585,7 +573,7 @@ static void check_export(void)
     expect_summary(name);
 
     /* Never replace a file. The failed export still unmounts. */
-    assert(!close(open(name, O_CREAT | O_EXCL | O_WRONLY, 0600)));
+    add_entry(name);
     EXPECT_AFTER(fresh_child(ROOT), usb_media_write(summary) == DENEB_EXPORT_EXISTS);
     EXPECT_AFTER(expect_released(), !syncs && !scan_mount && open_fds() == fds && !unlink(name));
 
@@ -621,7 +609,7 @@ static void check_export(void)
     /* The UI side reports only what the exited child sent. */
     EXPECT_RESULT(chdir(dir), 0, usb_media_export(summary) == DENEB_EXPORT_SAVED && !export_pending);
     expect_summary(DENEB_DIAGNOSTICS_FILENAME);
-    assert(!close(open(DENEB_DIAGNOSTICS_FILENAME, O_CREAT | O_EXCL | O_WRONLY, 0600)));
+    add_entry(DENEB_DIAGNOSTICS_FILENAME);
     CHECK_AND_UNLINK(DENEB_DIAGNOSTICS_FILENAME, usb_media_export(summary) == DENEB_EXPORT_EXISTS && !export_pending);
     CHECK_AND_UNLINK(DENEB_DIAGNOSTICS_FILENAME, usb_media_export(longest) == DENEB_EXPORT_SAVED && !export_pending);
     assert(usb_media_export("{}") == DENEB_EXPORT_FAILED && !export_pending);
@@ -646,8 +634,7 @@ static void check_publish(void)
         EXPECT_AFTER(fail_mount(i), publish_mount() && !moves);
         assert(i ? volume_fd == -1 : (expect_released(), true));
     }
-    assert(open_fds() == fds);
-    publishing = false;
+    CHECK_THEN(open_fds() == fds, publishing = false);
 
     /* With no device, an empty mount point permits local jobs. A stale
      * mount at the same path must never count as an empty mount point. */
@@ -689,7 +676,7 @@ static void check_publish(void)
     EXPECT_AFTER(++receipt.mount, !usb_media_print_current(&receipt, usb_file));
     assert(detaches == 2 && !publish_pending && open_fds() == fds);
     char *dir = fixture_workdir("./publish");
-    assert(!close(open("stale-mount", O_CREAT | O_EXCL | O_WRONLY, 0600)));
+    add_entry("stale-mount");
     EXPECT_RESULT(usb_media_publish(&cancel, &receipt), 0, detaches == 3 && !publish_pending && open_fds() == fds);
     assert(!unlink("stale-mount") && !chdir("..") && !rmdir(dir));
     assert(!close(usb_file));
@@ -712,8 +699,8 @@ static void swap_link(void)
 static void swap_file(void)
 {
     char data[USB_IMPORT_TEXT_MAX];
-    int fd = open("wifi.txt", O_RDONLY);
-    ssize_t n = fd >= 0 ? read(fd, data, sizeof(data)) : -1;
+    int fd = checked_fd(open("wifi.txt", O_RDONLY));
+    ssize_t n = read(fd, data, sizeof(data));
     CHECK_THEN(n > 0 && !close(fd) && !rename("wifi.txt", "held.txt"), put("wifi.txt", data, (size_t)n));
 }
 
@@ -765,8 +752,7 @@ static void check_import_failures(unsigned fds, struct text_reply *text,
             read_materials(materials);
             assert(materials->status == expected && !materials->count && !materials->refused);
         }
-        if (loss)
-            *loss = false;
+        SAMPLE_WHEN(loss, *loss, false);
         expect_unmounted(fds, !faults[i].mount);
     }
 }
@@ -783,19 +769,19 @@ static void check_text_import(void)
     unsigned fds = open_import_tree();
     struct text_reply reply;
     static const char wifi[] = "ssid=Fixture\npassword=fixture key\n";
+    static const char eth[] = "ip=192.0.2.80\n";
     put_text("wifi.txt", wifi);
-    put_text("eth.txt", "ip=192.0.2.80\n");
+    put_text("eth.txt", eth);
 
     /* Both network files, read whole through a read-only mount. */
     EXPECT_AFTER(fresh_child(ROOT), read_text("wifi.txt", &reply) == USB_IMPORT_OK && reply.length == sizeof(wifi) - 1);
     CHECK_THEN(!memcmp(reply.data, wifi, reply.length), expect_unmounted(fds, true));
-    expect_text_import("eth.txt", &reply, USB_IMPORT_OK, 14, fds);
+    EXPECT_AFTER(expect_text_import("eth.txt", &reply, USB_IMPORT_OK, 14, fds), !memcmp(reply.data, eth, reply.length));
 
     check_import_failures(fds, &reply, NULL);
 
     /* Exactly the limit, then one byte more. */
-    char big[USB_IMPORT_TEXT_MAX + 1];
-    memset(big, '#', sizeof(big));
+    FIXTURE_BYTES(char, big, USB_IMPORT_TEXT_MAX + 1, '#');
     put("limit.txt", big, USB_IMPORT_TEXT_MAX);
     put("large.txt", big, sizeof(big));
     expect_text_import("limit.txt", &reply, USB_IMPORT_OK, USB_IMPORT_TEXT_MAX, fds);
@@ -816,8 +802,7 @@ static void check_text_import(void)
     struct sockaddr_un address = {.sun_family = AF_UNIX, .sun_path = "socket.txt"};
     assert(unix_socket >= 0 && !bind(unix_socket, (struct sockaddr *)&address, sizeof(address)) &&
            !close(unix_socket));
-    expect_text_import("socket.txt", &reply, USB_IMPORT_INVALID, 0, fds);
-    assert(!unlink("socket.txt"));
+    EXPECT_AFTER(expect_text_import("socket.txt", &reply, USB_IMPORT_INVALID, 0, fds), !unlink("socket.txt"));
 
     /* A name changed after its check: to a link to the same file, or to
      * another file of the same size. Both are refused. */
@@ -850,11 +835,9 @@ static void check_text_import(void)
     assert(usb_import_text("../secret", text, sizeof(text), &length) == USB_IMPORT_INVALID);
     EXPECT_RESULT(usb_import_text("wifi.txt", text, USB_IMPORT_TEXT_MAX, &length), USB_IMPORT_FAILED, open_fds() == fds);
 
-    FOR_EACH_TEXT(file_entry, "wifi.txt", "eth.txt", "limit.txt", "large.txt", "../secret",
-                              "outside.txt", "inside.txt", "fifo.txt")
-        assert(!unlink(file_entry));
-    assert(!rmdir("folder.txt") && !close(usb_file) && !chdir("..") && !rmdir(dir));
-    import_tree = false;
+    EXPECT_EACH_TEXT(file_entry, !unlink(file_entry), "wifi.txt", "eth.txt", "limit.txt", "large.txt", "../secret",
+                              "outside.txt", "inside.txt", "fifo.txt");
+    CHECK_THEN(!rmdir("folder.txt") && !close(usb_file) && !chdir("..") && !rmdir(dir), import_tree = false);
 }
 
 #define GUID_A "506c9f0d-e3aa-4bd4-b2d2-23e2425b1aa9"
@@ -870,10 +853,10 @@ static void put_profile(const char *name, const char *guid, int version, const c
 
 static const deneb_material_record_t *find_record(const usb_material_import_t *reply, const char *guid)
 {
-    for (unsigned i = 0; i < reply->count; ++i)
-        if (!strcasecmp(reply->records[i].guid, guid))
-            return &reply->records[i];
-    return NULL;
+    unsigned i = 0;
+    while (i < reply->count && strcasecmp(reply->records[i].guid, guid))
+        ++i;
+    return FIXTURE_REPLY(i < reply->count, &reply->records[i]);
 }
 
 static const char thin_abs[] = "<name><brand>Acme</brand><material>ABS</material><color>Red</color></name>"
@@ -909,8 +892,7 @@ static void check_material_import(void)
     put_text("notes.txt", "not a profile");
     put_text("bad.xml", "<fdmmaterial><GUID>../bad</GUID><version>1</version></fdmmaterial>");
     /* A GUID beyond the importer's 128 KiB read window is refused. */
-    static char late[132 * 1024];
-    memset(late, ' ', sizeof(late));
+    FIXTURE_BYTES(static char, late, 132 * 1024, ' ');
     memcpy(late + 129 * 1024, "<GUID>" GUID_C "</GUID><version>9</version>", 69);
     put("late.xml", late, sizeof(late));
     FIXTURE_OUTPUT(char target[PATH_MAX], getcwd(target, sizeof(target)) && strlen(target) + 32 < sizeof(target));
@@ -957,11 +939,9 @@ static void check_material_import(void)
     /* The catalog limit, through one reply of the full size. */
     assert(!system("rm -rf -- a.xml.fdm_material sub d1 .hidden.xml notes.txt"));
     assert(!mkdir("many", 0700));
-    for (int i = 0; i <= USB_IMPORT_MATERIAL_LIMIT; ++i) {
-        char name[48], guid[40];
-        snprintf(name, sizeof(name), "many/%03d.xml", i);
-        put_profile(name, fixture_format(guid, "%08x-0000-4000-8000-000000000000", i + 1), 1, "");
-    }
+    for (int i = 0; i <= USB_IMPORT_MATERIAL_LIMIT; ++i)
+        put_profile(fixture_text(48, "many/%03d.xml", i),
+                    fixture_text(40, "%08x-0000-4000-8000-000000000000", (unsigned)i + 1), 1, "");
     assert(usb_import_materials(&reply) == USB_IMPORT_OK);
     assert(reply.count == USB_IMPORT_MATERIAL_LIMIT && reply.refused == 1 && !material_pending);
 
@@ -987,8 +967,7 @@ static void zip(const char *archive, const char *members)
 
 static void count_member(void *context, const unsigned char *data, size_t size)
 {
-    assert(data && size);
-    ++*(unsigned *)context;
+    CHECK_THEN(data && size, ++*(unsigned *)context);
 }
 
 static void check_archive_members(int fd, unsigned limit, int result, bool exhausted)
@@ -1046,8 +1025,7 @@ static void check_material_archives(void)
 
     /* Five failures: a member that is no profile, one that is too large, one that
      * does not match its checksum, a link and a file that is no archive. */
-    static char large[DENEB_MATERIAL_PROFILE_MAX + 1];
-    memset(large, ' ', sizeof(large));
+    FIXTURE_BYTES(static char, large, DENEB_MATERIAL_PROFILE_MAX + 1, ' ');
     memcpy(large, "<GUID>" GUID_C "</GUID><version>9</version>", 69);
     put(".parts/large.fdm_material", large, sizeof(large));
     put_text(".parts/bad.fdm_material", "<GUID>../bad</GUID><version>1</version>");
@@ -1057,12 +1035,10 @@ static void check_material_archives(void)
     static unsigned char bytes[8192];
     zip("damaged.umm", "same.xml.fdm_material");
     int fd = open("damaged.umm", O_RDWR | O_CLOEXEC);
-    ssize_t held = read(fd, bytes, sizeof(bytes));
-    ssize_t entry = 0;
-    while (entry < held - 46 && memcmp(bytes + entry, "PK\1\2", 4))
-        ++entry;
-    bytes[entry + 16] ^= 1;
-    assert(entry < held - 46 && pwrite(fd, bytes + entry + 16, 1, entry + 16) == 1 && !close(fd));
+    FIXTURE_RESULT(ssize_t held, read(fd, bytes, sizeof(bytes)), held > 46);
+    FIXTURE_RESULT(unsigned char *entry, memmem(bytes, held, "PK\1\2", 4), entry && entry - bytes < held - 46);
+    entry[16] ^= 1;
+    FINISH_HANDLE(fd, pwrite(fd, entry + 16, 1, entry - bytes + 16) == 1);
     EXPECT_AFTER(scan_materials(&reply), reply.count == 3 && reply.refused == 5);
     expect_unmounted(fds, true);
 
@@ -1073,8 +1049,8 @@ static void check_material_archives(void)
     check_archive_members(fd, 5, -1, true);
     check_archive_members(fd, 6, 0, true);
     assert(st.st_size < (off_t)sizeof(bytes) && pread(fd, bytes, sizeof(bytes), 0) == st.st_size);
-    off_t last = st.st_size;
-    while (last-- && memcmp(bytes + last, "PK\1\2", 4))
+    off_t last = st.st_size - 3;
+    while (last-- > 0 && memcmp(bytes + last, "PK\1\2", 4))
         ;
     CHECK_THEN(last > 0 && pwrite(fd, "XX", 2, last) == 2, check_archive_members(fd, 7, -1, false));
     assert(!close(fd));
@@ -1132,8 +1108,7 @@ int main(int argc, char **argv)
         EXPECT_AFTER(mount_table = table, !usb_media_root("100", path, sizeof(path)));
     EXPECT_AFTER(mount_table = ROOT, !usb_media_root("101", path, sizeof(path)));
     EXPECT_AFTER(substitute_fd = fileno(other), !usb_media_root("100", path, sizeof(path)) && substitute_fd < 0);
-    assert(source_fd == -1);
-    EXPECT_AFTER(sequence = 101, !usb_media_root("100", path, sizeof(path)) && source_fd == -1);
+    EXPECT_TRANSITION(source_fd == -1, sequence = 101, !usb_media_root("100", path, sizeof(path)) && source_fd == -1);
     sequence = 100;
     EXPECT_OVERRIDE(fail_create, true, false, !usb_media_root("100", path, sizeof(path)));
     EXPECT_OVERRIDE(swap_disk, true, false, !usb_media_root("100", path, sizeof(path)));
@@ -1145,8 +1120,7 @@ int main(int argc, char **argv)
     alternate_mount = open(".", O_DIRECTORY | O_RDONLY);
     assert(alternate_mount >= 0 && same_object(alternate_mount, fd));
     EXPECT_AFTER(reads = sequence_reads, usb_media_on_mount(fd) && !usb_media_on_mount(alternate_mount));
-    assert(sequence_reads == reads);
-    assert(!usb_media_id(alternate_mount) && usb_media_id(fd) == 101);
+    EXPECT_RESULT(sequence_reads, reads, !usb_media_id(alternate_mount) && usb_media_id(fd) == 101);
     EXPECT_RESULT(close(alternate_mount), 0, !usb_media_root("101", path, sizeof(path)));
     EXPECT_AFTER(sequence_text = NULL, !usb_media_id(fd) && !disk_sequence());
     EXPECT_AFTER(sequence_text = "102\n", !usb_media_id(fd) && disk_sequence() == 102);

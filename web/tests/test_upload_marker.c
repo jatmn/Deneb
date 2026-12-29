@@ -42,13 +42,10 @@ static ssize_t card_read(int fd, void *buf, size_t size)
 
 static void show_card(struct stat *st)
 {
-    struct stat known;
-    if (!stat("./dev/mmcblk0", &known) && known.st_ino == st->st_ino) {
+    if (fixture_at(st, "./dev/mmcblk0")) {
         SAMPLE_FIELDS(*st, st_mode, S_IFBLK | 0600, st_rdev, makedev(179, 0));
     }
-    if ((!stat("card", &known) && known.st_ino == st->st_ino) ||
-        (!stat(DENEB_PRINT_JOB_SPOOL_DIR, &known) && known.st_ino == st->st_ino))
-        st->st_dev = makedev(179, 1);
+    SAMPLE_WHEN(fixture_at(st, "card") || fixture_at(st, DENEB_PRINT_JOB_SPOOL_DIR), st->st_dev, makedev(179, 1));
 }
 
 static int card_fstat(int fd, struct stat *st)
@@ -81,8 +78,8 @@ static int published_start_allowed(const deneb_status_t *status)
 {
     char json[1536], name[128] = "";
     FIXTURE_INIT(deneb_backend_status_state_t, state, deneb_status_state_init);
-    assert(deneb_status_serialize_payload(status, json, sizeof(json)) > 0);
-    assert(!deneb_status_state_apply_json(&state, NULL, json, name, sizeof(name), NULL, 1));
+    assert(deneb_status_serialize_payload(status, TEXT_BUFFER(json)) > 0);
+    assert(!deneb_status_state_apply_json(&state, NULL, json, TEXT_BUFFER(name), NULL, 1));
     return deneb_status_state_print_start_allowed(&state);
 }
 
@@ -95,14 +92,14 @@ static void run_service(int commands)
     FIXTURE_INIT(deneb_print_service_t, svc, deneb_print_service_init);
     while ((size = recv(commands, frame, sizeof(frame) - 1, 0)) > 0) {
         frame[size] = '\0';
-        deneb_printsvc_ipc_handle_frame(&svc, frame, reply, sizeof(reply));
+        deneb_printsvc_ipc_handle_frame(&svc, frame, TEXT_BUFFER(reply));
         assert(send(commands, reply, strlen(reply), 0) > 0);
         while (svc.job_check || (!svc.job_active && svc.upload.attempt.high)) {
             deneb_print_service_poll_job(&svc);
             usleep(1000);
         }
         int job = svc.job_active ? JOB_STARTED : JOB_REFUSED;
-        snprintf(shared->error, sizeof(shared->error), "%s", svc.status.error.detail);
+        fixture_format(shared->error, "%s", svc.status.error.detail);
         if (job == JOB_STARTED) {
             deneb_print_service_close(&svc);
             deneb_print_service_init(&svc);
@@ -136,18 +133,11 @@ int backend_zmq_init(void) { return 0; }
 void backend_zmq_deinit(void) {}
 int backend_zmq_get_fd(void) { return -1; }
 const printer_state_t *backend_zmq_get_state(void) { assert(0); return NULL; }
-const char *backend_zmq_get_status_event(size_t *len, uint64_t *revision)
-{
-    (void)len; (void)revision;
-    return NULL;
-}
+STUB_RESPONSE(const char *, backend_zmq_get_status_event, (size_t *len STUB_UNUSED, uint64_t *revision STUB_UNUSED), NULL)
 int api_auth_take_session_reset(void) { return 0; }
 int web_pair_create(char *code) { (void)code; return -1; }
-int deneb_df_bridge_run(const char *action, int timeout, char *result, size_t size)
-{
-    (void)action; (void)timeout; (void)result; (void)size;
-    return -1;
-}
+STUB_RESPONSE(int, deneb_df_bridge_run, (const char *action STUB_UNUSED, int timeout STUB_UNUSED,
+    char *result STUB_UNUSED, size_t size STUB_UNUSED), -1)
 void __wrap_api_http_init(void) {}
 void __wrap_api_http_route(const http_request_t *req, http_response_t *resp)
 {

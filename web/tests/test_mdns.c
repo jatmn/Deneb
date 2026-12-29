@@ -56,10 +56,8 @@ static const struct {
 };
 static size_t sent;
 
-FILE *__wrap_popen(const char *command, const char *mode)
+WRAP_HOST_CALL(FILE *, popen, const char *command STUB_UNUSED, const char *mode STUB_UNUSED)
 {
-    (void)command;
-    (void)mode;
     COUNT_EVENT(name_reads, return NULL);
 }
 
@@ -167,8 +165,7 @@ int __wrap_select(int nfds, fd_set *readfds, fd_set *writefds,
     assert(deadline > now && deadline - now <= (joined ? 5000 : 1000));
     if (query_index < sizeof(query_times) / sizeof(query_times[0]) &&
         query_times[query_index] <= deadline) {
-        assert(readfds && FD_ISSET(FIXTURE_SOCKET, readfds));
-        now = query_times[query_index];
+        CHECK_THEN(readfds && FD_ISSET(FIXTURE_SOCKET, readfds), now = query_times[query_index]);
         DRIVE_VALUE(pending_query, true, return 1);
     }
     now = deadline;
@@ -181,8 +178,7 @@ ssize_t __wrap_recvfrom(int fd, void *data, size_t size, int flags,
                         struct sockaddr *src, socklen_t *srclen)
 {
     assert(fd == FIXTURE_SOCKET && size >= sizeof(cura_query) && flags == 0);
-    if (!pending_query)
-        return -1;
+    RETURN_ERROR_IF(!pending_query, -1);
 
     struct sockaddr_in *address = (struct sockaddr_in *)src;
     *address = (struct sockaddr_in){.sin_family = AF_INET,
@@ -234,8 +230,7 @@ ssize_t __wrap_sendto(int fd, const void *data, size_t size, int flags,
     check_ttl(bytes, size, goodbye ? 0 : 120);
     const char *name = now >= 58000 && now < 62000 ? "\x19name=Renamed (Deneb UM2C)" :
                                                    "\x19name=Fixture (Deneb UM2C)";
-    assert(memmem(bytes, size, name, strlen(name)));
-    assert(memmem(bytes, size, "\x12machine=deneb_um2c", 19));
+    EXPECT_FLAG(memmem(bytes, size, name, strlen(name)), true, memmem(bytes, size, "\x12machine=deneb_um2c", 19));
     assert(memmem(bytes, size, "\x16" "firmware_version=4.0.0", 23));
     if (now % 1000 == 0) {
         memcpy(announced.data, data, size);

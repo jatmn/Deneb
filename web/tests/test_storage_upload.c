@@ -55,13 +55,8 @@ static int setup_complete;
 int api_auth_is_setup_complete(void) { return setup_complete; }
 void api_admin_execute(http_response_t *resp) { (void)resp; assert(0); }
 void api_admin_abandon(http_response_t *resp) { (void)resp; assert(0); }
-bool api_admin_prepare_reprint(const char *selection, api_print_upload_t *upload,
-                               http_response_t *resp)
-{
-    (void)selection; (void)upload; (void)resp;
-    assert(0);
-    return false;
-}
+STUB_RESPONSE(bool, api_admin_prepare_reprint, (const char *selection STUB_UNUSED,
+    api_print_upload_t *upload STUB_UNUSED, http_response_t *resp STUB_UNUSED), FIXTURE_REPLY(false, false))
 #endif
 
 static deneb_sd_state_t storage = DENEB_SD_MISSING;
@@ -73,8 +68,7 @@ STUB_RESPONSE(int, api_cluster_material_session, (const http_request_t *req),
 
 static int acquire(deneb_sd_lease_t *lease)
 {
-    if (storage != DENEB_SD_READY)
-        return -1;
+    RETURN_ERROR_IF(storage != DENEB_SD_READY, -1);
     DRIVE_VALUE(lease->lock, deneb_background_action_share("lock"), return lease->lock < 0 ? -1 : 0);
 }
 
@@ -188,8 +182,7 @@ static unsigned extracts;
 deneb_ufp_model_result_t __wrap_deneb_print_job_file_extract_ufp_model_gcode(
     const char *path STUB_UNUSED, const char *output STUB_UNUSED, size_t bytes, const atomic_bool *cancelled)
 {
-    assert(!atomic_load(cancelled) && bytes == 4097);
-    ++extracts;
+    CHECK_THEN(!atomic_load(cancelled) && bytes == 4097, ++extracts);
     return DENEB_UFP_MODEL_EXTRACT_FAILED;
 }
 
@@ -204,8 +197,7 @@ static void check_ufp_space(unsigned blocks, bool enough)
     CHECK_THEN(fwrite(hdr, 1, sizeof(hdr), file) == sizeof(hdr), fputs("3D/model.gcode", file));
     assert(fwrite(end, 1, sizeof(end), file) == sizeof(end));
     EXPECT_AFTER(fputs("\r\n--body--\r\n", file), !fclose(file));
-    assert(!mkdir("card", 0700));
-    storage_fd = checked_fd(open("card", O_RDONLY | O_DIRECTORY | O_CLOEXEC));
+    CHECK_THEN(!mkdir("card", 0700), storage_fd = checked_fd(open("card", O_RDONLY | O_DIRECTORY | O_CLOEXEC)));
     api_print_upload_t upload = { .volume_fd = storage_fd, .spool_fd = -1 };
     free_blocks = blocks;
     extracts = 0;
@@ -334,9 +326,7 @@ static void check_spool(int swap, bool existing)
     }
     assert(!strcmp(upload.storage.dest_path, JOB));
     EXPECT_AFTER(api_upload_spool_release(&upload), fcntl(upload.spool_fd, F_GETFD) == -1 && errno == EBADF);
-    if (!swap) {
-        CHECK_THEN(!api_upload_spool_stage(&other), api_upload_spool_release(&other));
-    }
+    REQUIRE_BEFORE_IF(!swap, !api_upload_spool_stage(&other), api_upload_spool_release(&other));
     assert(!close(upload.volume_fd));
 
     expect_file(JOB, swap ? "safe" : existing ? "kept" : "data");
@@ -387,8 +377,7 @@ static void check_failed_restore(bool during_publish)
         assert(!unlinkat(stage, name, 0) && !rmdir(kept));
     }
     assert(!close(stage) && !close(upload.volume_fd));
-    assert(during_publish ? !unlink(JOB) : !rmdir(JOB));
-    assert(!rmdir(DENEB_PRINT_JOB_SPOOL_DIR) && !rmdir("card"));
+    EXPECT_FLAG(during_publish ? !unlink(JOB) : !rmdir(JOB), true, !rmdir(DENEB_PRINT_JOB_SPOOL_DIR) && !rmdir("card"));
 }
 
 /* The worker's own path from a received body to a staged, synced file. */
@@ -470,7 +459,7 @@ static void check_foreign_kept(void)
     char path[128];
     open_card();
     for (size_t i = 0; i < NAMES; ++i) {
-        AFTER_OK(mkdir(names[i], 0700), snprintf(path, sizeof(path), "%s/job", names[i]));
+        AFTER_OK(mkdir(names[i], 0700), fixture_format(path, "%s/job", names[i]));
         put(path, "keep");
     }
     assert(!symlink("../.upload-abcdef", IN_SPOOL(".upload-linked")));
@@ -492,7 +481,7 @@ static void check_foreign_kept(void)
     unsigned kept = hidden_uploads(false);
     enum { LEFTOVERS = 6 };
     for (int i = 0; i < LEFTOVERS; ++i) {
-        EXPECT_AFTER(snprintf(path, sizeof(path), IN_SPOOL(".upload-Zz018%d"), i), !mkdir(path, 0700));
+        EXPECT_AFTER(fixture_format(path, IN_SPOOL(".upload-Zz018%d"), i), !mkdir(path, 0700));
         strcat(path, "/job");
         put(path, "partial");
     }
@@ -549,7 +538,7 @@ int main(void)
     FOR_FIXTURE_ROWS(i, paths, (const char *), CLUSTER_MATERIALS_PATH, CLUSTER_MATERIALS_PATH "/",
                            CLUSTER_MATERIALS_PATH "/profile") {
         http_request_t req = {.method = "POST", .is_multipart = 1, .content_length = 32};
-        snprintf(req.path, sizeof(req.path), "%s", paths[i]);
+        fixture_format(req.path, "%s", paths[i]);
         assert(!socketpair(AF_UNIX, SOCK_STREAM, 0, pair));
         const deneb_sd_state_t unavailable[] = {DENEB_SD_MISSING, DENEB_SD_CHANGED, DENEB_SD_READ_ONLY};
         for (size_t j = 0; j < sizeof(unavailable) / sizeof(unavailable[0]); ++j) {
@@ -566,8 +555,7 @@ int main(void)
         assert(!enroll_attempts && ready_attempts == before + 1);
         EXPECT_AFTER(release_upload(upload), !deneb_background_action_running("lock"));
         EXPECT_AFTER(strcpy(req.authorization, "Bearer invalid"), start_upload(pair[0], &req, "partial", 7) == -3);
-        assert(ready_attempts == before + 1 && !find_upload(pair[0]));
-        storage = DENEB_SD_MISSING;
+        CHECK_THEN(ready_attempts == before + 1 && !find_upload(pair[0]), storage = DENEB_SD_MISSING);
         EXPECT_AFTER(strcpy(req.authorization, "Bearer fixture"), start_upload(pair[0], &req, "partial", 7) == -2);
         assert(!close(pair[0]) && !close(pair[1]));
         assert(!enroll_attempts && ready_attempts == before + 2);
@@ -594,13 +582,12 @@ int main(void)
     DRIVE_VALUE(storage, DENEB_SD_READY, start(pair));
     char partial[sizeof(((upload_request_t *)0)->upload_path)];
     assert(find_upload(pair[0]) && deneb_background_action_running("lock"));
-    snprintf(partial, sizeof(partial), "%s", find_upload(pair[0])->request->upload_path);
+    fixture_format(partial, "%s", find_upload(pair[0])->request->upload_path);
     FIXTURE_OUTPUT(struct stat body, !stat(partial, &body) && S_ISREG(body.st_mode) && !body.st_nlink);
     EXPECT_AFTER(close_client(pair[0]), fixture_missing(partial));
     assert(!close(pair[1]) && !deneb_background_action_running("lock"));
 
-    assert(!mkdir("card", 0700));
-    storage_fd = open("card", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    CHECK_THEN(!mkdir("card", 0700), storage_fd = open("card", O_RDONLY | O_DIRECTORY | O_CLOEXEC));
     EXPECT_AFTER(epoll_fd = epoll_create1(EPOLL_CLOEXEC), storage_fd >= 0 && epoll_fd >= 0);
 #ifdef DENEB_IMAGE_ADMIN
     /* Reuse one browser reservation after the space refusal and disconnect. */
@@ -629,7 +616,7 @@ int main(void)
     /* Disconnect once the worker has staged the file but before collection. */
     consume_space = false;
     DRIVE_VALUE(free_blocks, RESERVE_BLOCKS + 1, stage(pair));
-    snprintf(partial, sizeof(partial), "%s", preparation.upload->request->upload_path);
+    fixture_format(partial, "%s", preparation.upload->request->upload_path);
     EXPECT_AFTER(close_client(pair[0]), preparation.upload->client_fd == -1 && atomic_load(&preparation.cancelled));
     assert(deneb_background_action_running("lock") && !access(partial, F_OK));
     EXPECT_AFTER(collect(), fixture_missing(partial));

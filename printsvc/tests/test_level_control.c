@@ -1,10 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #include "buildplate_level.h"
-#include "command_format.h"
-#include "manual_request.h"
-#include "gcode_control.h"
 #include "service_fixture.h"
-#include "job_control.h"
 #include "macro_registry.h"
 
 /* Read the tracked macro files, send only into a private pipe. */
@@ -16,9 +12,8 @@ static char last_frame[160];
 static int send_request(deneb_print_service_t *svc, unsigned index, uint64_t previous,
                         uint64_t request)
 {
-    char payload[128];
-    assert(!deneb_buildplate_level_payload(index, previous, request, payload, sizeof(payload)));
-    assert(deneb_command_format_raw(DENEB_COMMAND_VERB_MACRO, payload, last_frame, sizeof(last_frame)) > 0);
+    FIXTURE_OUTPUT(char payload[128], !deneb_buildplate_level_payload(index, previous, request, TEXT_BUFFER(payload)));
+    assert(deneb_command_format_raw(DENEB_COMMAND_VERB_MACRO, payload, TEXT_BUFFER(last_frame)) > 0);
     int result = send_ipc_frame(svc, last_frame);
     EXPECT_WHEN(!result, svc->status.manual_id == request);
     return result;
@@ -177,7 +172,7 @@ int main(void)
     first = svc.status.manual_id;
     EXPECT_RESULT(send_ipc_frame(&svc, "GCODE<[\"G90\"]"), 0, !(svc.status.manual_id & DENEB_MANUAL_REQUEST_BIT));
     char reply[128];
-    EXPECT_NEGATIVE(deneb_job_control_cancel_manual(&svc, first, reply, sizeof(reply)), svc.gcode_queue_active);
+    EXPECT_NEGATIVE(deneb_job_control_cancel_manual(&svc, first, TEXT_BUFFER(reply)), svc.gcode_queue_active);
     EXPECT_AFTER(drain(&svc), step(&svc, 1, first) < 0);
     assert(step(&svc, 1, svc.status.manual_id) < 0);
 
@@ -187,8 +182,7 @@ int main(void)
     /* The wizard disappeared after Step 1. No Next or Cancel arrives. */
     run_level_step(&svc, 0, 0, false);
     uint64_t abandoned = svc.status.manual_id;
-    sent = svc.flow.sent_count;
-    deneb_gcode_control_refresh_manual_status(&svc);
+    DRIVE_VALUE(sent, svc.flow.sent_count, deneb_gcode_control_refresh_manual_status(&svc));
     assert(svc.next_level_step == 1 && svc.status.manual_state == DENEB_MANUAL_COMPLETE);
     DRIVE_VALUE(svc.manual_deadline_ms, 0, deneb_gcode_control_refresh_manual_status(&svc));
     assert(svc.next_level_step == 1 && svc.status.manual_state == DENEB_MANUAL_COMPLETE);
@@ -202,8 +196,7 @@ int main(void)
     assert(send_ipc_frame(&svc, "MACRO<{\"macro\":\"buildplate_level_step2.gcode\"}") < 0);
     for (int i = 1; i <= DENEB_BUILDPLATE_LEVEL_STEP_FINISH; ++i)
         run_level_step(&svc, i, svc.status.manual_id, false);
-    assert(!svc.next_level_step);
-    EXPECT_AFTER(svc.status.head_t_set = 100, step(&svc, 0, 0) < 0);
+    EXPECT_TRANSITION(!svc.next_level_step, svc.status.head_t_set = 100, step(&svc, 0, 0) < 0);
     AFTER_OK(close(fd[0]), deneb_print_service_close(&svc));
     return 0;
 }

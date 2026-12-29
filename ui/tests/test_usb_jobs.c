@@ -44,8 +44,7 @@ int __wrap_fstatvfs(int fd, struct statvfs *fs)
         /* The Web worker's forced stop after the copy, before publication. */
         if (killed)
             raise(SIGKILL);
-        if (swap_drive)
-            ++disk;
+        ADVANCE_WHEN(swap_drive, disk, 1);
         EXPECT_WHEN(swap_card, !rename("receipt", "old"));
     }
     *fs = (struct statvfs){.f_frsize = 4096, .f_bavail = no_space ? 256 : 4096};
@@ -84,27 +83,34 @@ static void request(char *cmd, const char *arg, int code)
 {
     FIXTURE_PIPE(channel);
     FIXTURE_CHILD(pid) {
-        AFTER_OK(close(channel[0]), CHECK_THEN(dup2(channel[1], STDOUT_FILENO) == STDOUT_FILENO, close(channel[1])));
+        AFTER_OK(close(channel[0]), replace_fixture_fd(channel[1], STDOUT_FILENO));
         if (!strcmp(cmd, SAVE))
             pass_queue();
         char *args[] = {"deneb-ui", cmd, (char *)arg, NULL};
         _exit(usb_jobs_child(arg ? 3 : 2, args));
     }
-    close(channel[1]);
+    assert(!close(channel[1]));
     FIXTURE_OUTPUT(int status, waitpid(pid, &status, 0) == pid);
     EXPECT_BRANCH(code < 0,
         WIFSIGNALED(status) && WTERMSIG(status) == SIGKILL,
         WIFEXITED(status) && WEXITSTATUS(status) == code);
     ssize_t n = read(channel[0], reply, sizeof(reply));
     assert(n >= 0 && n < (ssize_t)sizeof(reply) && (n == 0) == (code != 0));
-    DRIVE_VALUE(reply[n], 0, assert(!read(channel[0], reply, 1) && !close(channel[0])));
+    assert(!memchr(reply, 0, (size_t)n));
+    DRIVE_VALUE(reply[n], 0, FINISH_HANDLE(channel[0], !read(channel[0], reply, 1)));
+}
+
+static const char *listed_id(void)
+{
+    FIXTURE_RESULT(const char *id, strstr(reply, "\"id\":\""), id);
+    id += 6;
+    return FIXTURE_REPLY(strspn(id, "0123456789abcdef") == 64 && id[64] == '"', id);
 }
 
 static void select_job(char arg[194], const char *name)
 {
     request(LIST, "0\nParts/青", 0);
-    FIXTURE_RESULT(const char *id, strstr(reply, "\"id\":\""), id && strspn(id + 6, "0123456789abcdef") == 64);
-    assert(snprintf(arg, 194, "%.64s\nParts/青/%s", id + 6, name) < 194);
+    checked_text(arg, 194, "%.64s\nParts/青/%s", listed_id(), name);
 }
 
 static void expect_full_page(const char *field, bool more)
@@ -141,14 +147,12 @@ static void check_list(void)
     request(LIST, "0\nlink", 4);
     request(LIST, "0\nParts", 0);
     assert(!strcmp(reply, "{\"files\":[{\"name\":\"青\",\"folder\":true}],\"more\":false}"));
-    FOR_EACH_TEXT(file, "usb/wifi.json","usb/notes.txt","usb/.private.gcode","usb/x\377.ufp",
+    EXPECT_EACH_TEXT(file, !unlink(file), "usb/wifi.json","usb/notes.txt","usb/.private.gcode","usb/x\377.ufp",
         "usb/home_and_center_head.gcode","usb/MOVE_BUILDPLATE_DOWN.ufp",
-        "usb/no.gcode.bak","usb/empty.gcode","usb/link","usb/link.gcode","usb/pipe.gcode")
-        assert(!unlink(file));
+        "usb/no.gcode.bak","usb/empty.gcode","usb/link","usb/link.gcode","usb/pipe.gcode");
 
     /* The touchscreen list agrees: a .ufp counts by its saved .gcode
      * name. One folder and seven ordinary names fill exactly one page. */
-    char path[160];
     FOR_FIXTURE_ROWS(i, lens, (const char *), "usb/Macro Lens Cap.ufp", "usb/Macro Lens Cap.gcode",
         "usb/part0.gcode", "usb/part1.gcode", "usb/part2.gcode", "usb/part3.gcode",
         "usb/part4.gcode", "usb/MOVE_BUILDPLATE_DOWN.ufp", "usb/move_buildplate_up.UFP",
@@ -159,9 +163,8 @@ static void check_list(void)
     REJECT_FRAGMENTS(reply, "buildplate", "BUILDPLATE", "home_and");
     EXPECT_TABLE(i, lens, !unlink(lens[i]));
 
-    for (int i = 0; i < 9; ++i) {
-        put(fixture_format(path, "usb/%d%0120d.gcode", i, 0), "G1 X1\n");
-    }
+    char names[9][160];
+    RUN_TABLE(i, names, put(fixture_format(names[i], "usb/%zu%0120d.gcode", i, 0), "G1 X1\n"));
     expect_full_page("\"name\":", true);
     EXPECT_AFTER(request(LIST, "8\n", 0), strstr(reply, "\"name\":") && strstr(reply, "],\"more\":false}"));
     EXPECT_AFTER(request(LIST, "99992\n", 0), !strcmp(reply, "{\"files\":[],\"more\":false}"));
@@ -169,6 +172,7 @@ static void check_list(void)
     /* Ten eligible names, but exactly one page after filtering. */
     put("usb/Parts/visible.gcode", "G1 X2\n");
     hidden_folder = inode("usb/Parts");
+    const char *path = names[8];
     hidden_file = inode(path);
     EXPECT_AFTER(expect_full_page("\"id\":", false), !strstr(reply, "Parts") && !strstr(reply, path + 4));
     EXPECT_AFTER(request(LIST, "8\n", 0), !strcmp(reply, "{\"files\":[],\"more\":false}"));
@@ -176,9 +180,7 @@ static void check_list(void)
     hidden_folder = hidden_file = 0;
     assert(!unlink("usb/Parts/visible.gcode"));
 
-    for (int i = 0; i < 9; ++i) {
-        EXPECT_AFTER(snprintf(path, sizeof(path), "usb/%d%0120d.gcode", i, 0), !unlink(path));
-    }
+    EXPECT_TABLE(i, names, !unlink(names[i]));
 }
 
 /* Count entries, and those in unknown folders, other than the planted
@@ -201,8 +203,7 @@ static int strays(const char *folder, char path[256], const char *job)
         if (i < sizeof(known) / sizeof(*known))
             continue;
         ++count;
-        char name[256];
-        assert(snprintf(name, sizeof(name), "%s/%s", folder, entry->d_name) < 256);
+        FIXTURE_LINE(name, 256, "%s/%s", folder, entry->d_name);
         FIXTURE_OUTPUT(struct stat st, !lstat(name, &st));
         if (S_ISDIR(st.st_mode))
             count += strays(name, path, NULL);
@@ -220,13 +221,11 @@ static void check_save(void)
     EXPECT_AFTER(select_job(arg, "gear.GCODE"), strstr(reply, "\"name\":\"gear.GCODE\",\"bytes\":6,"));
     WITH_OVERRIDE(hidden_file, inode("usb/Parts/青/gear.GCODE"), 0, request(SAVE, arg, 4));
     FOR_EACH_TEXT(folder, "usb/Parts", "usb/Parts/青") {
-        hidden_folder = inode(folder);
-        request(LIST, "0\nParts/青", 4);
+        DRIVE_VALUE(hidden_folder, inode(folder), request(LIST, "0\nParts/青", 4));
         request(SAVE, arg, 4);
     }
     hidden_folder = 0;
-    unreadable = inode("usb/Parts/青/gear.GCODE");
-    request(LIST, "0\nParts/青", 4);
+    DRIVE_VALUE(unreadable, inode("usb/Parts/青/gear.GCODE"), request(LIST, "0\nParts/青", 4));
     request(SAVE, arg, 4);
     DRIVE_VALUE(unreadable, 0, assert(fixture_missing(saved)));
     char original = arg[0];
@@ -234,8 +233,7 @@ static void check_save(void)
     char *other = fixture_text(194, "%.64s\ngear.GCODE", arg);
     put("usb/gear.GCODE", "G1 X1\n");
     request(SAVE, other, 4);
-    assert(!unlink("usb/gear.GCODE"));
-    ++disk;
+    CHECK_THEN(!unlink("usb/gear.GCODE"), ++disk);
     request(SAVE, arg, 4);
     --disk;
     WITH_OVERRIDE(foreign, true, false, request(SAVE, arg, 4));
@@ -243,8 +241,7 @@ static void check_save(void)
     request(SAVE, arg, 4);
     AFTER_OK(unlink("old"), select_job(arg, "gear.GCODE"));
     put("pending.json", "unreadable");
-    request(SAVE, arg, 3);
-    assert(!unlink("pending.json"));
+    EXPECT_AFTER(request(SAVE, arg, 3), !unlink("pending.json"));
     /* Only the Web API's reservation admits a copy. A saved print that
      * took the queue first, or a missing or foreign descriptor, is busy. */
     queue = QUEUE_ABSENT; request(SAVE, arg, 3);
@@ -279,8 +276,8 @@ static void check_save(void)
     WITH_OVERRIDE(killed, true, false, request(SAVE, arg, -1));
     char abandoned[256] = "";
     assert(strays(SPOOL, abandoned, STAGE_JOB) + strays("local", abandoned, NULL) >= 1);
-    int copy = open(abandoned, O_RDONLY | O_CLOEXEC);
-    FIXTURE_OUTPUT(struct stat st, copy >= 0 && !fstat(copy, &st) && S_ISREG(st.st_mode) && st.st_size == 6);
+    int copy = checked_fd(open(abandoned, O_RDONLY | O_CLOEXEC));
+    FIXTURE_OUTPUT(struct stat st, !fstat(copy, &st) && S_ISREG(st.st_mode) && st.st_size == 6);
     /* A copy that still holds the spool lock keeps its staging file. */
     int held = hold_exclusive(open(SPOOL, O_RDONLY | O_DIRECTORY));
     EXPECT_AFTER(request(SAVE, arg, 3), !close(held) && !fstat(copy, &st) && st.st_nlink == 1);
@@ -290,17 +287,13 @@ static void check_save(void)
     assert(strays(SPOOL, NULL, STAGE_JOB) + strays("local", NULL, NULL) == 0);
     /* A failed staging lookup is never taken for a missing file. The copy
      * refuses before it stages or publishes anything. */
-    stage_lookup_fails = true; request(SAVE, arg, 1); stage_lookup_fails = false;
+    WITH_OVERRIDE(stage_lookup_fails, true, false, request(SAVE, arg, 1));
     assert(strays(SPOOL, NULL, STAGE_JOB) + strays("local", NULL, NULL) == 0);
-    for (size_t i = 0; i < sizeof(kept) / sizeof(*kept); ++i) {
-        FILE *file = fopen(kept[i], "r");
-        assert(file && fgets(reply, sizeof(reply), file) && !strcmp(reply, "G1 X9\n") && !fclose(file));
-        assert(!unlink(kept[i]));
-    }
+    RUN_TABLE(i, kept,
+        EXPECT_AFTER(EXPECT_TEXT_EQ(read_fixture_text(kept[i], TEXT_BUFFER(reply)), "G1 X9\n"), !unlink(kept[i])));
     AFTER_OK(rmdir(SPOOL "/.upload-web123"), request(SAVE, arg, 5));
     assert(!unlink("usb/Parts/青/gear.GCODE"));
-    FILE *file = fopen(saved, "r");
-    CHECK_AND_UNLINK(saved, file && fgets(reply, sizeof(reply), file) && !strcmp(reply, "G1 X2\n") && !fclose(file));
+    CHECK_AND_UNLINK(saved, !strcmp(read_fixture_text(saved, reply, sizeof(reply)), "G1 X2\n"));
     AFTER_OK(mkdir("3D", 0700), put("3D/model.gcode", "G1 X3\n"));
     assert(!system("\"" DENEB_TEST_CMAKE "\" -E tar cf usb/Parts/青/Macro-Lens.ufp --format=zip 3D/model.gcode"));
     select_job(arg, "Macro-Lens.ufp");
@@ -313,8 +306,7 @@ static void check_root(void)
 {
     CHECK_THEN(!rmdir("usb/Parts/青") && !rmdir("usb/Parts"), put("usb/a\"b.gcode", "G1 X7\n"));
     EXPECT_AFTER(request(LIST, "0\n", 0), strstr(reply, "\"name\":\"a\\\"b.gcode\""));
-    const char *id = strstr(reply, "\"id\":\"");
-    FIXTURE_OUTPUT(char arg[194], id && snprintf(arg, sizeof(arg), "%.64s\na\"b.gcode", id + 6) < sizeof(arg));
+    char *arg = fixture_text(194, "%.64s\na\"b.gcode", listed_id());
     EXPECT_AFTER(request(SAVE, arg, 0), !strcmp(reply, "{\"saved\":true,\"name\":\"a\\\"b.gcode\"}"));
     assert(!unlink("usb/a\"b.gcode") && !unlink(DENEB_PRINT_JOB_SPOOL_DIR "/a\"b.gcode"));
     assert(!rmdir(DENEB_PRINT_JOB_SPOOL_DIR));
@@ -328,7 +320,7 @@ int main(void)
     put("receipt", "approved");
     request(LIST, "0\n", 3);
     assert(!mkdir("local", 0700) && !mkdir("usb/Parts", 0700) && !mkdir("usb/Parts/青", 0700));
-    busy = true; request(LIST, "0\n", 3); busy = false;
+    WITH_OVERRIDE(busy, true, false, request(LIST, "0\n", 3));
     check_list();
     check_save();
     check_root();

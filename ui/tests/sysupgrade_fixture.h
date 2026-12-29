@@ -5,6 +5,18 @@
 #include "../../common/tests/fixture_fd.h"
 #include "binary_fixture.h"
 
+/* The verifier and the installer must receive exactly the intended bytes.
+ * Check the stored size and ask for one extra byte to catch a growing file. */
+static bool same_bytes(const char *name, const void *bytes, size_t length)
+{
+    int fd = checked_fd(open(name, O_RDONLY | O_CLOEXEC));
+    EXPECT_FD_INFO(fd, st, st.st_size >= 0 && (uintmax_t)st.st_size == length && length < SSIZE_MAX);
+    unsigned char *copy = fixture_alloc(length + 1);
+    bool same = read(fd, copy, length + 1) == (ssize_t)length && !memcmp(copy, bytes, length);
+    free(copy);
+    return FIXTURE_REPLY(!close(fd), same);
+}
+
 /* The sysupgrade profile uses an underscore. Signed metadata uses a comma. */
 static const char printer_profile[] = "ultimaker_um2-connect";
 
@@ -24,30 +36,22 @@ static fixture_buffer_t blob;
 
 static void reset(void) { blob.size = 0; }
 
-static void set_be32(size_t offset, uint32_t value)
-{
-    unsigned char b[4] = {value >> 24, value >> 16, value >> 8, value};
-    memcpy(blob.data + offset, b, 4);
-}
-
 /* Same layout as fixture() in tools/rehearse-install-selftest.sh, with the
  * given fwtool information record. */
 static size_t payload_profile(const char *json, unsigned filesystem_padding)
 {
     static const unsigned char kernel[] = "fake";
     reset();
-    append_be32(&blob, 0x27051956U);
-    append_be32(&blob, 0);
-    append_be32(&blob, 0);
-    append_be32(&blob, 4);
-    append_be32(&blob, 0x80000000U);
-    append_be32(&blob, 0x80000000U);
-    append_be32(&blob, crc32_ieee(kernel, 4));
-    append_be32(&blob, 0x05050203U);
+    /* uImage magic, header CRC placeholder, timestamp and size,
+     * load and entry addresses, data CRC and type. */
+    FOR_FIXTURE_ROWS(i, header, (const uint32_t),
+        0x27051956U, 0, 0, sizeof(kernel) - 1,
+        0x80000000U, 0x80000000U, crc32_ieee(kernel, sizeof(kernel) - 1), 0x05050203U)
+        append_be32(&blob, header[i]);
     static const unsigned char name[32];
     append_bytes(&blob, name, sizeof(name));
-    set_be32(4, crc32_ieee(blob.data, 64));
-    append_bytes(&blob, kernel, 4);
+    store_be32(blob.data + 4, crc32_ieee(blob.data, 64));
+    append_bytes(&blob, kernel, sizeof(kernel) - 1);
     unsigned char fs[96] = "hsqs";
     fs[28] = 4;
     /* SquashFS bytes_used, little-endian. */
@@ -60,13 +64,13 @@ static size_t payload_profile(const char *json, unsigned filesystem_padding)
         append_bytes(&blob, block, sizeof(block));
     size_t info = blob.size;
     append_bytes(&blob, "\0\0\0\0\0\0\0\0", 8);
-    append_bytes(&blob, json, strlen(json));
+    append_text(&blob, json);
     size_t record = blob.size - info;
     append_bytes(&blob, "FWx0", 4);
     append_be32(&blob, 0);
     append_be32(&blob, 0x01000000U);
     append_be32(&blob, (uint32_t)record + 16);
-    set_be32(blob.size - 12, crc32_ieee(blob.data, blob.size - 16) ^ 0xffffffffU);
+    store_be32(blob.data + blob.size - 12, crc32_ieee(blob.data, blob.size - 16) ^ 0xffffffffU);
     return blob.size;
 }
 

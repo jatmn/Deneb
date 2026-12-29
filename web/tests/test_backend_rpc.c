@@ -38,8 +38,7 @@ ssize_t __wrap_sendto(int fd STUB_UNUSED, const void *buf, size_t len, int flags
     assert(!memcmp((const char *)buf + 20, tag, strlen(tag)));
     COPY_RECORD(line, (const char *)buf + header, len - (size_t)header, '\0');
     assert(sscanf(line, "slow command %u ms%n", &elapsed, &end) == 1 && elapsed >= 250);
-    assert(end > 0 && !line[end]);
-    slow_commands++;
+    CHECK_THEN(end > 0 && !line[end], slow_commands++);
     return (ssize_t)len;
 }
 #endif
@@ -100,18 +99,20 @@ static void check_preview_after(void *pub, const char *status, const char *uuid,
     expect_preview(uuid, available);
 }
 
+#define UPLOAD_UUID "11111111-2222-4333-8aaa-bbbbbbbbbbbb"
+#define UPLOAD_ID_FIELD "\"uuid\":\"" UPLOAD_UUID "\""
+
 static void test_preview_lifetime(void *pub)
 {
-    const char uuid[] = "11111111-2222-4333-8aaa-bbbbbbbbbbbb";
+    const char uuid[] = UPLOAD_UUID;
     const char job[] = "10001<{\"denebActive\":true,\"source\":\"Cura\",\"file\":\"model.gcode\","
-                       "\"uuid\":\"11111111-2222-4333-8aaa-bbbbbbbbbbbb\"}";
+                       UPLOAD_ID_FIELD "}";
     const char usb[] = "10001<{\"denebActive\":true,\"source\":\"USB\",\"file\":\"model.gcode\","
                        "\"uuid\":\"22222222-2222-4333-8aaa-bbbbbbbbbbbb\"}";
     const char idle[] = "10001<{\"denebActive\":false}";
     FIXTURE_RESULT(struct cura_preview *image, calloc(1, sizeof(*image)), image);
     SAMPLE_TEXT(*image, uuid, uuid, path, "spool/model.gcode");
-    strcpy(image->source, "Cura");
-    DRIVE_VALUE(image->tracker, 7, publish_preview(image));
+    DRIVE_TEXT(image->source, "Cura", DRIVE_VALUE(image->tracker, 7, publish_preview(image)));
     put_format(DENEB_PENDING_JOB_PATH, "w",
                "[{\"deneb_tracker\":7,\"uuid\":\"%s\",\"path\":\"%s\"}]", uuid, image->path);
     expect_preview(uuid, true);
@@ -131,8 +132,7 @@ static void test_preview_lifetime(void *pub)
     /* Even an end and a replay of the same identity in one batch must expire it. */
     assert(zmq_send(pub, idle, sizeof(idle) - 1, 0) > 0);
     EXPECT_POSITIVE(zmq_send(pub, job, sizeof(job) - 1, 0), !backend_zmq_poll() && state.native_active);
-    expect_preview(uuid, false);
-    assert(unlink("fixture-history.json") == 0);
+    EXPECT_AFTER(expect_preview(uuid, false), unlink("fixture-history.json") == 0);
 }
 
 static void test_status_continues_after_batch(void)
@@ -148,8 +148,8 @@ static void test_status_continues_after_batch(void)
     FIXTURE_OUTPUT(char frame[128], zmq_recv(pub, frame, sizeof(frame), 0) == (int)sizeof(STATUS_TOPIC));
 
     for (int i = 1; i <= MAX_STATUS_MSGS + 1; i++) {
-        int n = snprintf(frame, sizeof(frame), "10001<{\"X\":%d}", i);
-        assert(n > 0 && (size_t)n < sizeof(frame) && zmq_send(pub, frame, (size_t)n, 0) == n);
+        int n = fixture_length(frame, "10001<{\"X\":%d}", i);
+        assert(zmq_send(pub, frame, (size_t)n, 0) == n);
     }
     EXPECT_FLAG(backend_zmq_poll(), true, state.pos_x == MAX_STATUS_MSGS);
     EXPECT_RESULT(backend_zmq_poll(), 0, state.pos_x == MAX_STATUS_MSGS + 1);
@@ -175,14 +175,16 @@ static void publish_until(void *pub, const char *frame, deneb_manual_state_t man
     assert(!"status publication was not observed");
 }
 
+#define MANUAL_STATUS "10001<{\"manualId\":\"9\","
+
 /* Send a formatted status with no active manual operation. The caller
  * retains its frame bound and all fields following the common manual ID. */
 #define PUBLISH_STATUS(pub, capacity, ...) \
-    publish_until((pub), fixture_text(capacity, "10001<{\"manualId\":\"9\"," __VA_ARGS__), DENEB_MANUAL_NONE)
+    publish_until((pub), fixture_text(capacity, MANUAL_STATUS __VA_ARGS__), DENEB_MANUAL_NONE)
 
 static void publish_complete(void *pub, const char *fields, const char *extra)
 {
-    FIXTURE_LINE(frame, 256, "10001<{\"manualId\":\"9\",\"manualState\":%d%s%s%s%s}",
+    FIXTURE_LINE(frame, 256, MANUAL_STATUS "\"manualState\":%d%s%s%s%s}",
         (int)DENEB_MANUAL_COMPLETE, *fields ? "," : "", fields, *extra ? "," : "", extra);
     publish_until(pub, frame, DENEB_MANUAL_COMPLETE);
 }
@@ -210,6 +212,17 @@ static size_t read_rest(char rest[static DENEB_PRINTER_ROOT_CAP])
     return FIXTURE_REPLY(n > 0 && (size_t)n == strlen(rest), (size_t)n);
 }
 
+/* These fixtures require a fresh SSE revision and a complete polled
+ * response. Keep the first reader explicit for the cache tests. */
+#define SSE_THEN_REST(event, rest, previous, scenario) \
+    const char *event = next_event(previous, scenario); \
+    char rest[DENEB_PRINTER_ROOT_CAP]; \
+    read_rest(rest)
+#define REST_THEN_SSE(rest, event, previous) \
+    char rest[DENEB_PRINTER_ROOT_CAP]; \
+    read_rest(rest); \
+    const char *event = next_event(previous, __func__)
+
 static void test_frame_light(void *pub, uint64_t *previous)
 {
     FOR_FIXTURE_ROWS(i, samples, (static const struct {
@@ -228,9 +241,7 @@ static void test_frame_light(void *pub, uint64_t *previous)
             publish_complete(pub, samples[i].fields, "");
         else
             expire_status();
-        char rest[DENEB_PRINTER_ROOT_CAP];
-        read_rest(rest);
-        const char *event = next_event(previous, __func__);
+        REST_THEN_SSE(rest, event, previous);
         FOR_EACH_TEXT(view, rest, event + strlen("data: ")) {
             int connected, target;
             assert(!deneb_json_get_bool_value(view, "connected", &connected));
@@ -297,7 +308,7 @@ static void test_job_material(void *pub, uint64_t *previous)
 
 static void publish_manual_until(void *pub, deneb_manual_state_t manual_state)
 {
-    publish_until(pub, fixture_text(128, "10001<{\"manualId\":\"9\",\"manualState\":%d}",
+    publish_until(pub, fixture_text(128, MANUAL_STATUS "\"manualState\":%d}",
         (int)manual_state), manual_state);
 }
 
@@ -331,10 +342,10 @@ static char *get_jobs_body(void)
 static void test_jobs_after_error(void *pub)
 {
     /* A failed check releases the reservation and leaves the error on Idle. */
-    publish_until(pub, "10001<{\"manualId\":\"9\",\"req\":\"PREPARE\",\"denebActive\":true,"
+    publish_until(pub, MANUAL_STATUS "\"req\":\"PREPARE\",\"denebActive\":true,"
                   "\"file\":\"bench.gcode\",\"source\":\"Cura\","
-                  "\"uuid\":\"11111111-2222-4333-8aaa-bbbbbbbbbbbb\"}", DENEB_MANUAL_NONE);
-    publish_until(pub, "10001<{\"manualId\":\"9\",\"req\":\"Idle\",\"denebActive\":false,"
+                  UPLOAD_ID_FIELD "}", DENEB_MANUAL_NONE);
+    publish_until(pub, MANUAL_STATUS "\"req\":\"Idle\",\"denebActive\":false,"
                   "\"denebStopAllowed\":false,\"file\":\"none\",\"denebState\":\"idle\","
                   "\"denebErrorKey\":\"command_fault\"}", DENEB_MANUAL_NONE);
     char *body = get_jobs_body();
@@ -350,7 +361,7 @@ static void test_jobs_after_error(void *pub)
         bool current;
     }),
         {"\"denebActive\":false,\"denebErrorKey\":\"controller_unavailable\"", false},
-        {"\"denebActive\":false,\"uuid\":\"11111111-2222-4333-8aaa-bbbbbbbbbbbb\"", true},
+        {"\"denebActive\":false," UPLOAD_ID_FIELD, true},
         {"\"denebActive\":false,\"source\":\"USB\"", true},
         {"\"denebActive\":false,\"cloud_job_id\":\"cloud-a\"", true},
         {"\"denebActive\":false,\"file\":\"fixture.gcode\"", true},
@@ -358,8 +369,7 @@ static void test_jobs_after_error(void *pub)
         {"\"denebActive\":false,\"req\":\"Paused\"", true},
         {"\"denebActive\":true,\"denebStopAllowed\":true", true}
     ) {
-        publish_until(pub, fixture_text(256, "10001<{\"manualId\":\"9\",\"denebState\":\"error\",%s}",
-            faults[i].fields), DENEB_MANUAL_NONE);
+        PUBLISH_STATUS(pub, 256, "\"denebState\":\"error\",%s}", faults[i].fields);
         EXPECT_AFTER(body = get_jobs_body(), state.has_error);
         assert(strstr(body, faults[i].current ? "\"current\":{" : "\"current\":null"));
         EXPECT_WHEN(faults[i].current, strstr(body, "\"state\":\"error\""));
@@ -386,15 +396,15 @@ static void test_stopped_job_name(void *pub)
             PUBLISH_STATUS(pub, 320,
                 "\"req\":\"%s\","
                 "\"denebActive\":true,\"file\":\"%s\",\"source\":\"%s\","
-                "\"uuid\":\"11111111-2222-4333-8aaa-bbbbbbbbbbbb\"}",
+                UPLOAD_ID_FIELD "}",
                 step ? "ABORT" : "PREPARE", step ? cases[i].file : cases[i].job, cases[i].source);
             assert(!strcmp(state.filename, step ? cases[i].name : cases[i].job));
         }
-        EXPECT_AFTER(publish_until(pub, "10001<{\"manualId\":\"9\",\"req\":\"Idle\",\"denebActive\":false,"
+        EXPECT_AFTER(publish_until(pub, MANUAL_STATUS "\"req\":\"Idle\",\"denebActive\":false,"
                                    "\"denebStopAllowed\":false,\"file\":\"none\",\"denebState\":\"idle\"}",
                                    DENEB_MANUAL_NONE), !state.filename[0]);
-        char *body = get_jobs_body(), expected[64];
-        snprintf(expected, sizeof(expected), "\"history\":[{\"name\":\"%s\"", cases[i].name);
+        char *body = get_jobs_body();
+        FIXTURE_LINE(expected, 64, "\"history\":[{\"name\":\"%s\"", cases[i].name);
         assert(strstr(body, "\"current\":null") && strstr(body, expected));
         CHECK_THEN(strstr(body, "\"state\":\"stopped\""), free(body));
         assert(!unlink(DENEB_PRINT_HISTORY_PATH));
@@ -403,13 +413,13 @@ static void test_stopped_job_name(void *pub)
 
 static void test_plate_removal(void *pub)
 {
-    const char active[] = "10001<{\"manualId\":\"9\",\"req\":\"Printing\",\"denebActive\":true,"
-        "\"file\":\"fixture.gcode\",\"uuid\":\"11111111-2222-4333-8aaa-bbbbbbbbbbbb\","
+    const char active[] = MANUAL_STATUS "\"req\":\"Printing\",\"denebActive\":true,"
+        "\"file\":\"fixture.gcode\"," UPLOAD_ID_FIELD ","
         "\"cloud_job_id\":\"cloud-a\",\"Ttot\":120,\"Tleft\":15}";
-    const char complete[] = "10001<{\"manualId\":\"9\",\"manualState\":2,\"req\":\"Complete\","
+    const char complete[] = MANUAL_STATUS "\"manualState\":2,\"req\":\"Complete\","
         "\"denebActive\":false,\"plateId\":\"987654321\","
-        "\"plateJobUuid\":\"11111111-2222-4333-8aaa-bbbbbbbbbbbb\"}";
-    const char restored[] = "10001<{\"manualId\":\"9\",\"req\":\"Idle\",\"plateId\":\"123456789\"}";
+        "\"plateJobUuid\":\"" UPLOAD_UUID "\"}";
+    const char restored[] = MANUAL_STATUS "\"req\":\"Idle\",\"plateId\":\"123456789\"}";
     deneb_print_job_summary_t job;
     publish_manual_until(pub, DENEB_MANUAL_COMPLETE);
     publish_until(pub, active, DENEB_MANUAL_NONE);
@@ -430,7 +440,7 @@ static void test_plate_removal(void *pub)
     EXPECT_AFTER(publish_until(pub, restored, DENEB_MANUAL_NONE), !backend_zmq_get_cleanup_job(&job));
     assert(!strcmp(backend_zmq_get_client_status_label(), "printing"));
     /* The print service has started again and still ends the last moves. */
-    publish_until(pub, "10001<{\"manualId\":\"9\",\"manualState\":2,\"req\":\"STARTING\","
+    publish_until(pub, MANUAL_STATUS "\"manualState\":2,\"req\":\"STARTING\","
         "\"denebActive\":false,\"plateId\":\"123456789\"}", DENEB_MANUAL_COMPLETE);
     assert(!strcmp(backend_zmq_get_status_label(), "pre_print"));
     assert(!strcmp(backend_zmq_get_client_status_label(), "pre_print"));
@@ -460,12 +470,12 @@ static void test_plate_removal(void *pub)
         publish_until(pub, active, DENEB_MANUAL_NONE);
         PUBLISH_STATUS(pub, 512,
             "\"req\":\"ABORT\",\"denebActive\":true,"
-            "\"uuid\":\"11111111-2222-4333-8aaa-bbbbbbbbbbbb\",\"Ttot\":%d,\"Tleft\":0%s}",
+            UPLOAD_ID_FIELD ",\"Ttot\":%d,\"Tleft\":0%s}",
             stops[i].total, reason);
         assert(state.time_total == stops[i].total && state.time_left == 0);
-        fixture_format(frame, "10001<{\"manualId\":\"9\",\"manualState\":2,\"req\":\"Idle\","
+        fixture_format(frame, MANUAL_STATUS "\"manualState\":2,\"req\":\"Idle\","
                               "\"denebActive\":false,\"plateId\":\"987654321\","
-                              "\"plateJobUuid\":\"11111111-2222-4333-8aaa-bbbbbbbbbbbb\"%s}", reason);
+                              "\"plateJobUuid\":\"" UPLOAD_UUID "\"%s}", reason);
         for (int delivery = 0; delivery < (key ? 2 : 1); ++delivery) {
             publish_until(pub, frame, DENEB_MANUAL_COMPLETE);
             if (key) {
@@ -489,7 +499,7 @@ static void test_plate_removal(void *pub)
     }
     /* A completed job after a gap may belong to another request. */
     publish_until(pub, active, DENEB_MANUAL_NONE);
-    publish_until(pub, "10001<{\"manualId\":\"9\",\"manualState\":2,\"req\":\"Complete\","
+    publish_until(pub, MANUAL_STATUS "\"manualState\":2,\"req\":\"Complete\","
         "\"denebActive\":false,\"plateId\":\"123456789\","
         "\"plateJobUuid\":\"22222222-2222-4333-8aaa-bbbbbbbbbbbb\"}", DENEB_MANUAL_COMPLETE);
     EXPECT_RESULT(backend_zmq_get_cleanup_job(&job), 0, !strcmp(backend_zmq_get_client_status_label(), "printing"));
@@ -525,8 +535,7 @@ static void expect_part_routes(bool nozzle, bool bed)
     READ_STATUS_SNAPSHOT(response);
     for (size_t i = 0; i < 2; ++i) {
         CHECK_THEN(formats[i](&response, part, sizeof(part)) > 0, expect_missing_flags(part, nozzle, false));
-        assert(deneb_printer_status_response_format_um_hotend(&response, (int)i, part,
-                                                              sizeof(part)) > 0);
+        assert(deneb_printer_status_response_format_um_hotend(&response, (int)i, TEXT_BUFFER(part)) > 0);
         expect_missing_flags(part, nozzle, false);
     }
 }
@@ -534,10 +543,11 @@ static void expect_part_routes(bool nozzle, bool bed)
 static void test_missing_readings(void *pub, uint64_t *previous)
 {
     /* Only availability changes. The numeric placeholders stay zero. */
-    static const struct {
+    const char *temps = "\"received_faults\":[1],\"headTcur\":0,\"bedTcur\":0";
+    FOR_FIXTURE_ROWS(i, samples, (static const struct {
         const char *fields;
         bool nozzle, bed;
-    } samples[] = {
+    }),
         {"", false, false},
         {"\"headMissing\":true", true, false},
         {"\"headMissing\":true,\"bedMissing\":true", true, true},
@@ -545,15 +555,13 @@ static void test_missing_readings(void *pub, uint64_t *previous)
         {"", false, false},
         {"\"denebErrorKey\":\"controller_unavailable\"", true, true},
         {"", false, false}
-    };
-    const char *temps = "\"received_faults\":[1],\"headTcur\":0,\"bedTcur\":0";
-    for (size_t i = 0; i < sizeof(samples) / sizeof(samples[0]); ++i) {
+    ) {
         char rest[DENEB_PRINTER_ROOT_CAP];
         bool nozzle = samples[i].nozzle, bed = samples[i].bed;
         publish_complete(pub, temps, samples[i].fields);
         READ_STATUS_SNAPSHOT(response);
         response.profile.nozzle_id = "0.4";
-        assert(deneb_printer_status_response_format_um_root(&response, rest, sizeof(rest)) > 0);
+        assert(deneb_printer_status_response_format_um_root(&response, TEXT_BUFFER(rest)) > 0);
         EXPECT_FRAGMENTS(rest, "\"bed\":{\"temperature\":{\"current\":0.0,",
             "\"hotend\":{\"id\":\"0.4\",\"serial\":\"\",\"temperature\":{\"current\":0.0,");
         expect_missing_flags(next_event(previous, __func__), nozzle, bed);
@@ -590,7 +598,7 @@ static void test_job_warning(void *pub, uint64_t *previous)
         publish_complete(pub, "\"req\":\"PREPARE\"", samples[i].fields);
         const char *event = next_event(previous, __func__);
         READ_STATUS_SNAPSHOT(response);
-        int n = deneb_printer_status_response_format_um_root(&response, rest, sizeof(rest));
+        int n = deneb_printer_status_response_format_um_root(&response, TEXT_BUFFER(rest));
         assert(n > 0 && (size_t)n == strlen(rest));
         FOR_EACH_TEXT(view, event + strlen("data: "), rest)
             expect_string(view, "job_warning", 128, samples[i].visible ? state.job_warning : NULL);
@@ -615,11 +623,11 @@ static void test_long_status_event(void *pub, uint64_t *previous)
     char file_json[256], firmware_json[128], machine_json[32];
     memset(filename, '"', sizeof(filename) - sizeof(".gcode"));
     memcpy(filename + sizeof(filename) - sizeof(".gcode"), ".gcode", sizeof(".gcode"));
-    fill_quotes(firmware, sizeof(firmware));
-    fill_quotes(machine, sizeof(machine));
-    deneb_json_escape_string(filename, file_json, sizeof(file_json));
-    deneb_json_escape_string(firmware, firmware_json, sizeof(firmware_json));
-    deneb_json_escape_string(machine, machine_json, sizeof(machine_json));
+    fill_quotes(TEXT_BUFFER(firmware));
+    fill_quotes(TEXT_BUFFER(machine));
+    deneb_json_escape_string(filename, TEXT_BUFFER(file_json));
+    deneb_json_escape_string(firmware, TEXT_BUFFER(firmware_json));
+    deneb_json_escape_string(machine, TEXT_BUFFER(machine_json));
 
     FIXTURE_LINE(frame, 1536,
         "10001<{\"file\":\"%s\",\"firmware\":\"%s\",\"machineType\":\"%s\","
@@ -647,7 +655,7 @@ static void test_long_status_event(void *pub, uint64_t *previous)
     READ_STATUS_SNAPSHOT(response);
     response.profile.material_guid = DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID;
     char rest[DENEB_PRINTER_ROOT_CAP];
-    int bytes = deneb_printer_status_response_format_um_root(&response, rest, sizeof(rest));
+    int bytes = deneb_printer_status_response_format_um_root(&response, TEXT_BUFFER(rest));
     assert(bytes >= 2048 && (size_t)bytes == strlen(rest));
     EXPECT_FRAGMENTS(rest, "\"nozzle_temp_missing\":true,", "\"bed_temp_missing\":true,");
     expect_string(rest, "error_detail", 128, filename);
@@ -661,10 +669,8 @@ static void check_notice(void *pub, uint64_t *previous, const char *active, cons
                          const char *hint, const char *expected)
 {
     for (unsigned i = 0; i < 4; ++i) {
-        char rest[DENEB_PRINTER_ROOT_CAP];
         publish_complete(pub, i == 3 ? idle : active, i & 1 ? hint : "");
-        const char *event = next_event(previous, hint);
-        read_rest(rest);
+        SSE_THEN_REST(event, rest, previous, hint);
         bool in_event = strstr(event, expected) != NULL;
         bool in_rest = strstr(rest, expected) != NULL;
         FAIL_FIXTURE_IF(in_event != (i == 1) || in_rest != (i == 1),
@@ -677,7 +683,7 @@ static void check_notice(void *pub, uint64_t *previous, const char *active, cons
 static void check_cluster_job(void *pub, const char *req, const char *extra, const char *expected)
 {
     publish_until(pub, fixture_text(256,
-        "10001<{\"manualId\":\"9\",\"manualState\":%d,\"req\":\"%s\","
+        MANUAL_STATUS "\"manualState\":%d,\"req\":\"%s\","
         "\"denebActive\":%s,\"file\":\"same.gcode\"%s}", (int)DENEB_MANUAL_COMPLETE,
         req, expected ? "true" : "false", extra), DENEB_MANUAL_COMPLETE);
     deneb_print_job_summary_t job, plain;
@@ -689,8 +695,8 @@ static void check_cluster_job(void *pub, const char *req, const char *extra, con
         return;
     assert(!strcmp(plain.state, strcmp(expected, "paused") ? "printing" : "paused"));
     assert(deneb_print_job_summary_format_cluster_active_response(&job, "11111111-2222-4333-8aaa-bbbbbbbbbbbb",
-                                                                  "2026-01-01T00:00:00.000Z", json, sizeof(json)) > 0);
-    EXPECT_AFTER(snprintf(field, sizeof(field), "\"status\":\"%s\"", expected), strstr(json, field));
+                                                                  "2026-01-01T00:00:00.000Z", TEXT_BUFFER(json)) > 0);
+    EXPECT_AFTER(fixture_format(field, "\"status\":\"%s\"", expected), strstr(json, field));
 }
 
 static void test_cluster_job_states(void *pub)
@@ -708,13 +714,12 @@ static void test_job_run(void *pub, uint64_t *previous)
     /* A reprint of the same paused file differs only by its run ID. Both
      * interfaces carry it exactly, and a run change alone is an update. */
     FOR_EACH_TEXT(run, "18446744073709551615", "18446744073709551614", NULL) {
-        char extra[48] = "", rest[DENEB_PRINTER_ROOT_CAP], expected[48];
-        if (run) snprintf(extra, sizeof(extra), "\"jobRun\":\"%s\"", run);
+        char extra[48] = "";
+        if (run) fixture_format(extra, "\"jobRun\":\"%s\"", run);
         publish_complete(pub, "\"req\":\"" DENEB_PRINT_REQ_PAUSED "\",\"file\":\"same.gcode\"", extra);
-        const char *event = next_event(previous, __func__);
-        read_rest(rest);
+        SSE_THEN_REST(event, rest, previous, __func__);
         if (run) {
-            snprintf(expected, sizeof(expected), "\"job_run\":\"%s\",", run);
+            FIXTURE_LINE(expected, 48, "\"job_run\":\"%s\",", run);
             assert(strstr(event, expected) && strstr(rest, expected));
         } else {
             assert(!strstr(event, "job_run") && !strstr(rest, "job_run"));
@@ -730,11 +735,11 @@ static void test_worst_case_status_event(void)
     deneb_print_backend_route_t saved_route = backend_route;
     char url[256] = "", route[256], event[STATUS_EVENT_CAP];
 
-    fill_quotes(state.filename, sizeof(state.filename));
-    fill_quotes(state.firmware, sizeof(state.firmware));
-    fill_quotes(state.machine_type, sizeof(state.machine_type));
+    fill_quotes(TEXT_BUFFER(state.filename));
+    fill_quotes(TEXT_BUFFER(state.firmware));
+    fill_quotes(TEXT_BUFFER(state.machine_type));
     state.nozzle_temp_cur = state.nozzle_temp_set = -FLT_MAX;
-    fill_quotes(state.job_material, sizeof(state.job_material));
+    fill_quotes(TEXT_BUFFER(state.job_material));
     state.bed_temp_cur = state.bed_temp_set = state.topcap_temp_cur = -FLT_MAX;
     state.pos_x = state.pos_y = state.pos_z = state.progress = -FLT_MAX;
     state.nozzle_temp_missing = state.bed_temp_missing = state.print_interrupted = true;
@@ -746,7 +751,7 @@ static void test_worst_case_status_event(void)
      * ("complete" + "true") is as long as any other identity state. */
     state.is_printing = false;
     state.has_native_active = state.native_active = true;
-    snprintf(state.current_req, sizeof(state.current_req), "%s", DENEB_PRINT_REQ_PREPARE);
+    fixture_format(state.current_req, "%s", DENEB_PRINT_REQ_PREPARE);
     state.has_error = state.is_paused = state.topcap_present = false;
     /* One byte short must preserve the core object. An exact fit must
      * include all 39 escaped bytes, the closing brace and the terminator. */
@@ -761,9 +766,9 @@ static void test_worst_case_status_event(void)
     /* Pad the route URL until the route fields fill their 255-byte buffer. */
     backend_route.status_url = url;
     backend_route.command_url = "";
-    int base = deneb_print_backend_route_json_fields(&backend_route, route, sizeof(route));
+    int base = deneb_print_backend_route_json_fields(&backend_route, TEXT_BUFFER(route));
     CHECK_THEN(base > 0 && base < 255, memset(url, 'u', (size_t)(255 - base)));
-    assert(deneb_print_backend_route_json_fields(&backend_route, route, sizeof(route)) == 255);
+    assert(deneb_print_backend_route_json_fields(&backend_route, TEXT_BUFFER(route)) == 255);
 
     ++status_revision;
     const char *wire = checked_event(NULL, false, __func__);
@@ -772,7 +777,7 @@ static void test_worst_case_status_event(void)
     }
 
     assert(!strcmp(backend_zmq_get_status_label(), DENEB_PRINT_PHASE_NAME_PRE_PRINT));
-    fill_quotes(state.job_warning, sizeof(state.job_warning));
+    fill_quotes(TEXT_BUFFER(state.job_warning));
     size_t len = serialize_status_event(event);
     EXPECT_FLAG(len > 0 && len == strlen(event), true, !strcmp(event + len - 3, "}\n\n"));
     if (strstr(event, "\"job_warning\"")) {
@@ -786,11 +791,9 @@ static void test_worst_case_status_event(void)
     EXPECT_FLAG(strstr(event, "\"print_interrupted\":true,"), true, !strstr(event, "\"diagnostics\""));
     state.has_error = true;
     printer_state_t previous = state;
-    EXPECT_AFTER(fill_quotes(state.error_detail, sizeof(state.error_detail)), status_fields_changed(&previous));
-    previous = state;
-    EXPECT_AFTER(fill_quotes(state.error_key, sizeof(state.error_key)), status_fields_changed(&previous));
-    previous = state;
-    EXPECT_AFTER(fill_quotes(state.error_category, sizeof(state.error_category)), status_fields_changed(&previous));
+    EXPECT_AFTER(fill_quotes(TEXT_BUFFER(state.error_detail)), status_fields_changed(&previous));
+    EXPECT_INPUT(previous, state, fill_quotes(TEXT_BUFFER(state.error_key)), status_fields_changed(&previous));
+    EXPECT_INPUT(previous, state, fill_quotes(TEXT_BUFFER(state.error_category)), status_fields_changed(&previous));
     assert(!status_fields_changed(&state));
     EXPECT_AFTER(len = serialize_status_event(event), len > 0 && len == strlen(event));
     expect_string(event + strlen("data: "), "error_detail", sizeof(state.error_detail), state.error_detail);
@@ -798,25 +801,22 @@ static void test_worst_case_status_event(void)
     char rest[DENEB_PRINTER_ROOT_CAP];
     backend_zmq_get_printer_status_response(&response);
     response.profile.material_guid = DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID;
-    assert(deneb_printer_status_response_format_um_root(&response, rest, sizeof(rest)) > 0);
-    assert(strstr(rest, "\"job_run\":\"18446744073709551615\","));
-    state = saved;
+    assert(deneb_printer_status_response_format_um_root(&response, TEXT_BUFFER(rest)) > 0);
+    CHECK_THEN(strstr(rest, "\"job_run\":\"18446744073709551615\","), state = saved);
     backend_route = saved_route;
 }
 
 static void test_file_refusal(void *pub, uint64_t *previous)
 {
     FOR_EACH_TEXT(id, "18446744073709551615", "18446744073709551614") {
-        char rest[DENEB_PRINTER_ROOT_CAP], expected[48];
         PUBLISH_STATUS(pub, 384,
             "\"manualState\":0,\"denebState\":\"idle\","
             "\"denebActive\":false,\"denebStopAllowed\":false,\"req\":\"Idle\","
             "\"denebErrorKey\":\"command_fault\",\"denebErrorCategory\":\"command\","
             "\"denebErrorDetail\":\"Line 5\",\"received_faults\":[],\"fileRefusalId\":\"%s\"}",
             id);
-        const char *event = next_event(previous, __func__);
-        read_rest(rest);
-        snprintf(expected, sizeof(expected), "\"file_refusal_id\":\"%s\"", id);
+        SSE_THEN_REST(event, rest, previous, __func__);
+        FIXTURE_LINE(expected, 48, "\"file_refusal_id\":\"%s\"", id);
         assert(strstr(event, expected) && strstr(rest, expected));
     }
     expire_status();
@@ -840,11 +840,9 @@ static void test_controller_identity(void *pub, uint64_t *previous)
         {"\"firmware\":\"\",\"machineType\":\"\",\"pcbId\":0,\"pcbIdValid\":false",
          "", "", "\"pcb_id\":0,\"pcb_id_valid\":false,", "unknown"},
     ) {
-        char rest[DENEB_PRINTER_ROOT_CAP], expected[64];
         publish_complete(pub, samples[i].fields, "");
-        const char *event = next_event(previous, __func__);
-        read_rest(rest);
-        snprintf(expected, sizeof(expected), "\"controller_identity\":\"%s\",", samples[i].state);
+        SSE_THEN_REST(event, rest, previous, __func__);
+        FIXTURE_LINE(expected, 64, "\"controller_identity\":\"%s\",", samples[i].state);
         FOR_EACH_TEXT(view, event + strlen("data: "), rest) {
             expect_string(view, "firmware", 64, samples[i].firmware);
             expect_string(view, "machine_type", 64, samples[i].machine);
@@ -872,7 +870,6 @@ static void test_policy_retry(void *pub, uint64_t *previous)
         {"\"received_faults\":[],\"policyRefused\":true,\"plateId\":\"7\"", 0, 0},
         {"\"received_faults\":[],\"policyRefused\":true", 1, 0}
     ) {
-        char rest[DENEB_PRINTER_ROOT_CAP];
         const char *category = cases[i].category ? cases[i].category : "command";
         PUBLISH_STATUS(pub, 512,
             "\"req\":\"Idle\","
@@ -882,8 +879,7 @@ static void test_policy_retry(void *pub, uint64_t *previous)
             category, category, cases[i].fields, cases[i].active ? "true" : "false");
         EXPECT_RESULT(backend_zmq_print_start_allowed(), cases[i].allowed, !backend_zmq_manual_action_allowed());
         EXPECT_WHEN(cases[i].allowed, !backend_zmq_has_active_job());
-        read_rest(rest);
-        const char *event = next_event(previous, __func__);
+        REST_THEN_SSE(rest, event, previous);
         FOR_EACH_TEXT(view, event, rest) {
             assert(strstr(view, "\"has_error\":true"));
             EXPECT_FLAG(strstr(view, "\"error_detail\":\"job policy refused G28 on line 3\""), true,
@@ -894,15 +890,12 @@ static void test_policy_retry(void *pub, uint64_t *previous)
 
 static void test_plate_status(void *pub, uint64_t *previous)
 {
-    const char *frames[] = {
-        "10001<{\"manualId\":\"9\",\"plateId\":\"9845478210356722955\"}",
+    FOR_FIXTURE_ROWS(i, frames, (const char *),
+        MANUAL_STATUS "\"plateId\":\"9845478210356722955\"}",
         "10001<{\"manualId\":\"9\"}"
-    };
-    for (unsigned i = 0; i < 2; i++) {
+    ) {
         EXPECT_AFTER(publish_until(pub, frames[i], DENEB_MANUAL_NONE), backend_zmq_print_start_allowed() == (int)i);
-        char rest[DENEB_PRINTER_ROOT_CAP];
-        read_rest(rest);
-        const char *event = next_event(previous, __func__);
+        REST_THEN_SSE(rest, event, previous);
         const char *flag = i ? "\"plate_waiting\":false" : "\"plate_waiting\":true";
         assert(strstr(event, flag) && strstr(rest, flag));
         assert(!strstr(event, "9845478210356722955") && !strstr(rest, "9845478210356722955"));
@@ -917,7 +910,7 @@ static void check_fault_help(const char *er, const char *advice)
     char event[STATUS_EVENT_CAP], rest[DENEB_PRINTER_ROOT_CAP];
     READ_STATUS_SNAPSHOT(response);
     assert(serialize_status_event(event));
-    assert(deneb_printer_status_response_format_um_root(&response, rest, sizeof(rest)) > 0);
+    assert(deneb_printer_status_response_format_um_root(&response, TEXT_BUFFER(rest)) > 0);
     FOR_EACH_TEXT(view, event + strlen("data: "), rest) {
         EXPECT_FLAG(!strstr(view, "\"error_advice\":"), !advice, !strstr(view, "\"error_code\":") == !er);
         if (advice)
@@ -929,9 +922,9 @@ static void check_fault_help(const char *er, const char *advice)
 
 static void test_fault_help(void *pub)
 {
-    static const struct {
+    FOR_FIXTURE_ROWS(i, reports, (static const struct {
         const char *key, *category, *detail, *er, *advice;
-    } reports[] = {
+    }),
         {"thermal_fault", "thermal", "Error:EXTRUDER_MAXTEMP_ERROR:0", "ER201", "nozzle"},
         {"serial_fault", "serial", "Error:SERIAL_INPUT_TIMEOUT", "ER207", "serial"},
         {"thermal_fault", "thermal", "Error:EXTRUDER_MAXTEMP_ERROR:1", NULL, "thermal"},
@@ -946,8 +939,7 @@ static void test_fault_help(void *pub)
         {"job_unreadable", "storage", "job stream read failed", NULL, "storage"},
         {"marlin_fault", "firmware", "Error:unknown stop", NULL, "firmware"},
         {"new_fault", "new", "", NULL, "other"},
-    };
-    for (size_t i = 0; i < sizeof(reports) / sizeof(reports[0]); ++i) {
+    ) {
         PUBLISH_STATUS(pub, 384,
             "\"manualState\":0,"
             "\"denebErrorKey\":\"%s\",\"denebErrorCategory\":\"%s\",\"denebErrorDetail\":\"%s\"}",
@@ -962,9 +954,12 @@ static void test_fault_help(void *pub)
  * enforces, from the real status subscription path. */
 static void test_cluster_faults(void *pub)
 {
-    static const struct {
+    const char *pattern = MANUAL_STATUS "\"manualState\":0,"
+        "\"denebErrorKey\":\"%s\",\"denebErrorDetail\":\"Error: %s: private\"}";
+    char frame[256], previous[37] = "";
+    FOR_FIXTURE_ROWS(i, reports, (static const struct {
         const char *key, *detail, *code, *er;
-    } reports[] = {
+    }),
         {"thermal_fault", "EXTRUDER_MINTEMP_ERROR:0", "UM2C_EXTRUDER_TEMP_ERROR", "ER201"},
         {"thermal_fault", "HEATER_ERROR:0", "UM2C_HEATER_ERROR", "ER202"},
         {"thermal_fault", "BED_MAXTEMP_ERROR", "UM2C_BED_MAXTEMP_ERROR", "ER203"},
@@ -976,11 +971,7 @@ static void test_cluster_faults(void *pub)
         {"marlin_fault", "PCB INIT: POWERFAIL", "UM2C_PCB_INIT", "ER209"},
         {"marlin_fault", "24V power check failed", "UM2C_POWER_CHECK_FAILED", "ER210"},
         {"marlin_fault", "I2C_BED_COMM_ERROR", "UM2C_I2C_BED_COMM_ERROR", "ER211"},
-    };
-    const char *pattern = "10001<{\"manualId\":\"9\",\"manualState\":0,"
-                          "\"denebErrorKey\":\"%s\",\"denebErrorDetail\":\"Error: %s: private\"}";
-    char frame[256], previous[37] = "";
-    for (size_t i = 0; i < sizeof(reports) / sizeof(reports[0]); ++i) {
+    ) {
         publish_until(pub, fixture_format(frame, pattern, reports[i].key, reports[i].detail), DENEB_MANUAL_NONE);
         const backend_cluster_fault_t *fault = backend_zmq_get_cluster_fault();
         assert(fault && !strcmp(fault->code, reports[i].code));
@@ -995,9 +986,9 @@ static void test_cluster_faults(void *pub)
     EXPECT_AFTER(publish_manual_until(pub, DENEB_MANUAL_NONE), !backend_zmq_get_cluster_fault());
     EXPECT_AFTER(publish_until(pub, frame, DENEB_MANUAL_NONE), strcmp(backend_zmq_get_cluster_fault()->uuid, previous));
     EXPECT_AFTER(expire_status(), !backend_zmq_get_cluster_fault());
-    snprintf(frame, sizeof(frame), pattern, "command_fault", "BED_MAXTEMP_ERROR");
+    fixture_format(frame, pattern, "command_fault", "BED_MAXTEMP_ERROR");
     EXPECT_AFTER(publish_until(pub, frame, DENEB_MANUAL_NONE), !backend_zmq_get_cluster_fault());
-    snprintf(frame, sizeof(frame), pattern, "thermal_fault", "BED_MAXTEMP_ERROR_EXTRA");
+    fixture_format(frame, pattern, "thermal_fault", "BED_MAXTEMP_ERROR_EXTRA");
     EXPECT_AFTER(publish_until(pub, frame, DENEB_MANUAL_NONE), !backend_zmq_get_cluster_fault());
 }
 
@@ -1304,8 +1295,7 @@ int main(void)
     void *responder = zmq_socket(zmq_ctx, ZMQ_REP);
     assert(publisher && zmq_bind(publisher, backend_route.status_url) == 0);
     assert(responder && zmq_bind(responder, backend_route.command_url) == 0);
-    deneb_printer_status_response_t startup;
-    backend_zmq_get_printer_status_response(&startup);
+    READ_STATUS_SNAPSHOT(startup);
     assert(!startup.connected && !startup.manual_action_allowed && !strcmp(startup.status_label, "offline"));
     const char *event = checked_event(NULL, false, __func__);
     assert(strstr(event, "\"connected\":false") && strstr(event, "\"status\":\"offline\""));
@@ -1353,7 +1343,7 @@ int main(void)
      * repeat must not consume the second reply, but the later Stop must. */
     deneb_print_stop_guard_init(&stop_guard, STOP_INFLIGHT_MS);
     state.is_printing = true;
-    snprintf(state.uuid, sizeof(state.uuid), "11111111-2222-4333-8aaa-bbbbbbbbbbbb");
+    fixture_format(state.uuid, "11111111-2222-4333-8aaa-bbbbbbbbbbbb");
     assert(deneb_status_state_has_print_context(&state));
     assert(backend_zmq_stop_print(state.uuid) == 0);
     assert(backend_zmq_stop_print(NULL) == 0);

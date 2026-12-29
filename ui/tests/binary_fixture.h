@@ -4,6 +4,13 @@
 
 #include "../../common/tests/fixture_host.h"
 #include <stddef.h>
+#include <arpa/inet.h>
+
+/* The update screens and the classifier use stand-ins for usign.
+ * tools/check-image-update-selftest.sh verifies signatures with OpenSSL
+ * and compares with real usign when DENEB_USIGN names its executable. */
+static const char trusted_key[] = "untrusted comment: test key\n"
+                                  "RWQxMjM0NTY3OGtra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tr\n";
 
 /* PNG chunks and firmware records are built independently of the readers.
  * Reallocation must preserve earlier bytes referenced by offset. */
@@ -18,17 +25,27 @@ static inline void append_bytes(fixture_buffer_t *b, const void *p, size_t n)
         return;
     assert(n <= SIZE_MAX / 2 && b->size <= SIZE_MAX / 2 - n);
     if (b->size + n > b->cap) {
-        b->cap = (b->size + n) * 2;
-        EXPECT_AFTER(b->data = realloc(b->data, b->cap), b->data);
+        EXPECT_INPUT(b->cap, (b->size + n) * 2, b->data = realloc(b->data, b->cap), b->data);
     }
     memcpy(b->data + b->size, p, n);
     b->size += n;
 }
 
-static inline void append_be32(fixture_buffer_t *b, uint32_t v)
+static inline void store_be32(unsigned char *out, uint32_t value)
 {
-    unsigned char p[4] = { v >> 24, v >> 16, v >> 8, v };
-    append_bytes(b, p, 4);
+    uint32_t encoded = htonl(value);
+    memcpy(out, &encoded, sizeof(encoded));
+}
+
+static inline void append_be32(fixture_buffer_t *b, uint32_t value)
+{
+    uint32_t encoded = htonl(value);
+    append_bytes(b, &encoded, sizeof(encoded));
+}
+
+static inline void add_entry(const char *path)
+{
+    assert(!close(open(path, O_CREAT | O_EXCL | O_WRONLY, 0600)));
 }
 
 /* Fill [first, limit) with identical jobs or update candidates. Use the
@@ -84,12 +101,21 @@ static inline uint32_t crc32_ieee(const unsigned char *p, size_t length)
     return crc ^ 0xffffffffU;
 }
 
-static inline char *fixture_base64(const unsigned char *p, size_t n)
+static inline void append_text(fixture_buffer_t *b, const char *text)
+{
+    append_bytes(b, text, strlen(text));
+}
+
+/* Thumbnail comments and PEM allow different prefixes, wraps and line endings.
+ * An intentionally invalid width may even split an encoded quartet. */
+static inline void append_base64(fixture_buffer_t *b, const unsigned char *p, size_t n,
+                                 size_t width, const char *prefix, const char *eol)
 {
     static const char alphabet[] =
         "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    char *out = malloc((n + 2) / 3 * 4 + 1), *o = out;
-    assert(out);
+    assert(width && n <= (SIZE_MAX / 4) * 3);
+    size_t length = (n + 2) / 3 * 4;
+    char *out = fixture_alloc(length + 1), *o = out;
     for (size_t i = 0; i < n; i += 3) {
         uint32_t v = (uint32_t)p[i] << 16 | (i + 1 < n ? (uint32_t)p[i + 1] << 8 : 0) |
                      (i + 2 < n ? p[i + 2] : 0);
@@ -98,7 +124,13 @@ static inline char *fixture_base64(const unsigned char *p, size_t n)
         *o++ = i + 1 < n ? alphabet[v >> 6 & 63] : '=';
         *o++ = i + 2 < n ? alphabet[v & 63] : '=';
     }
-    DRIVE_VALUE(*o, '\0', return out);
+    DRIVE_VALUE(*o, '\0', assert(strlen(out) == length));
+    for (size_t i = 0; i < length; i += width) {
+        append_text(b, prefix);
+        append_bytes(b, out + i, length - i < width ? length - i : width);
+        append_text(b, eol);
+    }
+    free(out);
 }
 
 #endif

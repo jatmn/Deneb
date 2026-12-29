@@ -4,14 +4,11 @@
  * the print itself: each job line must start and end at the same place, with
  * the same filament and speed, as in a run without a pause. */
 #include "connect_arc.h"
-#include "crc.h"
 #include "service_fixture.h"
 #include "motion_policy.h"
 #include "position_tracker.h"
-#include "print_profile.h"
 
 #include <math.h>
-#include <sys/socket.h>
 
 enum { X, Y, Z, E };
 #define UUID "11111111-2222-4333-8444-555555555555"
@@ -24,7 +21,7 @@ static float nozzle_ratio = 1; /* of the set nozzle size to 0.4 mm */
 float __wrap_deneb_print_profile_nozzle_ratio(void) { return nozzle_ratio; }
 
 typedef struct {
-    char command[96];
+    fake_command_t command;
     float from[4], to[4]; /* millimetres on the machine, E as fed filament */
     float feedrate;
 } trace_t;
@@ -44,7 +41,7 @@ static struct {
     int job_lines;
     bool paused; /* set by the test while no job line may arrive */
     int received; /* commands since the pause began */
-    char moves[32][96];
+    fake_command_t moves[32];
     int move_count, stop_count;
     char log[8192]; /* all commands outside a pause, but not the status polls */
     int shutdown; /* how much of the shutdown after a fault has arrived */
@@ -110,12 +107,14 @@ static void move(const char *line)
     if (!c.paused) {
         assert(c.job_lines < LINES);
         trace_t *t = &c.job[c.job_lines++];
-        snprintf(t->command, sizeof(t->command), "%s", line);
+        fixture_format(t->command, "%s", line);
         memcpy(t->from, from, sizeof(from));
         memcpy(t->to, to, sizeof(to));
         DRIVE_VALUE(t->feedrate, c.feedrate, return);
     }
-    CHECK_THEN(c.move_count < 32, snprintf(c.moves[c.move_count++], sizeof(c.moves[0]), "%s", line));
+    assert(c.move_count < 32);
+    fixture_format(c.moves[c.move_count], "%s", line);
+    c.move_count++;
     SAMPLE_WHEN((from[X] != to[X] || from[Y] != to[Y]) && to[Z] < c.lowest_travel, c.lowest_travel, to[Z]);
     assert(from[Z] == to[Z] || (from[X] == to[X] && from[Y] == to[Y]));
     assert(c.filament <= c.most_filament + 0.001f);
@@ -198,8 +197,7 @@ static void execute(const char *line, char *reply, size_t size)
                  c.bed, c.bed_target);
     } else if (!strcmp(line, "M114")) {
         bool shift = c.shift_position < 0 || (c.shift_position && c.received == c.shift_position);
-        if (c.shift_position < 0)
-            c.shift_position = 0;
+        SAMPLE_WHEN(c.shift_position < 0, c.shift_position, 0);
         if (c.garble_position && c.received == c.garble_position)
             snprintf(reply, size, "X:%.2f Y:abc\n", c.logical[X]);
         else
@@ -208,15 +206,13 @@ static void execute(const char *line, char *reply, size_t size)
                      c.planned[X], c.planned[Y], c.planned[Z]);
     } else if (!strcmp(line, "M84")) {
         c.released = true;
-    } else if (!strcmp(line, "M401")) {
-        c.stop_count++;
-    }
+    } else ADVANCE_WHEN(!strcmp(line, "M401"), c.stop_count, 1);
 }
 
 static void answer(char code, uint8_t sequence)
 {
-    FIXTURE_LINE(packet, 16, "%c%02X%02X", code, sequence, 15);
-    snprintf(packet + 5, sizeof(packet) - 5, "%02X\n", deneb_crc8((const uint8_t *)packet, 5));
+    char packet[9];
+    format_sync_line(code, sequence, 15, packet);
     assert(write(c.fd, packet, 8) == 8);
 }
 
@@ -310,7 +306,7 @@ static void send_job(const char *targets, const char *job)
     char frame[256], reply[256];
     int fd = mkstemps(path, 6);
     assert(fd >= 0 && write(fd, job, strlen(job)) == (ssize_t)strlen(job) && !close(fd));
-    snprintf(frame, sizeof(frame), "JOB<{\"file\":\"%s\",\"uuid\":\"" UUID "\"%s}", path, targets);
+    fixture_format(frame, "JOB<{\"file\":\"%s\",\"uuid\":\"" UUID "\"%s}", path, targets);
     assert(!IPC_REPLY(&svc, frame, reply));
 }
 
@@ -357,7 +353,7 @@ static void print_lines(int lines)
 
 static void pause_job(void)
 {
-    FIXTURE_OUTPUT(char reply[256], !request("PAUSE", reply, sizeof(reply)));
+    FIXTURE_OUTPUT(char reply[256], !request("PAUSE", TEXT_BUFFER(reply)));
     c.paused = true;
     c.received = c.move_count = 0;
     c.lowest_travel = INFINITY;
@@ -372,20 +368,18 @@ static void pause_job(void)
 
 static void resume_job(void)
 {
-    FIXTURE_OUTPUT(char reply[256], !request("RESUME", reply, sizeof(reply)));
+    FIXTURE_OUTPUT(char reply[256], !request("RESUME", TEXT_BUFFER(reply)));
     c.received = 0;
 }
 
 /* A job line can arrive in the same turn that motion returns to printing. */
 static void transition(int turn, bool allow_fault)
 {
-    assert(turn < 20000);
-    now_ms += 50;
+    CHECK_THEN(turn < 20000, now_ms += 50);
     c.nozzle = toward(c.nozzle, c.nozzle_target > 0 ? c.nozzle_target : 20, 10, 2);
     (void)deneb_print_service_poll_motion(&svc);
     assert(allow_fault || svc.status.state != DENEB_PRINT_STATE_ERROR);
-    if (svc.status.state == DENEB_PRINT_STATE_PRINTING)
-        c.paused = false;
+    SAMPLE_WHEN(svc.status.state == DENEB_PRINT_STATE_PRINTING, c.paused, false);
     (void)deneb_print_service_poll_job(&svc);
     controller_run();
 }
@@ -636,10 +630,9 @@ static void test_no_target(void)
     PAUSE_AND_WAIT();
     EXPECT_AFTER(check_pause(15, 0), svc.status.resume_needs_stop);
     int moves = c.move_count;
-    assert(request("RESUME", reply, sizeof(reply)) < 0 && strstr(reply, "Use Stop"));
+    assert(request("RESUME", TEXT_BUFFER(reply)) < 0 && strstr(reply, "Use Stop"));
     EXPECT_AFTER(RUN_STEPS(20, step()), c.move_count == moves && svc.status.state == DENEB_PRINT_STATE_PAUSED);
-    assert(!request("ABORT", reply, sizeof(reply)));
-    RUN_UNTIL(svc.status.state == DENEB_PRINT_STATE_IDLE);
+    CHECK_THEN(!request("ABORT", TEXT_BUFFER(reply)), RUN_UNTIL(svc.status.state == DENEB_PRINT_STATE_IDLE));
     CHECK_THEN(c.move_count == moves && c.stop_count && c.bed_target == 0 && c.released, end());
 }
 
@@ -779,8 +772,7 @@ static void test_home_offset(void)
         if (jobs[i].manual)
             send_manual(jobs[i].manual);
         c.job_lines = 0;
-        *c.log = 0;
-        send_job("", job);
+        DRIVE_VALUE(*c.log, 0, send_job("", job));
         c.lose_line = jobs[i].lost;
         EXPECT_INPUT(svc.job_prepare_index, (size_t)jobs[i].without, print_lines(3), !c.lose_line);
         CHECK_THEN(jobs[i].without || !strncmp(c.log, prepare, strlen(prepare)), PAUSE_AND_WAIT());
@@ -845,8 +837,7 @@ static bool trouble_at(trouble_t what, bool resuming, int n)
         } else if (what == STOP) {
             assert(svc.status.state != DENEB_PRINT_STATE_PRINTING);
             int moves = c.move_count;
-            assert(!request("ABORT", reply, sizeof(reply)));
-            RUN_UNTIL(svc.status.state == DENEB_PRINT_STATE_IDLE);
+            CHECK_THEN(!request("ABORT", TEXT_BUFFER(reply)), RUN_UNTIL(svc.status.state == DENEB_PRINT_STATE_IDLE));
             assert(!svc.status.fault && c.stop_count == 1 && c.released);
             EXPECT_FLAG(c.nozzle_target == 0 && c.bed_target == 0, true, c.job_lines == lines && c.move_count == moves);
             end();
@@ -858,7 +849,7 @@ static bool trouble_at(trouble_t what, bool resuming, int n)
     } else if (c.fd < 0) {
         /* Closed right after the last reply: the step itself is complete,
          * and the next command finds out. */
-        EXPECT_RESULT(c.job_lines, lines, !request("ABORT", reply, sizeof(reply)));
+        EXPECT_RESULT(c.job_lines, lines, !request("ABORT", TEXT_BUFFER(reply)));
         RUN_UNTIL(svc.status.state == DENEB_PRINT_STATE_ERROR);
         check_fault(lines);
     } else if (hit) {
@@ -918,16 +909,14 @@ static void test_parked(void)
 {
     char reply[256];
     for (int i = 0; i < 3; i++) {
-        EXPECT_AFTER(begin_fault_pause(), request("PAUSE", reply, sizeof(reply)) < 0);
-        assert(request("RESUME", reply, sizeof(reply)) < 0);
-        RUN_UNTIL(svc.status.state == DENEB_PRINT_STATE_PAUSED);
+        EXPECT_AFTER(begin_fault_pause(), request("PAUSE", TEXT_BUFFER(reply)) < 0);
+        CHECK_THEN(request("RESUME", TEXT_BUFFER(reply)) < 0, RUN_UNTIL(svc.status.state == DENEB_PRINT_STATE_PAUSED));
         int lines = c.job_lines, moves = c.move_count;
-        assert(!request("PAUSE", reply, sizeof(reply)));
-        FOR_EACH_TEXT(refused_input,
+        assert(!request("PAUSE", TEXT_BUFFER(reply)));
+        EXPECT_EACH_TEXT(refused_input, IPC_REPLY(&svc, refused_input, reply) < 0,
             "GCODE<[\"M104 S200\"]", "GCODE<[\"M140 S0\"]", "GCODE<[\"G28\"]",
             "GCODE<[\"G0 X50\"]", "GCODE<[\"M221 S50\"]"
-        )
-            assert(IPC_REPLY(&svc, refused_input, reply) < 0);
+        );
         EXPECT_AFTER(RUN_STEPS(40, step()), c.job_lines == lines && c.move_count == moves);
         check_pause(15, 16.5f);
         if (i == 0) {
@@ -935,12 +924,12 @@ static void test_parked(void)
             RUN_UNTIL(svc.status.state == DENEB_PRINT_STATE_ERROR);
             check_fault(lines);
         } else if (i == 1) {
-            AFTER_OK(close(c.fd), EXPECT_AFTER(c.fd = -1, !request("ABORT", reply, sizeof(reply))));
+            AFTER_OK(close(c.fd), EXPECT_AFTER(c.fd = -1, !request("ABORT", TEXT_BUFFER(reply))));
             RUN_UNTIL(svc.status.state == DENEB_PRINT_STATE_ERROR);
             check_fault(lines);
         } else {
-            EXPECT_AFTER(resume_job(), request("PAUSE", reply, sizeof(reply)) < 0);
-            CHECK_THEN(request("RESUME", reply, sizeof(reply)) < 0, wait_resumed());
+            EXPECT_AFTER(resume_job(), request("PAUSE", TEXT_BUFFER(reply)) < 0);
+            CHECK_THEN(request("RESUME", TEXT_BUFFER(reply)) < 0, wait_resumed());
         }
         end();
     }

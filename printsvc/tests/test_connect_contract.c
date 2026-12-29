@@ -66,11 +66,11 @@ static void check_packet(char **field)
         CHECK(*p >= ' ' && *p <= '~');
     char formatted[32];
     if (!strncmp(command, "M142 ", 5)) {
-        CHECK(deneb_gcode_format_frame_light(100, formatted, sizeof(formatted)) == 0);
+        CHECK(deneb_gcode_format_frame_light(100, TEXT_BUFFER(formatted)) == 0);
         CHECK(!strcmp(command, formatted));
     }
     if (!strncmp(command, "M12030 ", 7)) {
-        CHECK(deneb_gcode_format_air_manager_fan(1, formatted, sizeof(formatted)) == 0);
+        CHECK(deneb_gcode_format_air_manager_fan(1, TEXT_BUFFER(formatted)) == 0);
         CHECK(!strcmp(command, formatted));
     }
     if (!strcmp(command, "M401"))
@@ -279,8 +279,7 @@ static void check_host_commands(void)
     static const float nozzles[] = {0.25f / 0.4f, 1, 0.8f / 0.4f};
     for (row = 0; row < 3; row++) {
         CHECK(deneb_gcode_rewrite_special("G280", nozzles[row], &r) == 1 && r.count == 13);
-        for (size_t i = 0; i < r.count; i++)
-            CHECK(valid_prime_command(r.commands[i]));
+        RUN_SLICE(size_t, i, r.commands, 0, r.count, CHECK(valid_prime_command(r.commands[i])));
         CHECK(!strcmp(r.commands[2], primes[row][0]));
         CHECK(!strcmp(r.commands[3], primes[row][1]));
         CHECK(!strcmp(r.commands[6], primes[row][2]));
@@ -296,8 +295,7 @@ static void check_host_commands(void)
     }
     for (row = 1; row <= 100; row++) {
         CHECK(deneb_gcode_rewrite_special("G280", row * 0.1f, &r) == 1);
-        for (size_t i = 0; i < r.count; i++)
-            CHECK(!strchr(r.commands[i], 'e'));
+        RUN_SLICE(size_t, i, r.commands, 0, r.count, CHECK(!strchr(r.commands[i], 'e')));
         CHECK(!strcmp(r.commands[9], "G0 Y10 F1200") && !strcmp(r.commands[11], "G0 Z2 F1200"));
     }
     row = 0;

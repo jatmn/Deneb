@@ -2,9 +2,8 @@
 #ifndef DENEB_TEST_MAINTENANCE_FIXTURE_H
 #define DENEB_TEST_MAINTENANCE_FIXTURE_H
 
-#include "../../common/tests/fixture_host.h"
-#include "backend_comm.h"
 #include "lvgl_fixture.h"
+#include "backend_comm.h"
 #include "ui_theme.h"
 
 /* Each maintenance executable gets its own backend. */
@@ -31,8 +30,7 @@ static inline void start_maintenance_ui(void)
 
 static inline void write_fixture(const char *name, const void *bytes, size_t length)
 {
-    int fd = open(name, O_CREAT | O_WRONLY | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0600);
-    FINISH_HANDLE(fd, fd >= 0 && write(fd, bytes, length) == (ssize_t)length);
+    fixture_write_fd(open(name, O_CREAT | O_WRONLY | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0600), bytes, length);
 }
 
 static inline void script(const char *name, const char *body)

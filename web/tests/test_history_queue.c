@@ -53,8 +53,7 @@ bool deneb_sd_approval_current(int pin)
 int deneb_sd_acquire_ready(deneb_sd_lease_t *lease)
 {
     assert(!held && lease);
-    if (!present)
-        return -1;
+    RETURN_ERROR_IF(!present, -1);
     held = lease;
     DRIVE_VALUE(lease->volume, checked_fd(open(".", O_RDONLY | O_DIRECTORY)), return 0);
 }
@@ -67,8 +66,7 @@ int deneb_print_history_append_leased(const deneb_sd_lease_t *lease,
                                       const deneb_print_history_entry_t *entry)
 {
     assert(held == lease && approved_volume >= 0 && lease->volume == approved_volume);
-    assert(fcntl(approved_volume, F_GETFD) >= 0);
-    atomic_store(&appending, true);
+    CHECK_THEN(fcntl(approved_volume, F_GETFD) >= 0, atomic_store(&appending, true));
     EXPECT_RESULT(pthread_mutex_lock(&card_gate), 0, !pthread_mutex_unlock(&card_gate));
     atomic_store(&appending, false);
     assert(!strcmp(entry->name, "fixture") && !strcmp(entry->state, "completed"));
@@ -111,8 +109,7 @@ static void stalled_writer(deneb_print_history_entry_t *job)
 {
     /* A synchronous append, a second writer, or waiting on the writer
      * during shutdown would deadlock this test or trip the lease checks. */
-    assert(!pthread_mutex_lock(&card_gate));
-    result = DENEB_HISTORY_UNCERTAIN;
+    CHECK_THEN(!pthread_mutex_lock(&card_gate), result = DENEB_HISTORY_UNCERTAIN);
     int before = writes;
     int pin = queue_job(job);
     EXPECT_AFTER(WAIT_HISTORY(atomic_load(&appending)), history_queue_flushing() && history_queue_pending() == 1);
@@ -128,8 +125,7 @@ static void stalled_writer(deneb_print_history_entry_t *job)
     EXPECT_AFTER(history_queue_retry(400), history_queue_pending() == 1);
     assert(!pthread_mutex_unlock(&card_gate));
     EXPECT_AFTER(wait_writer(), writes == before + 1 && !held && fcntl(pin, F_GETFD) < 0);
-    assert(!history_queue_unconfirmed());
-    EXPECT_AFTER(result = 0, history_queue_pending() == 1);
+    EXPECT_TRANSITION(!history_queue_unconfirmed(), result = 0, history_queue_pending() == 1);
     history_queue_retry(405);
     EXPECT_AFTER(wait_writer(), writes == before + 2 && !held && !history_queue_pending());
     history_queue_close();
@@ -156,8 +152,7 @@ static void replacement_retry(deneb_print_history_entry_t job)
     CHECK_THEN(fcntl(original, F_GETFD) < 0 && fcntl(replacement, F_GETFD) >= 0, history_queue_retry(505));
     EXPECT_AFTER(wait_writer(), writes == before + 1 && !history_queue_pending());
     assert(history_queue_approval_dropped() == 1 && !history_queue_unconfirmed());
-    assert(fcntl(replacement, F_GETFD) < 0);
-    EXPECT_AFTER(history_queue_close(), !history_queue_approval_dropped());
+    EXPECT_TRANSITION(fcntl(replacement, F_GETFD) < 0, history_queue_close(), !history_queue_approval_dropped());
 
     AFTER_OK(pthread_mutex_lock(&card_gate), history_queue_begin());
     replace_receipt();
@@ -197,8 +192,7 @@ int main(void)
     history_queue_finish(&job);
     EXPECT_AFTER(wait_writer(), writes == 3 && fcntl(last_pin, F_GETFD) < 0);
     CHECK_THEN(history_queue_unconfirmed() && history_queue_approval_dropped() == 1, history_queue_finish(&job)); /* No receipt pinned at job start. */
-    assert(history_queue_approval_dropped() == 2 && !history_queue_pending());
-    present = false;
+    CHECK_THEN(history_queue_approval_dropped() == 2 && !history_queue_pending(), present = false);
     queue_job(&job);
     history_queue_close();
     EXPECT_AFTER(wait_writer(), !history_queue_pending() && !history_queue_unconfirmed());
@@ -208,14 +202,12 @@ int main(void)
     int oldest[2];
     for (int i = 0; i < 18; ++i) {
         int pin = queue_job(&job);
-        if (i < 2)
-            oldest[i] = pin;
+        SAMPLE_WHEN(i < 2, oldest[i], pin);
         wait_writer();
         EXPECT_WHEN(i >= 16, fcntl(oldest[i - 16], F_GETFD) < 0);
         assert(history_queue_overflow_dropped() == (i < 16 ? 0u : (unsigned)i - 15));
     }
-    assert(history_queue_pending() == 16 && writes == 3);
-    present = true;
+    CHECK_THEN(history_queue_pending() == 16 && writes == 3, present = true);
     result = 0;
     for (int i = 0; i < 16; ++i) {
         history_queue_retry(40 + i * 5);
@@ -225,7 +217,6 @@ int main(void)
     EXPECT_RESULT(history_queue_overflow_dropped(), 2, !history_queue_approval_dropped());
     EXPECT_AFTER(history_queue_close(), !history_queue_overflow_dropped());
     stalled_writer(&job);
-    replacement_retry(job);
-    assert(!fclose(receipt));
+    EXPECT_AFTER(replacement_retry(job), !fclose(receipt));
     return 0;
 }

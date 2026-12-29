@@ -58,8 +58,7 @@ int main(void)
     FIXTURE_RESULT(FILE *output, fdopen(checked_fd(mkstemps(file, 4)), "wb"), output != NULL);
     EXPECT_RESULT(fwrite(rgba16_png, 1, sizeof(rgba16_png), output), sizeof(rgba16_png), fclose(output) == 0);
     FIXTURE_LINE(path, sizeof(file) + 2, "A:%s", file);
-    expect_image(path, rgba_bgra);
-    assert(unlink(file) == 0);
+    EXPECT_AFTER(expect_image(path, rgba_bgra), unlink(file) == 0);
 
     lv_deinit();
     return 0;

@@ -133,8 +133,7 @@ static void pause_and_cool(void)
 {
     fake_send_ok(&svc, "PAUSE<{}");
     STEP_WHILE(50, svc.status.state != DENEB_PRINT_STATE_PAUSED, fake_turn(&f, &svc, STEP));
-    assert(svc.status.state == DENEB_PRINT_STATE_PAUSED);
-    f.current[FAKE_NOZZLE] = 30;
+    CHECK_THEN(svc.status.state == DENEB_PRINT_STATE_PAUSED, f.current[FAKE_NOZZLE] = 30);
 }
 
 static void pause_bed_wait(long long elapsed)

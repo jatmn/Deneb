@@ -1,11 +1,10 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-#include "../../common/tests/fixture_host.h"
+#include "../../common/tests/fixture_file.h"
 #include <zmq.h>
 
 static char g_test_status_file[256];
 static bool g_fail_next_status_close = false;
 static int g_status_close_count = 0;
-static bool g_stop_on_long_poll = false;
 static int g_long_poll_calls = 0;
 static long g_last_poll_timeout = -1;
 static volatile sig_atomic_t *g_stop_ptr = NULL;
@@ -13,10 +12,8 @@ static volatile sig_atomic_t *g_stop_ptr = NULL;
 static int test_fclose(FILE *fp)
 {
 #ifdef DENEB_IMAGE_STORAGE
-    struct stat closing, report;
-    bool status_report = g_test_status_file[0] && !fstat(fileno(fp), &closing) &&
-                         !stat(g_test_status_file, &report) &&
-                         closing.st_dev == report.st_dev && closing.st_ino == report.st_ino;
+    struct stat closing;
+    bool status_report = g_test_status_file[0] && !fstat(fileno(fp), &closing) && fixture_at(&closing, g_test_status_file);
 #endif
     int rc = fclose(fp);
 #ifdef DENEB_IMAGE_STORAGE
@@ -44,12 +41,10 @@ static int test_fclose(FILE *fp)
 
 static int test_zmq_poll(zmq_pollitem_t *items, int nitems, long timeout)
 {
-    if (g_stop_on_long_poll) {
+    if (g_stop_ptr) {
         g_long_poll_calls++;
         g_last_poll_timeout = timeout;
-        if (g_stop_ptr)
-            *g_stop_ptr = 1;
-        return 0;
+        DRIVE_VALUE(*g_stop_ptr, 1, return 0);
     }
     return zmq_poll(items, nitems, timeout);
 }
@@ -65,28 +60,20 @@ static int test_zmq_poll(zmq_pollitem_t *items, int nitems, long timeout)
 #include "../../common/tests/fixture_fd.h"
 #include "bridge_fixture.h"
 
-typedef struct {
-    void *socket;
-    const char *source;
-    const char *target;
-    int delay_ms;
-} delayed_publish_t;
+static const char bridge[] = "deneb/df-bridge/123";
 
-static void *delayed_publish_thread(void *arg)
+static void *delayed_disconnect(void *output)
 {
-    delayed_publish_t *ctx = (delayed_publish_t *)arg;
-    struct timespec ts = { ctx->delay_ms / 1000, (ctx->delay_ms % 1000) * 1000000L };
-    nanosleep(&ts, NULL);
-    publish_request(ctx->socket, ctx->source, ctx->target);
+    struct timespec delay = { .tv_nsec = 80000000L };
+    nanosleep(&delay, NULL);
+    publish_request(output, bridge, DISCONNECT_SERVICE "@execute|D1");
     return NULL;
 }
 
 static int check_status_write(int state, const char *expected)
 {
     write_status_file(state, "");
-    FILE *fp = fopen(g_test_status_file, "rb");
-    FIXTURE_OUTPUT(char report[128] = "", fp && fread(report, 1, sizeof(report), fp) == strlen(expected));
-    assert(!ferror(fp) && !fclose(fp) && !strcmp(report, expected));
+    EXPECT_FILE_TEXT(g_test_status_file, 128, expected);
     return g_status_close_count;
 }
 
@@ -102,10 +89,10 @@ static void reconnect_cycles(void *input, void *output)
     unsigned baseline = count_fd_entries(false);
     bool want = false, requested = false;
     for (int i = 0; i < 256; ++i) {
-        char *bridge = fixture_text(48, "deneb/df-bridge/%d", 1000 + i);
-        publish_request(output, bridge, CONNECT_SERVICE "@execute|D1");
+        char *cycle_bridge = fixture_text(48, "deneb/df-bridge/%d", 1000 + i);
+        publish_request(output, cycle_bridge, CONNECT_SERVICE "@execute|D1");
         EXPECT_AFTER(wait_for_retry(input, input, 1, &want, &requested), want && requested);
-        expect_reply(output, bridge);
+        expect_reply(output, cycle_bridge);
 
         check_status_write(DF_STATE_RECONNECTING, "state=reconnecting\n");
         if (i % 16 == 0)
@@ -113,9 +100,9 @@ static void reconnect_cycles(void *input, void *output)
         else
             check_status_write(DF_STATE_CONNECTED, "state=connected\n");
 
-        publish_request(output, bridge, DISCONNECT_SERVICE "@execute|D1");
+        publish_request(output, cycle_bridge, DISCONNECT_SERVICE "@execute|D1");
         EXPECT_AFTER(wait_for_retry(input, input, 1, &want, &requested), !want && !requested);
-        expect_reply(output, bridge);
+        expect_reply(output, cycle_bridge);
         check_status_write(DF_STATE_DISCONNECTED, "state=disconnected\n");
         assert(count_fd_entries(false) == baseline);
     }
@@ -132,7 +119,6 @@ int main(void)
     FIXTURE_RESULT(int timeout, 1000, zmq_setsockopt(output, ZMQ_RCVTIMEO, &timeout, sizeof(timeout)) == 0);
     bool want_connect = false;
     bool connect_requested = false;
-    const char *bridge = "deneb/df-bridge/123";
     publish_request(output, bridge, "other::service");
     int64_t start = monotonic_ms();
     EXPECT_AFTER(wait_for_retry(input, input, 1, &want_connect, &connect_requested), monotonic_ms() - start >= 1000);
@@ -154,11 +140,8 @@ int main(void)
         g_stop_ptr = &g_stop;
         g_long_poll_calls = 0;
         g_last_poll_timeout = -1;
-        g_stop_on_long_poll = true;
-        start = monotonic_ms();
-        wait_for_retry(input, input, 30, &want_connect, &connect_requested);
+        DRIVE_VALUE(start, monotonic_ms(), wait_for_retry(input, input, 30, &want_connect, &connect_requested));
         int64_t elapsed = monotonic_ms() - start;
-        g_stop_on_long_poll = false;
         g_stop_ptr = NULL;
         g_stop = 0;
         EXPECT_RESULT(g_long_poll_calls, 1, g_last_poll_timeout > 0 && g_last_poll_timeout <= 1000);
@@ -182,14 +165,7 @@ int main(void)
     /* Publish DISCONNECT_SERVICE while blocked to prove ZMQ wakes the poll. */
     {
         pthread_t pub_tid;
-        delayed_publish_t pub_ctx = {
-            .socket = output,
-            .source = bridge,
-            .target = DISCONNECT_SERVICE "@execute|D1",
-            .delay_ms = 80,
-        };
-        assert(pthread_create(&pub_tid, NULL, delayed_publish_thread, &pub_ctx) == 0);
-        start = monotonic_ms();
+        AFTER_OK(pthread_create(&pub_tid, NULL, delayed_disconnect, output), start = monotonic_ms());
         assert(ws_wait_readable_or_command(&idle_ws, input, input, 5000,
                                            &want_connect, &connect_requested) == 0);
         int64_t elapsed = monotonic_ms() - start;
@@ -221,7 +197,7 @@ int main(void)
     /* Failed status-file write must not be cached; subsequent publish must retry. */
     {
         char *directory = fixture_dir("./df-status");
-        snprintf(g_test_status_file, sizeof(g_test_status_file), "%s/status", directory);
+        fixture_format(g_test_status_file, "%s/status", directory);
         g_status_close_count = 0;
 
         assert(check_status_write(DF_STATE_DISCONNECTED, "state=disconnected\n") == 1);

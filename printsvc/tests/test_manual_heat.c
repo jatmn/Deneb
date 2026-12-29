@@ -1,9 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 /* Heaters that somebody set by hand and then forgot, over the serial link. */
 #include "fake_connect.h"
-#include "gcode_control.h"
-#include "manual_request.h"
-#include "material_workflow.h"
 
 enum { MINUTE = 60000, STEP = 1000 };
 
@@ -58,7 +55,7 @@ static void set(const char *line)
 static void material(const char *action, int target, int previous)
 {
     char payload[160], frame[176];
-    assert(!deneb_material_payload(payload, sizeof(payload), action, target, previous,
+    assert(!deneb_material_payload(TEXT_BUFFER(payload), action, target, previous,
                                    deneb_manual_request_now()));
     fake_send_ok(&svc, fixture_format(frame, "MACRO<%s", payload));
     run(STEP);
@@ -187,11 +184,11 @@ static void test_commands(void)
         set("M140 S60");
         run(29 * MINUTE);
         if (i % 2) {
-            snprintf(frame, sizeof(frame), "GCODE<[\"%s\"]", line);
+            fixture_format(frame, "GCODE<[\"%s\"]", line);
             rc = strchr(line, '\t') ? -1 : IPC_REPLY(&svc, frame, reply);
         } else {
             put_format(path, "w", "%s\n", line);
-            DRIVE_VALUE(rc, deneb_gcode_control_run_file(&svc, path, reply, sizeof(reply)), assert(!unlink(path)));
+            DRIVE_VALUE(rc, deneb_gcode_control_run_file(&svc, path, TEXT_BUFFER(reply)), assert(!unlink(path)));
         }
         run(2 * MINUTE);
         bool on = f.target[0] || f.target[1];
@@ -239,8 +236,7 @@ static void test_material(void)
     /* The way to the front before a new target may go past the limit. */
     set("M84\",\"M104 S200");
     run(30 * MINUTE - 10 * STEP);
-    from = f.count;
-    material("set", 210, 200);
+    DRIVE_VALUE(from, f.count, material("set", 210, 200));
     for (int i = 0; i < 10; ++i) {
         AFTER_DELAY(fake_now_ms, STEP, (void)deneb_print_service_poll_motion(&svc)); /* the controller is busy */
     }
@@ -268,8 +264,7 @@ static void test_restart(void)
 /* A job owns its heaters, also through a long pause. Its heat ends the notice. */
 static void test_job(void)
 {
-    FILE *file = fopen(path, "w");
-    assert(file && fputs("M140 S60\nM104 S200\nM190 S60\nM109 S200\n", file) >= 0);
+    FIXTURE_RESULT(FILE *file, fopen(path, "w"), file && fputs("M140 S60\nM104 S200\nM190 S60\nM109 S200\n", file) >= 0);
     EXPECT_RANGE(int, i, 0, 400, fputs("G1 X20\nG1 X10\n", file) >= 0);
     AFTER_OK(fclose(file), start());
     set("M104 S200");

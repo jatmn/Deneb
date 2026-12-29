@@ -94,8 +94,7 @@ static void check_display(bool swap_red_blue)
         EXPECT_RANGE(unsigned, x, 0, WIDTH, framebuffer[y][x] == 0x1234);
     EXPECT_AFTER(fb_driver_present(), flushes == 3);
 
-    flushes = 0;
-    lv_obj_set_style_bg_color(box, lv_color_hex(0x0000ff), 0);
+    DRIVE_VALUE(flushes, 0, lv_obj_set_style_bg_color(box, lv_color_hex(0x0000ff), 0));
     EXPECT_AFTER(lv_refr_now(display), flushes == 1);
 
     const uint16_t red = bgr ? 0x001f : 0xf800;

@@ -1,7 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-#include "../../common/tests/fixture_host.h"
-#include "wifi_keyboard.h"
 #include "lvgl_fixture.h"
+#include "wifi_keyboard.h"
 
 static void *editor;
 static lv_obj_t *field;
@@ -29,8 +28,7 @@ WRAP_HOST_CALL(void, lv_label_set_text, lv_obj_t *label, const char *text)
 
 static void done(const char *text, void *user)
 {
-    assert(!editor && user == expected);
-    EXPECT_BRANCH(expected[0], text && !strcmp(text, expected), !text);
+    CHECK_THEN(!editor && user == expected, EXPECT_BRANCH(expected[0], text && !strcmp(text, expected), !text));
     callbacks++;
 }
 
@@ -82,8 +80,7 @@ int main(void)
     bool typed[128] = {0};
     tap(panel, LV_SYMBOL_BACKSPACE);
     EXPECT_AFTER(tap(panel, ""), lv_obj_is_disabled(find(panel, LV_SYMBOL_OK)));
-    typed[' '] = label_reads(field, " ");
-    tap(panel, LV_SYMBOL_BACKSPACE);
+    DRIVE_VALUE(typed[' '], label_reads(field, " "), tap(panel, LV_SYMBOL_BACKSPACE));
     for (int page = 0; page < 3; ++page) {
         if (page == 1) tap(panel, LV_SYMBOL_UP);
         if (page == 2) tap(panel, "#+=");
@@ -94,8 +91,7 @@ int main(void)
             const char *label = lv_label_get_text(lv_obj_get_child(button, 0));
             if (strlen(label) != 1) continue;
             EXPECT_AFTER(lv_obj_send_event(button, LV_EVENT_CLICKED, NULL), label_reads(field, label));
-            typed[(unsigned char)*label] = true;
-            tap(panel, LV_SYMBOL_BACKSPACE);
+            DRIVE_VALUE(typed[(unsigned char)*label], true, tap(panel, LV_SYMBOL_BACKSPACE));
         }
     }
     for (unsigned i = 32; i < 127; ++i) assert(typed[i]);

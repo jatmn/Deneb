@@ -1,7 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-#include "../../common/tests/fixture_host.h"
-#include "../src/screens/screen_home.c"
 #include "lvgl_fixture.h"
+#include "../src/screens/screen_home.c"
 #include "background_action.h"
 #include "printer_identity.h"
 #include "../src/screens/screen_image_reset.h"
@@ -60,8 +59,7 @@ int main(void)
     EXPECT_SCREEN(screen_mgr_pop(), label_reads(printer, hostname) && lookups == 2);
     friendly = "West studio";
     int config = open(DENEB_PRINTER_NAME_CONFIG, O_WRONLY | O_CREAT, 0600);
-    assert(config >= 0 && !close(config));
-    EXPECT_SCREEN(frame(), label_reads(printer, friendly) && lookups == 3);
+    CHECK_THEN(config >= 0 && !close(config), EXPECT_SCREEN(frame(), label_reads(printer, friendly) && lookups == 3));
 
     int report = open(DF_STATUS_FILE, O_WRONLY | O_CREAT, 0600);
     CHECK_THEN(report >= 0 && dprintf(report, "state=connected\n") > 0, expect_link(false)); /* A stale report is insufficient. */
@@ -78,8 +76,7 @@ int main(void)
     assert(!close(report) && !unlink(DF_STATUS_FILE));
     AFTER_OK(symlink(DENEB_PRINTER_NAME_CONFIG, DF_STATUS_FILE), expect_link(false));
     EXPECT_RESULT(unlink(DF_STATUS_FILE), 0, !mkfifo(DF_STATUS_FILE, 0600));
-    expect_link(false);
-    assert(!unlink(DF_STATUS_FILE) && lookups == 3);
+    EXPECT_AFTER(expect_link(false), !unlink(DF_STATUS_FILE) && lookups == 3);
 
     friendly = "A very long printer name that must not overlap Digital Factory";
     AFTER_OK(unlink(DENEB_PRINTER_NAME_CONFIG), frame());
@@ -102,8 +99,7 @@ int main(void)
     screen_mgr_replace(&screen_setup_ready_example);
     EXPECT_SCREEN(frame(), has_text(lv_screen_active(), locale_get("setup.card")));
     assert(has_text(lv_screen_active(), locale_get("setup.card_ready")));
-    assert(!has_text(lv_screen_active(), locale_get("storage.use")));
-    assert(!has_text(lv_screen_active(), locale_get("admin.format")));
+    EXPECT_EACH_TEXT(arg, !has_text(lv_screen_active(), locale_get(arg)), "storage.use", "admin.format");
     FOR_FIXTURE_ROWS(i, setup, (const screen_ops_t *),
         &screen_setup_welcome_example, &screen_setup_card_example,
         &screen_replace_card_example, &screen_setup_network_example,

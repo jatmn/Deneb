@@ -5,8 +5,6 @@
  * works. */
 #define FAKE_EMPTY_QUEUE
 #include "fake_connect.h"
-#include "manual_request.h"
-#include "material_workflow.h"
 
 #include <setjmp.h>
 
@@ -102,7 +100,7 @@ static void print(void)
 static void material(const char *action, int target)
 {
     char payload[160], frame[176];
-    assert(!deneb_material_payload(payload, sizeof(payload), action, target,
+    assert(!deneb_material_payload(TEXT_BUFFER(payload), action, target,
                                    (int)svc.status.head_t_set, deneb_manual_request_now()));
     request(fixture_format(frame, "MACRO<%s", payload));
     UNTIL(svc.status.manual_state != DENEB_MANUAL_RUNNING && !svc.pause_position_probe_pending);
@@ -270,7 +268,7 @@ static void test_stopped_before(void)
  * motor positions and command log are the references for all three faults. */
 static void test_stops_and_reports(void)
 {
-    static char want[1024][64];
+    static fake_log_t want;
     for (size_t work = 0; work < WORKS; ++work) {
         start(work);
         CHECK(run_to_end(work) && !noticed());
@@ -379,8 +377,7 @@ static void test_stops_in_the_finish(void)
                 fake_halt(&f);
                 f.lose_report = f.reports + (unsigned)lost;
                 DRIVE_VALUE(f.lose_reports, lost > 0, UNTIL(fake_sent(&f, "M84")));
-                before = f.reports;
-                UNTIL(svc.status.state == DENEB_PRINT_STATE_COMPLETE);
+                DRIVE_VALUE(before, f.reports, UNTIL(svc.status.state == DENEB_PRINT_STATE_COMPLETE));
             }
             CHECK(f.reports - before <= 2 + f.lose_reports);
             check_noticed();
@@ -455,8 +452,7 @@ static void test_no_false_alarm(void)
         {"M190 S60\nM109 S210\nM42 P3 S1\nG0 X20 Y20 Z0.3 F9000\n", "", "M42 P3 S1"},
     ) {
         for (int n = 0; n < 9; ++n) {
-            snprintf(lines, sizeof(lines), "%s%s%s%s", jobs[i].before, wait, jobs[i].after, wait);
-            job = lines;
+            job = fixture_format(lines, "%s%s%s%s", jobs[i].before, wait, jobs[i].after, wait);
             DRIVE_VALUE(idle, n, start(0));
             changes = jobs[i].changes;
             f.slack = (n / 3 - 1) * 0.0625;
@@ -474,8 +470,7 @@ static void test_no_false_alarm(void)
         for (int n = 1; n < 4; ++n) {
             start(work);
             SAMPLE_FIELDS(f, no_count, n == 3, travel, travel[n % 3]);
-            f.late = n == 1 ? 200 : 0;
-            CHECK(run_to_end(work) == (n < 3) && !noticed());
+            DRIVE_VALUE(f.late, n == 1 ? 200 : 0, CHECK(run_to_end(work) == (n < 3) && !noticed()));
             fake_stop(&f, &svc);
         }
     }

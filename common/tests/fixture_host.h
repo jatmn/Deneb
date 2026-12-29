@@ -79,6 +79,13 @@ static inline double fixture_sample(void)
     event; \
 } while (0)
 
+/* Keep the overflow check on conditional packet counts and clock steps.
+ * Only evaluate the destination and delta on the matching event. */
+#define ADVANCE_WHEN(condition, field, amount) do { \
+    if (condition) \
+        ADVANCE_THEN(field, amount, (void)0); \
+} while (0)
+
 /* Keep the event count exact even when the stored counter is narrow.
  * For single-writer fixtures only. Leave rollover scenarios explicit. */
 #define COUNT_EVENT(counter, action) ADVANCE_THEN(counter, 1, action)
@@ -126,6 +133,15 @@ static inline int reply_clock_ms(struct timespec *out, int64_t ms)
     } \
 } while (0)
 
+/* Catalog and preview checks collect errors so that a single bad file
+ * reports each independent mismatch. Keep formatting lazy on success. */
+#define COUNT_FAULT_IF(count, failed, ...) do { \
+    if (failed) { \
+        fprintf(stderr, __VA_ARGS__); \
+        ++(count); \
+    } \
+} while (0)
+
 /* Include the selected branch in failures without evaluating it again. */
 #define EXPECT_WHEN(condition, check) do { \
     if (condition) \
@@ -158,6 +174,18 @@ static inline int reply_clock_ms(struct timespec *out, int64_t ms)
     REQUIRE_FIXTURE_ARRAY(table); \
     EXPECT_RANGE(size_t, index, 0, sizeof(table) / sizeof((table)[0]), check); \
 } while (0)
+/* A reply or a partial exchange may account for only part of the
+ * fixture array. Check each index before using it, including on replay
+ * when a step can change the count. A signed stop can mean no replies. */
+#define RUN_SLICE(type, index, table, first, stop, action) do { \
+    REQUIRE_FIXTURE_ARRAY(table); \
+    for (type index = (first); index < (stop); ++index) { \
+        FAIL_FIXTURE_IF((uintmax_t)index >= sizeof(table) / sizeof((table)[0]), \
+                        "%s index %ju outside fixture\n", #table, (uintmax_t)index); \
+        action; \
+    } \
+} while (0)
+
 #define RUN_TABLE(index, table, action) do { \
     REQUIRE_FIXTURE_ARRAY(table); \
     for (size_t index = 0; index < sizeof(table) / sizeof((table)[0]); ++index) \
@@ -222,6 +250,12 @@ static inline int reply_clock_ms(struct timespec *out, int64_t ms)
          fixture_cursor != fixture_inputs + sizeof(fixture_inputs) / sizeof(*fixture_inputs) && \
              ((value = *fixture_cursor), true); \
          ++fixture_cursor)
+
+/* Identify even NULL and non-printing cases without logging the input. */
+#define EXPECT_EACH_TEXT(item, check, ...) do { \
+    FOR_EACH_TEXT(item, __VA_ARGS__) \
+        FAIL_FIXTURE_IF(!(check), "%s on %s[%td]\n", #check, #item, fixture_cursor - fixture_inputs); \
+} while (0)
 
 /* Host callbacks keep the full interface even when the stub needs only part. */
 #define STUB_UNUSED __attribute__((unused))
@@ -301,6 +335,13 @@ static inline int reply_clock_ms(struct timespec *out, int64_t ms)
     assert(fixture_effect); \
 } while (0)
 
+/* A state change has two independent failure points. An unexpected
+ * starting state must prevent the event from reaching the fixture. */
+#define EXPECT_TRANSITION(before, event, after) do { \
+    CHECK_FIXTURE((before), "before " #event, #before); \
+    EXPECT_AFTER(event, after); \
+} while (0)
+
 /* A positive byte count and a negative refusal have different contracts
  * from an exact return code. Check the return before touching any output. */
 #define EXPECT_RESULT(call, expected, effect) EXPECT_RETURN((call), ==, (expected), (effect))
@@ -365,6 +406,21 @@ static inline int reply_clock_ms(struct timespec *out, int64_t ms)
 #define CHECK_THEN(check, step) do { \
     CHECK_FIXTURE((check), "before " #step, #check); \
     step; \
+} while (0)
+
+/* Report which conditional step failed, even for repeated setup or
+ * cleanup actions. Keep the condition, check and action single-shot. */
+#define REQUIRE_BEFORE_IF(condition, check, step) do { \
+    if (condition) { \
+        CHECK_FIXTURE((check), "when " #condition ", before " #step, #check); \
+        step; \
+    } \
+} while (0)
+#define EXPECT_AFTER_IF(condition, action, effect) do { \
+    if (condition) { \
+        action; \
+        CHECK_FIXTURE((effect), "when " #condition ", after " #action, #effect); \
+    } \
 } while (0)
 
 /* Preserve the return value for failures in setup and command admission. */
@@ -433,6 +489,14 @@ static inline void expect_presence(const char *path, bool present)
     EXPECT_BRANCH(present, !access(path, F_OK), fixture_missing(path));
 }
 
+/* Compare the host device as well as the inode, before applying a
+ * simulated mount number. A missing or inaccessible path is no match. */
+static inline bool fixture_at(const struct stat *opened, const char *path)
+{
+    struct stat named;
+    return !stat(path, &named) && named.st_dev == opened->st_dev && named.st_ino == opened->st_ino;
+}
+
 /* A failed lookup must stop the test before a metadata check can read
  * the record. Keep calls here at the use site for tests overriding stat. */
 #define EXPECT_PATH_INFO(path, info, check) do { \
@@ -455,6 +519,12 @@ checked_text(char *out, size_t size, const char *format, ...)
     return FIXTURE_REPLY(length >= 0 && (size_t)length < size, out);
 }
 
+/* Fill complete byte fixtures. Wider elements must not silently truncate. */
+#define FIXTURE_BYTES(type, bytes, size, value) \
+    type bytes[size]; \
+    _Static_assert(sizeof((bytes)[0]) == 1, "not a byte array"); \
+    memset(bytes, value, sizeof(bytes))
+
 /* Reserve a final byte for a terminator or delimiter before writing it. */
 #define FIXTURE_RECORD(write_op, array, source, count, last) do { \
     REQUIRE_FIXTURE_ARRAY(array); \
@@ -468,10 +538,28 @@ checked_text(char *out, size_t size, const char *format, ...)
 #define COPY_RECORD(array, data, size, last) FIXTURE_RECORD(memcpy, array, data, size, last)
 #define FILL_RECORD(array, byte, size, last) FIXTURE_RECORD(memset, array, byte, size, last)
 
+/* Pass an entire text destination to a host call. Selecting an array
+ * type here prevents sizeof(pointer) from silently shortening a record.
+ * Tests of a smaller limit still pass the explicit size. */
+#define TEXT_BUFFER(array) (array), _Generic(&(array), char (*)[]: sizeof(array))
+
+/* Check for a terminator before comparing text from a call.
+ * Keep the return code separate from the expected contents. */
+#define EXPECT_TEXT_RESULT(out, result, expected, call) do { \
+    EXPECT_RESULT(call, result, memchr(out, '\0', sizeof(out))); \
+    EXPECT_TEXT_EQ(out, expected); \
+} while (0)
+#define EXPECT_TEXT_FROM(out, result, expected, reader, ...) \
+    EXPECT_TEXT_RESULT(out, result, expected, reader(__VA_ARGS__, TEXT_BUFFER(out)))
+#define EXPECT_TEXT_AFTER(out, expected, writer, ...) do { \
+    EXPECT_AFTER(writer(__VA_ARGS__, TEXT_BUFFER(out)), memchr(out, '\0', sizeof(out))); \
+    EXPECT_TEXT_EQ(out, expected); \
+} while (0)
+
 /* Scratch text lives until the end of the calling block. Use fixture_format
  * for existing arrays, including fields that must be updated in place. */
 #define fixture_text(size, ...) checked_text((char[size]){0}, (size), __VA_ARGS__)
-#define fixture_format(array, ...) checked_text((array), sizeof(array), __VA_ARGS__)
+#define fixture_format(array, ...) checked_text(TEXT_BUFFER(array), __VA_ARGS__)
 
 /* Input strings must fit in the actual array before the event reads
  * them. In particular do not run a refusal test on a truncated request. */
@@ -493,7 +581,7 @@ static inline int fixture_count(int length, size_t size)
 }
 
 #define fixture_length(array, ...) \
-    fixture_count(snprintf((array), sizeof(array), __VA_ARGS__), sizeof(array))
+    fixture_count(snprintf(TEXT_BUFFER(array), __VA_ARGS__), sizeof(array))
 
 /* Build a nonempty record in the caller's array. Keep the checked byte
  * count when the peer will send or compare exactly that much data. */
@@ -568,6 +656,14 @@ static inline void expect_child_exit(pid_t pid, int code)
     assert(WIFEXITED(status) && WEXITSTATUS(status) == code);
 }
 
+/* A scripted refusal must stay negative. A stale request or missing
+ * lease represented by zero would silently simulate a successful reply. */
+#define RETURN_ERROR_IF(condition, code) do { \
+    _Static_assert((code) < 0, "expected an error from " #condition); \
+    if (condition) \
+        return (code); \
+} while (0)
+
 /* System call doubles return -1 and expose the injected error to the caller. */
 static inline int fail_syscall(int error)
 {
@@ -624,14 +720,12 @@ static inline int fixture_descriptor(int fd, const char *operation, const char *
 /* Keep short writes visible, including on streams with injected errors. */
 static inline void fixture_write_fd(int fd, const void *bytes, size_t size)
 {
-    assert(fd >= 0);
-    FINISH_HANDLE(fd, write(fd, bytes, size) == (ssize_t)size);
+    CHECK_THEN(fd >= 0, FINISH_HANDLE(fd, write(fd, bytes, size) == (ssize_t)size));
 }
 
 static inline void replace_fixture_fd(int fd, int target)
 {
-    assert(fd >= 0);
-    FINISH_HANDLE(fd, dup2(fd, target) == target);
+    CHECK_THEN(fd >= 0, FINISH_HANDLE(fd, dup2(fd, target) == target));
 }
 
 static inline void *fixture_alloc(size_t size)

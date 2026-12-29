@@ -36,16 +36,14 @@ static void hold_worker(void)
 {
     EXPECT_RESULT(pthread_equal(pthread_self(), ui_thread), 0, !pthread_mutex_lock(&worker_lock));
     DRIVE_VALUE(worker_waiting, true, assert(!pthread_cond_signal(&worker_cond)));
-    WAIT_WHILE_LOCKED(worker_lock, worker_cond, !worker_released);
-    assert(!pthread_mutex_unlock(&worker_lock));
+    EXPECT_AFTER(WAIT_WHILE_LOCKED(worker_lock, worker_cond, !worker_released), !pthread_mutex_unlock(&worker_lock));
 }
 
 /* The touchscreen checks for the file before starting the worker. */
 net_usb_config_result_t __wrap_net_find_usb_config(const char *filename,
                                                   char *path, int size)
 {
-    assert(pthread_equal(pthread_self(), ui_thread));
-    snprintf(path, size, "%s", filename);
+    CHECK_THEN(pthread_equal(pthread_self(), ui_thread), snprintf(path, size, "%s", filename));
     return NET_USB_CONFIG_FOUND;
 }
 
@@ -59,12 +57,10 @@ net_usb_config_result_t __wrap_net_read_usb_config(const char *filename, char *t
     }
 #ifdef NET_USB_IMPORT_CHILD
     /* The installed reader runs in a child: see deneb-usb-tests. */
-    int fd = open(filename, O_RDONLY);
-    ssize_t n = fd >= 0 ? read(fd, text, size - 1) : -1;
-    assert(fd >= 0 && n >= 0 && (size_t)n < size - 1 && !close(fd));
+    int fd = checked_fd(open(filename, O_RDONLY));
+    FIXTURE_RESULT(ssize_t n, read(fd, text, size - 1), n >= 0 && (size_t)n < size - 1 && !close(fd));
     text[n] = '\0';
-    *length = (size_t)n;
-    return NET_USB_CONFIG_FOUND;
+    DRIVE_VALUE(*length, (size_t)n, return NET_USB_CONFIG_FOUND);
 #else
     return net_read_config_file(filename, text, size, length);
 #endif
@@ -89,8 +85,7 @@ WRAP_HOST_CALL(int, system, const char *command)
     }
     if (fail_network_restart && strstr(command, "/etc/init.d/network restart"))
         return 1;
-    if (!strcmp(command, "uci set " EXPECTED_ETH ".proto='static'"))
-        ethernet_static = true;
+    SAMPLE_WHEN(!strcmp(command, "uci set " EXPECTED_ETH ".proto='static'"), ethernet_static, true);
     put_format("uci-calls", "a", "%s\n", command);
     return fail_ntp_restart && strstr(command, "/etc/init.d/sysntpd restart");
 }
@@ -101,8 +96,7 @@ WRAP_RESPONSE(int, gethostname, (char *name, size_t size),
 int __wrap_sethostname(const char *name, size_t length)
 {
     EXPECT_RESULT(pthread_equal(pthread_self(), ui_thread), 0, length == strlen(name) && length < sizeof(running_name));
-    if (fail_hostname)
-        return -1;
+    RETURN_ERROR_IF(fail_hostname, -1);
     memcpy(running_name, name, length + 1);
     put_format("uci-calls", "a", "sethostname %s\n", name);
     return 0;
@@ -150,66 +144,55 @@ void lv_label_set_text(lv_obj_t *obj, const char *text)
     if (obj == hostname_label) {
         DRIVE_TEXT(shown_hostname, text, return);
     }
-    assert(obj == status_label);
-    snprintf(shown, sizeof(shown), "%s", text);
+    CHECK_THEN(obj == status_label, fixture_format(shown, "%s", text));
 }
 
 /* Only an open page reads its labels again. */
 char *lv_label_get_text(const lv_obj_t *obj) { (void)obj; abort(); }
 
-/* Required commands match the entire call. Forbidden fragments also
- * catch calls with a different option count, package or value. */
-static bool uci_log_contains(const char *text, bool exact)
+/* A required command matches the whole record. Search for ordered
+ * fragments for rename and for forbidden commands regardless of options. */
+static bool uci_log_matches(bool exact, const char *const *calls)
 {
     FILE *file = fixture_stream("uci-calls", "r");
     char line[256];
-    bool found = false;
     while (fgets(line, sizeof(line), file)) {
-        assert(!strstr(line, WRONG_ETH "."));
-        if (exact ? !strcmp(line, text) : strstr(line, text) != NULL)
-            found = true;
+        assert(strchr(line, '\n') && !strstr(line, WRONG_ETH "."));
+        if (*calls && (exact ? !strcmp(line, *calls) : strstr(line, *calls) != NULL))
+            calls++;
     }
-    return FIXTURE_REPLY(!ferror(file) && !fclose(file), found);
+    return FIXTURE_REPLY(!ferror(file) && !fclose(file), !*calls);
 }
 
 static void expect_uci_call(const char *line)
 {
-    assert(uci_log_contains(line, true));
+    assert(uci_log_matches(true, (const char *[]){line, NULL}));
 }
 
 static void expect_no_uci_call(const char *part)
 {
-    assert(!uci_log_contains(part, false));
+    assert(!uci_log_matches(false, (const char *[]){part, NULL}));
 }
 
 /* Every call logged by an import that saves and uses a new name. The
  * network restart sends that name to DHCP, so it comes last. */
-static void expect_rename(const char *name, const char *dhcp_option)
+static void expect_rename(const char *name, const char *interface)
 {
     const char *const calls[] = {
-        "sethostname %s\n", "3|set|ultimaker.option.printer_name=%s\n",
-        "3|set|system.@system[0].hostname=%s\n", dhcp_option,
+        fixture_text(256, "sethostname %s\n", name),
+        fixture_text(256, "3|set|ultimaker.option.printer_name=%s\n", name),
+        fixture_text(256, "3|set|system.@system[0].hostname=%s\n", name),
+        fixture_text(256, "3|set|%s.hostname=%s\n", interface, name),
         "3|commit|ultimaker\n", "3|commit|system\n", "3|commit|network\n",
-        "/etc/init.d/network restart"
+        "/etc/init.d/network restart", NULL
     };
-    FILE *file = fixture_stream("uci-calls", "r");
-    char line[256], expected[256];
-    size_t next = 0;
-    while (next < sizeof(calls) / sizeof(*calls) && fgets(line, sizeof(line), file)) {
-        snprintf(expected, sizeof(expected), calls[next], name);
-        if (strstr(line, expected))
-            next++;
-    }
-    assert(!fclose(file) && next == sizeof(calls) / sizeof(*calls));
-    assert(!strcmp(running_name, name) && !strcmp(shown_hostname, name));
+    EXPECT_FLAG(uci_log_matches(false, calls), true, !strcmp(running_name, name) && !strcmp(shown_hostname, name));
 }
 
 static void start(void (*event)(lv_event_t *))
 {
-    assert(!pthread_mutex_lock(&worker_lock));
-    worker_waiting = false;
-    worker_released = false;
-    assert(!pthread_mutex_unlock(&worker_lock));
+    CHECK_THEN(!pthread_mutex_lock(&worker_lock), worker_waiting = false);
+    EXPECT_AFTER(worker_released = false, !pthread_mutex_unlock(&worker_lock));
 
     EXPECT_AFTER(event(NULL), active_callback && network_busy());
     WITH_FIXTURE_LOCK(worker_lock, WAIT_WHILE_LOCKED(worker_lock, worker_cond, !worker_waiting));
@@ -271,8 +254,8 @@ static void check_parsers(void)
                       "hostname=deneb-1.lab\n", &wifi) == WIFI_OK);
 
     /* No SSID, or only spaces. */
-    FOR_EACH_TEXT(blank, "", "ssid=   \npassword=12345678\n")
-        assert(parse_wifi(blank, &wifi) == WIFI_ERR_NO_SSID && !memcmp(&wifi, empty_wifi, sizeof(wifi)));
+    EXPECT_EACH_TEXT(blank, parse_wifi(blank, &wifi) == WIFI_ERR_NO_SSID && !memcmp(&wifi, empty_wifi, sizeof(wifi)),
+                     "", "ssid=   \npassword=12345678\n");
 
     /* Refused, and nothing from the file is kept. */
     FOR_EACH_TEXT(invalid_wifi,
@@ -326,12 +309,10 @@ static void check_parsers(void)
     }
 
     /* The example files in the source tree stay importable. */
-    static const char *const examples[] = {NETWORK_EXAMPLES "/wifi.txt.example",
-                                           NETWORK_EXAMPLES "/eth.txt.example"};
-    for (int i = 0; i < 2; ++i) {
-        FILE *file = fopen(examples[i], "rb");
-        size_t length = file ? fread(text, 1, sizeof(text), file) : 0;
-        assert(file && length && length <= NET_CONFIG_MAX_FILE && !fclose(file));
+    FOR_FIXTURE_ROWS(i, examples, (static const char *const),
+        NETWORK_EXAMPLES "/wifi.txt.example", NETWORK_EXAMPLES "/eth.txt.example") {
+        size_t length = strlen(read_fixture_text(examples[i], TEXT_BUFFER(text)));
+        assert(length && length <= NET_CONFIG_MAX_FILE);
         assert(i ? eth_setup_parse_text(text, length, &eth) == ETH_OK
                  : wifi_setup_parse_text(text, length, &wifi) == WIFI_OK);
     }
@@ -369,21 +350,14 @@ static void check_file_reads(void)
 
 static bool uci_called(const char *operation, const char *package)
 {
-    return uci_log_contains(fixture_text(64, "3|%s|%s\n", operation, package), true);
-}
-
-static void read_store(const char *directory, const char *package, char text[1024])
-{
-    FILE *file = fixture_stream(fixture_text(64, "%s/%s", directory, package), "r");
-    FIXTURE_RESULT(size_t length, fread(text, 1, 1023, file), length < 1023 && !fclose(file));
-    text[length] = '\0';
+    const char *line = fixture_text(64, "3|%s|%s\n", operation, package);
+    return uci_log_matches(true, (const char *[]){line, NULL});
 }
 
 static void expect_store(const char *package, const char *saved, const char *staged)
 {
-    char text[1024];
-    EXPECT_AFTER(read_store("config", package, text), !strcmp(text, saved));
-    EXPECT_AFTER(read_store("staged", package, text), !strcmp(text, staged));
+    EXPECT_FILE_TEXT(fixture_text(64, "config/%s", package), 1023, saved);
+    EXPECT_FILE_TEXT(fixture_text(64, "staged/%s", package), 1023, staged);
 }
 
 /* Fail to save each package in turn, then to change the running name. The
@@ -396,7 +370,7 @@ static void check_failed_save(void (*import)(lv_event_t *), const char *key,
     bool named = !strcmp(packages[0], "ultimaker");
     assert(count <= 4 && !strcmp(running_name, "fixture"));
     for (size_t i = 0; i < count; i++)
-        read_store("config", packages[i], before[i]);
+        read_fixture_text(fixture_text(64, "config/%s", packages[i]), before[i], 1023);
     for (size_t failed = 0; failed < count + named; failed++) {
         fail_hostname = failed == count;
         if (!fail_hostname) {
@@ -458,10 +432,8 @@ int main(void)
     assert(!mkdir("config", 0700) && !mkdir("staged", 0700));
     char saved[4][32], staged[4][32];
     for (size_t i = 0; i < 4; i++) {
-        snprintf(saved[i], sizeof(saved[i]), "config/%s", packages[i]);
-        snprintf(staged[i], sizeof(staged[i]), "staged/%s", packages[i]);
-        put(saved[i], "installed\n");
-        put(staged[i], "");
+        put(fixture_format(saved[i], "config/%s", packages[i]), "installed\n");
+        put(fixture_format(staged[i], "staged/%s", packages[i]), "");
     }
     assert(setenv("PATH", ".", 1) == 0);
     put("wifi.txt", "ssid=Fixture Network\npassword=Bob's $guest key\ncountry=ca\n");
@@ -498,7 +470,7 @@ int main(void)
     expect_uci_call("2|set|" EXPECTED_ETH ".ipaddr=192.0.2.80\n");
     expect_uci_call("2|set|" EXPECTED_ETH ".netmask=255.255.255.0\n");
     expect_uci_call("2|set|" EXPECTED_ETH ".gateway=192.0.2.1\n");
-    expect_rename("fixture", "3|set|" EXPECTED_ETH ".hostname=%s\n");
+    expect_rename("fixture", EXPECTED_ETH);
     expect_uci_call("2|add_list|" EXPECTED_ETH ".dns=192.0.2.53\n");
     expect_uci_call("2|add_list|" EXPECTED_ETH ".dns=192.0.2.54\n");
     char status[80];
@@ -508,7 +480,7 @@ int main(void)
     /* Neither a preexisting interface edit nor one staged during the reset
      * should be saved or discarded by the touchscreen. */
     char before[1024], after[1024];
-    read_store("config", "network", before);
+    read_fixture_text("config/network", before, 1023);
     const char edit[] = EXPECTED_ETH ".metric=7\n";
     for (int concurrent = 0; concurrent <= 1; ++concurrent) {
         AFTER_OK(unlink("uci-calls"), put(concurrent ? "concurrent" : "staged/network", edit));
@@ -534,14 +506,13 @@ int main(void)
         if (!strcmp(failure_point, "lost-commit"))
             expect_uci_call("2|commit|network\n");
         expect_no_uci_call("restart");
-        expect_no_uci_call("reload");
-        assert(!unlink(failure_point));
+        EXPECT_AFTER(expect_no_uci_call("reload"), !unlink(failure_point));
     }
 
     AFTER_OK(unlink("uci-calls"), start(reset_eth_cb));
     reset_eth_cb(NULL); /* A second tap cannot replace the pending job. */
     finish("Ethernet reset to DHCP");
-    EXPECT_AFTER(read_store("config", "network", after), strstr(after, EXPECTED_ETH ".proto=dhcp\n"));
+    EXPECT_AFTER(read_fixture_text("config/network", after, 1023), strstr(after, EXPECTED_ETH ".proto=dhcp\n"));
     assert(!eth_setup_is_static());
     EXPECT_AFTER(eth_setup_get_status(status, sizeof(status)), !strcmp(status, "wire (DHCP)"));
     expect_uci_call("2|set|" EXPECTED_ETH ".hostname=\n");
@@ -556,9 +527,8 @@ int main(void)
     put("eth.txt", "ip=192.0.2.81\n");
     run_action(import_eth_cb, "New Ethernet 192.0.2.81");
     DRIVE_VALUE(fail_network_reload, true, run_action(reset_eth_cb, "Ethernet saved. Network restart failed."));
-    EXPECT_AFTER(read_store("config", "network", after), strstr(after, EXPECTED_ETH ".proto=dhcp\n"));
-    assert(!eth_setup_is_static());
-    fail_network_reload = false;
+    EXPECT_AFTER(read_fixture_text("config/network", after, 1023), strstr(after, EXPECTED_ETH ".proto=dhcp\n"));
+    CHECK_THEN(!eth_setup_is_static(), fail_network_reload = false);
 
     AFTER_OK(unlink("uci-calls"), put("eth.txt", "hostname=fixture\n"));
     run_action(import_eth_cb, "Ethernet set to DHCP");
@@ -568,7 +538,7 @@ int main(void)
 
     put("wifi.txt", "ssid=Fixture Network\nhostname=Workshop\n");
     run_action(import_wifi_cb, "New Wi-Fi Fixture Network");
-    expect_rename("Workshop", "3|set|network.wwan.hostname=%s\n");
+    expect_rename("Workshop", "network.wwan");
     run_action(import_eth_cb, "Ethernet set to DHCP");
     put("wifi.txt", "ssid=Fixture Network\nhostname=Refused\n");
     put("eth.txt", "ip=192.0.2.80\nhostname=Refused\n");

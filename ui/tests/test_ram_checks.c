@@ -1,10 +1,9 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-#include "../../common/tests/fixture_host.h"
+#include "lvgl_fixture.h"
 #include "../src/screens/screen_ram_checks.c"
 /* Included for the built-in table: every check.* line is measured below. */
 #include "../src/locale.c"
 #include "../src/drivers/touch_driver.c"
-#include "lvgl_fixture.h"
 
 static printer_state_t observed = {.connected = true, .flow_ack = 10,
                                    .nozzle_temp_cur = 24, .bed_temp_cur = 23};
@@ -51,8 +50,7 @@ static void pin(FILE *fp, bool high)
 static void tick(void)
 {
     lv_tick_inc(20);
-    observed.last_update_ms = lv_tick_get();
-    lv_timer_handler();
+    DRIVE_VALUE(observed.last_update_ms, lv_tick_get(), lv_timer_handler());
 }
 
 static void acknowledge_link(void)
@@ -97,8 +95,7 @@ static void tap(int i, int shift)
     static const int y[] = {25, 25, 120, 214, 214};
     EXPECT_AFTER(lv_obj_update_layout(view.panel), !lv_obj_is_hidden(view.target));
     lv_area_t dot = widget_bounds(lv_obj_get_child(view.target, 0));
-    assert((dot.x1 + dot.x2) / 2 == x[i] && (dot.y1 + dot.y2) / 2 == y[i]);
-    report(EV_ABS, ABS_MT_TRACKING_ID, i);
+    CHECK_THEN((dot.x1 + dot.x2) / 2 == x[i] && (dot.y1 + dot.y2) / 2 == y[i], report(EV_ABS, ABS_MT_TRACKING_ID, i));
     /* First contact reuses unchanged coordinates from EVIOCGABS. */
     if (i) {
         report(EV_ABS, ABS_X, y[i] - 5);
@@ -137,8 +134,7 @@ static void pass(int shift)
     sample_reset(true, 1);
     lv_tick_inc(120);
     EXPECT_AFTER(tick(), view.check.max_gap_ms == 140 && !view.check.armed && !view.check.short_ms);
-    assert(label_reads(view.reading, "Sampling gap - try again"));
-    sample_reset(false, 1);
+    CHECK_THEN(label_reads(view.reading, "Sampling gap - try again"), sample_reset(false, 1));
     sample_reset(true, 20);
     EXPECT_AFTER(sample_reset(false, 2), view.check.short_ms == 400 && view.check.step == RAM_LONG);
     EXPECT_LABEL(view.stage, "RESET     2 / 2", label_reads(view.reading, "Tap   400 ms"));
@@ -209,8 +205,7 @@ static void check_widths(void)
             if (lv_obj_get_width(label) > room)
                 fprintf(stderr, "%s %s: %d px of %d\n", languages[i], key,
                         (int)lv_obj_get_width(label), room);
-            assert(lv_obj_get_width(label) <= room);
-            measured++;
+            CHECK_THEN(lv_obj_get_width(label) <= room, measured++);
         }
     }
     CHECK_THEN(measured == 7 * (44 + 4), lv_obj_delete(label));
@@ -255,14 +250,12 @@ static void failures(void)
     struct input_event e = {.type = EV_SYN, .code = SYN_DROPPED};
     assert(ram_check_touch(&c, &e));
     e = (struct input_event){.type = EV_ABS, .code = ABS_MT_TRACKING_ID, .value = 1};
-    assert(!ram_check_touch(&c, &e));
-    EXPECT_AFTER(e.value++, ram_check_touch(&c, &e));
+    EXPECT_TRANSITION(!ram_check_touch(&c, &e), e.value++, ram_check_touch(&c, &e));
 
     printer_state_t s = observed;
     c = (ram_checks_t){.ack = s.flow_ack, .started = UINT32_MAX - 100, .last_ack_at = UINT32_MAX - 100};
     EXPECT_AFTER(s.last_update_ms = 0, !ram_check_status(&c, &s, 10));
-    assert(ram_check_status(&c, &s, 4900));
-    EXPECT_AFTER(c.last_ack_at = 5000, ram_check_status(&c, &s, 5000));
+    EXPECT_TRANSITION(ram_check_status(&c, &s, 4900), c.last_ack_at = 5000, ram_check_status(&c, &s, 5000));
     EXPECT_AFTER(s.last_update_ms = 5000, !ram_check_status(&c, &s, 5000));
     EXPECT_AFTER(s.manual_state = DENEB_MANUAL_RUNNING, ram_check_status(&c, &s, 5000));
     EXPECT_AFTER(s.manual_state = DENEB_MANUAL_CANCELLING, ram_check_status(&c, &s, 5000));
@@ -274,8 +267,7 @@ static void failures(void)
     EXPECT_OVERRIDE(s.bed_temp_set, 50, 0, ram_check_status(&c, &s, 5000));
     EXPECT_OVERRIDE(s.nozzle_temp_missing, true, false, ram_check_status(&c, &s, 5000));
     EXPECT_AFTER(s.flow_ack--, ram_check_status(&c, &s, 5000));
-    s.flow_ack++;
-    EXPECT_AFTER(c.last_ack_at = s.last_update_ms = 180000, ram_check_status(&c, &s, 180000));
+    COUNT_EVENT(s.flow_ack, EXPECT_AFTER(c.last_ack_at = s.last_update_ms = 180000, ram_check_status(&c, &s, 180000)));
 
     DRIVE_VALUE(bad_axis, true, ram_checks_open(NULL));
     EXPECT_AFTER(acknowledge_link(), !view.timer && label_reads(view.prompt, "Check touch input"));

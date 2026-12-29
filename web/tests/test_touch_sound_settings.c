@@ -23,9 +23,7 @@ WRAP_HOST_CALL(int, fsync, int fd)
 // before a save takes the admin lock.
 WRAP_HOST_CALL(int, deneb_background_action_exclusive, const char *path)
 {
-    if (hide_at_lock && strstr(path, "deneb-admin.lock")) {
-        EXPECT_AFTER(hide_at_lock = false, deneb_web_pages_set(false));
-    }
+    EXPECT_AFTER_IF(hide_at_lock && strstr(path, "deneb-admin.lock"), hide_at_lock = false, deneb_web_pages_set(false));
     return __real_deneb_background_action_exclusive(path);
 }
 
@@ -41,8 +39,7 @@ int main(void)
     const char *locks[] = {"tmp/deneb-admin.lock", "tmp/deneb-maintenance.lock"};
     for (int i = 0; i < 2; i++) {
         int held = deneb_background_action_exclusive(locks[i]);
-        assert(held >= 0 && !deneb_touch_sound_set(false));
-        assert(deneb_touch_sound_enabled() == 1 && !close(held));
+        EXPECT_FLAG(held >= 0 && !deneb_touch_sound_set(false), true, deneb_touch_sound_enabled() == 1 && !close(held));
     }
 
     // A failed file sync preserves the old value. A failed directory sync
@@ -62,8 +59,7 @@ int main(void)
     assert(deneb_touch_sound_enabled() == -1 && !deneb_touch_sound_set(true));
     assert(!unlink(PREF) && !mkfifo(PREF, 0600));
     assert(deneb_touch_sound_enabled() == -1 && !deneb_touch_sound_set(true));
-    assert(!unlink(PREF) && deneb_touch_sound_set(true) && !unlink(PREF));
-    assert(deneb_touch_sound_enabled() == 0);
+    EXPECT_FLAG(!unlink(PREF) && deneb_touch_sound_set(true) && !unlink(PREF), true, deneb_touch_sound_enabled() == 0);
 
     // A Web save needs visible Web pages. Without a known page link,
     // it is refused and creates nothing.

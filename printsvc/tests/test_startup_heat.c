@@ -3,7 +3,6 @@
  * before it, and may still run a long move. Both end first, no other command
  * is sent, and nothing that heats or moves is accepted until the controller has
  * confirmed that the heaters are off. */
-#include "command_format.h"
 #define FAKE_EMPTY_QUEUE
 #include "fake_connect.h"
 
@@ -41,8 +40,8 @@ static void check_refused(void)
         "JOB<{\"file\":\"sample.gcode\"}", "GCODE<[\"M104 S200\"]",
         "MACRO<{\"macro\":\"preheat\"}", "RESUME<{}",)
         EXPECT_REFUSED(&svc, frame, reply, strstr(reply, "switching off heaters after a restart, try again"));
-    for (size_t i = 0; i < sizeof(questions) / sizeof(questions[0]); ++i)
-        EXPECT_REFUSED(&svc, questions[i], reply, i == 3 || reply_result(reply) == DENEB_COMMAND_STALE);
+    RUN_TABLE(i, questions,
+        EXPECT_REFUSED(&svc, questions[i], reply, i == 3 || reply_result(reply) == DENEB_COMMAND_STALE));
     /* Pause does not wait for a print that prepares: there is none. */
     EXPECT_NEGATIVE(IPC_REPLY(&svc, "PAUSE<{}", reply), strstr(reply, "no active print to pause"));
     assert(reply_result(reply) != DENEB_COMMAND_PREPARING);
@@ -62,8 +61,8 @@ static bool looks_ready(void)
     char payload[1536], retained[128] = "";
     FIXTURE_BACKEND_STATE(s);
     EXPECT_AFTER(deneb_print_service_refresh_diagnostics(&svc), !svc.status.pause_unavailable);
-    assert(deneb_status_serialize_payload(&svc.status, payload, sizeof(payload)) > 0);
-    assert(!deneb_status_state_apply_json(&s, NULL, payload, retained, sizeof(retained), NULL, 1));
+    assert(deneb_status_serialize_payload(&svc.status, TEXT_BUFFER(payload)) > 0);
+    assert(!deneb_status_state_apply_json(&s, NULL, payload, TEXT_BUFFER(retained), NULL, 1));
     const char *label = deneb_print_status_label_with_req(
         s.connected, s.has_error, s.is_paused, s.is_printing, s.current_req, s.native_active);
     const char *cura = deneb_print_cluster_printer_status_label(label);
@@ -74,8 +73,7 @@ static bool looks_ready(void)
     assert(!s.is_printing && !s.is_paused && !s.native_active && !s.has_error);
     assert(strcmp(cura, "printing") && panel != DENEB_PRINT_DISPLAY_STATE_PRINTING);
     bool hot = s.nozzle_temp_set || s.bed_temp_set;
-    assert(s.native_stop_allowed == hot && (hot || s.plate_id == 7));
-    s.plate_id = 0; /* it alone would hold back the next print */
+    CHECK_THEN(s.native_stop_allowed == hot && (hot || s.plate_id == 7), s.plate_id = 0); /* it alone would hold back the next print */
     bool ready = deneb_status_state_print_start_allowed(&s);
     EXPECT_FLAG(ready, !deneb_status_state_manual_busy(&s), ready == deneb_status_state_heater_allowed(&s));
     assert(ready == !strcmp(label, "idle") && ready == !strcmp(cura, "idle"));
@@ -89,14 +87,12 @@ static void wait_off(long long limit)
     long long began = fake_now_ms;
     while (svc.startup_heat_off) {
         EXPECT_AFTER(check_refused(), !svc.status.fault && svc.status.state != DENEB_PRINT_STATE_ERROR);
-        assert(fake_now_ms - began < limit);
-        EXPECT_AFTER(fake_turn(&f, &svc, 10), looks_ready() == !svc.startup_heat_off);
+        EXPECT_TRANSITION(fake_now_ms - began < limit, fake_turn(&f, &svc, 10), looks_ready() == !svc.startup_heat_off);
     }
     assert(!f.target[FAKE_NOZZLE] && !f.target[FAKE_BED]);
     assert(!svc.status.head_t_set && !svc.status.bed_t_set && !svc.status.heat_off_id);
-    for (size_t i = 0; i < f.count; ++i)
-        assert(!strcmp(f.log[i], "M104 S0") || !strcmp(f.log[i], "M140 S0") ||
-               !strcmp(f.log[i], "M401"));
+    RUN_SLICE(size_t, i, f.log, 0, f.count,
+        assert(!strcmp(f.log[i], "M104 S0") || !strcmp(f.log[i], "M140 S0") || !strcmp(f.log[i], "M401")));
     assert(fake_find(&f, 0, "M401") < f.count);
 }
 
@@ -105,12 +101,10 @@ static void check_ready_and_stop(void)
 {
     char reply[256];
     size_t from = f.count;
-    f.current[FAKE_NOZZLE] = f.current[FAKE_BED] = 24;
-    RUN_STEPS(150, fake_turn(&f, &svc, 10));
+    DRIVE_VALUE(f.current[FAKE_NOZZLE], f.current[FAKE_BED] = 24, RUN_STEPS(150, fake_turn(&f, &svc, 10)));
     EXPECT_TABLE(i, questions, !IPC_REPLY(&svc, questions[i], reply));
     EXPECT_FLAG(f.count == from && svc.status.state == DENEB_PRINT_STATE_IDLE, true, !svc.startup_status_probe_pending);
-    assert(!IPC_REPLY(&svc, "GCODE<[\"M104 S180\"]", reply));
-    RUN_STEPS(1000, fake_turn(&f, &svc, 10));
+    CHECK_THEN(!IPC_REPLY(&svc, "GCODE<[\"M104 S180\"]", reply), RUN_STEPS(1000, fake_turn(&f, &svc, 10)));
     assert(f.target[FAKE_NOZZLE] == 180 && fake_find(&f, from, "M104 S0") == f.count);
     assert(svc.status.state == DENEB_PRINT_STATE_MANUAL_HEATING && !svc.status.fault);
     /* Stop ends the heating, but not in place of another print. */

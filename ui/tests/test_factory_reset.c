@@ -9,6 +9,7 @@
 #include "../../common/tests/fixture_host.h"
 #include "../src/screens/screen_image_reset.c"
 #include "maintenance_fixture.h"
+#include "settings_fixture.h"
 #include "sd_card.h"
 #include "usb_stage_fixture.h"
 
@@ -24,13 +25,8 @@ deneb_sd_state_t deneb_sd_inspect(deneb_sd_info_t *out, bool check_empty STUB_UN
 
 static bool same(const char *path, const char *text)
 {
-    char data[128] = "";
-    FILE *f = fopen(path, "r");
-    if (!f)
-        return false;
-    size_t n = fread(data, 1, sizeof(data) - 1, f);
-    fclose(f);
-    return n == strlen(text) && !memcmp(data, text, n);
+    char data[128];
+    return !strcmp(read_fixture_text(path, data, sizeof(data) - 1), text);
 }
 
 static bool exists(const char *path)
@@ -60,12 +56,11 @@ static const char *const owner_files[] = {
 
 static void card_fixture(void)
 {
-    FOR_EACH_TEXT(path,
+    EXPECT_EACH_TEXT(path, !mkdir(path, 0700),
         "sys", "sys/class", "sys/class/block", "sys/class/block/mmcblk0", "home", HOME,
         HOME "deneb-uploads", HOME "deneb-uploads/nested", HOME "deneb-materials",
         HOME "deneb-logs", HOME "notes", HOME "deneb-uploads-old", HOME ".deneb-usb-import",
-        HOME ".deneb-usb-import/sub")
-        assert(!mkdir(path, 0700));
+        HOME ".deneb-usb-import/sub");
     put("sys/class/block/mmcblk0/diskseq", "7\n");
     RUN_TABLE(i, deneb_files, put(deneb_files[i], "deneb"));
     RUN_TABLE(i, owner_files, put(owner_files[i], "owner"));
@@ -83,12 +78,11 @@ static const struct { const char *file, *text; } overlay[] = {
 
 static void linux_fixture(void)
 {
-    FOR_EACH_TEXT(path,
+    EXPECT_EACH_TEXT(path, !mkdir(path, 0700),
         "tmp", "etc", "etc/init.d", "sbin", "proc", "proc/self", "overlay", "overlay/upper",
         "overlay/upper/etc", "overlay/upper/etc/config", "overlay/upper/etc/deneb",
         "overlay/upper/www", "overlay/upper/root", "overlay/upper/root/.ssh",
-        "rom", "rom/etc", "rom/etc/deneb", "rom/www")
-        assert(!mkdir(path, 0700));
+        "rom", "rom/etc", "rom/etc/deneb", "rom/www");
     script("etc/init.d/dropbear",
            "case $1 in\n"
            "stop) rm -f ssh-running ;;\n"
@@ -138,8 +132,7 @@ static void assert_untouched(void)
 #ifndef DENEB_RESET_CONTROLLER_FIXTURE
 static void cancel_disabled_reset(void)
 {
-    assert(label_reads(dialog.status, locale_get("reset.disabled")));
-    EXPECT_CLICK(dialog.confirm, dialog.lock < 0);
+    CHECK_THEN(label_reads(dialog.status, locale_get("reset.disabled")), EXPECT_CLICK(dialog.confirm, dialog.lock < 0));
     send_click(dialog.cancel);
 }
 
@@ -231,8 +224,7 @@ static void check_exclusions(void)
     /* A changed or unaccepted card has no token. */
     DRIVE_VALUE(card_state, DENEB_SD_CHANGED, open_reset(0));
     send_click(dialog.cancel);
-    card_state = DENEB_SD_READY;
-    assert_untouched();
+    DRIVE_VALUE(card_state, DENEB_SD_READY, assert_untouched());
 }
 
 /* Each read-only precondition: refused at the prompt, and refused at
@@ -303,8 +295,7 @@ static void check_ui_crash(void)
         send_click(dialog.confirm);
         _exit(1);
     }
-    int status;
-    assert(waitpid(child, &status, 0) == child && WIFSIGNALED(status) && WTERMSIG(status) == SIGKILL);
+    FIXTURE_OUTPUT(int status, waitpid(child, &status, 0) == child && WIFSIGNALED(status) && WTERMSIG(status) == SIGKILL);
     assert(!exists("ssh-running") && !exists("ssh-enabled") && !exists("rebooted"));
     assert(deneb_background_action_share(DENEB_SETUP_LOCK) < 0 && errno == EBUSY);
     assert(deneb_background_action_exclusive(DENEB_SETUP_LOCK) < 0 && errno == EBUSY);
@@ -349,13 +340,11 @@ static void check_steps(void)
     card_state = DENEB_SD_READY;
     EXPECT_AFTER(controller_works = false, !deneb_factory_reset_step(DENEB_RESET_PRINTER_DEFAULTS, 7));
     EXPECT_AFTER(controller_works = true, deneb_factory_reset_step(DENEB_RESET_PRINTER_DEFAULTS, 7));
-    controller_applied = 0;
-    assert_card(true);
+    DRIVE_VALUE(controller_applied, 0, assert_card(true));
 
     for (int step = DENEB_RESET_PRINT_FILES; step <= DENEB_RESET_LOGS; ++step)
         assert(deneb_factory_reset_step(step, 7));
-    assert_card(false);
-    assert(!exists(HOME "deneb-uploads/link.gcode") && !exists(HOME "deneb-uploads/nested"));
+    EXPECT_AFTER(assert_card(false), !exists(HOME "deneb-uploads/link.gcode") && !exists(HOME "deneb-uploads/nested"));
     FIXTURE_OUTPUT(struct stat st, !stat(HOME "deneb-uploads", &st) && S_ISDIR(st.st_mode));
     assert(!stat(HOME "deneb-logs", &st) && S_ISDIR(st.st_mode));
     assert(!stat(HOME "deneb-materials", &st) && S_ISDIR(st.st_mode));

@@ -28,8 +28,7 @@ static int send_action(void (*handle)(const http_request_t *, http_response_t *)
     /* The settings worker may be busy. These requests do not need it. */
     http_response_t resp = {.status_code = 200, .admin_action = ADMIN_BUSY};
     fixture_format(req.method, "%s", method);
-    req.body_len = (int)strlen(fixture_format(req.body, "%s", body));
-    handle(&req, &resp);
+    DRIVE_VALUE(req.body_len, (int)strlen(fixture_format(req.body, "%s", body)), handle(&req, &resp));
     return resp.status_code;
 }
 
@@ -42,7 +41,8 @@ static void test_file_refusal(void)
     const char *id = "18446744073709551615";
     state = (printer_state_t){.connected = true, .file_refusal_id = UINT64_MAX};
     assert(acknowledge(id) == 409);
-    EXPECT_AFTER(state.has_error = true, acknowledge("18446744073709551616") == 400);
+    state.has_error = true;
+    assert(acknowledge("18446744073709551616") == 400);
     assert(acknowledge("0") == 400 && acknowledge("01") == 400);
     assert(acknowledge(" 1") == 400 && acknowledge("9\n") == 400);
     assert(acknowledge("18446744073709551614") == 409);

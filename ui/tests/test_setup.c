@@ -52,8 +52,7 @@ int backend_send_gcode(const char *gcode)
     assert(light_calls < 2 && gcode && strlen(gcode) < sizeof(light_command[0]));
     memcpy(light_command[light_calls], gcode, strlen(gcode) + 1);
     ++light_calls;
-    if (light_calls == lost_light_call)
-        return DENEB_COMMAND_UNCONFIRMED;
+    RETURN_ERROR_IF(light_calls == lost_light_call, DENEB_COMMAND_UNCONFIRMED);
     return light_calls == reject_light_call ? -1 : 0;
 }
 
@@ -264,8 +263,7 @@ void fb_driver_deinit(void) {}
 
 static void flush(lv_display_t *display, const lv_area_t *area, uint8_t *pixels)
 {
-    assert(area && pixels);
-    COUNT_EVENT(flush_count, lv_display_flush_ready(display));
+    CHECK_THEN(area && pixels, COUNT_EVENT(flush_count, lv_display_flush_ready(display)));
 }
 
 int fb_driver_init(void)
@@ -319,8 +317,7 @@ static void check_message(const char *text)
 
 static void test_boot(void)
 {
-    assert(!setup_complete());
-    EXPECT_AFTER(screen_mgr_init(), deneb_setup_begin() && deneb_setup_active());
+    EXPECT_TRANSITION(!setup_complete(), screen_mgr_init(), deneb_setup_begin() && deneb_setup_active());
     assert(flush_count > 0 && screen_mgr_depth() == 1);
 }
 
@@ -331,8 +328,7 @@ static void check_setup_reformat(bool swap)
     assert(label_reads(lv_obj_get_child(format, 0), locale_get("admin.format")));
     assert(lv_obj_get_width(lv_obj_get_child(format, 0)) <= lv_obj_get_width(format));
     assert(lv_obj_get_x2(format) < lv_obj_get_x(use));
-    if (swap)
-        ++inserted;
+    ADVANCE_WHEN(swap, inserted, 1);
     EXPECT_CLICK(format, deneb_setup_active() && !setup_complete() && screen_mgr_depth() == 1);
     assert(showing("admin.format") && !prompt_allowed("admin.format"));
     STEP_WHILE(2000, dialog.awaiting_offer, poll_screen_worker(refresh));
@@ -363,8 +359,7 @@ static light_page_t open_light(void)
 static void choose_light(bool success)
 {
     light_page_t page = open_light();
-    light_calls = 0;
-    lv_slider_set_value(page.slider, 63, LV_ANIM_OFF);
+    DRIVE_VALUE(light_calls, 0, lv_slider_set_value(page.slider, 63, LV_ANIM_OFF));
     lv_obj_send_event(page.slider, LV_EVENT_VALUE_CHANGED, NULL);
     EXPECT_CLICK(page.on, light_calls == (success ? 1u : 2u));
     assert(!strcmp(light_command[0], "M142 w161")); /* 63% of 255, rounded */
@@ -389,8 +384,7 @@ static void check_restored_settings(const char *nozzle_size, const char *command
                                     int brightness, const char *status)
 {
     EXPECT_FLAG(!deneb_setup_active() && screen_mgr_depth() == 2, true, showing("status"));
-    assert(!light_calls);
-    EXPECT_AFTER(advance_light_startup(), light_calls == 1 && !strcmp(light_command[0], command));
+    EXPECT_TRANSITION(!light_calls, advance_light_startup(), light_calls == 1 && !strcmp(light_command[0], command));
 
     screen_mgr_push(&screen_nozzle_size);
     lv_obj_t *nozzle = lv_obj_get_child(lv_screen_active(), -1);
@@ -442,8 +436,7 @@ static void test_lost_light_command(void)
             lv_obj_send_event(page.slider, LV_EVENT_RELEASED, NULL);
             deneb_frame_light_state_t saved;
             assert(light_calls == 1 && !deneb_frame_light_read_saved_state(&saved));
-            assert(saved.enabled && saved.brightness == 63);
-            lv_slider_set_value(page.slider, 63, LV_ANIM_OFF);
+            CHECK_THEN(saved.enabled && saved.brightness == 63, lv_slider_set_value(page.slider, 63, LV_ANIM_OFF));
         }
         EXPECT_CLICK_WITH(page.on, lost_light_call, 0, light_calls == 2 && !strcmp(light_command[1], "M142 w161"));
         assert(lv_color_eq(lv_obj_get_style_bg_color(page.on, 0), lv_color_hex(UI_COLOR_PRIMARY)));
@@ -455,15 +448,13 @@ static void test_light_recovery(void)
 {
     FIXTURE_RESULT(light_page_t page, open_light(), lv_slider_get_value(page.slider) == 63);
     create_flag("fail-commit");
-    light_calls = 0;
-    lv_slider_set_value(page.slider, 40, LV_ANIM_OFF);
+    DRIVE_VALUE(light_calls, 0, lv_slider_set_value(page.slider, 40, LV_ANIM_OFF));
     lv_obj_send_event(page.slider, LV_EVENT_VALUE_CHANGED, NULL);
     lv_obj_send_event(page.slider, LV_EVENT_RELEASED, NULL);
     assert(light_calls == 2 && !strcmp(light_command[0], "M142 w102"));
     assert(!strcmp(light_command[1], "M142 w161") && lv_slider_get_value(page.slider) == 63);
     assert(label_reads(lv_obj_get_child(lv_obj_get_parent(page.slider), 0), "Brightness: 63%"));
-    assert(label_reads(page.label, "Save failed"));
-    light_calls = 0;
+    CHECK_THEN(label_reads(page.label, "Save failed"), light_calls = 0);
     EXPECT_CLICK_WITH(page.off, reject_light_call, 2, light_calls == 2 && !strcmp(light_command[0], "M142 w0"));
     CHECK_THEN(!strcmp(light_command[1], "M142 w161"), check_light_warning(page, "Light unknown. Choose On or Off."));
     DRIVE_VALUE(reject_light_call, 0, assert(!unlink("fail-commit")));
@@ -540,8 +531,7 @@ static void test_setup(void)
         alarm(0);
         EXPECT_STRING(locale_current(), "en", label_reads(lv_obj_get_child(languages, -1), failures[i].message));
         assert(waitpid(-1, NULL, WNOHANG) < 0 && errno == ECHILD);
-        expect_presence("deneb.system.language", failures[i].committed);
-        assert(!unlink(failures[i].flag));
+        EXPECT_AFTER(expect_presence("deneb.system.language", failures[i].committed), !unlink(failures[i].flag));
     }
     EXPECT_AND_POP(send_click(lv_obj_get_child(languages, 1)), !strcmp(locale_current(), "nl"));
     check_storage_message(media, "4 GB minimum");
@@ -593,8 +583,7 @@ static void test_setup(void)
     lv_obj_t *button = lv_obj_get_child(lv_obj_get_child(nozzle, 1), 2);
     lv_obj_t *label = lv_obj_get_child(lv_obj_get_child(nozzle, -1), 0);
     review_nozzle(button, false, "0.4 mm");
-    review_nozzle(button, true, "Save failed");
-    assert(!unlink("fail-commit"));
+    EXPECT_AFTER(review_nozzle(button, true, "Save failed"), !unlink("fail-commit"));
     int writer = hold_exclusive(open(".uci/deneb", O_RDWR | O_CLOEXEC));
     review_nozzle(button, true, "Save failed");
     AFTER_OK(close(writer), put(".uci/deneb", "another writer"));
@@ -631,8 +620,7 @@ static void test_setup(void)
 
 static void test_continue_once(void)
 {
-    assert(deneb_setup_begin());
-    RUN_STEPS(2, click(-1, "Next"));
+    CHECK_THEN(deneb_setup_begin(), RUN_STEPS(2, click(-1, "Next")));
     AFTER_OK(chmod(DENEB_SETUP_DIR, 0777), click(-1, "Finish"));
     click(-2, "Continue once");
     EXPECT_RESULT(chmod(DENEB_SETUP_DIR, 0700), 0, !deneb_setup_active() && !setup_complete() && !deneb_setup_ready());
@@ -682,8 +670,7 @@ int main(int argc, char **argv)
         return FIXTURE_REPLY(deneb_settings_save_group(petg) == (argv[1][8] ? 0 : -1), 0);
     }
     if (argc > 1) {
-        assert(argc == 2);
-        restart_mode = argv[1];
+        CHECK_THEN(argc == 2, restart_mode = argv[1]);
         char *args[] = {"deneb-ui", NULL}; /* procd respawns without --lang. */
         alarm(3);
         return FIXTURE_REPLY(!deneb_main(1, args) && !restart_mode, 0);

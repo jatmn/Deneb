@@ -4,7 +4,6 @@
 #include "motion_sender.h"
 
 #include <math.h>
-#include <sys/socket.h>
 
 /* A normal poll may update the link without publishing a new status. */
 #define EXPECT_MONITOR(monitor, service, at, published, effect) \
@@ -57,7 +56,7 @@ static void expect_fault_snapshot(const deneb_status_t *status, bool head_missin
 {
     char json[1536], retained[256] = "";
     deneb_backend_status_state_t screen = {0};
-    assert(deneb_status_serialize_payload(status, json, sizeof(json)) > 0);
+    assert(deneb_status_serialize_payload(status, TEXT_BUFFER(json)) > 0);
     EXPECT_SNAPSHOT(screen, json, retained, 0, screen.has_error && !strcmp(screen.error_key, "thermal_fault"));
     assert(screen.nozzle_temp_missing == head_missing && screen.bed_temp_missing == bed_missing);
     assert(screen.nozzle_temp_cur == status->head_t_cur && screen.bed_temp_cur == status->bed_t_cur);

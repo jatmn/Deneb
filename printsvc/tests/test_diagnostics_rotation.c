@@ -22,9 +22,7 @@ static off_t pread_truncate_to = -1;
 /* Simulate another process truncating the file before the first read. */
 WRAP_HOST_CALL(ssize_t, pread, int fd, void *buf, size_t count, off_t offset)
 {
-    if (pread_truncate_to >= 0) {
-        CHECK_THEN(ftruncate(fd, pread_truncate_to) == 0, pread_truncate_to = -1);
-    }
+    REQUIRE_BEFORE_IF(pread_truncate_to >= 0, ftruncate(fd, pread_truncate_to) == 0, pread_truncate_to = -1);
     return __real_pread(fd, buf, count, offset);
 }
 
@@ -39,8 +37,7 @@ WRAP_HOST_CALL(ssize_t, pwrite, int fd, const void *buf, size_t count, off_t off
 
 int __wrap_clock_gettime(clockid_t clock_id, struct timespec *time)
 {
-    assert(clock_id == CLOCK_MONOTONIC);
-    time->tv_sec = fixture_seconds;
+    CHECK_THEN(clock_id == CLOCK_MONOTONIC, time->tv_sec = fixture_seconds);
     DRIVE_VALUE(time->tv_nsec, 0, return 0);
 }
 
@@ -259,8 +256,7 @@ static void test_clip_failure(void)
 static void test_oversize_in_place(void)
 {
     char line[1000];
-    memset(line, 'x', sizeof(line));
-    line[sizeof(line) - 1] = '\n';
+    FILL_RECORD(line, 'x', sizeof(line) - 1, '\n');
     FILE *legacy = fixture_stream(PRIMARY, "w");
     EXPECT_RANGE(unsigned int, i, 0, 1200, fwrite(line, 1, sizeof(line), legacy) == sizeof(line));
     memcpy(line, "most recent complete fault", sizeof("most recent complete fault") - 1);

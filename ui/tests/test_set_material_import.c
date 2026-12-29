@@ -35,8 +35,7 @@ usb_import_result_t usb_import_materials(usb_material_import_t *result)
 {
     EXPECT_RESULT(pthread_equal(pthread_self(), ui_thread), 0, !pthread_mutex_lock(&lock));
     reads++;
-    reading = true;
-    AFTER_OK(pthread_cond_broadcast(&changed), WAIT_WHILE_LOCKED(lock, changed, !released));
+    DRIVE_VALUE(reading, true, AFTER_OK(pthread_cond_broadcast(&changed), WAIT_WHILE_LOCKED(lock, changed, !released)));
     *result = next_reply;
     reading = released = false;
     EXPECT_RESULT(pthread_cond_broadcast(&changed), 0, !pthread_mutex_unlock(&lock));
@@ -46,8 +45,7 @@ usb_import_result_t usb_import_materials(usb_material_import_t *result)
 int deneb_sd_acquire(deneb_sd_lease_t *lease)
 {
     assert(pthread_equal(pthread_self(), ui_thread));
-    if (lease_fails)
-        return -1;
+    RETURN_ERROR_IF(lease_fails, -1);
     lease->volume = checked_fd(open(".", O_RDONLY | O_DIRECTORY | O_CLOEXEC));
     COUNT_EVENT(leases, return 0);
 }
@@ -62,10 +60,8 @@ STUB_CALLBACK(deneb_sd_release, (deneb_sd_lease_t *lease), leases && !close(leas
 
 static void release_reply(void)
 {
-    assert(!pthread_mutex_lock(&lock));
-    DRIVE_VALUE(released, true, assert(!pthread_cond_broadcast(&changed)));
-    WAIT_WHILE_LOCKED(lock, changed, released);
-    assert(!pthread_mutex_unlock(&lock));
+    CHECK_THEN(!pthread_mutex_lock(&lock), DRIVE_VALUE(released, true, assert(!pthread_cond_broadcast(&changed))));
+    EXPECT_AFTER(WAIT_WHILE_LOCKED(lock, changed, released), !pthread_mutex_unlock(&lock));
     /* The reply is out, but the worker may not have moved the state yet. */
     CHECK_THEN(import_worker_running && !pthread_join(import_worker, NULL), import_worker_running = false);
 }
@@ -93,18 +89,18 @@ static void import_once(const usb_material_import_t *reply)
     EXPECT_RANGE(size_t, i, 0, sizeof(import_reply), !((const unsigned char *)&import_reply)[i]);
 }
 
-static deneb_material_record_t record(const char *guid, const char *brand, int version)
+/* Each USB sample has its own stable ID, including the one after a lost card. */
+static deneb_material_record_t sample(unsigned number, const char *brand, int version)
 {
-    deneb_material_record_t r = {0};
-    SAMPLE_TEXT(r, guid, guid, brand, brand);
-    SAMPLE_TEXT(r, type, "PETG", color, "Blue");
-    r.version = version;
+    deneb_material_record_t r = {.version = version, .type = "PETG", .color = "Blue"};
+    fixture_format(r.guid, "10000000-0000-0000-0000-%012u", number);
+    fixture_format(r.brand, "%s", brand);
     return r;
 }
 
-static bool saved(const char *guid)
+static bool saved(unsigned number)
 {
-    return !access(fixture_text(96, "profiles/%s.json", guid), F_OK);
+    return !access(fixture_text(96, "profiles/10000000-0000-0000-0000-%012u.json", number), F_OK);
 }
 
 /* The answer is off on every new page: a selection names the next material. */
@@ -127,9 +123,7 @@ static void review_action(bool confirm)
 
 static bool recorded_old_material(void)
 {
-    char lines[256] = "";
-    FILE *file = fopen("attempted", "r");
-    assert(file && fread(lines, 1, sizeof(lines) - 1, file) && !fclose(file));
+    FIXTURE_OUTPUT(char lines[256], *read_fixture_text("attempted", lines, sizeof(lines) - 1));
     return strstr(lines, DENEB_PROFILE_NOZZLE_MATERIAL_KEY "=" DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID);
 }
 
@@ -184,7 +178,7 @@ int main(void)
     /* Each failed read shows its own message and saves nothing. */
     usb_material_import_t reply = {0};
     reply.count = 1;
-    reply.records[0] = record("10000000-0000-0000-0000-000000000001", "Fail", 1);
+    reply.records[0] = sample(1, "Fail", 1);
     FOR_FIXTURE_ROWS(i, failures, (static const struct { int status; const char *key; }),
         {USB_IMPORT_NO_DRIVE, "preview.no_usb"},
         {USB_IMPORT_BUSY, "usb.busy"},
@@ -193,28 +187,26 @@ int main(void)
     ) {
         reply.status = failures[i].status;
         EXPECT_AFTER(import_once(&reply), !strcmp(shown(), locale_get(failures[i].key)));
-        assert(!saved("10000000-0000-0000-0000-000000000001"));
+        assert(!saved(1));
     }
 
     /* A card that cannot be leased saves nothing. */
     reply.status = USB_IMPORT_OK;
     WITH_OVERRIDE(lease_fails, true, false, import_once(&reply));
-    EXPECT_STRING(shown(), locale_get("storage.failed"), !saved("10000000-0000-0000-0000-000000000001"));
+    EXPECT_STRING(shown(), locale_get("storage.failed"), !saved(1));
 
     /* Two records saved. */
     reply.count = 2;
-    reply.records[0] = record("10000000-0000-0000-0000-000000000002", "Sample", 1);
-    reply.records[1] = record("10000000-0000-0000-0000-000000000003", "Sample", 2);
+    reply.records[0] = sample(2, "Sample", 1);
+    reply.records[1] = sample(3, "Sample", 2);
     import_once(&reply);
     char expected[160];
     EXPECT_AFTER(fixture_format(expected, "%s: 2", locale_get("material.import")), !strcmp(shown(), expected));
-    assert(saved("10000000-0000-0000-0000-000000000002") &&
-           saved("10000000-0000-0000-0000-000000000003"));
+    assert(saved(2) && saved(3));
 
     /* A second import can finish after the user chooses a color. The check
      * mark hides the current-material summary, never the import error. */
-    FILE *uci = fopen("uci", "wx");
-    assert(uci && fprintf(uci, "#!/bin/sh\n"
+    install_uci(fixture_text(1024, "#!/bin/sh\n"
                           "if [ \"$2 $3\" = 'get %s' ]; then exec /bin/cat selected; fi\n"
                           "if [ \"$2\" = show ]; then\n"
                           "  echo \"$3=section\"\n"
@@ -227,8 +219,7 @@ int main(void)
                           "*) exit 1 ;;\nesac\n",
                           DENEB_PROFILE_MATERIAL_KEY,
                           DENEB_PROFILE_MATERIAL_KEY, reply.records[1].guid,
-                          DENEB_PROFILE_CONFIG, reply.records[1].guid) > 0);
-    assert(!fclose(uci) && !chmod("uci", 0700));
+                          DENEB_PROFILE_CONFIG, reply.records[1].guid));
     start_import(&(usb_material_import_t){.status = USB_IMPORT_FAILED});
     send_click(lv_obj_get_child(material_list, 1)); /* Sample, after Generic */
     send_click(lv_obj_get_child(material_list, 0));  /* PETG */
@@ -244,8 +235,7 @@ int main(void)
      * before it is gone. */
     DRIVE_VALUE(in_nozzle, true, send_click(blue));
     EXPECT_AFTER(review_action(true), !strcmp(shown(), locale_get("settings.save_failed")) && !unlink("fail"));
-    assert(!recorded_old_material());
-    assert(!unlink("attempted") && access("selected", F_OK));
+    EXPECT_FLAG(recorded_old_material(), false, !unlink("attempted") && access("selected", F_OK));
     /* Without it this is the next material, and the old one is still in there. */
     DRIVE_VALUE(in_nozzle, false, send_click(blue));
     EXPECT_AFTER(review_action(true), recorded_old_material());
@@ -279,45 +269,45 @@ int main(void)
     /* Profiles the child refused, or a record the catalog refuses, make the
      * import incomplete. The valid record is still saved. */
     SAMPLE_FIELDS(reply, count, 2, refused, 0);
-    reply.records[0] = record("10000000-0000-0000-0000-000000000004", "Sample", 1);
-    reply.records[1] = record("../escape", "Sample", 1);
+    reply.records[0] = sample(4, "Sample", 1);
+    reply.records[1] = (deneb_material_record_t){
+        .guid = "../escape", .brand = "Sample", .type = "PETG", .color = "Blue", .version = 1,
+    };
     import_once(&reply);
     char count[] = "1";
     assert(!locale_format_s(expected, sizeof(expected), "material.import_incomplete_fmt", count));
-    assert(!strcmp(shown(), expected) && saved("10000000-0000-0000-0000-000000000004"));
+    assert(!strcmp(shown(), expected) && saved(4));
     assert(access("escape.json", F_OK) && access("../escape.json", F_OK));
     SAMPLE_FIELDS(reply, count, 1, refused, 3);
-    reply.records[0] = record("10000000-0000-0000-0000-000000000005", "Sample", 1);
-    EXPECT_AFTER(import_once(&reply), !strcmp(shown(), expected) && saved("10000000-0000-0000-0000-000000000005"));
+    EXPECT_INPUT(reply.records[0], sample(5, "Sample", 1), import_once(&reply), !strcmp(shown(), expected) && saved(5));
 
     /* A save that cannot be confirmed stops the import. Nothing after it is
      * written, and the message says not to retry. */
     SAMPLE_FIELDS(reply, refused, 0, count, 2);
-    reply.records[0] = record("10000000-0000-0000-0000-000000000007", "Sample", 1);
-    reply.records[1] = record("10000000-0000-0000-0000-000000000008", "Sample", 1);
+    reply.records[0] = sample(7, "Sample", 1);
+    reply.records[1] = sample(8, "Sample", 1);
     WITH_OVERRIDE(lost_after, "profiles/10000000-0000-0000-0000-000000000007.json", NULL, import_once(&reply));
     char none[] = "0";
     assert(!locale_format_s(expected, sizeof(expected), "material.import_stopped_fmt", none));
-    assert(!strcmp(shown(), expected) && !saved("10000000-0000-0000-0000-000000000008"));
+    assert(!strcmp(shown(), expected) && !saved(8));
 
     /* One import at a time. */
     reply.refused = 0;
-    reply.records[0] = record("10000000-0000-0000-0000-000000000006", "Sample", 1);
+    reply.records[0] = sample(6, "Sample", 1);
     start_import(&reply);
     EXPECT_AFTER(import_material_cb(NULL), !strcmp(shown(), locale_get("network.import_running")));
 
     /* Closing the screen abandons the read. Nothing from it is saved, and the
      * next screen can import once the worker has finished. */
     EXPECT_AFTER(set_material_destroy(), !import_timer && atomic_load(&import_state) == IMPORT_ABANDONED);
-    release_reply();
-    assert(atomic_load(&import_state) == IMPORT_IDLE && !saved("10000000-0000-0000-0000-000000000006"));
+    EXPECT_AFTER(release_reply(), atomic_load(&import_state) == IMPORT_IDLE && !saved(6));
     EXPECT_RANGE(size_t, i, 0, sizeof(import_reply), !((const unsigned char *)&import_reply)[i]);
 
     /* Closing after the read but before the save also drops the reply. */
     CHECK_THEN(set_material_create(), start_import(&reply));
     EXPECT_AFTER(release_reply(), atomic_load(&import_state) == IMPORT_READ);
     EXPECT_AFTER(set_material_destroy(), !import_timer && atomic_load(&import_state) == IMPORT_IDLE &&
-                 !saved("10000000-0000-0000-0000-000000000006") && reads == 13);
+                 !saved(6) && reads == 13);
 
     locale_deinit();
     assert(!unlink("maintenance.lock") && !unlink("deneb-settings.lock"));
