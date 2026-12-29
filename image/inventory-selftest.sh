@@ -2,8 +2,6 @@
 # SPDX-License-Identifier: MPL-2.0
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
-# shellcheck source=image/check-image-policy-selftest.sh
-source "$here/check-image-policy-selftest.sh"
 # shellcheck source=image/notices-selftest.sh
 source "$here/notices-selftest.sh"
 # Check each event separately so a source-only change always gets an inventory.
@@ -58,7 +56,7 @@ unrelated=$(git -C "$repo" commit-tree 'HEAD^{tree}' -m unrelated)
 mkdir interrupted
 touch interrupted/.deneb-archive-extract-unfinished
 preflight() {
-    GIT_ALLOW_PROTOCOL='' DENEB_RELEASE_VERSION=$1 require_rejection "preflight $1" '' "$2" -Fxq \
+    GIT_ALLOW_PROTOCOL='' DENEB_RELEASE_VERSION=$1 reject_output "preflight $1" "$2" -Fxq \
         bash "$here/build.sh" --work-dir "$tmp/interrupted" --output-dir "$tmp/output"
 }
 tag_error="version: expected refs/tags/v1.2.3 at $commit"
@@ -74,7 +72,7 @@ mkdir local-work local-work/package
 touch local-work/rules.mk
 reject_local() {
     for arg in --check-local local-work; do
-        require_rejection "local staging $arg with $1" '' "$1" -Fq bash "$here/stage-packages.sh" "$arg"
+        reject_output "local staging $arg with $1" "$1" -Fq bash "$here/stage-packages.sh" "$arg"
     done
 }
 stage_local_edit() {
@@ -570,7 +568,7 @@ diff -r a b
 cp -r build repeat
 compare() { bash "$here/inventory.sh" --compare build "$1"; }
 reject_comparison() {
-    require_rejection "comparison with $1" '' "$3" "$2" compare "$1"
+    reject_output "comparison with $1" "$3" "$2" compare "$1"
 }
 reject_comparison ./build -Fq 'two different build directories'
 sed -i 's/^total_seconds=100$/total_seconds=200/' build/build-metadata.txt

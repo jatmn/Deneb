@@ -12,6 +12,22 @@
 
 set -euo pipefail
 
+# Inventory also sources these checks. Reject success even if the expected
+# diagnostic appears in the output.
+fail() {
+    if (( $# > 1 )); then cat "$2" >&2; fi
+    printf 'FAIL: %s\n' "$1" >&2
+    exit 1
+}
+
+reject_output() {
+    local label=$1 pattern=$2 match=$3 log="${tmp:?}/out.log"
+    shift 3
+    if "$@" > "$log" 2>&1 || ! grep "$match" -- "$pattern" "$log"; then
+        fail "expected $label to fail with: $pattern" "$log"
+    fi
+}
+
 # name version license recipe archive [origin changed]
 # Hash the current archives once per table. The inventory checks APK query
 # order separately, so leave sorting to the consumer.
@@ -40,9 +56,9 @@ export LC_ALL=C
 script_dir=$(cd -- "$(dirname -- "$0")" && pwd)
 repo=$(cd -- "$script_dir/.." && pwd)
 notices="$script_dir/notices.sh"
-# shellcheck source=image/check-image-policy-selftest.sh
-source "$script_dir/check-image-policy-selftest.sh"
-require_host_tools jq tar gzip xz git sha256sum
+for tool in jq tar gzip xz git sha256sum; do
+    command -v "$tool" >/dev/null 2>&1 || fail "required host tool for selftest is missing: $tool"
+done
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 
@@ -128,7 +144,7 @@ expect_fail() {
         prefix='corresponding source '
     fi
     rm -rf -- "$dest"
-    require_rejection "${prefix}$label" '' "$pattern" -Fq "$check" "$dest"
+    reject_output "${prefix}$label" "$pattern" -Fq "$check" "$dest"
     [[ ! -e $dest ]] || fail "$label left output"
     [[ $check == cs || -z $(find "$tmp" -maxdepth 1 -name '.notices.*') ]] || fail "$label left a partial directory"
     echo "PASS: ${prefix}rejects $label"
@@ -183,7 +199,7 @@ echo 'PASS: reproducible output'
 
 rm -rf -- "$tmp/out"
 mkdir "$tmp/out"
-require_rejection 'overwrote output' '' 'destination exists' -Fq run "$tmp/out"
+reject_output 'overwrote output' 'destination exists' -Fq run "$tmp/out"
 rmdir "$tmp/out"
 echo 'PASS: refuses an existing destination'
 

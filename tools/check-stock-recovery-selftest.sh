@@ -121,6 +121,11 @@ put_byte before.bin $((0x1490000 + 178)) X
         command cmp "$@"
     }
     error_length=21233664
+    # Prove the injected error is specific to the selected read length.
+    cmp -s -n 179 before.bin before.bin
+    status=0
+    cmp -s -n "$error_length" before.bin before.bin || status=$?
+    [[ $status == 2 ]] || fail 'prefix read error was not injected'
     reject 1 'cannot compare the previous firmware prefix' "${compare[@]}" --compare-preboot > log
     if grep -q '^payload=' log; then fail 'claimed a result on a prefix read error'; fi
     cp after.bin preboot.bin
