@@ -1667,13 +1667,14 @@ static void test_print_action_plans(void)
     deneb_print_action_route_t route;
 
 #define CHECK_PLAN(action, verb, kind, clear) do { \
-    EXPECT_RESULT(deneb_print_action_plan(action, &plan), 0, !strcmp(plan.command, verb)); \
-    expect_print_dispatch(&plan, kind, clear); \
+    CHECK_RETURN(deneb_print_action_plan(DENEB_PRINT_ACTION_##action##_TEXT, &plan), ==, 0); \
+    EXPECT_TEXT_EQ(plan.command, DENEB_COMMAND_VERB_##verb); \
+    expect_print_dispatch(&plan, DENEB_PRINT_ACTION_PLAN_##kind, clear); \
 } while (0)
-    CHECK_PLAN(DENEB_PRINT_ACTION_PAUSE_TEXT, DENEB_COMMAND_VERB_PAUSE, DENEB_PRINT_ACTION_PLAN_PAUSE, 0);
-    CHECK_PLAN(DENEB_PRINT_ACTION_CONTINUE_TEXT, DENEB_COMMAND_VERB_RESUME, DENEB_PRINT_ACTION_PLAN_RESUME, 0);
-    CHECK_PLAN(DENEB_PRINT_ACTION_CANCEL_TEXT, DENEB_COMMAND_VERB_ABORT, DENEB_PRINT_ACTION_PLAN_ABORT, 1);
-    CHECK_PLAN(DENEB_PRINT_ACTION_STOP_TEXT, DENEB_COMMAND_VERB_ABORT, DENEB_PRINT_ACTION_PLAN_STOP, 1);
+    CHECK_PLAN(PAUSE, PAUSE, PAUSE, 0);
+    CHECK_PLAN(CONTINUE, RESUME, RESUME, 0);
+    CHECK_PLAN(CANCEL, ABORT, ABORT, 1);
+    CHECK_PLAN(STOP, ABORT, STOP, 1);
 #undef CHECK_PLAN
     assert(deneb_print_action_plan("bogus", &plan) != 0);
     assert(deneb_print_action_dispatch(NULL, NULL) != 0);
@@ -1878,20 +1879,19 @@ static void test_print_state_rules(void)
     }
     {
         char action[16];
-        EXPECT_TEXT(action, DENEB_PRINT_ACTION_PAUSE_TEXT, deneb_print_action_parse, "\"Pause\"");
+#define CHECK_ACTION(parser, expected, ...) \
+    EXPECT_TEXT(action, DENEB_PRINT_ACTION_##expected##_TEXT, deneb_print_action_##parser, __VA_ARGS__)
+        CHECK_ACTION(parse, PAUSE, "\"Pause\"");
         assert(deneb_print_action_is_pause(action));
-        EXPECT_TEXT(action, DENEB_PRINT_ACTION_FORCE_TEXT,
-            deneb_print_action_parse, "{\"action\":\"Force\"}");
+        CHECK_ACTION(parse, FORCE, "{\"action\":\"Force\"}");
         EXPECT_FLAG(deneb_print_action_is_resume_or_start(action), true, deneb_print_action_is_force(action));
-        EXPECT_TEXT(action, DENEB_PRINT_ACTION_CANCEL_TEXT, deneb_print_action_parse, " cancel ");
+        CHECK_ACTION(parse, CANCEL, " cancel ");
         assert(deneb_print_action_is_abort(action));
-        EXPECT_TEXT(action, DENEB_PRINT_ACTION_STOP_TEXT,
-            deneb_print_action_parse, "{\"action\":\"stop\"}");
+        CHECK_ACTION(parse, STOP, "{\"action\":\"stop\"}");
         assert(deneb_print_action_is_stop(action));
-        EXPECT_TEXT(action, DENEB_PRINT_ACTION_ABORT_TEXT,
-            deneb_print_action_parse_or_pending_default, "{\"action\":\"abort\"}", 1);
-        EXPECT_TEXT(action, DENEB_PRINT_ACTION_PRINT_TEXT,
-            deneb_print_action_parse_or_pending_default, "{}", 1);
+        CHECK_ACTION(parse_or_pending_default, ABORT, "{\"action\":\"abort\"}", 1);
+        CHECK_ACTION(parse_or_pending_default, PRINT, "{}", 1);
+#undef CHECK_ACTION
         CHECK_RETURN(deneb_print_action_parse_or_pending_default("{}", 0, TEXT_BUFFER(action)), !=, 0);
         CHECK_RETURN(deneb_print_action_parse_or_pending_default("{}", 1, action, 3), !=, 0);
         assert(strcmp(deneb_print_action_parse_error_response(),
@@ -1912,18 +1912,16 @@ static void test_print_state_rules(void)
         ASSERT_ROW(mask, deneb_print_manual_action_allowed(connected, fault, paused, active) == (mask == 1));
         ASSERT_ROW(mask, deneb_print_start_allowed(connected, fault, paused, active) == (mask == 1));
     }
-#define CHECK_DISPLAY(connected, error, paused, printing, aborting, preparing, total, expected) \
-    assert(deneb_print_display_state(connected, error, paused, printing, aborting, preparing, total) == (expected))
-    CHECK_DISPLAY(0, 0, 0, 0, 0, 0, 0, DENEB_PRINT_DISPLAY_STATE_PREPARING);
-    CHECK_DISPLAY(1, 1, 0, 0, 0, 0, 0, DENEB_PRINT_DISPLAY_STATE_ERROR);
-    CHECK_DISPLAY(1, 0, 0, 0, 1, 0, 0, DENEB_PRINT_DISPLAY_STATE_COOLING);
-    CHECK_DISPLAY(1, 0, 1, 1, 0, 0, 0, DENEB_PRINT_DISPLAY_STATE_PAUSED);
-    assert(deneb_print_display_state_with_req(
-               1, 0, 0, 1, 0, 0, 0, DENEB_PRINT_REQ_PAUSING) ==
-           DENEB_PRINT_DISPLAY_STATE_PAUSING);
-    CHECK_DISPLAY(1, 0, 0, 0, 0, 1, 0, DENEB_PRINT_DISPLAY_STATE_PREPARING);
-    CHECK_DISPLAY(1, 0, 0, 1, 0, 1, 120, DENEB_PRINT_DISPLAY_STATE_PRINTING);
-    CHECK_DISPLAY(1, 0, 0, 0, 0, 0, 0, DENEB_PRINT_DISPLAY_STATE_IDLE);
+#define CHECK_DISPLAY(source, expected, ...) \
+    CHECK_RETURN(deneb_print_##source(__VA_ARGS__), ==, DENEB_PRINT_DISPLAY_STATE_##expected)
+    CHECK_DISPLAY(display_state, PREPARING, 0, 0, 0, 0, 0, 0, 0);
+    CHECK_DISPLAY(display_state, ERROR, 1, 1, 0, 0, 0, 0, 0);
+    CHECK_DISPLAY(display_state, COOLING, 1, 0, 0, 0, 1, 0, 0);
+    CHECK_DISPLAY(display_state, PAUSED, 1, 0, 1, 1, 0, 0, 0);
+    CHECK_DISPLAY(display_state_with_req, PAUSING, 1, 0, 0, 1, 0, 0, 0, DENEB_PRINT_REQ_PAUSING);
+    CHECK_DISPLAY(display_state, PREPARING, 1, 0, 0, 0, 0, 1, 0);
+    CHECK_DISPLAY(display_state, PRINTING, 1, 0, 0, 1, 0, 1, 120);
+    CHECK_DISPLAY(display_state, IDLE, 1, 0, 0, 0, 0, 0, 0);
 #undef CHECK_DISPLAY
     assert(deneb_print_elapsed_seconds(120, 60) == 60);
     FOR_FIXTURE_ROWS(i, times, (static const struct { int total, left, elapsed; float percent; }),
@@ -1996,12 +1994,12 @@ static void test_print_job_summary(void)
             "\"datetime_started\":\"\"", "\"datetime_finished\":\"\"");
 
 #define CHECK_SUMMARY_FIELD(field, text) \
-    EXPECT_FORMATTED(json, text, deneb_print_job_summary_format_string_field, &summary, field)
-        CHECK_SUMMARY_FIELD(DENEB_PRINT_JOB_SUMMARY_FIELD_NAME, "\"cube\\\"one.gcode\"");
-        CHECK_SUMMARY_FIELD(DENEB_PRINT_JOB_SUMMARY_FIELD_UUID, "\"uuid-1\"");
-        CHECK_SUMMARY_FIELD(DENEB_PRINT_JOB_SUMMARY_FIELD_SOURCE, "\"Cura\"");
-        CHECK_SUMMARY_FIELD(DENEB_PRINT_JOB_SUMMARY_FIELD_STATE, "\"printing\"");
-        CHECK_SUMMARY_FIELD(DENEB_PRINT_JOB_SUMMARY_FIELD_DATETIME_STARTED, "\"\"");
+    EXPECT_FORMATTED(json, text, deneb_print_job_summary_format_string_field, &summary, DENEB_PRINT_JOB_SUMMARY_FIELD_##field)
+        CHECK_SUMMARY_FIELD(NAME, "\"cube\\\"one.gcode\"");
+        CHECK_SUMMARY_FIELD(UUID, "\"uuid-1\"");
+        CHECK_SUMMARY_FIELD(SOURCE, "\"Cura\"");
+        CHECK_SUMMARY_FIELD(STATE, "\"printing\"");
+        CHECK_SUMMARY_FIELD(DATETIME_STARTED, "\"\"");
 #undef CHECK_SUMMARY_FIELD
         EXPECT_FORMATTED(json, "0.2", deneb_print_job_summary_format_progress_fraction, &summary);
         EXPECT_FORMATTED(json, "30", deneb_print_job_summary_format_time_elapsed, &summary);
@@ -2734,18 +2732,18 @@ static void test_manual_motion_helpers(void)
     assert(plan.command == NULL);
 
 #define EXPECT_MOVE(via, input, result, expected_kind, text) do { \
-    EXPECT_RESULT(deneb_manual_motion_plan_##via(input, &plan), result, plan.kind == (expected_kind)); \
+    EXPECT_RESULT(deneb_manual_motion_plan_##via(input, &plan), result, plan.kind == DENEB_MANUAL_MOTION_##expected_kind); \
     EXPECT_TEXT_EQ(plan.command, text); \
 } while (0)
-    EXPECT_MOVE(action, DENEB_MANUAL_MOTION_ACTION_HOME, 0, DENEB_MANUAL_MOTION_MACRO, DENEB_PRINT_MACRO_HOME_AND_CENTER_HEAD);
-    EXPECT_MOVE(action, DENEB_MANUAL_MOTION_ACTION_Z_HOME, 0, DENEB_MANUAL_MOTION_GCODE, DENEB_GCODE_HOME_Z);
-    EXPECT_MOVE(action, DENEB_MANUAL_MOTION_ACTION_BED_UP, 0, DENEB_MANUAL_MOTION_MACRO, DENEB_PRINT_MACRO_MOVE_BUILDPLATE_UP);
-    EXPECT_MOVE(action, DENEB_MANUAL_MOTION_ACTION_BED_DOWN, 0, DENEB_MANUAL_MOTION_MACRO, DENEB_PRINT_MACRO_MOVE_BUILDPLATE_DOWN);
+    EXPECT_MOVE(action, DENEB_MANUAL_MOTION_ACTION_HOME, 0, MACRO, DENEB_PRINT_MACRO_HOME_AND_CENTER_HEAD);
+    EXPECT_MOVE(action, DENEB_MANUAL_MOTION_ACTION_Z_HOME, 0, GCODE, DENEB_GCODE_HOME_Z);
+    EXPECT_MOVE(action, DENEB_MANUAL_MOTION_ACTION_BED_UP, 0, MACRO, DENEB_PRINT_MACRO_MOVE_BUILDPLATE_UP);
+    EXPECT_MOVE(action, DENEB_MANUAL_MOTION_ACTION_BED_DOWN, 0, MACRO, DENEB_PRINT_MACRO_MOVE_BUILDPLATE_DOWN);
     assert(deneb_manual_motion_plan_action("unknown", &plan) != 0);
     assert(deneb_manual_motion_plan_action(DENEB_MANUAL_MOTION_ACTION_HOME, NULL) != 0);
 
-    EXPECT_MOVE(request, "{\"action\":\"z_home\"}", DENEB_MANUAL_MOTION_PLAN_OK, DENEB_MANUAL_MOTION_GCODE, "G28 Z");
-    EXPECT_MOVE(request, "{\"home\":true}", DENEB_MANUAL_MOTION_PLAN_OK, DENEB_MANUAL_MOTION_MACRO,
+    EXPECT_MOVE(request, "{\"action\":\"z_home\"}", DENEB_MANUAL_MOTION_PLAN_OK, GCODE, "G28 Z");
+    EXPECT_MOVE(request, "{\"home\":true}", DENEB_MANUAL_MOTION_PLAN_OK, MACRO,
                 DENEB_PRINT_MACRO_HOME_AND_CENTER_HEAD);
 #undef EXPECT_MOVE
     assert(deneb_manual_motion_plan_request("{\"action\":\"bogus\"}", &plan) == DENEB_MANUAL_MOTION_PLAN_UNKNOWN_ACTION);
@@ -2772,15 +2770,15 @@ static void test_material_workflow_helpers(void)
     assert(strcmp(plan.cooldown_gcode, "M104 S0") == 0);
     assert(deneb_material_workflow_stop_plan(1, NULL) != 0);
 
-#define CHECK_MATERIAL(ready, moving, sent, target, hot, expected) \
-    assert(deneb_material_workflow_status(ready, moving, sent, target, hot) == (expected))
-    CHECK_MATERIAL(0, 0, 0, 210, 0, DENEB_MATERIAL_WORKFLOW_STATUS_BUSY);
-    CHECK_MATERIAL(1, 1, 0, 210, 0, DENEB_MATERIAL_WORKFLOW_STATUS_MOVING);
-    CHECK_MATERIAL(1, 0, 0, 210, 0, DENEB_MATERIAL_WORKFLOW_STATUS_SET_TARGET);
-    CHECK_MATERIAL(1, 0, 1, 0, 0, DENEB_MATERIAL_WORKFLOW_STATUS_COOLING);
-    CHECK_MATERIAL(1, 0, 1, 160, 0, DENEB_MATERIAL_WORKFLOW_STATUS_TARGET_TOO_LOW);
-    CHECK_MATERIAL(1, 0, 1, 210, 1, DENEB_MATERIAL_WORKFLOW_STATUS_READY_TO_MOVE);
-    CHECK_MATERIAL(1, 0, 1, 210, 0, DENEB_MATERIAL_WORKFLOW_STATUS_HEATING);
+#define CHECK_MATERIAL(expected, ...) \
+    CHECK_RETURN(deneb_material_workflow_status(__VA_ARGS__), ==, DENEB_MATERIAL_WORKFLOW_STATUS_##expected)
+    CHECK_MATERIAL(BUSY, 0, 0, 0, 210, 0);
+    CHECK_MATERIAL(MOVING, 1, 1, 0, 210, 0);
+    CHECK_MATERIAL(SET_TARGET, 1, 0, 0, 210, 0);
+    CHECK_MATERIAL(COOLING, 1, 0, 1, 0, 0);
+    CHECK_MATERIAL(TARGET_TOO_LOW, 1, 0, 1, 160, 0);
+    CHECK_MATERIAL(READY_TO_MOVE, 1, 0, 1, 210, 1);
+    CHECK_MATERIAL(HEATING, 1, 0, 1, 210, 0);
 #undef CHECK_MATERIAL
 }
 
@@ -5729,7 +5727,7 @@ static void assert_api_identity(const deneb_status_t *status, enum identity_samp
 }
 
 #define CHECK_IDENTITY(build, machine, valid, expected) \
-    assert(!strcmp(deneb_printer_status_response_identity_state(build, machine, valid), expected))
+    EXPECT_TEXT_EQ(deneb_printer_status_response_identity_state(build, machine, valid), DENEB_CONTROLLER_IDENTITY_##expected)
 
 static void test_controller_identity_states(void)
 {
@@ -5752,10 +5750,10 @@ static void test_controller_identity_states(void)
     assert_api_identity(&status, CONNECT_REPORT);
 
     /* Any one field alone is partial; a placeholder board ID is not valid. */
-    CHECK_IDENTITY(NULL, NULL, 0, DENEB_CONTROLLER_IDENTITY_UNKNOWN);
-    CHECK_IDENTITY("", "E2", 0, DENEB_CONTROLLER_IDENTITY_PARTIAL);
-    CHECK_IDENTITY("", "", 1, DENEB_CONTROLLER_IDENTITY_PARTIAL);
-    EXPECT_TEXT_EQ(deneb_printer_status_response_identity_state("b", "", 1), DENEB_CONTROLLER_IDENTITY_PARTIAL);
+    CHECK_IDENTITY(NULL, NULL, 0, UNKNOWN);
+    CHECK_IDENTITY("", "E2", 0, PARTIAL);
+    CHECK_IDENTITY("", "", 1, PARTIAL);
+    CHECK_IDENTITY("b", "", 1, PARTIAL);
     assert(!deneb_printer_status_response_identity_complete("b", "E2", 0));
     assert(deneb_printer_status_response_identity_complete("b", "E2", 1));
 }

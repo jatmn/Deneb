@@ -93,28 +93,22 @@ read_summary() {
         }
         # The recorder quotes the final command. Arguments inside those quotes
         # are not samples. Reject duplicate counters and ambiguous trailing fields.
-        function driver_rss(line,    fields, n, i, value, pid, samples) {
+        function driver_rss(line,    rss) {
             if (line ~ /(^|[[:space:]])command=("|.*[[:space:]]vmrss_kb=)/) return 0
-            n = split(line, fields)
-            for (i = 1; i <= n; i++) {
-                if (fields[i] ~ /^sample=/ && (samples++ || fields[i] == "sample=")) return 0
-                if (fields[i] ~ /^pid=/ && (pid++ || fields[i] !~ /^pid=[0-9]+$/)) return 0
-                if (fields[i] !~ /^vmrss_kb=/) continue
-                if (value) return 0
-                value = substr(fields[i], length("vmrss_kb=") + 1)
-                if (value !~ /^[0-9]+$/ || value + 0 <= 0) return 0
-            }
-            return pid && samples ? value + 0 : 0
+            scalar("sample", "driver RSS")
+            if (scalar("pid", "driver RSS") !~ /^[0-9]+$/) return 0
+            rss = scalar("vmrss_kb", "driver RSS")
+            return rss ~ /^[0-9]+$/ && rss + 0 > 0 ? rss + 0 : 0
         }
-        function scalar(key,    i, value) {
+        function scalar(key, error,    i, value) {
             for (i = 1; i <= NF; i++) {
                 if ($i ~ /^command="/) break
                 if (index($i, key "=") != 1) continue
-                if (value != "") invalid("duplicate " key)
+                if (value != "") invalid(error ? error : "duplicate " key)
                 value = substr($i, length(key) + 2)
                 if (value == "") break
             }
-            if (value == "") invalid("missing " key)
+            if (value == "") invalid(error ? error : "missing " key)
             return value
         }
         function temperature(key,    v) {

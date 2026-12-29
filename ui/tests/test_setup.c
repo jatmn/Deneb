@@ -535,8 +535,7 @@ static void test_setup(void)
     assert(fixture_missing(DENEB_FRAME_LIGHT_ENABLED_UCI_KEY));
     CHECK_THEN(fixture_missing(DENEB_FRAME_LIGHT_BRIGHTNESS_UCI_KEY), choose_light(true));
     fresh_process("--restart");
-    test_lost_light_command();
-    test_light_recovery();
+    CHECK_FD_CASES(test_lost_light_command, test_light_recovery);
     fresh_process("--restart-off"); /* The commit succeeded but its reply was lost. */
     CLEAN_PATHS({unlink, ".uci/deneb"}, {rmdir, ".uci"}, {unlink, "deneb.frame_light"},
                 {unlink, DENEB_FRAME_LIGHT_ENABLED_UCI_KEY}, {unlink, DENEB_FRAME_LIGHT_BRIGHTNESS_UCI_KEY},
@@ -604,7 +603,7 @@ int main(int argc, char **argv)
         alarm(3);
         return FIXTURE_REPLY(!deneb_main(1, args) && !restart_mode, 0);
     }
-    FIXTURE_OUTPUT(char tmp[] = "./setup-XXXXXX", mkdtemp(tmp) && !chdir(tmp) && !mkdir(DENEB_SETUP_DIR, 0700));
+    FIXTURE_RESULT(char *tmp, fixture_workdir("./setup"), !mkdir(DENEB_SETUP_DIR, 0700));
     create_uci();
     /* Collect the commit elsewhere after a successful set and commit. */
     EXPECT_AFTER(lose_status = 2,

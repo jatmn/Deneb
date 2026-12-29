@@ -371,18 +371,25 @@ static void disconnect_with_buffered_response(ws_client_t *client)
     EXPECT_AFTER(expect_reply(bridge, source), !zmq_close(bridge) && !zmq_close(service) && !zmq_ctx_term(ctx));
 }
 
-static void assert_session_end(ws_client_t *client, unsigned cycle)
+/* The standalone TLS 1.3 peer waits for our ping while the idle checks
+ * run. Reconnect cycles poll before their first read and name the session. */
+static void check_ping_reply(ws_client_t *client, unsigned cycle)
 {
+    char message[16], expected[16] = "ok";
+    if (!cycle)
+        assert_idle_retries(client, TEXT_BUFFER(message));
     assert(ws_send_control(client, 0x9, NULL, 0) == 0);
-    char message[16], expected[16];
-    fixture_format(expected, "%02u", cycle);
-    int64_t deadline = monotonic_ms() + 2000;
-    int rc;
-    do {
-        assert(monotonic_ms() < deadline);
-        CHECK_THEN(ws_wait_readable(client, 1000) == 1, rc = ws_read_text(client, TEXT_BUFFER(message)));
-    } while (rc == WS_READ_IDLE);
-    assert(rc == 0 && !strcmp(message, expected));
+    if (cycle)
+        fixture_format(expected, "%02u", cycle);
+    int rc = cycle ? WS_READ_IDLE : ws_read_text(client, TEXT_BUFFER(message));
+    int64_t deadline = monotonic_ms() + (cycle ? 2000 : 1000);
+    while (rc == WS_READ_IDLE) {
+        assert(monotonic_ms() < deadline && ws_wait_readable(client, 1000) == 1);
+        rc = ws_read_text(client, TEXT_BUFFER(message));
+    }
+    EXPECT_RESULT(rc, 0, !strcmp(message, expected));
+    if (!cycle)
+        return;
     if (cycle > PEER_DISCONNECT_CYCLES) {
         disconnect_with_buffered_response(client);
         return;
@@ -451,22 +458,10 @@ static void assert_connection(test_tls_server_t *server, const char *host,
     assert((rc == 0) == expect_connected && connected == expect_connected);
     if (connected && server->confirmation_ms) {
         check_confirmation(&client, server->confirmation_ms);
-    } else if (connected && server->cycle) {
-        assert_session_end(&client, server->cycle);
-    } else if (connected && server->version == MBEDTLS_SSL_VERSION_TLS1_2) {
+    } else if (connected && !server->cycle && server->version == MBEDTLS_SSL_VERSION_TLS1_2) {
         assert_buffered_frames(&client);
     } else if (connected) {
-        char message[16];
-        // The TLS 1.3 peer waits for our ping while these reads yield the loop.
-        assert_idle_retries(&client, message, sizeof(message));
-        assert(ws_send_control(&client, 0x9, NULL, 0) == 0);
-        int received = ws_read_text(&client, TEXT_BUFFER(message));
-        int64_t deadline = monotonic_ms() + 1000;
-        while (received == WS_READ_IDLE) {
-            assert(monotonic_ms() < deadline && ws_wait_readable(&client, 1000) == 1);
-            received = ws_read_text(&client, TEXT_BUFFER(message));
-        }
-        EXPECT_RESULT(received, 0, strcmp(message, "ok") == 0);
+        check_ping_reply(&client, server->cycle);
     }
     EXPECT_AFTER(ws_free(&client), !client.connected && !client.upgrade_tail_len && !client.read_deadline_ms);
 finished: ;

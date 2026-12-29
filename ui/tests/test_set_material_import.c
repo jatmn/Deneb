@@ -135,9 +135,8 @@ static void check_built_in_choices(void)
 int main(void)
 {
     ui_thread = pthread_self();
-    char directory[] = "./set-material-XXXXXX";
-    int original = open(".", O_RDONLY | O_DIRECTORY);
-    assert(original >= 0 && mkdtemp(directory) && !chdir(directory) && !mkdir("profiles", 0700));
+    int original = checked_fd(open(".", O_RDONLY | O_DIRECTORY));
+    FIXTURE_RESULT(char *directory, fixture_workdir("./set-material"), !mkdir("profiles", 0700));
     assert(!setenv("PATH", ".", 1));
     static uint16_t draw_buffer[320 * 20];
     lv_init();

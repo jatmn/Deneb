@@ -299,7 +299,7 @@ static void check_refusals(void)
     attempt_refused();
     button(0, 100);
     screen_mgr_push(&screen_factory_reset);
-    int upload = checked_fd(deneb_background_action_share(DENEB_SETUP_LOCK));
+    int upload = begin_upload();
     attempt_refused();
     EXPECT_OPEN(screen_factory_reset, !dialog.card);
     AFTER_OK(close(upload), attempt_refused());

@@ -32,6 +32,13 @@ FIXTURE_SEQUENCE(inline void script(const char *name, const char *body), name &&
     char *text = fixture_text(1024, "#!/bin/sh\n%s", body),
     EXPECT_AFTER(write_fixture(name, text, strlen(text)), !chmod(name, 0700)))
 
+#ifdef DENEB_SETUP_LOCK
+static inline int begin_upload(void)
+{
+    return checked_fd(deneb_background_action_share(DENEB_SETUP_LOCK));
+}
+#endif
+
 #ifdef DENEB_RESET_INPUT
 FIXTURE_SEQUENCE(inline void button(int value, unsigned elapsed), elapsed % 50 == 0,
     write_fixture(DENEB_RESET_INPUT, value == 1 ? "1\n" : value == 0 ? "0\n" : "?\n", 2),

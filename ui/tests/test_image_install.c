@@ -537,13 +537,13 @@ static void check_refusals(void)
         leave_installer();
     }
     /* An upload holds a shared lease on the maintenance lock. */
-    int upload = checked_fd(deneb_background_action_share(DENEB_SETUP_LOCK));
+    int upload = begin_upload();
     send_click(install_button);
     EXPECT_CLICK(ui.files[0], label_reads(ui.text, locale_get("install.busy")));
     EXPECT_AFTER(leave_installer(), !close(upload));
     /* An upload that starts after the check. */
     check_prepared_update();
-    upload = checked_fd(deneb_background_action_share(DENEB_SETUP_LOCK));
+    upload = begin_upload();
     EXPECT_CLICK(ui.confirm, label_reads(ui.text, locale_get("install.busy")) && ui.lock < 0);
     AFTER_OK(close(upload), leave_installer());
     /* A copy changed after the check is not written. */
@@ -644,7 +644,7 @@ static void check_recovery_install(void)
     EXPECT_SCREEN(leave_installer(), sysupgrade_calls() == 0);
 
     assert(prepare_choice(index) == IMAGE_INSTALL_DOWNGRADE);
-    int upload = checked_fd(deneb_background_action_share(DENEB_SETUP_LOCK));
+    int upload = begin_upload();
     EXPECT_CLICK(ui.confirm, label_reads(ui.text, locale_get("install.busy")));
     AFTER_OK(close(upload), leave_installer());
     /* Even after confirmation, a modified RAM copy stops the handoff. */
@@ -864,8 +864,7 @@ int main(int argc, char **argv)
 #endif
     CHECK_FD_CASES(check_copy_failures, check_verdicts, check_swap_after_copy, check_offer, check_installed_version);
 #ifdef DENEB_IMAGE_INSTALL
-    check_refusals();
-    check_update_install();
+    CHECK_FD_CASES(check_refusals, check_update_install);
 #ifdef DENEB_IMAGE_INSTALL_RECOVERY
     check_recovery_install();
 #endif

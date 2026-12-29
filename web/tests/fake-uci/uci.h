@@ -107,33 +107,27 @@ static inline const char *uci_lookup_option_string(struct uci_context *ctx,
 static inline int uci_set(struct uci_context *ctx, struct uci_ptr *ptr)
 {
     if (ptr->p != &ctx->package) return -1;
-    if (!strcmp(ptr->option, "disabled") && !strcmp(ptr->value, "1")) {
-        ctx->changes |= ptr->s == &ctx->package.sections[0] ? 32 : 64;
-        return UCI_OK;
-    }
-    if (!ptr->value[0]) {
-        if (ptr->s != &ctx->package.sections[1]) return -1;
-        if (!strcmp(ptr->option, "ssid")) ctx->changes |= 128;
-        else if (!strcmp(ptr->option, "key")) ctx->changes |= 256;
-        else if (!strcmp(ptr->option, "encryption")) ctx->changes |= 512;
-        else return -1;
-        ctx->mode = "removed";
-        return UCI_OK;
-    }
-    if (!strcmp(ptr->option, "disabled") && !strcmp(ptr->value, "0")) {
-        ctx->changes |= ptr->s == &ctx->package.sections[0] ? 1 : 2;
+    bool forget = !ptr->value[0];
+    unsigned field;
+    if (!strcmp(ptr->option, "disabled")) {
+        forget = !strcmp(ptr->value, "1");
+        if (!forget && strcmp(ptr->value, "0")) return -1;
+        field = ptr->s == &ctx->package.sections[0] ? 1 : 2;
     } else if (ptr->s != &ctx->package.sections[1]) {
         return -1;
     } else if (!strcmp(ptr->option, "ssid")) {
-        if (strcmp(ptr->value, "Test ' station")) return -1;
-        ctx->changes |= 4;
+        if (!forget && strcmp(ptr->value, "Test ' station")) return -1;
+        field = 4;
     } else if (!strcmp(ptr->option, "key")) {
-        if (strcmp(ptr->value, "Synthetic key")) return -1;
-        ctx->changes |= 8;
+        if (!forget && strcmp(ptr->value, "Synthetic key")) return -1;
+        field = 8;
     } else if (!strcmp(ptr->option, "encryption")) {
-        ctx->changes |= 16;
-        ctx->mode = ptr->value;
+        field = 16;
+        if (!forget) ctx->mode = ptr->value;
     } else return -1;
+    if (!ptr->value[0]) ctx->mode = "removed";
+    /* The same five fields occupy separate bits for save and forget. */
+    ctx->changes |= forget ? field << 5 : field;
     return UCI_OK;
 }
 

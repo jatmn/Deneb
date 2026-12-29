@@ -27,27 +27,23 @@ cleanup() {
 trap cleanup EXIT HUP INT TERM
 bin="$TMP_DIR/bin"
 mkdir -p "$bin"
-touch "$bin/deneb-ui" "$bin/deneb-api" "$bin/lighttpd" \
-    "$bin/deneb-mdns" "$bin/deneb-printsvc" "$bin/deneb-dfsvc"
-chmod 0755 "$bin/"*
+# Keep the same six inputs in package argument order for setup and every check.
+with_binaries() {
+    "$@" "$bin/deneb-ui" "$bin/deneb-api" "$bin/lighttpd" \
+        "$bin/deneb-mdns" "$bin/deneb-printsvc" "$bin/deneb-dfsvc"
+}
+with_binaries touch
+with_binaries chmod 0755
 
 expect_failure() {
-    label="$1"
-    pattern="$2"
-    channel="$3"
-    if env DENEB_RELEASE_CHANNEL="$channel" DENEB_PACKAGE_VERSION_OVERRIDE="$PACKAGE_VERSION" \
-        sh "$BUILD_PACKAGE" "$bin/deneb-ui" "$bin/deneb-api" "$bin/lighttpd" \
-        "$bin/deneb-mdns" "$bin/deneb-printsvc" "$bin/deneb-dfsvc" > "$TMP_DIR/$label.out" 2>&1; then
-        cat "$TMP_DIR/$label.out"
-        echo "FAIL: expected release-gate failure: $label" >&2
+    log="$TMP_DIR/$1.out"
+    if with_binaries env DENEB_RELEASE_CHANNEL="$3" DENEB_PACKAGE_VERSION_OVERRIDE="$PACKAGE_VERSION" \
+        sh "$BUILD_PACKAGE" > "$log" 2>&1 || ! grep -Fq -- "$2" "$log"; then
+        cat "$log"
+        echo "FAIL: expected release-gate failure: $1 matching $2" >&2
         exit 1
     fi
-    if ! grep -Eq "$pattern" "$TMP_DIR/$label.out"; then
-        cat "$TMP_DIR/$label.out"
-        echo "FAIL: release-gate failure did not match expectation: $label" >&2
-        exit 1
-    fi
-    echo "PASS: expected release-gate failure: $label"
+    echo "PASS: expected release-gate failure: $1"
 }
 
 stock_sample() {
@@ -89,9 +85,9 @@ expect_failure nightly_missing_native_summary 'native printsvc smoke summary not
 
 DENEB_PRINTSVC_NATIVE_SUMMARY="$TMP_DIR/native.summary"
 touch "$DENEB_PRINTSVC_NATIVE_SUMMARY"
-expect_failure nightly_invalid_stock_summary 'summary file missing or empty' nightly
+expect_failure nightly_invalid_stock_summary "summary file missing or empty: $DENEB_PRINTSVC_STOCK_SUMMARY" nightly
 
 write_valid_stock_summary "$DENEB_PRINTSVC_STOCK_SUMMARY"
-expect_failure nightly_invalid_native_summary 'summary file missing or empty' nightly
+expect_failure nightly_invalid_native_summary "summary file missing or empty: $DENEB_PRINTSVC_NATIVE_SUMMARY" nightly
 
 echo "deneb-printsvc release gate selftest passed"

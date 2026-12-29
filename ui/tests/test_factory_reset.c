@@ -176,11 +176,11 @@ static void check_exclusions(void)
 
     /* An upload or job holds a shared card lease, before or after the
      * prompt opens. Neither lets the reset start. */
-    int upload = checked_fd(deneb_background_action_share(DENEB_SETUP_LOCK));
+    int upload = begin_upload();
     open_reset(0);
     send_click(dialog.cancel);
     AFTER_OK(close(upload), open_reset(7));
-    upload = checked_fd(deneb_background_action_share(DENEB_SETUP_LOCK));
+    upload = begin_upload();
     EXPECT_CLICK(dialog.confirm, !dialog.card && dialog.lock < 0);
     AFTER_OK(close(upload), send_click(dialog.cancel));
 
@@ -394,24 +394,14 @@ int main(void)
 {
     start_maintenance_ui();
 
-    enter_root();
 #ifdef DENEB_RESET_CONTROLLER_FIXTURE
-    check_no_erase_before_confirmation();
-    check_exclusions();
-    check_preflight();
-    check_ui_crash();
-    leave_root();
-    enter_root();
-    check_guard_failure();
-    check_failed_controller_step();
-    check_steps();
-    leave_root();
-    enter_root();
-    check_full_reset();
+    CHECK_FD_CASES(enter_root, check_no_erase_before_confirmation, check_exclusions,
+                   check_preflight, check_ui_crash, leave_root);
+    CHECK_FD_CASES(enter_root, check_guard_failure, check_failed_controller_step, check_steps, leave_root);
+    CHECK_FD_CASES(enter_root, check_full_reset, leave_root);
 #else
-    check_disabled();
+    CHECK_FD_CASES(enter_root, check_disabled, leave_root);
 #endif
-    leave_root();
 
     stop_graphics();
     return 0;

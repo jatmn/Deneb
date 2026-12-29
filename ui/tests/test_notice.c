@@ -302,14 +302,13 @@ static void test_plate(void)
 
 int main(void)
 {
-    FIXTURE_OUTPUT(char tmp[] = "notice-XXXXXX", mkdtemp(tmp) && !chdir(tmp) && !mkdir(DENEB_UPDATE_NOTICE_DIR, 0700));
+    FIXTURE_RESULT(char *tmp, fixture_workdir("notice"), !mkdir(DENEB_UPDATE_NOTICE_DIR, 0700));
     int dir = checked_fd(open(DENEB_UPDATE_NOTICE_DIR, O_RDONLY | O_DIRECTORY | O_CLOEXEC));
     EXPECT_AFTER(test_update_records(dir), !unlinkat(dir, DENEB_BOOTED_VERSION_NAME, 0));
 
     init_graphics();
     EXPECT_RESULT(locale_init("en"), 0, lv_display_create(320, 240));
-    test_interrupted_screen();
-    test_heat_off_screen();
+    CHECK_FD_CASES(test_interrupted_screen, test_heat_off_screen);
     test_update_screen(dir);
     test_plate();
 

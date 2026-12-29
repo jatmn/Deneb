@@ -354,20 +354,19 @@ function check_all() {
     }
 }
 # A second field, even with the same value, makes this record ambiguous.
-function unique_field(line, key,    fields, n, i, found) {
+# Index the recorder fields once per row. Never choose a winner when
+# a field is repeated, even if both copies have the same value.
+function index_fields(line, proof,    i, n, key, fields) {
+    for (key in entry) delete entry[key]
     n = split(line, fields)
     for (i = 1; i <= n; i++) {
-        if (index(fields[i], key) != 1) continue
-        if (found) return ""
-        found = fields[i]
+        if (fields[i] !~ /^[a-z_]+=/) continue
+        key = substr(fields[i], 1, index(fields[i], "=") - 1)
+        if (key in entry) {
+            if (proof) duplicate_proof = key
+            entry[key] = ""
+        } else entry[key] = fields[i]
     }
-    return found
-}
-function valid_driver_rss(line,    rss) {
-    if (line ~ /(^|[[:space:]])command=("|.*[[:space:]]vmrss_kb=)/) return 0
-    if (unique_field(line, "pid=") !~ /^pid=[0-9]+$/) return 0
-    rss = unique_field(line, "vmrss_kb=")
-    return rss ~ /^vmrss_kb=[0-9]+$/ && substr(rss, length("vmrss_kb=") + 1) + 0 > 0
 }
 BEGIN {
     n = split(options, args)
@@ -384,13 +383,6 @@ BEGIN {
     check_all()
 }
 { sub(/\r$/, "") }
-function check_keys(    i, key, seen) {
-    for (i = 1; i <= NF; i++) {
-        if ($i !~ /^[a-z_]+=/) continue
-        key = substr($i, 1, index($i, "=") - 1)
-        if (seen[key]++) duplicate_proof = key
-    }
-}
 # Only the recorder fields can supply proof. Leave command text available
 # for driver matching on process rows.
 {
@@ -398,20 +390,23 @@ function check_keys(    i, key, seen) {
     sub(/[[:space:]]command="[^"]*"[[:space:]]*$/, "", record)
 }
 (stock || requires("--native")) && record ~ /(^|[[:space:]])sample=/ && /[[:space:]](pid|command)=/ && $0 ~ driver {
-    stage = substr(unique_field(record, "sample="), length("sample=") + 1)
-    if (!length(stage) || !valid_driver_rss(record))
+    index_fields(record, 0)
+    stage = substr(entry["sample"], length("sample=") + 1)
+    if (!length(stage) || record ~ /(^|[[:space:]])command=("|.*[[:space:]]vmrss_kb=)/ ||
+        entry["pid"] !~ /^pid=[0-9]+$/ || entry["vmrss_kb"] !~ /^vmrss_kb=[0-9]+$/ ||
+        substr(entry["vmrss_kb"], length("vmrss_kb=") + 1) + 0 <= 0)
         bad_rss[stage == "initial" || stage == "final" ? stage : "workflow"] = 1
 }
 record ~ /(^|[[:space:]])phase=firmware-proof([[:space:]]|$)/ {
     $0 = record
-    check_keys()
+    index_fields(record, 1)
     have_proof = 1
     for (field in proof_fields)
         if ($0 !~ (" phase=firmware-proof( .*)?" field "([[:space:]]|$)")) incomplete[field] = 1
-    if (unique_field($0, "firmware=") !~ /^firmware=[A-Za-z0-9_.:-]+$/) bad_firmware = 1
-    if (unique_field($0, "machine_type=") !~ /^machine_type=[A-Za-z0-9_.:-]+$/) bad_machine = 1
-    pcb = unique_field($0, "pcb_id=")
-    valid = unique_field($0, "pcb_id_valid=")
+    if (entry["firmware"] !~ /^firmware=[A-Za-z0-9_.:-]+$/) bad_firmware = 1
+    if (entry["machine_type"] !~ /^machine_type=[A-Za-z0-9_.:-]+$/) bad_machine = 1
+    pcb = entry["pcb_id"]
+    valid = entry["pcb_id_valid"]
     if (pcb !~ /^pcb_id=([0-9]+|unknown)$/ || valid !~ /^pcb_id_valid=(true|false|unknown)$/ ||
         (pcb == "pcb_id=unknown" && valid == "pcb_id_valid=true") ||
         (board && board != (pcb OFS valid))) bad_pcb = 1

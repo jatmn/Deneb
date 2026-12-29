@@ -538,8 +538,7 @@ static void session_tests(void)
     CHECK_AND_UNLINK(CURRENT, contains(CURRENT, "event=log_open"));
     /* Each event checks its own lease, including lifecycle events. */
     FIXTURE_RESULT(int before, acquired, attempt() && acquired == before + 3);
-    assert(contains(CURRENT, "event=log_close"));
-    assert(!unlink(CURRENT));
+    CHECK_AND_UNLINK(CURRENT, contains(CURRENT, "event=log_close"));
 }
 #endif
 
@@ -596,8 +595,7 @@ int main(void)
     DRIVE_VALUE(ready, true, EXPECT_RESULT(rmdir(LOGS), 0, !attempt() && !symlink("..", LOGS)));
     assert(!attempt() && fixture_missing(DENEB_SD_LOG_NAME));
     assert(!unlink(LOGS) && !mkdir(LOGS, 0700));
-    assert(!chmod(LOGS, 0770) && !attempt() && fixture_missing(CURRENT));
-    assert(!chmod(LOGS, 0702) && !attempt() && fixture_missing(CURRENT));
+    EXPECT_RANGE(int, i, 0, 2, !chmod(LOGS, i ? 0702 : 0770) && !attempt() && fixture_missing(CURRENT));
     assert(!chmod(LOGS, 0700));
 
     put("unrelated", "not a log");
@@ -650,8 +648,7 @@ int main(void)
         for (int fault = TAIL_READ; fault <= RENAME; ++fault) {
             SAMPLE_PAIR(fail_tail_read, fault == TAIL_READ, interrupt_copy, fault == COPY);
             fail_move = fault == RENAME ? 2 : 0;
-            assert(!attempt() && !fail_tail_read && !interrupt_copy && !fail_move);
-            assert(bytes(slots[i]) == original);
+            EXPECT_GIVEN(!attempt() && !fail_tail_read && !interrupt_copy && !fail_move, bytes(slots[i]) == original);
             assert(SD_RECORDS(slots[i], {"old record"}, {"last complete record"}, {"partial"}));
         }
 #endif

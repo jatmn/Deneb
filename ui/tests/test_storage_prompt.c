@@ -55,9 +55,8 @@ static void check_slow_page(void)
 
 static void check_file_sources(void)
 {
-    char tmp[] = "/tmp/deneb-print-list-XXXXXX";
-    FIXTURE_RESULT(int cwd, open(".", O_RDONLY | O_DIRECTORY), cwd >= 0 && mkdtemp(tmp) && !chdir(tmp));
-    assert(!mkdir("local", 0700));
+    int cwd = checked_fd(open(".", O_RDONLY | O_DIRECTORY));
+    FIXTURE_RESULT(char *tmp, fixture_workdir("/tmp/deneb-print-list"), !mkdir("local", 0700));
     EXPECT_RESULT(fclose(fixture_stream("local/saved.gcode", "wx")), 0, !scan_device_files(true));
     assert(file_count == 1 && !strcmp(file_entries[0].name, "saved.gcode"));
     EXPECT_RESULT(mkdir("usb", 0700), 0, !scan_device_files(true) && file_count == 1);

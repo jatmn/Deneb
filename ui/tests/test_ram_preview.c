@@ -1048,7 +1048,7 @@ int main(int argc, char **argv)
         EXPECT_RANGE(size_t, cut, 2, length, !valid_filename_encoding(names[i], cut));
     }
     CHECK_THEN(argc == 2, locale_dir = open(argv[1], O_RDONLY | O_DIRECTORY | O_CLOEXEC));
-    FIXTURE_OUTPUT(char tmp[] = "./preview-XXXXXX", mkdtemp(tmp) && !chdir(tmp) && !mkdir(DENEB_SETUP_DIR, 0700));
+    FIXTURE_RESULT(char *tmp, fixture_workdir("./preview"), !mkdir(DENEB_SETUP_DIR, 0700));
     EXPECT_AFTER(work_dir = open(".", O_RDONLY | O_DIRECTORY | O_CLOEXEC), locale_dir >= 0 && work_dir >= 0);
     init_graphics();
     EXPECT_RESULT(locale_init("en"), 0, !strcmp(locale_get("usb.waiting"), "USB timed out. Tap the refresh icon."));
@@ -1064,8 +1064,7 @@ int main(int argc, char **argv)
     check_setup_text("preview.setup_trust");
     EXPECT_SCREEN(step("trusted network", -1), setup_complete() && !deneb_setup_active() && inspections == 3);
     CHECK_AND_POP(showing("status"));
-    check_usb_review();
-    check_thumbnail_exit();
+    CHECK_FD_CASES(check_usb_review, check_thumbnail_exit);
     select_row(7, 2, "menu.material");
     locked(0, "material.load_change");
     locked(1, "material.move");
