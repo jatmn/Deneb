@@ -43,14 +43,7 @@ static struct {
     long commands, trusted, skipped, doubtful, hidden, back, clear, primes, cleared, close;
 } seen;
 
-static double chance(void)
-{
-    static unsigned long long seed = 1;
-    seed = seed * 6364136223846793005ull + 1442695040888963407ull;
-    return (double)(seed >> 40) / (1 << 24);
-}
-
-static int pick(int n) { return (int)(chance() * n); }
+static int pick(int n) { return (int)(fixture_sample() * n); }
 
 /* plan_buffer_line(): makes up for whatever a skipped arc left out. */
 static void model_line(const float to[], bool arc)
@@ -617,9 +610,9 @@ static void test_arcs(void)
     int certain = 0, skipped = 0;
     for (int i = 0; i < 20000; i++) {
         char arc[128];
-        double radius = pow(10, 4 * chance() - 0.5), angle = 2 * M_PI * chance();
-        double end = i % 2 ? radius : radius * (0.5 + chance());
-        double turn = i % 8 ? (chance() - 0.5) * (0.01 + 2e-5 * radius) / radius : 7 * chance();
+        double radius = pow(10, 4 * fixture_sample() - 0.5), angle = 2 * M_PI * fixture_sample();
+        double end = i % 2 ? radius : radius * (0.5 + fixture_sample());
+        double turn = i % 8 ? (fixture_sample() - 0.5) * (0.01 + 2e-5 * radius) / radius : 7 * fixture_sample();
         double I = -radius * cos(angle), J = -radius * sin(angle);
         bool clockwise = i % 4 < 2;
         fixture_format(arc, "G%d X%.4f Y%.4f I%.4f J%.4f E1", clockwise ? 2 : 3,

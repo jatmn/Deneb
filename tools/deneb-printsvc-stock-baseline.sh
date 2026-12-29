@@ -206,20 +206,14 @@ while [ "$#" -gt 0 ]; do
         --allow-stock-switch)
             ALLOW_STOCK_SWITCH=1
             ;;
-        --summary)
+        --summary|--log|--smoke)
+            [ "$#" -gt 1 ] || usage
+            case "$1" in
+                --summary) SUMMARY="$2" ;;
+                --log) LOG="$2" ;;
+                --smoke) SMOKE="$2" ;;
+            esac
             shift
-            [ "$#" -gt 0 ] || usage
-            SUMMARY="$1"
-            ;;
-        --log)
-            shift
-            [ "$#" -gt 0 ] || usage
-            LOG="$1"
-            ;;
-        --smoke)
-            shift
-            [ "$#" -gt 0 ] || usage
-            SMOKE="$1"
             ;;
         --wait-timeout)
             shift

@@ -181,6 +181,11 @@ static void publish_until(void *pub, const char *frame, deneb_manual_state_t man
     assert(!"status publication was not observed");
 }
 
+/* Send a formatted status with no active manual operation. The caller
+ * retains its frame bound and all fields following the common manual ID. */
+#define PUBLISH_STATUS(pub, capacity, ...) \
+    publish_until((pub), fixture_text(capacity, "10001<{\"manualId\":\"9\"," __VA_ARGS__), DENEB_MANUAL_NONE)
+
 static void publish_complete(void *pub, const char *fields, const char *extra)
 {
     char frame[256];
@@ -397,14 +402,12 @@ static void test_stopped_job_name(void *pub)
          "sample-home_and_center_head.gcode", "Cura"},
         {"bench.gcode", "none", "", "Cura"},
     ) {
-        char frame[320];
         for (int step = 0; step < 3; ++step) {
-            fixture_format(frame,
-                "10001<{\"manualId\":\"9\",\"req\":\"%s\","
+            PUBLISH_STATUS(pub, 320,
+                "\"req\":\"%s\","
                 "\"denebActive\":true,\"file\":\"%s\",\"source\":\"%s\","
                 "\"uuid\":\"11111111-2222-4333-8aaa-bbbbbbbbbbbb\"}",
                 step ? "ABORT" : "PREPARE", step ? cases[i].file : cases[i].job, cases[i].source);
-            publish_until(pub, frame, DENEB_MANUAL_NONE);
             assert(!strcmp(state.filename, step ? cases[i].name : cases[i].job));
         }
         EXPECT_AFTER(publish_until(pub, "10001<{\"manualId\":\"9\",\"req\":\"Idle\",\"denebActive\":false,"
@@ -476,11 +479,10 @@ static void test_plate_removal(void *pub)
             fixture_format(reason, ",\"denebErrorKey\":\"%s\",\"denebErrorCategory\":\"%s\","
                                    "\"denebErrorDetail\":\"too slow\"", key, stops[i].category);
         publish_until(pub, active, DENEB_MANUAL_NONE);
-        fixture_format(frame,
-            "10001<{\"manualId\":\"9\",\"req\":\"ABORT\",\"denebActive\":true,"
+        PUBLISH_STATUS(pub, 512,
+            "\"req\":\"ABORT\",\"denebActive\":true,"
             "\"uuid\":\"11111111-2222-4333-8aaa-bbbbbbbbbbbb\",\"Ttot\":%d,\"Tleft\":0%s}",
             stops[i].total, reason);
-        publish_until(pub, frame, DENEB_MANUAL_NONE);
         assert(state.time_total == stops[i].total && state.time_left == 0);
         fixture_format(frame, "10001<{\"manualId\":\"9\",\"manualState\":2,\"req\":\"Idle\","
                               "\"denebActive\":false,\"plateId\":\"987654321\","
@@ -835,14 +837,13 @@ static void test_file_refusal(void *pub, uint64_t *previous)
 {
     const char *ids[] = {"18446744073709551615", "18446744073709551614"};
     for (size_t i = 0; i < 2; ++i) {
-        char frame[384], rest[DENEB_PRINTER_ROOT_CAP], expected[48];
-        fixture_format(frame,
-            "10001<{\"manualId\":\"9\",\"manualState\":0,\"denebState\":\"idle\","
+        char rest[DENEB_PRINTER_ROOT_CAP], expected[48];
+        PUBLISH_STATUS(pub, 384,
+            "\"manualState\":0,\"denebState\":\"idle\","
             "\"denebActive\":false,\"denebStopAllowed\":false,\"req\":\"Idle\","
             "\"denebErrorKey\":\"command_fault\",\"denebErrorCategory\":\"command\","
             "\"denebErrorDetail\":\"Line 5\",\"received_faults\":[],\"fileRefusalId\":\"%s\"}",
             ids[i]);
-        publish_until(pub, frame, DENEB_MANUAL_NONE);
         const char *event = next_event(previous, __func__);
         read_rest(rest);
         snprintf(expected, sizeof(expected), "\"file_refusal_id\":\"%s\"", ids[i]);
@@ -902,15 +903,14 @@ static void test_policy_retry(void *pub, uint64_t *previous)
         {"\"received_faults\":[],\"policyRefused\":true,\"plateId\":\"7\"", 0, 0},
         {"\"received_faults\":[],\"policyRefused\":true", 1, 0}
     ) {
-        char frame[512], rest[DENEB_PRINTER_ROOT_CAP];
+        char rest[DENEB_PRINTER_ROOT_CAP];
         const char *category = cases[i].category ? cases[i].category : "command";
-        fixture_format(frame,
-            "10001<{\"manualId\":\"9\",\"req\":\"Idle\","
+        PUBLISH_STATUS(pub, 512,
+            "\"req\":\"Idle\","
             "\"denebState\":\"idle\",\"denebStopAllowed\":false,"
             "\"denebErrorKey\":\"%s_fault\",\"denebErrorCategory\":\"%s\","
             "\"denebErrorDetail\":\"job policy refused G28 on line 3\",%s,\"denebActive\":%s}",
             category, category, cases[i].fields, cases[i].active ? "true" : "false");
-        publish_until(pub, frame, DENEB_MANUAL_NONE);
         assert(backend_zmq_print_start_allowed() == cases[i].allowed);
         assert(!backend_zmq_manual_action_allowed());
         EXPECT_WHEN(cases[i].allowed, !backend_zmq_has_active_job());
@@ -981,13 +981,11 @@ static void test_fault_help(void *pub)
         {"marlin_fault", "firmware", "Error:unknown stop", NULL, "firmware"},
         {"new_fault", "new", "", NULL, "other"},
     };
-    char frame[384];
     for (size_t i = 0; i < sizeof(reports) / sizeof(reports[0]); ++i) {
-        fixture_format(frame,
-            "10001<{\"manualId\":\"9\",\"manualState\":0,"
+        PUBLISH_STATUS(pub, 384,
+            "\"manualState\":0,"
             "\"denebErrorKey\":\"%s\",\"denebErrorCategory\":\"%s\",\"denebErrorDetail\":\"%s\"}",
             reports[i].key, reports[i].category, reports[i].detail);
-        publish_until(pub, frame, DENEB_MANUAL_NONE);
         check_fault_help(reports[i].er, reports[i].advice);
     }
     publish_manual_until(pub, DENEB_MANUAL_NONE);

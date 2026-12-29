@@ -312,9 +312,8 @@ static void check_parsers(void)
                       "hostname=deneb-1.lab\n", &wifi) == WIFI_OK);
 
     /* No SSID, or only spaces. */
-    assert(parse_wifi("", &wifi) == WIFI_ERR_NO_SSID && cleared(&wifi, sizeof(wifi)));
-    assert(parse_wifi("ssid=   \npassword=12345678\n", &wifi) == WIFI_ERR_NO_SSID &&
-           cleared(&wifi, sizeof(wifi)));
+    FOR_EACH_TEXT(blank, "", "ssid=   \npassword=12345678\n")
+        assert(parse_wifi(blank, &wifi) == WIFI_ERR_NO_SSID && cleared(&wifi, sizeof(wifi)));
 
     /* Refused, and nothing from the file is kept. */
     FOR_EACH_TEXT(invalid_wifi,
@@ -463,9 +462,8 @@ static void check_failed_save(void (*import)(lv_event_t *), const char *key,
 int main(void)
 {
     ui_thread = pthread_self();
-    char directory[] = "./deneb-network-locale-XXXXXX";
-    int original_directory = open(".", O_RDONLY);
-    assert(original_directory >= 0 && mkdtemp(directory) && chdir(directory) == 0);
+    int original_directory = checked_fd(open(".", O_RDONLY));
+    char *directory = fixture_workdir("./deneb-network-locale");
     /* Like uci: set stages a change, commit and import replace the file. */
     install_uci("#!/bin/sh\nstage=staged\n"
                       "case $1 in\n"
@@ -652,9 +650,8 @@ int main(void)
         worker_usb_result = failures[i].result;
         run_action(import_eth_cb, locale_get(failures[i].key));
     }
-    worker_usb_result = NET_USB_CONFIG_INVALID;
-    run_action(import_wifi_cb, locale_get("network.wifi_parse_error"));
-    worker_usb_result = NET_USB_CONFIG_FOUND;
+    WITH_OVERRIDE(worker_usb_result, NET_USB_CONFIG_INVALID, NET_USB_CONFIG_FOUND,
+                  run_action(import_wifi_cb, locale_get("network.wifi_parse_error")));
 
     /* A committed profile can still fail to restart time sync. Exercise
      * both embedded English and a locale without either translation. */

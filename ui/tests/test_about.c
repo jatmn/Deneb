@@ -145,10 +145,9 @@ int main(int argc, char **argv)
     lv_display_set_color_format(display, LV_COLOR_FORMAT_RGB565);
     lv_display_set_buffers(display, pixels, NULL, sizeof(pixels), LV_DISPLAY_RENDER_MODE_FULL);
     lv_display_set_flush_cb(display, finish_frame);
-    fragment = 1;
-    check("DISTRIB_ID='OpenWrt'\nDISTRIB_RELEASE='25.12.6'\nDISTRIB_EXTRA='extra'\n",
-          "OpenWrt 25.12.6  /  Linux ");
-    fragment = 0;
+    WITH_OVERRIDE(fragment, 1, 0,
+        check("DISTRIB_ID='OpenWrt'\nDISTRIB_RELEASE='25.12.6'\nDISTRIB_EXTRA='extra'\n",
+              "OpenWrt 25.12.6  /  Linux "));
     assert(read_calls > 2);
     check("DISTRIB_RELEASE='25.12.6' extra\n", "OpenWrt  /  Linux ");
     check(NULL, "OpenWrt  /  Linux ");
@@ -160,9 +159,7 @@ int main(int argc, char **argv)
     check_notices(argv[1]);
     address = "02:11:22:33:44:55";
     deneb_guid = "F10DB942-D39B-4666-B2B1-6302C7CD58F9";
-    host_guid = "00000000-0000-0000-0000-021122334455";
-    check_id(host_guid, true);
-    host_guid = NULL;
+    WITH_OVERRIDE(host_guid, "00000000-0000-0000-0000-021122334455", NULL, check_id(host_guid, true));
     check_id("f10db942-d39b-4666-b2b1-6302c7cd58f9", true);
     host_guid = DENEB_PRINTER_DEFAULT_GUID;
     check_id(address, false);

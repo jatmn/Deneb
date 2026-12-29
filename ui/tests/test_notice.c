@@ -324,12 +324,10 @@ static void test_plate(void)
     assert(screen_plate.show_back && lv_obj_has_state(btn, LV_STATE_DISABLED));
     assert(!strcmp(lv_label_get_text(msg), locale_get("plate.cool")));
     state.bed_temp_cur = 35;
-    state.nozzle_temp_missing = true;
-    EXPECT_AFTER(screen_plate.refresh(), lv_obj_has_state(btn, LV_STATE_DISABLED));
-    state.nozzle_temp_missing = false;
-    state.nozzle_temp_set = 100;
-    EXPECT_AFTER(screen_plate.refresh(), lv_obj_has_state(btn, LV_STATE_DISABLED));
-    state.nozzle_temp_set = 0;
+    WITH_OVERRIDE(state.nozzle_temp_missing, true, false,
+        EXPECT_AFTER(screen_plate.refresh(), lv_obj_has_state(btn, LV_STATE_DISABLED)));
+    WITH_OVERRIDE(state.nozzle_temp_set, 100, 0,
+        EXPECT_AFTER(screen_plate.refresh(), lv_obj_has_state(btn, LV_STATE_DISABLED)));
     EXPECT_AFTER(screen_plate.refresh(), !lv_obj_has_state(btn, LV_STATE_DISABLED));
     assert(!strcmp(lv_label_get_text(msg), locale_get("plate.inspect")));
     /* A service that has just started still ends the moves of the last job.
@@ -344,9 +342,7 @@ static void test_plate(void)
     EXPECT_AFTER(screen_plate.refresh(), !lv_obj_has_state(btn, LV_STATE_DISABLED));
     assert(!strcmp(lv_label_get_text(msg), locale_get("plate.inspect")));
     /* A new service, heater target or loss of status between refresh and tap. */
-    state.connected = false;
-    send_click(btn);
-    state.connected = true;
+    WITH_OVERRIDE(state.connected, false, true, send_click(btn));
     state.plate_id--;
     EXPECT_CLICK(btn, !sends && plate_screen_poll("plate.title") && pops == 1);
     lv_obj_delete(page);

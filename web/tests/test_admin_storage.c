@@ -158,9 +158,7 @@ static void check_files(void)
         }
     }
     assert(!close(saved.volume_fd));
-    lease_result = DENEB_SD_LEASE_ABSENT;
-    inspect(resp.file_request, 503);
-    lease_result = 0;
+    WITH_OVERRIDE(lease_result, DENEB_SD_LEASE_ABSENT, 0, inspect(resp.file_request, 503));
     free(resp.body);
     assert(!unlink(path) && !rmdir(DENEB_PRINT_JOB_SPOOL_NAME));
     assert(!unlink("receipt") && !unlink("old") && !chdir("..") && !rmdir(root));
@@ -246,9 +244,7 @@ int main(void)
     check_storage(258, "{\"free_bytes\":8192}");
     assert(access(LEFTOVER, F_OK) && !rmdir(DENEB_PRINT_JOB_SPOOL_NAME));
     assert(!chdir("..") && !rmdir(root));
-    stat_error = true;
-    check_storage(258, NULL);
-    stat_error = false;
+    WITH_OVERRIDE(stat_error, true, false, check_storage(258, NULL));
     lease_result = DENEB_SD_LEASE_ABSENT;
     check_storage(258, NULL);
     lease_result = DENEB_SD_LEASE_UNAVAILABLE;

@@ -140,8 +140,7 @@ bool deneb_sd_lease_current(const deneb_sd_lease_t *lease)
 
 static void leased_history_tests(const deneb_print_history_entry_t *entry)
 {
-    deneb_sd_lease_t lease = DENEB_SD_LEASE_INIT;
-    assert(!deneb_sd_acquire_ready(&lease));
+    FIXTURE_OUTPUT(deneb_sd_lease_t lease = DENEB_SD_LEASE_INIT, !deneb_sd_acquire_ready(&lease));
     int acquired = acquisitions;
     int pin = lease.volume;
     int rival = hold_exclusive(open("card", O_RDONLY | O_DIRECTORY));
@@ -227,9 +226,7 @@ static void history_tests(const deneb_print_history_entry_t *entry)
     check_file(STAGE "000000000000003f.tmp", "partial");
     assert(!unlink(STAGE "000000000000003f.tmp") && !unlink(HISTORY));
     scratch_failure_tests(entry);
-    fail_stage_lookup = true;
-    scratch_failure_tests(entry);
-    fail_stage_lookup = false;
+    WITH_OVERRIDE(fail_stage_lookup, true, false, scratch_failure_tests(entry));
     EXPECT_AFTER(change = ADD_FILE, deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, entry) < 0);
     check_file(HISTORY, "[]");
     EXPECT_AFTER(change = SWAP_FILE, deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, entry) < 0);
@@ -279,9 +276,8 @@ static void history_tests(const deneb_print_history_entry_t *entry)
     history_slots(STAGE, ".tmp", true);
     EXPECT_FLAG(deneb_print_history_read_default_array_or_empty(out, sizeof(out)), true, strstr(out, entry->name));
     assert(deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, entry) < 0);
-    removed = true;
-    assert(deneb_print_history_read_default_array_or_empty(out, sizeof(out)) == DENEB_HISTORY_UNAVAILABLE);
-    removed = false;
+    EXPECT_OVERRIDE(removed, true, false,
+        deneb_print_history_read_default_array_or_empty(out, sizeof(out)) == DENEB_HISTORY_UNAVAILABLE);
     history_slots(STAGE, ".tmp", false);
     assert(!deneb_print_history_read_default_array_or_empty(out, sizeof(out)));
     assert(!deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, entry));

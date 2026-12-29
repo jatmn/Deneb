@@ -605,9 +605,7 @@ static void test_no_thread(void)
     reset_dir();
     tracker(&t);
     printing(&status, "cube.gcode", "11111111-2222-4333-8aaa-bbbbbbbbbbbb", 1000, 1000);
-    no_threads = true;
-    settle(&t, &status, 1000, 1700000000);
-    no_threads = false;
+    WITH_OVERRIDE(no_threads, true, false, settle(&t, &status, 1000, 1700000000));
     assert(t.dirty && t.next_try_ms == 3000);
     EXPECT_AFTER(settle(&t, &status, 2999, 1700000001), !exists(DENEB_PRINT_RECORD_ACTIVE));
     EXPECT_AFTER(settle(&t, &status, 3000, 1700000002), !t.dirty && exists(DENEB_PRINT_RECORD_ACTIVE));

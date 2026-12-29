@@ -5,7 +5,6 @@
 #include "drivers/fb_driver.h"
 #include "background_action.h"
 #include "printer_identity.h"
-#include "sd_card_prompt.h"
 #include "../src/screens/screen_image_reset.h"
 #include "../src/screens/screen_setup.h"
 
@@ -19,26 +18,10 @@ const screen_ops_t screen_network = { .name = "settings.network", .create = blan
 extern const screen_ops_t screen_setup_welcome_example, screen_setup_ready_example;
 extern const screen_ops_t screen_setup_card_example, screen_replace_card_example;
 extern const screen_ops_t screen_setup_network_example, screen_setup_unsaved_example;
-static _Noreturn void forbidden(const char *call)
-{
-    fprintf(stderr, "setup example called %s\n", call);
-    abort();
-}
-deneb_sd_state_t deneb_sd_prepare(void) { forbidden(__func__); }
-deneb_sd_state_t deneb_sd_inspect(deneb_sd_info_t *out STUB_UNUSED, bool check_empty STUB_UNUSED)
-{
-    forbidden(__func__);
-}
-bool deneb_sd_format_supported(void) { forbidden(__func__); }
-uint64_t deneb_sd_replacement_choices(uint64_t *reformat) { (void)reformat; forbidden(__func__); }
-uint64_t deneb_sd_offer_replacement(void) { forbidden(__func__); }
-deneb_sd_state_t deneb_sd_accept_replacement(uint64_t token) { (void)token; forbidden(__func__); }
-void sd_format_replacement(uint64_t replacement STUB_UNUSED, const screen_ops_t *origin STUB_UNUSED)
-{
-    forbidden(__func__);
-}
-void deneb_reset_button_init(void) { forbidden(__func__); }
-int deneb_background_action_share(const char *lock_path) { (void)lock_path; forbidden(__func__); }
+#include "setup_guard.h"
+
+FORBID_SETUP(bool, deneb_sd_format_supported, void)
+FORBID_SETUP(void, sd_format_replacement, uint64_t replacement STUB_UNUSED, const screen_ops_t *origin STUB_UNUSED)
 
 static const char *hostname = "deneb";
 static const char *friendly;

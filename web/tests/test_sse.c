@@ -188,8 +188,7 @@ int main(void)
     assert(fcntl(peers[MAX_SSE_CLIENTS][0], F_GETFD) == -1 && errno == EBADF);
     close(peers[MAX_SSE_CLIENTS][1]);
 
-    now = monotonic_ms();
-    EXPECT_AFTER(sse_push_status(now), snapshot_requests == 1);
+    EXPECT_AFTER(INPUT_STEP(now, monotonic_ms(), sse_push_status(now)), snapshot_requests == 1);
     assert_event(peers[0][1], status_event);
     for (int i = 1; i < MAX_SSE_CLIENTS; ++i)
         assert_quiet(peers[i][1]); /* These peers already received the initial revision. */

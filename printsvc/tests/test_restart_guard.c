@@ -109,8 +109,7 @@ int main(void)
     BLOCKED(finish_cleanup_pending, 1);
     BLOCKED(status.head_t_set, 200);
     BLOCKED(status.bed_t_set, 60);
-    EXPECT_AFTER(svc.serial_ready = 0, !ready());
-    svc.serial_ready = 1;
+    EXPECT_OVERRIDE(svc.serial_ready, 0, 1, !ready());
     /* A hangup must invalidate the sample even if the descriptor is
      * usable again by the next request. */
     assert(ready());

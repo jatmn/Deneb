@@ -249,9 +249,8 @@ static void test_clip_failure(void)
     ) {
         write_records(cases[i].path, cases[i].records, 1000);
         pwrite_calls = 0;
-        pwrite_fail_at = cases[i].fail_at;
-        EXPECT_AFTER(pwrite_fail_truncate_to = cases[i].truncate_to, deneb_diagnostics_log_open(NULL) == 0);
-        pwrite_fail_at = 0;
+        WITH_OVERRIDE(pwrite_fail_at, cases[i].fail_at, 0,
+            EXPECT_AFTER(pwrite_fail_truncate_to = cases[i].truncate_to, deneb_diagnostics_log_open(NULL) == 0));
         pwrite_fail_truncate_to = -1;
         assert(pwrite_calls >= cases[i].fail_at);
         assert(log_stat(cases[i].path).st_size <= LIMIT / 2);

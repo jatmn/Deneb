@@ -229,9 +229,7 @@ static void test_setup_wifi(const char *locales)
     tap("Save WPA3");
     EXPECT_AFTER(stopping = false, find_label(lv_screen_active(), locale_get("material.busy")));
     review_wifi();
-    setup_ready = false;
-    tap("Save WPA2");
-    setup_ready = true;
+    WITH_OVERRIDE(setup_ready, false, true, tap("Save WPA2"));
     assert(!lv_obj_get_child_count(top) && access("committed-mode", F_OK) && access("reloaded", F_OK));
 
     put("second-iface", "");

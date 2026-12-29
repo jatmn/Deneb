@@ -389,9 +389,8 @@ static void check_failed_restore(bool during_publish)
     int stage = open(upload.staged_directory, O_RDONLY | O_DIRECTORY);
     FIXTURE_RESULT(int spool, dup(upload.spool_fd), stage >= 0 && spool >= 0);
     if (during_publish) {
-        read_only_after_exchange = true;
-        EXPECT_RESULT(api_upload_spool_publish(&upload), UPLOAD_ROLLBACK_FAILED, storage == DENEB_SD_READ_ONLY);
-        read_only_after_exchange = false;
+        WITH_OVERRIDE(read_only_after_exchange, true, false,
+            EXPECT_RESULT(api_upload_spool_publish(&upload), UPLOAD_ROLLBACK_FAILED, storage == DENEB_SD_READ_ONLY));
     } else {
         assert(!api_upload_spool_publish(&upload));
         assert(!unlink(JOB) && !mkdir(JOB, 0700));
@@ -545,9 +544,8 @@ static void check_foreign_kept(void)
     EXPECT_AFTER(api_upload_spool_reclaim(spool), hidden_uploads(false) == kept + LEFTOVERS);
     assert(!close(holder));
     /* A leftover on FAT can share its data with a saved print. */
-    fat_card = true;
-    EXPECT_AFTER(api_upload_spool_reclaim(spool), hidden_uploads(false) == kept + LEFTOVERS);
-    fat_card = false;
+    WITH_OVERRIDE(fat_card, true, false,
+        EXPECT_AFTER(api_upload_spool_reclaim(spool), hidden_uploads(false) == kept + LEFTOVERS));
 
     upload = (api_print_upload_t){ .volume_fd = storage_fd, .spool_fd = -1 };
     EXPECT_FLAG(api_upload_spool_stage(&upload), false, hidden_uploads(false) == kept + 1); /* The new upload's own folder. */

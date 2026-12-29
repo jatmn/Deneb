@@ -1270,8 +1270,7 @@ static void installed_receipt_tests(const char *binary, const char *hex, const c
     run_pty_case(&installed, NULL, SIM_INSTALLED_RACE, exists, 17);
     assert(lstat(path, &st) == 0 && S_ISLNK(st.st_mode));
     assert(unlink(path) == 0);
-    run_pty_case(&installed, "file", SIM_INSTALLED_VERIFY, refused, 14);
-    assert(fixture_missing(path));
+    EXPECT_AFTER(run_pty_case(&installed, "file", SIM_INSTALLED_VERIFY, refused, 14), fixture_missing(path));
     assert(fstatat(root, stage, &st, AT_SYMLINK_NOFOLLOW) < 0 && errno == ENOENT);
 
     /* A stopped verifier may leave even a complete digest in staging. It

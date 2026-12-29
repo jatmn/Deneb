@@ -245,15 +245,12 @@ static void check_save(void)
     char arg[194];
     put("usb/Parts/青/gear.GCODE", "G1 X1\n");
     EXPECT_AFTER(select_job(arg, "gear.GCODE"), strstr(reply, "\"name\":\"gear.GCODE\",\"bytes\":6,"));
-    hidden_file = inode("usb/Parts/青/gear.GCODE");
-    request(SAVE, arg, 4);
-    hidden_file = 0;
-    hidden_folder = inode("usb/Parts");
-    request(LIST, "0\nParts/青", 4);
-    request(SAVE, arg, 4);
-    hidden_folder = inode("usb/Parts/青");
-    request(LIST, "0\nParts/青", 4);
-    request(SAVE, arg, 4);
+    WITH_OVERRIDE(hidden_file, inode("usb/Parts/青/gear.GCODE"), 0, request(SAVE, arg, 4));
+    FOR_EACH_TEXT(folder, "usb/Parts", "usb/Parts/青") {
+        hidden_folder = inode(folder);
+        request(LIST, "0\nParts/青", 4);
+        request(SAVE, arg, 4);
+    }
     hidden_folder = 0;
     unreadable = inode("usb/Parts/青/gear.GCODE");
     request(LIST, "0\nParts/青", 4);
@@ -261,9 +258,7 @@ static void check_save(void)
     unreadable = 0;
     assert(fixture_missing(saved));
     char original = arg[0];
-    arg[0] = 'A';
-    request(SAVE, arg, 4);
-    arg[0] = original;
+    WITH_OVERRIDE(arg[0], 'A', original, request(SAVE, arg, 4));
     char *other = fixture_text(194, "%.64s\ngear.GCODE", arg);
     put("usb/gear.GCODE", "G1 X1\n");
     request(SAVE, other, 4);
@@ -271,7 +266,7 @@ static void check_save(void)
     ++disk;
     request(SAVE, arg, 4);
     --disk;
-    foreign = true; request(SAVE, arg, 4); foreign = false;
+    WITH_OVERRIDE(foreign, true, false, request(SAVE, arg, 4));
     assert(!rename("receipt", "old"));
     put("receipt", "replacement");
     request(SAVE, arg, 4);
@@ -292,14 +287,13 @@ static void check_save(void)
     for (struct dirent *entry; spool && (entry = readdir(spool));)
         assert(!strcmp(entry->d_name, ".") || !strcmp(entry->d_name, ".."));
     assert(!spool || !closedir(spool));
-    no_space = true; request(SAVE, arg, 6); no_space = false;
+    WITH_OVERRIDE(no_space, true, false, request(SAVE, arg, 6));
     int lock = hold_exclusive(open(DENEB_PRINT_JOB_SPOOL_DIR, O_RDONLY | O_DIRECTORY));
     request(SAVE, arg, 3);
     assert(!close(lock));
-    short_write = true; request(SAVE, arg, 1); short_write = false;
-    cancel = true; request(SAVE, arg, 4); cancel = false;
-    swap_drive = true; request(SAVE, arg, 4); swap_drive = false;
-    swap_card = true; request(SAVE, arg, 4); swap_card = false;
+    WITH_OVERRIDE(short_write, true, false, request(SAVE, arg, 1));
+    FOR_FIXTURE_ROWS(i, lost, (bool *const), &cancel, &swap_drive, &swap_card)
+        WITH_OVERRIDE(*lost[i], true, false, request(SAVE, arg, 4));
     assert(!rename("old", "receipt") && !rmdir(DENEB_PRINT_JOB_SPOOL_DIR));
     put("usb/Parts/青/gear.GCODE", "G1 X2\n");
     request(SAVE, arg, 4);
@@ -314,7 +308,7 @@ static void check_save(void)
         SPOOL "/.usb-import.gcode", SPOOL "/other.gcode",
         "local/owner.gcode", "local/" DENEB_PRINT_JOB_USB_STAGE_NAME ".gcode")
         put(kept[i], "G1 X9\n");
-    killed = true; request(SAVE, arg, -1); killed = false;
+    WITH_OVERRIDE(killed, true, false, request(SAVE, arg, -1));
     char abandoned[256] = "";
     assert(strays(SPOOL, abandoned, STAGE_JOB) + strays("local", abandoned, NULL) >= 1);
     int copy = open(abandoned, O_RDONLY | O_CLOEXEC);

@@ -414,16 +414,13 @@ for sel_res in success failure ''; do
         for bld_sel in "${bools[@]}"; do
             for fixtures in "${results[@]}"; do
                 for builds in "${results[@]}"; do
-                    expected=fail
-                    if [[ $sel_res == success && ($fix_sel == true || $bld_sel == true) ]]; then
-                        exp_fix=skipped
-                        if [[ $fix_sel == true ]]; then exp_fix=success; fi
-                        exp_bld=skipped
-                        if [[ $bld_sel == true ]]; then exp_bld=success; fi
-                        if [[ $fixtures == "$exp_fix" && $builds == "$exp_bld" ]]; then
-                            expected=pass
-                        fi
-                    fi
+                    # A missing selection has the same expectation as false.
+                    case "$sel_res:${fix_sel:-false}:${bld_sel:-false}:$fixtures:$builds" in
+                        success:true:true:success:success|\
+                        success:true:false:success:skipped|\
+                        success:false:true:skipped:success) expected=pass ;;
+                        *) expected=fail ;;
+                    esac
                     actual=fail
                     if SELECT_RESULT="$sel_res" SELFTESTS_SELECTED="$fix_sel" SELFTESTS="$fixtures" \
                        BUILDS_SELECTED="$bld_sel" BUILDS="$builds" bash -e "$gate" > /dev/null 2>&1; then

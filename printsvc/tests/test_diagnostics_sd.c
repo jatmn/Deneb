@@ -263,15 +263,12 @@ static void session_tests(void)
     assert(session_main(1, args) == 2 && session_main(3, args) == 2);
     assert(session_main(2, (char *[]){"test", "--other", NULL}) == 2);
     assert(!prepares && !acquired);
-    EXPECT_AFTER(permit = false, !attempt() && !acquired);
-    permit = true;
+    EXPECT_OVERRIDE(permit, false, true, !attempt() && !acquired);
     failed_open_tests();
     /* No empty live file after an interrupted first append. A name taken
      * during the sync belongs to someone else, even when it is empty. */
-    EXPECT_AFTER(fail_write = true, !attempt() && access(CURRENT, F_OK));
-    fail_write = false;
-    EXPECT_AFTER(occupy_name = true, !attempt() && !bytes(CURRENT) && !unlink(CURRENT));
-    occupy_name = false;
+    EXPECT_OVERRIDE(fail_write, true, false, !attempt() && access(CURRENT, F_OK));
+    EXPECT_OVERRIDE(occupy_name, true, false, !attempt() && !bytes(CURRENT) && !unlink(CURRENT));
     const char *orphan = LOGS "/." DENEB_SD_LOG_NAME ".00.tmp";
     /* If the directory becomes shared after staging, neither publish
      * nor unlink by name. Leave the staged bytes for recovery. */
@@ -302,8 +299,7 @@ static void session_tests(void)
     EXPECT_AFTER(expect_probe_failure(0, "log_probe=unconfirmed\n"), access(CURRENT, F_OK));
     assert(!rmdir(LOGS) && !rename("old-dir", LOGS));
     replace_dir = false;
-    stale_at = checks + 2;
-    EXPECT_AFTER(expect_probe_failure(0, "log_probe=unconfirmed\n"), !ready);
+    EXPECT_AFTER(INPUT_STEP(stale_at, checks + 2, expect_probe_failure(0, "log_probe=unconfirmed\n")), !ready);
     ready = true;
     EXPECT_AFTER(syncs = 0, attempt() && syncs == 3 && contains(CURRENT, "event=storage_probe"));
     assert(!unlink(CURRENT));
@@ -615,9 +611,7 @@ static void stalled_shutdown(void)
     int before = acquired;
     EXPECT_RESULT(pthread_mutex_lock(&gate), 0, !deneb_diagnostics_log_open(NULL));
     /* Count the requested sleep budget while the writer is pinned. */
-    measure_drain = true;
-    deneb_diagnostics_log_close();
-    measure_drain = false;
+    WITH_OVERRIDE(measure_drain, true, false, deneb_diagnostics_log_close());
     assert(drain_ns == 200000000);
     EXPECT_RESULT(deneb_sd_log_running(), 0, deneb_diagnostics_log_open(NULL) == -1);
     assert(!pthread_mutex_unlock(&gate));
@@ -777,8 +771,7 @@ int main(void)
     session_tests();
     recover_first_record();
 
-    EXPECT_AFTER(ready = false, !attempt() && access(CURRENT, F_OK));
-    ready = true;
+    EXPECT_OVERRIDE(ready, false, true, !attempt() && access(CURRENT, F_OK));
     EXPECT_AFTER(stale_at = checks + 1, !attempt() && !ready && access(CURRENT, F_OK));
     ready = true;
     EXPECT_RESULT(rmdir(LOGS), 0, !attempt() && !symlink("..", LOGS));
@@ -875,8 +868,7 @@ int main(void)
         put_text("replacement", "wx", DENEB_SD_LOG_HEADER "private\n");
         off_t size = bytes("replacement");
         swap_slot = targets[i];
-        syncs = 0;
-        EXPECT_RESULT(attempt(), 0, bytes(swap_slot) == size && contains(swap_slot, "private"));
+        INPUT_STEP(syncs, 0, EXPECT_RESULT(attempt(), 0, bytes(swap_slot) == size && contains(swap_slot, "private")));
         if (i < 2) {
             assert(bytes(CURRENT) == GENERATION && !unlink(PREVIOUS));
             EXPECT_WHEN(i == 1, contains("original", "prior") && !unlink("original"));
@@ -910,8 +902,7 @@ int main(void)
         fail_write = step == 0;
         fail_move = step <= 3 ? step : 0;
         syncs = 0;
-        EXPECT_AFTER(fail_sync = step > 3 ? step - 3 : 0, !attempt() && !fail_move && syncs >= fail_sync);
-        fail_sync = 0;
+        EXPECT_OVERRIDE(fail_sync, step > 3 ? step - 3 : 0, 0, !attempt() && !fail_move && syncs >= fail_sync);
         fail_write = false;
         for (size_t i = 0; i < 2; ++i) {
             struct stat st;

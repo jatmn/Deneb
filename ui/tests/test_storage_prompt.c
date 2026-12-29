@@ -98,9 +98,8 @@ static void check_file_sources(void)
     /* A stale regular-file hint on an earlier page must not count as a job. */
     assert(!close(open("usb/gone.gcode", O_WRONLY | O_CREAT | O_EXCL, 0600)));
     remove_candidate = true;
-    file_offset = MAX_FILES;
-    assert(!strcmp(scan_device_files(false), "update.incomplete") && !remove_candidate && !file_count);
-    file_offset = 0;
+    EXPECT_OVERRIDE(file_offset, MAX_FILES, 0,
+        !strcmp(scan_device_files(false), "update.incomplete") && !remove_candidate && !file_count);
     const char *jobs = "usb/job%d.gcode";
     numbered_files(jobs, 0, MAX_FILES, 0666, "", 0);
     assert(!scan_device_files(true) && file_count == MAX_FILES && !more_files);

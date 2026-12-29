@@ -345,17 +345,13 @@ static void check_refusals(void)
     check_button();
     FOR_FIXTURE_ROWS(i, blocked, (bool *const), &stopping, &disconnected) {
         screen_mgr_push(&screen_factory_reset);
-        *blocked[i] = true;
-        attempt_refused();
-        *blocked[i] = false;
+        WITH_OVERRIDE(*blocked[i], true, false, attempt_refused());
     }
     EXPECT_SCREEN(INPUT_STEP(busy, true, screen_mgr_push(&screen_factory_reset)), !dialog.card);
     busy = false;
     attempt_refused();
     screen_mgr_push(&screen_factory_reset);
-    busy = true;
-    attempt_refused();
-    busy = false;
+    WITH_OVERRIDE(busy, true, false, attempt_refused());
     screen_mgr_push(&screen_factory_reset);
     ++generation;
     attempt_refused();

@@ -533,8 +533,7 @@ static void test_every_line(const char *job, int first)
         int moves = c.move_count;
         EXPECT_AFTER(RUN_STEPS(200, step()), c.move_count == moves && c.nozzle < 25);
         resume_job();
-        c.most_filament = c.job[c.job_lines - 1].to[E];
-        EXPECT_AFTER(wait_resumed(), c.nozzle >= 200);
+        EXPECT_AFTER(INPUT_STEP(c.most_filament, c.job[c.job_lines - 1].to[E], wait_resumed()), c.nozzle >= 200);
         finish_and_compare();
     }
 }

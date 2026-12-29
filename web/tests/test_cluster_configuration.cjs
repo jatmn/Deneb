@@ -41,11 +41,10 @@ async function checkPendingActions(socketPath, tmp) {
     const state = (verb, status = 200) =>
         requestJson(socketPath, '/api/v1/print_job/state', 2000, JSON.stringify(verb), status);
     const accepted = () => fs.readFileSync(path.join(tmp, 'accepted-commands'), 'utf8').trim().split('\n');
-    const marker = path.join(tmp, 'block-pending-cleanup');
     const file = path.join(tmp, 'tmp', 'deneb-cluster-print-job.json');
     fs.mkdirSync(path.dirname(file));
     // The stub consumes each flag once. Fail if a previous flag survived.
-    const mark = (flag) => fs.writeFileSync(flag, '', {flag: 'wx'});
+    const mark = name => writeFixture(tmp, name, '', {flag: 'wx'});
     function flagged(flag, ...args) {
         mark(flag);
         return action(...args);
@@ -72,8 +71,7 @@ async function checkPendingActions(socketPath, tmp) {
 
     queue(1, material);
     const original = fs.readFileSync(file, 'utf8');
-    const occupied = path.join(tmp, 'occupied-plate');
-    mark(occupied);
+    const occupied = mark('occupied-plate');
     const printer = expectFields(await getPrinter(socketPath), {status: 'printing'});
     assert.ok(!JSON.stringify(printer).includes('123456789'));
     assert.equal(await getJson(socketPath, '/api/v1/printer/status'), 'printing');
@@ -104,12 +102,13 @@ async function checkPendingActions(socketPath, tmp) {
     assert.ok(!fs.existsSync(path.join(tmp, 'accepted-commands')));
     const warning = {message: 'Command accepted. Check job status. Do not retry.'};
     const unknown = {message: 'Command unconfirmed. Check job status. Do not retry.'};
-    const refused = path.join(tmp, 'refuse-idle-abort');
+    const refused = 'refuse-idle-abort';
+    const cleanup = 'block-pending-cleanup';
     const pending = () => JSON.parse(fs.readFileSync(file))[0];
     async function blockedCleanup(verb) {
-        assert.deepEqual(await flagged(marker, verb), warning);
-        if (verb === 'cancel') fs.unlinkSync(refused); // An idle ABORT would have consumed this flag.
-        assertAbsent(marker);
+        assert.deepEqual(await flagged(cleanup, verb), warning);
+        if (verb === 'cancel') fs.unlinkSync(path.join(tmp, refused)); // An idle ABORT would have consumed this flag.
+        assertAbsent(path.join(tmp, cleanup));
         assert.equal(pending().status, 'wait_user_action');
         // Status in the stub remains idle. Continue must not send another start.
         assert.deepEqual(await action('continue'), unknown);
@@ -133,7 +132,7 @@ async function checkPendingActions(socketPath, tmp) {
 
     async function blockedStop(tracker, verb, message) {
         queue(tracker, material);
-        mark(path.join(tmp, 'block-stop-cleanup'));
+        mark('block-stop-cleanup');
         const reply = await state(verb);
         assert.match(reply.message, message);
         if (verb === 'abort') expectFields(reply, {accepted: true, queue_cleared: false});
@@ -144,14 +143,14 @@ async function checkPendingActions(socketPath, tmp) {
     await blockedStop(6, 'stop', /Stop accepted. Queue not cleared/);
 
     queue(7, material);
-    const lost = path.join(tmp, 'lose-pending-reply');
+    const lost = 'lose-pending-reply';
     assert.deepEqual(await flagged(lost, 'continue'), unknown);
     assert.deepEqual(await action('continue'), unknown);
     assert.equal(pending().status, 'wait_user_action');
     // An unanswered idle check is safe to repeat. The earlier start is not.
-    const idleLost = path.join(tmp, 'idle-reply-lost');
+    const idleLost = 'idle-reply-lost';
     assert.equal((await flagged(idleLost, 'cancel', 503)).message, 'Failed to cancel print');
-    assertAbsent(idleLost);
+    assertAbsent(path.join(tmp, idleLost));
     assert.equal(pending().status, 'wait_user_action');
     assert.deepEqual(await action('continue'), unknown);
     assert.deepEqual(await action('cancel'), {message: 'OK'});
@@ -165,13 +164,13 @@ async function checkPendingActions(socketPath, tmp) {
     const queued = fs.readFileSync(file);
     const claims = fs.readFileSync(file + '.lock');
     async function preservesClaim(flag, send) {
-        mark(flag);
+        const marker = mark(flag);
         await send();
-        assertAbsent(flag);
+        assertAbsent(marker);
         assert.deepEqual(fs.readFileSync(file), queued);
         assert.deepEqual(fs.readFileSync(file + '.lock'), claims);
     }
-    const busy = path.join(tmp, 'service-busy');
+    const busy = 'service-busy';
     await preservesClaim(busy, () => action('cancel', 409));
     assert.deepEqual(await action('continue'), unknown);
     const beforeClear = expectFields(accepted(), {length: 7});
@@ -219,10 +218,9 @@ async function checkPendingActions(socketPath, tmp) {
         assert.deepEqual(await action('resume'), {message: 'OK'});
 
         // A Pause that comes too early says so on both routes, and works later.
-        const preparing = path.join(tmp, 'still-preparing');
         const early = {message: 'Pause is not possible yet. The print has to heat the nozzle first.'};
         const sent = accepted();
-        mark(preparing);
+        const preparing = mark('still-preparing');
         for (const send of [action, state]) assert.deepEqual(await send('pause', 409), early);
         assert.deepEqual(accepted(), sent);
         fs.unlinkSync(preparing);
@@ -231,8 +229,7 @@ async function checkPendingActions(socketPath, tmp) {
         // So does a Resume that waits for a material change, or for the answer after it.
         const open = {message: 'Resume is not possible yet. Finish the material change on the touchscreen first.'};
         for (const reason of ['material-changing', 'material-asked']) {
-            const waiting = path.join(tmp, reason);
-            mark(waiting);
+            const waiting = mark(reason);
             for (const send of [action, state]) assert.deepEqual(await send('resume', 409), open);
             fs.unlinkSync(waiting);
         }
@@ -249,7 +246,7 @@ async function checkPendingActions(socketPath, tmp) {
         // this job must send just one scoped ABORT, even across callers.
         const beforeStop = accepted();
         await flagged(refused, 'stop', 503);
-        assertAbsent(refused);
+        assertAbsent(path.join(tmp, refused));
         for (let i = 0; i < 2; i++) assert.deepEqual(await action('stop'), {message: 'OK'});
         assert.deepEqual(accepted(), [...beforeStop, 'ABORT']);
         // Active DELETE is a separate scoped abort, even during Stop cooldown.
@@ -273,7 +270,6 @@ async function checkPendingActions(socketPath, tmp) {
 
     // A print service that has just started has nothing to stop. The job that waits
     // stays, also if the client still shows the last print. Nobody sees a failure.
-    const starting = path.join(tmp, 'service-starting');
     const sent = accepted();
     queue(12, material);
     const waiting = fs.readFileSync(file, 'utf8');
@@ -284,7 +280,7 @@ async function checkPendingActions(socketPath, tmp) {
             stops.push(() => action('abort'), () => action('stop'), () => remove(guid, 204));
         }
         for (const stop of stops) {
-            mark(starting);
+            const starting = mark('service-starting');
             const reply = await stop();
             assert.ok(reply === '' || reply.message === 'OK');
             assertAbsent(starting); // each one asked the service
@@ -419,9 +415,9 @@ async function checkNetwork(socketPath, tmp, store) {
     const interfaces = (...list) => store('interfaces', [['lo', LINKED, '127.0.0.1'], ...list]
         .map(([name, flags, address = '-']) => name + ' ' + flags.toString(16) + ' ' + address + '\n').join(''));
     const flag = async (name, check) => {
-        store(name, '');
+        const marker = writeFixture(tmp, name, '');
         await check();
-        fs.rmSync(path.join(tmp, name), {force: true});
+        fs.rmSync(marker, {force: true});
     };
     const network = () => getJson(socketPath, route);
     const unavailable = async () => assert.deepEqual(

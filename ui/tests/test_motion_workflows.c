@@ -250,9 +250,7 @@ static void test_level_restart(void)
             observed.manual_id++;
             level_next_cb(NULL);
         } else if (attempt == 3) {
-            observed.connected = false;
-            level_update();
-            observed.connected = true;
+            WITH_OVERRIDE(observed.connected, false, true, level_update());
         } else if (attempt == 6 || attempt == 7) {
             observed.manual_state = DENEB_MANUAL_CANCELLED;
             if (attempt == 7)
@@ -418,12 +416,8 @@ static void test_material_heat(void)
     expected_material = "heat";
     material_actions = 0;
     workflow_load_cb(NULL); /* residual heat with no accepted target */
-    observed.is_printing = true;
-    workflow_set_temp_cb(NULL);
-    observed.is_printing = false;
-    observed.is_paused = true;
-    workflow_set_temp_cb(NULL);
-    observed.is_paused = false;
+    WITH_OVERRIDE(observed.is_printing, true, false, workflow_set_temp_cb(NULL));
+    WITH_OVERRIDE(observed.is_paused, true, false, workflow_set_temp_cb(NULL));
     assert(!material_actions);
     EXPECT_MOTION(INPUT_STEP(material_rc, -1, workflow_set_temp_cb(NULL)),
                   !workflow_state.target_sent && !strcmp(shown_status, "material.heat_unconfirmed"));
@@ -463,9 +457,7 @@ static void test_material_heat(void)
     strcpy(observed.current_req, DENEB_PRINT_REQ_MANUAL_HEATING);
     workflow_load_cb(NULL);
     observed.nozzle_temp_set = 190;
-    observed.nozzle_temp_missing = true;
-    workflow_load_cb(NULL);
-    observed.nozzle_temp_missing = false;
+    WITH_OVERRIDE(observed.nozzle_temp_missing, true, false, workflow_load_cb(NULL));
     EXPECT_RESPONSE_WITH(observed.nozzle_temp_cur, 180, workflow_load_cb, "material.heating");
     /* from the last material: cools to the target */
     EXPECT_RESPONSE_WITH(observed.nozzle_temp_cur, 216, workflow_load_cb, "status.cooling");
@@ -523,9 +515,7 @@ static void test_material_heat_off(void)
         }
         if (stage == MOVE_REFUSED) {
             expected_material = "load";
-            material_rc = -1;
-            workflow_load_cb(NULL);
-            material_rc = 0;
+            WITH_OVERRIDE(material_rc, -1, 0, workflow_load_cb(NULL));
             assert(!strcmp(shown_status, "material.move_unconfirmed"));
         }
 
@@ -576,9 +566,7 @@ static void test_material_load_end(bool early, bool stop_too_late)
     observed.nozzle_temp_set = 0;
     observed.current_req[0] = 0;
     if (stop_too_late) {
-        abort_rc = -1;
-        workflow_stop_cb(NULL);
-        abort_rc = 0;
+        WITH_OVERRIDE(abort_rc, -1, 0, workflow_stop_cb(NULL));
     }
     before = material_actions;
     EXPECT_AFTER(workflow_update(), !workflow_state.moving && !workflow_state.target_sent && !workflow_stop_unconfirmed);

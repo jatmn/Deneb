@@ -275,9 +275,8 @@ static void check_stop_question(lv_display_t *display)
 
     /* A printer that does not answer gets no Stop, and the page stays. */
     send_click(stop_btn);
-    lose_link = true;
-    answer("print.stop");
-    EXPECT_AFTER(lose_link = false, asking() && !stop_screen_close_if_over() && !stops);
+    EXPECT_AFTER(WITH_OVERRIDE(lose_link, true, false, answer("print.stop")),
+                 asking() && !stop_screen_close_if_over() && !stops);
     assert(lv_obj_has_state(stop_action("print.stop"), LV_STATE_DISABLED));
     observed.connected = true;
     RUN_STEPS(2, tick(display));
@@ -507,8 +506,7 @@ static void check_fault_poll(lv_display_t *display)
                   !poll_fault(display) && showing("below"));
     finger = LV_INDEV_STATE_RELEASED;
     tick(display);
-    EXPECT_AFTER(typing = true, !poll_fault(display) && showing("below"));
-    typing = false;
+    EXPECT_OVERRIDE(typing, true, false, !poll_fault(display) && showing("below"));
     while (screen_mgr_depth() < SCREEN_STACK_MAX)
         screen_mgr_push(&below);
     assert(!poll_fault(display) && showing("below"));
@@ -844,9 +842,7 @@ int main(void)
     assert(lv_obj_has_state(pause_resume_btn, LV_STATE_DISABLED));
     assert(!lv_obj_has_state(stop_btn, LV_STATE_DISABLED));
     EXPECT_CLICK(pause_resume_btn, pauses == 1);
-    lose_link = true;
-    send_click(stop_btn);
-    lose_link = false;
+    WITH_OVERRIDE(lose_link, true, false, send_click(stop_btn));
     expect_status(display, "status.lost", NULL);
     EXPECT_CLICK(stop_btn, !stops);
     observed.connected = true;
@@ -896,8 +892,7 @@ int main(void)
     tick(display);
     /* Nothing to resume to yet. Pause waits, Stop does not. */
     observed.pause_unavailable = true;
-    tick(display);
-    assert_label(pause_resume_label, "print.pause");
+    EXPECT_TICK_LABEL(display, pause_resume_label, "print.pause");
     assert(lv_obj_has_state(pause_resume_btn, LV_STATE_DISABLED));
     assert(!lv_obj_has_state(stop_btn, LV_STATE_DISABLED));
     EXPECT_CLICK(pause_resume_btn, pauses == 3);
@@ -922,11 +917,10 @@ int main(void)
     assert_label(file_label, "print.queue_uncleared");
 #endif
     observed.has_error = true;
-    tick(display);
 #ifdef DENEB_STATUS_ONLY
-    assert_label(state_label, "status.error");
+    EXPECT_TICK_LABEL(display, state_label, "status.error");
 #else
-    assert_label(state_label, "error.details");
+    EXPECT_TICK_LABEL(display, state_label, "error.details");
 #endif
 
 #ifndef DENEB_STATUS_ONLY
@@ -935,9 +929,7 @@ int main(void)
     observed = (printer_state_t){.connected = true};
     stopping = false;
     expect_status(display, NULL, "print.queue_uncleared");
-    heating = true;
-    tap_with_reply(stop_btn, DENEB_COMMAND_NOTHING_STOPPED);
-    heating = false;
+    WITH_OVERRIDE(heating, true, false, tap_with_reply(stop_btn, DENEB_COMMAND_NOTHING_STOPPED));
     EXPECT_SCREEN(tick(display), stops == 3);
     assert_label(file_label, "print.queue_uncleared");
     observed.is_printing = true;
@@ -988,9 +980,8 @@ int main(void)
      * the refresh. Timer-driven redraws have no page transition. */
     assert(!slow_pages && !slow_renders);
     lv_tick_inc(UINT32_MAX - 100 - lv_tick_get());
-    for (int i = 0; i < 2; ++i) {
-        EXPECT_SCREEN(INPUT_STEP(flush_delay, 250, screen_mgr_rebuild_stack()), slow_pages == 1 && slow_renders == 1);
-    }
+    RUN_STEPS(2, EXPECT_SCREEN(INPUT_STEP(flush_delay, 250, screen_mgr_rebuild_stack()),
+                               slow_pages == 1 && slow_renders == 1));
     lv_tick_inc(60000);
     flush_delay = 250;
     lv_obj_invalidate(lv_screen_active());

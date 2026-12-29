@@ -275,12 +275,10 @@ static void test_command_dispatch_policy(void)
     assert(deneb_printsvc_ipc_handle_frame(&svc, "CHECK_IDLE<", reply, sizeof(reply)) < 0);
     assert(deneb_command_parse("CHECK_IDLE<{\"format\":false}", &cmd) < 0);
     assert(deneb_command_parse("CHECK_IDLE<{\"format\":true}x", &cmd) < 0);
-    svc.status.fault = 1;
-    EXPECT_REFUSED(&svc, "CHECK_IDLE<{}", reply, reply_result(reply) == DENEB_COMMAND_STALE);
-    svc.status.fault = 0;
-    svc.finish_cleanup_pending = 1;
-    EXPECT_REFUSED(&svc, "CHECK_IDLE<{}", reply, reply_result(reply) == DENEB_COMMAND_STALE);
-    svc.finish_cleanup_pending = 0;
+    WITH_OVERRIDE(svc.status.fault, 1, 0,
+        EXPECT_REFUSED(&svc, "CHECK_IDLE<{}", reply, reply_result(reply) == DENEB_COMMAND_STALE));
+    WITH_OVERRIDE(svc.finish_cleanup_pending, 1, 0,
+        EXPECT_REFUSED(&svc, "CHECK_IDLE<{}", reply, reply_result(reply) == DENEB_COMMAND_STALE));
 
     /* The request was correct at the Web snapshot but another job is now
      * running. Exercise the final identity check through the real parser. */
@@ -1160,8 +1158,7 @@ static void test_job_streamer_policy(void)
     assert(deneb_job_streamer_poll(NULL) < 0);
     svc.job_active = 0;
     svc.abort_requested = 1;
-    svc.heater_wait.active = 1;
-    EXPECT_RESULT(deneb_job_streamer_poll(&streamer), 0, !svc.abort_requested);
+    INPUT_STEP(svc.heater_wait.active, 1, EXPECT_RESULT(deneb_job_streamer_poll(&streamer), 0, !svc.abort_requested));
     assert(!svc.heater_wait.active);
 
     /* The service test covers the complete preheat transaction. Here
@@ -1211,8 +1208,7 @@ static void test_job_streamer_policy(void)
     start_test_stream(&svc, path, "stream-abort", true);
     svc.status.time_total = 120;
     svc.status.time_left = 90;
-    svc.abort_requested = 1;
-    EXPECT_RESULT(deneb_job_streamer_poll(&streamer), -2, !svc.abort_requested);
+    INPUT_STEP(svc.abort_requested, 1, EXPECT_RESULT(deneb_job_streamer_poll(&streamer), -2, !svc.abort_requested));
     EXPECT_FLAG(svc.finish_cleanup_pending, false, !svc.heater_wait.active);
     expect_job_idle(&svc);
     EXPECT_SERVICE(&svc, svc.status.time_total == 0, svc.status.time_left == 0);
@@ -1594,8 +1590,7 @@ static void test_motion_observer_policy(void)
 
     /* A subordinate heat wait must never hide a controller fault. */
     deneb_heater_wait_start_head(&wait, 200.0f, 1.0f);
-    status.head_t_cur = 20.0f;
-    EXPECT_AFTER(OBSERVE(&status, "Error:Thermal runaway"), status.fault);
+    EXPECT_AFTER(INPUT_STEP(status.head_t_cur, 20.0f, OBSERVE(&status, "Error:Thermal runaway")), status.fault);
     assert(status.state == DENEB_PRINT_STATE_ERROR);
     EXPECT_AFTER(deneb_heater_wait_apply_status(&wait, &status), status.state == DENEB_PRINT_STATE_ERROR);
 #undef OBSERVE
@@ -4532,6 +4527,14 @@ static void test_print_job_file_metadata(void)
     expect_volume_result(path, "read print job file");
 }
 
+static const char sample_profile_guid[] = "506c9f0d-e3aa-4bd4-b2d2-23e2425b1aa9";
+
+static void write_catalog_xml(const char *path, const char *version)
+{
+    write_fixture(path, "<fdmmaterial><metadata><GUID>%s</GUID><version>%s</version>"
+                        "</metadata></fdmmaterial>", sample_profile_guid, version);
+}
+
 static void test_material_catalog_helpers(void)
 {
     const char *catalog_dir = "deneb-material-catalog";
@@ -4540,8 +4543,8 @@ static void test_material_catalog_helpers(void)
     const char *import_path = "deneb-material-import/nested/profile.material";
     const char *ignored_path = "deneb-material-import/nested/readme.txt";
     const char *material_path = "deneb-material-catalog-test.xml";
-    const char *guid = "506c9f0d-e3aa-4bd4-b2d2-23e2425b1aa9";
     char parsed_guid[64];
+    const char *catalog_record = fixture_text(128, "%s/%s.json", catalog_dir, sample_profile_guid);
     char tag_value[64];
     char *body = NULL;
     size_t body_len = 0;
@@ -4560,40 +4563,37 @@ static void test_material_catalog_helpers(void)
     assert(!deneb_material_catalog_file_is_candidate(NULL));
     EXPECT_TEXT(tag_value, "abc",
         deneb_material_catalog_copy_tag_value, "<GUID> abc </GUID>", "GUID");
-    EXPECT_FLAG(deneb_material_catalog_guid_is_safe(guid), true, !deneb_material_catalog_guid_is_safe("../bad-guid"));
+    assert(deneb_material_catalog_guid_is_safe(sample_profile_guid));
+    assert(!deneb_material_catalog_guid_is_safe("../bad-guid"));
 
     EXPECT_RESULT(mkdir(import_dir, 0755), 0, mkdir(import_nested_dir, 0755) == 0);
-    write_fixture(import_path, "<fdmmaterial><metadata><GUID>%s</GUID><version>7</version>"
-                               "</metadata></fdmmaterial>", guid);
+    write_catalog_xml(import_path, "7");
     write_fixture(ignored_path, "not a material profile");
     EXPECT_RESULT(deneb_material_catalog_import_tree(import_dir, catalog_dir,
             DENEB_MATERIAL_IMPORT_MAX_DEPTH,
             &imported), 0, imported == 1);
     assert(!unlink(import_path) && !unlink(ignored_path));
     assert(!rmdir(import_nested_dir));
-    assert(!unlink("deneb-material-catalog/506c9f0d-e3aa-4bd4-b2d2-23e2425b1aa9.json"));
+    assert(!unlink(catalog_record));
     assert(!rmdir(catalog_dir));
 
-    write_fixture(material_path, "<fdmmaterial><metadata><GUID>%s</GUID><version>7</version>"
-                                 "</metadata></fdmmaterial>", guid);
+    write_catalog_xml(material_path, "7");
 
-    EXPECT_RESULT(deneb_material_catalog_parse_file(material_path, parsed_guid,
-            sizeof(parsed_guid),
-            &version), 0, strcmp(parsed_guid, guid) == 0);
-    assert(version == 7);
+    EXPECT_RESULT(deneb_material_catalog_parse_file(material_path, parsed_guid, sizeof(parsed_guid), &version),
+                  0, !strcmp(parsed_guid, sample_profile_guid) && version == 7);
     mode_t old_mask = umask(0);
     assert(deneb_material_catalog_store_file(material_path, catalog_dir,
                                              parsed_guid, sizeof(parsed_guid),
                                              &version) == 0);
     umask(old_mask);
     struct stat record;
-    EXPECT_RESULT(stat("deneb-material-catalog/506c9f0d-e3aa-4bd4-b2d2-23e2425b1aa9.json", &record), 0,
+    EXPECT_RESULT(stat(catalog_record, &record), 0,
         (record.st_mode & 0777) == 0644);
     const deneb_material_identity_t builtin = {"builtin", 3};
     EXPECT_RESULT(deneb_material_catalog_build_response(&builtin, 1, catalog_dir, &body,
             &body_len), 0, body_len == strlen(body));
     assert(strstr(body, "[{\"guid\":\"builtin\",\"version\":3},{") == body);
-    assert(strstr(body, guid) != NULL);
+    assert(strstr(body, sample_profile_guid) != NULL);
     free(body);
 
     const char *uploaded = "abcdefabcdefabcdefabcdefabcdefab";
@@ -4610,31 +4610,27 @@ static void test_material_catalog_helpers(void)
     assert(!unlink("deneb-material-catalog/abcdefabcdefabcdefabcdefabcdefab.json"));
     assert(!rmdir(import_dir));
 
-    write_fixture(material_path, "<fdmmaterial><metadata><GUID>%s</GUID><version>7x</version>"
-                                 "</metadata></fdmmaterial>", guid);
+    write_catalog_xml(material_path, "7x");
     assert(deneb_material_catalog_parse_file(material_path, parsed_guid,
                                              sizeof(parsed_guid),
                                              &version) != 0);
-    assert(!unlink("deneb-material-catalog/506c9f0d-e3aa-4bd4-b2d2-23e2425b1aa9.json"));
+    assert(!unlink(catalog_record));
     assert(!rmdir(catalog_dir) && !unlink(material_path));
 }
 
 static void test_material_catalog_scan_boundaries(void)
 {
     const char *path = "/tmp/deneb-material-scan.xml";
-    const char *guid = "506c9f0d-e3aa-4bd4-b2d2-23e2425b1aa9";
     char parsed_guid[64];
     char fields[96];
     int version;
     /* The version opener and closer straddle separate read boundaries. */
     write_fixture(path, "%*s<version>\t+7 %*s</version><GUID>\n%*s%s\t</GUID>",
-                  508, "", 502, "", 620, "", guid);
+                  508, "", 502, "", 620, "", sample_profile_guid);
     EXPECT_RESULT(deneb_material_catalog_parse_file(path, parsed_guid,
-            sizeof(parsed_guid), &version), 0, strcmp(parsed_guid, guid) == 0 && version == 7);
+            sizeof(parsed_guid), &version), 0, strcmp(parsed_guid, sample_profile_guid) == 0 && version == 7);
 
-    int fields_len = snprintf(fields, sizeof(fields), "<GUID>%s</GUID>"
-                              "<version>8</version>", guid);
-    assert(fields_len > 0 && (size_t)fields_len < sizeof(fields));
+    int fields_len = fixture_length(fields, "<GUID>%s</GUID><version>8</version>", sample_profile_guid);
 
     /* A pipe exposes how much input the parser consumes beyond the metadata. */
     char material[4096];
@@ -4650,20 +4646,14 @@ static void test_material_catalog_scan_boundaries(void)
     EXPECT_AFTER(snprintf(pipe_path, sizeof(pipe_path), "/proc/self/fd/%d", material_fd),
         deneb_material_catalog_parse_file(pipe_path, parsed_guid, sizeof(parsed_guid), &version) < 0);
     EXPECT_RESULT(deneb_material_catalog_parse_fd(material_fd, parsed_guid, sizeof(parsed_guid), &version), 0,
-        strcmp(parsed_guid, guid) == 0 && version == 8);
+        strcmp(parsed_guid, sample_profile_guid) == 0 && version == 8);
     assert(read(material_fd, material, sizeof(material)) == (ssize_t)sizeof(material) - 512);
     assert(close(material_fd) == 0);
 
     for (int past_limit = 0; past_limit <= 1; ++past_limit) {
         write_fixture(path, "%*s%s", 128 * 1024 - fields_len + past_limit, "", fields);
-        int result = deneb_material_catalog_parse_file(path, parsed_guid,
-                                                       sizeof(parsed_guid),
-                                                       &version);
-        if (past_limit) {
-            assert(result != 0);
-        } else {
-            EXPECT_RESULT(result, 0, strcmp(parsed_guid, guid) == 0 && version == 8);
-        }
+        int rc = deneb_material_catalog_parse_file(path, parsed_guid, sizeof(parsed_guid), &version);
+        EXPECT_FLAG(rc != 0, past_limit, past_limit || (!strcmp(parsed_guid, sample_profile_guid) && version == 8));
     }
 
     FOR_EACH_TEXT(invalid_suffix,
@@ -4671,10 +4661,10 @@ static void test_material_catalog_scan_boundaries(void)
         "<version>7</versio",
         "<version> </version><version>9</version>"
     ) {
-        EXPECT_AFTER(write_fixture(path, "<GUID>%s</GUID>%s", guid, invalid_suffix),
+        EXPECT_AFTER(write_fixture(path, "<GUID>%s</GUID>%s", sample_profile_guid, invalid_suffix),
             deneb_material_catalog_parse_file(path, parsed_guid, sizeof(parsed_guid), &version) != 0);
     }
-    EXPECT_AFTER(write_fixture(path, "<GUID>%s</GUID>%c<version>7</version>", guid, 0),
+    EXPECT_AFTER(write_fixture(path, "<GUID>%s</GUID>%c<version>7</version>", sample_profile_guid, 0),
         deneb_material_catalog_parse_file(path, parsed_guid, sizeof(parsed_guid), &version) != 0);
     assert(remove(path) == 0);
 }
@@ -6142,8 +6132,7 @@ static void test_pause_rejects_periodic_position_report(void)
 
     /* Temperature polling continues, but cannot send another position request. */
     assert(poll_motion_at(&svc, 1080) == 0);
-    temperature = expect_controller_command(peer, "M105");
-    assert(controller_quiet(peer));
+    EXPECT_AFTER(temperature = expect_controller_command(peer, "M105"), controller_quiet(peer));
     EXPECT_SERVICE(&svc, poll_after_ack(&svc, peer, temperature, NULL) > 0, svc.pause_position_probe_pending);
 
     svc.pause_probe_deadline_ms = 1;
@@ -6792,13 +6781,11 @@ static void test_service_idle_status_probe_ignores_rpc_wakes(void)
     svc.status.state = DENEB_PRINT_STATE_IDLE;
     EXPECT_AFTER(svc.last_status_probe_ms = 1050, deneb_print_service_idle_probe_wait_ms(&svc, 2000) == 50);
     assert(deneb_print_service_idle_probe_wait_ms(&svc, 2050) == 0);
-    EXPECT_AFTER(svc.status.fault = true, deneb_print_service_idle_probe_wait_ms(&svc, 2000) == 50);
-    svc.status.fault = false;
+    EXPECT_OVERRIDE(svc.status.fault, true, false, deneb_print_service_idle_probe_wait_ms(&svc, 2000) == 50);
     EXPECT_AFTER(svc.status.state = DENEB_PRINT_STATE_ERROR, deneb_print_service_idle_probe_wait_ms(&svc, 2000) == 50);
     svc.status.state = DENEB_PRINT_STATE_IDLE;
     EXPECT_AFTER(svc.startup_status_probe_pending = 1, deneb_print_service_idle_probe_wait_ms(&svc, 1100) == 0);
-    EXPECT_AFTER(svc.serial_ready = 0, deneb_print_service_idle_probe_wait_ms(&svc, 1100) == -1);
-    svc.serial_ready = 1;
+    EXPECT_OVERRIDE(svc.serial_ready, 0, 1, deneb_print_service_idle_probe_wait_ms(&svc, 1100) == -1);
     expect_quiet_and_close(&svc, peer);
     test_monotonic_ms = -1;
 }

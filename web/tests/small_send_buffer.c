@@ -29,9 +29,7 @@ static _Thread_local bool in_restart;
 
 WRAP_HOST_CALL(void, api_admin_restart, const http_request_t *req, http_response_t *resp)
 {
-    in_restart = true;
-    __real_api_admin_restart(req, resp);
-    in_restart = false;
+    WITH_OVERRIDE(in_restart, true, false, __real_api_admin_restart(req, resp));
 }
 
 WRAP_HOST_CALL(int, clock_gettime, clockid_t id, struct timespec *now)

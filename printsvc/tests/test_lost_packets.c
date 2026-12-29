@@ -306,8 +306,10 @@ static bool shut_down(void)
     return !strncmp(text, expected, used) && !f.target[FAKE_NOZZLE] && !f.target[FAKE_BED];
 }
 
-static void check_ended(void)
+static void check_ended(const char *reason)
 {
+    if (reason && strcmp(svc.status.error.detail, reason))
+        fail(__LINE__, reason);
     CHECK(svc.status.state == DENEB_PRINT_STATE_ERROR);
     RUN_STEPS(250, turn());
     CHECK(shut_down());
@@ -320,9 +322,7 @@ static void interrupt_move(unsigned copies, size_t byte, unsigned char bits)
     start();
     start_print();
     f.bad = interrupted_move;
-    f.copies = copies;
-    f.hit_byte = byte;
-    f.hit_bits = bits;
+    damage_packets(copies, byte, bits);
 }
 
 /* A packet that never gets through ends the print after eight resends. */
@@ -334,10 +334,8 @@ static void test_limit(void)
         STEP_WHILE(1000, svc.status.state != DENEB_PRINT_STATE_ERROR, turn());
         CHECK(!f.copies && taken(f.bad) == (i < 2));
         CHECK((svc.status.state == DENEB_PRINT_STATE_COMPLETE) == (i < 2));
-        if (i >= 2) {
-            CHECK(!strcmp(svc.status.error.detail, "flow control sequence desync"));
-            check_ended();
-        }
+        if (i >= 2)
+            check_ended("flow control sequence desync");
         fake_stop(&f, &svc);
     }
 }
@@ -362,8 +360,7 @@ static void test_stop_after_loss(void)
             CHECK(svc.status.state == DENEB_PRINT_STATE_IDLE);
             CHECK(!f.target[FAKE_NOZZLE] && !f.target[FAKE_BED]);
         } else {
-            CHECK(!strcmp(svc.status.error.detail, "cancelled motion resend refused"));
-            check_ended();
+            check_ended("cancelled motion resend refused");
         }
         fake_stop(&f, &svc);
     }
@@ -387,8 +384,7 @@ static void test_shutdown_after_loss(void)
         if (how >= SIZE) {
             CHECK(!f.bent && f.target[FAKE_NOZZLE] == 210 && f.target[FAKE_BED] == 60);
             turn();
-            CHECK(!strcmp(svc.status.error.detail, "flow control rejected response"));
-            check_ended();
+            check_ended("flow control rejected response");
             CHECK(!taken(interrupted_move) && svc.fault_shutdown_again == (how == NOT_ALLOWED));
             fake_stop(&f, &svc);
             continue;
@@ -403,10 +399,9 @@ static void test_shutdown_after_loss(void)
             fake_write(&f, "Error:HEATER_ERROR:0\n");
         while (svc.status.state != DENEB_PRINT_STATE_ERROR)
             turn();
-        CHECK(!strcmp(svc.status.error.detail, how == STOP ? "cancelled motion resend refused" :
-                                               how == FAULT ? "Error:HEATER_ERROR:0" :
-                                                              "flow control rejected response"));
-        check_ended();
+        check_ended(how == STOP ? "cancelled motion resend refused" :
+                       how == FAULT ? "Error:HEATER_ERROR:0" :
+                                      "flow control rejected response");
         CHECK(!taken(interrupted_move) && !taken("M106 S128"));
         fake_stop(&f, &svc);
     }
@@ -426,7 +421,7 @@ static void test_fault_in_long_command(void)
         fake_write(&f, "Error:HEATER_ERROR:0\n");
         while (f.busy_until)
             turn();
-        check_ended();
+        check_ended(NULL);
         fake_stop(&f, &svc);
     }
     trouble.takes = 0;
@@ -450,7 +445,7 @@ static void check_fault(void (*reach)(void))
             f.flushed = trouble.flushed = flushed[mix / 2 % 3];
             fake_write(&f, "Error:HEATER_ERROR:0\n");
             turn();
-            check_ended();
+            check_ended(NULL);
             CHECK(!f.copies && !strcmp(svc.status.error.detail, "Error:HEATER_ERROR:0"));
             CHECK(svc.status.head_report_count && svc.status.bed_report_count);
             size = f.hit_size;
@@ -512,7 +507,7 @@ static void test_fault_while_busy(void)
             }
             CHECK(f.packets <= before + SHUTDOWN_PACKETS);
             CHECK(!sent || f.packets == sent);
-            check_ended();
+            check_ended(NULL);
             CHECK(svc.status.head_report_count && svc.status.bed_report_count);
             fake_stop(&f, &svc);
         }
@@ -645,7 +640,7 @@ static void test_every_answer(size_t work, unsigned answers)
             write_log(text);
             if (end) {
                 CHECK(strstr(svc.status.error.detail, "timed out"));
-                check_ended();
+                check_ended(NULL);
                 faults++;
             } else {
                 CHECK(fake_now_ms - began <= duration + 1500);
@@ -884,7 +879,7 @@ static void test_lost_count(size_t work)
             }
             bool all = turns < trouble.when;
             if (end)
-                check_ended();
+                check_ended(NULL);
             else
                 CHECK(all || !svc.job_active);
             early += end;

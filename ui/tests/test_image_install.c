@@ -47,25 +47,25 @@ static size_t deneb_update(const char *board, const char *os)
     size_t payload = sysupgrade_image(board);
     char metadata[512], digits[17];
     assert(!install_file_metadata(os, "2022.4.4", metadata, sizeof(metadata)));
-    put(metadata, strlen(metadata));
+    append_bytes(&blob, metadata, strlen(metadata));
     snprintf(digits, sizeof(digits), "%08zuDENEB002", strlen(metadata));
-    put(digits, 16);
+    append_bytes(&blob, digits, 16);
     static const unsigned char signature[64];
-    put(signature, sizeof(signature));
+    append_bytes(&blob, signature, sizeof(signature));
     return payload;
 }
 
 static size_t write_update(const char *name, const char *board, const char *os)
 {
     size_t payload = deneb_update(board, os);
-    write_fixture(name, data, used);
+    write_fixture(name, blob.data, blob.size);
     return payload;
 }
 
 static void write_raw_openwrt(const char *name)
 {
     sysupgrade_image("ultimaker_um2-connect");
-    write_fixture(name, data, used);
+    write_fixture(name, blob.data, blob.size);
 }
 
 static void write_text(const char *name, const char *text)
@@ -293,18 +293,17 @@ static void check_copy_failures(void)
     FIXTURE_RESULT(atomic_bool cancel, true, image_install_copy(source, fd, &cancel) == IMAGE_INSTALL_COPY_FAILED);
     assert(file_size(DENEB_INSTALL_FILE) == 0);
     /* Free RAM below the file plus the reserve refuses before any write. */
-    memory((used + DENEB_INSTALL_RESERVE) / 1024 - 1);
+    memory((blob.size + DENEB_INSTALL_RESERVE) / 1024 - 1);
     EXPECT_RESULT(image_install_copy(source, fd, NULL), IMAGE_INSTALL_NO_SPACE, file_size(DENEB_INSTALL_FILE) == 0);
     EXPECT_RESULT(unlink("meminfo"), 0, image_install_copy(source, fd, NULL) == IMAGE_INSTALL_NO_SPACE);
     write_text("meminfo", "MemTotal: 123456 kB\n");
     assert(image_install_copy(source, fd, NULL) == IMAGE_INSTALL_NO_SPACE);
-    memory((used + DENEB_INSTALL_RESERVE + 1023) / 1024);
+    memory((blob.size + DENEB_INSTALL_RESERVE + 1023) / 1024);
     /* The RAM disk fills while copying. */
-    EXPECT_AFTER(fail_write = true, image_install_copy(source, fd, NULL) == IMAGE_INSTALL_NO_SPACE);
-    fail_write = false;
+    EXPECT_OVERRIDE(fail_write, true, false, image_install_copy(source, fd, NULL) == IMAGE_INSTALL_NO_SPACE);
     assert(file_size(DENEB_INSTALL_FILE) == 0);
     /* Enough room: an exact copy. */
-    EXPECT_RESULT(image_install_copy(source, fd, NULL), IMAGE_INSTALL_COPIED, same_bytes(DENEB_INSTALL_FILE, data, used));
+    EXPECT_RESULT(image_install_copy(source, fd, NULL), IMAGE_INSTALL_COPIED, same_bytes(DENEB_INSTALL_FILE, blob.data, blob.size));
     assert(!close(source));
     image_install_discard(fd);
     memory(65536);
@@ -404,7 +403,7 @@ static void check_verdicts(void)
     struct image_install_plan plan;
     assert(check_with(fd, 0, "1.2.0", "2022.4.4", &plan) == IMAGE_INSTALL_UPDATE);
     assert(!strcmp(plan.os, "1.3.0") && !strcmp(plan.controller, "2022.4.4") && plan.size == payload);
-    assert(same_bytes(DENEB_INSTALL_FILE, data, payload));
+    assert(same_bytes(DENEB_INSTALL_FILE, blob.data, payload));
     EXPECT_PATH_INFO(DENEB_INSTALL_FILE, st, (st.st_mode & 0777) == 0400);
     assert(image_install_unchanged(fd, &plan));
     EXPECT_RESULT(fchmod(fd, 0600), 0, !image_install_unchanged(fd, &plan));
@@ -417,7 +416,7 @@ static void check_verdicts(void)
     fd = copy_named("usb/update.deneb");
     assert(check_with(fd, 0, "1.2.0", "2022.4.4", &plan) == IMAGE_INSTALL_UPDATE);
     assert(!rename(DENEB_INSTALL_FILE, "install/moved"));
-    write_fixture(DENEB_INSTALL_FILE, data, payload);
+    write_fixture(DENEB_INSTALL_FILE, blob.data, payload);
     EXPECT_RESULT(chmod(DENEB_INSTALL_FILE, 0400), 0, !image_install_unchanged(fd, &plan));
     assert(!unlink("install/moved"));
     image_install_discard(fd);
@@ -431,8 +430,8 @@ static void check_swap_after_copy(void)
 {
     size_t payload = deneb_update("ultimaker_um2-connect", "1.3.0");
     unsigned char *original = fixture_alloc(payload);
-    memcpy(original, data, payload);
-    write_fixture("usb/update.deneb", data, used);
+    memcpy(original, blob.data, payload);
+    write_fixture("usb/update.deneb", blob.data, blob.size);
     int fd = copy_named("usb/update.deneb");
     struct image_install_plan plan;
     write_raw_openwrt("usb/update.deneb");
@@ -646,9 +645,7 @@ static void check_refusals(void)
         leave_installer();
         /* ...and when Install is tapped. */
         check_prepared_update();
-        *busy_states[i] = true;
-        send_click(ui.confirm);
-        *busy_states[i] = false;
+        WITH_OVERRIDE(*busy_states[i], true, false, send_click(ui.confirm));
         assert(!strcmp(lv_label_get_text(ui.text), locale_get("install.busy")));
         assert(lv_obj_has_state(ui.confirm, LV_STATE_DISABLED) && ui.lock < 0);
         leave_installer();
@@ -701,7 +698,7 @@ static void check_update_install(void)
     /* The stick changes after the copy. The checked copy is written. */
     size_t payload = deneb_update("ultimaker_um2-connect", "1.3.0");
     unsigned char *original = fixture_alloc(payload);
-    memcpy(original, data, payload);
+    memcpy(original, blob.data, payload);
     EXPECT_SCREEN(INPUT_STEP(swap_after_copy, 1, check_prepared_update()), !swap_after_copy);
     script("sysupgrade",
            "for last; do :; done\n"
@@ -742,7 +739,7 @@ static void check_recovery_install(void)
     /* Use the same recorder as a normal update. Require the exact signed
      * message on the private copy, including its version metadata. */
     size_t payload = deneb_update("ultimaker_um2-connect", "1.3.0");
-    write_fixture("expected", data, used - 64);
+    write_fixture("expected", blob.data, blob.size - 64);
     script("usign", "cmp -s expected -\n");
     EXPECT_AFTER(write_text("version", "1.3.0\n"), prepare_choice(index) == IMAGE_INSTALL_REINSTALL);
     assert(strstr(lv_label_get_text(ui.text), "Reinstall Deneb 1.3.0"));
@@ -757,7 +754,7 @@ static void check_recovery_install(void)
     leave_installer();
 
     EXPECT_AFTER(write_text("version", "1.3.0\n"), prepare_choice(index) == IMAGE_INSTALL_REINSTALL);
-    expect_install_handoff("call\n" DENEB_INSTALL_FILE "\n", data, payload);
+    expect_install_handoff("call\n" DENEB_INSTALL_FILE "\n", blob.data, payload);
 
     /* Both versions at maximum width. Keep the warning and destructive
      * action visible together at 320 x 240. */
@@ -766,7 +763,7 @@ static void check_recovery_install(void)
     assert(prepare_choice(index) == IMAGE_INSTALL_BAD_SIGNATURE);
     assert(ui.fd < 0 && lv_obj_has_state(ui.confirm, LV_STATE_DISABLED));
     leave_installer();
-    EXPECT_AFTER(write_fixture("expected", data, used - 64), prepare_choice(index) == IMAGE_INSTALL_DOWNGRADE);
+    EXPECT_AFTER(write_fixture("expected", blob.data, blob.size - 64), prepare_choice(index) == IMAGE_INSTALL_DOWNGRADE);
     visible();
     const char *text = lv_label_get_text(ui.text);
     assert(strstr(text, "999999.999999.999999 to 999999.999999.999998"));
@@ -793,7 +790,7 @@ static void check_recovery_install(void)
     EXPECT_SCREEN(leave_installer(), sysupgrade_calls() == 0);
 
     assert(prepare_choice(index) == IMAGE_INSTALL_DOWNGRADE);
-    expect_install_handoff("call\n-n\n" DENEB_INSTALL_FILE "\n", data, payload);
+    expect_install_handoff("call\n-n\n" DENEB_INSTALL_FILE "\n", blob.data, payload);
     assert(!unlink("expected"));
     write_text("version", "1.2.0\n");
     usign_exits(0);
@@ -872,13 +869,13 @@ static void check_disabled(void)
      * again when the installer checks its private copy. */
     filesystem_padding = 6U << 20;
     size_t payload = write_update("usb/update.deneb", "ultimaker_um2-connect", "1.3.0");
-    write_fixture("expected", data, used - 64);
+    write_fixture("expected", blob.data, blob.size - 64);
     script("usign", "printf . >> checks\ncmp -s expected -\n");
     EXPECT_AFTER(scan_stick(), file_size("checks") == 1);
     EXPECT_CLICK(install_button, !strcmp(lv_label_get_text(ui.notice), locale_get("install.disabled")));
     send_click(ui.cancel);
     EXPECT_SCREEN(check_prepared_update(), file_size("checks") == 2);
-    assert(same_bytes(DENEB_INSTALL_FILE, data, payload));
+    assert(same_bytes(DENEB_INSTALL_FILE, blob.data, payload));
     assert(lv_obj_has_state(ui.confirm, LV_STATE_DISABLED));
     EXPECT_CLICK(ui.confirm, ui.lock < 0 && !strcmp(screen_mgr_current_name(), "install.title"));
     leave_installer();
@@ -1057,7 +1054,7 @@ int main(int argc, char **argv)
     assert(fixture_missing("sysupgrade.log"));
 
     FIXTURE_RESULT(char *command, fixture_text(64, "rm -rf -- '%s'", root), !chdir("..") && !system(command));
-    free(data);
+    free(blob.data);
     stop_graphics();
     return 0;
 }

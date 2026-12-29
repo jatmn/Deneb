@@ -40,40 +40,30 @@ directories='gui_companion helpers img navigator screens templates ui_elements _
 for file in $modules; do
     echo "# $file — stock UI module, pruned by Deneb" > "$menu/$file"
 done
-while IFS= read -r file; do
-    mkdir -p "$menu/${file%/*}"
-    touch "$menu/$file"
-done <<'EOF'
-gui_companion/__init__.py
-gui_companion/path_companion.py
-gui_companion/progress_bar_companion.py
-helpers/backlight.py
-helpers/communication.py
-img/images.py
-img/settings.png
-img/material.png
-img/unused/lan.png
-navigator/print/print_navigator.py
-navigator/print/abort_print_navigator.py
-navigator/materials/load_material_navigator.py
-navigator/settings/about_navigator.py
-navigator/maintenance/diagnostics_navigator.py
-navigator/root_navigator.py
-navigator/menu_navigator.py
-navigator/navigator.py
-navigator/mixin.py
-screens/main_menu_page.py
-screens/print_browse_page.py
-screens/network_info_page.py
-templates/choice_screen.py
-templates/message_screen.py
-ui_elements/button.py
-ui_elements/label.py
-ui_elements/bar.py
-__pycache__/menu_settings.cpython-36.pyc
-screens/__pycache__/main_menu_page.cpython-36.pyc
-navigator/__pycache__/root_navigator.cpython-36.pyc
-EOF
+# The installer prunes whole subtrees. Include nested assets and caches.
+menu_files() {
+    folder=$menu/$1
+    shift
+    mkdir -p "$folder"
+    for file; do
+        touch "$folder/$file"
+    done
+}
+menu_files gui_companion __init__.py path_companion.py progress_bar_companion.py
+menu_files helpers backlight.py communication.py
+menu_files img images.py settings.png material.png
+menu_files img/unused lan.png
+menu_files navigator/print print_navigator.py abort_print_navigator.py
+menu_files navigator/materials load_material_navigator.py
+menu_files navigator/settings about_navigator.py
+menu_files navigator/maintenance diagnostics_navigator.py
+menu_files navigator root_navigator.py menu_navigator.py navigator.py mixin.py
+menu_files screens main_menu_page.py print_browse_page.py network_info_page.py
+menu_files templates choice_screen.py message_screen.py
+menu_files ui_elements button.py label.py bar.py
+menu_files __pycache__ menu_settings.cpython-36.pyc
+menu_files screens/__pycache__ main_menu_page.cpython-36.pyc
+menu_files navigator/__pycache__ root_navigator.cpython-36.pyc
 
 for install in first repeat; do
     prune_stock_menu_ui

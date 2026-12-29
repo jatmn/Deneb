@@ -695,9 +695,7 @@ int main(int argc, char **argv)
     }
     server.confirmation_ms = 0;
     assert_connection(&server, "localhost", argv[3]);
-    server.reject_upgrade = true;
-    assert_connection(&server, "localhost", argv[3]);
-    server.reject_upgrade = false;
+    WITH_OVERRIDE(server.reject_upgrade, true, false, assert_connection(&server, "localhost", argv[3]));
     server.expect_success = false;
     assert_connection(&server, "127.0.0.1", argv[3]);
     assert_connection(&server, "localhost", argv[4]);
@@ -712,9 +710,8 @@ int main(int argc, char **argv)
     for (unsigned i = 1; i <= PEER_DISCONNECT_CYCLES + LOCAL_DISCONNECT_CYCLES; ++i) {
         server.cycle = i;
         server.version = (i & 1) ? MBEDTLS_SSL_VERSION_TLS1_2 : MBEDTLS_SSL_VERSION_TLS1_3;
-        server.unavailable = true;
-        EXPECT_AFTER(assert_connection(&server, "localhost", argv[3]), count_fd_entries(false) == baseline);
-        server.unavailable = false;
+        WITH_OVERRIDE(server.unavailable, true, false,
+            EXPECT_AFTER(assert_connection(&server, "localhost", argv[3]), count_fd_entries(false) == baseline));
         EXPECT_AFTER(assert_connection(&server, "localhost", argv[3]), count_fd_entries(false) == baseline);
     }
     assert(!chdir(argv[3]) && !chdir("..") && !mkdir("client", 0700) && !chdir("client"));

@@ -193,12 +193,10 @@ static void test_print_temperature(void)
     browser_clear(&b);
     int writer = hold_exclusive(open("profiles", O_DIRECTORY | O_RDONLY));
     assert(deneb_print_profile_material_print_temp(imported) == -1 && !close(writer));
-    EXPECT_AFTER(change_on_close = true, deneb_print_profile_material_print_temp(imported) == -1);
-    change_on_close = false;
+    EXPECT_OVERRIDE(change_on_close, true, false, deneb_print_profile_material_print_temp(imported) == -1);
     card_current = true;
     EXPECT_AFTER(catalog_row(imported, 0, NULL), !deneb_print_profile_material_print_temp(imported) && !leases);
-    EXPECT_AFTER(card_ready = false, deneb_print_profile_material_print_temp(imported) <= 0 && !leases);
-    card_ready = true;
+    EXPECT_OVERRIDE(card_ready, false, true, deneb_print_profile_material_print_temp(imported) <= 0 && !leases);
     assert(!rmdir("profiles"));
 }
 

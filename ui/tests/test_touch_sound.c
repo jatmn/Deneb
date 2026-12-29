@@ -212,9 +212,8 @@ static void check_startup(void)
     measuring = false;
     startup = 1;
     highs = 0;
-    interrupted = true;
-    EXPECT_AFTER(play(SOUND_STARTUP), highs == 1 && !high && releases == closed && closed == 4);
-    interrupted = false;
+    WITH_OVERRIDE(interrupted, true, false,
+        EXPECT_AFTER(play(SOUND_STARTUP), highs == 1 && !high && releases == closed && closed == 4));
     boards = chips = claims = highs = releases = closed = setting = 0;
 }
 

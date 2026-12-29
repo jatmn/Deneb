@@ -5,7 +5,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const {reportFailure, expectFields} = require('./service_fixture.cjs');
 const loadScripts = require('./load_scripts.cjs');
-const {atRoute, asyncRoute, pendingReply, nextTurn, expectNow, expectSettled, expectSequence, expectMatch} = loadScripts;
+const {atRoute, asyncRoute, delayedRequest, pendingReply, nextTurn,
+    expectNow, expectSettled, expectSequence, expectMatch} = loadScripts;
 const { Blob } = require('node:buffer');
 
 const fields = Object.create(null);
@@ -316,26 +317,24 @@ async function run() {
     expectSettled(await client.loadUpload(), () => field('upload-space').textContent, 'web.card.too_small');
     // Coming back to Jobs waits for a new reading. A format in Settings keeps
     // it waiting, and the older advice may be to switch the printer off.
-    let answerSpace;
-    storage = () => new Promise(resolve => { answerSpace = resolve; });
+    storage = delayedRequest();
     const returning = client.loadUpload();
-    expectSettled(await nextTurn(), () => typeof answerSpace, 'function');
+    expectSettled(await nextTurn(), () => typeof storage.resolve, 'function');
     assert.equal(field('upload-space').textContent, '');
     // Nor may that visit's reading, answered only after Jobs was opened once
     // more, bring such advice back before the new visit has its own.
-    const answerOld = answerSpace;
+    const answerOld = storage.resolve;
     const readApi = context.Deneb.api.get;
-    let answerConfig;
-    context.Deneb.api.get = url => url === '/deneb/config' ?
-        new Promise(resolve => { answerConfig = resolve; }) : readApi(url);
+    const config = delayedRequest();
+    context.Deneb.api.get = url => url === '/deneb/config' ? config() : readApi(url);
     const reopened = client.loadUpload();
     context.Deneb.api.get = readApi;
     answerOld(Promise.reject(Object.assign(new Error(), {rejected: true, reason: 'changed'})));
     expectSettled(await returning, () => field('upload-space').textContent, '');
-    await nextTurn(() => answerConfig({image_admin: true, usb_jobs: true}));
-    assert.notEqual(answerSpace, answerOld);
+    await nextTurn(() => config.resolve({image_admin: true, usb_jobs: true}));
+    assert.notEqual(storage.resolve, answerOld);
     assert.equal(field('upload-space').textContent, '');
-    answerSpace({free_bytes: 0});
+    storage.resolve({free_bytes: 0});
     expectSettled(await reopened, () => field('upload-space').textContent, 'web.upload.free 0 MiB');
     storage = usable;
     expectSettled(await client.loadUpload(), () => field('upload-space').textContent, 'web.upload.free 1024 MiB');
@@ -367,18 +366,16 @@ async function run() {
         const result = field(id + '-result'), button = field(id + '-read');
         assert.match(client.controls(), new RegExp('role="status" id="' + id + '-result"'));
         assert.equal(field(id + '-card').hidden, false);
-        let answer, signal;
-        context.Deneb.api.get = atRoute('/deneb/admin/' + route, abort => {
-            signal = abort;
-            return new Promise(resolve => { answer = resolve; });
-        });
+        let signal;
+        const response = delayedRequest(abort => { signal = abort; });
+        context.Deneb.api.get = atRoute('/deneb/admin/' + route, response);
         async function refresh(data) {
             const task = read();
             assert(button.disabled);
             if (id === 'lan') assert(!field('diag-read').disabled);
             assert.equal(read(), undefined);
             assert.equal(result.textContent, 'web.' + id + '.reading');
-            answer(data);
+            response.resolve(data);
             await task;
             assert(!button.disabled);
             return result.textContent;
@@ -387,9 +384,9 @@ async function run() {
             const timeout = read();
             advance(10000);
             assert(signal.aborted);
-            answer(sample);
+            response.resolve(sample);
             expectSettled(await timeout, () => result.textContent, 'web.' + id + '.failed');
-            const stale = read(), late = answer;
+            const stale = read(), late = response.resolve;
             client.show(false);
             assert(signal.aborted && field(id + '-card').hidden && !button.disabled);
             assert.equal(read(), undefined);
@@ -522,12 +519,9 @@ async function run() {
     // persist a key or start the upload, even if the network ignores abort.
     const post = context.Deneb.api.post;
     for (const timeout of [true, false]) {
-        let ready, resolveReply;
+        let ready;
         const started = new Promise(resolve => { ready = resolve; });
-        context.Deneb.api.post = (url, body, signal) => {
-            ready(signal);
-            return new Promise(resolve => { resolveReply = resolve; });
-        };
+        const reservation = context.Deneb.api.post = delayedRequest((url, body, signal) => ready(signal));
         const pendingUpload = client.upload();
         const signal = expectSettled(await started, () => field('upload-cancel').disabled, false);
         assert.equal(field('upload-result').textContent, 'web.upload.preparing');
@@ -536,7 +530,7 @@ async function run() {
         else client.cancel();
         checkStopped('web.upload.not_sent', 0);
         assert.ok(signal.aborted);
-        resolveReply({key: 'f'.repeat(32)});
+        reservation.resolve({key: 'f'.repeat(32)});
         await pendingUpload;
         expectNotSent();
         assert.equal(receipts.size, 0);
@@ -656,22 +650,22 @@ async function run() {
         'aria-expanded': 'false'});
     assert(info.hidden);
     const pageFiles = context.Deneb.api.post;
-    let deliver, readingSignal;
+    let readingSignal;
+    const inspection = delayedRequest(abort => { readingSignal = abort; });
     context.Deneb.api.post = atRoute('/deneb/admin/files/inspect', (body, abort) => {
         assert.equal(body, item.id + '\n' + item.name);
-        readingSignal = abort;
-        return new Promise(resolve => { deliver = resolve; });
+        return inspection(abort);
     });
     const sampleFile = {material: '<PLA>', nozzle_mm: '0.25', print_time_seconds: 90062, bounds: 'inside'};
     const old = inspect.onclick();
-    const firstResult = deliver;
+    const firstResult = inspection.resolve;
     assert.equal(inspect['aria-expanded'], 'true');
     assert.equal(info.textContent, 'web.files.busy');
     inspect.onclick();
     assert(readingSignal.aborted && info.hidden);
     async function inspectFile(reply) {
         const task = inspect.onclick();
-        deliver(reply);
+        inspection.resolve(reply);
         await task;
         assert(!info.hidden);
         const output = info.textContent;
@@ -679,7 +673,7 @@ async function run() {
         return output;
     }
     const latest = inspect.onclick();
-    deliver(sampleFile);
+    inspection.resolve(sampleFile);
     await latest;
     firstResult({...sampleFile, material: 'stale'});
     expectMatch(await old, () => info.textContent, /0\.25 mm\n.*<PLA>\n.*25:01:02\nweb\.files\.bounds_inside$/);
@@ -711,12 +705,12 @@ async function run() {
     const stalledRead = inspect.onclick();
     advance(10000);
     assert(readingSignal.aborted);
-    deliver(sampleFile);
+    inspection.resolve(sampleFile);
     expectSettled(await stalledRead, () => info.textContent, 'web.files.inspect_failed');
     inspect.onclick();
     const detached = inspect.onclick();
     inspect.isConnected = false;
-    deliver(sampleFile);
+    inspection.resolve(sampleFile);
     expectSettled(await detached, () => info.textContent, 'web.files.busy');
     context.Deneb.api.post = pageFiles;
 
@@ -856,12 +850,11 @@ async function run() {
     expectNow(() => advance(1), () => saveSignal.aborted, true);
     expectSettled(await stalled, () => result.textContent, 'web.usb.unknown');
     assert.equal(timers.size, 0);
-    let release;
-    context.Deneb.api.post = () => new Promise(resolve => { release = resolve; });
+    context.Deneb.api.post = delayedRequest();
     const delayed = client.usb(0, '');
     fields['usb-card'] = {hidden: false};
     result.textContent = 'new visit';
-    release({files: [dir], more: false});
+    context.Deneb.api.post.resolve({files: [dir], more: false});
     expectSettled(await delayed, () => result.textContent, 'new visit');
 }
 

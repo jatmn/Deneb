@@ -179,8 +179,7 @@ static void job(const char *lines)
 {
     char reply[256];
     bool parked = false;
-    put("range.gcode", lines);
-    assert(!fake_send(&svc, "JOB<{\"file\":\"range.gcode\"}", reply, sizeof(reply)));
+    EXPECT_AFTER(put("range.gcode", lines), !fake_send(&svc, "JOB<{\"file\":\"range.gcode\"}", reply, sizeof(reply)));
     for (int i = 0; i < 2000 && svc.status.state != DENEB_PRINT_STATE_COMPLETE; ++i) {
         fake_turn(&f, &svc, 20);
         if (!strcmp(f.log[f.count - 1], "G0 X105 Y0 F9000")) {
@@ -338,9 +337,7 @@ static void test_position_lost(void)
     assert(jog('Z', -1) == HOMES);
 
     /* A fault leaves the motors as they were. */
-    svc.status.fault = 1;
-    run(5);
-    svc.status.fault = 0;
+    WITH_OVERRIDE(svc.status.fault, 1, 0, run(5));
     svc.status.state = DENEB_PRINT_STATE_IDLE;
     EXPECT_AFTER(INPUT_STEP(svc.status.manual_state, DENEB_MANUAL_COMPLETE, run(5)), jog('Z', -1) == HOMES);
     fake_stop(&f, &svc);
@@ -416,30 +413,23 @@ static void test_macros_after_mode(void)
     assert(!closedir(dir) && moving >= 10);
 }
 
-static double random_number(void)
-{
-    static unsigned long long seed = 1;
-    seed = seed * 6364136223846793005ull + 1442695040888963407ull;
-    return (double)(seed >> 40) / (1 << 24);
-}
-
 static void random_line(char *line, size_t size)
 {
     static const char *const fixed[] = {
         "G90", "G91", "G90", "G91", "G28", "G28 X", "G28 Y", "G28 Z", "G28 X Y", "G28 X0 Z0",
         "M84", "M84 X", "M18 Y", "M84 Z", "M84 X Z", "M84 E", "M107"
     };
-    size_t pick = (size_t)(random_number() * 2 * sizeof(fixed) / sizeof(fixed[0]));
+    size_t pick = (size_t)(fixture_sample() * 2 * sizeof(fixed) / sizeof(fixed[0]));
     if (pick < sizeof(fixed) / sizeof(fixed[0])) {
         snprintf(line, size, "%s", fixed[pick]);
         return;
     }
-    size_t len = (size_t)snprintf(line, size, random_number() < 0.5 ? "G0" : "G1");
+    size_t len = (size_t)snprintf(line, size, fixture_sample() < 0.5 ? "G0" : "G1");
     /* No E: a macro that moves filament is refused. */
     for (const char *axis = "XYZ"; *axis; ++axis)
-        if (random_number() < 0.4)
+        if (fixture_sample() < 0.4)
             len += (size_t)snprintf(line + len, size - len, " %c%.2f", *axis,
-                                    random_number() * 340 - 60);
+                                    fixture_sample() * 340 - 60);
 }
 
 /* Where the head and the plate should be, by the rules alone. */
@@ -495,26 +485,26 @@ static void test_random_requests(void)
     place_t want = {0};
     power_on();
     for (int n = 0; n < 5000; ++n) {
-        double chance = random_number();
+        double chance = fixture_sample();
         if (chance < 0.1) {
             fake_restart(&f);
             run(2);
         } else if (chance < 0.2) {
             /* As a print or a Stop leaves the controller. */
             deneb_gcode_control_position_lost(&svc);
-            f.relative = random_number() < 0.5;
-            f.offset[2] = random_number() * 20 - 10;
+            f.relative = fixture_sample() < 0.5;
+            f.offset[2] = fixture_sample() * 20 - 10;
         }
         if (chance < 0.2)
             want = (place_t){0};
         /* Without its motor an axis can be pushed anywhere. */
         for (int i = 0; i < 3; ++i)
             if (!f.homed[i])
-                f.at[i] = random_number() * end[i];
+                f.at[i] = fixture_sample() * end[i];
 
         bool relative = want.relative, ready = p->ready;
         char lines[256] = "";
-        for (int count = 1 + (int)(random_number() * 4); count > 0; --count) {
+        for (int count = 1 + (int)(fixture_sample() * 4); count > 0; --count) {
             size_t len = strlen(lines);
             random_line(lines + len, sizeof(lines) - len - 1);
             place_after(&want, lines + len);

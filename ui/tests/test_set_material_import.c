@@ -231,9 +231,7 @@ int main(void)
 
     /* A card that cannot be leased saves nothing. */
     reply.status = USB_IMPORT_OK;
-    lease_fails = true;
-    import_once(&reply);
-    lease_fails = false;
+    WITH_OVERRIDE(lease_fails, true, false, import_once(&reply));
     assert(!strcmp(shown(), locale_get("storage.failed")));
     assert(!saved("10000000-0000-0000-0000-000000000001"));
 
@@ -341,9 +339,7 @@ int main(void)
     reply.count = 2;
     reply.records[0] = record("10000000-0000-0000-0000-000000000007", "Sample", 1);
     reply.records[1] = record("10000000-0000-0000-0000-000000000008", "Sample", 1);
-    lost_after = "profiles/10000000-0000-0000-0000-000000000007.json";
-    import_once(&reply);
-    lost_after = NULL;
+    WITH_OVERRIDE(lost_after, "profiles/10000000-0000-0000-0000-000000000007.json", NULL, import_once(&reply));
     char none[] = "0";
     assert(!locale_format_s(expected, sizeof(expected), "material.import_stopped_fmt", none));
     assert(!strcmp(shown(), expected) && !saved("10000000-0000-0000-0000-000000000008"));

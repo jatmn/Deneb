@@ -141,8 +141,7 @@ int main(void)
     EXPECT_AFTER(svc.status.plate_id = 91, step(&svc, 0, 0) < 0);
     assert(svc.status.plate_id == 91 && !svc.gcode_queue_active && !svc.flow.sent_count);
     EXPECT_AFTER(svc.status.plate_id = 0, send_ipc_frame(&svc, last_frame) < 0);
-    EXPECT_AFTER(svc.plate_restore_failed = true, step(&svc, 0, 0) < 0 && !svc.gcode_queue_active);
-    svc.plate_restore_failed = false;
+    EXPECT_OVERRIDE(svc.plate_restore_failed, true, false, step(&svc, 0, 0) < 0 && !svc.gcode_queue_active);
     svc.manual_position.ready = true;
     EXPECT_RESULT(step(&svc, 0, 0), 0, !strcmp(svc.gcode_queue[0], "G90"));
     EXPECT_STRING(svc.gcode_queue[1], "G28 Z", !deneb_gcode_control_poll(&svc));

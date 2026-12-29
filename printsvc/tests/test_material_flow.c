@@ -365,8 +365,7 @@ static void check_load_end(void)
         EXPECT_AFTER(sample("T0:209/210\n"), svc.gcode_queue_active && svc.status.head_t_set == 210);
         drain();
         const char *sent = sent_lines();
-        end[0] = done ? "M401" : "M400";
-        EXPECT_AFTER(in_order(sent, end), done || !strstr(sent, "M401"));
+        EXPECT_AFTER(INPUT_STEP(end[0], done ? "M401" : "M400", in_order(sent, end)), done || !strstr(sent, "M401"));
         assert(!svc.status.head_t_set && svc.status.state == DENEB_PRINT_STATE_IDLE);
         assert(action("finish", 0, 0) < 0);
     }

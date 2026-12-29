@@ -57,53 +57,14 @@ EOF
 }
 
 while [ "$#" -gt 0 ]; do
+    unit=
     case "$1" in
-        --iterations)
-            shift
-            [ "$#" -gt 0 ] || { echo "missing count after --iterations" >&2; exit 2; }
-            ITERATIONS="$1"
-            ;;
-        --sleep)
-            shift
-            [ "$#" -gt 0 ] || { echo "missing seconds after --sleep" >&2; exit 2; }
-            SLEEP_SECONDS="$1"
-            ;;
-        --complete-job)
-            shift
-            [ "$#" -gt 0 ] || { echo "missing path after --complete-job" >&2; exit 2; }
-            COMPLETE_JOB_PATH="$1"
-            ;;
-        --fixture-cycles)
-            shift
-            [ "$#" -gt 0 ] || { echo "missing count after --fixture-cycles" >&2; exit 2; }
-            FIXTURE_CYCLES="$1"
-            ;;
-        --completion-timeout)
-            shift
-            [ "$#" -gt 0 ] || { echo "missing seconds after --completion-timeout" >&2; exit 2; }
-            COMPLETION_TIMEOUT="$1"
-            ;;
-        --max-rss-delta-kb)
-            shift
-            [ "$#" -gt 0 ] || { echo "missing KiB after --max-rss-delta-kb" >&2; exit 2; }
-            MAX_RSS_DELTA_KB="$1"
-            ;;
-        --prehome-action)
-            shift
-            [ "$#" -gt 0 ] || { echo "missing action after --prehome-action" >&2; exit 2; }
-            PREHOME_ACTION="$1"
-            ;;
+        --iterations|--fixture-cycles) unit=count ;;
+        --sleep|--completion-timeout) unit=seconds ;;
+        --complete-job|--summary|--log) unit=path ;;
+        --max-rss-delta-kb) unit=KiB ;;
+        --prehome-action) unit=action ;;
         --physical-ok) PHYSICAL_OK=1 ;;
-        --summary)
-            shift
-            [ "$#" -gt 0 ] || { echo "missing path after --summary" >&2; exit 2; }
-            SUMMARY="$1"
-            ;;
-        --log)
-            shift
-            [ "$#" -gt 0 ] || { echo "missing path after --log" >&2; exit 2; }
-            LOG="$1"
-            ;;
         --selftest) RUN_SELFTEST=1 ;;
         -h|--help)
             usage
@@ -115,6 +76,21 @@ while [ "$#" -gt 0 ]; do
             exit 2
             ;;
     esac
+    if [ -n "$unit" ]; then
+        [ "$#" -gt 1 ] || { echo "missing $unit after $1" >&2; exit 2; }
+        case "$1" in
+            --iterations) ITERATIONS="$2" ;;
+            --sleep) SLEEP_SECONDS="$2" ;;
+            --complete-job) COMPLETE_JOB_PATH="$2" ;;
+            --fixture-cycles) FIXTURE_CYCLES="$2" ;;
+            --completion-timeout) COMPLETION_TIMEOUT="$2" ;;
+            --max-rss-delta-kb) MAX_RSS_DELTA_KB="$2" ;;
+            --prehome-action) PREHOME_ACTION="$2" ;;
+            --summary) SUMMARY="$2" ;;
+            --log) LOG="$2" ;;
+        esac
+        shift
+    fi
     shift
 done
 

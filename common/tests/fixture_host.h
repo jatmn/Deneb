@@ -23,6 +23,14 @@
 #include <time.h>
 #include <unistd.h>
 
+/* Each motion fixture starts its own repeatable stream in [0, 1). */
+static inline double fixture_sample(void)
+{
+    static unsigned long long seed = 1;
+    seed = seed * 6364136223846793005ull + 1442695040888963407ull;
+    return (double)(seed >> 40) / (1 << 24);
+}
+
 /* Linker --wrap calls must agree with the real function, including
  * variadic and callback parameters. Give both symbols one signature. */
 #define WRAP_HOST_CALL(result, name, ...) \
@@ -120,6 +128,18 @@
 #define INPUT_STEP(field, value, event) do { \
     (field) = (value); \
     event; \
+} while (0)
+
+/* Limit a simulated condition to one event. Supply the reset value explicitly:
+ * some events consume the condition. Use a stable field and a step that falls
+ * through to the reset. Check the effect while the override is still active. */
+#define WITH_OVERRIDE(field, value, reset, event) do { \
+    INPUT_STEP(field, value, event); \
+    (field) = (reset); \
+} while (0)
+#define EXPECT_OVERRIDE(field, value, reset, effect) do { \
+    EXPECT_AFTER((field) = (value), effect); \
+    (field) = (reset); \
 } while (0)
 
 /* Keep the operation in the failure report. The same output buffer or

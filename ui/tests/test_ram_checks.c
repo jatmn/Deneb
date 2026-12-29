@@ -166,13 +166,6 @@ static void pass(int shift)
     ram_checks_close();
 }
 
-static bool listed(const char *const *keys, size_t count, const char *key)
-{
-    for (size_t i = 0; i < count; ++i)
-        if (!strcmp(keys[i], key)) return true;
-    return false;
-}
-
 /* The lines are single and centred, so a long translation would run off the
  * 320 px panel. Measure every check.* text in every language with its font
  * and the longest numbers a run can show, and the Home row that opens the
@@ -181,11 +174,18 @@ static bool listed(const char *const *keys, size_t count, const char *key)
 static void check_widths(void)
 {
     static const char *const languages[] = {"en", "nl", "de", "fr", "zh-Hans", "en-pirate", "en-1337"};
-    static const char *const stage[] = {"check.stopped", "check.passed", "check.missed",
-        "check.controller", "check.touch_stage_fmt", "check.reset_stage_fmt"};
-    static const char *const detail[] = {"check.retry", "check.summary_fmt", "check.lift",
-        "check.leave_reset", "check.button", "check.hold_time", "check.idle", "check.back"};
-    static const char *const notice[] = {"preview.home", "preview.status_only"};
+    /* The default is a full-width check.* line at 16 px. The back button
+     * allows 6 px padding on either side. */
+    static const struct { const lv_font_t *font; int width; const char *keys[8]; } limits[] = {
+        {&deneb_font_12, 308 - 115, {"preview.home", "preview.status_only"}},
+        {&deneb_font_14, 115 - 12, {"preview.run_checks"}},
+        {&deneb_font_12, 304, {"temp.auto_off"}},
+        {&deneb_font_12, 320, {"check.stopped", "check.passed", "check.missed", "check.controller",
+                               "check.touch_stage_fmt", "check.reset_stage_fmt"}},
+        {&deneb_font_14, 320, {"check.retry", "check.summary_fmt", "check.lift", "check.leave_reset",
+                               "check.button", "check.hold_time", "check.idle"}},
+        {&deneb_font_14, 146 - 12, {"check.back"}},
+    };
     lv_obj_t *label = lv_label_create(lv_screen_active());
     int measured = 0;
     for (size_t i = 0; i < sizeof(languages) / sizeof(*languages); ++i) {
@@ -193,25 +193,18 @@ static void check_widths(void)
         for (int j = 0; j < EN_DEFAULT_COUNT; ++j) {
             const char *key = en_defaults[j].key;
             const lv_font_t *font = &deneb_font_16;
-            int room = 320;
-            if (listed(notice, sizeof(notice) / sizeof(*notice), key)) {
-                font = &deneb_font_12;
-                room = 308 - 115;
-            } else if (!strcmp(key, "preview.run_checks")) {
-                font = &deneb_font_14;
-                room = 115 - 12;
-            } else if (!strcmp(key, "temp.auto_off")) {
-                font = &deneb_font_12;
-                room = 304;
-            } else if (strncmp(key, "check.", 6)) {
-                continue;
-            } else if (listed(stage, sizeof(stage) / sizeof(*stage), key)) {
-                font = &deneb_font_12;
-            } else if (listed(detail, sizeof(detail) / sizeof(*detail), key)) {
-                font = &deneb_font_14;
-                /* Back to status sits in a 146 px button with 6 px padding. */
-                if (!strcmp(key, "check.back")) room = 146 - 12;
+            int room = !strncmp(key, "check.", 6) ? 320 : 0;
+            for (size_t row = 0; row < sizeof(limits) / sizeof(*limits); ++row) {
+                const char *const *keys = limits[row].keys;
+                for (size_t k = 0; k < sizeof(limits[row].keys) / sizeof(*keys) && keys[k]; ++k) {
+                    if (!strcmp(key, keys[k])) {
+                        font = limits[row].font;
+                        room = limits[row].width;
+                    }
+                }
             }
+            if (!room)
+                continue;
             char value[192];
             /* Tap counts have one digit. A time can use all 180 seconds of a run.
              * A line without two numbers reports the unused values. The text is complete. */
@@ -290,12 +283,9 @@ static void failures(void)
     EXPECT_AFTER(strcpy(s.current_req, DENEB_PRINT_REQ_MANUAL_HEATING), ram_check_status(&c, &s, 5000));
     EXPECT_AFTER(strcpy(s.current_req, DENEB_PRINT_REQ_MANUAL_STOPPING), ram_check_status(&c, &s, 5000));
     EXPECT_AFTER(s.current_req[0] = 0, !ram_check_status(&c, &s, 5000));
-    EXPECT_AFTER(s.has_error = true, ram_check_status(&c, &s, 5000));
-    s.has_error = false;
-    EXPECT_AFTER(s.bed_temp_set = 50, ram_check_status(&c, &s, 5000));
-    s.bed_temp_set = 0;
-    EXPECT_AFTER(s.nozzle_temp_missing = true, ram_check_status(&c, &s, 5000));
-    s.nozzle_temp_missing = false;
+    EXPECT_OVERRIDE(s.has_error, true, false, ram_check_status(&c, &s, 5000));
+    EXPECT_OVERRIDE(s.bed_temp_set, 50, 0, ram_check_status(&c, &s, 5000));
+    EXPECT_OVERRIDE(s.nozzle_temp_missing, true, false, ram_check_status(&c, &s, 5000));
     EXPECT_AFTER(s.flow_ack--, ram_check_status(&c, &s, 5000));
     s.flow_ack++;
     EXPECT_AFTER(c.last_ack_at = s.last_update_ms = 180000, ram_check_status(&c, &s, 180000));

@@ -214,14 +214,13 @@ usb_import_result_t usb_import_materials(usb_material_import_t *result) { (void)
 int deneb_sd_acquire(deneb_sd_lease_t *lease) { (void)lease; abort(); }
 
 /* What the next steps have to send, in that order */
-static struct { const char *action; int target, previous; } expected_moves[4];
+typedef struct { const char *action; int target, previous; } material_move_t;
+static material_move_t expected_moves[4];
 static unsigned expected_count;
 static void expect_move(const char *action, int target, int previous)
 {
     assert(expected_count < 4);
-    expected_moves[expected_count].action = action;
-    expected_moves[expected_count].target = target;
-    expected_moves[expected_count++].previous = previous;
+    expected_moves[expected_count++] = (material_move_t){action, target, previous};
 }
 
 static const char pla_guid[] = DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID;
@@ -260,7 +259,7 @@ uint64_t backend_new_manual_request(void)
 }
 int backend_send_command(const char *verb, const char *payload)
 {
-    static const struct { const char *action; int target, previous; } moves[] = {
+    static const material_move_t moves[] = {
         {"set", 245, 0}, {"unload", 245, 245}, {"load", 245, 245},
         {"set", 230, 0}, {"feed", 230, 230}, {"retract", 230, 230}, {"set", 0, 230},
         {"set", 210, 0}, {"load", 210, 210}, {"set", 0, 210},
@@ -271,21 +270,18 @@ int backend_send_command(const char *verb, const char *payload)
     unsigned i = material_requests - 1;
     uint64_t request = (UINT64_C(1) << 63) + material_requests;
     assert(!strcmp(verb, "MACRO"));
-    const char *action = i < sizeof(moves) / sizeof(moves[0]) ? moves[i].action : NULL;
-    int target = action ? moves[i].target : 0, previous = action ? moves[i].previous : 0;
-    if (!action || expected_count) {
+    material_move_t move = i < sizeof(moves) / sizeof(*moves) ? moves[i] : (material_move_t){0};
+    if (!move.action || expected_count) {
         assert(expected_count);
-        assert(!action || (!strcmp(action, expected_moves[0].action) &&
-                           target == expected_moves[0].target && previous == expected_moves[0].previous));
-        action = expected_moves[0].action;
-        target = expected_moves[0].target;
-        previous = expected_moves[0].previous;
-        memmove(expected_moves, expected_moves + 1, --expected_count * sizeof(expected_moves[0]));
+        assert(!move.action || (!strcmp(move.action, expected_moves[0].action) &&
+                                move.target == expected_moves[0].target && move.previous == expected_moves[0].previous));
+        move = expected_moves[0];
+        memmove(expected_moves, expected_moves + 1, --expected_count * sizeof(*expected_moves));
     }
     assert(!strcmp(payload, fixture_text(144, "{\"macro\":\"deneb_material\",\"action\":\"%s\",\"target\":%d,"
         "\"previous\":%d,\"request\":\"%" PRIu64 "\"}",
-        action, target, previous, request)));
-    if (target && strcmp(action, "finish")) {
+        move.action, move.target, move.previous, request)));
+    if (move.target && strcmp(move.action, "finish")) {
         observed.manual_id = request;
         observed.manual_state = DENEB_MANUAL_RUNNING;
     }
@@ -604,9 +600,7 @@ static void check_temperature_readings(void)
     observed.nozzle_temp_missing = observed.bed_temp_missing = true;
     observed.nozzle_temp_cur = observed.bed_temp_cur = 0;
     check_readings(nozzle, bed, "--", "--");
-    observed.bed_temp_missing = false;
-    check_readings(nozzle, bed, "--", "0\u00b0C");
-    observed.bed_temp_missing = true;
+    WITH_OVERRIDE(observed.bed_temp_missing, false, true, check_readings(nozzle, bed, "--", "0\u00b0C"));
     observed.nozzle_temp_missing = false;
     check_readings(nozzle, bed, "0\u00b0C", "--");
     observed.has_error = observed.bed_temp_missing = false;
@@ -826,6 +820,12 @@ static void settings_hold(const char *selected, const char *nozzle)
     snprintf(nozzle_guid, sizeof(nozzle_guid), "%s", nozzle);
 }
 
+static void open_material_action(const char *selected, const char *older, const char *action)
+{
+    settings_hold(selected, older);
+    click(locale_get(action));
+}
+
 static void queue_with_material(const char *selected, const char *held, int tracker,
                                 const char *first, const char *second)
 {
@@ -996,9 +996,7 @@ static void check_answered_elsewhere(void)
     EXPECT_AFTER(observed = idle, print_conflict_has_pending());
     /* What became of the person's own answer stays. */
     screen_mgr_push(&screen_print_conflict);
-    fail_cleanup = true;
-    click("Cancel");
-    EXPECT_AFTER(fail_cleanup = false, !deneb_pending_job_file_clear_default());
+    EXPECT_AFTER(WITH_OVERRIDE(fail_cleanup, true, false, click("Cancel")), !deneb_pending_job_file_clear_default());
     EXPECT_RESULT(print_conflict_close_if_answered(), 0, find_label(lv_screen_active(), "Sent. Check job status."));
     click("Close");
     aborts = previous_aborts;
@@ -1051,12 +1049,12 @@ static void test_print_conflict(void)
     }
     assert(deneb_pending_job_file_clear_default() == 0);
 
-    queue_fixture(1, nozzle, nozzle);
-    check_invalid_conflict();
-    queue_fixture(1, material, "{\"type_of_change\":\"print_core_change\"}");
-    check_invalid_conflict();
-    queue_fixture(1, "", NULL);
-    check_invalid_conflict();
+    FOR_FIXTURE_ROWS(i, invalid_changes, (const struct { const char *first, *second; }),
+        {nozzle, nozzle}, {material, "{\"type_of_change\":\"print_core_change\"}"}, {"", NULL},
+    ) {
+        queue_fixture(1, invalid_changes[i].first, invalid_changes[i].second);
+        check_invalid_conflict();
+    }
     EXPECT_AFTER(queue_fixture(1, material, NULL), deneb_pending_job_file_has_conflict_default());
     FIXTURE_RESULT(FILE *f, fopen(DENEB_PENDING_JOB_PATH, "r+"), f && fseek(f, -2, SEEK_END) == 0);
     EXPECT_RESULT(ftruncate(fileno(f), ftell(f)), 0, fclose(f) == 0);
@@ -1257,8 +1255,7 @@ static void check_material_change(void)
     expect_proposal(210);
     assert(active_label("material.choose_first"));
     click(LV_SYMBOL_LEFT);
-    settings_hold(pla_guid, abs_guid);
-    click(locale_get("material.load_change"));
+    open_material_action(pla_guid, abs_guid, "material.load_change");
 
     /* Done says that the new material has come out. */
     start_load(250);
@@ -1326,8 +1323,7 @@ static void check_material_change(void)
     imported_temp = 240;
     for (int imported = 0; imported < 2; ++imported) {
         const char *name = imported ? imported_name : longest->label;
-        settings_hold(imported ? imported_guid : longest->guid, "");
-        click(locale_get("material.load_change"));
+        open_material_action(imported ? imported_guid : longest->guid, "", "material.load_change");
         complete_load(imported ? imported_temp : longest->print_temp_c);
         EXPECT_SCREEN(look_up_again(), asks_for(name));
         lv_obj_t *label = find_label(lv_screen_active(), name);
@@ -1351,9 +1347,8 @@ static void check_material_change(void)
             complete_load(250);
             EXPECT_AFTER(look_up_again(), active_label("material.loaded_check"));
         }
-        nozzle_save_result = -1;
-        EXPECT_TAP(locale_get("material.done"), active_label("settings.save_failed"));
-        nozzle_save_result = 0;
+        WITH_OVERRIDE(nozzle_save_result, -1, 0,
+            EXPECT_TAP(locale_get("material.done"), active_label("settings.save_failed")));
         EXPECT_SCREEN(click(locale_get("material.done")), nozzle_saves == 6U + 2 * another && !*nozzle_guid);
         expect_proposal(210);
         click(LV_SYMBOL_LEFT);
@@ -1819,8 +1814,7 @@ int main(int argc, char **argv)
     tick_count(1);
     expect_proposal(205);
     click(LV_SYMBOL_LEFT);
-    settings_hold("1CBFAEB3-1906-4B26-B2E7-6F777A8C197A", "");
-    click(locale_get("material.load_change"));
+    open_material_action("1CBFAEB3-1906-4B26-B2E7-6F777A8C197A", "", "material.load_change");
     atomic_store(&hold_selection, false);
     EXPECT_AFTER(expect_proposal(245), atomic_load(&selections) == 2 && !material_requests);
     EXPECT_AFTER(set_and_park(245), strcmp(screen_mgr_current_name(), screen_material_workflow.name) == 0);
@@ -1855,8 +1849,7 @@ int main(int argc, char **argv)
     click(LV_SYMBOL_LEFT);
 
     /* The short-move page shares the heater and operation guards. */
-    settings_hold("98c05714-bf4e-4455-ba27-57d74fe331e4", "");
-    click(locale_get("material.move"));
+    open_material_action("98c05714-bf4e-4455-ba27-57d74fe331e4", "", "material.move");
     EXPECT_AFTER(expect_proposal(260), material_requests == 3);
     adjust_material_target(230);
     expect_proposal(230);
@@ -1919,8 +1912,7 @@ int main(int argc, char **argv)
     /* Neither a missing selection, a free-form type nor an imported
      * identity with no stored temperature can pick a built-in preset. */
     FOR_FIXTURE_ROWS(i, unknown, (const char *), "", "PETG", "11111111-0000-0000-0000-000000000001") {
-        settings_hold(unknown[i], "");
-        click(locale_get("material.load_change"));
+        open_material_action(unknown[i], "", "material.load_change");
         EXPECT_AFTER(expect_proposal(210), material_requests == 7);
         if (i + 1 < sizeof(unknown) / sizeof(unknown[0]))
             click(LV_SYMBOL_LEFT);

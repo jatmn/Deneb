@@ -479,8 +479,7 @@ static void check_queued_upload(void)
     EXPECT_AFTER(put(upload.path, "M290 Z0.1\n"), !deneb_pending_job_write_default(&upload));
     fd = deneb_pending_job_file_lock(DENEB_PENDING_JOB_PATH);
     assert(fd >= 0 && !deneb_pending_job_file_claim(fd, &start));
-    EXPECT_AFTER(hold_deadline = 1, submit_upload(&upload, start.attempt) < 0 && !svc.job_check);
-    hold_deadline = 0;
+    EXPECT_OVERRIDE(hold_deadline, 1, 0, submit_upload(&upload, start.attempt) < 0 && !svc.job_check);
     EXPECT_AFTER(deneb_pending_job_file_release_claim(fd, &start), !close(fd));
     EXPECT_AFTER(deneb_print_service_poll_job(&svc), deneb_pending_job_file_state_default() == DENEB_PENDING_JOB_ABSENT);
     assert(!strcmp(svc.status.error.detail, "unsupported G-code M290 on line 1"));
@@ -713,15 +712,9 @@ static void check_plate(void)
     ROUND_TRIP_STATUS(svc.status, payload, state, retained, 42);
     EXPECT_FLAG(state.plate_id == svc.status.plate_id && state.plate_id, true, !state.plate_job_uuid[0]);
     snprintf(clear, sizeof(clear), "PLATE_CLEAR<{\"id\":\"%" PRIu64 "\"}", state.plate_id);
-    svc.status.fault = true;
-    refuse(clear);
-    svc.status.fault = false;
-    svc.status.bed_t_set = 60;
-    refuse(clear);
-    svc.status.bed_t_set = 0;
-    svc.finish_cleanup_pending = 1;
-    refuse(clear);
-    svc.finish_cleanup_pending = 0;
+    WITH_OVERRIDE(svc.status.fault, true, false, refuse(clear));
+    WITH_OVERRIDE(svc.status.bed_t_set, 60, 0, refuse(clear));
+    WITH_OVERRIDE(svc.finish_cleanup_pending, 1, 0, refuse(clear));
     svc.status.state = DENEB_PRINT_STATE_COMPLETE;
     EXPECT_ACCEPTED(&svc, clear, reply, !svc.status.plate_id && access("settings/plate-occupied", F_OK));
     assert(!svc.flow.sent_count);
@@ -748,8 +741,7 @@ static void check_policy_retry(int deferred)
         EXPECT_NEGATIVE(finish_check(), !strcmp(svc.status.error.detail, "job policy refused M204 on line 3"));
     } else {
         fixture(1);
-        EXPECT_AFTER(hold_deadline = 1, deneb_printsvc_ipc_handle_frame(&svc, job, result, sizeof(result)) < 0);
-        hold_deadline = 0;
+        EXPECT_OVERRIDE(hold_deadline, 1, 0, deneb_printsvc_ipc_handle_frame(&svc, job, result, sizeof(result)) < 0);
         assert(!strcmp(svc.status.error.detail, "job policy refused M105 on line 2"));
     }
     assert(published_start_allowed(&svc.status));
@@ -1093,9 +1085,7 @@ static void check_saved_job(void)
     EXPECT_RESULT(rename(DENEB_PRINT_JOB_SPOOL_NAME, "moved"), 0, !symlink("moved", DENEB_PRINT_JOB_SPOOL_NAME));
     refuse(frame);
     EXPECT_RESULT(unlink(DENEB_PRINT_JOB_SPOOL_NAME), 0, !rename("moved", DENEB_PRINT_JOB_SPOOL_NAME));
-    card_current = false;
-    refuse(frame);
-    card_current = true;
+    WITH_OVERRIDE(card_current, false, true, refuse(frame));
     /* The panel gave up waiting, released the queue, and a Web USB copy
      * reserved it before this delivered start was dispatched. */
     int copy = checked_fd(deneb_pending_job_file_lock_empty_default());
