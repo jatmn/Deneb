@@ -2952,8 +2952,7 @@ static void test_diagnostics_export_redaction_and_bound(void)
     FOR_EACH_TEXT(secret,
         "192.0.2.10", "2001:db8::10", "02:00:5e:00:53:01", "Example-SSID",
         "SN-TEST-000001", "pw-test-secret", "Bearer tok-test", "Private part.gcode") {
-        for (size_t f = 0; f < sizeof(fields) / sizeof(fields[0]); f++)
-            snprintf(fields[f], 32, "%s", secret);
+        RUN_TABLE(f, fields, snprintf(fields[f], 32, "%s", secret));
         for (int form = 0; form < 4; form++) {
             static const char *const errors[] = {
                 "Error:Unknown command: \"M117 %s\"", "Error:open failed /home/3D/%s",
@@ -7442,9 +7441,7 @@ static void drain_manual_abort(deneb_print_service_t *svc)
 {
     for (int guard = 0; svc->abort_cleanup_pending && guard < 20; ++guard) {
         assert(deneb_job_control_poll_abort_cleanup(svc) >= 0);
-        uint8_t resend = 0;
-        while (deneb_flow_inflight(&svc->flow))
-            assert(deneb_flow_handle_response(&svc->flow, "ok", &resend) == 1);
+        acknowledge_inflight(&svc->flow, &(uint8_t){0});
     }
     assert(!svc->abort_cleanup_pending);
 }
@@ -7470,9 +7467,7 @@ static void test_manual_operation_boundaries(void)
         EXPECT_SERVICE(&svc, deneb_gcode_control_poll(&svc) >= 0, svc.manual_deadline_ms == deadline);
         if (deneb_flow_inflight(&svc.flow)) {
             EXPECT_SERVICE(&svc, svc.status.manual_state == DENEB_MANUAL_RUNNING, deneb_gcode_control_poll(&svc) == 0);
-            uint8_t resend = 0;
-            while (deneb_flow_inflight(&svc.flow))
-                assert(deneb_flow_handle_response(&svc.flow, "ok", &resend) == 1);
+            acknowledge_inflight(&svc.flow, &(uint8_t){0});
             svc.flow.moves_made = svc.move_check.waiting; /* so its report says */
         }
     }

@@ -5,10 +5,7 @@ set -eu
 
 repo_root=$(cd "$(dirname "$0")/.." && pwd)
 work_dir=$(mktemp -d)
-cleanup() {
-    rm -rf "$work_dir"
-}
-trap cleanup EXIT
+trap 'rm -rf "$work_dir"' EXIT
 
 package="$work_dir/Deneb_Update_checksum-selftest.deneb"
 checksum="$package.sha256"

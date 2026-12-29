@@ -40,8 +40,7 @@ static void check(const char *data, size_t size, deneb_marlin_reply_t expected)
 
 int main(void)
 {
-    for (size_t i = 0; i < sizeof(fixtures) / sizeof(*fixtures); i++)
-        check(fixtures[i].record, strlen(fixtures[i].record), fixtures[i].expected);
+    RUN_TABLE(i, fixtures, check(fixtures[i].record, strlen(fixtures[i].record), fixtures[i].expected));
 
     const deneb_marlin_reply_t unknown = {0};
     FOR_EACH_TEXT(input,

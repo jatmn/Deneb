@@ -47,6 +47,12 @@ static inline int send_ipc_frame(deneb_print_service_t *svc, const char *frame)
     return IPC_REPLY(svc, frame, reply);
 }
 
+static inline void acknowledge_inflight(deneb_flow_control_t *flow, uint8_t *resend)
+{
+    while (deneb_flow_inflight(flow))
+        assert(deneb_flow_handle_response(flow, "ok", resend) == 1);
+}
+
 /* One service transition. If the call succeeds but the observed state is
  * wrong, report the printer state and traffic at that point in the script. */
 #define EXPECT_SERVICE(service, call, effect) do { \

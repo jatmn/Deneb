@@ -67,10 +67,8 @@ static void card_fixture(void)
         HOME ".deneb-usb-import/sub")
         assert(!mkdir(path, 0700));
     put("sys/class/block/mmcblk0/diskseq", "7\n");
-    for (size_t i = 0; i < sizeof(deneb_files) / sizeof(*deneb_files); ++i)
-        put(deneb_files[i], "deneb");
-    for (size_t i = 0; i < sizeof(owner_files) / sizeof(*owner_files); ++i)
-        put(owner_files[i], "owner");
+    RUN_TABLE(i, deneb_files, put(deneb_files[i], "deneb"));
+    RUN_TABLE(i, owner_files, put(owner_files[i], "owner"));
     /* A link inside Deneb's folder is removed. Its target stays. */
     assert(!symlink("../owner.gcode", HOME "deneb-uploads/link.gcode"));
 }
@@ -102,8 +100,7 @@ static void linux_fixture(void)
     script("sbin/reboot", "test $# = 0 || exit 2\ntouch rebooted\n");
     put("ssh-running", "");
     put("ssh-enabled", "");
-    for (size_t i = 0; i < sizeof(overlay) / sizeof(*overlay); ++i)
-        put(overlay[i].file, overlay[i].text);
+    RUN_TABLE(i, overlay, put(overlay[i].file, overlay[i].text));
     assert(!symlink("../usr/share/deneb/empty", "overlay/upper/www/deneb"));
     put("rom/etc/shadow", ROM_SHADOW);
     assert(!symlink("../usr/share/deneb/www", "rom/www/deneb"));

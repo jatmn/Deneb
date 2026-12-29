@@ -128,8 +128,20 @@ static inline double fixture_sample(void)
     } \
 } while (0)
 
-#define EXPECT_TABLE(index, table, check) \
-    EXPECT_RANGE(size_t, index, 0, sizeof(table) / sizeof((table)[0]), check)
+/* A pointer in place of the array would silently run only part of a
+ * scenario, or even read past the last input. Check before iterating. */
+#define REQUIRE_FIXTURE_ARRAY(table) \
+    _Static_assert(!__builtin_types_compatible_p(__typeof__(table), __typeof__(&(table)[0])), \
+                   #table " must be a fixture array")
+#define EXPECT_TABLE(index, table, check) do { \
+    REQUIRE_FIXTURE_ARRAY(table); \
+    EXPECT_RANGE(size_t, index, 0, sizeof(table) / sizeof((table)[0]), check); \
+} while (0)
+#define RUN_TABLE(index, table, action) do { \
+    REQUIRE_FIXTURE_ARRAY(table); \
+    for (size_t index = 0; index < sizeof(table) / sizeof((table)[0]); ++index) \
+        action; \
+} while (0)
 
 /* Drive simulated time or service polls. Test the step limit first so that
  * the last step cannot trigger an extra read of a device or widget. */

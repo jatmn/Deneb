@@ -960,9 +960,7 @@ static void check_admission(void)
     assert(!deneb_print_service_poll_job(&svc));
     EXPECT_SERVICE(&svc, !svc.job_active && svc.job_stream.fd < 0 && !svc.heater_wait.active, svc.abort_cleanup_pending);
     for (int i = 0; svc.abort_cleanup_pending && i < 32; ++i) {
-        uint8_t resend = 0;
-        while (deneb_flow_inflight(&svc.flow))
-            assert(deneb_flow_handle_response(&svc.flow, "ok", &resend) == 1);
+        acknowledge_inflight(&svc.flow, &(uint8_t){0});
         assert(deneb_job_control_poll_abort_cleanup(&svc) >= 0);
     }
     assert(!svc.abort_cleanup_pending && svc.status.state == DENEB_PRINT_STATE_IDLE);

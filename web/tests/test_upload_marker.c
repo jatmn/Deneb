@@ -278,8 +278,7 @@ int main(void)
         {SYS "/mmcblk0p1/dev", "179:1"}, {SYS "/mmcblk0p1/ro", "0"}
     };
     assert(!symlink("mmcblk0/mmcblk0p1", SYS "p1"));
-    for (size_t i = 0; i < sizeof(files) / sizeof(files[0]); ++i)
-        put(files[i][0], files[i][1]);
+    RUN_TABLE(i, files, put(files[i][0], files[i][1]));
     int commands[2], result;
     assert(!socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, commands));
     FIXTURE_CHILD(child) {

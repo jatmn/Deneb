@@ -420,8 +420,7 @@ static void test_leftover_filament(void)
 static void run_prepared_job(const char *const *lines)
 {
     begin(false);
-    for (size_t p = 0; p < sizeof(prepare) / sizeof(*prepare); p++)
-        run(prepare[p]);
+    RUN_TABLE(p, prepare, run(prepare[p]));
     for (size_t n = 0; lines && lines[n]; n++)
         run(lines[n]);
 }
@@ -539,8 +538,7 @@ static void check_arc(const char *line, bool runs, const char *then, bool recove
     snprintf(arc, sizeof(arc), "%s%s", line, strchr(line, 'E') ? "" : " E1");
     t = (deneb_position_tracker_t){0};
     deneb_position_tracker_start_job(&t);
-    for (size_t p = 0; p < sizeof(prepare) / sizeof(*prepare); p++)
-        deneb_position_tracker_sent(&t, prepare[p]);
+    RUN_TABLE(p, prepare, deneb_position_tracker_sent(&t, prepare[p]));
     deneb_position_tracker_sent(&t, "G0 X105 Y100");
     deneb_position_tracker_sent(&t, arc);
     for (int i = X; i <= E; i++)
@@ -578,8 +576,7 @@ static void test_arcs(void)
         {"G3 X105 Y100 Z1.2 J10", true}, {"G2 Z1.2", true}, {"G3 X115 Y110 Z0.8", true},
         {"G3 X105 Y100 Z1 J10 E5", false}, {"G2 E5", false}, {"G2 Z1.0012", false},
     };
-    for (size_t i = 0; i < sizeof(edges) / sizeof(*edges); i++)
-        check_arc(edges[i].arc, edges[i].runs, NULL, true);
+    RUN_TABLE(i, edges, check_arc(edges[i].arc, edges[i].runs, NULL, true));
     FOR_FIXTURE_ROWS(i, then, (static const struct { const char *command; bool recovers; }),
         {"G0 F600", true}, {"G1 E1", true}, {"G92 E0", true}, {"M83", true}, {"G28", true},
         {"G3 X115 Y110 J10", true}, {"G3 X115 Y110", true}, {"M400", true},

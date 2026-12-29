@@ -874,8 +874,7 @@ static void check_usb_names(void)
     write_text("usb/Lenses/hidden.gcode", "G1 X1\n");
     hidden_folder = inode("usb/Lenses/Hidden folder");
     hidden_file = inode("usb/Lenses/hidden.gcode");
-    for (size_t i = 0; i < sizeof(macros) / sizeof(*macros); ++i)
-        write_text(fixture_text(64, "usb/Lenses/%s", macros[i]), "G1 X1\n");
+    RUN_TABLE(i, macros, write_text(fixture_text(64, "usb/Lenses/%s", macros[i]), "G1 X1\n"));
     /* One folder, two ordinary names and 30 parts: one more than a page. */
     const char *parts_pattern = "usb/Lenses/part%02d.gcode";
     numbered_files(parts_pattern, 0, 30, 0666, "G1 X1\n", 6);

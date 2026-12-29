@@ -44,8 +44,7 @@ static void reply_to_probe(const char *line, bool numbered)
     assert(write(wire[1], packet, strlen(packet)) == (ssize_t)strlen(packet));
     FIXTURE_OUTPUT(deneb_motion_runtime_t runtime, !deneb_service_context_motion_runtime(&svc, &runtime));
     EXPECT_POSITIVE(deneb_motion_runtime_poll(&runtime), !ready()); /* The position probe is still outstanding. */
-    while (deneb_flow_inflight(&svc.flow))
-        assert(deneb_flow_handle_response(&svc.flow, "ok", NULL) == 1);
+    acknowledge_inflight(&svc.flow, NULL);
 }
 
 static void sample(const char *line, bool numbered)

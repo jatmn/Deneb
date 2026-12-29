@@ -1130,8 +1130,7 @@ static void *serve(void *socket)
         "{\"status\":\"ok\",\"nothingStopped\":\"yes\"}", "{\"status\":\"ok\"}")
         reply_to(socket, stop, reply);
 #else
-    for (size_t i = 0; i < sizeof(tracked) / sizeof(tracked[0]); ++i)
-        reply_to(socket, NULL, tracked[i].reply);
+    RUN_TABLE(i, tracked, reply_to(socket, NULL, tracked[i].reply));
 #endif
     zmq_close(socket);
     return NULL;
@@ -1189,8 +1188,7 @@ static const struct {
 
 static void *serve_moves(void *peer)
 {
-    for (size_t i = 0; i < sizeof(moves) / sizeof(moves[0]); ++i)
-        reply_to(peer, moves[i].frame, moves[i].reply);
+    RUN_TABLE(i, moves, reply_to(peer, moves[i].frame, moves[i].reply));
     return NULL;
 }
 

@@ -1551,8 +1551,7 @@ int main(int argc, char **argv)
     const char *invalid[][3] = {
         {"unexpected.hex"}, {"--baud", "1200"}, {"--baud", "115200x"}
     };
-    for (size_t i = 0; i < sizeof(invalid) / sizeof(*invalid); ++i)
-        run_offline(binary, invalid[i], image_path, NO_RESET, "Usage: ", 2, false);
+    RUN_TABLE(i, invalid, run_offline(binary, invalid[i], image_path, NO_RESET, "Usage: ", 2, false));
     const char *baud_on_socket[] = { "--baud", "115200", NULL };
     run_offline(binary, baud_on_socket, image_path, NO_RESET,
                 "Option --baud requires a serial TTY on stdin\n", 2, true);
