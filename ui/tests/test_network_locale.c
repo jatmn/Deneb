@@ -559,8 +559,7 @@ int main(void)
     put("config/network", "installed\n");
     put("eth.txt", "ip=192.0.2.81\n");
     run_action(import_eth_cb, "New Ethernet 192.0.2.81");
-    fail_network_reload = true;
-    run_action(reset_eth_cb, "Ethernet saved. Network restart failed.");
+    DRIVE_VALUE(fail_network_reload, true, run_action(reset_eth_cb, "Ethernet saved. Network restart failed."));
     EXPECT_AFTER(read_store("config", "network", after), strstr(after, EXPECTED_ETH ".proto=dhcp\n"));
     assert(!eth_setup_is_static());
     fail_network_reload = false;
@@ -588,13 +587,11 @@ int main(void)
     put("eth.txt", "hostname=fixture\n");
 
     /* A failed restart after a successful commit is not a pending import. */
-    fail_network_restart = true;
-    run_action(import_wifi_cb, "WiFi saved. Network restart failed.");
+    DRIVE_VALUE(fail_network_restart, true, run_action(import_wifi_cb, "WiFi saved. Network restart failed."));
     run_action(import_eth_cb, "Ethernet saved. Network restart failed.");
     fail_network_restart = false;
 
-    worker_usb_result = NET_USB_CONFIG_NO_FILE;
-    run_action(import_wifi_cb, "New missing Wi-Fi file");
+    DRIVE_VALUE(worker_usb_result, NET_USB_CONFIG_NO_FILE, run_action(import_wifi_cb, "New missing Wi-Fi file"));
 
     /* Every failed read shows its own message, on the touchscreen thread. */
     FOR_FIXTURE_ROWS(i, failures, (static const struct { net_usb_config_result_t result; const char *key; }),

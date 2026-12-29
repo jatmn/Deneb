@@ -398,8 +398,7 @@ int main(int argc, char **argv)
     FOR_EACH_TEXT(bad_input, "T0:207/210\n", "T0:235.1/210\n", "T0:210/0\n",
             "T0:207.99/210\n", "T0:210/210.01\n", /* display rounding must not authorize a move */
             "T0:210\n", "T0:210/210x\n", "T0:nan/210\n", "T0:inf/210\n", "T0:bad\n") {
-        svc.status.head_t_set = 210;
-        measured("T0:210/210\n");
+        DRIVE_VALUE(svc.status.head_t_set, 210, measured("T0:210/210\n"));
         measured(bad_input);
         EXPECT_AFTER(check_panel_sample(false), action("unload", 210, 210) < 0 && !svc.gcode_queue_active);
     }
@@ -468,15 +467,13 @@ int main(int argc, char **argv)
         set_nozzle(tools, sizes[i][0]);
         EXPECT_RESULT(action("load", 210, 210), 0, !strcmp(svc.gcode_queue[3], sizes[i][1]));
         hold();
-        svc.material_drain_ms = 1;
-        drain();
+        DRIVE_VALUE(svc.material_drain_ms, 1, drain());
         EXPECT_AFTER(heat(), !action("feed", 210, 210) && !strcmp(svc.gcode_queue[3], sizes[i][2]));
         drain();
         measured("T0:210/210\n");
         /* Unloading does not press filament through the nozzle. */
         CHECK_THEN(!action("unload", 210, 210) && !strcmp(svc.gcode_queue[3], "G1 E-360 F300"), hold());
-        svc.material_drain_ms = 1;
-        drain();
+        DRIVE_VALUE(svc.material_drain_ms, 1, drain());
         measured("T0:210/210\n");
     }
     AFTER_OK(action("load", 210, 210), svc.status.material_sample_ms -= DENEB_STATUS_STALE_MS);

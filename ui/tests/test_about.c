@@ -58,8 +58,7 @@ static void check_id(const char *id, bool expect_code)
     ABOUT_CARD(page, card, 1);
     EXPECT_LABEL(lv_obj_get_child(card, 1), id, lv_obj_get_child_count(card) == (expect_code ? 6 : 5));
     if (expect_code) {
-        lv_obj_t *frame = lv_obj_get_child(card, 2);
-        lv_obj_t *qr = lv_obj_get_child(frame, 0);
+        WITH_WIDGET(frame, lv_obj_get_child(card, 2), qr, 0);
         assert(lv_obj_check_type(qr, &lv_qrcode_class) && lv_qrcode_is_render_valid(qr));
         lv_obj_scroll_to_view_recursive(frame, LV_ANIM_OFF);
         lv_refr_now(NULL);
@@ -81,8 +80,7 @@ static void check(const char *content, const char *prefix)
         put_text(DENEB_OS_RELEASE, "wx", content);
     ABOUT_CARD(page, card, 0);
     lv_obj_t *title = lv_obj_get_child(card, 0);
-    lv_obj_t *name = lv_obj_get_child(title, 0);
-    lv_obj_t *revision = lv_obj_get_child(title, 1);
+    WIDGET_PAIR(title, name, 0, revision, 1);
     EXPECT_LABEL(name, "Deneb RAM", label_reads(revision, DENEB_VERSION));
     /* A complete label string can still scroll through a clipped viewport. */
     lv_point_t size;
@@ -97,7 +95,7 @@ static void check(const char *content, const char *prefix)
     char kernel[25], expected[80];
     FIXTURE_OUTPUT(struct utsname os, !uname(&os) && sscanf(os.release, "%24[0-9.]", kernel) == 1);
     EXPECT_AFTER(snprintf(expected, sizeof(expected), "%s%s", prefix, kernel), !strcmp(platform, expected));
-    assert(!strstr(platform, "Stock") && !strstr(platform, "extra"));
+    REJECT_FRAGMENTS(platform, "Stock", "extra");
     EXPECT_TEXT_EQ(lv_label_get_text(lv_obj_get_child(card, 3)), locale_get("about.description"));
     destroy_page(&screen_about, page);
     EXPECT_WHEN(content, !unlink(DENEB_OS_RELEASE));

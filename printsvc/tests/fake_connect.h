@@ -82,14 +82,8 @@ typedef struct {
 
 static long long fake_now_ms = 100000;
 
-WRAP_HOST_CALL(int, clock_gettime, clockid_t clock, struct timespec *now)
-{
-    if (clock != CLOCK_MONOTONIC)
-        return __real_clock_gettime(clock, now);
-    *now = (struct timespec){.tv_sec = fake_now_ms / 1000,
-                             .tv_nsec = fake_now_ms % 1000 * 1000000};
-    return 0;
-}
+WRAP_RESPONSE(int, clock_gettime, (clockid_t clock, struct timespec *now),
+    clock == CLOCK_MONOTONIC ? reply_clock_ms(now, fake_now_ms) : __real_clock_gettime(clock, now))
 
 /* Connect reads exponents too, but no hexadecimal numbers. */
 static double fake_number(const char *text)
@@ -459,8 +453,7 @@ static void fake_serve(fake_connect_t *f)
             break;
         if (f->busy_until) {
             f->busy_until = 0;
-            f->heard_ms = fake_now_ms;
-            fake_write(f, f->held);
+            DRIVE_VALUE(f->heard_ms, fake_now_ms, fake_write(f, f->held));
         }
         if (f->read == f->len)
             break;

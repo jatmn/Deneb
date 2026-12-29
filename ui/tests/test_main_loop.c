@@ -209,13 +209,8 @@ CHECKED_RESPONSE(bool, notice_screen_close_if_cleared, (void),
 
 COUNTED_RESPONSE(bool, notice_screen_pending, (void), notice_checks, notice_waiting)
 
-int test_clock_gettime(clockid_t id, struct timespec *ts)
-{
-    assert(id == CLOCK_MONOTONIC);
-    ts->tv_sec = (time_t)(now_ms / 1000);
-    ts->tv_nsec = (long)(now_ms % 1000) * 1000000;
-    return 0;
-}
+STUB_RESPONSE(int, test_clock_gettime, (clockid_t id, struct timespec *ts),
+    FIXTURE_REPLY(id == CLOCK_MONOTONIC, reply_clock_ms(ts, now_ms)))
 
 /* The stall observer. The loop reports to it only while it runs. */
 static bool watching;
@@ -368,8 +363,7 @@ int main(void)
 
     /* A visible notice gets a dismissal check when no conflict takes priority. */
     reset_fixture(4000, 50, LV_NO_TIMER_READY, 0);
-    notice_prompts = 1;
-    EXPECT_LOOP(cleared && !notice_checks && !conflict_prompts);
+    DRIVE_VALUE(notice_prompts, 1, EXPECT_LOOP(cleared && !notice_checks && !conflict_prompts));
 
     /* A busy card at startup is tried again a second later, until there is
      * an answer or no attempt is left. */
@@ -391,8 +385,7 @@ int main(void)
     card_retries = 5;
     card = DENEB_SD_UNKNOWN;
     card_attempts = 0;
-    card_slow = true;
-    EXPECT_LOOP(status_polls == 21 && conflict_checks == 2);
+    DRIVE_VALUE(card_slow, true, EXPECT_LOOP(status_polls == 21 && conflict_checks == 2));
     assert(!card_worker && card_attempts == 1 && card_retries == 4);
     card_slow = false;
     reset_fixture(4000, 50, LV_NO_TIMER_READY, 0);
@@ -441,8 +434,7 @@ int main(void)
         panel.connected = i != 0;
         panel.has_error = i == 1;
         notice_waiting = i == 2;
-        startup_sound = true;
-        EXPECT_LOOP(chimes == (i == 4));
+        DRIVE_VALUE(startup_sound, true, EXPECT_LOOP(chimes == (i == 4)));
     }
     assert(!startup_sound);
     assert(write(pfd[1], "t", 1) == 1);
@@ -456,8 +448,7 @@ int main(void)
     /* Event-driven mode also wakes immediately from poll() on readable ZMQ status fd. */
     assert(write(pfd[1], "z", 1) == 1);
     reset_fixture(6000, 5000, LV_NO_TIMER_READY, 0);
-    test_zmq_fd = pfd[0];
-    EXPECT_LOOP(status_polls == 2 && sleeps == 0);
+    DRIVE_VALUE(test_zmq_fd, pfd[0], EXPECT_LOOP(status_polls == 2 && sleeps == 0));
 
     /* First connected report 50 ms after the initial prompt check.
      * Interrupted print, pending conflict, a busy report followed by an

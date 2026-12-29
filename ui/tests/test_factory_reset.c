@@ -210,15 +210,13 @@ static void check_no_erase_before_confirmation(void)
 static void check_exclusions(void)
 {
     /* A print or a pending Stop refuses the prompt and any hold. */
-    printing = true;
-    open_reset(0);
+    DRIVE_VALUE(printing, true, open_reset(0));
     send_click(dialog.confirm);
     send_click(dialog.cancel);
     int depth = screen_mgr_depth();
     EXPECT_SCREEN(hold_and_release(6100), screen_mgr_depth() == depth);
     printing = false;
-    stopping = true;
-    open_reset(0);
+    DRIVE_VALUE(stopping, true, open_reset(0));
     send_click(dialog.cancel);
     stopping = false;
 
@@ -234,8 +232,7 @@ static void check_exclusions(void)
     send_click(dialog.cancel);
 
     /* A changed or unaccepted card has no token. */
-    card_state = DENEB_SD_CHANGED;
-    open_reset(0);
+    DRIVE_VALUE(card_state, DENEB_SD_CHANGED, open_reset(0));
     send_click(dialog.cancel);
     card_state = DENEB_SD_READY;
     assert_untouched();
@@ -305,8 +302,7 @@ static void check_guard_failure(void)
 static void check_ui_crash(void)
 {
     FIXTURE_CHILD(child) {
-        crash_in_controller = true;
-        screen_mgr_push(&screen_factory_reset);
+        DRIVE_VALUE(crash_in_controller, true, screen_mgr_push(&screen_factory_reset));
         send_click(dialog.confirm);
         _exit(1);
     }
@@ -328,8 +324,7 @@ static void check_ui_crash(void)
  * changed, and the lock stays held until the restart. */
 static void check_failed_controller_step(void)
 {
-    controller_works = false;
-    screen_mgr_push(&screen_factory_reset);
+    DRIVE_VALUE(controller_works, false, screen_mgr_push(&screen_factory_reset));
     EXPECT_CLICK(dialog.confirm, dialog.lock >= 0 && controller_applied == 1);
     assert(label_reads(dialog.status, locale_get("reset.incomplete")));
     assert(!exists("ssh-running") && !exists("ssh-enabled"));

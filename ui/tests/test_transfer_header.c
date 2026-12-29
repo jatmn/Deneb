@@ -26,8 +26,7 @@ int main(int argc, char **argv)
     AFTER_OK(locale_init("en"), open_test_screen(&home));
     screen_mgr_push(&status);
     lv_obj_t *bar = lv_obj_get_child(lv_screen_active(), 0);
-    lv_obj_t *back = lv_obj_get_child(bar, 0);
-    lv_obj_t *title = lv_obj_get_child(bar, 1);
+    WIDGET_PAIR(bar, back, 0, title, 1);
 
     const char *keys[] = {NULL, "digital_factory.receiving", "digital_factory.receive_failed",
                           "digital_factory.check_jobs"};

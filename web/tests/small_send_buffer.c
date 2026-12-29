@@ -43,8 +43,7 @@ WRAP_HOST_CALL(int, clock_gettime, clockid_t id, struct timespec *now)
     long ms;
     require_fixture(fscanf(file, "%ld", &ms) == 1);
     fclose(file);
-    *now = (struct timespec){ .tv_sec = ms / 1000, .tv_nsec = ms % 1000 * 1000000 };
-    return 0;
+    return reply_clock_ms(now, ms);
 }
 
 /* A file replaces the host's interfaces. Each line has a name, hexadecimal

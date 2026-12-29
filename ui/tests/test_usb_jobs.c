@@ -129,8 +129,7 @@ static void check_list(void)
     request(SAVE, "no-id\ngear.gcode", 4);
     char too_long[132] = "0\n";
     memset(too_long + 2, 'a', 128);
-    too_long[130] = 0;
-    request(LIST, too_long, 4);
+    DRIVE_VALUE(too_long[130], 0, request(LIST, too_long, 4));
     put("usb/wifi.json", "secret");
     put("usb/notes.txt", "private");
     put("usb/.private.gcode", "private");
@@ -159,10 +158,8 @@ static void check_list(void)
         "usb/home_and_center_head.ufp")
         put(lens[i], "G1 X1\n");
     expect_full_page("\"name\":", false);
-    assert(strstr(reply, "\"name\":\"Macro Lens Cap.ufp\"") &&
-           strstr(reply, "\"name\":\"Macro Lens Cap.gcode\"") &&
-           !strstr(reply, "buildplate") && !strstr(reply, "BUILDPLATE") &&
-           !strstr(reply, "home_and"));
+    EXPECT_FRAGMENTS(reply, "\"name\":\"Macro Lens Cap.ufp\"", "\"name\":\"Macro Lens Cap.gcode\"");
+    REJECT_FRAGMENTS(reply, "buildplate", "BUILDPLATE", "home_and");
     EXPECT_TABLE(i, lens, !unlink(lens[i]));
 
     for (int i = 0; i < 9; ++i) {

@@ -108,13 +108,10 @@ static void check_files(void)
     int writer = open(DENEB_PRINT_JOB_SPOOL_NAME, O_RDONLY | O_DIRECTORY);
     CHECK_THEN(writer >= 0 && flock(writer, LOCK_EX | LOCK_NB), inspect(resp.file_request, 503));
     EXPECT_AFTER(api_print_job_release_upload(&saved), !flock(writer, LOCK_EX | LOCK_NB) && !close(writer));
-    during_read = READ_ERROR;
-    inspect(resp.file_request, 503);
-    during_read = LOST_APPROVAL;
-    inspect(resp.file_request, 409);
+    DRIVE_VALUE(during_read, READ_ERROR, inspect(resp.file_request, 503));
+    DRIVE_VALUE(during_read, LOST_APPROVAL, inspect(resp.file_request, 409));
     approved = true;
-    during_read = SPOOL_REPLACED;
-    inspect(resp.file_request, 409);
+    DRIVE_VALUE(during_read, SPOOL_REPLACED, inspect(resp.file_request, 409));
     EXPECT_RESULT(rmdir(DENEB_PRINT_JOB_SPOOL_NAME), 0, !rename("old-spool", DENEB_PRINT_JOB_SPOOL_NAME));
     during_read = NORMAL;
     assert(!access(path, F_OK));
@@ -195,7 +192,7 @@ static void check_diagnostics(void)
     assert(resp.admin_action == ADMIN_DIAGNOSTICS && !resp.body && !acquisitions);
     live.flow_sent = 42;
     EXPECT_AFTER(read_diagnostics(&resp), resp.status_code == 200 && acquisitions == 1 && volume < 0);
-    assert(strstr(resp.body, "\"sent\":41,") && strstr(resp.body, "\"log\":[\n\"t1 log_open\"\n]}\n"));
+    EXPECT_FRAGMENTS(resp.body, "\"sent\":41,", "\"log\":[\n\"t1 log_open\"\n]}\n");
     free(resp.body);
     assert(!unlink(DENEB_SD_LOG_DIR "/" DENEB_SD_LOG_NAME) && !rmdir(DENEB_SD_LOG_DIR));
     assert(!chdir("..") && !rmdir(root));

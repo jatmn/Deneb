@@ -21,8 +21,7 @@ WRAP_HOST_CALL(int, system, const char *command)
     EXPECT_FLAG(bridge_is_busy(), true, !strstr(command, " enable") && !strstr(command, " start"));
     assert(!strstr(command, "deneb-df-pair-request"));
     if (strstr(command, "/usr/bin/deneb-api digital-factory connect ")) {
-        assert(!strstr(command, "uci") && !strstr(command, "/etc/init.d/"));
-        assert(!strstr(command, "digital-factory disconnect "));
+        REJECT_FRAGMENTS(command, "uci", "/etc/init.d/", "digital-factory disconnect ");
         manual_commands++;
         if (run_worker) {
             /* Run the real worker and lock trap, substituting only the local
@@ -133,8 +132,7 @@ static void check_connect_timeout(void)
     send_click(connect_button);
     EXPECT_AFTER(refresh_status(), label_reads(status_label, "Request unconfirmed"));
     run_worker = false;
-    launch_result = 0;
-    send_click(disconnect_button);
+    DRIVE_VALUE(launch_result, 0, send_click(disconnect_button));
     EXPECT_CLICK(confirm_button, bridge_is_busy());
     write_file(DF_STATUS_FILE, "state=disconnected\n");
     assert(!rmdir(DF_LOCK_DIR));
@@ -226,8 +224,7 @@ int main(int argc, char **argv)
     lv_obj_update_layout(df_screen);
     int32_t original_y = lv_obj_get_y(disconnect_button);
     send_click(disconnect_button);
-    tick = 9000;
-    screen_digital_factory.refresh();
+    DRIVE_VALUE(tick, 9000, screen_digital_factory.refresh());
     EXPECT_AFTER(lv_obj_update_layout(df_screen),
         label_reads(status_label, locale_get("digital_factory.confirm_disconnect")));
     assert(lv_obj_is_visible(cancel_button) && lv_obj_is_visible(confirm_button));
@@ -292,8 +289,7 @@ int main(int argc, char **argv)
     /* A shell launch failure cannot strand a lock or a pending status. */
     write_live_report();
     expect_status(29000, false, true, locale_get("digital_factory.status_connected"), 8);
-    launch_result = -1;
-    send_click(disconnect_button);
+    DRIVE_VALUE(launch_result, -1, send_click(disconnect_button));
     EXPECT_CLICK(confirm_button, manual_commands == 4 && !bridge_is_busy());
     assert(label_reads(status_label, locale_get("digital_factory.status_disconnect_failed")));
     EXPECT_AFTER(refresh_status(), !lv_obj_is_disabled(connect_button));

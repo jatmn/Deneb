@@ -149,8 +149,7 @@ int main(int argc, char **argv)
     /* A code is of no use while the Web pages are off. */
     STEP_WHILE(2000, !says("admin.card_missing"), tick());
     assert(says("admin.card_missing") && lv_obj_is_disabled(button("admin.pair")));
-    pages = 1;
-    tap("admin.refresh");
+    DRIVE_VALUE(pages, 1, tap("admin.refresh"));
     STEP_WHILE(2000, lv_obj_is_disabled(button("admin.pair")), tick());
     switch_pages("admin.on", false);
     switch_pages("admin.on", true);
@@ -192,8 +191,7 @@ int main(int argc, char **argv)
 
     /* A code that arrives after the page has closed stays off the screen. */
     hold = true;
-    creating = false;
-    tap("admin.pair");
+    DRIVE_VALUE(creating, false, tap("admin.pair"));
     SLEEP_WHILE(!creating, 1000);
     screen_mgr_pop();
     hold = false;

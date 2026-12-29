@@ -232,8 +232,7 @@ static void check_deneb(void)
     signed_update("ultimaker_um2-connect", "ultimaker,um2-connect", "1.10.0", "2022.4.4");
     blob.size -= 10;
     store_and_expect("truncated.deneb", INSTALL_FILE_UNKNOWN, INSTALL_FILE_UNKNOWN);
-    blob.size = 79;
-    store_and_expect("short.deneb", INSTALL_FILE_UNKNOWN, INSTALL_FILE_UNKNOWN);
+    DRIVE_VALUE(blob.size, 79, store_and_expect("short.deneb", INSTALL_FILE_UNKNOWN, INSTALL_FILE_UNKNOWN));
 
     /* Oversized: larger than the firmware partition. Only the trailer is read. */
     signed_update("ultimaker_um2-connect", "ultimaker,um2-connect", "1.10.0", "2022.4.4");
@@ -430,8 +429,7 @@ static void check_packages(void)
     tar_member("big.bin", '0', 4096, false, false);
     tar_member("update.sh", '0', 10, false, false);
     tar_end();
-    blob.size = 1024;
-    store_and_expect("truncated.deneb", INSTALL_FILE_UNKNOWN, INSTALL_FILE_UNKNOWN);
+    DRIVE_VALUE(blob.size, 1024, store_and_expect("truncated.deneb", INSTALL_FILE_UNKNOWN, INSTALL_FILE_UNKNOWN));
 }
 
 static void check_unknown(void)

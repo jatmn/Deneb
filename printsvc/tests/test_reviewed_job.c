@@ -279,8 +279,7 @@ static void check_file_refusal(const char *job)
     svc.status.error = deneb_error_make(DENEB_ERROR_COMMAND, svc.status.error.detail);
     acknowledge(id, DENEB_COMMAND_STALE);
     assert(!observe().file_refusal_id && svc.status.error.code == DENEB_ERROR_COMMAND);
-    fail_start = 1;
-    refuse(job);
+    DRIVE_VALUE(fail_start, 1, refuse(job));
     EXPECT_AFTER(fail_start = 0, !observe().file_refusal_id && svc.status.error.code == DENEB_ERROR_STORAGE);
     EXPECT_AFTER(acknowledge(id, DENEB_COMMAND_STALE), svc.status.error.code == DENEB_ERROR_STORAGE);
 }
@@ -372,8 +371,7 @@ static void check_queued_upload(void)
 {
     FIXTURE_PENDING_JOB(upload, "sample.gcode");
     strcpy(upload.uuid, "86ab818f-15e4-42e8-9dc7-16e18d2c2880");
-    upload.tracker = 42;
-    check_upload_fields(&upload);
+    DRIVE_VALUE(upload.tracker, 42, check_upload_fields(&upload));
     deneb_start_attempt_t attempt;
     /* A Connect quick stop split across reads must reject the entire
      * job, even after the submitter received its checking reply. */
@@ -441,8 +439,7 @@ static void check_queued_upload(void)
     deneb_pending_job_t other = upload;
     strcpy(other.path, "other.gcode");
     dispatch_upload(&other, start.attempt, "invalid or expired queue start");
-    fail_start = 1;
-    dispatch_upload(&upload, start.attempt, "cannot start print file check");
+    DRIVE_VALUE(fail_start, 1, dispatch_upload(&upload, start.attempt, "cannot start print file check"));
     CHECK_THEN(published_start_allowed(&svc.status), fail_start = 0);
     dispatch_upload(&upload, start.attempt, "invalid or expired queue start");
     EXPECT_AFTER(deneb_pending_job_file_release_claim(fd, &start), !close(fd));
@@ -506,8 +503,7 @@ static void check_queued_upload(void)
         deneb_gcode_stream_close(&svc.job_stream);
         EXPECT_AFTER(svc.finish_cleanup_pending = DENEB_FINISH_MOVE, deneb_job_control_poll_finish_cleanup(&svc) == 1);
         if (!busy) {
-            fail_digest_read = 1;
-            deneb_print_service_poll_job(&svc);
+            DRIVE_VALUE(fail_digest_read, 1, deneb_print_service_poll_job(&svc));
             assert(!fail_digest_read && svc.upload.attempt.high && svc.upload_cleanup_warned);
             assert(deneb_pending_job_file_has_pending_default());
         }
@@ -606,8 +602,7 @@ static void check_thumbnails(void)
     assert(!extracts && fixture_missing(active));
 
     EXPECT_AFTER(long_fixture("G1 X3\n"), !rename("sample.gcode", "sample.ufp"));
-    block_decode = 1;
-    EXPECT_RESULT(pipe(stalled), 0, !IPC_REPLY(&svc, job, reply));
+    DRIVE_VALUE(block_decode, 1, EXPECT_RESULT(pipe(stalled), 0, !IPC_REPLY(&svc, job, reply)));
     assert(!pthread_mutex_lock(&lock));
     EXPECT_AFTER(WAIT_WHILE_LOCKED(lock, gate, !extracts), svc.job_check && !access(staged, F_OK));
     EXPECT_ACCEPTED(&svc, "ABORT<{}", reply, !svc.job_active && fixture_missing(active));
@@ -779,8 +774,7 @@ static void check_admission(void)
     EXPECT_AFTER(svc.job_policy_dir = settings, deneb_set_reject_job_warnings(true) && deneb_reject_job_warnings() == 1);
     put("sample.gcode", "; private\nM104 S175\nG28\nM204 S600\n");
     review_sample(frame);
-    hold_deadline = 1;
-    expect_refusal(frame, "job policy refused G28 on line 3");
+    DRIVE_VALUE(hold_deadline, 1, expect_refusal(frame, "job policy refused G28 on line 3"));
     check_file_refusal(frame);
     hold_deadline = 0;
     assert(!svc.status.job_warning[0] && !svc.heater_wait.active && !svc.flow.sent_count);
@@ -1069,8 +1063,7 @@ int main(void)
     assert(deneb_command_format_reviewed_job("sample.gcode", token, frame, sizeof(frame)) > 0);
     refuse("REVIEWED_JOB<{\"file\":\"sample.gcode\"}");
     refuse("REVIEWED_JOB<{\"file\":\"sample.gcode\",\"review\":\"invalid\"}");
-    mask_times = 1;
-    fixture(2);
+    DRIVE_VALUE(mask_times, 1, fixture(2));
     refuse(frame); /* Same inode, size and timestamps. */
     AFTER_OK(rename("sample.gcode", "old.gcode"), fixture(1));
     refuse(frame); /* New regular file with identical bytes. */

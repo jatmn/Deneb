@@ -163,8 +163,7 @@ static void check_late_wake(int64_t delay, int64_t rise, int pulses)
     lag = delay;
     lag_wait = 2;
     logging = true;
-    now = start;
-    play(SOUND_SLIDER);
+    DRIVE_VALUE(now, start, play(SOUND_SLIDER));
     logging = false;
     lag_wait = 0;
     assert(edges == 2 * pulses && !high && closed == released + 1 && releases == closed);
@@ -182,11 +181,9 @@ static void check_startup(void)
     assert(touch_sound_claim_startup() && !touch_sound_claim_startup());
     for (int i = -1; i <= 0; ++i) {
         setting = i;
-        startup = 1;
-        play(SOUND_STARTUP);
+        DRIVE_VALUE(startup, 1, play(SOUND_STARTUP));
         setting = 1;
-        startup = i;
-        play(SOUND_STARTUP);
+        DRIVE_VALUE(startup, i, play(SOUND_STARTUP));
     }
     assert(!boards);
     measuring = true;

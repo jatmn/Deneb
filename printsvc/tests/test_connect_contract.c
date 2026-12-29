@@ -229,8 +229,7 @@ static void check_flow(void)
     CHECK(deneb_flow_inflight(&flow) == 9);
     /* Before the first answer it is always the same one. */
     deneb_flow_init(&flow);
-    flow.unsynced = 1;
-    CHECK(deneb_flow_prepare_check(&flow, a, sizeof(a), &n) == 0);
+    DRIVE_VALUE(flow.unsynced, 1, CHECK(deneb_flow_prepare_check(&flow, a, sizeof(a), &n) == 0));
     CHECK(deneb_flow_prepare_check(&flow, b, sizeof(b), &m) == 0);
     CHECK(n == m && !memcmp(a, b, n) && deneb_flow_inflight(&flow) == 1);
     deneb_flow_cancel_inflight(&flow);

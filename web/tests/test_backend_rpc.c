@@ -112,8 +112,7 @@ static void test_preview_lifetime(void *pub)
     strcpy(image->uuid, uuid);
     strcpy(image->path, "spool/model.gcode");
     strcpy(image->source, "Cura");
-    image->tracker = 7;
-    publish_preview(image);
+    DRIVE_VALUE(image->tracker, 7, publish_preview(image));
     put_format(DENEB_PENDING_JOB_PATH, "w",
                "[{\"deneb_tracker\":7,\"uuid\":\"%s\",\"path\":\"%s\"}]", uuid, image->path);
     expect_preview(uuid, true);
@@ -425,9 +424,9 @@ static void test_plate_removal(void *pub)
     assert(job.created_at == started && job.time_elapsed == 120 && job.started);
     FIXTURE_OUTPUT(char json[2048], deneb_print_job_summary_format_cluster_active_response(
         &job, "printer", "2026-01-01T00:00:00Z", json, sizeof(json)) > 0);
-    assert(strstr(json, "\"status\":\"wait_cleanup\"") && strstr(json, "fixture.gcode"));
-    assert(strstr(json, "11111111-2222-4333-8aaa-bbbbbbbbbbbb") && strstr(json, "cloud-a"));
-    assert(!strstr(json, "plateId") && !strstr(json, "987654321"));
+    EXPECT_FRAGMENTS(json, "\"status\":\"wait_cleanup\"", "fixture.gcode",
+        "11111111-2222-4333-8aaa-bbbbbbbbbbbb", "cloud-a");
+    REJECT_FRAGMENTS(json, "plateId", "987654321");
     EXPECT_AFTER(expire_status(), !backend_zmq_get_cleanup_job(&job));
     assert(!strcmp(backend_zmq_get_client_status_label(), "offline"));
     EXPECT_AFTER(publish_until(pub, complete, DENEB_MANUAL_COMPLETE), backend_zmq_get_cleanup_job(&job));
@@ -558,8 +557,8 @@ static void test_missing_readings(void *pub, uint64_t *previous)
         READ_STATUS_SNAPSHOT(response);
         response.profile.nozzle_id = "0.4";
         assert(deneb_printer_status_response_format_um_root(&response, rest, sizeof(rest)) > 0);
-        assert(strstr(rest, "\"bed\":{\"temperature\":{\"current\":0.0,"));
-        assert(strstr(rest, "\"hotend\":{\"id\":\"0.4\",\"serial\":\"\",\"temperature\":{\"current\":0.0,"));
+        EXPECT_FRAGMENTS(rest, "\"bed\":{\"temperature\":{\"current\":0.0,",
+            "\"hotend\":{\"id\":\"0.4\",\"serial\":\"\",\"temperature\":{\"current\":0.0,");
         expect_missing_flags(next_event(previous, __func__), nozzle, bed);
         expect_missing_flags(rest, nozzle, bed);
         expect_part_routes(nozzle, bed);
@@ -645,15 +644,15 @@ static void test_long_status_event(void *pub, uint64_t *previous)
     assert(strstr(json, "\"controller_identity\":\"complete\","));
 
     /* Escaped diagnostics and both missing flags must fit the REST fallback. */
-    assert(strstr(json, "\"diagnostics\":{\"error_key\":\"controller_unavailable\""));
-    assert(strstr(json, "\"error_category\":\"serial\""));
+    EXPECT_FRAGMENTS(json, "\"diagnostics\":{\"error_key\":\"controller_unavailable\"",
+        "\"error_category\":\"serial\"");
     expect_string(json, "error_detail", 128, filename);
     READ_STATUS_SNAPSHOT(response);
     response.profile.material_guid = DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID;
     char rest[DENEB_PRINTER_ROOT_CAP];
     int bytes = deneb_printer_status_response_format_um_root(&response, rest, sizeof(rest));
     assert(bytes >= 2048 && (size_t)bytes == strlen(rest));
-    assert(strstr(rest, "\"nozzle_temp_missing\":true,") && strstr(rest, "\"bed_temp_missing\":true,"));
+    EXPECT_FRAGMENTS(rest, "\"nozzle_temp_missing\":true,", "\"bed_temp_missing\":true,");
     expect_string(rest, "error_detail", 128, filename);
     expect_string(rest, "flow_last_response", 128, filename);
     assert(strstr(rest, "\"controller_identity\":\"complete\","));
@@ -782,9 +781,8 @@ static void test_worst_case_status_event(void)
     if (strstr(event, "\"job_warning\"")) {
         expect_string(event + strlen("data: "), "job_warning", sizeof(state.job_warning), state.job_warning);
     }
-    assert(strstr(event, "\"controller_identity\":\"complete\","));
-    assert(strstr(event, "\"history_revision\":4294967295,"));
-    assert(strstr(event, "\"job_run\":\"18446744073709551615\","));
+    EXPECT_FRAGMENTS(event, "\"controller_identity\":\"complete\",", "\"history_revision\":4294967295,",
+        "\"job_run\":\"18446744073709551615\",");
     deneb_printer_status_response_t response;
     EXPECT_AFTER(backend_zmq_get_printer_status_response(&response), response.history_revision == UINT_MAX);
     history_revision = 0;

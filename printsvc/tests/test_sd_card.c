@@ -431,8 +431,7 @@ static void check_scan(void)
     assert(!ftruncate(fd, 512) && !close(fd));
     AFTER_OK(mkdir("./scan", 0700), put("./scan/dev", "179:0"));
     int dir = checked_fd(open("./scan", O_DIRECTORY | O_RDONLY));
-    fake_disk = 1;
-    check_marker_exit();
+    DRIVE_VALUE(fake_disk, 1, check_marker_exit());
     FIXTURE_RESULT(deneb_sd_state_t state, check_blank(dir, 1), state == DENEB_SD_EMPTY);
     deneb_sd_info_t info = {.sectors = 7812500};
     FIXTURE_OUTPUT(deneb_sd_layout_t layout, deneb_sd_preview(state, &info, &layout));

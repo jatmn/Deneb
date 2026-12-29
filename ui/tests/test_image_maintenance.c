@@ -308,9 +308,8 @@ static void check_refusals(void)
     lv_obj_t *card = lv_obj_get_child(visible(), 0);
     lv_obj_t *warning = lv_obj_get_child(lv_obj_get_child(card, 0), 0);
     const char *scope = lv_label_get_text(warning);
-    assert(strstr(scope, "settings") && strstr(scope, "passwords") && strstr(scope, "SD card"));
-    assert(strstr(scope, "print files") && strstr(scope, "print history") &&
-           strstr(scope, "material catalog") && strstr(scope, "logs"));
+    EXPECT_FRAGMENTS(scope, "settings", "passwords", "SD card", "print files", "print history",
+        "material catalog", "logs");
     assert(lv_color_eq(lv_obj_get_style_text_color(warning, 0), lv_color_hex(UI_COLOR_DANGER)));
     EXPECT_LAYOUT(card, !lv_obj_get_scroll_bottom(card) && lv_obj_get_y2(card) < lv_obj_get_y(dialog.status));
     assert(lv_obj_get_y2(dialog.status) < lv_obj_get_y(lv_obj_get_parent(dialog.confirm)));
@@ -368,8 +367,7 @@ static void simulate_power_cycle(void)
 
 static void check_interrupted_reset(int step)
 {
-    fail_at = step;
-    screen_mgr_push(&screen_factory_reset);
+    DRIVE_VALUE(fail_at, step, screen_mgr_push(&screen_factory_reset));
     EXPECT_CLICK(dialog.confirm, (int)next_step == step + 1);
     check_reset_locked("reset.incomplete");
 

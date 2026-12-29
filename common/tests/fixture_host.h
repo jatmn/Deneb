@@ -14,6 +14,7 @@
 #include <stdarg.h>
 #include <stdatomic.h>
 #include <stdbool.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -84,6 +85,13 @@ static inline double fixture_sample(void)
     { \
         return (condition) ? EAGAIN : __real_pthread_create(thread, attr, start, arg); \
     }
+
+/* A simulated clock read returns zero, with the subsecond part in ns. */
+static inline int reply_clock_ms(struct timespec *out, int64_t ms)
+{
+    *out = (struct timespec){.tv_sec = ms / 1000, .tv_nsec = ms % 1000 * 1000000};
+    return 0;
+}
 
 /* Override one clock at whole-second precision. Keep other clocks and
  * the callers' real deadlines running while the simulation is paused. */
@@ -205,6 +213,17 @@ static inline double fixture_sample(void)
 /* Host callbacks keep the full interface even when the stub needs only part. */
 #define STUB_UNUSED __attribute__((unused))
 
+/* Inject a numeric test input before the action that uses it. Check the
+ * assignment result, not a second read of a field a worker can consume.
+ * For example a narrow fake clock must not silently wrap a deadline. */
+#define DRIVE_VALUE(field, value, event) do { \
+    const __typeof__(value) requested_ = (value); \
+    const long double applied_ = ((field) = requested_); \
+    FAIL_FIXTURE_IF(applied_ != (long double)requested_, \
+                    "%s received %Lg instead of %Lg before %s\n", #field, applied_, (long double)requested_, #event); \
+    event; \
+} while (0)
+
 /* Deliver one simulated input before the event that consumes it. Pass this
  * step to EXPECT_AFTER, EXPECT_SCREEN or EXPECT_MOTION so that their failure
  * reports identify the injected field and value as well as the event. */
@@ -262,6 +281,17 @@ static inline double fixture_sample(void)
 
 /* Report the observed flag when a related field disagrees. */
 #define EXPECT_FLAG(flag, expected, effect) EXPECT_RESULT(!!(flag), (expected), (effect))
+
+/* Check each field independently. Report the exact expectation even for
+ * replies with dozens of fields. Use literal fragments or stable buffers. */
+#define CHECK_FRAGMENTS(text, present, ...) do { \
+    const char *fixture_text_ = (text); \
+    FOR_EACH_TEXT(fragment_, __VA_ARGS__) \
+        FAIL_FIXTURE_IF(!!strstr(fixture_text_, fragment_) != (present), \
+                        "%s %s in %s\n", (present) ? "missing" : "unexpected", fragment_, fixture_text_); \
+} while (0)
+#define EXPECT_FRAGMENTS(text, ...) CHECK_FRAGMENTS(text, true, __VA_ARGS__)
+#define REJECT_FRAGMENTS(text, ...) CHECK_FRAGMENTS(text, false, __VA_ARGS__)
 
 /* Locate the first wrong byte without dumping the reply or reading a
  * buffer again after a subsequent operation might have changed it. */

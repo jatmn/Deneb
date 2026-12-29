@@ -505,8 +505,7 @@ static void select_during_pause(void)
 {
     wait_for_files();
     /* The page only picks a file. Status has the controls of the print. */
-    observed.is_paused = true;
-    click("match.gcode");
+    DRIVE_VALUE(observed.is_paused, true, click("match.gcode"));
     EXPECT_SCREEN(screen_print.refresh(), label_reads(preview_label, "match.gcode"));
     FOR_EACH_TEXT(other, "print.pause", "print.resume", "print.stop", "menu.material")
         assert(!shown(locale_get(other)));
@@ -573,14 +572,12 @@ static void check_ended_start(void)
      * one that was already on record when Start was tapped. */
     FOR_FIXTURE_ROWS(i, refusals, (static const struct { uint64_t previous, reported; }), {0, 0}, {0, 7}, {7, 8}) {
         observed.has_error = refusals[i].previous != 0;
-        observed.file_refusal_id = refusals[i].previous;
-        start_covered();
+        DRIVE_VALUE(observed.file_refusal_id, refusals[i].previous, start_covered());
         if (refusals[i].previous) {
             EXPECT_SCREEN(refresh_page(), names_start());
         }
         observed.has_error = true;
-        observed.file_refusal_id = refusals[i].reported;
-        refresh_page();
+        DRIVE_VALUE(observed.file_refusal_id, refusals[i].reported, refresh_page());
         observed = idle;
         return_to_print(false);
     }
@@ -607,8 +604,7 @@ static void check_ended_start(void)
     /* A later message is about something else, so it stays. */
     start_covered();
     lv_label_set_text(status_msg, locale_get("print.ready"));
-    observed.has_error = true;
-    refresh_page();
+    DRIVE_VALUE(observed.has_error, true, refresh_page());
     EXPECT_SCREEN(INPUT_STEP(observed, idle, return_to_print(false)), shown(locale_get("print.ready")));
 
     /* The service refuses the file at once. Its own page says why, so nothing
@@ -648,8 +644,7 @@ static void check_ended_start(void)
 
     /* An earlier error counts again only after a report without it. */
     for (int cleared = 0; cleared <= 1; ++cleared) {
-        observed.has_error = true;
-        start_file("match.gcode");
+        DRIVE_VALUE(observed.has_error, true, start_file("match.gcode"));
         EXPECT_SCREEN_OVERRIDE(observed.has_error, !cleared, cleared, refresh_page(), names_start());
         EXPECT_INPUT(observed.is_printing, !cleared, refresh_page(), showing(cleared ? "menu.print" : "menu.status"));
         assert(!cleared || !shown(starting));
@@ -1426,8 +1421,7 @@ static void check_pages(const char *dir)
     /* A hint left behind an open review still follows the printer. */
     EXPECT_SCREEN(refresh_files(), shown(locale_get("print.ready")));
     open_file("match.gcode");
-    observed.plate_id = 45;
-    click(LV_SYMBOL_LEFT);
+    DRIVE_VALUE(observed.plate_id, 45, click(LV_SYMBOL_LEFT));
     EXPECT_SCREEN(refresh_files(), shown(locale_get("plate.title")) && !shown(locale_get("print.ready")));
     observed.plate_id = 0;
 
@@ -1562,8 +1556,7 @@ static void check_delete_layout(void)
     lv_point_t size;
     lv_text_get_size(&size, locale_get("print.unreadable"), &deneb_font_12, 0, 0, LV_COORD_MAX, 0);
     CHECK_THEN(size.x <= 292, lv_obj_delete(unread));
-    deletable = false;
-    send_click(find_button(page, locale_get("print.delete")));
+    DRIVE_VALUE(deletable, false, send_click(find_button(page, locale_get("print.delete"))));
     close_review();
     lv_obj_delete(page);
     saved_jobs = local_files = false;

@@ -202,8 +202,7 @@ static void test_setup_wifi(const char *locales)
 {
     lv_obj_t *top = lv_layer_top();
     FIXTURE_RESULT(lv_obj_t *name, visible_label("Set up Wi-Fi"), name && lv_obj_is_disabled(lv_obj_get_parent(name)));
-    setup_ready = true;
-    check_languages(locales);
+    DRIVE_VALUE(setup_ready, true, check_languages(locales));
     EXPECT_SCREEN_OVERRIDE(idle, false, true, click("network.setup_wifi"), !lv_obj_get_child_count(top));
     click("network.setup_wifi");
     tap(LV_SYMBOL_CLOSE);
@@ -220,8 +219,7 @@ static void test_setup_wifi(const char *locales)
     review_wifi();
     EXPECT_SCREEN(screen_mgr_replace(&screen_network), !lv_obj_get_child_count(top));
     review_wifi();
-    stopping = true;
-    tap("Save WPA3");
+    DRIVE_VALUE(stopping, true, tap("Save WPA3"));
     EXPECT_AFTER(stopping = false, active_label("material.busy"));
     review_wifi();
     WITH_OVERRIDE(setup_ready, false, true, tap("Save WPA2"));

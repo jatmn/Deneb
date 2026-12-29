@@ -43,9 +43,7 @@ static int fixture_clock_gettime(clockid_t id, struct timespec *ts)
 {
     if (!session_ms || id != CLOCK_MONOTONIC)
         return clock_gettime(id, ts);
-    ts->tv_sec = session_ms / 1000;
-    ts->tv_nsec = session_ms % 1000 * 1000000;
-    return 0;
+    return reply_clock_ms(ts, session_ms);
 }
 
 /* The full connector loop uses only the fixture directory and in-process
@@ -678,15 +676,12 @@ int main(int argc, char **argv)
             EXPECT_AFTER(assert_connection(&server, "localhost", argv[3]), count_fd_entries(false) == initial));
         EXPECT_AFTER(assert_connection(&server, "localhost", argv[3]), count_fd_entries(false) == initial);
     }
-    server.confirmation_ms = 0;
-    assert_connection(&server, "localhost", argv[3]);
+    DRIVE_VALUE(server.confirmation_ms, 0, assert_connection(&server, "localhost", argv[3]));
     WITH_OVERRIDE(server.reject_upgrade, true, false, assert_connection(&server, "localhost", argv[3]));
-    server.expect_success = false;
-    assert_connection(&server, "127.0.0.1", argv[3]);
+    DRIVE_VALUE(server.expect_success, false, assert_connection(&server, "127.0.0.1", argv[3]));
     assert_connection(&server, "localhost", argv[4]);
     server.version = MBEDTLS_SSL_VERSION_TLS1_3;
-    server.expect_success = true;
-    assert_connection(&server, "localhost", argv[3]);
+    DRIVE_VALUE(server.expect_success, true, assert_connection(&server, "localhost", argv[3]));
     /* Never run host UCI when the disconnect request clears a cluster ID. */
     assert(!setenv("PATH", "/dev/null", 1));
     /* Each retry follows a refusal. Exercise both TLS versions with peer

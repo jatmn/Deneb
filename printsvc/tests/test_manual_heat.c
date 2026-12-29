@@ -264,8 +264,7 @@ static void test_restart(void)
 {
     fake_start(&f, &svc);
     f.target[0] = 200;
-    f.target[1] = 60;
-    run(5 * STEP);
+    DRIVE_VALUE(f.target[1], 60, run(5 * STEP));
     expect_off(5 * STEP, 200, 60);
     fake_stop(&f, &svc);
 }

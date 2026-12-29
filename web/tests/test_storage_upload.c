@@ -597,8 +597,7 @@ int main(void)
 
     /* A browser cancel closes the connection mid-body. The partial body is
      * deleted and the card lease is released. */
-    storage = DENEB_SD_READY;
-    start(pair);
+    DRIVE_VALUE(storage, DENEB_SD_READY, start(pair));
     char partial[sizeof(((upload_request_t *)0)->upload_path)];
     assert(find_upload(pair[0]) && deneb_background_action_running("lock"));
     snprintf(partial, sizeof(partial), "%s", find_upload(pair[0])->request->upload_path);
@@ -627,8 +626,7 @@ int main(void)
     /* The file fits at preflight but the reserve is gone after copying.
      * The commit wrapper aborts if any attempt reaches the print service. */
     consume_space = true;
-    free_blocks = RESERVE_BLOCKS + 1;
-    stage(pair);
+    DRIVE_VALUE(free_blocks, RESERVE_BLOCKS + 1, stage(pair));
     snprintf(partial, sizeof(partial), "%s", preparation.upload->request->upload_path);
     collect();
     EXPECT_AFTER(expect_status(pair[1], "507 Insufficient Storage"), fixture_missing(partial));
@@ -636,8 +634,7 @@ int main(void)
 
     /* Disconnect once the worker has staged the file but before collection. */
     consume_space = false;
-    free_blocks = RESERVE_BLOCKS + 1;
-    stage(pair);
+    DRIVE_VALUE(free_blocks, RESERVE_BLOCKS + 1, stage(pair));
     snprintf(partial, sizeof(partial), "%s", preparation.upload->request->upload_path);
     EXPECT_AFTER(close_client(pair[0]), preparation.upload->client_fd == -1 && atomic_load(&preparation.cancelled));
     assert(deneb_background_action_running("lock") && !access(partial, F_OK));
@@ -648,16 +645,14 @@ int main(void)
     FIXTURE_OUTPUT(char reply, read(pair[1], &reply, 1) == 0 && !close(pair[1]));
 
     EXPECT_AFTER(stage(pair), deneb_background_action_running("lock"));
-    storage = DENEB_SD_CHANGED;
-    collect();
+    DRIVE_VALUE(storage, DENEB_SD_CHANGED, collect());
     expect_status(pair[1], "503 Service Unavailable");
 #ifdef DENEB_IMAGE_ADMIN
     assert(!unlinkat(storage_fd, ".deneb-web-receipts", 0));
 #endif
     assert(!close(epoll_fd) && !close(storage_fd));
     assert(!rmdir(DENEB_PRINT_JOB_SPOOL_DIR) && !rmdir("card"));
-    storage = DENEB_SD_READY;
-    check_ufp_space(RESERVE_BLOCKS + 1, false);
+    DRIVE_VALUE(storage, DENEB_SD_READY, check_ufp_space(RESERVE_BLOCKS + 1, false));
     check_ufp_space(RESERVE_BLOCKS + 2, true);
     for (int swap = 0; swap < 3; swap++) {
         check_spool(swap, false);

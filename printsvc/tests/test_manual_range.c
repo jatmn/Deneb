@@ -216,8 +216,7 @@ static void test_plate_first(void)
     for (size_t i = 0; i < 2 * sizeof(frames) / sizeof(frames[0]); ++i) {
         size_t request = i / 2;
         power_on();
-        f.at[2] = 5;
-        EXPECT_WHEN(i % 2, command("GCODE<[\"G90\",\"G1 X50 Y60 Z5 F6000\"]") == HOMES);
+        DRIVE_VALUE(f.at[2], 5, EXPECT_WHEN(i % 2, command("GCODE<[\"G90\",\"G1 X50 Y60 Z5 F6000\"]") == HOMES));
         size_t from = f.count;
         assert(command(frames[request]) == (request == 2 ? HOMES : 0));
         if (request == 2)
@@ -227,8 +226,7 @@ static void test_plate_first(void)
         CHECK_THEN(at_position(request ? 0 : 105, request ? 220 : 0, 207), fake_stop(&f, &svc));
     }
     power_on();
-    f.at[2] = 5;
-    job("G1 X10 Y10 Z5 F6000\n");
+    DRIVE_VALUE(f.at[2], 5, job("G1 X10 Y10 Z5 F6000\n"));
     fake_stop(&f, &svc);
 }
 
@@ -302,8 +300,7 @@ static void test_position_lost(void)
     /* A controller that started again refuses the next number. */
     from = f.count;
     assert(jog('Z', -1) == 0);
-    f.next = 99;
-    run(500);
+    DRIVE_VALUE(f.next, 99, run(500));
     NOT_HOMED(from);
     EXPECT_RESULT(jog('Z', -1), HOMES, jog('Z', -1) == 0);
     fake_restart(&f);

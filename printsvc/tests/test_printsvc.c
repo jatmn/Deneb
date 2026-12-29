@@ -531,8 +531,7 @@ static void test_gcode_control_policy(void)
     EXPECT_SERVICE(&svc, svc.status.head_t_set == 205.0f, svc.heater_wait.active);
     EXPECT_FLAG(svc.heater_wait.wait_bed, false, svc.heater_wait.wait_head);
     assert_standalone_heat(&svc.status);
-    svc.status.head_t_cur = 205.0f;
-    drain_manual_queue(&svc);
+    DRIVE_VALUE(svc.status.head_t_cur, 205.0f, drain_manual_queue(&svc));
     EXPECT_AFTER(assert_standalone_heat(&svc.status), !svc.gcode_queue_active);
 
     deneb_print_service_init(&svc);
@@ -664,21 +663,8 @@ static void test_first_temperature_reports(void)
     expect_missing_readings(&status, true, true);
     assert(deneb_status_parse_marlin_line(&status, "ok B:0 /0") == DENEB_PARSE_TEMPERATURE);
     expect_missing_readings(&status, true, false);
-    status.fault = true;
-    expect_missing_readings(&status, true, false);
+    DRIVE_VALUE(status.fault, true, expect_missing_readings(&status, true, false));
 }
-
-/* Check each field independently. A missing fragment should identify the
- * exact expectation even when one response has dozens of them. */
-static void expect_fragments(int line, const char *text, const char *const *fragments)
-{
-    for (; *fragments; ++fragments) {
-        FAIL_FIXTURE_IF(!strstr(text, *fragments),
-                        "test_printsvc.c:%d: missing %s in %s\n", line, *fragments, text);
-    }
-}
-#define EXPECT_FRAGMENTS(text, ...) \
-    expect_fragments(__LINE__, text, (const char *const[]){__VA_ARGS__, NULL})
 
 static void test_status_frame(void)
 {
@@ -1044,8 +1030,7 @@ static void test_job_control_policy(void)
     deneb_print_service_init(&svc);
     svc.serial_ready = 0;
     svc.finish_cleanup_pending = 1;
-    svc.job_active = 1;
-    deneb_motion_policy_finish(&svc.finish_cleanup_policy);
+    DRIVE_VALUE(svc.job_active, 1, deneb_motion_policy_finish(&svc.finish_cleanup_policy));
     svc.finish_cleanup_index = 0;
     svc.flow.controller_free_space_known = 1;
     svc.flow.controller_free_space = 0;
@@ -1133,8 +1118,7 @@ static void test_job_streamer_policy(void)
     INPUT_STEP(field, value, EXPECT_STREAM(result, effect))
     assert(deneb_job_streamer_poll(NULL) < 0);
     svc.job_active = 0;
-    svc.abort_requested = 1;
-    STREAM_WITH(svc.heater_wait.active, 1, 0, !svc.abort_requested);
+    DRIVE_VALUE(svc.abort_requested, 1, STREAM_WITH(svc.heater_wait.active, 1, 0, !svc.abort_requested));
     assert(!svc.heater_wait.active);
 
     /* The service test covers the complete preheat transaction. Here
@@ -1178,8 +1162,7 @@ static void test_job_streamer_policy(void)
     EXPECT_SERVICE(&svc, deneb_gcode_stream_open(&svc.job_stream, path) == 0, svc.serial_ready == 1);
     start_test_stream(&svc, path, "stream-abort", true);
     svc.status.time_total = 120;
-    svc.status.time_left = 90;
-    STREAM_WITH(svc.abort_requested, 1, -2, !svc.abort_requested);
+    DRIVE_VALUE(svc.status.time_left, 90, STREAM_WITH(svc.abort_requested, 1, -2, !svc.abort_requested));
     EXPECT_FLAG(svc.finish_cleanup_pending, false, !svc.heater_wait.active);
     expect_job_idle(&svc);
     EXPECT_SERVICE(&svc, svc.status.time_total == 0, svc.status.time_left == 0);
@@ -2351,8 +2334,7 @@ static void test_printer_status_response(void)
     EXPECT_ENDPOINT(status, json, um_bed,
         "\"temperature\":{\"current\":57.8", "\"type\":\"glass\"", "\"pre_heat\":{\"active\":true}");
     EXPECT_API_JSON(json, um_bed_preheat, "{\"active\":true}", &status);
-    status.bed_temp_set = 0.0f;
-    EXPECT_ENDPOINT(status, json, um_bed, "\"pre_heat\":{\"active\":false}");
+    DRIVE_VALUE(status.bed_temp_set, 0.0f, EXPECT_ENDPOINT(status, json, um_bed, "\"pre_heat\":{\"active\":false}"));
     EXPECT_API_JSON(json, um_bed_preheat, "{\"active\":false}", &status);
     status.bed_temp_set = 60.0f;
     EXPECT_API_JSON(json, um_temperature, "{\"current\":57.8,\"target\":60.0}", &status, 1);
@@ -3001,7 +2983,7 @@ static void test_diagnostics_log_extract(void)
     };
     static const char began[] = "\"last_fault\":{\"time\":\"t3\",\"key\":\"thermal_fault\",\"code\":\"ER202\"";
     assert(deneb_diagnostics_summary(&state, &facts, buffer, sizeof(buffer)) > 0 && strstr(buffer, began));
-    assert(strstr(buffer, "\"log\":[\n\"t1 status ") && strstr(buffer, " latencyMs=3\"\n]}\n"));
+    EXPECT_FRAGMENTS(buffer, "\"log\":[\n\"t1 status ", " latencyMs=3\"\n]}\n");
     /* It is still the last fault after the error was closed. */
     strcpy(state.error_key, "none");
     assert(deneb_diagnostics_summary(&state, &facts, buffer, sizeof(buffer)) > 0 && strstr(buffer, began));
@@ -3524,13 +3506,13 @@ static void test_pending_job_metadata(void)
     FIXTURE_OUTPUT(char json[4096], deneb_pending_job_serialize(&job, json, sizeof(json)) > 0);
     EXPECT_FRAGMENTS(json, "\"name\":\"cube.gcode\"", "\"path\":\"/home/3D/deneb-uploads/cube.gcode\"",
                      "\"status\":\"pre_print\"", "\"owner\":\"Cura\"", "\"deneb_tracker\":42");
-    assert(!strstr(json, "\"cloud_job_id\"") && !strstr(json, "\"configuration_changes_required\""));
+    REJECT_FRAGMENTS(json, "\"cloud_job_id\"", "\"configuration_changes_required\"");
 
     require_profile_changes(&job, "Loaded PLA");
     snprintf(job.material_guid, sizeof(job.material_guid), "target-guid");
     snprintf(job.cloud_job_id, sizeof(job.cloud_job_id), "cloud-job-456");
     EXPECT_RESULT(deneb_pending_job_change_count(&job), 2, deneb_pending_job_serialize(&job, json, sizeof(json)) > 0);
-    assert(!strstr(json, "\"printer_uuid\"") && !strstr(json, "\"guid\":\"target-guid\""));
+    REJECT_FRAGMENTS(json, "\"printer_uuid\"", "\"guid\":\"target-guid\"");
     EXPECT_FRAGMENTS(json,
         "\"cloud_job_id\":\"cloud-job-456\"", "\"status\":\"wait_user_action\"",
         "\"started\":false", "\"assigned_to\"",
@@ -4820,8 +4802,7 @@ static void test_service_context_policy(void)
     expect_queue(&svc.status, 1, 42, 3);
 
     svc.job_active = 0;
-    svc.planner_starvation_count = 4;
-    deneb_service_context_refresh_diagnostics(&svc);
+    DRIVE_VALUE(svc.planner_starvation_count, 4, deneb_service_context_refresh_diagnostics(&svc));
     expect_queue(&svc.status, 0, 0, 4);
 
     svc.finish_cleanup_pending = 1;
@@ -4955,8 +4936,7 @@ static void test_job_completion_waits_for_finish_cleanup(void)
         EXPECT_STATE_AFTER(&svc, deneb_flow_inflight(&svc.flow) == 1 && svc.job_active, PRINTING);
     }
     deneb_flow_clear_inflight(&svc.flow);
-    svc.flow.moves_made = true;
-    expect_finished(&svc);
+    DRIVE_VALUE(svc.flow.moves_made, true, expect_finished(&svc));
     EXPECT_SERVICE(&svc, svc.status.source[0] == '\0', svc.status.uuid[0] == '\0');
     EXPECT_SERVICE(&svc, svc.status.bed_t_set == 0.0f, svc.status.head_t_set == 0.0f);
     close(peer);
@@ -5551,11 +5531,9 @@ static void test_faulted_temperatures_stay_live(void)
     long long answered = test_monotonic_ms;
     seq = faulted_request(&svc, peer);
     EXPECT_RANGE(int, i, 0, 3, faulted_request(&svc, peer) == seq);
-    test_monotonic_ms = answered + 4999;
-    poll_faulted(&svc);
+    DRIVE_VALUE(test_monotonic_ms, answered + 4999, poll_faulted(&svc));
     expect_faulted_readings(&svc, false, 23.5f, 0, 22.5f, 0);
-    test_monotonic_ms = answered + 5000;
-    poll_faulted(&svc);
+    DRIVE_VALUE(test_monotonic_ms, answered + 5000, poll_faulted(&svc));
     EXPECT_AFTER(expect_faulted_readings(&svc, true, 0, 0, 0, 0), expect_controller_command(peer, "M105") == seq);
     EXPECT_RANGE(int, i, 0, 600, faulted_request(&svc, peer) == seq);
     CHECK_THEN(deneb_flow_inflight(&svc.flow) == 1, expect_faulted_readings(&svc, true, 0, 0, 0, 0));
@@ -6048,8 +6026,7 @@ static void test_pause_gates_active_job_streaming(void)
     svc.status.z = 12.0f;
     svc.status.e = 4.2f;
     svc.status.r0 = -3.0f;
-    svc.status.head_t_set = 210.0f;
-    EXPECT_STATE_AFTER(&svc, send_job_request(&svc, &job) == 0, PAUSING);
+    DRIVE_VALUE(svc.status.head_t_set, 210.0f, EXPECT_STATE_AFTER(&svc, send_job_request(&svc, &job) == 0, PAUSING));
     EXPECT_FLAG(svc.pause_position_probe_pending, true, !svc.pause_position_probe_sent);
     assert(!svc.paused_position_valid);
     EXPECT_SERVICE(&svc, deneb_print_service_poll_job(&svc) == 0, deneb_flow_inflight(&svc.flow) == 1);
@@ -6602,8 +6579,7 @@ static void test_service_active_and_heating_status_probes(void)
     EXPECT_SERVICE(&svc, svc.status.head_t_cur == 48.0f && svc.status.bed_t_cur == 40.0f, controller_quiet(peer));
 
     svc.heater_wait.active = 0;
-    svc.job_active = 1;
-    poll_at_probe_deadline(&svc, peer, 80);
+    DRIVE_VALUE(svc.job_active, 1, poll_at_probe_deadline(&svc, peer, 80));
     EXPECT_AFTER(acknowledge_status_probes(peer, NULL), deneb_print_service_poll_motion(&svc) > 0);
     expect_quiet_and_close(&svc, peer);
     test_monotonic_ms = -1;
@@ -6844,7 +6820,7 @@ static void test_pending_job_structure(void)
     FIXTURE_OUTPUT(char raw[1024], fgets(raw, sizeof(raw), f) && fclose(f) == 0);
     assert(strstr(raw, changes) && strstr(raw, "\"wait_user_action\""));
     assert(deneb_pending_job_file_read_raw_array(path, raw, sizeof(raw), NULL) == 0);
-    assert(strstr(raw, "\"configuration_changes_handled\"") && strstr(raw, "\"pre_print\""));
+    EXPECT_FRAGMENTS(raw, "\"configuration_changes_handled\"", "\"pre_print\"");
     EXPECT_PATH_INFO(path, st, (st.st_mode & 0777) == 0600);
     assert(fixture_missing(staging));
     EXPECT_RESULT(deneb_pending_job_file_load(path, &job), 0, !deneb_pending_job_file_has_conflict(&job));

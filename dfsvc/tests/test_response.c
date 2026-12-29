@@ -215,7 +215,7 @@ static void test_plate_removal(void)
     FIXTURE_OUTPUT(char out[4096], build_status_response(out, sizeof(out)));
     assert(strstr(out, replies[0].body) && strstr(out, replies[1].body));
     assert(build_status_response(out, sizeof(out)));
-    assert(strstr(out, "\"status\":\"printing\"") && strstr(out, "\"print_jobs\":[]"));
+    EXPECT_FRAGMENTS(out, "\"status\":\"printing\"", "\"print_jobs\":[]");
     assert(!df_printer_is_idle());
     EXPECT_FLAG(df_printer_is_idle(), false, df_printer_is_idle());
     CHECK_THEN(df_printer_is_idle(), finish_replies(pid));
@@ -411,7 +411,7 @@ static void test_firmware_action(void)
 #endif
     char connection[2048];
     build_connection_request(connection, sizeof(connection));
-    assert(strstr(connection, "\"rename\"") && strstr(connection, "\"print_job_action\""));
+    EXPECT_FRAGMENTS(connection, "\"rename\"", "\"print_job_action\"");
     const local_reply_t replies[] = {
         {"GET", STATUS, 200, "\"idle\"", 0, false},
         {"GET", STATUS, 200, "\"idle\"", 0, false},
@@ -433,9 +433,8 @@ static void test_firmware_action(void)
         handle_printer_action_request(pub, &ws, request);
         bool forwarded = stock && i < 2;
         const char *response = check_action_status(forwarded);
-        assert(strstr(response, "\"type\":\"printer_action_response\""));
-        assert(strstr(response, "\"action_id\":\"" JOB_UUID "\""));
-        assert(strstr(response, "\"cluster_printer_id\":\"fixture\""));
+        EXPECT_FRAGMENTS(response, "\"type\":\"printer_action_response\"", "\"action_id\":\"" JOB_UUID "\"",
+            "\"cluster_printer_id\":\"fixture\"");
         /* A marker makes an unexpected publication observable without a timeout. */
         assert(zmq_send(pub, "!", 1, 0) == 1);
         if (forwarded)

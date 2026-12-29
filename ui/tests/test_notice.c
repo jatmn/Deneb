@@ -290,10 +290,8 @@ static void test_plate(void)
                               .bed_temp_cur = 60, .nozzle_temp_cur = 37};
     EXPECT_AFTER(sends = pops = 0, !plate_screen_poll("install.updating"));
     assert(plate_screen_poll("app.name") && pushed == 1);
-    lv_obj_t *page = screen_plate.create();
-    lv_obj_t *card = lv_obj_get_child(page, 0);
-    lv_obj_t *btn = lv_obj_get_child(card, -1);
-    lv_obj_t *msg = lv_obj_get_child(card, 1);
+    WITH_WIDGET(page, screen_plate.create(), card, 0);
+    WIDGET_PAIR(card, btn, -1, msg, 1);
     EXPECT_FLAG(screen_plate.show_back && lv_obj_is_disabled(btn), true, label_reads(msg, locale_get("plate.cool")));
     state.bed_temp_cur = 35;
     WITH_OVERRIDE(state.nozzle_temp_missing, true, false,

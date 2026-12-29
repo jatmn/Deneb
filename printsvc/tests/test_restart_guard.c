@@ -77,7 +77,7 @@ int main(void)
     ) {
         sample(rounded[i], true);
         FIXTURE_OUTPUT(char payload[1536], deneb_status_serialize_payload(&svc.status, payload, sizeof(payload)) > 0);
-        assert(strstr(payload, "\"headTcur\":50.0,") && strstr(payload, "\"bedTcur\":50.0,"));
+        EXPECT_FRAGMENTS(payload, "\"headTcur\":50.0,", "\"bedTcur\":50.0,");
         assert(ready() == (i == 0));
     }
     EXPECT_AFTER(sample(cold, true), ready());

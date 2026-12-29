@@ -157,12 +157,8 @@ int __wrap_setsockopt(int fd, int level, int option, const void *value, socklen_
     return 0;
 }
 
-int __wrap_clock_gettime(clockid_t clock_id, struct timespec *time)
-{
-    assert(clock_id == CLOCK_MONOTONIC);
-    *time = (struct timespec){now / 1000, (now % 1000) * 1000000};
-    return 0;
-}
+WRAP_RESPONSE(int, clock_gettime, (clockid_t clock_id, struct timespec *time),
+    FIXTURE_REPLY(clock_id == CLOCK_MONOTONIC, reply_clock_ms(time, now)))
 
 int __wrap_select(int nfds, fd_set *readfds, fd_set *writefds,
                   fd_set *exceptfds, struct timeval *timeout)

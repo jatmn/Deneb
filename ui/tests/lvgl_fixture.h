@@ -9,6 +9,15 @@
 #include "screen_mgr.h"
 #include "drivers/fb_driver.h"
 
+/* Look up the container once. Diagnose an absent parent before asking
+ * LVGL to find any of its children. */
+#define WITH_WIDGET(parent, find, widget, index) \
+    FIXTURE_RESULT(lv_obj_t *parent, find, parent); \
+    FIXTURE_RESULT(lv_obj_t *widget, lv_obj_get_child(parent, index), widget)
+#define WIDGET_PAIR(parent, first, a, second, b) \
+    FIXTURE_RESULT(lv_obj_t *first, lv_obj_get_child(parent, a), first); \
+    FIXTURE_RESULT(lv_obj_t *second, lv_obj_get_child(parent, b), second)
+
 static inline void init_graphics(void)
 {
     lv_init();

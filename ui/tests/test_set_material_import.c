@@ -119,11 +119,9 @@ static bool in_nozzle;
 static void review_action(bool confirm)
 {
     assert(showing("confirm.title"));
-    lv_obj_t *page = lv_obj_get_child(lv_screen_active(), -1);
-    lv_obj_t *card = lv_obj_get_child(page, 1);
+    WITH_WIDGET(page, lv_obj_get_child(lv_screen_active(), -1), card, 1);
     assert(label_reads(lv_obj_get_child(card, 0), "Sample\nPETG\n2. Blue"));
-    lv_obj_t *cancel = lv_obj_get_child(page, -2);
-    lv_obj_t *save = lv_obj_get_child(page, -1);
+    WIDGET_PAIR(page, cancel, -2, save, -1);
     lv_obj_t *row = lv_obj_get_parent(in_nozzle_switch);
     assert(lv_obj_get_y2(card) < lv_obj_get_y(row) && lv_obj_get_y2(row) < lv_obj_get_y(cancel));
     assert(lv_obj_get_x2(cancel) < lv_obj_get_x(save));
@@ -251,14 +249,12 @@ int main(void)
     create_flag("fail");
     /* With the switch on, this names what the nozzle holds. The material
      * before it is gone. */
-    in_nozzle = true;
-    send_click(blue);
+    DRIVE_VALUE(in_nozzle, true, send_click(blue));
     EXPECT_AFTER(review_action(true), !strcmp(shown(), locale_get("settings.save_failed")) && !unlink("fail"));
     assert(!recorded_old_material());
     assert(!unlink("attempted") && access("selected", F_OK));
     /* Without it this is the next material, and the old one is still in there. */
-    in_nozzle = false;
-    send_click(blue);
+    DRIVE_VALUE(in_nozzle, false, send_click(blue));
     EXPECT_AFTER(review_action(true), recorded_old_material());
     assert(!unlink("attempted") && !access("selected", F_OK));
     CHECK_THEN(!strcmp(current_guid, reply.records[1].guid) && lv_obj_is_hidden(status_label), release_reply());

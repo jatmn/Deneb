@@ -191,11 +191,9 @@ int main(void)
     sent = svc.flow.sent_count;
     deneb_gcode_control_refresh_manual_status(&svc);
     assert(svc.next_level_step == 1 && svc.status.manual_state == DENEB_MANUAL_COMPLETE);
-    svc.manual_deadline_ms = 0;
-    deneb_gcode_control_refresh_manual_status(&svc);
+    DRIVE_VALUE(svc.manual_deadline_ms, 0, deneb_gcode_control_refresh_manual_status(&svc));
     assert(svc.next_level_step == 1 && svc.status.manual_state == DENEB_MANUAL_COMPLETE);
-    svc.manual_deadline_ms = 1;
-    deneb_gcode_control_refresh_manual_status(&svc);
+    DRIVE_VALUE(svc.manual_deadline_ms, 1, deneb_gcode_control_refresh_manual_status(&svc));
     assert(!svc.next_level_step && svc.status.manual_state == DENEB_MANUAL_CANCELLED);
     assert(svc.status.manual_id == abandoned && !svc.abort_cleanup_pending);
     EXPECT_FLAG(!svc.gcode_queue_active && svc.flow.sent_count == sent, true, step(&svc, 1, abandoned) < 0);

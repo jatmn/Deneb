@@ -167,16 +167,13 @@ static void test_lifecycle(void)
                r.started_at == 1700000001 && !strcmp(r.source, "USB"));
 
         /* Small steps are not written. Five percent is. */
-        status.time_left = 990;
-        settle(&t, &status, 3000, 1700000002);
+        DRIVE_VALUE(status.time_left, 990, settle(&t, &status, 3000, 1700000002));
         EXPECT_RECORD(DENEB_PRINT_RECORD_ACTIVE, r, r.progress_tenths == 0);
-        status.time_left = 900;
-        settle(&t, &status, 4000, 1700000003);
+        DRIVE_VALUE(status.time_left, 900, settle(&t, &status, 4000, 1700000003));
         EXPECT_RECORD(DENEB_PRINT_RECORD_ACTIVE, r, r.progress_tenths == 100 && r.elapsed == 100 &&
                       r.time_total == 1000 && r.updated_at == 1700000003);
         /* A slow job is still saved after the interval. */
-        status.time_left = 899;
-        settle(&t, &status, 4000 + DENEB_PRINT_RECORD_SAVE_MS, 1700000400);
+        DRIVE_VALUE(status.time_left, 899, settle(&t, &status, 4000 + DENEB_PRINT_RECORD_SAVE_MS, 1700000400));
         EXPECT_RECORD(DENEB_PRINT_RECORD_ACTIVE, r, r.progress_tenths == 101);
 
         status.state = endings[i];
@@ -423,8 +420,7 @@ WRAP_HOST_CALL(int, nanosleep, const struct timespec *wait, struct timespec *lef
         return __real_nanosleep(wait, left);
     waited_ms += wait->tv_nsec / 1000000;
     if (waited_ms >= card_answers_ms) {
-        card_answers_ms = 0;
-        end_slow_card();
+        DRIVE_VALUE(card_answers_ms, 0, end_slow_card());
     }
     return 0;
 }

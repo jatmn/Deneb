@@ -520,8 +520,7 @@ static void test_link_lost(void)
 
         reach(moment);
         double fed = f.fed;
-        f.lost = UINT_MAX;
-        wait_minutes(32); /* the heat limit finds it at the latest */
+        DRIVE_VALUE(f.lost, UINT_MAX, wait_minutes(32)); /* the heat limit finds it at the latest */
         assert(svc.status.state == DENEB_PRINT_STATE_ERROR && !svc.job_active && f.fed == fed);
         CHECK_THEN(svc.status.manual_state != DENEB_MANUAL_RUNNING, end());
     }

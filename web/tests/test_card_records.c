@@ -544,8 +544,7 @@ int main(void)
     EXPECT_AFTER(removed = true, deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, &entry));
     assert(access(HISTORY ".tmp", F_OK) && save_profile(2));
     EXPECT_AFTER(deneb_print_history_read_default_array_or_empty(out, sizeof(out)), !strcmp(out, "[]") && !readers);
-    removed = false;
-    deneb_print_history_read_default_array_or_empty(out, sizeof(out));
+    DRIVE_VALUE(removed, false, deneb_print_history_read_default_array_or_empty(out, sizeof(out)));
     assert(strstr(out, "first.gcode") && !strstr(out, "next.gcode"));
     assert(strstr(out, "\"started_at\":\"1970-01-01T00:00:01Z\""));
     assert(strstr(out, "\"finished_at\":\"1970-01-01T00:01:01Z\""));

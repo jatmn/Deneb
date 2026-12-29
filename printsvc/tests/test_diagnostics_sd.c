@@ -158,8 +158,7 @@ WRAP_HOST_CALL(ssize_t, pread, int fd, void *data, size_t length, off_t offset)
     FAIL_ONCE_WHEN(fail_tail_read, offset > 0, EIO);
     ssize_t n = __real_pread(fd, data, length, offset);
     if (replace_after_read && n > (ssize_t)sizeof(DENEB_SD_LOG_HEADER)) {
-        replace_after_read = false;
-        replace_current();
+        DRIVE_VALUE(replace_after_read, false, replace_current());
     }
     return n;
 }
@@ -169,8 +168,7 @@ WRAP_HOST_CALL(ssize_t, write, int fd, const void *data, size_t length)
     FAIL_SYSCALL_WHEN(fail_write, ENOSPC);
     ssize_t n = __real_write(fd, data, length);
     if (replace_after_write && n > 0) {
-        replace_after_write = false;
-        replace_current();
+        DRIVE_VALUE(replace_after_write, false, replace_current());
     }
     return n;
 }
@@ -541,8 +539,7 @@ static void change_approval(bool first_use)
 {
     int before = acquired;
     EXPECT_WHEN(first_use, !unlink("approval"));
-    notify_release = true;
-    EXPECT_RESULT(pthread_mutex_lock(&gate), 0, !deneb_diagnostics_log_open(NULL));
+    DRIVE_VALUE(notify_release, true, EXPECT_RESULT(pthread_mutex_lock(&gate), 0, !deneb_diagnostics_log_open(NULL)));
     deneb_diag_event_t old = {.text = "previous job\n", .length = 13};
     deneb_sd_log_enqueue(&old);
     EXPECT_RESULT(close(open("replacement", O_CREAT | O_EXCL | O_RDWR, 0600)), 0, !rename("replacement", "approval"));
@@ -710,8 +707,7 @@ int main(void)
 
     EXPECT_OVERRIDE(ready, false, true, !attempt() && access(CURRENT, F_OK));
     EXPECT_AFTER(stale_at = checks + 1, !attempt() && !ready && access(CURRENT, F_OK));
-    ready = true;
-    EXPECT_RESULT(rmdir(LOGS), 0, !attempt() && !symlink("..", LOGS));
+    DRIVE_VALUE(ready, true, EXPECT_RESULT(rmdir(LOGS), 0, !attempt() && !symlink("..", LOGS)));
     assert(!attempt() && access(DENEB_SD_LOG_NAME, F_OK));
     assert(!unlink(LOGS) && !mkdir(LOGS, 0700));
     assert(!chmod(LOGS, 0770) && !attempt() && fixture_missing(CURRENT));

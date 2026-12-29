@@ -91,8 +91,7 @@ static void check_finish(finish_case_t c)
     fake_connect_t f;
     deneb_print_service_t svc;
     fake_start(&f, &svc);
-    f.idle_loss = 19;
-    check_job(&f, &svc, &c);
+    DRIVE_VALUE(f.idle_loss, 19, check_job(&f, &svc, &c));
     fake_stop(&f, &svc);
 }
 

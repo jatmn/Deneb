@@ -155,8 +155,7 @@ static void test_material_identity(void)
     EXPECT_AFTER(deneb_print_profile_material_name_from_guid(upper, name, sizeof(name)), !strcmp(name, "PETG") && !leases);
     EXPECT_AFTER(deneb_print_profile_material_name_from_guid(builtin, name, sizeof(name)), !strcmp(name, "PLA"));
     EXPECT_AFTER(deneb_print_profile_material_name_from_guid(id, name, sizeof(name)), !strcmp(name, "Unknown") && !leases);
-    change_on_close = true;
-    deneb_print_profile_material_name_from_guid(upper, name, sizeof(name));
+    DRIVE_VALUE(change_on_close, true, deneb_print_profile_material_name_from_guid(upper, name, sizeof(name)));
     assert(!strcmp(name, "Unknown") && !leases && !card_current);
     change_on_close = false;
     EXPECT_INPUT(card_current, true, catalog_row(upper, 7, "Tie"), !browser_current(&b.entries[sample]));

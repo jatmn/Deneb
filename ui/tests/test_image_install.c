@@ -365,8 +365,7 @@ static void check_verdicts(void)
     web_scan(false, KEEP_USIGN, 1, "");
     assert(!unlink("wrong-mount"));
     FOR_FIXTURE_ROWS(i, media, (const struct { int state, exit_code; }), {USB_MEDIA_ABSENT, 2}, {USB_MEDIA_BUSY, 3}) {
-        web_media = media[i].state;
-        web_scan(false, KEEP_USIGN, media[i].exit_code, "");
+        DRIVE_VALUE(web_media, media[i].state, web_scan(false, KEEP_USIGN, media[i].exit_code, ""));
         web_scan(true, KEEP_USIGN, media[i].exit_code, "");
     }
     web_media = 0;
@@ -709,8 +708,8 @@ static void check_recovery_install(void)
     EXPECT_AFTER(write_fixture("expected", blob.data, blob.size - 64), prepare_choice(index) == IMAGE_INSTALL_DOWNGRADE);
     visible();
     const char *text = lv_label_get_text(ui.text);
-    assert(strstr(text, "999999.999999.999999 to 999999.999999.999998"));
-    assert(strstr(text, "may lack security fixes") && strstr(text, "Erases settings and passwords"));
+    EXPECT_FRAGMENTS(text, "999999.999999.999999 to 999999.999999.999998", "may lack security fixes",
+        "Erases settings and passwords");
     assert(lv_color_eq(lv_obj_get_style_text_color(ui.text, 0), lv_color_hex(UI_COLOR_DANGER)));
     EXPECT_LABEL(ui.confirm_label, "Erase & revert", lv_obj_get_y2(ui.text) < lv_obj_get_y(ui.confirm));
     assert(lv_obj_get_width(ui.confirm_label) <= lv_obj_get_content_width(ui.confirm));
@@ -856,8 +855,7 @@ static void check_caption(lv_obj_t *button)
 static void check_confirmation(enum image_install_verdict verdict, const char *button,
                                const char *first, const char *second)
 {
-    ui.plan.verdict = verdict;
-    show_plan();
+    DRIVE_VALUE(ui.plan.verdict, verdict, show_plan());
     lv_refr_now(NULL);
     const char *text = lv_label_get_text(ui.text);
     if (first) {

@@ -333,8 +333,7 @@ static void test_boot(void)
 static void check_setup_reformat(bool swap)
 {
     lv_obj_t *row = lv_obj_get_child(setup_page(), 2);
-    lv_obj_t *format = lv_obj_get_child(row, 0);
-    lv_obj_t *use = lv_obj_get_child(row, 1);
+    WIDGET_PAIR(row, format, 0, use, 1);
     assert(label_reads(lv_obj_get_child(format, 0), locale_get("admin.format")));
     assert(lv_obj_get_width(lv_obj_get_child(format, 0)) <= lv_obj_get_width(format));
     assert(lv_obj_get_x2(format) < lv_obj_get_x(use));
@@ -358,8 +357,7 @@ typedef struct {
 static light_page_t open_light(void)
 {
     screen_mgr_push(&screen_frame_lighting);
-    lv_obj_t *page = lv_obj_get_child(lv_screen_active(), -1);
-    lv_obj_t *buttons = lv_obj_get_child(page, 1);
+    WITH_WIDGET(page, lv_obj_get_child(lv_screen_active(), -1), buttons, 1);
     return (light_page_t){
         .slider = lv_obj_get_child(lv_obj_get_child(page, 0), 1),
         .on = lv_obj_get_child(buttons, 0),
@@ -436,8 +434,7 @@ static void test_lost_light_command(void)
      * In both cases the pending timer must stop until the user acts. */
     for (int startup = 0; startup <= 1; ++startup) {
         light_calls = 0;
-        lost_light_call = 1;
-        frame_lighting_schedule_saved_apply();
+        DRIVE_VALUE(lost_light_call, 1, frame_lighting_schedule_saved_apply());
         if (!startup)
             send_click(page.off);
         advance_light_startup();
@@ -500,8 +497,7 @@ static void fail_retry(mode_t type)
 static void interrupt_retry(mode_t type)
 {
     FIXTURE_CHILD(child) {
-        interrupt_sync = type;
-        click(-1, "Try again");
+        DRIVE_VALUE(interrupt_sync, type, click(-1, "Try again"));
         _exit(1); /* Did not reach the requested sync. */
     }
     expect_child_exit(child, 0);
@@ -524,8 +520,7 @@ static void review_nozzle(lv_obj_t *button, bool confirm, const char *expected)
 
 static void check_storage_message(deneb_sd_state_t card, const char *message)
 {
-    media = card;
-    click(-1, "Next");
+    DRIVE_VALUE(media, card, click(-1, "Next"));
     check_message(message);
     click(-2, "Back");
 }
@@ -561,13 +556,11 @@ static void test_setup(void)
     check_storage_message(DENEB_SD_CHANGED, "Card changed");
     check_storage_message(DENEB_SD_EMPTY, "cannot prepare");
     EXPECT_SCREEN_WITH(inserted, 100, check_storage_message(DENEB_SD_CHANGED, "keep its files"), !confirmations);
-    supported = true;
-    click(-1, "Next");
+    DRIVE_VALUE(supported, true, click(-1, "Next"));
     check_setup_reformat(true);
     check_setup_reformat(false);
     click(-2, "Back");
-    supported = false;
-    click(-1, "Next");
+    DRIVE_VALUE(supported, false, click(-1, "Next"));
     inserted++;
     click(-3, "Use as is");
     EXPECT_AFTER(check_message("Card not accepted"), confirmations == 1 && !setup_complete());

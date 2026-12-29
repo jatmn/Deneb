@@ -139,8 +139,7 @@ int main(void)
     supported = false;
     FIXTURE_RESULT(int before, offers, send(true, "POST", "prepare") == 409 && offers == before);
     EXPECT_INPUT(supported, true, next_offer = 0, send(true, "POST", "prepare") == 409); /* no eligible card */
-    next_offer = 7;
-    prepare(confirm);
+    DRIVE_VALUE(next_offer, 7, prepare(confirm));
     int upload = deneb_background_action_share(LOCK);
     assert(upload >= 0 && send(true, "PUT", confirm) == 409 && outcome("rejected") && !formats);
     EXPECT_RESULT(close(upload), 0, send(true, "PUT", confirm) == 409 && !formats);
@@ -166,8 +165,7 @@ int main(void)
         http_request_t req = {.image_https = true, .content_type = "text/plain", .method = "PUT"};
         http_response_t resp = {.status_code = 200};
         strcpy(req.body, confirm);
-        req.body_len = 32;
-        api_admin_format_put(&req, &resp);
+        DRIVE_VALUE(req.body_len, 32, api_admin_format_put(&req, &resp));
         assert(resp.admin_action == ADMIN_FORMAT && deneb_background_action_running(LOCK));
         api_admin_abandon(&resp);
         assert(!deneb_background_action_running(LOCK) && format.lock < 0 && !format.confirmed);

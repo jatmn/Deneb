@@ -279,8 +279,7 @@ static void failures(void)
     s.flow_ack++;
     EXPECT_AFTER(c.last_ack_at = s.last_update_ms = 180000, ram_check_status(&c, &s, 180000));
 
-    bad_axis = true;
-    ram_checks_open(NULL);
+    DRIVE_VALUE(bad_axis, true, ram_checks_open(NULL));
     EXPECT_AFTER(acknowledge_link(), !view.timer && label_reads(view.prompt, "Check touch input"));
     ram_checks_close();
     bad_axis = false;
@@ -289,8 +288,7 @@ static void failures(void)
     ram_checks_close();
     pin(light, true);
     ram_checks_open(NULL);
-    view.check.step = RAM_VERIFY;
-    pin(button, true);
+    DRIVE_VALUE(view.check.step, RAM_VERIFY, pin(button, true));
     EXPECT_AFTER(acknowledge_link(), !view.timer && label_reads(view.prompt, "Reset pressed again"));
     ram_checks_close();
     pin(button, false);

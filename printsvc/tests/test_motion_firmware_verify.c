@@ -526,8 +526,7 @@ static void simulate_bootloader(int fd, sim_mode_t mode, int reset_read_fd,
         expect_request(fd, 2, (uint8_t[]){ 0x01 }, 1);
         reply(fd, 99, (uint8_t[]){ 0x01, 0x00, 8, 'S', 'T', 'K', '5', '0', '0', '_', '2' },
               11, PEER_MATCH);
-        seq = 3;
-        expect_sign_on(fd, &seq, "STK500_2", true);
+        DRIVE_VALUE(seq, 3, expect_sign_on(fd, &seq, "STK500_2", true));
         if (failed_entry) {
             expect_enter_request(fd, seq);
             if (mode == SIM_PTY_PROBE_ENTER_CORRUPT)
@@ -1088,8 +1087,7 @@ static void run_pty_case(const pty_fixture_t *peer, const char *fail_dir_fsync,
 
 static void expect_busy_pty(pty_fixture_t peer, sim_mode_t mode)
 {
-    peer.busy = true;
-    run_pty_case(&peer, NULL, mode, "Controller serial device is busy\n", 11);
+    DRIVE_VALUE(peer.busy, true, run_pty_case(&peer, NULL, mode, "Controller serial device is busy\n", 11));
 }
 
 static void write_image(const char *path, const char *image, size_t size)

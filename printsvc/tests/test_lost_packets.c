@@ -105,8 +105,7 @@ static void begin(void)
     f.next = first;
     f.target[FAKE_NOZZLE] = 210;
     f.target[FAKE_BED] = 60;
-    f.hit = trouble.packet;
-    damage_packets(trouble.copies, trouble.byte, trouble.bits);
+    DRIVE_VALUE(f.hit, trouble.packet, damage_packets(trouble.copies, trouble.byte, trouble.bits));
     f.flushed = trouble.flushed;
     f.takes = trouble.takes;
     f.mute = trouble.mute;
@@ -200,8 +199,7 @@ static unsigned learn(size_t work)
 {
     trouble.work = works[work].name;
     trouble.packet = trouble.copies = 0;
-    trouble.flushed = 127;
-    run_work(work);
+    DRIVE_VALUE(trouble.flushed, 127, run_work(work));
     CHECK(!svc.flow.resend_count && svc.flow.reject_count == 1);
     write_log(expected);
     fake_stop(&f, &svc);
@@ -402,8 +400,7 @@ static void test_shutdown_after_loss(void)
 static void test_fault_in_long_command(void)
 {
     FOR_FIXTURE_ROWS(i, seconds, (static const int), 1, 3, 10, 30, 60, 90, 200) {
-        trouble.takes = seconds[i] * 1000;
-        start();
+        DRIVE_VALUE(trouble.takes, seconds[i] * 1000, start());
         start_print();
         UNTIL(f.busy_until);
         while (fake_now_ms < f.busy_until - 200)
@@ -426,8 +423,7 @@ static void check_fault(void (*reach)(void))
         size_t size = 1;
         for (size_t hit = 0; hit <= size; ++hit) {
             size_t mix = i + hit;
-            trouble.copies = 0;
-            reach();
+            DRIVE_VALUE(trouble.copies, 0, reach());
             trouble.work = f.bad = commands[i];
             f.copies = trouble.copies = 1 + (unsigned)(mix % 3);
             f.hit_byte = trouble.byte = hit ? hit - 1 : 0;
@@ -483,8 +479,7 @@ static void test_fault_while_busy(void)
 {
     for (missing = 0; missing < 3; ++missing) {
         for (int minutes = 0; minutes <= 10; ++minutes) {
-            step = 10;
-            reach_line();
+            DRIVE_VALUE(step, 10, reach_line());
             fake_write(&f, "Error:HEATER_ERROR:0\n");
             f.busy_until = fake_now_ms + 100 + minutes * 60000;
             unsigned before = f.packets, sent = 0;
@@ -518,13 +513,11 @@ static void test_shutdown_with_late_answers(void)
         for (size_t i = 0; i < sizeof(late) / sizeof(late[0]); ++i) {
             /* One moment in each wait before a repeat is enough. */
             for (int when = 0; when < 3 * late[i] + 700; when += DENEB_FLOW_RESEND_QUIET_MS) {
-                trouble.when = 0;
-                reach_line();
+                DRIVE_VALUE(trouble.when, 0, reach_line());
                 f.late = late[i];
                 if (kind >= 2) {
                     f.moves = 15;
-                    f.flushed = 0;
-                    request("GCODE<[\"M106 S128\"]");
+                    DRIVE_VALUE(f.flushed, 0, request("GCODE<[\"M106 S128\"]"));
                 }
                 for (int ms = 0; ms < when; ms += step)
                     turn();
@@ -549,8 +542,7 @@ static void test_shutdown_gives_up(void)
     static const char *const never[] = {"M401", "M104 S0", "M140 S0", "M105", NULL};
     for (size_t i = 0; i < 2 * sizeof(never) / sizeof(never[0]); ++i) {
         missing = 0;
-        step = 50;
-        reach_line();
+        DRIVE_VALUE(step, 50, reach_line());
         unsigned before = f.packets;
         f.bad = never[i / 2];
         damage_packets(f.bad ? 1000000 : 0, i % 2 ? 5 : 0, i % 2 ? 0x04 : 0);
@@ -715,8 +707,7 @@ static void test_start_without_answers(void)
     step = 100;
     for (size_t i = 0; i < 2 * sizeof(numbers) / sizeof(numbers[0]); ++i) {
         bool refusals = i % 2;
-        first = numbers[i / 2];
-        begin();
+        DRIVE_VALUE(first, numbers[i / 2], begin());
         f.unheard = refusals ? 1000000 : 0;
         f.quiet_until = refusals ? 0 : fake_now_ms + 36000000;
         long long began = fake_now_ms;
@@ -769,8 +760,7 @@ static void test_silence_when_idle(void)
         start();
         UNTIL(!deneb_flow_inflight(&svc.flow));
         f.current[FAKE_NOZZLE] = f.current[FAKE_BED] = 24;
-        trouble.gap = 36000000;
-        cut();
+        DRIVE_VALUE(trouble.gap, 36000000, cut());
         if (early_print) {
             start_print();
             while (svc.status.state != DENEB_PRINT_STATE_ERROR)

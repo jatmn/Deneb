@@ -16,8 +16,7 @@ static void start(unsigned next, double nozzle, double bed)
     fake_start(&f, &svc);
     f.next = next;
     f.target[FAKE_NOZZLE] = nozzle;
-    f.target[FAKE_BED] = bed;
-    fake_heat(&f); /* a cold one stays at room temperature */
+    DRIVE_VALUE(f.target[FAKE_BED], bed, fake_heat(&f)); /* a cold one stays at room temperature */
     svc.startup_heat_off = true;
     svc.flow.unsynced = 1;
     svc.plate_directory = "."; /* an interrupted print is still on the plate */
@@ -149,8 +148,7 @@ static void test_garbled_number(void)
 {
     for (unsigned i = 0; i < 6 * 8; ++i) {
         start(i / 8, i % 2 ? 210 : 0, i % 2 ? 60 : 0);
-        f.garbled = 1 + i % 8 / 2;
-        wait_off(20000);
+        DRIVE_VALUE(f.garbled, 1 + i % 8 / 2, wait_off(20000));
         check_ready_and_stop();
     }
 }
@@ -214,11 +212,9 @@ static void test_silent_controller(void)
 
     /* Without a link nothing is sent and nothing is accepted. */
     start(37, 210, 60);
-    svc.serial_ready = 0;
-    RUN_STEPS(100, fake_turn(&f, &svc, 250));
+    DRIVE_VALUE(svc.serial_ready, 0, RUN_STEPS(100, fake_turn(&f, &svc, 250)));
     EXPECT_AFTER(check_refused(), !svc.flow.sent_count && svc.startup_heat_off);
-    svc.serial_ready = 1;
-    wait_off(5000);
+    DRIVE_VALUE(svc.serial_ready, 1, wait_off(5000));
     fake_stop(&f, &svc);
 }
 

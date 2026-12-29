@@ -138,14 +138,14 @@ static void test_overlay(void)
 static void check_setup_and_connections(bool english)
 {
     const char *trust = locale_get("setup.trust");
-    assert(strstr(trust, "SSH") && strstr(trust, "root") && strstr(trust, "(deneb)"));
+    EXPECT_FRAGMENTS(trust, "SSH", "root", "(deneb)");
     assert((!strcmp(locale_get("setup.next"), "Next")) == english);
     assert((!strcmp(locale_get("network.wifi_turning_off"), "Turning WiFi off...")) == english);
     assert((!strcmp(locale_get("digital_factory.unknown"), "No status available")) == english);
     FIXTURE_OUTPUT(char text[128], !locale_format_s(text, sizeof(text), "digital_factory.status_pin_fmt", "001234"));
     assert(strstr(text, "001234"));
     assert(!locale_format_ss(text, sizeof(text), "network.wifi_connected_fmt", "Test %s", "192.0.2.1"));
-    assert(strstr(text, "Test %s") && strstr(text, "192.0.2.1"));
+    EXPECT_FRAGMENTS(text, "Test %s", "192.0.2.1");
 }
 
 /* The conversions of a text in order, each from its percent sign to its
@@ -272,7 +272,7 @@ int main(int argc, char **argv)
         CHECK_THEN(strcmp(locale_get(key), languages[i].home) == 0, check_material_guidance(english));
         assert(strstr(locale_get("usb.busy"), locale_get("menu.print")));
         const char *archive = locale_get("print.archive");
-        assert(strstr(archive, "G-code") && strstr(archive, "USB"));
+        EXPECT_FRAGMENTS(archive, "G-code", "USB");
         const char *local = locale_get("print.local_incomplete");
         const char *usb = locale_get("update.incomplete");
         assert(*local && strcmp(local, "print.local_incomplete"));
