@@ -158,23 +158,21 @@ done
 mkdir build
 stem='openwrt-ramips-mt76x8-ultimaker_um2-connect'
 manifest=$stem.manifest
-{
-    printf 'deneb_commit=%s\n' "$commit"
-    printf '%s\n' deneb_worktree_dirty=false device=ultimaker_um2-connect target_build_source=built
-    printf '%s\n' stock_ram_verifier=0 avr_probe=0 avr_program=0 interactive_ram=0 ethernet_ram=0 install_candidate=0
-    git -C "$here" show "$commit:image/openwrt-pin.sh" |
-        sed -n -e 's/^OPENWRT_COMMIT=/openwrt_commit=/p' \
-               -e 's/^OPENWRT_PACKAGES_FEED_COMMIT=/openwrt_packages_feed_commit=/p'
-    printf 'deneb_version=%s\n' "$version"
-    printf 'lvgl_commit=%s\n' "$pinned_lvgl"
-} > metadata
-# The version identity build.sh writes, with a fixed epoch.
+# All three synthetic revisions share the same pins. Read them as data
+# from the build revision, never from the working checkout.
+git -C "$repo" show "$commit:image/openwrt-pin.sh" > pins
+openwrt_rev=$(sed -n 's/^OPENWRT_COMMIT=//p' pins)
+feed_rev=$(sed -n 's/^OPENWRT_PACKAGES_FEED_COMMIT=//p' pins)
+openwrt_tag=$(sed -n 's/^OPENWRT_TAG=//p' pins)
 info() {
-    git -C "$here" show "$1:image/openwrt-pin.sh" > pins
-    bash "$here/version.sh" record "$2" "$1" "$(sed -n 's/^OPENWRT_TAG=//p' pins)" \
-        "$(sed -n 's/^OPENWRT_COMMIT=//p' pins)" "$(sed -n 's/^OPENWRT_PACKAGES_FEED_COMMIT=//p' pins)" 1700000000
+    bash "$here/version.sh" record "$2" "$1" "$openwrt_tag" "$openwrt_rev" "$feed_rev" 1700000000
 }
 info "$commit" "$version" > build/build-info.json
+{
+    printf '%s\n' "deneb_commit=$commit" deneb_worktree_dirty=false device=ultimaker_um2-connect target_build_source=built
+    printf '%s\n' stock_ram_verifier=0 avr_probe=0 avr_program=0 interactive_ram=0 ethernet_ram=0 install_candidate=0
+    printf '%s\n' "openwrt_commit=$openwrt_rev" "openwrt_packages_feed_commit=$feed_rev" "deneb_version=$version" "lvgl_commit=$pinned_lvgl"
+} > metadata
 profile() {
     local flag edits=()
     rm -f build/*.bin
@@ -343,7 +341,7 @@ reject_new() {
         echo "Expected rejection without output or staging files: $1" >&2
         exit 1
     fi
-    if [[ $# == 2 ]] && ! grep -Fxq -- "$2" rejection.log; then
+    if (( $# > 1 )) && ! grep "${3:--Fxq}" -- "$2" rejection.log; then
         echo "Wrong rejection for $1, expected: $2" >&2
         cat rejection.log >&2
         exit 1
@@ -367,8 +365,7 @@ with_checksums cp build/SHA256SUMS original.sums
 # A later helper must not silently change the archive or run on mismatch.
 printf '%s\n' 'touch ../unexpected-helper' >> "$here/source-tree.sh"
 git -C "$repo" commit -qam changed-helper
-reject_new changed-helper
-grep -Fq 'Source archive helper differs from the build revision' rejection.log
+reject_new changed-helper 'Source archive helper differs from the build revision' -Fq
 [[ ! -e unexpected-helper ]]
 git -C "$repo" restore --source="$commit" image/source-tree.sh
 git -C "$repo" commit -qam restored-helper
@@ -403,13 +400,11 @@ for filter in '.[0].recipe=null' '.[0].recipe="openwrt:../x"' '.[0].recipe="othe
               '.[1:]' '. + [.[0]]' 'reverse' '.[0].extra=1' \
               '.[0].changed=null' '.[0].changed="yes"'; do
     jq "$filter" saved-sources > build/sources.json
-    with_checksums reject_new "sources-$((++bad_sources))"
-    grep -Eq 'invalid source record|disagree with installed packages|not in projected form' rejection.log
+    with_checksums reject_new "sources-$((++bad_sources))" 'invalid source record|disagree with installed packages|not in projected form' -Eq
 done
 mv build/packages.json saved-installed
 jq '.[0].license=null' saved-installed > build/packages.json
-with_checksums reject_new null_license
-grep -Fq 'missing license for busybox' rejection.log
+with_checksums reject_new null_license 'missing license for busybox' -Fq
 mv saved-installed build/packages.json
 mv saved-sources build/sources.json
 # The version identity must be exactly the record build.sh writes for this
@@ -428,17 +423,20 @@ jq -S . saved-info > build/build-info.json
 with_checksums reject_new info-spacing 'version identity disagrees with the build'
 cp saved-info build/build-info.json
 for bad in 1.2.3 "0.0.0-test+${commit:0:12}.dirty" ''; do
-    reject_metadata "s/^deneb_version=.*/deneb_version=$bad/" "metadata-version-$((++bad_info))"
-    grep -Eq 'version identity disagrees|invalid deneb_version' rejection.log
+    reject_metadata "s/^deneb_version=.*/deneb_version=$bad/" "metadata-version-$((++bad_info))" 'version identity disagrees|invalid deneb_version' -Eq
 done
 GZIP=-1 with_checksums run a
 [[ ! -e a/source-tree.sh ]]
 cmp build/sources.json a/sources.json
 # The version identity travels with the inventory and names the image.
 cmp build/build-info.json a/build-info.json
-info_sum=$(sha256sum < a/build-info.json | cut -c1-64)
-grep -Fxq "$info_sum  build-info.json" a/SHA256SUMS
-jq -e --arg info "$info_sum" '.sha256.build_info == $info' a/build.json >/dev/null
+check_digest() {
+    local sum
+    sum=$(sha256sum < "a/$1" | cut -c1-64)
+    jq -e --arg sum "$sum" --arg key "$2" '.sha256[$key] == $sum' a/build.json >/dev/null
+    grep -Fxq "$sum  $1" a/SHA256SUMS
+}
+check_digest build-info.json build_info
 developer_inventory() {
     jq -e --arg version "$2" '.version == $version and
         .channel == "development" and .installable == false and .rollback == "blocked" and
@@ -477,15 +475,7 @@ test_revision "$bad_recovery"
 with_checksums reject_new wrong_recovery 'stock recovery digests disagree'
 cp default-metadata build/build-metadata.txt
 cp a/build-info.json build/
-check_digest() {
-    local sum
-    sum=$(sha256sum < "a/$1" | cut -c1-64)
-    [[ $(jq -r ".sha256.$2" a/build.json) == "$sum" ]]
-    grep -Fxq "$sum  $1" a/SHA256SUMS
-}
 check_digest sources.json sources
-pins=$(git -C "$here" show "$commit:image/openwrt-pin.sh")
-openwrt_rev=$(sed -n 's/^OPENWRT_COMMIT=//p' <<< "$pins")
 # Check the SPDX entry and the exact human-readable citation against
 # the same expected repository, revision, path and source description.
 citation=([1]='busybox 1.1-r1 | GPL-2.0-only' [2]='libstdcpp6 3~git | MIT Zlib')
@@ -501,7 +491,6 @@ jq -e --arg commit "$commit" '.packages[0].downloadLocation == "git+https://gith
 check_source a 1 openwrt/openwrt "$openwrt_rev" package/utils/busybox "Archive busybox-1.1.tar.bz2 SHA-256 $(digest busybox-1.1.tar.bz2)"
 check_source a 2 openwrt/openwrt "$openwrt_rev" toolchain/gcc "Archive gcc-3.tar.xz SHA-256 $(digest gcc-3.tar.xz)"
 # Every other locator form. Give two fixture records the fixture names.
-feed_rev=$(sed -n 's/^OPENWRT_PACKAGES_FEED_COMMIT=//p' <<< "$pins")
 locators() {
     jq --arg first "$1" --arg second "$2" '[.[] | select(.name == $first or .name == $second) |
         .name |= if . == $first then "busybox" else "libstdcpp6" end] | sort_by(.name)' \
@@ -558,6 +547,12 @@ cmp a/controller-notice.md - < unpacked/deneb/motion-controller/stock/README.md
 cmp a/LICENSES/GPL-3.0-or-later.txt - < unpacked/deneb/LICENSES/GPL-3.0-or-later.txt
 [[ ! -e a/build-metadata.txt && ! -L a/build-metadata.txt && ! -e a/manifest && ! -L a/manifest ]]
 [[ ! -e a/openwrt.config && ! -L a/openwrt.config ]]
+# The same APK fields feed the namespace and the license projection.
+check_spdx() {
+    jq -e --arg arch "$2" --arg license "$3" '.packages[1] |
+        .name == "busybox" and .comment == ("APK architecture: " + $arch) and
+        .licenseDeclared == $license and .licenseComments == ("APK license field: " + $license)' "$1/packages.spdx.json" >/dev/null
+}
 for field in arch license; do
     jq -S --arg field "$field" '.[0][$field] = (if $field == "arch" then "all" else "MIT" end)' \
         a/packages.json > build/packages.json
@@ -566,12 +561,8 @@ for field in arch license; do
     with_checksums run "rebuilt-$field"
     [[ $(jq -r .documentNamespace a/packages.spdx.json) != "$(jq -r .documentNamespace "rebuilt-$field/packages.spdx.json")" ]]
 done
-jq -e '.packages[1] | .name=="busybox" and .comment=="APK architecture: all" and
-       .licenseDeclared=="GPL-2.0-only" and .licenseComments=="APK license field: GPL-2.0-only"' \
-    rebuilt-arch/packages.spdx.json >/dev/null
-jq -e '.packages[1] | .name=="busybox" and .comment=="APK architecture: mipsel_24kc" and
-       .licenseDeclared=="MIT" and .licenseComments=="APK license field: MIT"' \
-    rebuilt-license/packages.spdx.json >/dev/null
+check_spdx rebuilt-arch all GPL-2.0-only
+check_spdx rebuilt-license mipsel_24kc MIT
 cp a/packages.json build/
 with_checksums
 ln -s absent dangling
@@ -610,11 +601,9 @@ reject_comparison repeat -Fq 'checksum'
 with_checksums reject_comparison repeat -Fq '"ramboot"'
 cp "repeat/$ram" "build/$ram"
 (cd a && sha256sum --check --quiet SHA256SUMS)
-jq -e '(.relationships|length)==2 and .packages[1].name=="busybox" and
-       .packages[1].licenseDeclared=="GPL-2.0-only" and .packages[1].licenseConcluded=="NOASSERTION" and
-       .packages[1].licenseComments=="APK license field: GPL-2.0-only" and
+check_spdx a mipsel_24kc GPL-2.0-only
+jq -e '(.relationships|length)==2 and .packages[1].licenseConcluded=="NOASSERTION" and
        .packages[2].licenseDeclared=="NOASSERTION" and .packages[2].licenseComments=="APK license field: MIT Zlib" and
-       .packages[1].comment=="APK architecture: mipsel_24kc" and
        .packages[2].comment=="APK architecture: mipsel_24kc"' a/packages.spdx.json >/dev/null
 [[ $(jq -r .sha256.packages a/build.json) == "$(sha256sum < a/packages.json | cut -c1-64)" ]]
 jq '.[0].license="MIT/GPL-2.0-only"' original > query.json

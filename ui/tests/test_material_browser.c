@@ -63,13 +63,11 @@ static bool browser_current(const deneb_material_record_t *entry)
     return dir && deneb_material_catalog_finish(dir, &lease);
 }
 
-static unsigned find_brand(const material_browser_t *b, const char *brand)
-{
-    unsigned i = 0;
+FIXTURE_MEASUREMENT(unsigned find_brand(const material_browser_t *b, const char *brand),
+    unsigned i = 0,
     while (i < b->count && strcmp(b->entries[i].brand, brand))
-        ++i;
-    return FIXTURE_REPLY(i < b->count, i);
-}
+        ++i,
+    FIXTURE_REPLY(i < b->count, i))
 
 FIXTURE_PROBE(int store_xml(deneb_material_record_t *saved),
     deneb_material_catalog_store_file("fixture.xml", "profiles", TEXT_BUFFER(saved->guid), &saved->version))
@@ -86,8 +84,7 @@ static void add_material(const char *color)
         assert(store_xml(&saved) < 0);
         CHECK_THEN(!leases && !rmdir("profiles"), card_current = true);
     }
-    assert(!store_xml(&saved));
-    assert(!leases && !strcmp(saved.guid, id) && saved.version == 1);
+    EXPECT_RESULT(store_xml(&saved), 0, !leases && !strcmp(saved.guid, id) && saved.version == 1);
 }
 
 static void catalog_row(const char *guid, int version, const char *brand)
@@ -693,8 +690,7 @@ int main(void)
     EXPECT_AFTER(browser_load(&b), b.unavailable && !leases && b.count == deneb_print_profile_material_choice_count());
     EXPECT_AFTER(card_current = true, deneb_material_catalog_lookup(id, &rejected) && !leases);
     EXPECT_AFTER(card_current = true, deneb_material_catalog_build_response(NULL, 0, "profiles", &stock, &length) < 0);
-    assert(!stock && !leases);
-    SAMPLE_PAIR(change_on_close, false, card_current, true);
+    CHECK_THEN(!stock && !leases, SAMPLE_PAIR(change_on_close, false, card_current, true));
     fail_after_profile = true;
     EXPECT_AFTER(browser_load(&b), b.unavailable && !fail_after_profile && !fail_next_read && !leases && !b.limited);
     expect_builtin_order(&b);

@@ -10,6 +10,7 @@
 #include <glob.h>
 
 #define READ_HISTORY(array) deneb_print_history_read_default_array_or_empty(TEXT_BUFFER(array))
+#define CATALOG "card/" DENEB_MATERIAL_CATALOG_NAME
 #define HISTORY "card/" DENEB_HISTORY_NAME
 #define CORRUPT HISTORY ".corrupt-"
 #define STAGE "card/." DENEB_HISTORY_NAME "."
@@ -114,15 +115,15 @@ bool deneb_sd_lease_current(const deneb_sd_lease_t *lease)
         put_text(changed_path, "wx", "occupied");
     } else DRIVE_WHEN(action == LOSE_AFTER_RENAME, removed, true, return true);
     if (swap_directory) {
-        assert(!rename("card/" DENEB_MATERIAL_CATALOG_NAME, "old"));
-        CHECK_THEN(!mkdir("card/" DENEB_MATERIAL_CATALOG_NAME, 0700), swap_directory = false);
+        assert(!rename(CATALOG, "old"));
+        CHECK_THEN(!mkdir(CATALOG, 0700), swap_directory = false);
     }
     return !removed;
 }
 
 #define GUID "a1111111-0000-0000-0000-000000000001"
 #define ALIAS_GUID "A1111111-0000-0000-0000-000000000001"
-#define RECORD "card/" DENEB_MATERIAL_CATALOG_NAME "/" GUID ".json"
+#define RECORD CATALOG "/" GUID ".json"
 
 static void leased_history_tests(const deneb_print_history_entry_t *entry)
 {
@@ -168,18 +169,12 @@ static void scratch_failure_tests(const deneb_print_history_entry_t *entry)
     scratch_replacement = NULL;
 }
 
-/* Competing files belong to someone else, including all quarantine slots. */
-static void history_slots(const char *prefix, const char *suffix, bool create)
-{
-    for (unsigned i = 0; i < 64; ++i) {
-        fixture_format(changed_path, "%s%016x%s", prefix, i, suffix);
-        if (create)
-            put_text(changed_path, "wx", "occupied");
-        else {
-            EXPECT_AFTER(check_file(changed_path, "occupied"), !unlink(changed_path));
-        }
-    }
-}
+/* Keep the exact competing names for verification and cleanup. */
+FIXTURE_ACTION(void occupy(const char *path, const char *text), path && text,
+    fixture_write_fd(open(path, O_WRONLY | O_CREAT | O_EXCL, 0666), text, strlen(text)))
+
+#define CLEAR_HISTORY_SLOTS(paths) \
+    RUN_TABLE(i, paths, EXPECT_AFTER(check_file(paths[i], "occupied"), !unlink(paths[i])))
 
 static void history_tests(const deneb_print_history_entry_t *entry)
 {
@@ -243,17 +238,19 @@ static void history_tests(const deneb_print_history_entry_t *entry)
     CHECK_THEN(append_history(NORMAL, entry) < 0, stat_error = false);
     /* Simulate repeated interrupted writes without assuming ownership of
      * any file the operator already has on the card. */
-    history_slots(STAGE, ".tmp", true);
+    static char slots[64][sizeof changed_path];
+    RUN_TABLE(i, slots, occupy(fixture_format(slots[i], STAGE "%016zx.tmp", i), "occupied"));
     EXPECT_FLAG(READ_HISTORY(out), true, strstr(out, entry->name));
     assert(append_history(NORMAL, entry) < 0);
     EXPECT_OVERRIDE(removed, true, false, READ_HISTORY(out) == DENEB_HISTORY_UNAVAILABLE);
-    EXPECT_AFTER(history_slots(STAGE, ".tmp", false), !READ_HISTORY(out));
+    EXPECT_AFTER(CLEAR_HISTORY_SLOTS(slots), !READ_HISTORY(out));
     assert(!append_history(NORMAL, entry));
-    EXPECT_AFTER(history_slots(CORRUPT, "", true), !READ_HISTORY(out));
+    EXPECT_AFTER(RUN_TABLE(i, slots, occupy(fixture_format(slots[i], CORRUPT "%016zx", i), "occupied")),
+                 !READ_HISTORY(out));
     AFTER_OK(unlink(HISTORY), put_text(HISTORY, "wx", "malformed"));
     FIXTURE_RESULT(int both, DENEB_HISTORY_BLOCKED | DENEB_HISTORY_UNAVAILABLE, READ_HISTORY(out) == both);
     EXPECT_FLAG(truncate(HISTORY, DENEB_PRINT_HISTORY_MAX_BYTES + 1), false, READ_HISTORY(out) == both);
-    EXPECT_AFTER(history_slots(CORRUPT, "", false), READ_HISTORY(out) == DENEB_HISTORY_UNAVAILABLE);
+    EXPECT_AFTER(CLEAR_HISTORY_SLOTS(slots), READ_HISTORY(out) == DENEB_HISTORY_UNAVAILABLE);
 }
 
 static int fail_sync;
@@ -411,13 +408,12 @@ static void profile_quota_tests(void)
 {
     char path[128];
     assert(!unlink(RECORD));
-    for (unsigned i = 0; i < DENEB_MATERIAL_CARD_LIMIT - 1; ++i) {
-        put_text(fixture_format(path, "card/" DENEB_MATERIAL_CATALOG_NAME "/%032x.json", i), "wx", "{}");
-    }
-    const char *scratch = "card/" DENEB_MATERIAL_CATALOG_NAME "/.import-1234-63";
+    static char slots[DENEB_MATERIAL_CARD_LIMIT - 1][sizeof(CATALOG "/.json") + 32];
+    RUN_TABLE(i, slots, occupy(fixture_format(slots[i], CATALOG "/%032zx.json", i), "{}"));
+    const char *scratch = CATALOG "/.import-1234-63";
     put_text(scratch, "wx", "partial");
     FOR_EACH_TEXT(other, ".import-1234-63.json", ".import-1234-64", ".import-abc-1") {
-        fixture_format(path, "card/" DENEB_MATERIAL_CATALOG_NAME "/%s", other);
+        fixture_format(path, CATALOG "/%s", other);
         EXPECT_AFTER(put_text(path, "wx", "reserved"), save_profile(1) < 0); /* A similar prefix alone does not exempt a file. */
         assert(!unlink(path));
     }
@@ -426,9 +422,7 @@ static void profile_quota_tests(void)
     put_text("upload", "wx", "<GUID>bbbbbbbb-0000-0000-0000-000000000001</GUID><version>1</version>");
     EXPECT_NEGATIVE(store_upload(1), !save_profile(2)); /* Existing entries still accept updates. */
     assert(save_profile(1) < 0);
-    for (unsigned i = 0; i < DENEB_MATERIAL_CARD_LIMIT - 1; ++i) {
-        EXPECT_AFTER(fixture_format(path, "card/" DENEB_MATERIAL_CATALOG_NAME "/%032x.json", i), !unlink(path));
-    }
+    EXPECT_TABLE(i, slots, !unlink(slots[i]));
 }
 
 static void profile_publication_tests(void)
@@ -468,8 +462,8 @@ static void profile_publication_tests(void)
 
 static void profile_version_tests(void)
 {
-    const char *alias = "card/" DENEB_MATERIAL_CATALOG_NAME "/" ALIAS_GUID ".json";
-    int dir = hold_exclusive(open("card/" DENEB_MATERIAL_CATALOG_NAME, O_RDONLY | O_DIRECTORY));
+    const char *alias = CATALOG "/" ALIAS_GUID ".json";
+    int dir = hold_exclusive(open(CATALOG, O_RDONLY | O_DIRECTORY));
     EXPECT_FLAG(save_profile(2) < 0 && !close(dir), true, !save_profile(2));
     assert(!save_profile(2)); /* equal-version retry */
     assert(save_profile(1) < 0);
@@ -514,11 +508,11 @@ int main(void)
     CHECK_FD_CASES(profile_version_tests, profile_quota_tests, profile_label_tests, profile_settings_tests);
     CHECK_THEN(!unlink(RECORD) && !save_profile(2), profile_publication_tests());
     EXPECT_AFTER(swap_directory = true, save_profile(7) < 0 && !swap_directory);
-    EXPECT_RESULT(rmdir("card/" DENEB_MATERIAL_CATALOG_NAME), 0, !rename("old", "card/" DENEB_MATERIAL_CATALOG_NAME));
+    EXPECT_RESULT(rmdir(CATALOG), 0, !rename("old", CATALOG));
     EXPECT_AFTER(put(RECORD, "foreign"), save_profile(3));
-    EXPECT_AFTER(check_file(RECORD, "foreign"), !unlink(RECORD) && !rmdir("card/" DENEB_MATERIAL_CATALOG_NAME));
-    EXPECT_RESULT(symlink("../flash", "card/" DENEB_MATERIAL_CATALOG_NAME), 0, save_profile(3));
-    AFTER_OK(unlink("card/" DENEB_MATERIAL_CATALOG_NAME), history_tests(&entry));
+    EXPECT_AFTER(check_file(RECORD, "foreign"), !unlink(RECORD) && !rmdir(CATALOG));
+    EXPECT_RESULT(symlink("../flash", CATALOG), 0, save_profile(3));
+    AFTER_OK(unlink(CATALOG), history_tests(&entry));
     assert(!unlink(HISTORY) && !mkfifo(HISTORY, 0600));
     assert(append_history(NORMAL, &entry));
     assert(!unlink(HISTORY) && !symlink("../flash/target", HISTORY));

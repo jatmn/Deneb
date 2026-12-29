@@ -16,11 +16,9 @@ static void after_copy(void);
 
 /* A full RAM disk fails writes to the private copy. */
 static bool fail_write;
-static ssize_t test_pwrite(int fd, const void *buffer, size_t length, off_t offset)
-{
-    FAIL_SYSCALL_WHEN(fail_write, ENOSPC);
-    return pwrite(fd, buffer, length, offset);
-}
+FIXTURE_READING(ssize_t test_pwrite(int fd, const void *buffer, size_t length, off_t offset),
+    FAIL_SYSCALL_WHEN(fail_write, ENOSPC),
+    pwrite(fd, buffer, length, offset))
 #define pread test_pread
 #define pwrite test_pwrite
 #include "../../common/print/image_install.c"
@@ -211,9 +209,7 @@ static void check_web_versions(void)
     /* The filenames deliberately disagree with their signed records. */
     const char *files[] = {"usb/0.1.0", "usb/same", "usb/9.9.9", "usb/3.0.0", "usb/other"};
     const char *versions[] = {"1.10.0", "1.2.0", "1.1.999999", "0.0.0", "4.0.0"};
-    for (size_t i = 0; i < sizeof(files) / sizeof(*files); ++i) {
-        write_update(files[i], i == 4 ? "ultimaker_other" : printer_profile, versions[i]);
-    }
+    RUN_TABLE(i, files, write_update(files[i], i == 4 ? "ultimaker_other" : printer_profile, versions[i]));
     web_scan(true, 0, 0, "{\"signed\":4,\"bad_signature\":0,\"wrong_board\":1,\"stock\":0,\"raw\":0,\"legacy\":0,"
                       "\"newer\":1,\"same\":1,\"older\":1,\"unordered\":1}");
     const char *unordered = "{\"signed\":4,\"bad_signature\":0,\"wrong_board\":1,\"stock\":0,\"raw\":0,\"legacy\":0,"
@@ -419,7 +415,8 @@ static int sysupgrade_calls(void)
 static enum image_install_verdict prepare_choice(int index)
 {
     CHECK_THEN(!lv_obj_is_disabled(install_button), EXPECT_CLICK(install_button, showing("install.title")));
-    assert(ui.count >= index + 1 && !lv_obj_is_hidden(ui.files[index]));
+    assert(index >= 0 && index < ui.count && index < offered_count && !lv_obj_is_hidden(ui.files[index]));
+    assert_label(caption_of(ui.files[index]), offered[index].name);
     CHECK_THEN(lv_obj_is_disabled(ui.confirm), send_click(ui.files[index]));
     STEP_WHILE(10000, ui.preparing, poll_screen_worker(screen_image_install.refresh));
     assert(!ui.preparing && atomic_load(&worker_state) == IDLE);
@@ -447,8 +444,8 @@ static void check_offer(void)
     scan_stick();
     /* Only the signed update and UltiMaker firmware are offered. */
     assert(offered_count == 2);
-    for (int i = 0; i < offered_count; ++i)
-        assert(!strcmp(offered[i].name, "update.deneb") || !strcmp(offered[i].name, "omega2.bin"));
+    FOR_EACH_TEXT(name, "update.deneb", "omega2.bin")
+        assert(!strcmp(offered[0].name, name) || !strcmp(offered[1].name, name));
     assert(!lv_obj_get_scroll_bottom(child_at(layout_page(), 0)));
     /* A refused signature offers nothing. */
     usign_exits(1);
@@ -662,8 +659,7 @@ static void check_recovery_install(void)
         "Erases settings and passwords");
     assert(lv_color_eq(lv_obj_get_style_text_color(ui.text, 0), lv_color_hex(UI_COLOR_DANGER)));
     EXPECT_LABEL(ui.confirm_label, "Erase & revert", lv_obj_get_y2(ui.text) < lv_obj_get_y(ui.confirm));
-    assert(fitted_caption(ui.confirm) == ui.confirm_label);
-    assert(!lv_obj_is_disabled(ui.confirm));
+    EXPECT_FLAG(fitted_caption(ui.confirm) == ui.confirm_label, true, !lv_obj_is_disabled(ui.confirm));
     assert(image_install_write(ui.fd, &ui.plan) == IMAGE_INSTALL_WRITE_NOT_STARTED);
     EXPECT_SCREEN(leave_installer(), sysupgrade_calls() == 0);
 
@@ -816,15 +812,12 @@ static void check_install_locales(void)
         "install.reinstall_fmt", "install.downgrade_fmt",
 #endif
     };
-    char english[sizeof(warnings) / sizeof(*warnings)][128];
     FOR_FIXTURE_ROWS(i, langs, (static const char *const), "en", "de", "fr", "nl", "zh-Hans", "en-1337", "en-pirate") {
         assert(!locale_set(langs[i]));
         for (size_t j = 0; j < sizeof(warnings) / sizeof(*warnings); j++) {
             FIXTURE_RESULT(const char *value, locale_get(warnings[j]), *value && strcmp(value, warnings[j]));
-            if (!i)
-                fixture_format(english[j], "%s", value);
-            else
-                assert(strcmp(value, english[j])); /* No silent fallback. */
+            EXPECT_WHEN(!i, strlen(value) < 128);
+            assert(!strcmp(value, locale_english(warnings[j])) == !i); /* No silent fallback. */
         }
         assert(strcmp(locale_get("install.failed"), locale_get("install.not_started")));
         assert(strstr(locale_get("install.stock_archive"), "omega2.bin"));

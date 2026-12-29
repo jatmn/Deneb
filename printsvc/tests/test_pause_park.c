@@ -150,8 +150,7 @@ static void execute(const char *line, char *reply, size_t size)
     float value = 0;
     int code = atoi(line + 1);
     *reply = 0;
-    check_owner(line);
-    assert(!strchr(line, 'e')); /* only "%g" writes one, for an exponent */
+    EXPECT_AFTER(check_owner(line), !strchr(line, 'e')); /* only "%g" writes one, for an exponent */
     if (*line == 'G' && code <= 3) {
         move(line);
     } else if (!strncmp(line, "G28", 3)) {
@@ -228,25 +227,27 @@ static void controller_run(void)
     while (c.fd >= 0 && c.rx_len < sizeof(c.rx) &&
            (n = controller_read(c.fd, c.rx + c.rx_len, sizeof(c.rx) - c.rx_len)))
         c.rx_len += n;
+    uint8_t *frame = c.rx;
     while (c.rx_len >= 6) {
-        if (c.rx[0] != 0xff || c.rx[1] != 0xff || (c.rx[2] == 0xff && c.rx_len > 1)) {
-            memmove(c.rx, c.rx + 1, --c.rx_len); /* start mark of a resend */
+        if (frame[0] != 0xff || frame[1] != 0xff || frame[2] == 0xff) {
+            ++frame; /* start mark of a resend */
+            --c.rx_len;
             continue;
         }
-        size_t len = c.rx[3];
+        size_t len = frame[3];
         if (c.rx_len < len + 6)
-            return;
+            break;
         char line[256], report[128];
-        uint8_t sequence = c.rx[2];
-        COPY_RECORD(line, c.rx + 4, len, 0);
+        uint8_t sequence = frame[2];
+        COPY_RECORD(line, frame + 4, len, 0);
         if (c.drain_ms && sequence == c.expected && !strcmp(line, "M400")) {
             SAMPLE_WHEN(!c.busy_until, c.busy_until, now_ms + c.drain_ms);
             if (now_ms < c.busy_until)
-                return;
+                break;
             c.busy_until = 0;
         }
         c.rx_len -= len + 6;
-        memmove(c.rx, c.rx + len + 6, c.rx_len);
+        frame += len + 6;
         if (sequence != c.expected) {
             sequence_error(sequence);
             continue;
@@ -266,10 +267,14 @@ static void controller_run(void)
         }
         c.expected = (uint8_t)((sequence + 1) % 255);
         execute(line, report, sizeof(report));
-        controller_report(c.fd, report);
+        /* An ACK already checks the link when the command has no report. */
+        if (*report || c.received == c.lose_reply)
+            controller_report(c.fd, report);
         if (c.received != c.lose_reply)
             answer('o', sequence);
     }
+    if (c.rx_len && frame != c.rx)
+        memmove(c.rx, frame, c.rx_len);
 }
 
 FIXTURE_PROBE(float toward(float from, float to, float up, float down),
@@ -280,8 +285,7 @@ FIXTURE_PROBE(float toward(float from, float to, float up, float down),
 enum turn_kind { NORMAL, RESUMING, EXPECT_TROUBLE };
 static void step(enum turn_kind kind)
 {
-    now_ms += 50;
-    c.nozzle = toward(c.nozzle, c.nozzle_target > 0 ? c.nozzle_target : 20, 10, 2);
+    ADVANCE_THEN(now_ms, 50, c.nozzle = toward(c.nozzle, c.nozzle_target > 0 ? c.nozzle_target : 20, 10, 2));
     SAMPLE_WHEN(kind == NORMAL, c.bed, toward(c.bed, c.bed_target > 0 ? c.bed_target : 20, 5, 1));
     (void)deneb_print_service_poll_motion(&svc);
     if (kind != NORMAL) {

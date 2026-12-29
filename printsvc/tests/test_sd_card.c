@@ -1087,12 +1087,10 @@ static enum { BUSY_DATA, NEW_MOUNT, NEW_LOG_MOUNT, NEW_CARD, OCCUPIED, NO_CLONE 
 static int detach_lock, unmounts;
 static uint64_t data_mount = 100;
 
-static int fixture_SYS_open_tree(int fd, const char *path, unsigned flags)
-{
-    assert(!*path && flags == (OPEN_TREE_CLONE | OPEN_TREE_CLOEXEC | AT_EMPTY_PATH));
-    EXPECT_FD_INFO(fd, st, fixture_at(&st, SD_DATA "/deneb-logs"));
-    return detach_case == NO_CLONE ? -1 : fcntl(fd, F_DUPFD_CLOEXEC, 0);
-}
+FIXTURE_MEASUREMENT(int fixture_SYS_open_tree(int fd, const char *path, unsigned flags),
+    assert(!*path && flags == (OPEN_TREE_CLONE | OPEN_TREE_CLOEXEC | AT_EMPTY_PATH)),
+    EXPECT_FD_INFO(fd, st, fixture_at(&st, SD_DATA "/deneb-logs")),
+    detach_case == NO_CLONE ? -1 : fcntl(fd, F_DUPFD_CLOEXEC, 0))
 
 static int fixture_SYS_statx(int fd, const char *path, int flags, unsigned mask, void *result)
 {
@@ -1116,8 +1114,7 @@ static int fixture_unmount(const char *path, int flags)
         CHECK_THEN(!rename(path, volume_path[1]) && !mkdir(path, 0700), logs = 0);
         return 0;
     }
-    assert(unmounts == 2 && !strcmp(path, SD_DATA));
-    ADVANCE_WHEN(detach_case == NEW_MOUNT, data_mount, 1); /* same device and root inode, different mount */
+    CHECK_THEN(unmounts == 2 && !strcmp(path, SD_DATA), ADVANCE_WHEN(detach_case == NEW_MOUNT, data_mount, 1)); /* same device and root inode, different mount */
     if (detach_case == NEW_CARD)
         put(SD_SYS "/diskseq", "13");
     if (detach_case == OCCUPIED)
@@ -1194,12 +1191,10 @@ static int block_ioctl(int fd, unsigned long request, ...)
     return 0;
 }
 
-static deneb_sd_state_t short_scan(int exclusive, uint64_t bytes, int channel)
-{
-    CHECK_THEN(bytes == UINT64_C(4000000000) && io_test->refreshes == 1, claimed = exclusive);
-    DRIVE_ATOMIC(&io_test->scanning, true, SLEEP_WHILE(atomic_load(&io_test->hold_scan), 1000));
-    return inspect_bytes(exclusive, stall == SCAN ? 32768 : 1024, channel);
-}
+FIXTURE_MEASUREMENT(deneb_sd_state_t short_scan(int exclusive, uint64_t bytes, int channel),
+    CHECK_THEN(bytes == UINT64_C(4000000000) && io_test->refreshes == 1, claimed = exclusive),
+    DRIVE_ATOMIC(&io_test->scanning, true, SLEEP_WHILE(atomic_load(&io_test->hold_scan), 1000)),
+    inspect_bytes(exclusive, stall == SCAN ? 32768 : 1024, channel))
 
 static bool format_fixture(void *ctx, format_step_t step, uint64_t diskseq,
                            const deneb_sd_layout_t *layout)
@@ -1497,8 +1492,7 @@ static void check_first_setup(void)
     EXPECT_AFTER(await_setup(), io_test->refreshes == 3 && model.calls == SD_MOUNT_BOTH + 1);
     EXPECT_RESULT(io_test->formatted, (1 << 1 | 1 << 2), !receipt_field(saved) && saved[0] == 'a');
     assert(deneb_sd_prepare() == DENEB_SD_READY && io_test->refreshes == 3);
-    assert(!munmap(io_test, sizeof(*io_test)));
-    fake_disk = previous_disk;
+    AFTER_OK(munmap(io_test, sizeof(*io_test)), fake_disk = previous_disk);
     confirmed_model = NULL;
 }
 

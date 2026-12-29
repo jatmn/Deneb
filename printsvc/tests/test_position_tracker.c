@@ -109,8 +109,7 @@ static void model_move(const char *line)
     SAMPLE_WHEN(word(line, 'F', &value) && value > 0, m.has_feedrate, true);
     unsigned count = arc ? arc_lines(line, m.at, to) : 1;
     bool near = arc && (close_call(line, m.at, to, &close_lines) || !known);
-    seen.skipped += !count;
-    seen.doubtful += near;
+    ADVANCE_THEN(seen.skipped, !count, seen.doubtful += near);
     for (int i = X; i <= E; i++) {
         bool named_place = named[i] && !(mode_known(i) && moves_relative(i));
         if ((near && to[i] != m.planned[i]) ||
@@ -288,10 +287,8 @@ static bool run(const char *line)
     /* Above the volume, all heights mean the same: no room to clear. */
     assert(fmin(t.highest, TOP) <= m.counted + 0.001 ||
            complain("counts a height without filament"));
-    seen.commands++;
-    seen.trusted += trusted;
-    seen.back += trusted && !before && lines > 8;
-    seen.clear += trusted && TOP - t.highest >= 3;
+    COUNT_EVENT(seen.commands, seen.trusted += trusted);
+    ADVANCE_THEN(seen.back, trusted && !before && lines > 8, seen.clear += trusted && TOP - t.highest >= 3);
     DRIVE_VALUE(before, trusted, return trusted);
 }
 

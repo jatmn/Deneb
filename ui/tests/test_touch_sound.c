@@ -42,12 +42,10 @@ static int fake_open(const char *path, int flags, ...)
     COUNT_EVENT(chips, return !strcmp(path, "/dev/gpiochip1") ? 3 : 2);
 }
 
-static ssize_t fake_read(int fd, void *buf, size_t n)
-{
-    CHECK_THEN(fd == 1 && n == sizeof("ultimaker,um2-connect"), memcpy(buf, "ultimaker,um2-connect", n));
-    if (other_board) ((char *)buf)[n - 1] = 'X';
-    return n;
-}
+FIXTURE_MEASUREMENT(ssize_t fake_read(int fd, void *buf, size_t n),
+    CHECK_THEN(fd == 1 && n == sizeof("ultimaker,um2-connect"), memcpy(buf, "ultimaker,um2-connect", n)),
+    if (other_board) ((char *)buf)[n - 1] = 'X',
+    n)
 
 static int fake_close(int fd)
 {
@@ -91,8 +89,7 @@ static int fake_ioctl(int fd, unsigned long op, void *data)
         assert(!high);
         if (!highs) first = now;
         if (highs == 1) second = now;
-        ++highs;
-        EXPECT_WHEN(pause_on_high, !sem_post(&entered) && !sem_wait(&resume));
+        COUNT_EVENT(highs, EXPECT_WHEN(pause_on_high, !sem_post(&entered) && !sem_wait(&resume)));
     } else if (highs == 1 && high) pulse = now - first;
     DRIVE_VALUE(high, v->bits, return 0);
 }

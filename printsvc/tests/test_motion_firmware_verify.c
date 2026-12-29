@@ -213,8 +213,7 @@ static void reply(controller_t *peer, peer_case_t fault, uint8_t status, const u
         len = 3 + strlen(name);
         CHECK_THEN(len <= 3 + 32, memcpy(body + 3, name, len - 3));
     } else if (body[0] == 0x1b) {
-        assert(body[4] == peer->identity && peer->identity < sizeof(chip));
-        body[2] = chip[peer->identity++];
+        CHECK_THEN(body[4] == peer->identity && peer->identity < sizeof(chip), body[2] = chip[peer->identity++]);
         SAMPLE_WHEN(fault == PEER_IDENTITY, body[2], 0xff);
         SAMPLE_WHEN(fault == PEER_WRONG_MODEL && peer->identity == 2, body[2], 0x97);
         SAMPLE_PAIR(body[3], 0, len, 4);
@@ -354,8 +353,7 @@ static void simulate_repair(controller_t *peer, int reset_fd)
             CHECK_THEN(level == '0' && repair.held, repair.held = false);
             if (clock_ms(CLOCK_MONOTONIC) - held_since > repair.longest_hold)
                 repair.longest_hold = clock_ms(CLOCK_MONOTONIC) - held_since;
-            repair.resets++;
-            SAMPLE_PAIR(address, UINT32_MAX, written, false);
+            COUNT_EVENT(repair.resets, SAMPLE_PAIR(address, UINT32_MAX, written, false));
             SAMPLE_FIELDS(*peer, sequence, 0, identity, 0);
             continue;
         }
@@ -400,8 +398,7 @@ static void simulate_repair(controller_t *peer, int reset_fd)
                 assert(stopped && memcmp(flash, stop, sizeof(stop)) == 0);
                 assert(address == (uint32_t)++pages * 256);
             } else if (memcmp(body + 10, stop, sizeof(stop)) == 0) {
-                assert(pages == 0);
-                stopped = false;
+                CHECK_THEN(pages == 0, stopped = false);
             } else {
                 assert(pages == REPAIR_PAGES - 1 && verified == REPAIR_PAGES - 1);
                 assert(memcmp(flash + 256, repair.carried + 256, REPAIR_BYTES - 256) == 0);
@@ -699,36 +696,19 @@ FIXTURE_READING(size_t queued_bytes(int fd),
     FIXTURE_OUTPUT(int count, ioctl(fd, FIONREAD, &count) == 0 && count >= 0), (size_t)count)
 
 /* Leave exactly one byte free so assertion succeeds but release must wait. */
-static size_t prefill_reset_pipe(int reset_pipe[2], uint8_t value)
+static uint8_t *prefill_reset_pipe(int reset_pipe[2], uint8_t value, size_t *filled)
 {
-    FIXTURE_BYTES(uint8_t, fill, 4096, value);
-    size_t prefilled = 0;
-    for (;;) {
-        ssize_t n = write(reset_pipe[1], fill, sizeof(fill));
-        if (n > 0) {
-            prefilled += (size_t)n;
-            continue;
-        }
-        assert(errno == EAGAIN || errno == EWOULDBLOCK);
-        break;
-    }
-    assert(prefilled >= sizeof(fill));
+    enum { slot = 4096 };
+    FIXTURE_RESULT(int capacity, fcntl(reset_pipe[1], F_GETPIPE_SZ), capacity >= slot);
+    uint8_t *fill = fixture_alloc((size_t)capacity);
+    memset(fill, value, (size_t)capacity);
+    assert(write(reset_pipe[1], fill, (size_t)capacity) == capacity);
+    assert(write(reset_pipe[1], fill, slot) < 0 && (errno == EAGAIN || errno == EWOULDBLOCK));
     /* Free one full page slot and fill 4095 bytes of it, leaving 1 byte free. */
-    read_exact(reset_pipe[0], fill, sizeof(fill));
-    prefilled -= sizeof(fill);
-    FIXTURE_RESULT(ssize_t almost, write(reset_pipe[1], fill, sizeof(fill) - 1), almost == (ssize_t)(sizeof(fill) - 1));
-    prefilled += (size_t)almost;
-    return prefilled;
-}
-
-static void drain_prefill(int fd, size_t remaining)
-{
-    uint8_t fill[4096];
-    while (remaining) {
-        size_t chunk = remaining < sizeof(fill) ? remaining : sizeof(fill);
-        read_exact(fd, fill, chunk);
-        remaining -= chunk;
-    }
+    read_exact(reset_pipe[0], fill, slot);
+    assert(write(reset_pipe[1], fill, slot - 1) == slot - 1);
+    *filled = (size_t)capacity - 1;
+    return fill;
 }
 
 typedef struct {
@@ -851,6 +831,16 @@ static verifier_fds_t open_test_pty(enum reset_source reset, bool shared)
                             .reset = {-1, -1}, .reset_mode = reset};
 }
 
+static void check_pty_restore(int slave, bool session, peer_case_t fault)
+{
+    FIXTURE_OUTPUT(struct termios2 tio, ioctl(slave, TCGETS2, &tio) == 0);
+    EXPECT_BRANCH(fault == UART_FAILURE,
+        tio.c_ispeed == 250000 && tio.c_ospeed == 250000,
+        tio.c_ispeed == 9600 && tio.c_ospeed == 19200 && (tio.c_lflag & ECHOK));
+    /* Every session configured the port, so none may leave it echoing. */
+    FINISH_HANDLE(slave, !session || !(tio.c_lflag & (ECHO | ECHONL)));
+}
+
 static void run_pty_case(const verifier_t *peer, const char *fail_dir_fsync,
                          peer_case_t fault, const char *expected, int exit_code)
 {
@@ -884,15 +874,8 @@ static void run_pty_case(const verifier_t *peer, const char *fail_dir_fsync,
     }
 
     /* Verify original TTY termios2 settings were restored before exit. */
-    if (!peer->busy && master >= 0 && exit_code != POWER_CUT) {
-        int slave_check = checked_fd(open(fds.slave_name, O_RDWR | O_NOCTTY));
-        FIXTURE_OUTPUT(struct termios2 tio, ioctl(slave_check, TCGETS2, &tio) == 0);
-        EXPECT_BRANCH(fault == UART_FAILURE,
-            tio.c_ispeed == 250000 && tio.c_ospeed == 250000,
-            tio.c_ispeed == 9600 && tio.c_ospeed == 19200 && (tio.c_lflag & ECHOK));
-        /* Every session configured the port, so none may leave it echoing. */
-        FINISH_HANDLE(slave_check, !expect_session || !(tio.c_lflag & (ECHO | ECHONL)));
-    }
+    if (!peer->busy && master >= 0 && exit_code != POWER_CUT)
+        check_pty_restore(checked_fd(open(fds.slave_name, O_RDWR | O_NOCTTY)), expect_session, fault);
 
     if (peer->reset && !expect_session)
         expect_eof_and_close(fds.reset[0]);
@@ -974,10 +957,7 @@ static void check_verifier_lock(const char *binary, const char *image_path, cons
         deneb_serial_close(&reopened);
     } else {
         /* Termios2 must be restored on the shared slave after the verifier exits. */
-        int shared_slave = fds.peer[1];
-        struct termios2 tio;
-        EXPECT_RESULT(ioctl(shared_slave, TCGETS2, &tio), 0, tio.c_ispeed == 9600 && tio.c_ospeed == 19200);
-        FINISH_HANDLE(shared_slave, (tio.c_lflag & (ECHO | ECHONL | ECHOK)) == ECHOK);
+        check_pty_restore(fds.peer[1], true, PEER_MATCH);
     }
     assert(close(fds.peer[0]) == 0);
 }
@@ -1445,10 +1425,11 @@ int main(int argc, char **argv)
         verifier_fds_t fds = open_socket_fds(RESET_PIPE);
         int reader = fds.reset[0], writer = fds.reset[1];
         size_t filled = 0;
+        uint8_t *fill = NULL;
         if (fault != BROKEN) {
             int flags = fcntl(writer, F_GETFL);
             EXPECT_FLAG(flags >= 0 && !(flags & O_NONBLOCK), true, !fcntl(writer, F_SETFL, flags | O_NONBLOCK));
-            filled = prefill_reset_pipe(fds.reset, fault == RETRY ? 'X' : 'Y');
+            fill = prefill_reset_pipe(fds.reset, fault == RETRY ? 'X' : 'Y', &filled);
             CHECK_THEN(queued_bytes(reader) == filled, EXPECT_WHEN(fault == TIMEOUT, !fcntl(writer, F_SETFL, flags)));
         }
         pid_t child = start_verifier(&fds, &reset_session, PEER_MATCH, NULL);
@@ -1470,7 +1451,8 @@ int main(int argc, char **argv)
             assert(queued_bytes(reader) == filled + 1);
             assert(!nanosleep(&(struct timespec){.tv_nsec = 30000000L}, NULL));
         }
-        REQUIRE_BEFORE_IF(filled, queued_bytes(reader) == filled + 1, drain_prefill(reader, filled));
+        REQUIRE_BEFORE_IF(filled, queued_bytes(reader) == filled + 1, read_exact(reader, fill, filled));
+        free(fill);
         uint8_t levels[2];
         EXPECT_AFTER(read_exact(reader, levels, fault == RETRY ? 2 : 1), levels[0] == '0');
         assert(!close(reader));

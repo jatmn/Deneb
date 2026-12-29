@@ -39,34 +39,31 @@ void __wrap_net_read_command(char *buf, size_t size, const char *cmd)
         value = fail ? "" : wire;
         fail = false;
     }
-    snprintf(buf, size, "%s", value);
+    checked_text(buf, size, "%s", value);
 }
 
 /* Loopback, a port with an address that the page does not know, if any, and the
  * wire between two more addresses. */
+static struct ifaddrs interfaces[5];
+
 int __wrap_getifaddrs(struct ifaddrs **all)
 {
-    static struct sockaddr_in address[5] = {
-        { .sin_family = AF_INET }, { .sin_family = AF_INET }, { .sin_family = AF_INET }, { .sin_family = AF_INET },
-        { .sin_family = AF_INET }
-    };
-    static struct ifaddrs list[5] = {
-        { .ifa_next = &list[1], .ifa_name = "lo", .ifa_addr = (struct sockaddr *)&address[0] },
-        { .ifa_name = "wlan0" },
-        { .ifa_next = &list[3], .ifa_name = "eth0", .ifa_addr = (struct sockaddr *)&address[1] },
-        { .ifa_next = &list[4], .ifa_name = "eth0", .ifa_addr = (struct sockaddr *)&address[2] },
-        { .ifa_name = "eth0", .ifa_addr = (struct sockaddr *)&address[3] },
-    };
-    address[0].sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    address[1].sin_addr.s_addr = htonl(0xc6336407); /* 198.51.100.7 */
-    address[3].sin_addr.s_addr = htonl(0xc6336408);
-    list[1].ifa_addr = *unseen ? (struct sockaddr *)&address[4] : NULL;
-    assert(!*unseen || inet_pton(AF_INET, unseen, &address[4].sin_addr) == 1);
-    list[1].ifa_next = *wire ? &list[2] : NULL;
-    CHECK_THEN(!*wire || inet_pton(AF_INET, wire, &address[2].sin_addr) == 1, *all = list);
+    static struct sockaddr_in address[5];
+    const char *ips[] = {"127.0.0.1", unseen, "198.51.100.7", wire, "198.51.100.8"};
+    const int count = *wire ? 5 : 2;
+    for (int i = 0; i < count; ++i) {
+        address[i].sin_family = AF_INET;
+        assert(!*ips[i] || inet_pton(AF_INET, ips[i], &address[i].sin_addr) == 1);
+        interfaces[i] = (struct ifaddrs){
+            .ifa_name = i == 0 ? "lo" : i == 1 ? "wlan0" : "eth0",
+            .ifa_addr = *ips[i] ? (struct sockaddr *)&address[i] : NULL,
+            .ifa_next = i + 1 < count ? &interfaces[i + 1] : NULL,
+        };
+    }
+    *all = interfaces;
     return 0;
 }
-void __wrap_freeifaddrs(struct ifaddrs *all) { assert(all); }
+void __wrap_freeifaddrs(struct ifaddrs *all) { assert(all == interfaces); }
 
 FIXTURE_SEQUENCE(void await_result(const char *key), key,
     const char *done = locale_get(key),
@@ -271,8 +268,7 @@ int main(int argc, char **argv)
     }
     radio_off = station_off = "1";
     start_framebuffer();
-    assert(!locale_init("en"));
-    ui_thread = pthread_self();
+    AFTER_OK(locale_init("en"), ui_thread = pthread_self());
     open_test_screen(&screen_network);
     check_time_sync_examples();
     test_setup_wifi(argv[1]);

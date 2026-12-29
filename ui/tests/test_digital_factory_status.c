@@ -18,8 +18,7 @@ static uint32_t read_tick(void)
 
 WRAP_HOST_CALL(int, system, const char *command)
 {
-    assert(bridge_is_busy());
-    REJECT_FRAGMENTS(command, " enable", " start", "deneb-df-pair-request");
+    CHECK_THEN(bridge_is_busy(), REJECT_FRAGMENTS(command, " enable", " start", "deneb-df-pair-request"));
     FIXTURE_RESULT(const char *api, strstr(command, "/usr/bin/deneb-api"), api && !strstr(api + 1, "/usr/bin/deneb-api"));
     if (strstr(command, "/usr/bin/deneb-api digital-factory connect ")) {
         REJECT_FRAGMENTS(command, "uci", "/etc/init.d/", "digital-factory disconnect ");
@@ -113,8 +112,7 @@ static void check_connect_timeout(void)
         else
             publish_status("state=enter_pin pin=4321\n");
         EXPECT_AFTER(refresh_status(), label_reads(status_label, i ? "Connected" : "PIN: 4321"));
-        assert(lv_obj_is_disabled(connect_button) == (i != 0));
-        publish_status("state=reconnecting\n");
+        CHECK_THEN(lv_obj_is_disabled(connect_button) == (i != 0), publish_status("state=reconnecting\n"));
         EXPECT_AFTER(refresh_status(), label_reads(status_label, locale_get("digital_factory.status_reconnecting")));
     }
 

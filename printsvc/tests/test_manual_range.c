@@ -166,8 +166,7 @@ static void job(const char *lines)
             at_position(105, 0, 207) && !f.swept, parked = true);
     }
     assert(svc.status.state == DENEB_PRINT_STATE_COMPLETE && parked);
-    assert(!remove("range.gcode"));
-    f.swept = 0; /* at the end the head goes home above the print */
+    AFTER_OK(remove("range.gcode"), f.swept = 0); /* at the end the head goes home above the print */
 }
 
 /* The head homes by itself only when the plate is down. */
@@ -452,8 +451,7 @@ static void test_random_requests(void)
         for (int count = 1 + (int)(fixture_sample() * 4); count > 0; --count) {
             size_t n = random_line(lines + used, sizeof(lines) - used - 1);
             place_after(&want, lines + used);
-            used += n;
-            lines[used++] = '\n';
+            ADVANCE_THEN(used, n, lines[used++] = '\n');
         }
         lines[used] = 0;
         f.count = 0;
@@ -481,8 +479,7 @@ static void test_restart_during_move(void)
         for (int homed = 0; homed < 2; ++homed) {
             FAKE_SESSION(power_on());
             EXPECT_WHEN(homed, command(CENTER) == 0);
-            assert(!send_ipc_frame(&svc, jog_plate));
-            RUN_STEPS(turns, fake_turn(20));
+            AFTER_OK(send_ipc_frame(&svc, jog_plate), RUN_STEPS(turns, fake_turn(20)));
             FIXTURE_RESULT(bool busy, svc.gcode_queue_active, busy || turns);
             fake_restart(&f);
             size_t from = f.count;

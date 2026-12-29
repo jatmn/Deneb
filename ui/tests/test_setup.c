@@ -51,8 +51,7 @@ int backend_send_gcode(const char *gcode)
 {
     assert(light_calls < 2 && gcode && strlen(gcode) < sizeof(light_command[0]));
     memcpy(light_command[light_calls], gcode, strlen(gcode) + 1);
-    ++light_calls;
-    RETURN_ERROR_IF(light_calls == lost_light_call, DENEB_COMMAND_UNCONFIRMED);
+    COUNT_EVENT(light_calls, RETURN_ERROR_IF(light_calls == lost_light_call, DENEB_COMMAND_UNCONFIRMED));
     return light_calls == reject_light_call ? -1 : 0;
 }
 
@@ -330,17 +329,15 @@ typedef struct {
     lv_obj_t *slider, *on, *off, *label;
 } light_page_t;
 
-static light_page_t open_light(void)
-{
-    screen_mgr_push(&screen_frame_lighting);
-    WITH_WIDGET(page, front_page(), buttons, 1);
-    return (light_page_t){
+FIXTURE_MEASUREMENT(light_page_t open_light(void),
+    screen_mgr_push(&screen_frame_lighting),
+    WITH_WIDGET(page, front_page(), buttons, 1),
+    ((light_page_t){
         .slider = row_item(page, 0, 1),
         .on = child_at(buttons, 0),
         .off = child_at(buttons, 1),
         .label = row_item(page, 2, 0),
-    };
-}
+    }))
 
 static void choose_light(bool success)
 {

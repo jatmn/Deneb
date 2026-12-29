@@ -414,8 +414,7 @@ static void assert_release_command(const test_tls_server_t *server, const char *
     replace_fixture_fd(channel[1], STDOUT_FILENO);
     char *args[] = {"deneb-dfsvc", "--check-release", NULL};
     int result = release_command(2, args);
-    assert(!release_port);
-    release_ca = NULL;
+    CHECK_THEN(!release_port, release_ca = NULL);
     replace_fixture_fd(saved, STDOUT_FILENO);
     char output[64];
     ssize_t count = read(channel[0], output, sizeof(output));

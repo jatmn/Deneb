@@ -107,8 +107,7 @@ int main(void)
      * released and nothing runs. */
     prepare(confirm);
     EXPECT_AFTER(print_starts_at_lock = true, refused_format(confirm, "rejected") && !formats);
-    assert(!deneb_background_action_running(LOCK));
-    print_starts_at_lock = printing = false;
+    CHECK_THEN(!deneb_background_action_running(LOCK), print_starts_at_lock = printing = false);
 
     /* Manual work passed admission after the last idle publication. A
      * busy service or a lost reply must spend the token without erasing. */

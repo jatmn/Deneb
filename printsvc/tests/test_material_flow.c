@@ -261,8 +261,7 @@ static void check_installed_macros(const char *dir)
             strcat(sent, more);
         }
         assert(svc.status.manual_state == DENEB_MANUAL_COMPLETE && strstr(sent, last));
-        resets += strstr(sent, "G92 E0") != NULL;
-        count++;
+        ADVANCE_THEN(resets, strstr(sent, "G92 E0") != NULL, count++);
     }
     assert(!closedir(macros) && count >= 13 && resets == 1);
 }

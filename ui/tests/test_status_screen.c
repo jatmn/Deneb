@@ -167,8 +167,7 @@ static void check_pause_buttons(lv_display_t *display)
             lv_area_t text = widget_bounds(fitted_caption(buttons[b]));
             assert(lv_obj_is_visible(buttons[b]) && button.x1 > end && button.x2 < 320);
             assert(text.x1 >= button.x1 + 6 && text.x2 <= button.x2 - 6);
-            assert(!lv_obj_is_disabled(buttons[b]));
-            end = button.x2;
+            CHECK_THEN(!lv_obj_is_disabled(buttons[b]), end = button.x2);
         }
     }
     unsigned before = resumes;
@@ -648,8 +647,7 @@ int main(void)
     assert_steady(display);
 
     SAMPLE_FIELDS(observed, progress, 43.0f, nozzle_temp_cur, 197.6f);
-    observed.time_left--;
-    EXPECT_TICK_LABEL(display, nozzle_temp_label, "198 / 205 \u00b0C");
+    ADVANCE_THEN(observed.time_left, -1, EXPECT_TICK_LABEL(display, nozzle_temp_label, "198 / 205 \u00b0C"));
     EXPECT_AFTER(assert_label(progress_label, "43%"), lv_bar_get_value(progress_bar) == 43);
     assert_label(time_left_label, "1:01:05");
 
@@ -739,8 +737,7 @@ int main(void)
     assert(!lv_obj_is_disabled(pause_resume_btn));
     DRIVE_TEXT(observed.current_req, "Pausing", expect_status(display, "status.pausing", NULL));
     assert(lv_obj_is_disabled(pause_resume_btn));
-    strcpy(observed.current_req, "Paused");
-    SAMPLE_FIELDS(observed, is_printing, false, is_paused, true);
+    DRIVE_TEXT(observed.current_req, "Paused", SAMPLE_FIELDS(observed, is_printing, false, is_paused, true));
     DRIVE_VALUE(observed.nozzle_temp_set, 0, expect_status(display, "status.paused", NULL));
     assert_label(pause_resume_label, "print.resume");
     DRIVE_VALUE(observed.resume_needs_stop, true, send_click(pause_resume_btn));
@@ -754,8 +751,7 @@ int main(void)
     tap_with_reply(pause_resume_btn, 0);
     EXPECT_SCREEN(tick(display), resumes == 2);
     assert_label(state_label, "print.resuming");
-    strcpy(observed.current_req, "Prepare");
-    SAMPLE_FIELDS(observed, is_printing, true, is_paused, false);
+    DRIVE_TEXT(observed.current_req, "Prepare", SAMPLE_FIELDS(observed, is_printing, true, is_paused, false));
     /* A tap on the old Resume button must not become Pause. */
     EXPECT_CLICK(pause_resume_btn, pauses == 3 && resumes == 2);
     tick(display);
@@ -808,8 +804,7 @@ int main(void)
     /* The print service has just started and still reports a target. It has
      * nothing to stop, so no status confirms this Stop. That is no failure,
      * and each tap asks the service again. */
-    strcpy(observed.current_req, DENEB_PRINT_REQ_STARTING);
-    observed.last_update_ms++;
+    DRIVE_TEXT(observed.current_req, DENEB_PRINT_REQ_STARTING, observed.last_update_ms++);
     reply = DENEB_COMMAND_NOTHING_STOPPED;
     for (unsigned sent = 6; sent <= 7; ++sent) {
         EXPECT_CLICK(stop_btn, !asking() && stops == sent);

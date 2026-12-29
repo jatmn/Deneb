@@ -69,16 +69,14 @@ int __wrap_deneb_sd_acquire_action(deneb_sd_lease_t *lease, bool enroll)
     assert(!pthread_mutex_lock(&gate));
     assert(!pthread_mutex_unlock(&gate));
 #endif
-    assert(acquired == released);
-    RETURN_ERROR_IF(!ready, -1);
+    CHECK_THEN(acquired == released, RETURN_ERROR_IF(!ready, -1));
     lease->volume = checked_fd(open("card", O_RDONLY | O_DIRECTORY | O_CLOEXEC));
     COUNT_EVENT(acquired, return 0);
 }
 
 bool __wrap_deneb_sd_lease_current(const deneb_sd_lease_t *lease)
 {
-    assert(lease->volume >= 0 && acquired == released + 1);
-    SAMPLE_WHEN(++checks == stale_at, ready, false);
+    CHECK_THEN(lease->volume >= 0 && acquired == released + 1, SAMPLE_WHEN(++checks == stale_at, ready, false));
     return ready;
 }
 
@@ -467,8 +465,7 @@ static void receiver_recovery(void)
     unsigned descriptors = open_fds(), before = starts;
     deneb_status_t status = {0};
     SAMPLE_PAIR(test_time, 300, fail_receive, 2); /* Lose the status after receiving log_open. */
-    assert(!deneb_diagnostics_log_open(NULL));
-    test_time = 355; /* An unchanged status would normally be suppressed until 415. */
+    AFTER_OK(deneb_diagnostics_log_open(NULL), test_time = 355); /* An unchanged status would normally be suppressed until 415. */
     deneb_diagnostics_log_status(&status, 0);
     EXPECT_AFTER(wait_for(&writer_done), !fail_receive && !deneb_sd_log_running());
     assert(SD_RECORDS(CURRENT, {"event=log_open"}, {"event=status", .absent = true}));

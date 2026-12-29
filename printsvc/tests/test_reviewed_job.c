@@ -363,8 +363,7 @@ static void check_queued_upload(void)
         assert(deneb_pending_job_file_state_default() == DENEB_PENDING_JOB_ABSENT);
         EXPECT_PATH_INFO(DENEB_PENDING_JOB_PATH ".lock", st, !st.st_size);
         assert(!strcmp(svc.status.error.detail, "unsupported G-code M401 on line 3"));
-        assert(NO_JOB_STARTED());
-        assert(!svc.status.bed_t_set && !svc.status.head_t_set);
+        EXPECT_FLAG(NO_JOB_STARTED(), true, !svc.status.bed_t_set && !svc.status.head_t_set);
         deneb_backend_status_state_t state = observe();
         assert(!strcmp(state.error_detail, svc.status.error.detail) && !state.job_warning[0]);
         assert(state.file_refusal_id && state.has_error && !state.is_printing);
@@ -719,8 +718,7 @@ static void check_admission(void)
     assert(!svc.status.job_warning[0] && !svc.heater_wait.active && !svc.flow.sent_count);
     EXPECT_AFTER(long_fixture("M204 S600 ; private\n"), !IPC_REPLY(&svc, job, reply) && svc.job_check);
     assert(!svc.status.bed_t_set && !svc.status.head_t_set && !svc.flow.sent_count);
-    assert(finish_check() < 0);
-    assert(!strcmp(svc.status.error.detail, "job policy refused M204 on line 3"));
+    EXPECT_NEGATIVE(finish_check(), !strcmp(svc.status.error.detail, "job policy refused M204 on line 3"));
     FIXTURE_RESULT(uint64_t refused, observe().file_refusal_id, refused);
     EXPECT_AFTER(acknowledge(refused, 0), !observe().has_error && !svc.job_active && !svc.heater_wait.active);
     long_fixture("G100\nM401\n");
@@ -855,8 +853,7 @@ static void check_admission(void)
     assert(!deneb_print_service_poll_job(&svc));
     EXPECT_SERVICE(&svc, !svc.job_active && svc.job_stream.fd < 0 && !svc.heater_wait.active, svc.abort_cleanup_pending);
     for (int i = 0; svc.abort_cleanup_pending && i < 32; ++i) {
-        acknowledge_inflight(&svc.flow, &(uint8_t){0});
-        assert(deneb_job_control_poll_abort_cleanup(&svc) >= 0);
+        EXPECT_AFTER(acknowledge_inflight(&svc.flow, &(uint8_t){0}), deneb_job_control_poll_abort_cleanup(&svc) >= 0);
     }
     assert(!svc.abort_cleanup_pending && svc.status.state == DENEB_PRINT_STATE_IDLE);
     assert(!svc.status.fault && svc.status.error.code == DENEB_ERROR_JOB_UNREADABLE);

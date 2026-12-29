@@ -17,12 +17,10 @@
 
 /* Move the clock forward to end a wait without sleeping through it. */
 static long long clock_skew_ms;
-static int mock_clock(clockid_t id, struct timespec *now)
-{
-    int rc = clock_gettime(id, now);
-    now->tv_sec += clock_skew_ms / 1000;
-    return rc;
-}
+FIXTURE_MEASUREMENT(int mock_clock(clockid_t id, struct timespec *now),
+    int rc = clock_gettime(id, now),
+    now->tv_sec += clock_skew_ms / 1000,
+    rc)
 
 static pid_t held_pid, second_pid;
 static pid_t mock_waitpid(pid_t pid, int *status, int options)
@@ -133,12 +131,10 @@ static int mock_umount2(const char *target, int flags)
     assert(!strcmp(target, "/mnt/sda1") && flags == (MNT_DETACH | UMOUNT_NOFOLLOW));
     COUNT_EVENT(detaches, return 0);
 }
-static int mock_open(const char *path, int flags)
-{
-    assert(!strcmp(path, fixture_text(sizeof("/dev/sda1"), "/dev/sd%c1", disk)));
-    assert(flags == (O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW));
-    return partition_fd = fcntl(partition_file, F_DUPFD_CLOEXEC, 0);
-}
+FIXTURE_MEASUREMENT(int mock_open(const char *path, int flags),
+    assert(!strcmp(path, fixture_text(sizeof("/dev/sda1"), "/dev/sd%c1", disk))),
+    assert(flags == (O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW)),
+    partition_fd = fcntl(partition_file, F_DUPFD_CLOEXEC, 0))
 static int substitute_fd = -1;
 static int mock_fstat(int fd, struct stat *st)
 {
@@ -183,8 +179,7 @@ static int mock_SYS_fsconfig(int fd, unsigned op, const char *key, const char *v
 {
     EXPECT_RESULT(fd, context_fd, fcntl(fd, F_GETFD) >= 0 && readonly == !writable && !aux && pending != CREATED);
     if (op == FSCONFIG_CMD_CREATE) {
-        assert(!pending && !key && !value);
-        pending = CREATED;
+        CHECK_THEN(!pending && !key && !value, pending = CREATED);
         return fault == FAIL_CREATE ? -1 : 0;
     }
     assert(key);
@@ -228,8 +223,7 @@ static int mock_SYS_statx(int fd, const char *path, int flags, unsigned mask, st
 static int mock_SYS_syncfs(int fd)
 {
     /* Only the export flushes, through its directory on the live mount. */
-    assert(writable && on_usb(fd) && fcntl(volume_fd, F_GETFD) >= 0);
-    ++syncs;
+    CHECK_THEN(writable && on_usb(fd) && fcntl(volume_fd, F_GETFD) >= 0, ++syncs);
     if (fault == SWAP_AT_SYNC)
         sequence_text = "101\n";
     return 0;
@@ -277,8 +271,7 @@ static int mock_openat(int dir, const char *name, int flags)
 {
     if (swap_at_open) {
         EXPECT_STRING(name, "wifi.txt", !renameat(dir, name, dir, "held.txt"));
-        assert(!renameat(dir, swap_at_open, dir, name));
-        swap_at_open = NULL;
+        AFTER_OK(renameat(dir, swap_at_open, dir, name), swap_at_open = NULL);
     }
     return openat(dir, name, flags);
 }
@@ -682,8 +675,7 @@ static void check_publish(void)
     usb_print_mount_t receipt;
     EXPECT_FLAG(usb_media_publish(&cancel, &receipt), true, usb_media_print_current(&receipt, usb_file));
     EXPECT_AFTER(++receipt.disk, !usb_media_print_current(&receipt, usb_file));
-    --receipt.disk;
-    EXPECT_AFTER(++receipt.mount, !usb_media_print_current(&receipt, usb_file));
+    ADVANCE_THEN(receipt.disk, -1, EXPECT_AFTER(++receipt.mount, !usb_media_print_current(&receipt, usb_file)));
     assert(detaches == 2 && !publish_pending && open_fds() == fds);
     char *dir = fixture_workdir("./publish");
     add_entry("stale-mount");
@@ -1092,6 +1084,5 @@ int main(int argc, char **argv)
     check_publish();
     check_text_import();
     run_material_import(fixture_workdir("./materials"), check_material_import, true);
-    run_material_import(fixture_workdir("./archives"), check_material_archives, false);
-    assert(!fclose(device));
+    EXPECT_AFTER(run_material_import(fixture_workdir("./archives"), check_material_archives, false), !fclose(device));
 }

@@ -30,9 +30,8 @@ static unsigned hidden_uploads(bool files)
     unsigned count = 0;
     DIR *dir = opendir(DENEB_PRINT_JOB_SPOOL_DIR);
     for (struct dirent *e; dir && (e = readdir(dir));) {
-        char *path = fixture_text(512, DENEB_PRINT_JOB_SPOOL_DIR "/%s/job", e->d_name);
         if (e->d_name[0] == '.' && strcmp(e->d_name, ".") && strcmp(e->d_name, "..") &&
-            (!files || !access(path, F_OK)))
+            (!files || !access(fixture_text(512, DENEB_PRINT_JOB_SPOOL_DIR "/%s/job", e->d_name), F_OK)))
             ++count;
     }
     if (dir) closedir(dir);

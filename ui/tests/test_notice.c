@@ -280,8 +280,7 @@ static void test_plate(void)
     assert(label_reads(msg, locale_get("plate.inspect")));
     /* A new service, heater target or loss of status between refresh and tap. */
     WITH_OVERRIDE(state.connected, false, true, send_click(btn));
-    state.plate_id--;
-    EXPECT_CLICK(btn, !sends && plate_screen_poll("plate.title") && pops == 1);
+    ADVANCE_THEN(state.plate_id, -1, EXPECT_CLICK(btn, !sends && plate_screen_poll("plate.title") && pops == 1));
     lv_obj_delete(page);
 
     assert(plate_screen_poll("app.name") && pushed == 2);

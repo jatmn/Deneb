@@ -310,8 +310,7 @@ static void check_openwrt(void)
     blob.data[35] ^= 1;
     store_and_expect("damaged-header.bin", INSTALL_FILE_UNKNOWN, INSTALL_FILE_UNKNOWN);
     payload("onion_omega2p");
-    blob.size -= 1;
-    store_and_expect("truncated.bin", INSTALL_FILE_UNKNOWN, INSTALL_FILE_UNKNOWN);
+    ADVANCE_THEN(blob.size, -1, store_and_expect("truncated.bin", INSTALL_FILE_UNKNOWN, INSTALL_FILE_UNKNOWN));
     payload("onion_omega2p");
     store_sparse("oversized.bin", FIRMWARE_LIMIT + 1, blob.data, 64, blob.data + blob.size - 16, 16, FIRMWARE_LIMIT + 1 - 16);
     expect("oversized.bin", INSTALL_FILE_WRONG_BOARD_OR_LAYOUT, INSTALL_FILE_WRONG_BOARD_OR_LAYOUT);
@@ -455,12 +454,9 @@ static void check_usign(void)
                         "exit \"$status\"\n");
     AFTER_OK(chmod("usign", 0700), write_text("usign.pub", trusted_key));
     /* 100000 signed bytes and 64 bytes after them that usign never sees. */
-    reset();
-    for (int i = 0; i < 100064; ++i) {
-        unsigned char byte = (unsigned char)(i * 7);
-        append_bytes(&blob, &byte, 1);
-    }
-    store("signed.bin");
+    static unsigned char message[100064];
+    RUN_TABLE(i, message, message[i] = (unsigned char)(i * 7));
+    assert(!close(write_file("signed.bin", message, sizeof(message))));
     uint8_t signature[64];
     memset(signature, 'r', 32);
     memset(signature + 32, 1, 32);
@@ -470,7 +466,7 @@ static void check_usign(void)
         "RWQxMjM0NTY3OHJycnJycnJycnJycnJycnJycnJycnJycnJycnJycnJyAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=\n";
     assert(same_bytes("usign-args", args, sizeof(args) - 1));
     assert(same_bytes("usign-signature", armor, sizeof(armor) - 1));
-    assert(same_bytes("usign-message", blob.data, 100000));
+    assert(same_bytes("usign-message", message, 100000));
     /* usign's refusal, before or after reading the message, is a verdict. */
     EXPECT_EACH_TEXT(arg, !usign_run(arg, signature, &error) && !error, "1", "early");
     /* Anything else means the check did not run. */

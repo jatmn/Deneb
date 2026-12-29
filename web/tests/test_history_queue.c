@@ -47,8 +47,7 @@ bool deneb_sd_approval_current(int pin)
 }
 int deneb_sd_acquire_ready(deneb_sd_lease_t *lease)
 {
-    assert(!held && lease);
-    RETURN_ERROR_IF(!present, -1);
+    CHECK_THEN(!held && lease, RETURN_ERROR_IF(!present, -1));
     held = lease;
     DRIVE_VALUE(lease->volume, checked_fd(open(".", O_RDONLY | O_DIRECTORY)), return 0);
 }
@@ -60,8 +59,7 @@ int deneb_print_history_append_leased(const deneb_sd_lease_t *lease,
     assert(held == lease && approved_volume >= 0 && lease->volume == approved_volume);
     CHECK_THEN(fcntl(approved_volume, F_GETFD) >= 0, atomic_store(&appending, true));
     EXPECT_RESULT(pthread_mutex_lock(&card_gate), 0, !pthread_mutex_unlock(&card_gate));
-    atomic_store(&appending, false);
-    assert(!strcmp(entry->name, "fixture") && !strcmp(entry->state, "completed"));
+    EXPECT_AFTER(atomic_store(&appending, false), !strcmp(entry->name, "fixture") && !strcmp(entry->state, "completed"));
     EXPECT_STRING(entry->uuid, expected_uuid, entry->started_at == 10 && entry->finished_at == 15);
     COUNT_EVENT(writes, return result);
 }

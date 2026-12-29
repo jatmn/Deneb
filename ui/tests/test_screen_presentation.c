@@ -268,8 +268,7 @@ CHECKED_RESPONSE(int, backend_cancel_manual, (uint64_t operation), operation == 
 
 int __wrap_system(const char *command)
 {
-    assert(strstr(command, "deneb.system.language='nl'"));
-    COUNT_EVENT(saved_languages, return 0);
+    CHECK_THEN(strstr(command, "deneb.system.language='nl'"), COUNT_EVENT(saved_languages, return 0));
 }
 
 static void root_refresh(void) { root_refreshes++; }
@@ -282,12 +281,10 @@ static const screen_ops_t root_screen = {
 
 /* A page with a reading that only its own refresh updates. */
 static lv_obj_t *reading;
-static lv_obj_t *reading_create(void)
-{
-    lv_obj_t *page = empty_page();
-    reading = lv_label_create(page);
-    return page;
-}
+FIXTURE_MEASUREMENT(lv_obj_t *reading_create(void),
+    lv_obj_t *page = empty_page(),
+    reading = lv_label_create(page),
+    page)
 FIXTURE_ACTION(void reading_refresh(void), reading,
     lv_label_set_text_fmt(reading, "%d seconds", backend_get_state()->time_left))
 static const screen_ops_t reading_screen = {
@@ -577,8 +574,7 @@ static void check_temperature_actions(void)
             lv_obj_t *numbers = child_at(lv_obj_get_parent(title), 2);
             EXPECT_FLAG(strstr(lv_label_get_text(title), message), true, lv_obj_get_x2(title) < lv_obj_get_x(numbers));
         }
-        assert(strstr(lv_label_get_text(caption), message));
-        assert(fitted_caption(cooldown) == caption);
+        EXPECT_FLAG(strstr(lv_label_get_text(caption), message), true, fitted_caption(cooldown) == caption);
     }
     EXPECT_AFTER(heater_result = 0, heater_tap(bed, "M140 S40"));
     assert(find_label(cards, locale_get("temp.bed")));
@@ -618,8 +614,7 @@ static void check_temperature_actions(void)
     fixture_format(observed.current_req, "Printing");
     observed.is_printing = true;
     assert(!heater_tap(nozzle, "") && !heater_tap(bed, "") && !heater_tap(cooldown, ""));
-    fixture_format(observed.current_req, "%s", DENEB_PRINT_REQ_IDLE);
-    observed.is_printing = false;
+    DRIVE_TEXT(observed.current_req, DENEB_PRINT_REQ_IDLE, observed.is_printing = false);
     /* A visit to Status while the queue already reports zero must not
      * erase a choice or make it look like an acknowledged command. */
     const int choices[] = {175, 45};
@@ -751,13 +746,13 @@ static void check_unconfirmed_conflict(void)
         }
         screen_mgr_pop();
     }
+    static const char imported_change[] =
+        "{\"type_of_change\":\"material_change\",\"index\":0,\"origin_id\":\"%s\","
+        "\"origin_name\":\"%s\",\"target_id\":\"x\",\"target_name\":\"%s\"}";
     /* The page shows the whole name of every built-in material at once. */
     const deneb_print_profile_material_choice_t *material;
     for (size_t i = 0; (material = deneb_print_profile_material_choice(i)); ++i) {
-        char *named = fixture_text(256,
-            "{\"type_of_change\":\"material_change\",\"index\":0,\"origin_id\":\"%s\","
-            "\"origin_name\":\"%s\",\"target_id\":\"x\",\"target_name\":\"Imported\"}",
-            material->guid, material->label);
+        char *named = fixture_text(256, imported_change, material->guid, material->label, "Imported");
         queue_with_material(material->guid, "", 5, nozzle, named);
         open_conflict("Material", material->label, "Imported");
         lv_obj_t *name = require_visible(material->label);
@@ -766,9 +761,7 @@ static void check_unconfirmed_conflict(void)
     }
     /* A longer one moves, on one line, also if the settings answer later. */
     static const char longest[] = "Another brand with a long name, a type and at the end its color";
-    char *named = fixture_text(256,
-        "{\"type_of_change\":\"material_change\",\"index\":0,\"origin_id\":\"\","
-        "\"origin_name\":\"Unknown\",\"target_id\":\"x\",\"target_name\":\"%s\"}", longest);
+    char *named = fixture_text(256, imported_change, "", "Unknown", longest);
     queue_with_material(imported_guid, "", 5, nozzle, named);
     EXPECT_OPEN(screen_print_conflict, visible_label("Unknown"));
     conflict_row("Material", imported_name, longest, pump_timers);
@@ -991,8 +984,7 @@ static void start_load(int target)
     unsigned sent = material_requests;
     EXPECT_CLICK(done, material_requests == sent);
     EXPECT_READING(material_phase, DENEB_MATERIAL_PHASE_FEED, !lv_obj_is_disabled(done));
-    assert(active_label("material.load_running"));
-    assert(lv_obj_is_disabled(active_button("material.unload_short")));
+    EXPECT_FLAG(active_label("material.load_running"), true, lv_obj_is_disabled(active_button("material.unload_short")));
 }
 
 static void finish_load(deneb_manual_state_t state)
@@ -1258,8 +1250,7 @@ static void check_resume_question(void)
 static void open_change(deneb_manual_state_t state, deneb_material_phase_t phase, int target)
 {
     observed.is_paused = true;
-    observed.manual_id++;
-    SAMPLE_FIELDS(observed, manual_state, state, material_phase, phase);
+    COUNT_EVENT(observed.manual_id, SAMPLE_FIELDS(observed, manual_state, state, material_phase, phase));
     observed.nozzle_temp_set = observed.nozzle_temp_cur = (float)target;
     screen_mgr_push(&screen_material_workflow);
     look_up_again();

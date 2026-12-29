@@ -115,8 +115,7 @@ static void test_continuous_rotation(const char *path, const char *archive)
     EXPECT_AFTER(deneb_diagnostics_log_close(), deneb_diagnostics_log_open(NULL) == 0);
     emit_fault(4001, "fault after restart");
     assert(LOG_RECORDS(path, {"native.jobLine=4000 "}, {"fault after restart"}));
-    assert(log_stat(archive).st_ino == previous_inode);
-    deneb_diagnostics_log_close();
+    CHECK_THEN(log_stat(archive).st_ino == previous_inode, deneb_diagnostics_log_close());
     printf("%s: rotations=%u peak_managed_bytes=%lld\n",
            path, rotations, (long long)high_water);
     remove_log(path);
@@ -182,8 +181,7 @@ static void test_clip_boundaries(void)
     /* The cut lands exactly after a newline, behind an incomplete record. */
     write_records(PRIMARY, 600, 1024);
     FILE *tail = fixture_stream(PRIMARY, "a");
-    EXPECT_RANGE(unsigned int, i, 0, 1024, fputc('y', tail) == 'y');
-    assert(fclose(tail) == 0);
+    EXPECT_AFTER(EXPECT_RANGE(unsigned int, i, 0, 1024, fputc('y', tail) == 'y'), fclose(tail) == 0);
     EXPECT_RESULT(deneb_diagnostics_log_open(NULL), 0, first_record(PRIMARY) == 601 - (LIMIT / 2) / 1024);
     deneb_diagnostics_log_close();
 
@@ -290,8 +288,7 @@ static void test_copytruncate_and_short_write(void)
     off_t boundary = log_stat(PRIMARY).st_size;
     struct rlimit saved = limit_writes((rlim_t)boundary + 8);
     /* Leave the monotonic clock unchanged so the byte counter is stale. */
-    emit_fault(5, "fault during short write");
-    assert(setrlimit(RLIMIT_FSIZE, &saved) == 0);
+    EXPECT_AFTER(emit_fault(5, "fault during short write"), setrlimit(RLIMIT_FSIZE, &saved) == 0);
     EXPECT_RESULT(log_stat(PRIMARY).st_size, boundary, log_contains(PRIMARY, "last complete line after truncation"));
 
     /* A stopped process may have left part of an event on an earlier run. */

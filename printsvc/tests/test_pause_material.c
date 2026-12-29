@@ -465,8 +465,7 @@ static void test_link_lost(void)
 
         reach(moment);
         replace_fixture_fd(open("/dev/null", O_WRONLY), svc.serial.fd);
-        RUN_STEPS(2, fake_poll(50));
-        assert(svc.status.state == DENEB_PRINT_STATE_ERROR && !svc.job_active);
+        EXPECT_AFTER(RUN_STEPS(2, fake_poll(50)), svc.status.state == DENEB_PRINT_STATE_ERROR && !svc.job_active);
         CHECK_THEN(svc.status.manual_state != DENEB_MANUAL_RUNNING, end());
 
         reach(moment);

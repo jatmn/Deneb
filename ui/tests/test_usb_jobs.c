@@ -101,8 +101,10 @@ static void request(char *cmd, const char *arg, int code)
     DRIVE_VALUE(reply[n], 0, FINISH_HANDLE(channel[0], !read(channel[0], reply, 1)));
 }
 
-static const char *listed_id(void)
+static const char *listed_id(const char *escaped_name)
 {
+    const char *prefix = fixture_text(192, "{\"files\":[{\"name\":\"%s\",\"bytes\":", escaped_name);
+    assert(!strncmp(reply, prefix, strlen(prefix)));
     FIXTURE_RESULT(const char *id, strstr(reply, "\"id\":\""), id);
     id += 6;
     return FIXTURE_REPLY(strspn(id, "0123456789abcdef") == 64 && id[64] == '"', id);
@@ -110,7 +112,7 @@ static const char *listed_id(void)
 
 FIXTURE_SEQUENCE(void select_job(char arg[194], const char *name), arg && name,
     request(LIST, "0\nParts/青", 0),
-    checked_text(arg, 194, "%.64s\nParts/青/%s", listed_id(), name))
+    checked_text(arg, 194, "%.64s\nParts/青/%s", listed_id(name), name))
 
 static void expect_full_page(const char *field, bool more)
 {
@@ -185,13 +187,11 @@ static void check_list(void)
 #define STAGED "local/" DENEB_PRINT_JOB_USB_STAGE_NAME "/" DENEB_PRINT_JOB_USB_STAGE_FILE
 
 static unsigned card_count;
-static int count_entry(const char *name, const struct stat *st, int type, struct FTW *path)
-{
+FIXTURE_MEASUREMENT(int count_entry(const char *name, const struct stat *st, int type, struct FTW *path),
     FAIL_FIXTURE_IF(strlen(name) >= 256 || !(type == FTW_D || (path->level && type == FTW_F && S_ISREG(st->st_mode))),
-                    "unexpected card entry %s (type %d)\n", name, type);
-    ADVANCE_WHEN(path->level, card_count, 1);
-    return 0;
-}
+                    "unexpected card entry %s (type %d)\n", name, type),
+    ADVANCE_WHEN(path->level, card_count, 1),
+    0)
 
 FIXTURE_READING(unsigned card_entries(const char *folder),
     card_count = 0,
@@ -290,8 +290,8 @@ static void check_save(void)
 static void check_root(void)
 {
     CHECK_THEN(!rmdir("usb/Parts/青") && !rmdir("usb/Parts"), put("usb/a\"b.gcode", "G1 X7\n"));
-    EXPECT_AFTER(request(LIST, "0\n", 0), strstr(reply, "\"name\":\"a\\\"b.gcode\""));
-    char *arg = fixture_text(194, "%.64s\na\"b.gcode", listed_id());
+    request(LIST, "0\n", 0);
+    char *arg = fixture_text(194, "%.64s\na\"b.gcode", listed_id("a\\\"b.gcode"));
     EXPECT_AFTER(request(SAVE, arg, 0), !strcmp(reply, "{\"saved\":true,\"name\":\"a\\\"b.gcode\"}"));
     assert(!unlink("usb/a\"b.gcode") && !unlink(DENEB_PRINT_JOB_SPOOL_DIR "/a\"b.gcode"));
     assert(!rmdir(DENEB_PRINT_JOB_SPOOL_DIR));

@@ -269,8 +269,7 @@ static void fake_answer(fake_connect_t *f, const char *report, char code, unsign
                           15 - (f->moves ? f->moves : f->moving));
     unsigned check = deneb_crc8((const unsigned char *)reply, 5);
     if (code == 'r' && f->bent) {
-        f->bent--;
-        check ^= 1;
+        ADVANCE_THEN(f->bent, -1, check ^= 1);
     }
     fixture_format(line, "%s\n%s%02X\n", report, reply, check);
     if (code == 'o' && f->mute && f->taken == f->mute) {
@@ -292,8 +291,7 @@ static void fake_refuse(fake_connect_t *f, const char *reason, unsigned a, unsig
     char report[128];
     fixture_format(report, "\nProtoError:%s%u%s\n", reason, a, b < 256 ? fixture_text(5, ",%u", b) : "");
     if (f->garbled) {
-        f->garbled--;
-        *strchr(report, ':') = '?';
+        ADVANCE_THEN(f->garbled, -1, *strchr(report, ':') = '?');
     }
     f->got = 0;
     f->read += f->flushed < f->len - f->read ? f->flushed : f->len - f->read;
@@ -310,8 +308,7 @@ static void fake_take(fake_connect_t *f, const char *line)
     char report[128];
     unsigned number = f->next;
     f->next = (f->next + 1) % 255;
-    f->taken++;
-    f->heard_ms = fake_now_ms;
+    COUNT_EVENT(f->taken, f->heard_ms = fake_now_ms);
     REQUIRE_BEFORE_IF(strcmp(line, "M105") && strcmp(line, "M114") && strcmp(line, "M115"),
         f->count < sizeof(f->log) / sizeof(f->log[0]), fixture_format(f->log[f->count++], "%s", line));
     if (!strncmp(line, "M203", 4))
@@ -387,8 +384,7 @@ static void fake_carry(fake_connect_t *f)
             bool hit = !f->hit ? f->bad && !strcmp(line, f->bad) :
                 f->packets == f->hit || (f->packets > f->hit && packet[2] == f->hit_number);
             if (hit && f->copies) {
-                f->copies--;
-                SAMPLE_FIELDS(*f, hit_number, packet[2], hit_size, size + 6);
+                ADVANCE_THEN(f->copies, -1, SAMPLE_FIELDS(*f, hit_number, packet[2], hit_size, size + 6));
                 lost |= !f->hit_bits;
                 packet[f->hit_byte % (size + 6)] ^= f->hit_bits;
             }

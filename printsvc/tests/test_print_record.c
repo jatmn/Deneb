@@ -418,8 +418,7 @@ static void test_slow_card(void)
     for (int event = 0; event < 3; ++event) {
         start_slow_save(&t, &status);
         for (int i = 0; i < 20; ++i) {
-            status.time_left -= 10;
-            deneb_print_record_tracker_poll(&t, &status, 3000 + i, 1700000002);
+            ADVANCE_THEN(status.time_left, -10, deneb_print_record_tracker_poll(&t, &status, 3000 + i, 1700000002));
             assert(t.tracking && t.pass && t.job.progress_tenths == 10 * (i + 1));
         }
         if (event == 1)

@@ -44,8 +44,7 @@ usb_import_result_t usb_import_materials(usb_material_import_t *result)
 
 int deneb_sd_acquire(deneb_sd_lease_t *lease)
 {
-    assert(pthread_equal(pthread_self(), ui_thread));
-    RETURN_ERROR_IF(lease_fails, -1);
+    CHECK_THEN(pthread_equal(pthread_self(), ui_thread), RETURN_ERROR_IF(lease_fails, -1));
     lease->volume = checked_fd(open(".", O_RDONLY | O_DIRECTORY | O_CLOEXEC));
     COUNT_EVENT(leases, return 0);
 }

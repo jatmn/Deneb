@@ -112,8 +112,7 @@ static void check_stop(double nozzle, double cut, double flow)
             size_t stop = f.count;
             f.cut = svc.finish_cleanup_pending == DENEB_FINISH_MOVE ? cut : 0;
             pulled |= fake_find(&f, 0, "G1 X10 Y10 E-6.5 F9000") < stop;
-            assert(!IPC_REPLY(&svc, "ABORT<{}", reply));
-            STEP_WHILE(100, svc.abort_cleanup_pending, fake_turn(50));
+            CHECK_THEN(!IPC_REPLY(&svc, "ABORT<{}", reply), STEP_WHILE(100, svc.abort_cleanup_pending, fake_turn(50)));
             assert(svc.status.state == DENEB_PRINT_STATE_IDLE && !svc.status.fault);
             assert(fake_find(&f, stop, "M401") < f.count);
             assert(!strcmp(f.log[f.count - 1], "M84") && !f.relative && !f.relative_e);

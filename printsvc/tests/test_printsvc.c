@@ -553,8 +553,7 @@ static void test_gcode_control_policy(void)
 static void acknowledge_pause_drain(deneb_print_service_t *svc)
 {
     EXPECT_SERVICE(svc, deneb_pause_resume_control_poll(svc) == 0, !svc->pause_position_probe_sent);
-    assert(deneb_flow_has_pending_barrier(&svc->flow));
-    assert(deneb_flow_handle_response(&svc->flow, "ok", NULL) == 1);
+    EXPECT_FLAG(deneb_flow_has_pending_barrier(&svc->flow), true, deneb_flow_handle_response(&svc->flow, "ok", NULL) == 1);
     EXPECT_SERVICE(svc, deneb_pause_resume_control_poll(svc) == 0, !svc->pause_position_probe_sent);
     EXPECT_RESULT(deneb_flow_inflight(&svc->flow), 1, deneb_flow_handle_response(&svc->flow, "ok", NULL) == 1);
     EXPECT_SERVICE(svc, deneb_pause_resume_control_poll(svc) == 0, svc->pause_position_probe_sent);
@@ -1069,8 +1068,7 @@ static void test_job_streamer_policy(void)
     svc.status.state = DENEB_PRINT_STATE_PAUSED;
     STREAM_WITH(test_monotonic_ms, test_monotonic_ms + 10000, 0, svc.status.time_left == 90);
     EXPECT_RESULT(svc.job_started_at, 0, svc.job_elapsed_seconds == 10);
-    test_monotonic_ms += 60000;
-    svc.status.state = DENEB_PRINT_STATE_PRINTING;
+    ADVANCE_THEN(test_monotonic_ms, 60000, svc.status.state = DENEB_PRINT_STATE_PRINTING);
     deneb_flow_clear_inflight(&svc.flow);
 
     EXPECT_STREAM(1, svc.status.time_left == 90);
@@ -1150,10 +1148,19 @@ static void test_job_streamer_policy(void)
 #undef EXPECT_STREAM
 }
 
+static void pad_fixture(FILE *file, int byte, size_t count)
+{
+    FIXTURE_BYTES(char, block, 4096, byte);
+    while (count) {
+        size_t n = count < sizeof(block) ? count : sizeof(block);
+        CHECK_THEN(fwrite(block, 1, n, file) == n, count -= n);
+    }
+}
+
 FIXTURE_SEQUENCE(void write_padded_fixture(const char *path, const char *prefix,
         int padding, size_t count, const char *suffix), path && prefix && suffix,
     FIXTURE_RESULT(FILE *f, fopen(path, "wb"), f && fputs(prefix, f) >= 0),
-    EXPECT_AFTER(EXPECT_RANGE(size_t, i, 0, count, fputc(padding, f) != EOF), fputs(suffix, f) >= 0 && fclose(f) == 0))
+    EXPECT_AFTER(pad_fixture(f, padding, count), fputs(suffix, f) >= 0 && fclose(f) == 0))
 
 static void expect_prime(deneb_gcode_stream_t *stream, char line[static DENEB_PRINTSVC_MAX_GCODE_LINE],
                          const char *extrude, const char *lift, const char *retract)
@@ -1416,9 +1423,7 @@ static void test_serial_transport_preserves_replies_after_long_line(void)
     deneb_serial_transport_t serial = { .fd = -1 };
     char line[DENEB_PRINTSVC_SERIAL_LINE];
     static const char suffix[] = "tail\nok\n";
-    char input[2 * DENEB_PRINTSVC_SERIAL_LINE + sizeof(suffix)];
-
-    memset(input, 'a', sizeof(input));
+    FIXTURE_BYTES(char, input, 2 * DENEB_PRINTSVC_SERIAL_LINE + sizeof(suffix), 'a');
     input[DENEB_PRINTSVC_SERIAL_LINE - 1] = '\n';
     input[DENEB_PRINTSVC_SERIAL_LINE] = '\r';
     memcpy(input + 2 * DENEB_PRINTSVC_SERIAL_LINE + 1,
@@ -1437,11 +1442,8 @@ static void test_serial_transport_retries_nonblocking_writes(void)
 {
     deneb_serial_transport_t serial = {.fd = -1};
     int pipefd[2];
-    uint8_t fill[4096];
-    uint8_t payload[512];
-
-    memset(fill, 0x5a, sizeof(fill));
-    memset(payload, 0xa5, sizeof(payload));
+    FIXTURE_BYTES(uint8_t, fill, 4096, 0x5a);
+    FIXTURE_BYTES(uint8_t, payload, 512, 0xa5);
 
     EXPECT_RESULT(pipe(pipefd), 0, fcntl(pipefd[1], F_SETFL, O_NONBLOCK) == 0);
     while (write(pipefd[1], fill, sizeof(fill)) > 0) {
@@ -1603,12 +1605,11 @@ static int macro_runner_fake_send(void *ctx, const char *line)
     return macro_step(ctx, SEND);
 }
 
-static int macro_runner_fake_heater_wait(void *ctx, int bed, int nozzle, float target, long long timeout_ms)
-{
-    assert(timeout_ms == DENEB_MACRO_RUNNER_HEATER_TIMEOUT_MS);
-    assert(!bed && nozzle && target == 205.0f);
-    return macro_step(ctx, HEAT);
-}
+FIXTURE_MEASUREMENT(int macro_runner_fake_heater_wait(void *ctx, int bed, int nozzle,
+        float target, long long timeout_ms),
+    assert(timeout_ms == DENEB_MACRO_RUNNER_HEATER_TIMEOUT_MS),
+    assert(!bed && nozzle && target == 205.0f),
+    macro_step(ctx, HEAT))
 
 static void test_macro_runner_policy(void)
 {
@@ -1987,8 +1988,7 @@ static void test_print_state_rules(void)
     EXPECT_FLAG(deneb_print_progress_fraction(-1.0f) == 0.0f, true, deneb_print_progress_fraction(101.0f) == 1.0f);
 
     EXPECT_AFTER(deneb_print_stop_guard_init(&stop_guard, 3000), deneb_print_stop_guard_begin(&stop_guard, 1000));
-    assert(!deneb_print_stop_guard_begin(&stop_guard, 1500));
-    assert(deneb_print_stop_guard_inflight(&stop_guard, 3999));
+    EXPECT_RESULT(deneb_print_stop_guard_begin(&stop_guard, 1500), 0, deneb_print_stop_guard_inflight(&stop_guard, 3999));
     EXPECT_RESULT(deneb_print_stop_guard_begin(&stop_guard, 3999), 0, deneb_print_stop_guard_begin(&stop_guard, 4000));
     assert(deneb_print_stop_guard_inflight(&stop_guard, 6999));
     assert(!deneb_print_stop_guard_inflight(&stop_guard, 7000));
@@ -2668,11 +2668,10 @@ static void test_diagnostics_export_redaction_and_bound(void)
         "192.0.2.10", "2001:db8::10", "02:00:5e:00:53:01", "Example-SSID",
         "SN-TEST-000001", "pw-test-secret", "Bearer tok-test", "Private part.gcode") {
         RUN_TABLE(f, fields, snprintf(fields[f], 32, "%s", secret));
-        for (int form = 0; form < 4; form++) {
-            static const char *const errors[] = {
-                "Error:Unknown command: \"M117 %s\"", "Error:open failed /home/3D/%s",
-                "Error:bad line \\%s", "Error:bad line\n%s"
-            };
+        FOR_FIXTURE_ROWS(form, errors, (static const char *const),
+            "Error:Unknown command: \"M117 %s\"", "Error:open failed /home/3D/%s",
+            "Error:bad line \\%s", "Error:bad line\n%s"
+        ) {
             fixture_format(state.error_detail, errors[form], secret);
             for (int connected = 0; connected < 2; connected++) {
                 state.connected = connected;
@@ -2763,8 +2762,7 @@ static void test_diagnostics_log_extract(void)
     EXPECT_AFTER(DIAGNOSTIC_TEXT(buffer, &state, &facts), strstr(buffer, began));
     EXPECT_FRAGMENTS(buffer, "\"log\":[\n\"t1 status ", " latencyMs=3\"\n]}\n");
     /* It is still the last fault after the error was closed. */
-    strcpy(state.error_key, "none");
-    EXPECT_AFTER(DIAGNOSTIC_TEXT(buffer, &state, &facts), strstr(buffer, began));
+    DRIVE_TEXT(state.error_key, "none", EXPECT_AFTER(DIAGNOSTIC_TEXT(buffer, &state, &facts), strstr(buffer, began)));
     /* Never give another fault that time. */
     SAMPLE_TEXT(state, error_key, "serial_fault", error_detail, "resume heat not confirmed");
     static const char serial[] = LAST_FAULT("null", "serial_fault", "null") ",\"text\":\"resume heat not confirmed\"}";
@@ -3055,8 +3053,7 @@ static void test_status_state_helpers(void)
     SAMPLE_TEXT(prev, current_req, DENEB_PRINT_REQ_PAUSED, filename, "cube.gcode");
     SAMPLE_FIELDS(prev, is_printing, 1, is_paused, 1);
     SAMPLE_FIELDS(prev, time_total, 100, time_left, 25);
-    fixture_format(state.filename, "%s", "cube.gcode");
-    state.is_printing = 1;
+    DRIVE_TEXT(state.filename, "cube.gcode", state.is_printing = 1);
     FOR_FIXTURE_ROWS(i, after_pause, (static const struct { const char *req; bool resumed; }),
         {DENEB_PRINT_REQ_PRINTING, true},
         {DENEB_COMMAND_VERB_ABORT, false},
@@ -3820,8 +3817,7 @@ static void test_pending_job_registration_policy(void)
     EXPECT_RESULT(registration.change_count, 0, registration.should_start_immediately);
     int start_lock = -1;
     EXPECT_RESULT(deneb_pending_job_registration_write_default(&registration, &start_lock), 0, start_lock >= 0);
-    assert(deneb_pending_job_file_lock(DENEB_PENDING_JOB_PATH) < 0);
-    assert(strcmp(registration.job.path, plain_path) == 0);
+    EXPECT_NEGATIVE(deneb_pending_job_file_lock(DENEB_PENDING_JOB_PATH), strcmp(registration.job.path, plain_path) == 0);
     EXPECT_STRING(registration.job.source, DENEB_PRINT_DEFAULT_JOB_SOURCE, registration.job.cloud_job_id[0] == '\0');
 
     assert(deneb_pending_job_registration_dispatch_start(
@@ -3937,7 +3933,7 @@ static int load_padded_header(const char *path, deneb_print_job_file_metadata_t 
                               size_t padding, const char *key, int spaces, const char *value)
 {
     FILE *f = fixture_stream(path, "wb");
-    EXPECT_RANGE(size_t, i, 0, padding, fputc(';', f) != EOF);
+    pad_fixture(f, ';', padding);
     FINISH_HANDLE(f, fprintf(f, "%s%*s%s", key, spaces, "", value) >= 0);
     deneb_print_job_file_metadata_init(meta);
     return deneb_print_job_file_metadata_load(path, meta);
@@ -3948,6 +3944,15 @@ static void expect_volume_result(const char *path, const char *failure)
     char error[256] = "";
     int rc = deneb_print_job_file_validate_build_volume_path(path, TEXT_BUFFER(error));
     assert(failure ? rc != 0 && strstr(error, failure) : rc == 0 && !*error);
+}
+
+static void expect_split_bound(size_t row, const char *path, deneb_print_job_file_metadata_t *meta,
+                               size_t padding, int spaces, const char *key, const char *tail,
+                               unsigned bit, const float *field, bool exponent)
+{
+    ASSERT_ROW(row, load_padded_header(path, meta, padding, key, spaces, tail) == 0);
+    EXPECT_ROW(row, meta->has_bounds && !meta->bounds_invalid, meta->bounds_field_mask == (1u << bit));
+    ASSERT_ROW(row, exponent ? *field > 1.79f && *field < 1.81f : *field == 180.5f);
 }
 
 static void test_print_job_file_metadata(void)
@@ -4029,26 +4034,12 @@ static void test_print_job_file_metadata(void)
 
     /* The 4 KiB read cuts through whitespace, a decimal, and each side of the
      * exponent sign. At 128 KiB both EOF and a following newline end a number. */
-    FOR_FIXTURE_ROWS(i, boundaries, (const struct {
-        int prefix, spaces;
-        const char *key, *tail;
-        unsigned bit;
-        const float *field;
-        bool exponent;
-    }),
-        {3800, 280, "\n;PRINT.MAX.X:", "180.5\n", 3, &meta.max_x, false},
-        {3820, 259, "\n;PRINT.MAX.Y:", "180.5\n", 4, &meta.max_y, false},
-        {3820, 258, "\n;PRINT.MAX.X:", "180e-2\n", 3, &meta.max_x, true},
-        {3820, 257, "\n;PRINT.MAX.Y:", "180e-2\n", 4, &meta.max_y, true},
-        {131072 - 18, 0, ";PRINT.MAX.Z:", "180.5", 5, &meta.max_z, false},
-        {131072 - 18, 0, ";PRINT.MAX.Z:", "180.5\nG28\n", 5, &meta.max_z, false},
-    ) {
-        ASSERT_ROW(i, load_padded_header(path, &meta, boundaries[i].prefix, boundaries[i].key,
-                                        boundaries[i].spaces, boundaries[i].tail) == 0);
-        EXPECT_ROW(i, meta.has_bounds && !meta.bounds_invalid, meta.bounds_field_mask == (1u << boundaries[i].bit));
-        float value = *boundaries[i].field;
-        ASSERT_ROW(i, boundaries[i].exponent ? value > 1.79f && value < 1.81f : value == 180.5f);
-    }
+    expect_split_bound(0, path, &meta, 3800, 280, "\n;PRINT.MAX.X:", "180.5\n", 3, &meta.max_x, false);
+    expect_split_bound(1, path, &meta, 3820, 259, "\n;PRINT.MAX.Y:", "180.5\n", 4, &meta.max_y, false);
+    expect_split_bound(2, path, &meta, 3820, 258, "\n;PRINT.MAX.X:", "180e-2\n", 3, &meta.max_x, true);
+    expect_split_bound(3, path, &meta, 3820, 257, "\n;PRINT.MAX.Y:", "180e-2\n", 4, &meta.max_y, true);
+    expect_split_bound(4, path, &meta, 131072 - 18, 0, ";PRINT.MAX.Z:", "180.5", 5, &meta.max_z, false);
+    expect_split_bound(5, path, &meta, 131072 - 18, 0, ";PRINT.MAX.Z:", "180.5\nG28\n", 5, &meta.max_z, false);
 
     /* Unfinished bound exceeding the half-window carry cap fails closed. */
     assert(load_padded_header(path, &meta, 0, ";PRINT.MAX.X:", 4200, "300.0\n") == 0);
@@ -4822,8 +4813,7 @@ static void confirm_resume(deneb_print_service_t *svc, const char *heat,
     EXPECT_RESULT(deneb_print_service_poll_job(svc), 0, resume_sample(svc, wire[1], hot, SAVED_POSITION) > 0);
     EXPECT_SERVICE(svc, !svc->resume_policy_pending && !svc->paused_position_valid, !svc->heater_wait.active);
     CHECK_THEN(controller_quiet(wire[1]), detach_controller(svc));
-    assert(close(wire[1]) == 0);
-    test_monotonic_ms = -1;
+    CHECK_THEN(close(wire[1]) == 0, test_monotonic_ms = -1);
 }
 
 static void test_stationary_pause_wire_protocol(void)
@@ -4875,8 +4865,7 @@ static void test_stationary_pause_wire_protocol(void)
             } else {
                 EXPECT_ACCEPTED(&svc, "RESUME<{}", reply, deneb_print_service_poll_motion(&svc) == 0);
                 assert(answer_command(&svc, peer, "M104 S190", NULL) > 0);
-                assert(answer_command(&svc, peer, "M105", "T0:190.0/190.0\n") > 0);
-                assert(RESUME_HELD(svc));
+                EXPECT_POSITIVE(answer_command(&svc, peer, "M105", "T0:190.0/190.0\n"), RESUME_HELD(svc));
                 EXPECT_STATE_AFTER(&svc, resume_sample(&svc, peer, "T0:190.0/190.0\n", SAVED_POSITION) > 0, PRINTING);
                 assert(!svc.paused_position_valid && !svc.resume_policy_pending);
             }
@@ -5123,8 +5112,7 @@ static void test_fault_after_silence_hides_old_readings(void)
         CONTROLLER_LINK(svc, peer, close_link, start_controller(&svc, PRINT_STATUS_ONLY));
         svc.last_status_probe_ms = 100000;
         const char report[] = "T0:221.0/260.0@255f0/0 B40.0/40.0@9t1/25\n";
-        assert(poll_report(&svc, peer, report) >= 0);
-        test_monotonic_ms += 4999;
+        CHECK_THEN(poll_report(&svc, peer, report) >= 0, test_monotonic_ms += 4999);
         if (fault == 0)
             write_exact(peer, " B41.0/40.0@9\n", 14);
         assert(deneb_print_service_poll_motion(&svc) >= 0);
@@ -5471,8 +5459,7 @@ static void test_pause_drains_before_capturing_position(void)
     assert(!svc.paused_position_valid);
 
     const char *position = "X:32.00 Y:24.00 Z:16.00 E:8.00 count X:32.00Y:24.00Z:16.00\n";
-    assert(poll_report(&svc, peer, position) > 0);
-    assert(controller_quiet(peer));
+    EXPECT_POSITIVE(poll_report(&svc, peer, position), controller_quiet(peer));
     EXPECT_FLAG(svc.paused_position_valid, false, poll_after_ack(&svc, peer, probe, NULL) > 0);
     assert(!svc.pause_position_probe_pending && svc.status.state == DENEB_PRINT_STATE_PAUSED);
     assert(svc.paused_position_valid && svc.paused_x == 32.0f &&
@@ -5795,9 +5782,8 @@ static void test_flow_control(void)
     /* The same packet is not sent again without end. */
     EXPECT_AFTER(deneb_flow_init(&flow), prepare_packet(&flow, "M105", &seq) == 0);
     format_sync_packet('r', 0, 5, sync);
-    for (int i = 0; i < DENEB_FLOW_RESEND_ATTEMPT_LIMIT; ++i) {
-        CHECK_THEN(deneb_flow_handle_response(&flow, sync, &resend) == 2, flow.handling_resend = 0);
-    }
+    RUN_STEPS(DENEB_FLOW_RESEND_ATTEMPT_LIMIT,
+        CHECK_THEN(deneb_flow_handle_response(&flow, sync, &resend) == 2, flow.handling_resend = 0));
     assert(deneb_flow_handle_response(&flow, sync, &resend) == 3);
 
     EXPECT_AFTER(deneb_flow_init(&flow), prepare_packet(&flow, "M105", &seq) == 0);
@@ -6261,7 +6247,9 @@ static void test_pending_job_structure(void)
     EXPECT_RESULT(deneb_pending_job_file_load(path, &job), 0, !deneb_pending_job_file_has_conflict(&job));
     assert(!strcmp(job.name, "configuration_changes_required"));
 
-    const char *bad[] = {
+    FOR_EACH_TEXT(tail,
+        WAITING_CHANGES ",\"configuration_changes_required\":false}]",
+        WAITING_CHANGES "," WAITING_CHANGES "}]",
         "\"name\":\"unterminated",
         "\"name\":\"trailing\\",
         "\"configuration_changes_required\":[{\"origin_name\":\"unterminated",
@@ -6271,13 +6259,8 @@ static void test_pending_job_structure(void)
         "\"path\":\"second.gcode\"}]",
         "\"metadata\":[[[[[[[[[[]]]]]]]]]]}]",
         "\"status\":\"wait_user_action\",\"metadata\":{\"configuration_changes_required\":[]}}]"
-    };
-    for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]) + 2; ++i) {
-        if (i < 2)
-            write_fixture(path, "%s%s,%s}]", prefix, changes,
-                          i ? changes : "\"configuration_changes_required\":false");
-        else
-            write_fixture(path, "%s%s", prefix, bad[i - 2]);
+    ) {
+        write_fixture(path, "%s%s", prefix, tail);
         assert(deneb_pending_job_file_load(path, &job) == 0 && job.invalid_changes);
         assert(job.tracker == 42 && !strcmp(job.path, "first.gcode"));
         assert(!job.material.required && !job.nozzle.required);
@@ -6397,6 +6380,18 @@ static void test_print_history_array_reader(void)
     assert(strstr(buf, "\"cube\\\"one.gcode\""));
 }
 
+static void expect_invalid_header(size_t row, deneb_print_job_file_metadata_t *meta, char (*error)[256],
+                                  const char *file, const char *header, unsigned mask, int malformed,
+                                  float max_x, const char *reason)
+{
+    SCRATCH_FILE(path, file);
+    ASSERT_ROW(row, load_header_fixture(path, meta, header) == 0);
+    ASSERT_ROW(row, meta->has_bounds && meta->bounds_field_mask == mask);
+    ASSERT_ROW(row, meta->bounds_invalid == malformed);
+    ASSERT_ROW(row, meta->max_x == max_x);
+    EXPECT_ROW(row, deneb_print_job_file_check_build_volume(meta, TEXT_BUFFER(*error)) != 0, strstr(*error, reason));
+}
+
 static void test_build_volume_validation(void)
 {
     deneb_print_job_file_metadata_t meta;
@@ -6409,6 +6404,7 @@ static void test_build_volume_validation(void)
     meta.min_x = 0; meta.min_y = 0; meta.min_z = 0;
     meta.max_x = 223; meta.max_y = 220; meta.max_z = 205;
     assert(deneb_print_job_file_check_build_volume(&meta, TEXT_BUFFER(err)) == 0);
+    const deneb_print_job_file_metadata_t limits = meta;
 
     EXPECT_AFTER(meta.max_x = 224, deneb_print_job_file_check_build_volume(&meta, TEXT_BUFFER(err)) != 0);
     assert(strstr(err, "build volume") != NULL);
@@ -6424,24 +6420,19 @@ static void test_build_volume_validation(void)
     EXPECT_NONZERO(deneb_print_job_file_check_build_volume(&meta, brief, 11), !strcmp(brief, "X too high"));
     assert(deneb_print_job_file_check_build_volume(&meta, brief, 1) != 0 && !brief[0]);
 
-    FOR_FIXTURE_ROWS(i, outside, (static const struct {
-        float min_x, min_y, min_z, max_x, max_y, max_z;
-        const char *reason;
-    }),
-        {0, 0, 0, 223, 221, 205, "Y max 220 mm, got 221 mm"},
-        {0, 0, 0, 223, 220, 206, "Z max 205 mm, got 206 mm"},
-        {0, -FLT_MAX, 0, 223, 220, 205, "Y min 0 mm, got -"},
-        {0, 0, -0.01f, 223, 220, 205, "Z min 0 mm, got -0.01 mm"},
-        {-1, 0, 0, 223, 220, 205, NULL},
-        {200, 0, 0, 100, 220, 205, "invalid"},
-        {0, 0, 0, 223, NAN, 205, "invalid"},
-        {0, 0, 0, 223, INFINITY, 205, "invalid"}
+    FOR_FIXTURE_ROWS(i, outside, (const struct { float *min, *max; float low, high; const char *reason; }),
+        {&meta.min_y, &meta.max_y, 0, 221, "Y max 220 mm, got 221 mm"},
+        {&meta.min_z, &meta.max_z, 0, 206, "Z max 205 mm, got 206 mm"},
+        {&meta.min_y, &meta.max_y, -FLT_MAX, 220, "Y min 0 mm, got -"},
+        {&meta.min_z, &meta.max_z, -0.01f, 205, "Z min 0 mm, got -0.01 mm"},
+        {&meta.min_x, &meta.max_x, -1, 223, NULL},
+        {&meta.min_x, &meta.max_x, 200, 100, "invalid"},
+        {&meta.min_y, &meta.max_y, 0, NAN, "invalid"},
+        {&meta.min_y, &meta.max_y, 0, INFINITY, "invalid"}
     ) {
-        SAMPLE_FIELDS(meta, min_x, outside[i].min_x, min_y, outside[i].min_y);
-        meta.min_z = outside[i].min_z;
-        meta.max_x = outside[i].max_x;
-        meta.max_y = outside[i].max_y;
-        meta.max_z = outside[i].max_z;
+        meta = limits;
+        *outside[i].min = outside[i].low;
+        *outside[i].max = outside[i].high;
         ASSERT_ROW(i, deneb_print_job_file_check_build_volume(&meta, TEXT_BUFFER(err)) != 0);
         if (outside[i].reason)
             ASSERT_ROW(i, strstr(err, outside[i].reason));
@@ -6455,29 +6446,14 @@ static void test_build_volume_validation(void)
     WITH_OVERRIDE(meta.bounds_field_mask, 0x0f, 0x3f,
         EXPECT_NONZERO(deneb_print_job_file_check_build_volume(&meta, TEXT_BUFFER(err)), strstr(err, "incomplete")));
 
-    FOR_FIXTURE_ROWS(i, invalid_headers, (static const struct {
-        const char *path, *header;
-        unsigned mask;
-        int malformed;
-        float max_x;
-        const char *reason;
-    }),
-        {"/tmp/deneb-build-volume-meta-test.gcode",
-         BOUNDS_FROM_ZERO("223.5", "220", "205"), 0x3f, 0, 223.5f, "X max"},
-        {"/tmp/deneb-build-volume-nan-test.gcode",
-         BOUNDS_FROM_ZERO("223", "nan", "205"), 0x3f, 0, 223, "invalid"},
-        {"/tmp/deneb-build-volume-malformed-test.gcode",
-         BOUNDS_FROM_ZERO("223", "abc", "205"), 0x2f, 1, 223, "invalid"},
-        {"/tmp/deneb-build-volume-partial-test.gcode", partial_bounds, 0x19, 0, 200, "incomplete"},
-    ) {
-        SCRATCH_FILE(path, invalid_headers[i].path);
-        ASSERT_ROW(i, load_header_fixture(path, &meta, invalid_headers[i].header) == 0);
-        ASSERT_ROW(i, meta.has_bounds && meta.bounds_field_mask == invalid_headers[i].mask);
-        ASSERT_ROW(i, meta.bounds_invalid == invalid_headers[i].malformed);
-        ASSERT_ROW(i, meta.max_x == invalid_headers[i].max_x);
-        EXPECT_ROW(i, deneb_print_job_file_check_build_volume(&meta, TEXT_BUFFER(err)) != 0,
-                   strstr(err, invalid_headers[i].reason));
-    }
+    expect_invalid_header(0, &meta, &err, "/tmp/deneb-build-volume-meta-test.gcode",
+                          BOUNDS_FROM_ZERO("223.5", "220", "205"), 0x3f, 0, 223.5f, "X max");
+    expect_invalid_header(1, &meta, &err, "/tmp/deneb-build-volume-nan-test.gcode",
+                          BOUNDS_FROM_ZERO("223", "nan", "205"), 0x3f, 0, 223, "invalid");
+    expect_invalid_header(2, &meta, &err, "/tmp/deneb-build-volume-malformed-test.gcode",
+                          BOUNDS_FROM_ZERO("223", "abc", "205"), 0x2f, 1, 223, "invalid");
+    expect_invalid_header(3, &meta, &err, "/tmp/deneb-build-volume-partial-test.gcode",
+                          partial_bounds, 0x19, 0, 200, "incomplete");
 
     /* The names in the header that Cura writes for this printer. The size
      * comes after the material, nozzle and time. */

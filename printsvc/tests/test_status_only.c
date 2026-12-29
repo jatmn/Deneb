@@ -18,8 +18,7 @@ static unsigned opens;
 int __wrap_deneb_serial_open(deneb_serial_transport_t *serial, const char *device STUB_UNUSED,
                              unsigned int baud STUB_UNUSED)
 {
-    opens++;
-    memset(serial, 0, sizeof(*serial));
+    COUNT_EVENT(opens, memset(serial, 0, sizeof(*serial)));
     SAMPLE_PAIR(serial->fd, next_fd, next_fd, -1);
     return serial->fd < 0 ? -1 : 0;
 }

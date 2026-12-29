@@ -178,8 +178,7 @@ bool print_conflict_close_if_answered(void)
     CHECK_THEN(!strcmp(screen_mgr_current_name(), "print_conflict.title"), answered_checks++);
     if (!page)
         return false;
-    assert(!fault_checks);
-    page = NULL;
+    CHECK_THEN(!fault_checks, page = NULL);
     return true;
 }
 
@@ -245,10 +244,8 @@ void backend_poll(void)
             signal_handler(SIGTERM);
             return;
         }
-        now_ms += 50;
-        SAMPLE_FIELDS(panel, connected, true, is_printing, b == 'b');
-        strcpy(panel.current_req, b == 's' ? DENEB_PRINT_REQ_STARTING : "");
-        panel.print_interrupted = b == 'i';
+        ADVANCE_THEN(now_ms, 50, SAMPLE_FIELDS(panel, connected, true, is_printing, b == 'b'));
+        DRIVE_TEXT(panel.current_req, b == 's' ? DENEB_PRINT_REQ_STARTING : "", panel.print_interrupted = b == 'i');
         SAMPLE_PAIR(notice_waiting, panel.print_interrupted, conflict_waiting, b == 'c');
         return;
     }

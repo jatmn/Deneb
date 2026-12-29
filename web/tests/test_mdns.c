@@ -69,8 +69,7 @@ FILE *__wrap_fopen(const char *path, const char *mode)
     static char wifi_route[] = "Iface Destination Gateway Flags\nwlan0 00000000 00000000 0001\n";
     char *contents;
     if (!strcmp(path, "/proc/net/route")) {
-        route_reads++;
-        contents = now < 11000 || now >= 27000 ? eth_route : wifi_route;
+        COUNT_EVENT(route_reads, contents = now < 11000 || now >= 27000 ? eth_route : wifi_route);
     } else if (!strcmp(path, "/sys/class/net/eth0/address")) {
         contents = mac;
     } else {
@@ -84,8 +83,7 @@ int __wrap_getifaddrs(struct ifaddrs **result)
 {
     static struct sockaddr_in eth, wifi;
     static struct ifaddrs interfaces[2];
-    address_reads++;
-    *result = NULL;
+    COUNT_EVENT(address_reads, *result = NULL);
     if (now < 1000 || (now >= 26000 && now < 27000) || (now >= 92000 && now < 145000))
         return 0;
     eth.sin_family = wifi.sin_family = AF_INET;
@@ -174,8 +172,7 @@ int __wrap_select(int nfds, fd_set *readfds, fd_set *writefds,
 ssize_t __wrap_recvfrom(int fd, void *data, size_t size, int flags,
                         struct sockaddr *src, socklen_t *srclen)
 {
-    assert(fd == FIXTURE_SOCKET && size >= sizeof(cura_query) && flags == 0);
-    RETURN_ERROR_IF(!pending_query, -1);
+    CHECK_THEN(fd == FIXTURE_SOCKET && size >= sizeof(cura_query) && flags == 0, RETURN_ERROR_IF(!pending_query, -1));
 
     struct sockaddr_in *address = (struct sockaddr_in *)src;
     *address = (struct sockaddr_in){.sin_family = AF_INET,

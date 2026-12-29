@@ -245,8 +245,7 @@ static void check_light(struct status_stream *s, const char *fields, int expecte
     const char *event = read_views(s, REST_FIRST, __func__);
     FOR_EACH_TEXT(view, s->rest, event) {
         int connected, target;
-        assert(!deneb_json_get_bool_value(view, "connected", &connected));
-        assert(connected == (fields != NULL));
+        EXPECT_RESULT(deneb_json_get_bool_value(view, "connected", &connected), 0, connected == (fields != NULL));
         EXPECT_RESULT(deneb_json_get_int_value(view, "frame_light_pct", &target), 0, target == expected);
     }
     http_response_t led = {.status_code = 200}, level = {.status_code = 200};
@@ -739,8 +738,7 @@ static void test_worst_case_status_event(struct status_stream *s)
     EXPECT_AFTER(fill_quotes(TEXT_BUFFER(state.error_detail)), status_fields_changed(&previous));
     EXPECT_INPUT(previous, state, fill_quotes(TEXT_BUFFER(state.error_key)), status_fields_changed(&previous));
     EXPECT_INPUT(previous, state, fill_quotes(TEXT_BUFFER(state.error_category)), status_fields_changed(&previous));
-    assert(!status_fields_changed(&state));
-    event = event_payload(raw, serialize_status_event(raw));
+    CHECK_THEN(!status_fields_changed(&state), event = event_payload(raw, serialize_status_event(raw)));
     expect_string(event, "error_detail", sizeof(state.error_detail), state.error_detail);
     assert(strstr(event, "\"error_advice\":\"other\"},"));
     backend_zmq_get_printer_status_response(&response);

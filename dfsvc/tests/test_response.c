@@ -64,8 +64,7 @@ static pid_t serve_replies(const local_reply_t *replies, size_t count)
             used += (size_t)n;
         }
         char *start = fixture_text(128, "%s %s HTTP/1.1\r\n", reply->method, reply->path);
-        assert(strncmp(request, start, strlen(start)) == 0);
-        body += 4;
+        CHECK_THEN(strncmp(request, start, strlen(start)) == 0, body += 4);
         bool upload = !strcmp(reply->method, "POST");
 #ifdef DENEB_IMAGE_STORAGE
         if (upload) assert(deneb_df_transfer_read() == DENEB_DF_TRANSFER_RECEIVING);
@@ -88,11 +87,9 @@ static pid_t serve_replies(const local_reply_t *replies, size_t count)
         FIXTURE_MESSAGE(header, 1024, n, "HTTP/1.1 %d Fixture\r\n"
             "Connection: close\r\nContent-Type: application/json\r\n%s", reply->status, length_field);
         assert(socket_write_all(fd, header, (size_t)n) == 0);
-        usleep(1000);
-        assert(socket_write_all(fd, "\r\n", 2) == 0);
+        EXPECT_AFTER(usleep(1000), socket_write_all(fd, "\r\n", 2) == 0);
         /* A declared oversize can be rejected before the peer sends its body. */
-        (void)socket_write_all(fd, reply->body, body_size);
-        assert(!close(fd));
+        EXPECT_AFTER((void)socket_write_all(fd, reply->body, body_size), !close(fd));
     }
     AFTER_OK(close(server), _exit(0));
 }
@@ -306,8 +303,7 @@ static void test_transfer(void)
         DENEB_DF_TRANSFER_NONE, DENEB_DF_TRANSFER_FAILED,
         DENEB_DF_TRANSFER_UNCONFIRMED, DENEB_DF_TRANSFER_NONE
     ) {
-        assert(!setenv("FAIL_DOWNLOAD", i == 1 ? "1" : "", 1));
-        capture_size = 0;
+        CHECK_THEN(!setenv("FAIL_DOWNLOAD", i == 1 ? "1" : "", 1), capture_size = 0);
         handle_print_request(&ws, "{\"job_id\":\"fixture\",\"job_name\":\"private.gcode\","
             "\"job_instance_uuid\":\"" JOB_UUID "\",\"download_url\":\"https://fixture.invalid/private\"}");
         expect_response("print", "\"job_id\":\"fixture\"", i == 3 ? "queued" : "failed");
@@ -433,8 +429,7 @@ WRAP_RESPONSE(int, gethostname, (char *name, size_t len), snprintf(name, len, "%
 
 int __wrap_sethostname(const char *name, size_t len)
 {
-    assert(len == strlen(name) && len < sizeof(running_name));
-    RETURN_ERROR_IF(fail_hostname, -1);
+    CHECK_THEN(len == strlen(name) && len < sizeof(running_name), RETURN_ERROR_IF(fail_hostname, -1));
     memcpy(running_name, name, len + 1);
     return 0;
 }
@@ -467,17 +462,13 @@ static void test_printer_rename(void)
      * live hostname change. */
     for (int i = 0; i < 3; ++i) {
         RUN_TABLE(j, packages, put(packages[j], "old\n"));
-        assert(!setenv("FAIL_COMMIT", i == 1 ? "system" : "", 1));
-        fail_hostname = i == 2;
-        strcpy(running_name, "Before");
-        DRIVE_VALUE(capture_size, 0, handle_printer_action_request(NULL, &ws, request));
+        CHECK_THEN(!setenv("FAIL_COMMIT", i == 1 ? "system" : "", 1), fail_hostname = i == 2);
+        DRIVE_TEXT(running_name, "Before", DRIVE_VALUE(capture_size, 0, handle_printer_action_request(NULL, &ws, request)));
         expect_response("printer_action", "\"cluster_printer_id\":\"\"", i ? "failed" : "success");
         assert(!strcmp(running_name, i == 0 ? EXPECTED_NAME : "Before"));
-        for (int j = 0; j < 3; ++j) {
-            EXPECT_AFTER(EXPECT_FILE_TEXT(packages[j], 8, i == 0 ? "new\n" : "old\n"), !unlink(packages[j]));
-        }
-        EXPECT_FILE_TEXT("calls", 512, expected[i]);
-        assert(!unlink("calls"));
+        RUN_TABLE(j, packages,
+            EXPECT_AFTER(EXPECT_FILE_TEXT(packages[j], 8, i == 0 ? "new\n" : "old\n"), !unlink(packages[j])));
+        EXPECT_AFTER(EXPECT_FILE_TEXT("calls", 512, expected[i]), !unlink("calls"));
     }
     assert(!setenv("PATH", "/nonexistent", 1) && !unlink("uci") && !rmdir("config"));
 }

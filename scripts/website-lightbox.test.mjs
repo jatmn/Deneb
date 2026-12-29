@@ -19,6 +19,7 @@ class ClassList extends Set {
   }
 }
 
+const tagAttributes = Object.create(null);
 const append = (parent, ...args) => parent.appendChild(new FakeElement(...args));
 
 class FakeElement extends EventTarget {
@@ -119,7 +120,7 @@ class FakeElement extends EventTarget {
         assert.equal(node.tagName, tag.toUpperCase());
         node.tail = visible;
       } else {
-        const attrs = Object.fromEntries(Array.from(source.matchAll(/\s([\w-]+)(?:="([^"]*)")?/g),
+        const attrs = tagAttributes[source] ??= Object.fromEntries(Array.from(source.matchAll(/\s([\w-]+)(?:="([^"]*)")?/g),
           ([, key, value]) => [key, key === 'hidden' || value]));
         const child = append(stack.at(-1), tag, attrs, visible);
         if (child.matches('a.deneb-zoom'))
@@ -130,6 +131,10 @@ class FakeElement extends EventTarget {
     }
     assert.equal(stack.length, 1);
     if (this.tagName === 'DIALOG') assert.ok(this.querySelector('.deneb-zoom-shell'));
+  }
+
+  parts(prefix, ...names) {
+    return names.map(name => this.querySelector(`[data-${prefix}-${name}]`));
   }
 
   controls(attr) {
@@ -219,9 +224,7 @@ function gallery(published = false) {
     }
   }
   const buttons = body.querySelector('[data-screen-filters]').controls('data-filter');
-  const search = body.querySelector('[data-screen-search]');
-  const count = body.querySelector('[data-screen-count]');
-  const empty = body.querySelector('[data-screen-empty]');
+  const [search, count, empty] = body.parts('screen', 'search', 'count', 'empty');
   const cards = body.querySelectorAll('.deneb-catalog .deneb-screen').map(card => {
     const link = card.querySelector('a.deneb-zoom');
     return { card, link, href: link.href };
@@ -254,10 +257,7 @@ function buildNetForm(body, kind) {
   const root = section.querySelector('[data-net-builder="' + kind + '"]');
   const presets = root.controls('data-preset');
   const fields = root.controls('data-field');
-  const copyBtn = root.querySelector('[data-builder-copy]');
-  const dlBtn = root.querySelector('[data-builder-download]');
-  const output = root.querySelector('[data-builder-output]');
-  const status = root.querySelector('[data-builder-status]');
+  const [copyBtn, dlBtn, output, status] = root.parts('builder', 'copy', 'download', 'output', 'status');
   // Require the first update to regenerate the guide's example, including its final newline.
   const preview = output.textContent;
   output.textContent = '';

@@ -208,8 +208,7 @@ static void test_resume_last_reading(bool loses_target)
         bool stopped = svc.status.state == DENEB_PRINT_STATE_ABORTING;
         CHECK_THEN(stopped == (svc.status.head_t_cur < 209 && svc.status.head_report_target > 209), cold += stopped);
         unconfirmed += svc.status.state == DENEB_PRINT_STATE_ERROR;
-        resumed += svc.status.state == DENEB_PRINT_STATE_PRINTING;
-        stop();
+        ADVANCE_THEN(resumed, svc.status.state == DENEB_PRINT_STATE_PRINTING, stop());
     }
     EXPECT_FLAG(cold && unconfirmed && !resumed == loses_target, true, cold + unconfirmed + resumed == 8 * (LAST + 1));
 }

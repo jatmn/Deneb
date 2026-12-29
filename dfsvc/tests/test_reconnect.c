@@ -32,16 +32,14 @@ static int test_fclose(FILE *fp)
     if (!g_fail_next_status_close)
         return rc;
     g_fail_next_status_close = false;
-    assert(!truncate(g_test_status_file, 0));
-    errno = ENOSPC;
+    AFTER_OK(truncate(g_test_status_file, 0), errno = ENOSPC);
     return EOF;
 }
 
 static int test_zmq_poll(zmq_pollitem_t *items, int nitems, long timeout)
 {
     if (g_stop_ptr) {
-        g_long_poll_calls++;
-        DRIVE_PAIR(g_last_poll_timeout, timeout, *g_stop_ptr, 1, return 0);
+        COUNT_EVENT(g_long_poll_calls, DRIVE_PAIR(g_last_poll_timeout, timeout, *g_stop_ptr, 1, return 0));
     }
     return zmq_poll(items, nitems, timeout);
 }
@@ -67,18 +65,21 @@ static void *delayed_disconnect(void *output)
     return NULL;
 }
 
-static int check_status_write(int state, const char *expected)
+/* Count writes independently from the file contents. A failed close
+ * leaves an empty file and cannot satisfy a later cache hit. */
+static void check_status_write(int state, const char *expected)
 {
-    write_status_file(state, "");
+    static int cached = -1;
+    int before = g_status_close_count;
+    EXPECT_AFTER(write_status_file(state, ""), g_status_close_count == before + (state != cached));
     EXPECT_FILE_TEXT(g_test_status_file, 128, expected);
-    return g_status_close_count;
+    cached = *expected ? state : -1;
 }
 
-static void connect_after_failure(void)
+static void connect_report(bool fail_first)
 {
-    int before = g_status_close_count;
-    EXPECT_AFTER(g_fail_next_status_close = true, check_status_write(DF_STATE_CONNECTED, "") == before + 1);
-    assert(check_status_write(DF_STATE_CONNECTED, "state=connected\n") == before + 2);
+    DRIVE_WHEN(fail_first, g_fail_next_status_close, true, check_status_write(DF_STATE_CONNECTED, ""));
+    check_status_write(DF_STATE_CONNECTED, "state=connected\n");
 }
 
 static void reconnect_cycles(void *input, void *output)
@@ -92,10 +93,7 @@ static void reconnect_cycles(void *input, void *output)
         expect_reply(output, cycle_bridge);
 
         check_status_write(DF_STATE_RECONNECTING, "state=reconnecting\n");
-        if (i % 16 == 0)
-            connect_after_failure();
-        else
-            check_status_write(DF_STATE_CONNECTED, "state=connected\n");
+        connect_report(i % 16 == 0);
 
         publish_request(output, cycle_bridge, DISCONNECT_SERVICE "@execute|D1");
         EXPECT_AFTER(wait_for_retry(input, input, 1, &want, &requested), !want && !requested);
@@ -196,18 +194,18 @@ int main(void)
         fixture_format(g_test_status_file, "%s/status", directory);
         g_status_close_count = 0;
 
-        assert(check_status_write(DF_STATE_DISCONNECTED, "state=disconnected\n") == 1);
-        connect_after_failure();
+        check_status_write(DF_STATE_DISCONNECTED, "state=disconnected\n");
+        connect_report(true);
 
         /* Unchanged state after a successful write must skip rewriting. */
-        EXPECT_AFTER(write_status_file(DF_STATE_CONNECTED, ""), g_status_close_count == 3);
+        check_status_write(DF_STATE_CONNECTED, "state=connected\n");
 
 #ifdef DENEB_IMAGE_STORAGE
         /* The live link survives cached publications but drops at the
          * transition even when a reader still has the old inode open. */
         int report = open(DF_STATUS_FILE, O_RDONLY);
         assert(report >= 0 && flock(report, LOCK_SH | LOCK_NB) < 0 && errno == EWOULDBLOCK);
-        write_status_file(DF_STATE_RECONNECTING, "");
+        check_status_write(DF_STATE_RECONNECTING, "state=reconnecting\n");
         assert(!flock(report, LOCK_SH | LOCK_NB) && !close(report));
 #endif
         reconnect_cycles(input, output);

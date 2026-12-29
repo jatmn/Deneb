@@ -729,8 +729,7 @@ static void test_lost_count(size_t work)
                 check_ended(NULL);
             else
                 CHECK(all || !svc.job_active);
-            early += end;
-            fake_stop();
+            ADVANCE_THEN(early, end, fake_stop());
             if (all)
                 break;
         }
