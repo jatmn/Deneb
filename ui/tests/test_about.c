@@ -3,7 +3,6 @@
 #include "lvgl_fixture.h"
 #include "image_platform.h"
 #include "printer_identity.h"
-#include "screen_mgr.h"
 #include "../../common/tests/fixture_file.h"
 
 extern const screen_ops_t screen_about;

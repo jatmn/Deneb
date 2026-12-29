@@ -84,12 +84,8 @@ static int acquire(deneb_sd_lease_t *lease)
 COUNTED_RESPONSE(int, deneb_sd_acquire_unread, (deneb_sd_lease_t *lease, bool enroll),
     *(enroll ? &enroll_attempts : &ready_attempts), acquire(lease))
 
-bool deneb_sd_confirm_action(const deneb_sd_lease_t *lease, bool enroll)
-{
-    assert(lease->lock >= 0);
-    confirmed_enroll = enroll;
-    return storage == DENEB_SD_READY;
-}
+CHECKED_RESPONSE(bool, deneb_sd_confirm_action, (const deneb_sd_lease_t *lease, bool enroll),
+    lease->lock >= 0, confirmed_enroll = enroll, storage == DENEB_SD_READY)
 
 COUNTED_RESPONSE(int, deneb_sd_acquire_ready, (deneb_sd_lease_t *lease), ready_attempts, acquire(lease))
 

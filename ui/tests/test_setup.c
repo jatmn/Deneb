@@ -27,19 +27,13 @@ static unsigned confirmations;
 static bool supported;
 bool deneb_sd_format_supported(void) { return supported; }
 STUB_RESPONSE(uint64_t, deneb_sd_replacement_choices, (uint64_t *reformat), *reformat = inserted)
-uint64_t deneb_sd_format_offer(deneb_sd_layout_t *layout)
-{
-    *layout = (deneb_sd_layout_t){.log_sectors = 2097152, .data_sectors = 5713300};
-    return 42;
-}
+OUTPUT_RESPONSE(uint64_t, deneb_sd_format_offer, (deneb_sd_layout_t *layout), *layout,
+    ((deneb_sd_layout_t){.log_sectors = 2097152, .data_sectors = 5713300}), 42)
 STUB_RESPONSE(bool, deneb_sd_replacement_matches, (uint64_t replacement, uint64_t format),
     replacement == inserted && format == 42)
 int deneb_sd_format_lock(void) { assert(0); return -1; }
-deneb_sd_state_t deneb_sd_format(uint64_t token STUB_UNUSED, int lock STUB_UNUSED)
-{
-    assert(0);
-    return DENEB_SD_UNKNOWN;
-}
+STUB_RESPONSE(deneb_sd_state_t, deneb_sd_format, (uint64_t token STUB_UNUSED, int lock STUB_UNUSED),
+    FIXTURE_REPLY(0, DENEB_SD_UNKNOWN))
 uint64_t deneb_sd_offer_replacement(void) { return inserted; }
 deneb_sd_state_t deneb_sd_accept_replacement(uint64_t token)
 {
@@ -108,11 +102,8 @@ WRAP_HOST_CALL(int, fsync, int fd)
     return __real_fsync(fd);
 }
 
-int __wrap_system(const char *command STUB_UNUSED)
-{
-    assert(0 && "image settings must not call system()");
-    return -1;
-}
+WRAP_RESPONSE(int, system, (const char *command STUB_UNUSED),
+    FIXTURE_REPLY(0 && "image settings must not call system()", -1))
 
 /* Stage and commit into separate files so a fresh process only sees
  * settings that really reached commit. No system UCI or flash access. */

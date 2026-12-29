@@ -4,9 +4,7 @@
  * count a print or a move by hand as done then, and must never fault a controller that
  * works. */
 #define FAKE_EMPTY_QUEUE
-#include "../../common/tests/fixture_host.h"
 #include "fake_connect.h"
-#include "command_format.h"
 #include "manual_request.h"
 #include "material_workflow.h"
 

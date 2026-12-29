@@ -280,12 +280,8 @@ static void check_stop_question(lv_display_t *display)
 static unsigned acknowledgements;
 static int ack_result;
 
-int backend_ack_file_refusal(uint64_t id)
-{
-    assert(id == UINT64_MAX && id == observed.file_refusal_id);
-    acknowledgements++;
-    return ack_result;
-}
+CHECKED_RESPONSE(int, backend_ack_file_refusal, (uint64_t id),
+    id == UINT64_MAX && id == observed.file_refusal_id, acknowledgements++, ack_result)
 
 /* The text card of the refusal page: the reason, then the hint. */
 static lv_obj_t *refusal_line(lv_obj_t *ack, int line)

@@ -31,9 +31,13 @@ static inline double fixture_sample(void)
     return (double)(seed >> 40) / (1 << 24);
 }
 
+/* Strip the grouping parentheses from a parameter list or table type. */
+#define FIXTURE_UNPACK(...) __VA_ARGS__
+
 /* Linker --wrap calls must agree with the real function, including
  * variadic and callback parameters. Give both symbols one signature. */
 #define WRAP_HOST_CALL(result, name, ...) \
+    CHECK_STUB_TYPE(result, name, (__VA_ARGS__)); \
     result __real_##name(__VA_ARGS__); \
     result __wrap_##name(__VA_ARGS__)
 
@@ -46,9 +50,7 @@ static inline double fixture_sample(void)
     CHECK_STUB_TYPE(type, name, parameters); \
     type name parameters { return (reply); }
 #define WRAP_RESPONSE(type, name, parameters, reply) \
-    CHECK_STUB_TYPE(type, name, parameters); \
-    type __real_##name parameters; \
-    type __wrap_##name parameters { return (reply); }
+    WRAP_HOST_CALL(type, name, FIXTURE_UNPACK parameters) { return (reply); }
 
 /* Record callbacks only after their argument and state checks have passed. */
 #define STUB_CALLBACK(name, parameters, check, record) \
@@ -58,19 +60,21 @@ static inline double fixture_sample(void)
         record; \
     }
 
+/* As with STUB_CALLBACK, reject an unexpected call before recording
+ * anything. The reply can depend on the updated fixture state. */
+#define CHECKED_RESPONSE(type, name, parameters, check, record, reply) \
+    CHECK_STUB_TYPE(type, name, parameters); \
+    type name parameters { \
+        CHECK_FIXTURE((check), #name, #check); \
+        record; \
+        return (reply); \
+    }
+
 /* A scripted result may itself depend on the new count or output field. */
 #define COUNTED_RESPONSE(type, name, parameters, counter, reply) \
-    CHECK_STUB_TYPE(type, name, parameters); \
-    type name parameters { \
-        ++(counter); \
-        return (reply); \
-    }
+    STUB_RESPONSE(type, name, parameters, (++(counter), (reply)))
 #define OUTPUT_RESPONSE(type, name, parameters, field, value, reply) \
-    CHECK_STUB_TYPE(type, name, parameters); \
-    type name parameters { \
-        (field) = (value); \
-        return (reply); \
-    }
+    STUB_RESPONSE(type, name, parameters, ((field) = (value), (reply)))
 
 /* Model resource exhaustion without creating a worker. POSIX thread
  * creation reports the error directly, without going through errno. */
@@ -163,9 +167,8 @@ static inline double fixture_sample(void)
 /* One local case table and its loop. The table supplies its own bound.
  * Parenthesize the element type to allow commas in anonymous records.
  * Keep qualifiers and storage duration at the call site. */
-#define FIXTURE_ROW_TYPE(...) __VA_ARGS__
 #define FOR_FIXTURE_ROWS(index, table, type, ...) \
-    FIXTURE_ROW_TYPE type table[] = {__VA_ARGS__}; \
+    FIXTURE_UNPACK type table[] = {__VA_ARGS__}; \
     for (size_t index = 0; index < sizeof(table) / sizeof(*table); ++index)
 
 /* Walk a table of strings once, including any NULL test inputs. */

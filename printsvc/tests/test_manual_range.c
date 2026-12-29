@@ -2,7 +2,6 @@
 /* Manual moves over the serial link: from a known place, inside the machine. */
 #include "fake_connect.h"
 #include "buildplate_level.h"
-#include "command_format.h"
 #include "gcode_command.h"
 #include "gcode_control.h"
 #include "macro_registry.h"

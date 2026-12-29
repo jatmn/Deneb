@@ -38,11 +38,8 @@ static int record_rc;
 OUTPUT_RESPONSE(int, deneb_settings_unconfirm_material, (void), change_recorded, true, record_rc)
 static const char *expected_material = "load";
 static uint64_t current_request;
-uint64_t backend_new_manual_request(void)
-{
-    current_request = admitted_operation ? admitted_operation : (UINT64_C(1) << 63) + 123;
-    return current_request;
-}
+OUTPUT_RESPONSE(uint64_t, backend_new_manual_request, (void), current_request,
+    admitted_operation ? admitted_operation : (UINT64_C(1) << 63) + 123, current_request)
 int backend_send_command(const char *verb, const char *payload)
 {
     assert(!strcmp(verb, "MACRO"));

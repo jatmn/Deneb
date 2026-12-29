@@ -329,11 +329,8 @@ int deneb_sd_acquire_ready(deneb_sd_lease_t *lease)
 
 STUB_RESPONSE(bool, deneb_sd_lease_current, (const deneb_sd_lease_t *lease), catalog_present && lease->volume >= 0)
 
-void deneb_sd_release(deneb_sd_lease_t *lease)
-{
-    assert(lease->volume >= 0 && !close(lease->volume));
-    lease->volume = -1;
-}
+STUB_CALLBACK(deneb_sd_release, (deneb_sd_lease_t *lease),
+    lease->volume >= 0 && !close(lease->volume), lease->volume = -1)
 
 int deneb_settings_save_planned(deneb_settings_plan_t plan, void *context, char *const assignments[])
 {

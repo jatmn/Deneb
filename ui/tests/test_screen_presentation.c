@@ -92,11 +92,8 @@ int backend_send_gcodes(const char *const *gcodes, size_t count)
     return heater_result;
 }
 
-int backend_send_tracked_gcodes(const char *const *gcodes, size_t count, uint64_t *operation)
-{
-    *operation = heater_result ? 0 : ++cooldown_id;
-    return backend_send_gcodes(gcodes, count);
-}
+OUTPUT_RESPONSE(int, backend_send_tracked_gcodes, (const char *const *gcodes, size_t count, uint64_t *operation),
+    *operation, heater_result ? 0 : ++cooldown_id, backend_send_gcodes(gcodes, count))
 
 /* A worker can outlive the page that started it. This counts those that still
  * run, except the ones with an argument, which no test has to wait for. */

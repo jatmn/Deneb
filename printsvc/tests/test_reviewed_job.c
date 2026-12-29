@@ -1,7 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #define _GNU_SOURCE
 #include "admin_settings.h"
-#include "command_format.h"
 #include "service_fixture.h"
 #include "job_control.h"
 #include "job_lifecycle.h"
@@ -35,12 +34,8 @@ static void wait_for_retirement(void *unused STUB_UNUSED)
 
 static int block_read, entered, stalled[2], change_review;
 static int lease_error;
-WRAP_HOST_CALL(int, deneb_gcode_stream_lease, int fd)
-{
-    if (!lease_error)
-        return __real_deneb_gcode_stream_lease(fd);
-    return fail_syscall(lease_error);
-}
+WRAP_RESPONSE(int, deneb_gcode_stream_lease, (int fd),
+    lease_error ? fail_syscall(lease_error) : __real_deneb_gcode_stream_lease(fd))
 
 /* Keep the active name private to this fixture. Exercise the real rename. */
 static const char active[] = "active.rgb565";

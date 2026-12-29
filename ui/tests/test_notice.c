@@ -19,12 +19,8 @@ const printer_state_t *backend_get_state(void) { return &state; }
  * real rule; LVGL's clock is the monotonic clock on the target. */
 void backend_poll(void) { deneb_status_state_expire(&state, lv_tick_get()); }
 
-int backend_send_command(const char *cmd, const char *args_json)
-{
-    assert(!strcmp(cmd, expected_cmd) && !strcmp(args_json, expected_args));
-    sends++;
-    return send_rc;
-}
+CHECKED_RESPONSE(int, backend_send_command, (const char *cmd, const char *args_json),
+    !strcmp(cmd, expected_cmd) && !strcmp(args_json, expected_args), sends++, send_rc)
 
 void screen_mgr_pop(void) { pops++; }
 

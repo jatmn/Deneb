@@ -138,12 +138,8 @@ WRAP_RESPONSE(int, locale_format_s, (char *out, size_t size, const char *key, co
 WRAP_RESPONSE(int, locale_format_ss, (char *out, size_t size, const char *key, const char *first, const char *second),
     FIXTURE_REPLY(pthread_equal(pthread_self(), ui_thread), __real_locale_format_ss(out, size, key, first, second)))
 
-lv_timer_t *lv_timer_create(lv_timer_cb_t callback, uint32_t period, void *data)
-{
-    assert(!active_callback && period == 200 && data == NULL);
-    active_callback = callback;
-    return (lv_timer_t *)&timer_token;
-}
+CHECKED_RESPONSE(lv_timer_t *, lv_timer_create, (lv_timer_cb_t callback, uint32_t period, void *data),
+    !active_callback && period == 200 && data == NULL, active_callback = callback, (lv_timer_t *)&timer_token)
 
 STUB_CALLBACK(lv_timer_delete, (lv_timer_t *timer),
     timer == (lv_timer_t *)&timer_token && active_callback, active_callback = NULL)

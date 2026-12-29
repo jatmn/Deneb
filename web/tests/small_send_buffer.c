@@ -4,6 +4,7 @@
 #include "../../common/tests/fixture_host.h"
 #include <ifaddrs.h>
 #include <net/if.h>
+#include <sys/random.h>
 #include <sys/socket.h>
 
 #include "admin_settings.h"
@@ -87,12 +88,8 @@ WRAP_HOST_CALL(void, freeifaddrs, struct ifaddrs *list)
         __real_freeifaddrs(list);
 }
 
-WRAP_HOST_CALL(ssize_t, getrandom, void *buf, size_t len, unsigned flags)
-{
-    if (!unlink("short-random-read"))
-        return 0;
-    return __real_getrandom(buf, len, flags);
-}
+WRAP_RESPONSE(ssize_t, getrandom, (void *buf, size_t len, unsigned flags),
+    !unlink("short-random-read") ? 0 : __real_getrandom(buf, len, flags))
 
 WRAP_HOST_CALL(int, upload_finish, upload_receipt_t *claim, upload_result_t result)
 {
@@ -274,13 +271,9 @@ WRAP_HOST_CALL(const char *, backend_zmq_get_status_event, size_t *len, uint64_t
 
 /* Force a post-acceptance storage failure without changing the queue. */
 
-WRAP_HOST_CALL(int, deneb_pending_job_file_finish_locked, const char *path,
-               const deneb_pending_job_file_t *job, const deneb_pending_job_action_plan_t *plan)
-{
-    if (unlink("block-pending-cleanup") == 0)
-        return -1;
-    return __real_deneb_pending_job_file_finish_locked(path, job, plan);
-}
+WRAP_RESPONSE(int, deneb_pending_job_file_finish_locked,
+    (const char *path, const deneb_pending_job_file_t *job, const deneb_pending_job_action_plan_t *plan),
+    !unlink("block-pending-cleanup") ? -1 : __real_deneb_pending_job_file_finish_locked(path, job, plan))
 
 WRAP_HOST_CALL(int, deneb_pending_job_file_clear_after_stop, void)
 {

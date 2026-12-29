@@ -114,8 +114,7 @@ void __wrap_freeifaddrs(struct ifaddrs *list) { (void)list; }
 
 WRAP_RESPONSE(unsigned int, if_nametoindex, (const char *name), strcmp(name, "eth0") == 0 ? 2 : 3)
 
-const char *__real_inet_ntop(int family, const void *addr, char *text, socklen_t size);
-const char *__wrap_inet_ntop(int family, const void *addr, char *text, socklen_t size)
+WRAP_HOST_CALL(const char *, inet_ntop, int family, const void *addr, char *text, socklen_t size)
 {
     builds++;
     return __real_inet_ntop(family, addr, text, size);

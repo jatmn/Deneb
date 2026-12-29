@@ -1,6 +1,5 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 /* Heaters that somebody set by hand and then forgot, over the serial link. */
-#include "../../common/tests/fixture_host.h"
 #include "fake_connect.h"
 #include "gcode_control.h"
 #include "manual_request.h"

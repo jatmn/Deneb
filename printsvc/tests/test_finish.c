@@ -1,6 +1,5 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 /* The end of a job, from its last line to Complete, over the serial link. */
-#include "../../common/tests/fixture_host.h"
 #include "fake_connect.h"
 #include "job_streamer.h"
 

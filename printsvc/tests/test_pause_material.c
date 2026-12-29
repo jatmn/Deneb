@@ -3,7 +3,6 @@
  * is the same job with the same pause and no change: the controller has to get
  * the same commands from Resume on, and to be in the same state before it. */
 #include "fake_connect.h"
-#include "command_format.h"
 #include "manual_request.h"
 #include "material_workflow.h"
 #include "plate.h"

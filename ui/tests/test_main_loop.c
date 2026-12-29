@@ -179,12 +179,8 @@ bool deneb_setup_active(void) { return setup_active; }
 /* The fault page comes before every other prompt and keeps them waiting. */
 static bool fault_open;
 static unsigned fault_checks, plate_checks;
-bool fault_screen_poll(const char *current)
-{
-    assert(!strcmp(current, screen_mgr_current_name()));
-    fault_checks++;
-    return fault_open;
-}
+CHECKED_RESPONSE(bool, fault_screen_poll, (const char *current),
+    !strcmp(current, screen_mgr_current_name()), fault_checks++, fault_open)
 STUB_RESPONSE(bool, plate_screen_poll, (const char *current STUB_UNUSED),
     FIXTURE_REPLY(!fault_open && ++plate_checks == fault_checks, false))
 static unsigned stop_checks;
@@ -213,12 +209,8 @@ static unsigned notice_checks;
 static unsigned notice_prompts;
 static bool cleared;
 
-bool notice_screen_close_if_cleared(void)
-{
-    assert(notice_prompts == 1 && !conflict_prompts);
-    cleared = true;
-    return true;
-}
+CHECKED_RESPONSE(bool, notice_screen_close_if_cleared, (void),
+    notice_prompts == 1 && !conflict_prompts, cleared = true, true)
 
 COUNTED_RESPONSE(bool, notice_screen_pending, (void), notice_checks, notice_waiting)
 
