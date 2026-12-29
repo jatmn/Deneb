@@ -61,5 +61,4 @@ int main(void)
     EXPECT_AFTER(expect_image(path, rgba_bgra), unlink(file) == 0);
 
     lv_deinit();
-    return 0;
 }

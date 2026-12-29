@@ -6,8 +6,6 @@
 #include "gcode_command.h"
 #include "macro_registry.h"
 
-#include <dirent.h>
-
 enum { HOMES = DENEB_COMMAND_HOMES_FIRST, SHORT = DENEB_COMMAND_SHORTENED, REFUSED = -1 };
 
 #define UP "MACRO<{\"macro\":\"move_buildplate_up.gcode\"}"
@@ -37,47 +35,39 @@ static void run(int turns)
 }
 
 /* The controller calls any place 0/0/0 when it starts. */
-static void power_on(void)
-{
-    fake_start();
+FIXTURE_SEQUENCE(void power_on(void), !fake_link_open(),
+    fake_start(),
     f.at[0] = 100, f.at[1] = 120, f.at[2] = 147;
-    run(5);
-}
+    run(5))
 
-static int command(const char *frame)
-{
-    char reply[256];
-    size_t from = f.count;
-    (void)IPC_REPLY(&svc, frame, reply);
+FIXTURE_MEASUREMENT(int command(const char *frame),
+    char reply[256],
+    SNAPSHOT_BEFORE(from, f.count, (void)IPC_REPLY(&svc, frame, reply));
     int result = reply_result(reply);
     EXPECT_AFTER(run(30), result >= 0 || f.count == from);
-    assert(!svc.status.fault && svc.status.state != DENEB_PRINT_STATE_ERROR);
-    return FIXTURE_REPLY(result < 0 || svc.status.manual_state == DENEB_MANUAL_COMPLETE, result);
-}
+    assert(!svc.status.fault && svc.status.state != DENEB_PRINT_STATE_ERROR),
+    FIXTURE_REPLY(result < 0 || svc.status.manual_state == DENEB_MANUAL_COMPLETE, result))
 
-static int macro(const char *lines)
-{
-    char reply[256];
+FIXTURE_MEASUREMENT(int macro(const char *lines),
+    char reply[256],
     fixture_write_fd(open("range.gcode", O_WRONLY | O_CREAT | O_TRUNC, 0666), lines, strlen(lines));
     EXPECT_AFTER((void)deneb_gcode_control_run_file(&svc, "range.gcode", TEXT_BUFFER(reply)), !remove("range.gcode"));
-    run(30);
-    return reply_result(reply);
-}
+    run(30),
+    reply_result(reply))
 
-FIXTURE_MEASUREMENT(int jog(char axis, float distance),
-    FIXTURE_OUTPUT(deneb_gcode_jog_sequence_t seq, !deneb_gcode_build_jog_sequence(axis, distance, &seq)),
-    FIXTURE_OUTPUT(char frame[160], deneb_command_format_gcode(seq.lines, 3, frame, sizeof(frame)) > 0),
+FIXTURE_READING(int send_move(const char *const *lines, size_t count),
+    FIXTURE_OUTPUT(char frame[160], deneb_command_format_gcode(lines, count, TEXT_BUFFER(frame)) > 0),
     command(frame))
 
+FIXTURE_READING(int jog(char axis, float distance),
+    FIXTURE_OUTPUT(deneb_gcode_jog_sequence_t seq, !deneb_gcode_build_jog_sequence(axis, distance, &seq)),
+    send_move(seq.lines, 3))
+
 /* What the Web service sends for a position request. */
-static int api(const char *json)
-{
-    deneb_gcode_motion_plan_t plan;
-    assert(deneb_gcode_plan_motion_from_json(json, &plan) == DENEB_GCODE_MOTION_PLAN_OK);
-    assert(plan.kind == DENEB_GCODE_MOTION_PLAN_ABSOLUTE_POSITION);
-    FIXTURE_OUTPUT(char frame[160], deneb_command_format_gcode(plan.absolute_lines, 2, frame, sizeof(frame)) > 0);
-    return command(frame);
-}
+FIXTURE_MEASUREMENT(int api(const char *json),
+    FIXTURE_OUTPUT(deneb_gcode_motion_plan_t plan, deneb_gcode_plan_motion_from_json(json, &plan) == DENEB_GCODE_MOTION_PLAN_OK),
+    assert(plan.kind == DENEB_GCODE_MOTION_PLAN_ABSOLUTE_POSITION),
+    send_move(plan.absolute_lines, 2))
 
 static bool at_position(double x, double y, double z)
 {
@@ -91,12 +81,10 @@ static bool at_position(double x, double y, double z)
 }
 
 /* These homing commands and no others went out since then. */
-static void expect_homing(size_t from, const char *const *lines)
-{
+FIXTURE_ACTION(void expect_homing(size_t from, const char *const *lines), lines && from <= f.count,
     for (; from < f.count; ++from)
         REQUIRE_BEFORE_IF(!strncmp(f.log[from], "G28", 3), *lines && !strcmp(f.log[from], *lines), ++lines);
-    assert(!*lines);
-}
+    assert(!*lines))
 #define HOMED(from, ...) expect_homing(from, (const char *const[]){__VA_ARGS__, NULL})
 #define NOT_HOMED(from) expect_homing(from, (const char *const[]){NULL})
 
@@ -130,10 +118,9 @@ static void test_unknown_position(void)
     fake_stop();
 
     /* A first move toward the switch ends there. */
-    EXPECT_AFTER(power_on(), jog('Z', 10) == (HOMES | SHORT));
+    FAKE_SESSION(EXPECT_AFTER(power_on(), jog('Z', 10) == (HOMES | SHORT)));
     assert(jog('X', -10) == (HOMES | SHORT));
     EXPECT_RESULT(jog('Y', 10), (HOMES | SHORT), at_position(0, 220, 207));
-    fake_stop();
 }
 
 static void test_axis_ends(void)
@@ -145,8 +132,7 @@ static void test_axis_ends(void)
     EXPECT_RESULT(jog('X', 50), SHORT, at_position(223, 0, 207));
     EXPECT_FLAG(jog('X', 1) == SHORT && jog('Y', -1) == SHORT && jog('Z', 1) == SHORT, true, at_position(223, 0, 207));
     EXPECT_RANGE(int, i, 0, 4, jog('X', -50) == 0 && jog('Y', 50) == 0 && jog('Z', -50) == 0);
-    assert(jog('X', -50) == SHORT && jog('Y', 50) == SHORT && jog('Z', -50) == SHORT);
-    assert(at_position(0, 220, 0));
+    EXPECT_GIVEN(jog('X', -50) == SHORT && jog('Y', 50) == SHORT && jog('Z', -50) == SHORT, at_position(0, 220, 0));
     EXPECT_RESULT(command(UP), SHORT, at_position(0, 220, 0));
     /* Other parts of a shortened move stay as they are. */
     assert(command("GCODE<[\"G90\",\"G0 X500 Y12.5 Z-1 F1200\"]") == SHORT);
@@ -156,18 +142,17 @@ static void test_axis_ends(void)
 }
 
 /* A print that heats up at the front, whatever it finds in the controller. */
-static void job(const char *lines)
-{
-    bool parked = false;
+FIXTURE_SEQUENCE(void job(const char *lines), fake_link_open() && lines,
+    bool parked = false,
     EXPECT_AFTER(put("range.gcode", lines), !send_ipc_frame(&svc, "JOB<{\"file\":\"range.gcode\"}"));
-    for (int i = 0; i < 2000 && svc.status.state != DENEB_PRINT_STATE_COMPLETE; ++i) {
+    STEP_WHILE(2000, svc.status.state != DENEB_PRINT_STATE_COMPLETE, {
         fake_turn(20);
         REQUIRE_BEFORE_IF(!strcmp(fake_last(), "G0 X105 Y0 F9000"),
             at_position(105, 0, 207) && !f.swept, parked = true);
-    }
+    });
     assert(svc.status.state == DENEB_PRINT_STATE_COMPLETE && parked);
-    AFTER_OK(remove("range.gcode"), f.swept = 0); /* at the end the head goes home above the print */
-}
+    /* At the end the head goes home above the print. */
+    AFTER_OK(remove("range.gcode"), f.swept = 0))
 
 /* The head homes by itself only when the plate is down. */
 static void test_head_homing(void)
@@ -198,8 +183,7 @@ static void test_plate_first(void)
         size_t request = i / 2;
         power_on();
         DRIVE_VALUE(f.at[2], 5, EXPECT_WHEN(i % 2, command("GCODE<[\"G90\",\"G1 X50 Y60 Z5 F6000\"]") == HOMES));
-        size_t from = f.count;
-        assert(command(frames[request]) == (request == 2 ? HOMES : 0));
+        SNAPSHOT_BEFORE(from, f.count, assert(command(frames[request]) == (request == 2 ? HOMES : 0)));
         if (request == 2)
             HOMED(from, "G28 Z", "G28");
         else
@@ -216,8 +200,7 @@ static void test_api_position(void)
     FAKE_SESSION(EXPECT_AFTER(power_on(), api("{\"z\":10}") == HOMES));
     EXPECT_AFTER(HOMED(0, "G28 Z"), at_position(100, 120, 10) && f.feed == 9000);
     assert(api("{\"x\":105.25,\"y\":12.345,\"z\":100.004,\"speed\":12.5}") == HOMES);
-    assert(at_position(105.25, 12.345, 100.004) && f.feed == 750);
-    size_t from = f.count;
+    size_t from = FIXTURE_REPLY(at_position(105.25, 12.345, 100.004) && f.feed == 750, f.count);
     EXPECT_RESULT(api("{\"x\":-0.0,\"y\":219.999,\"z\":0.05}"), 0, at_position(0, 219.999, 0.05));
     assert(api("{\"x\":123.456,\"speed\":300}") == 0 && f.feed == 18000);
     CHECK_THEN(at_position(123.456, 219.999, 0.05), NOT_HOMED(from));
@@ -340,19 +323,19 @@ static void test_macros_after_mode(void)
 {
     unsigned moving = 0;
     FIXTURE_RESULT(DIR *dir, opendir(DENEB_MACRO_SOURCE), dir);
-    for (const struct dirent *entry; (entry = readdir(dir));) {
+    for (const char *name; (name = next_fixture_name(dir));) {
         char path[512], lines[1024];
         double place[2][3];
         bool moves = false;
-        if (!strstr(entry->d_name, ".gcode"))
+        if (!strstr(name, ".gcode"))
             continue;
-        read_fixture_text(fixture_format(path, "%s/%s", DENEB_MACRO_SOURCE, entry->d_name), lines, sizeof(lines) - 1);
+        read_fixture_text(fixture_format(path, "%s/%s", DENEB_MACRO_SOURCE, name), lines, sizeof(lines) - 1);
         for (int relative = 0; relative < 2; ++relative) {
             FAKE_SESSION(EXPECT_AFTER(power_on(), command("GCODE<[\"G90\",\"G1 X50 Y60 Z70 F6000\"]") == HOMES));
             assert(command(relative ? "GCODE<[\"G91\"]" : "GCODE<[\"G90\"]") == 0);
             size_t from = f.count;
             /* This one homes the head with the plate still up. */
-            assert(macro(lines) == (strcmp(entry->d_name, "print_finish.gcode") ? 0 : HOMES));
+            assert(macro(lines) == (strcmp(name, "print_finish.gcode") ? 0 : HOMES));
             for (; from < f.count; ++from)
                 moves |= deneb_manual_position_needed(f.log[from]);
             assert(!moves || (!f.relative && !svc.manual_position.relative));
@@ -387,11 +370,9 @@ typedef struct {
     bool known[3], relative;
 } place_t;
 
-static void place_home(place_t *w, int axis)
-{
-    static const double home[] = {0, 220, 207};
-    SAMPLE_FIELDS(*w, at[axis], home[axis], known[axis], true);
-}
+static const double home[] = {0, 220, 207};
+FIXTURE_ACTION(void place_home(place_t *w, int axis), w && axis >= 0 && axis < 3,
+    SAMPLE_FIELDS(*w, at[axis], home[axis], known[axis], true))
 
 static void place_after(place_t *w, const char *line)
 {
@@ -429,7 +410,7 @@ static void test_random_requests(void)
     const deneb_manual_position_t *p = &svc.manual_position;
     unsigned moved = 0, notes = 0, alone = 0;
     place_t want = {0};
-    power_on();
+    FAKE_SESSION(power_on());
     for (int n = 0; n < 5000; ++n) {
         double chance = fixture_sample();
         if (chance < 0.1) {
@@ -468,7 +449,7 @@ static void test_random_requests(void)
         EXPECT_RESULT(p->relative, want.relative, !p->ready || (f.relative == want.relative && !f.offset[2]));
     }
     /* Both notes, many moves, and G91 before the first of them. */
-    CHECK_THEN(moved > 4000 && notes == (HOMES | SHORT) && alone > 10, fake_stop());
+    assert(moved > 4000 && notes == (HOMES | SHORT) && alone > 10);
 }
 
 /* The controller starts again after so many turns of a jog, and takes the next

@@ -67,8 +67,7 @@ static inline void store_sparse(const char *name, uint64_t size, const void *hea
 {
     assert(head_length <= size && tail_offset <= size && tail_length <= size - tail_offset);
     int fd = open(name, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0600);
-    assert(fd >= 0 && write(fd, head, head_length) == (ssize_t)head_length);
-    assert(!ftruncate(fd, (off_t)size));
+    EXPECT_GIVEN(fd >= 0 && write(fd, head, head_length) == (ssize_t)head_length, !ftruncate(fd, (off_t)size));
     EXPECT_WHEN(tail, pwrite(fd, tail, tail_length, (off_t)tail_offset) == (ssize_t)tail_length);
     assert(!close(fd));
 }
@@ -94,15 +93,13 @@ static inline void tar_checksum(unsigned char *header, unsigned error)
 }
 
 /* Independent bitwise CRC-32, so the classifier's table is checked too. */
-static inline uint32_t crc32_ieee(const unsigned char *p, size_t length)
-{
-    uint32_t crc = 0xffffffffU;
+FIXTURE_MEASUREMENT(inline uint32_t crc32_ieee(const unsigned char *p, size_t length),
+    uint32_t crc = 0xffffffffU,
     for (size_t i = 0; i < length; ++i) {
         crc ^= p[i];
         RUN_STEPS(8, crc = crc >> 1 ^ (crc & 1 ? 0xedb88320U : 0));
-    }
-    return crc ^ 0xffffffffU;
-}
+    },
+    crc ^ 0xffffffffU)
 
 FIXTURE_ACTION(inline void append_text(fixture_buffer_t *b, const char *text), b && text,
     append_bytes(b, text, strlen(text)))
@@ -114,8 +111,7 @@ static inline void append_base64(fixture_buffer_t *b, const unsigned char *p, si
 {
     static const char alphabet[] =
         "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    assert(width && n <= (SIZE_MAX / 4) * 3);
-    size_t length = (n + 2) / 3 * 4;
+    size_t length = FIXTURE_REPLY(width && n <= (SIZE_MAX / 4) * 3, (n + 2) / 3 * 4);
     char *out = fixture_alloc(length + 1), *o = out;
     for (size_t i = 0; i < n; i += 3) {
         uint32_t v = (uint32_t)p[i] << 16 | (i + 1 < n ? (uint32_t)p[i + 1] << 8 : 0) |

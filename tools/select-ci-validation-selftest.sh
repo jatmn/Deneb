@@ -273,31 +273,30 @@ printf 'Image audit selftest scope checks: PASS\n'
 # shadow Deneb image / build), while image-retarget.yml subscribes to edited
 # (the only event a base retarget sends), keeps the same PR path filters and
 # guards on changes.base != null.
-extract_pr_paths() {
-    awk '
-        /^  [a-z_]+:/ { selected = ($1 == "pull_request:"); paths = 0 }
-        selected && /^    paths:/ { paths = 1; next }
-        paths && /^      - "/ { split($0, field, "\""); print field[2] }
-    ' "$1"
-}
 # Print the pull_request activity types, one per line, from a scalar, a flow
 # list (types: [a, b], which may span lines) or a block list ("- a" items).
 # Spaces, tabs, quotes and comments around the names are dropped. Without a
 # list, GitHub sends its default types: opened, synchronize and reopened.
-extract_pr_types() {
-    awk '
+# The real workflows also supply the ordered paths and the span to replace.
+read_pull_request() {
+    PR_PATHS="${2-}" PR_SPAN="${3-}" awk '
         function emit(text,    count, i, item) {
             sub(/#.*/, "", text)
             gsub(/[][ \t"\047]/, "", text)
             count = split(text, item, ",")
             for (i = 1; i <= count; i++) if (item[i] != "") print item[i]
         }
-        flow { emit($0); if ($0 ~ /\]/) flow = 0; next }
-        /^[^ \t#]/ || /^  [a-z_]+:/ { selected = ($1 == "pull_request:"); types = 0 }
+        flow { last = NR; emit($0); if ($0 ~ /\]/) flow = 0; next }
+        /^[^ \t#]/ || /^  [a-z_]+:/ { selected = ($1 == "pull_request:"); types = 0; paths = 0 }
         selected { seen = 1 }
-        selected && /^    [a-z_]+:/ { types = 0 }
+        selected && /^    [a-z_]+:/ { types = paths = 0 }
+        selected && /^    paths:/ { paths = 1; next }
+        paths && ENVIRON["PR_PATHS"] && /^      - "/ {
+            split($0, field, "\"")
+            print field[2] > ENVIRON["PR_PATHS"]
+        }
         selected && /^    types:/ {
-            listed = 1
+            first = last = NR
             line = $0
             sub(/^    types:/, "", line)
             sub(/#.*/, "", line)
@@ -306,13 +305,15 @@ extract_pr_types() {
             emit(line)
             next
         }
-        types && /^    +-[ \t]/ { line = $0; sub(/^ *-/, "", line); emit(line) }
-        END { if (seen && !listed) print "opened\nsynchronize\nreopened" }
+        types && /^    +-[ \t]/ { last = NR; sub(/^ *-/, ""); emit($0) }
+        END {
+            if (seen && !first) print "opened\nsynchronize\nreopened"
+            if (ENVIRON["PR_SPAN"] && first) print first, last > ENVIRON["PR_SPAN"]
+        }
     ' "$1"
 }
 check_edited() {
-    local types edited=false
-    types=$(extract_pr_types "$1") || return 1
+    local types=$3 edited=false
     if [[ $'\n'$types$'\n' == *$'\nedited\n'* ]]; then edited=true; fi
     if [[ $edited != "$2" ]]; then
         printf '%s expected edited=%s for pull_request (types: %s)\n' "$1" "$2" "${types:-none}" >&2
@@ -321,21 +322,13 @@ check_edited() {
 }
 image_workflow="$SCRIPT_DIR/../.github/workflows/image.yml"
 retarget_workflow="$SCRIPT_DIR/../.github/workflows/image-retarget.yml"
-check_edited "$image_workflow" false
-check_edited "$retarget_workflow" true
+types=$(read_pull_request "$image_workflow" "$TMP_DIR/image.paths")
+check_edited "$image_workflow" false "$types"
 # Keep the real workflow around every input. Its preamble mentions edited
 # and the reader must remember the defaults past the next top-level key.
-# Find the activity span once, including a continued flow or block list.
-read -r first last < <(awk '
-    /^  [a-z_]+:/ { selected = ($1 == "pull_request:") }
-    selected && /^    types:/ { first = last = NR; flow = /\[/ && !/\]/; next }
-    !first { next }
-    flow { last = NR; if (/\]/) flow = 0; next }
-    /^[ \t]*(#|$)/ { next }
-    /^    +-[ \t]/ { last = NR; next }
-    { exit }
-    END { if (first) print first, last }
-' "$retarget_workflow")
+types=$(read_pull_request "$retarget_workflow" "$TMP_DIR/retarget.paths" "$TMP_DIR/span")
+check_edited "$retarget_workflow" true "$types"
+read -r first last < "$TMP_DIR/span"
 mapfile -t retarget_lines < "$retarget_workflow"
 activity_case() {
     local expected=$1 edited=$2 list=$3 opposite=true file="$TMP_DIR/activity.yml" actual
@@ -344,14 +337,14 @@ activity_case() {
         if [[ -n $list ]]; then printf '%s\n' "$list"; fi
         printf '%s\n' "${retarget_lines[@]:last}"
     } > "$file"
-    actual=$(extract_pr_types "$file")
+    actual=$(read_pull_request "$file")
     if [[ $actual != "$expected" ]]; then
         printf 'For %q expected activities %q, got %q\n' "$list" "$expected" "$actual" >&2
         exit 1
     fi
-    check_edited "$file" "$edited"
+    check_edited "$file" "$edited" "$actual"
     if [[ $edited == true ]]; then opposite=false; fi
-    expect_rejection "Both edited checks accepted $list" check_edited "$file" "$opposite"
+    expect_rejection "Both edited checks accepted $list" check_edited "$file" "$opposite" "$actual"
 }
 activity_case $'opened\nsynchronize\nreopened' false ''
 activity_case $'opened\nsynchronize' false '    types: [opened, synchronize]'
@@ -367,9 +360,7 @@ activity_case $'opened\nedited' true $'    types: [opened,\tedited]'
 activity_case edited true "    types: [ 'edited' ]"
 grep -Fq 'if: github.event.changes.base != null' "$retarget_workflow"
 grep -Fq 'uses: ./.github/workflows/image.yml' "$retarget_workflow"
-diff -u \
-    <(extract_pr_paths "$image_workflow") \
-    <(extract_pr_paths "$retarget_workflow")
+diff -u "$TMP_DIR/image.paths" "$TMP_DIR/retarget.paths"
 printf 'Image retarget workflow separation and path sync: PASS\n'
 
 component_gate="$TMP_DIR/native-component.sh"

@@ -2,7 +2,7 @@
 #include <mbedtls/ssl.h>
 #include <mbedtls/net_sockets.h>
 #include <mbedtls/x509_crt.h>
-#include "../../common/tests/fixture_host.h"
+#include "../../common/tests/fixture_fd.h"
 #include <zmq.h>
 #include "digital_factory_service.h"
 #include "../src/ws_upgrade_header.h"
@@ -61,13 +61,10 @@ WRAP_RESPONSE(int, sethostname, (const char *name STUB_UNUSED, size_t len STUB_U
 static char status_path[4096];
 /* Keep the connector's publisher so the fixture can act as a bridge. */
 static void *connector_pub;
-static void *fixture_socket(void *ctx, int type)
-{
-    void *socket = zmq_socket(ctx, type);
-    if (type == ZMQ_PUB)
-        connector_pub = socket;
-    return socket;
-}
+FIXTURE_MEASUREMENT(void *fixture_socket(void *ctx, int type),
+    void *socket = zmq_socket(ctx, type),
+    STEP_WHEN(type == ZMQ_PUB, connector_pub = socket),
+    socket)
 #define zmq_socket fixture_socket
 #define DF_STATUS_FILE status_path
 #define mbedtls_net_connect fixture_connect
@@ -93,7 +90,6 @@ static void *fixture_socket(void *ctx, int type)
 #include <mbedtls/pk.h>
 #include <mbedtls/ssl_ticket.h>
 #include <psa/crypto_extra.h>
-#include "../../common/tests/fixture_fd.h"
 #include "bridge_fixture.h"
 
 enum { PEER_DISCONNECT_CYCLES = 32, LOCAL_DISCONNECT_CYCLES = 16 };
@@ -145,21 +141,15 @@ static int fixture_ssl_read(mbedtls_ssl_context *ssl, unsigned char *buf, size_t
     }
 }
 
-static int fixture_ssl_check_pending(const mbedtls_ssl_context *ssl)
-{
-    if (first_retry)
-        return retry_reads == 1;
-    return mbedtls_ssl_check_pending(ssl);
-}
+FIXTURE_PROBE(int fixture_ssl_check_pending(const mbedtls_ssl_context *ssl),
+    first_retry ? retry_reads == 1 : mbedtls_ssl_check_pending(ssl))
 
 FIXTURE_ACTION(void send_record(mbedtls_ssl_context *ssl, const void *data, size_t size), ssl && (data || !size),
     assert(size <= INT_MAX && mbedtls_ssl_write(ssl, data, size) == (int)size))
 
-static void expect_client_control(mbedtls_ssl_context *ssl, uint8_t opcode)
-{
-    FIXTURE_OUTPUT(uint8_t frame[6], mbedtls_ssl_read(ssl, frame, sizeof(frame)) == (int)sizeof(frame));
-    assert(frame[0] == (0x80 | opcode) && frame[1] == 0x80);
-}
+FIXTURE_SEQUENCE(void expect_client_control(mbedtls_ssl_context *ssl, uint8_t opcode), ssl && opcode < 0x10,
+    FIXTURE_OUTPUT(uint8_t frame[6], mbedtls_ssl_read(ssl, frame, sizeof(frame)) == (int)sizeof(frame)),
+    assert(frame[0] == (0x80 | opcode) && frame[1] == 0x80))
 
 #include "session_fixture.h"
 
@@ -342,9 +332,8 @@ static void check_confirmation(ws_client_t *client, unsigned budget_ms)
         assert(budget_ms < 5 * READ_MS ? left > 4 : left == 4);
     } else {
         assert(!rc && state == DF_STATE_CONNECTED && status == session_ms && last_rx == session_ms);
-        assert(!read_and_handle_ws_message(pub, client, &state, TEXT_BUFFER(pin),
-                                           &status, &last_rx, &want, false));
-        assert(last_rx > status && last_rx == session_ms);
+        EXPECT_GIVEN(!read_and_handle_ws_message(pub, client, &state, TEXT_BUFFER(pin),
+                                           &status, &last_rx, &want, false), last_rx > status && last_rx == session_ms);
         EXPECT_AFTER(state = DF_STATE_ENTER_PIN,
             !read_and_handle_ws_message(pub, client, &state, TEXT_BUFFER(pin), &status, &last_rx, &want, true));
         assert(state == DF_STATE_ENTER_PIN && last_rx == session_ms);
@@ -495,10 +484,9 @@ FIXTURE_MEASUREMENT(int release_fixture(const char *reply, size_t size, char out
     memcpy(response, reply, size),
     release_response(response, size, output))
 
-static void refuse_reply(size_t index, const char *reply, char output[RELEASE_BODY_LIMIT + 4])
-{
-    FAIL_FIXTURE_IF(release_fixture(reply, strlen(reply), output) >= 0, "accepted release reply %zu\n", index);
-}
+FIXTURE_ACTION(void refuse_reply(size_t index, const char *reply, char output[RELEASE_BODY_LIMIT + 4]),
+    reply && output,
+    FAIL_FIXTURE_IF(release_fixture(reply, strlen(reply), output) >= 0, "accepted release reply %zu\n", index))
 
 static void test_release_framing(void)
 {
@@ -655,5 +643,4 @@ int main(int argc, char **argv)
     server.sessions = DF_TEST_SESSIONS;
     EXPECT_AFTER(assert_connection(&server, "localhost", "../trusted"), count_fd_entries(false) == baseline);
     mbedtls_psa_crypto_free();
-    return 0;
 }

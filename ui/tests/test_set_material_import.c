@@ -118,15 +118,13 @@ FIXTURE_READING(bool recorded_old_material(void),
 
 /* Open a list from the bottom of the one before it. Its choices must all be
  * within the card, which cannot scroll by itself. */
-static void open_from_bottom(lv_obj_t *row)
-{
-    lv_obj_scroll_to_y(screen, LV_COORD_MAX, LV_ANIM_OFF);
+FIXTURE_SEQUENCE(void open_from_bottom(lv_obj_t *row), screen && material_list,
+    lv_obj_scroll_to_y(screen, LV_COORD_MAX, LV_ANIM_OFF),
     if (row)
         send_click(row);
     else
         go_up(NULL);
-    EXPECT_LAYOUT(screen, !lv_obj_get_scroll_y(screen) && lv_obj_get_scroll_bottom(material_list) <= 0);
-}
+    EXPECT_LAYOUT(screen, !lv_obj_get_scroll_y(screen) && lv_obj_get_scroll_bottom(material_list) <= 0))
 
 static void check_built_in_choices(void)
 {
@@ -212,8 +210,7 @@ int main(void)
     start_import(&(usb_material_import_t){.status = USB_IMPORT_FAILED});
     send_click(child_at(material_list, 1)); /* Sample, after Generic */
     send_click(child_at(material_list, 0));  /* PETG */
-    assert(lv_obj_get_child_count(material_list) == 2);
-    lv_obj_t *blue = child_at(material_list, 1);
+    lv_obj_t *blue = FIXTURE_REPLY(lv_obj_get_child_count(material_list) == 2, child_at(material_list, 1));
     CHECK_THEN(label_reads(caption_of(blue), "2. Blue"), send_click(blue));
     EXPECT_AFTER(review_action(false), access("attempted", F_OK));
     send_click(blue);
@@ -301,5 +298,4 @@ int main(void)
     assert(!unlink("maintenance.lock") && !unlink("deneb-settings.lock"));
     assert(!unlink(".uci/deneb") && !rmdir(".uci"));
     assert(!system("/bin/rm -rf profiles") && !fchdir(original) && !close(original) && !rmdir(directory));
-    return 0;
 }

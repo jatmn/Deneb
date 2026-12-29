@@ -11,25 +11,23 @@
 
 static uint64_t replacement_ref;
 static atomic_int held_during_format;
-static atomic_bool hold_format, in_format;
+static atomic_int hold_format;
 
 bool deneb_sd_replacement_matches(uint64_t replacement, uint64_t format)
 {
-    assert(replacement_ref && format == next_token);
-    bool matches = replacement_ref == replacement;
+    bool matches = FIXTURE_REPLY(replacement_ref && format == next_token, replacement_ref == replacement);
     DRIVE_VALUE(replacement_ref, 0, return matches);
 }
 
 deneb_sd_state_t deneb_sd_format(uint64_t token, int lock)
 {
     CHECK_THEN(token == next_token, ++formats);
-    in_format = true;
     if (lock_held_by(lock))
         ++held_during_format;
-    SLEEP_WHILE(hold_format, 1000);
+    pause_if_requested(&hold_format);
     if (lock_held_by(lock))
         ++held_during_format;
-    DRIVE_VALUE(in_format, false, return format_result);
+    return format_result;
 }
 
 FIXTURE_PROBE(bool status_is(const char *key), label_reads(dialog.status, locale_get(key)))
@@ -78,9 +76,7 @@ static void check_warning_and_disabled(void)
     lv_color_t red = lv_obj_get_style_text_color(dialog.warning, LV_PART_MAIN);
     assert(lv_color_to_u32(red) == lv_color_to_u32(lv_color_hex(UI_COLOR_DANGER)));
     FIXTURE_RESULT(const char *scope, lv_label_get_text(dialog.warning), !strcmp(scope, locale_get("format.scope")));
-    for (const char *word = "Print files\0print history\0material catalog\0logs\0other files\0";
-         *word; word += strlen(word) + 1)
-        assert(strstr(scope, word));
+    EXPECT_FRAGMENTS(scope, "Print files", "print history", "material catalog", "logs", "other files");
     CHECK_THEN(status_is("format.disabled") && !confirm_enabled() && !offers, EXPECT_CLICK(dialog.confirm, !formats));
     close_prompt_screen();
     supported = true;
@@ -97,16 +93,14 @@ static void check_cancel(void)
 /* Let a worker finish without running the display refresh callback. */
 static void finish_offer(void)
 {
+    bool done = false;
     hold_offer = false;
-    for (int i = 0; i < 2000; ++i) {
-        pthread_mutex_lock(&mutex);
-        bool done = work.job == OFFER && work.done;
-        pthread_mutex_unlock(&mutex);
-        if (done)
-            return;
-        usleep(1000);
-    }
-    assert(0 && "offer worker did not finish");
+    STEP_WHILE(2000, !done, {
+        WITH_FIXTURE_LOCK(mutex, done = work.job == OFFER && work.done);
+        if (!done)
+            usleep(1000);
+    });
+    assert(done && "offer worker did not finish");
 }
 
 static void check_late_offer(void)
@@ -138,14 +132,12 @@ static void check_late_offer(void)
  * shared card lock refuses before the owner is called. */
 static void check_busy(void)
 {
-    int before = offers;
-    printing = true;
-    EXPECT_OPEN(screen_sd_format, status_is("format.unavailable") && !confirm_enabled() && offers == before);
-    close_prompt_screen();
-    printing = false;
-
     for (size_t i = 0; i < sizeof(busy_states) / sizeof(busy_states[0]); ++i) {
-        open_offer();
+        SNAPSHOT_BEFORE(before, offers, *busy_states[i] = true);
+        EXPECT_OPEN(screen_sd_format, status_is("format.unavailable") && !confirm_enabled() && offers == before);
+        close_prompt_screen();
+
+        DRIVE_VALUE(*busy_states[i], false, open_offer());
         *busy_states[i] = true;
         EXPECT_CLICK(dialog.confirm, status_is("format.unavailable") && !confirm_enabled() && !formats);
         /* The capacity preview stays visible when a busy printer invalidates the offer. */
@@ -174,8 +166,7 @@ static void check_busy(void)
     close_prompt_screen();
 
     /* The owner found no eligible card. */
-    uint64_t saved = next_token;
-    DRIVE_VALUE(next_token, 0, screen_mgr_push(&screen_sd_format));
+    SNAPSHOT_BEFORE(saved, next_token, DRIVE_VALUE(next_token, 0, screen_mgr_push(&screen_sd_format)));
     EXPECT_SCREEN(settle("format.unavailable"), !confirm_enabled());
     close_prompt_screen();
     DRIVE_VALUE(next_token, saved, assert(!deneb_background_action_running(LOCK)));
@@ -189,9 +180,10 @@ static void check_confirm(deneb_sd_state_t result, const char *outcome)
     formats = held_during_format = 0;
     open_offer();
     int offered = offers;
-    DRIVE_VALUE(hold_format, true, send_click(dialog.confirm));
+    DRIVE_VALUE(hold_format, WORK_REQUESTED, send_click(dialog.confirm));
     EXPECT_CLICK(dialog.confirm, status_is("format.running"));
-    EXPECT_AFTER(STEP_WHILE(2000, !in_format, usleep(1000)), in_format && formats == 1);
+    EXPECT_AFTER(STEP_WHILE(2000, hold_format != WORK_PAUSED, usleep(1000)),
+                 hold_format == WORK_PAUSED && formats == 1 && held_during_format == 1);
     EXPECT_FLAG(deneb_background_action_running(LOCK), true, deneb_background_action_share(LOCK) < 0); /* no job or upload starts */
     int depth = screen_mgr_depth();
     EXPECT_CLICK(dialog.cancel, screen_mgr_depth() == depth && lv_obj_is_disabled(dialog.cancel));
@@ -201,7 +193,7 @@ static void check_confirm(deneb_sd_state_t result, const char *outcome)
     EXPECT_SCREEN(screen_mgr_pop(), screen_mgr_depth() == depth - 1);
     EXPECT_OPEN(screen_sd_format, status_is("format.running") && !confirm_enabled());
     assert(lv_obj_is_disabled(dialog.cancel) && offers == offered);
-    EXPECT_SCREEN(INPUT_STEP(hold_format, false, settle(outcome)), formats == 1 && held_during_format == 2);
+    EXPECT_SCREEN(INPUT_STEP(hold_format, WORK_FREE, settle(outcome)), formats == 1 && held_during_format == 2);
     EXPECT_RESULT(deneb_background_action_running(LOCK), 0, lv_obj_is_hidden(dialog.confirm));
     EXPECT_CLICK(dialog.confirm, formats == 1);
     close_prompt_screen();

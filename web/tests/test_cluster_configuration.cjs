@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const {expectSettled, expectSequence} = require('./load_scripts.cjs');
 const fs = require('node:fs');
 const {fixtureRoot, reportFailure, expectFields, localReply,
-    writeFixture, consumeText, inject, primeRequest, startService, stopService} = require('./service_fixture.cjs');
+    writeFixture, consumeText, inject, primeRequest, afterUnlink, startService, stopService} = require('./service_fixture.cjs');
 const path = require('node:path');
 const { socketAddress } = require('./socket_address.cjs');
 const { setTimeout: delay } = require('node:timers/promises');
@@ -56,22 +56,25 @@ async function checkPendingActions(socketPath, tmp) {
         fs.writeFileSync(next, contents, {flag: 'wx'});
         fs.renameSync(next, file);
     };
-    const queue = (tracker, changes, uuid = guid) => replaceQueue(JSON.stringify([{
-        deneb_tracker: tracker, uuid, path: 'spool/test.gcode', status: 'wait_user_action',
-        configuration_changes_required: changes
-    }]));
     const material = [{type_of_change: 'material_change', origin_name: 'PLA', target_name: 'PETG'}];
-    queue(undefined, material);
+    const snapshot = () => fs.readFileSync(file, 'utf8');
+    function queue(tracker, next, {uuid = guid, changes = material} = {}) {
+        replaceQueue(JSON.stringify([{
+            deneb_tracker: tracker, uuid, path: 'spool/test.gcode', status: 'wait_user_action',
+            configuration_changes_required: changes
+        }]));
+        return next?.();
+    }
+    queue(undefined);
     for (const verb of ['continue', 'cancel']) assert.equal((await action(verb, 503)).message, 'Missing queue tracker');
     assert.equal((await override(503)).message, 'Missing queue tracker');
     replaceQueue('[{"deneb_tracker":');
     assert.equal((await action('cancel', 503)).message, 'Missing queue tracker');
     assert.ok(!fs.existsSync(path.join(tmp, 'accepted-commands')));
-    queue(1, []);
-    assert.equal((await action('continue', 503)).message, 'Failed to continue print');
+    const empty = await queue(1, () => action('continue', 503), {changes: []});
+    assert.equal(empty.message, 'Failed to continue print');
 
-    queue(1, material);
-    const original = fs.readFileSync(file, 'utf8');
+    const original = queue(1, snapshot);
     const occupied = mark('occupied-plate');
     const printer = expectFields(await getPrinter(socketPath), {status: 'printing'});
     assert.ok(!JSON.stringify(printer).includes('123456789'));
@@ -81,10 +84,9 @@ async function checkPendingActions(socketPath, tmp) {
     for (const verb of ['continue', 'cancel', 'resume', 'stop'])
         assert.match((await action(verb, 409)).message, /touchscreen/);
     assert.match((await override(409)).message, /touchscreen/);
-    expectSettled(await remove(guid, 409), () => fs.readFileSync(file, 'utf8'), original);
+    expectSettled(await remove(guid, 409), snapshot, original);
     assertAbsent(path.join(tmp, 'accepted-commands'));
-    fs.unlinkSync(occupied);
-    assert.equal(await getJson(socketPath, '/api/v1/printer/status'), 'idle');
+    assert.equal(await afterUnlink(occupied, () => getJson(socketPath, '/api/v1/printer/status')), 'idle');
     assert.equal((await getPrinter(socketPath)).status, 'idle');
     assert.equal((await getJson(socketPath, '/cluster-api/v1/print_jobs'))[0].uuid, guid);
     for (const id of [fallbackGuid, '0', defaultGuid, guid + '/extra']) {
@@ -97,7 +99,7 @@ async function checkPendingActions(socketPath, tmp) {
         'force', '{"action": "force"}'])
         assert.match((await override(400, guid, body)).message, /force/, body);
     for (const verb of ['continue', 'cancel']) await action(verb, 409, guid + '/preview_image');
-    expectSettled(await remove(guid + '/preview_image', 409), () => fs.readFileSync(file, 'utf8'), original);
+    expectSettled(await remove(guid + '/preview_image', 409), snapshot, original);
     assert.ok(!fs.existsSync(path.join(tmp, 'accepted-commands')));
     const warning = {message: 'Command accepted. Check job status. Do not retry.'};
     const unknown = {message: 'Command unconfirmed. Check job status. Do not retry.'};
@@ -114,22 +116,20 @@ async function checkPendingActions(socketPath, tmp) {
         assert.equal(pending().status, 'wait_user_action');
     }
     expectSequence(await blockedCleanup('continue'), () => accepted(), ['JOB']);
-    queue(2, material);
-    assert.deepEqual(await override(), {message: 'OK'});
+    assert.deepEqual(await queue(2, override), {message: 'OK'});
     assert.ok(pending().configuration_changes_handled);
     // Cancel an independent job that has never received Continue.
-    queue(3, material);
+    queue(3);
     mark(refused);
     await blockedCleanup('cancel');
     assert.deepEqual(await action('cancel'), unknown);
     assert.deepEqual(accepted(), ['JOB', 'JOB']);
-    queue(4, material);
-    assert.deepEqual(await action('continue'), {message: 'OK'});
+    assert.deepEqual(await queue(4, () => action('continue')), {message: 'OK'});
     assert.deepEqual(await action('continue'), unknown);
     assert.deepEqual(accepted(), ['JOB', 'JOB', 'JOB']);
 
     async function blockedStop(tracker, verb, message) {
-        queue(tracker, material);
+        queue(tracker);
         mark('block-stop-cleanup');
         const reply = await state(verb);
         assert.match(reply.message, message);
@@ -140,9 +140,9 @@ async function checkPendingActions(socketPath, tmp) {
     assert.deepEqual(accepted(), ['JOB', 'JOB', 'JOB', 'ABORT']);
     await blockedStop(6, 'stop', /Stop accepted. Queue not cleared/);
 
-    queue(7, material);
     const lost = 'lose-pending-reply';
-    assert.deepEqual(await flagged(lost, 'continue'), unknown);
+    const lostStart = tracker => queue(tracker, () => flagged(lost, 'continue'));
+    assert.deepEqual(await lostStart(7), unknown);
     assert.deepEqual(await action('continue'), unknown);
     assert.equal(pending().status, 'wait_user_action');
     // An unanswered idle check is safe to repeat. The earlier start is not.
@@ -157,8 +157,7 @@ async function checkPendingActions(socketPath, tmp) {
     assert.deepEqual(accepted(), ['JOB', 'JOB', 'JOB', 'ABORT', 'ABORT', 'JOB']);
 
     // The service can be busy even while Cura's snapshot still says idle.
-    queue(8, material);
-    assert.deepEqual(await flagged(lost, 'continue'), unknown);
+    assert.deepEqual(await lostStart(8), unknown);
     const queued = fs.readFileSync(file);
     const claims = fs.readFileSync(file + '.lock');
     async function preservesClaim(flag, send) {
@@ -187,23 +186,21 @@ async function checkPendingActions(socketPath, tmp) {
     const paused = writeFixture(tmp, 'paused-job', '');
     try {
         assert.equal(await getJson(socketPath, '/api/v1/print_job/state'), 'paused');
-        queue(9, material, fallbackGuid);
-        const other = fs.readFileSync(file, 'utf8');
+        const other = queue(9, snapshot, {uuid: fallbackGuid});
         for (const verb of ['pause', 'resume', 'continue', 'abort', 'cancel', 'stop'])
             await action(verb, 409, fallbackGuid);
         await remove(fallbackGuid, 409);
         // Nor may Override resume the paused print.
         for (const id of [guid, fallbackGuid])
             assert.deepEqual(await override(409, id), {message: 'Print job changed'});
-        assert.equal(fs.readFileSync(file, 'utf8'), other);
+        assert.equal(snapshot(), other);
         assert.deepEqual(accepted(), beforeClear);
-        queue(undefined, material);
-        const untracked = fs.readFileSync(file, 'utf8');
+        const untracked = queue(undefined, snapshot);
         for (const contents of ['', '[{"deneb_tracker":', untracked]) {
             replaceQueue(contents);
             for (const verb of ['continue', 'resume', 'print', 'force', 'start'])
                 assert.equal((await action(verb, 503)).message, 'Missing queue tracker');
-            assert.equal(fs.readFileSync(file, 'utf8'), contents);
+            assert.equal(snapshot(), contents);
         }
         assert.deepEqual(accepted(), beforeClear);
         assert.deepEqual(await state('resume'), {message: 'OK'});
@@ -232,8 +229,7 @@ async function checkPendingActions(socketPath, tmp) {
         assert.deepEqual(accepted(), [...sent, 'PAUSE', 'PAUSE']);
         fs.writeFileSync(path.join(tmp, 'accepted-commands'), sent.join('\n') + '\n');
         assert.deepEqual(accepted(), [...beforeClear, 'RESUME', 'RESUME']);
-        queue(10, material, fallbackGuid);
-        assert.deepEqual(await action('cancel'), {message: 'OK'});
+        assert.deepEqual(await queue(10, () => action('cancel'), {uuid: fallbackGuid}), {message: 'OK'});
         assert.equal(pending().uuid, fallbackGuid);
         assert.equal(await remove(guid, 204), '');
         assert.deepEqual(accepted(), [...beforeClear, 'RESUME', 'RESUME', 'ABORT', 'ABORT']);
@@ -251,12 +247,10 @@ async function checkPendingActions(socketPath, tmp) {
         assert.equal(pending().uuid, fallbackGuid);
         assert.deepEqual(await inject(tmp, 'replacement-job', () => action('stop', 200, fallbackGuid)), {message: 'OK'});
         assertAbsent(file);
-        await state('stop');
-        assert.deepEqual(accepted(), [...beforeStop, 'ABORT', 'ABORT', 'ABORT']);
+        expectSequence(await state('stop'), accepted, [...beforeStop, 'ABORT', 'ABORT', 'ABORT']);
 
         fs.unlinkSync(path.join(tmp, 'replacement-job'));
-        queue(11, material);
-        assert.deepEqual(await flagged(lost, 'stop'), unknown);
+        assert.deepEqual(await queue(11, () => flagged(lost, 'stop')), unknown);
         assert.equal(pending().uuid, guid);
         assert.deepEqual(accepted(), [...beforeStop, 'ABORT', 'ABORT', 'ABORT', 'ABORT']);
     } finally {
@@ -266,8 +260,7 @@ async function checkPendingActions(socketPath, tmp) {
     // A print service that has just started has nothing to stop. The job that waits
     // stays, also if the client still shows the last print. Nobody sees a failure.
     const sent = accepted();
-    queue(12, material);
-    const waiting = fs.readFileSync(file, 'utf8');
+    const waiting = queue(12, snapshot);
     const stops = [() => state('abort'), () => state('stop'), () => state('stop')];
     for (const active of [false, true]) {
         if (active) {
@@ -279,7 +272,7 @@ async function checkPendingActions(socketPath, tmp) {
             const reply = await stop();
             assert.ok(reply === '' || reply.message === 'OK');
             assertAbsent(starting); // each one asked the service
-            assert.equal(fs.readFileSync(file, 'utf8'), waiting);
+            assert.equal(snapshot(), waiting);
         }
     }
     fs.unlinkSync(paused);
@@ -307,12 +300,12 @@ async function checkUnconfirmedMaterial(socketPath, tmp, store) {
     clear();
     store('config/ultimaker', selected + older);
     const before = accepted();
-    expectSettled(await upload(), () => accepted(), before, 'a selection must not start a print');
-    assert.equal(pending().status, 'wait_user_action');
-    const [change, ...others] = pending().configuration_changes_required;
-    assert.deepEqual(others, []);
-    assert.deepEqual(change, {type_of_change: 'material_change', index: 0, origin_id: '', origin_name: 'Unknown',
-        target_id: pla, target_name: 'Generic PLA'});
+    const first = expectSettled(await upload(), accepted, before, 'a selection must not start a print');
+    const job = expectFields(pending(), {uuid: first.uuid, status: 'wait_user_action'});
+    assert.deepEqual(job.configuration_changes_required, [{
+        type_of_change: 'material_change', index: 0, origin_id: '', origin_name: 'Unknown',
+        target_id: pla, target_name: 'Generic PLA'
+    }]);
     assert.equal((await upload('other', 409)).message, 'Another print job is already pending');
     // Cura keeps matching jobs with the selected material. The printer asks.
     await checkMaterial(socketPath, pla, '0.4 mm');
@@ -322,8 +315,8 @@ async function checkUnconfirmedMaterial(socketPath, tmp, store) {
     assert.equal(accepted(), before + 1);
     assert.equal(fs.readFileSync(settings, 'utf8'), selected);
     clear();
-    expectSettled(await upload(), () => accepted(), before + 2);
-    assert.equal(pending().configuration_changes_required, undefined);
+    const second = expectSettled(await upload(), accepted, before + 2);
+    expectFields(pending(), {uuid: second.uuid, configuration_changes_required: undefined});
     clear();
 }
 
@@ -642,8 +635,7 @@ exit 1
             await selectMaterial(invalid, '');
             assert.equal((await getPrinter(socketPath)).configuration[0].material.guid, undefined);
         }
-        store('multiline-material', '');
-        await selectMaterial(pla, '');
+        await inject(tmp, 'multiline-material', () => selectMaterial(pla, ''));
         fs.unlinkSync(path.join(tmp, 'multiline-material'));
 
         // Both narrow caches must retry transient errors, but a confirmed

@@ -2,10 +2,9 @@
 #include "lvgl_fixture.h"
 #include "admin_settings.h"
 #include "background_action.h"
-#include "drivers/fb_driver.h"
 #include "wifi_setup.h"
 #include <arpa/inet.h>
-#include "settings_fixture.h"
+#include "../../common/tests/fixture_file.h"
 #include <ifaddrs.h>
 
 extern const screen_ops_t screen_network;
@@ -67,7 +66,7 @@ void __wrap_freeifaddrs(struct ifaddrs *all) { assert(all == interfaces); }
 
 FIXTURE_SEQUENCE(void await_result(const char *key), key,
     const char *done = locale_get(key),
-    EXPECT_AFTER(STEP_WHILE(100, !visible_label(done), tick_after_worker(10000, 210)), visible_label(done)))
+    EXPECT_AFTER(STEP_WHILE(100, !visible_label(done), tick_after_worker(10000, 1, 210)), visible_label(done)))
 
 FIXTURE_ACTION(void wait_ms(int ms), ms > 0 && ms % 100 == 0,
     RUN_STEPS(ms / 100, advance_ui(100)))
@@ -99,7 +98,7 @@ static void check_followed(void)
 
 /* The fixture UCI accepts only these two synthetic values. Drive the
  * actual keys, including spaces, a quote and a shift on each keyboard. */
-FIXTURE_ACTION(void tap(const char *text), text, tap_enabled(button_in(lv_layer_top(), text)))
+FIXTURE_ACTION(void tap(const char *text), text, tap_enabled(button_parent(require_label(lv_layer_top(), text))))
 
 static void enter_name(void)
 {
@@ -121,12 +120,10 @@ static void review_wifi(void)
     EXPECT_FLAG(find_label(lv_layer_top(), "Synthetic key"), false, !visible_label("Synthetic key"));
 }
 
-static void save_wpa3(const char *result)
-{
-    review_wifi();
+FIXTURE_SEQUENCE(void save_wpa3(const char *result), result,
+    review_wifi(),
     tap("Save WPA3");
-    await_result(result);
-}
+    await_result(result))
 
 FIXTURE_ACTION(void saved_mode(const char *expected), expected,
     EXPECT_FILE_TEXT("committed-mode", 16, expected))
@@ -145,8 +142,7 @@ static void check_languages(const char *locales)
         lv_obj_t *host = require_visible(locale_get("network.hostname_label"));
         lv_obj_t *row = lv_obj_get_parent(host);
         FIXTURE_RESULT(lv_obj_t *value, child_at(row, -1), lv_obj_get_x2(host) < lv_obj_get_x(value));
-        assert(lv_obj_get_x2(value) <= lv_obj_get_content_width(row));
-        tap_key("network.setup_wifi");
+        CHECK_THEN(lv_obj_get_x2(value) <= lv_obj_get_content_width(row), tap_key("network.setup_wifi"));
         tap(LV_SYMBOL_UP);
         RUN_STEPS(32, tap("W"));
         tap(LV_SYMBOL_OK);
@@ -205,14 +201,13 @@ static void test_setup_wifi(const char *locales)
 
     review_wifi();
     EXPECT_SCREEN(tap("Save WPA2"), lv_obj_is_disabled(visible_button("Set up Wi-Fi")));
-    CHECK_THEN(lv_obj_is_disabled(active_button("network.import_wifi")), await_result("network.wifi_configured"));
+    CHECK_THEN(key_disabled("network.import_wifi"), await_result("network.wifi_configured"));
     check_followed();
     saved_mode("psk2");
     CHECK_THEN(!unlink("reloaded") && !rename("sbin/wifi", "sbin/off"), save_wpa3("network.wifi_reload"));
     EXPECT_AFTER(saved_mode("sae"), access("reloaded", F_OK) && !rename("sbin/off", "sbin/wifi"));
     AFTER_OK(unlink("committed-mode"), screen_mgr_replace(&screen_network));
-    unsigned reads = uci_reads;
-    EXPECT_SCREEN(wait_ms(5000), uci_reads == reads);
+    SNAPSHOT_BEFORE(reads, uci_reads, EXPECT_SCREEN(wait_ms(5000), uci_reads == reads));
 }
 
 /* The guide's time-sync examples. A Wi-Fi import reaches the time-sync
@@ -235,8 +230,7 @@ static void check_time_sync_examples(void)
         /* The warning stays inside the scrolled page, below the header. */
         lv_obj_t *warning = find_label(root, locale_get(ethernet ? "network.eth_ntp_restart_failed" :
                                                                    "network.wifi_ntp_restart_failed"));
-        assert(warning);
-        lv_area_t shown = widget_bounds(warning);
+        lv_area_t shown = FIXTURE_REPLY(warning, widget_bounds(warning));
         FIXTURE_RESULT(lv_area_t page, widget_bounds(lv_obj_get_parent(warning)),
                        shown.y1 >= page.y1 && shown.y2 <= page.y2);
     }
@@ -295,5 +289,4 @@ int main(int argc, char **argv)
     assert(!unlink("etc/config/wireless") && !rmdir("etc/config") && !rmdir("etc"));
     assert(!unlink("tmp/deneb-admin.lock") && !unlink("tmp/deneb-maintenance.lock"));
     assert(!rmdir("tmp") && !rmdir("sbin") && !chdir("..") && !rmdir(root));
-    return 0;
 }

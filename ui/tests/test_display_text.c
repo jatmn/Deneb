@@ -2,11 +2,10 @@
 /* Text drawn on the touchscreen comes from the locale catalogs. This reads
  * the UI sources and fails on English written straight into the code, which
  * no language file can replace. */
-#include "../../common/tests/fixture_host.h"
+#include "../../common/tests/fixture_fd.h"
 #include "../src/locale.c"
 
 #include <ctype.h>
-#include <dirent.h>
 
 /* A literal inside one of these calls goes to a log, a shell or a comparison. */
 static const char *const not_drawn[] = {
@@ -165,13 +164,12 @@ static int scan_directory(const char *path)
 {
     FIXTURE_RESULT(DIR *directory, opendir(path), directory);
     int found = 0, files = 0;
-    struct dirent *entry;
-    for (errno = 0; (entry = readdir(directory)); errno = 0) {
-        size_t length = strlen(entry->d_name);
-        if (length < 3 || (strcmp(entry->d_name + length - 2, ".c") && strcmp(entry->d_name + length - 2, ".h")) ||
-            LISTED(skipped_files, entry->d_name))
+    for (const char *base; (base = next_fixture_name(directory));) {
+        size_t length = strlen(base);
+        if (length < 3 || (strcmp(base + length - 2, ".c") && strcmp(base + length - 2, ".h")) ||
+            LISTED(skipped_files, base))
             continue;
-        char *name = fixture_text(512, "%s/%s", path, entry->d_name);
+        char *name = fixture_text(512, "%s/%s", path, base);
         FIXTURE_RESULT(FILE *file, fixture_stream(name, "r"), !fseek(file, 0, SEEK_END));
         FIXTURE_RESULT(long size, ftell(file), size > 0);
         FIXTURE_RESULT(char *code, fixture_alloc((size_t)size + 1), !fseek(file, 0, SEEK_SET));
@@ -182,7 +180,7 @@ static int scan_directory(const char *path)
         free(code);
         files++;
     }
-    assert(!errno && !closedir(directory) && files);
+    assert(!closedir(directory) && files);
     return found;
 }
 

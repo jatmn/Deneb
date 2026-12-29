@@ -3,7 +3,7 @@
 #include "admin_settings.h"
 #include "background_action.h"
 #include "ui_theme.h"
-#include "settings_fixture.h"
+#include "../../common/tests/fixture_file.h"
 
 extern const screen_ops_t screen_settings;
 const screen_ops_t screen_about, screen_admin, screen_digital_factory, screen_factory_reset,
@@ -12,12 +12,13 @@ const screen_ops_t screen_about, screen_admin, screen_digital_factory, screen_fa
 #define RECORD "etc/deneb/touch-sound"
 #define STARTUP "etc/deneb/startup-sound"
 #define WARNINGS "etc/deneb/reject-job-warnings"
-static atomic_bool hold, external_change;
+static atomic_int hold;
+static atomic_bool external_change;
 static atomic_uint writes;
 WRAP_HOST_CALL(bool, deneb_touch_sound_set, bool enabled)
 {
     ++writes;
-    SLEEP_WHILE(atomic_load(&hold), 1000);
+    pause_if_requested(&hold);
     bool ok = __real_deneb_touch_sound_set(enabled);
     EXPECT_WHEN(atomic_exchange(&external_change, false), __real_deneb_touch_sound_set(!enabled));
     return ok;
@@ -28,7 +29,7 @@ static void wait_readback(int expected, bool warning)
     bool jobs = showing("settings.job_warnings");
     lv_obj_t *off = active_button(jobs ? "job_warnings.warn" : "diagnostics.off");
     lv_obj_t *on = active_button(jobs ? "job_warnings.reject" : "diagnostics.on");
-    STEP_WHILE(1000, lv_obj_is_disabled(on), tick_after_worker(1000, 101));
+    STEP_WHILE(1000, lv_obj_is_disabled(on), tick_after_worker(1000, 1, 101));
     CHECK_THEN(!lv_obj_is_disabled(on) && !lv_obj_is_disabled(off), lv_obj_update_layout(on));
     panel_bounds(off, UI_HEADER_H);
     EXPECT_AFTER(panel_bounds(on, UI_HEADER_H), lv_obj_is_checked(off) == (expected == 0));
@@ -122,7 +123,8 @@ int main(int argc, char **argv)
     EXPECT_AND_POP(open_and_check("settings.startup_sound", 0), access(STARTUP, F_OK));
     EXPECT_SCREEN(open_and_check("settings.touch_sound", 0), !writes && access(RECORD, F_OK));
 
-    EXPECT_SCREEN_WITH(hold, true, tap_key("diagnostics.on"), lv_obj_is_disabled(active_button("diagnostics.off")));
+    EXPECT_SCREEN_WITH(hold, WORK_REQUESTED, tap_key("diagnostics.on"), key_disabled("diagnostics.off"));
+    EXPECT_AFTER(STEP_WHILE(1000, hold != WORK_PAUSED, usleep(1000)), hold == WORK_PAUSED && writes == 1);
     send_click(active_button("diagnostics.off"));
     screen_mgr_pop();
     /* The pending sound write must not block or populate the other page. */
@@ -130,7 +132,7 @@ int main(int argc, char **argv)
     choose_and_check("job_warnings.reject", 1, false);
     EXPECT_AND_POP(check_record(1), access(RECORD, F_OK));
     open_page("settings.touch_sound");
-    EXPECT_SCREEN(INPUT_STEP(hold, false, wait_readback(1, false)), writes == 1);
+    EXPECT_SCREEN(INPUT_STEP(hold, WORK_FREE, wait_readback(1, false)), writes == 1);
 
     int lock = checked_fd(deneb_background_action_exclusive("tmp/deneb-maintenance.lock"));
     EXPECT_AFTER(choose_and_check("diagnostics.off", 1, true), !close(lock));
@@ -184,5 +186,4 @@ int main(int argc, char **argv)
     CLEAN_PATHS({unlink, RECORD}, {unlink, STARTUP}, {unlink, WARNINGS}, {rmdir, "etc/deneb"}, {rmdir, "etc"},
                 {unlink, "tmp/deneb-maintenance.lock"}, {unlink, "tmp/deneb-admin.lock"}, {rmdir, "tmp"},
                 {unlink, "locales"}, {chdir, ".."}, {rmdir, dir});
-    return 0;
 }

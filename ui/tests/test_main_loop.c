@@ -19,7 +19,7 @@ int test_clock_gettime(clockid_t id, struct timespec *ts);
 #define DENEB_IMAGE_STORAGE
 #define pthread_create test_pthread_create
 #define pthread_detach test_pthread_detach
-#include "../../common/tests/fixture_host.h"
+#include "log_fixture.h"
 #define main deneb_main
 #include "../src/main.c"
 #undef main
@@ -30,7 +30,6 @@ int test_clock_gettime(clockid_t id, struct timespec *ts);
 #undef sysconf
 #undef fopen
 #undef clock_gettime
-#include "log_fixture.h"
 
 static char *statm;
 static unsigned samples;
@@ -50,14 +49,11 @@ void test_syslog(int level STUB_UNUSED, const char *format STUB_UNUSED, ...)
 
 /* Take the next queued warning, or with NULL check that none is left.
  * Each one carries the deneb-ui identity, PID and daemon.warning. */
-static bool logged(const char *expected)
-{
-    char line[160];
-    ssize_t n = recv(log_fd, line, sizeof(line) - 1, MSG_DONTWAIT);
-    if (!expected)
-        return n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK);
-    return n >= 0 && ui_warning_is(line, (size_t)n, expected);
-}
+FIXTURE_MEASUREMENT(bool logged(const char *expected),
+    char line[160],
+    ssize_t n = recv(log_fd, line, sizeof(line) - 1, MSG_DONTWAIT),
+    expected ? n >= 0 && ui_warning_is(line, (size_t)n, expected) :
+    n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK))
 
 /* What OpenWrt logd stores as the message: after the priority it drops a
  * 16-byte timestamp when the 16th byte is a space. */
@@ -83,9 +79,8 @@ static bool queue_other_line(void)
     static const struct sockaddr_un addr = {.sun_family = AF_UNIX, .sun_path = "log"};
     int fd = checked_fd(socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0));
     ssize_t n = sendto(fd, "x", 1, 0, (const struct sockaddr *)&addr, sizeof(addr));
-    int error = errno;
-    close(fd);
-    return FIXTURE_REPLY(n == 1 || error == EAGAIN || error == EWOULDBLOCK, n == 1);
+    FINISH_HANDLE(fd, n == 1 || (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)));
+    return n == 1;
 }
 
 FIXTURE_READING(double real_ms(void),
@@ -386,8 +381,7 @@ int main(void)
     test_touch_fd = pfd[0];
     for (int i = 0; i < 5; ++i) {
         CHECK_THEN(write(pfd[1], "t", 1) == 1, reset_fixture(5000, 6000, LV_NO_TIMER_READY, 0));
-        first_frame_ms = i == 3 ? 5000 : 0;
-        SAMPLE_FIELDS(panel, connected, i != 0, has_error, i == 1);
+        DRIVE_VALUE(first_frame_ms, i == 3 ? 5000 : 0, SAMPLE_FIELDS(panel, connected, i != 0, has_error, i == 1));
         DRIVE_PAIR(notice_waiting, i == 2, startup_sound, true, EXPECT_LOOP(chimes == (i == 4)));
     }
     assert(!startup_sound);
@@ -420,8 +414,7 @@ int main(void)
     close_fixture_pair(pfd);
 
     /* The warnings go to a datagram logger like OpenWrt logd. */
-    char dir[] = "/tmp/deneb-ui-log-XXXXXX";
-    FIXTURE_RESULT(int cwd, open(".", O_RDONLY | O_DIRECTORY), cwd >= 0 && mkdtemp(dir) && !chdir(dir));
+    char *dir = fixture_workdir("/tmp/deneb-ui-log");
     static const struct sockaddr_un log_addr = {.sun_family = AF_UNIX, .sun_path = "log"};
     log_fd = socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC, 0);
     assert(log_fd >= 0 && !bind(log_fd, (const struct sockaddr *)&log_addr, sizeof(log_addr)));
@@ -452,8 +445,7 @@ int main(void)
         assert(++queued < 100000);
     assert(queued > 0);
     statm = "4096 2048";
-    double before = real_ms();
-    EXPECT_SLOW_POLL(start + 7 * 60000, real_ms() - before < 1000 && samples == 8);
+    SNAPSHOT_BEFORE(before, real_ms(), EXPECT_SLOW_POLL(start + 7 * 60000, real_ms() - before < 1000 && samples == 8));
 
     /* Once the logger catches up, the next warnings arrive. A dropped
      * warning still started its minute and moved the RSS baseline. */
@@ -463,6 +455,5 @@ int main(void)
     EXPECT_SLOW_POLL(start + 8 * 60000, samples == 9 && logged("RSS grew 2048 KiB to 10240 KiB"));
     assert(logged("slow status 250 ms") && logged(NULL));
 
-    EXPECT_RESULT(close(log_fd), 0, !unlink("log") && !fchdir(cwd) && !rmdir(dir) && !close(cwd));
-    return 0;
+    AFTER_OK(close(log_fd), finish_workdir("/", dir, "log"));
 }

@@ -5,8 +5,7 @@
 #undef main
 #include "api_deneb.h"
 #include "background_action.h"
-#include "../../common/tests/fixture_host.h"
-#include <dirent.h>
+#include "../../common/tests/fixture_fd.h"
 #include <linux/magic.h>
 #include <sys/statvfs.h>
 #include <sys/vfs.h>
@@ -25,18 +24,15 @@ WRAP_HOST_CALL(int, fstatfs, int fd, struct statfs *fs)
 }
 
 /* Hidden names in the spool, or only the staged files below them. */
-static unsigned hidden_uploads(bool files)
-{
-    unsigned count = 0;
-    DIR *dir = opendir(DENEB_PRINT_JOB_SPOOL_DIR);
-    for (struct dirent *e; dir && (e = readdir(dir));) {
-        if (e->d_name[0] == '.' && strcmp(e->d_name, ".") && strcmp(e->d_name, "..") &&
-            (!files || !access(fixture_text(512, DENEB_PRINT_JOB_SPOOL_DIR "/%s/job", e->d_name), F_OK)))
+FIXTURE_MEASUREMENT(unsigned hidden_uploads(bool files),
+    unsigned count = 0,
+    FIXTURE_RESULT(DIR *dir, opendir(DENEB_PRINT_JOB_SPOOL_DIR), dir);
+    for (const char *name; (name = next_fixture_name(dir));) {
+        if (name[0] == '.' && strcmp(name, ".") && strcmp(name, "..") &&
+            (!files || !fixture_missing(fixture_text(512, DENEB_PRINT_JOB_SPOOL_DIR "/%s/job", name))))
             ++count;
-    }
-    if (dir) closedir(dir);
-    return count;
-}
+    },
+    FIXTURE_REPLY(!closedir(dir), count))
 
 static bool leftovers_fill_card;
 int __wrap_fstatvfs(int fd, struct statvfs *fs)
@@ -289,8 +285,7 @@ static void check_spool(int swap, bool existing)
     EXPECT_AFTER(free_blocks = RESERVE_BLOCKS - 1, api_upload_spool_space(&upload, 0) == 0);
     FIXTURE_OUTPUT(unsigned long unit, !api_upload_room(storage_fd, &units, &unit) && units == -1 && unit == 4096);
     EXPECT_AFTER(free_blocks = RESERVE_BLOCKS + 1, !api_upload_room(storage_fd, &units, &unit) && units == 1);
-    assert(api_upload_room(-1, &units, &unit) < 0);
-    free_blocks = RESERVE_BLOCKS - 1;
+    CHECK_THEN(api_upload_room(-1, &units, &unit) < 0, free_blocks = RESERVE_BLOCKS - 1);
     assert(api_upload_spool_space(&(api_print_upload_t){ .volume_fd = -1 }, 4) < 0);
     put(upload.staged_gcode, "data");
     if (existing)
@@ -385,8 +380,7 @@ static void check_interrupted(enum crash step, bool existing)
     if (existing) put(JOB, OLD_JOB);
     FIXTURE_CHILD(api) {
         api_print_upload_t upload;
-        crash = step;
-        receive(&upload, "replacement", 0);
+        DRIVE_VALUE(crash, step, receive(&upload, "replacement", 0));
         crash_at(STAGED);
         if (api_upload_spool_publish(&upload) || api_upload_spool_rollback(&upload)) _exit(1);
         crash_at(ROLLED_BACK);
@@ -495,13 +489,11 @@ int main(void)
         FOR_FIXTURE_ROWS(j, unavailable, (const deneb_sd_state_t),
             DENEB_SD_MISSING, DENEB_SD_CHANGED, DENEB_SD_READ_ONLY) {
             storage = unavailable[j];
-            unsigned before = ready_attempts;
-            assert(start_upload(pair[0], &req, "partial", 7) == -2);
+            SNAPSHOT_BEFORE(before, ready_attempts, assert(start_upload(pair[0], &req, "partial", 7) == -2));
             assert(!enroll_attempts && ready_attempts == before + 1 && !find_upload(pair[0]));
         }
         storage = DENEB_SD_READY;
-        unsigned before = ready_attempts;
-        assert(!start_upload(pair[0], &req, "partial", 7));
+        SNAPSHOT_BEFORE(before, ready_attempts, assert(!start_upload(pair[0], &req, "partial", 7)));
         upload_t *upload = find_upload(pair[0]);
         assert(upload && upload->request->storage.lock >= 0 && deneb_background_action_running("lock"));
         assert(!enroll_attempts && ready_attempts == before + 1);
@@ -594,7 +586,6 @@ int main(void)
     put("next", fixture_text(256, form, "next.gcode", "; next\n"));
     for (enum crash step = BEFORE_FOLDER; step < CRASHES; ++step)
         RUN_TABLE(i, both, check_interrupted(step, both[i]));
-    assert(!unlink("replacement") && !unlink("next"));
-    check_foreign_kept();
+    CHECK_THEN(!unlink("replacement") && !unlink("next"), check_foreign_kept());
     return finish_workdir("..", tmp, "lock");
 }

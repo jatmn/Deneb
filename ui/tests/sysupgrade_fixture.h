@@ -70,8 +70,7 @@ static size_t payload_profile(const char *json, unsigned filesystem_padding)
     FIXTURE_OUTPUT(static const unsigned char block[4096], !(filesystem_padding % sizeof(block)));
     for (unsigned i = 0; i < filesystem_padding; i += sizeof(block))
         append_bytes(&blob, block, sizeof(block));
-    size_t info = blob.size;
-    append_bytes(&blob, "\0\0\0\0\0\0\0\0", 8);
+    SNAPSHOT_BEFORE(info, blob.size, append_bytes(&blob, "\0\0\0\0\0\0\0\0", 8));
     append_text(&blob, json);
     size_t record = blob.size - info;
     append_bytes(&blob, "FWx0", 4);

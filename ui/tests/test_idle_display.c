@@ -2,7 +2,6 @@
 #include "lvgl_fixture.h"
 #include "idle_display.h"
 #include "backend_comm.h"
-#include "screen_mgr.h"
 
 static printer_state_t status = {.connected = true, .current_req = "Idle"};
 static const char *page = "menu.status";
@@ -27,24 +26,20 @@ static void read_point(lv_indev_t *device STUB_UNUSED, lv_indev_data_t *data)
     data->state = pressed ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
 }
 
-static void flush(lv_display_t *display, const lv_area_t *area, uint8_t *pixels)
-{
+FIXTURE_ACTION(void flush(lv_display_t *display, const lv_area_t *area, uint8_t *pixels), display && area && pixels,
     if (!area->x1 && !area->y1) {
         COUNT_EVENT(frames, memcpy(&pixel, pixels, sizeof(pixel)));
     }
-    lv_display_flush_ready(display);
-}
+    lv_display_flush_ready(display))
 
-static uint16_t advance(uint32_t ms)
-{
-    advance_ui(ms);
-    lv_refr_now(lv_display_get_default());
-    return pixel;
-}
+FIXTURE_MEASUREMENT(uint16_t advance(uint32_t ms),
+    advance_ui(ms),
+    lv_refr_now(lv_display_get_default()),
+    pixel)
 
 FIXTURE_SEQUENCE(void press(lv_indev_t *device, bool down), device,
     DRIVE_VALUE(pressed, down, lv_indev_read(device)),
-    advance(250))
+    assert(advance(250) == 0xffff))
 
 int main(void)
 {
@@ -66,7 +61,7 @@ int main(void)
     uint16_t second = advance(60000);
     FIXTURE_RESULT(uint16_t third, advance(60000), 0xffff > first && first > second && second > third && third > 0);
     EXPECT_AFTER(frames = 0, advance(60000) == third && frames == 0);
-    EXPECT_AFTER(press(device, true), pixel == 0xffff);
+    press(device, true);
     press(device, true);
     EXPECT_AFTER(press(device, false), !taps);
     press(device, true);

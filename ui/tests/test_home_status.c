@@ -1,9 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #include "lvgl_fixture.h"
 #include "../src/screens/screen_home.c"
-#include "background_action.h"
 #include "printer_identity.h"
-#include "../src/screens/screen_image_reset.h"
 #include "../src/screens/screen_setup.h"
 
 const screen_ops_t screen_status, screen_print, screen_maintenance, screen_material;
@@ -31,17 +29,14 @@ STUB_CALLBACK(deneb_printer_identity_friendly_name, (char *out, size_t size), !s
 
 static void frame(void)
 {
-    lv_tick_inc(510);
-    lv_timer_handler();
+    advance_ui(510);
     fb_driver_present();
 }
 
-static void expect_link(bool online)
-{
-    frame();
+FIXTURE_SEQUENCE(void expect_link(bool online), cloud,
+    frame(),
     const char *key = online ? "digital_factory.status_connected" : "home.no_link";
-    assert(label_reads(cloud, locale_get(key)));
-}
+    assert(label_reads(cloud, locale_get(key))))
 
 int main(void)
 {

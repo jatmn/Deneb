@@ -68,8 +68,7 @@ static void send_message(mbedtls_ssl_context *ssl, const char *text)
 {
     uint8_t frame[127] = {0x81};
     FIXTURE_RESULT(size_t n, strlen(text), n <= 125);
-    frame[1] = n;
-    memcpy(frame + 2, text, n);
+    DRIVE_VALUE(frame[1], n, memcpy(frame + 2, text, n));
     send_record(ssl, frame, n + 2);
 }
 
@@ -93,9 +92,8 @@ static void printer_reply(int listener, const char *path, const char *body)
     do {
         assert(fgets(line, sizeof(line), stream));
     } while (strcmp(line, "\r\n"));
-    assert(dprintf(fd, "HTTP/1.1 200 OK\r\nContent-Length: %zu\r\n\r\n%s",
-                   strlen(body), body) > 0);
-    assert(!fclose(stream));
+    EXPECT_POSITIVE(dprintf(fd, "HTTP/1.1 200 OK\r\nContent-Length: %zu\r\n\r\n%s",
+                   strlen(body), body), !fclose(stream));
 }
 
 static void serve_session(mbedtls_ssl_context *ssl, unsigned left)
@@ -139,8 +137,7 @@ static void serve_session(mbedtls_ssl_context *ssl, unsigned left)
 
 static void run_sessions(const char *port, unsigned count)
 {
-    assert(!setenv("PATH", ".", 1));
-    FILE *uci = fixture_stream("uci", "w");
+    FILE *uci = FIXTURE_REPLY(!setenv("PATH", ".", 1), fixture_stream("uci", "w"));
     fprintf(uci, "#!/bin/sh\ncase \"$3\" in\n"
             "ultimaker.option.digitalfactory_url) echo wss://localhost:%s/ ;;\n"
             "ultimaker.option.cluster_id) if [ \"$2\" = delete ]; then : > unpaired;\n"

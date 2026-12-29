@@ -34,13 +34,11 @@ WRAP_HOST_CALL(struct dirent *, readdir, DIR *dir)
     return entry;
 }
 
-static const char *finish_page(void)
-{
-    const char *notice;
+FIXTURE_MEASUREMENT(const char *finish_page(void),
+    const char *notice,
     long long deadline = now_ms() + 5000;
-    CHECK_DURING_WAIT(!poll_device_page(&notice), 1000, now_ms() < deadline);
-    return notice;
-}
+    CHECK_DURING_WAIT(!poll_device_page(&notice), 1000, now_ms() < deadline),
+    notice)
 
 FIXTURE_MEASUREMENT(const char *scan_device_files(bool refresh),
     discard_device_page(),
@@ -115,13 +113,11 @@ static void check_file_sources(void)
     EXPECT_AFTER(file_offset += MAX_FILES, !scan_device_files(false) && file_count == 1 && !more_files && local_files);
     CHECK_THEN(!strncmp(file_entries[0].path, "local/", 6), file_offset = 0);
     assert(!scan_device_files(true) && file_count == 1 && !strcmp(file_entries[0].name, "new.gcode"));
-    assert(!unlink("usb/new.gcode") && !rmdir("usb"));
-    numbered_files(jobs, 0, MAX_FILES * 2, 0, NULL, 0);
+    CHECK_THEN(!unlink("usb/new.gcode") && !rmdir("usb"), numbered_files(jobs, 0, MAX_FILES * 2, 0, NULL, 0));
     fail_read = true;
     assert(!strcmp(scan_device_files(true), "print.local_incomplete") && !file_count && !fail_read);
     assert(!unlink("local/saved.gcode") && !rmdir("local"));
-    assert(!fchdir(cwd) && !close(cwd) && !rmdir(tmp));
-    discard_device_page();
+    CHECK_THEN(!fchdir(cwd) && !close(cwd) && !rmdir(tmp), discard_device_page());
 }
 
 int main(void)
@@ -143,5 +139,4 @@ int main(void)
         if (state == DENEB_SD_READ_ONLY || state == DENEB_SD_NO_VOLUME)
             assert(strstr(message, "another microSD card"));
     }
-    return 0;
 }

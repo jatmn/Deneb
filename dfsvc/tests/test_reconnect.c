@@ -31,18 +31,15 @@ static int test_fclose(FILE *fp)
     g_status_close_count++;
     if (!g_fail_next_status_close)
         return rc;
-    g_fail_next_status_close = false;
-    AFTER_OK(truncate(g_test_status_file, 0), errno = ENOSPC);
+    DRIVE_VALUE(g_fail_next_status_close, false, AFTER_OK(truncate(g_test_status_file, 0), errno = ENOSPC));
     return EOF;
 }
 
-static int test_zmq_poll(zmq_pollitem_t *items, int nitems, long timeout)
-{
+FIXTURE_READING(int test_zmq_poll(zmq_pollitem_t *items, int nitems, long timeout),
     if (g_stop_ptr) {
         COUNT_EVENT(g_long_poll_calls, DRIVE_PAIR(g_last_poll_timeout, timeout, *g_stop_ptr, 1, return 0));
-    }
-    return zmq_poll(items, nitems, timeout);
-}
+    },
+    zmq_poll(items, nitems, timeout))
 
 #define DF_STATUS_FILE g_test_status_file
 #define fclose test_fclose
@@ -160,8 +157,7 @@ int main(void)
     {
         pthread_t pub_tid;
         AFTER_OK(pthread_create(&pub_tid, NULL, delayed_disconnect, output), start = monotonic_ms());
-        assert(ws_wait_readable_or_command(&idle_ws, input, input, 5000,
-                                           &want_connect, &connect_requested) == 0);
+        CHECK_RETURN(ws_wait_readable_or_command(&idle_ws, input, input, 5000, &want_connect, &connect_requested), ==, 0);
         int64_t elapsed = monotonic_ms() - start;
         EXPECT_RESULT(pthread_join(pub_tid, NULL), 0, elapsed >= 50 && elapsed < 1000);
     }
@@ -216,5 +212,4 @@ int main(void)
     zmq_close(input);
     zmq_ctx_term(ctx);
     alarm(0);
-    return 0;
 }

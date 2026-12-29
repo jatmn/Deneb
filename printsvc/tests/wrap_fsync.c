@@ -1,15 +1,13 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #define _GNU_SOURCE
-#include "../../common/tests/fixture_fd.h"
+#include "../../common/tests/fixture_host.h"
 
 #ifdef DENEB_CONTROLLER_REPAIR
 /* The power goes at one step of the receipt's publication. */
-static void cut_power(const char *step)
-{
-    const char *fault = getenv("DENEB_TEST_FAIL_DIR_FSYNC");
+FIXTURE_SEQUENCE(void cut_power(const char *step), step && *step,
+    const char *fault = getenv("DENEB_TEST_FAIL_DIR_FSYNC"),
     if (fault && !strcmp(fault, step))
-        (void)raise(SIGKILL);
-}
+        (void)raise(SIGKILL))
 
 WRAP_HOST_CALL(ssize_t, write, int fd, const void *data, size_t size)
 {

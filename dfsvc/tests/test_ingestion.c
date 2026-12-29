@@ -56,8 +56,6 @@ int main(void)
     }
     g_stop = 1;
     EXPECT_NONZERO(wait_for_job_writer(writer, model, prefix_size), waitpid(writer, NULL, WNOHANG) < 0 && errno == ECHILD);
-    assert(local_api_upload_file(model, "job.gcode", guid, "cloud", actual,
-                                 sizeof(actual)) == -1);
+    CHECK_RETURN(local_api_upload_file(model, "job.gcode", guid, "cloud", actual, sizeof(actual)), ==, -1);
     FINISH_HANDLE(archive, fcntl(model, F_GETFD) < 0 && errno == EBADF);
-    return 0;
 }

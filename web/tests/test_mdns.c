@@ -115,11 +115,9 @@ INTERCEPT_CALL(const char *, inet_ntop, (int family, const void *addr, char *tex
 WRAP_RESPONSE(int, socket, (int domain, int type, int protocol),
     FIXTURE_REPLY(domain == AF_INET && type == SOCK_DGRAM && protocol == 0, FIXTURE_SOCKET))
 
-int __wrap_bind(int fd, const struct sockaddr *addr, socklen_t size)
-{
-    assert(fd == FIXTURE_SOCKET && size == sizeof(struct sockaddr_in));
-    return FIXTURE_REPLY(ntohs(((const struct sockaddr_in *)addr)->sin_port) == 5353, 0);
-}
+WRAP_RESPONSE(int, bind, (int fd, const struct sockaddr *addr, socklen_t size),
+    FIXTURE_REPLY(fd == FIXTURE_SOCKET && size == sizeof(struct sockaddr_in),
+        FIXTURE_REPLY(ntohs(((const struct sockaddr_in *)addr)->sin_port) == 5353, 0)))
 
 WRAP_RESPONSE(int, fcntl, (int fd, int command, ...),
     FIXTURE_REPLY(fd == FIXTURE_SOCKET && (command == F_GETFL || command == F_SETFL), 0))
@@ -196,8 +194,7 @@ static void check_ttl(const uint8_t *data, size_t size, uint32_t ttl)
         while (data[at])
             at += data[at] + 1u;
         at += 5; /* The end of the name, the type and the class. */
-        assert(at + 6 <= size);
-        assert(((uint32_t)data[at] << 24 | (uint32_t)data[at + 1] << 16 |
+        EXPECT_GIVEN(at + 6 <= size, ((uint32_t)data[at] << 24 | (uint32_t)data[at + 1] << 16 |
                 (uint32_t)data[at + 2] << 8 | data[at + 3]) == ttl);
         at += 6u + ((size_t)data[at + 4] << 8 | data[at + 5]);
     }
@@ -242,5 +239,4 @@ int main(void)
     assert(interface_sets == 10 && builds == interface_sets + 2); /* Two goodbyes. */
     /* Polling for a new name starts no process. */
     assert(name_reads == 3);
-    return 0;
 }

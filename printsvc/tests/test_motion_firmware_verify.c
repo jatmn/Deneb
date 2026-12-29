@@ -100,12 +100,10 @@ FIXTURE_READING(int64_t clock_ms(clockid_t clock),
 
 /* Stands in for the reset GPIO. The kernel records when the tool writes a
  * level, so a loaded machine that reads it late still sees the real pulse. */
-static void open_reset_line(int line[2])
-{
-    const int on = 1;
+FIXTURE_SEQUENCE(void open_reset_line(int line[2]), line,
+    const int on = 1,
     assert(socketpair(AF_UNIX, SOCK_SEQPACKET, 0, line) == 0);
-    assert(setsockopt(line[0], SOL_SOCKET, SO_TIMESTAMPNS, &on, sizeof(on)) == 0);
-}
+    assert(setsockopt(line[0], SOL_SOCKET, SO_TIMESTAMPNS, &on, sizeof(on)) == 0))
 
 /* The time at which the tool wrote this level, on CLOCK_REALTIME. */
 static int64_t read_reset_level(int fd, char expected)
@@ -134,13 +132,11 @@ FIXTURE_MEASUREMENT(int64_t reset_pulse(int fd, bool high),
     int64_t end = read_reset_level(fd, high ? '0' : '1'),
     FIXTURE_REPLY(end - start >= 15 && end - start <= 1000, end))
 
-static uint8_t checksum(const uint8_t *bytes, size_t len)
-{
-    uint8_t result = 0;
+FIXTURE_MEASUREMENT(uint8_t checksum(const uint8_t *bytes, size_t len),
+    uint8_t result = 0,
     for (size_t i = 0; i < len; ++i)
-        result ^= bytes[i];
-    return result;
-}
+        result ^= bytes[i],
+    result)
 
 /* Every session starts at sequence one and wraps after 255. Both kinds
  * of peer validate the complete request before reusing its frame for the
@@ -289,7 +285,7 @@ static uint8_t flash[0x3e000];
 enum {
     REPAIR_PAGES = 281,
     REPAIR_BYTES = REPAIR_PAGES * 256,
-    POWER_CUT = 128 + SIGKILL
+    POWER_CUT = -SIGKILL
 };
 
 /* The faults of one repair run, and what the controller saw of it.
@@ -316,12 +312,8 @@ static struct {
     int64_t longest_hold;
 } repair;
 
-static bool repair_cut(int command, int count)
-{
-    if (command != count)
-        return false;
-    return FIXTURE_REPLY(kill(repair.verifier, SIGKILL) == 0, true);
-}
+FIXTURE_PROBE(bool repair_cut(int command, int count),
+    command == count && FIXTURE_REPLY(kill(repair.verifier, SIGKILL) == 0, true))
 
 /* Answer a repair like the stock bootloader, on flash that keeps its
  * content between runs, until the verifier exits or the power is cut. */
@@ -450,11 +442,9 @@ static void expect_sparse(controller_t *peer, peer_case_t fault)
     }
 }
 
-static void expect_readback(controller_t *peer, uint32_t pages)
-{
+FIXTURE_ACTION(void expect_readback(controller_t *peer, uint32_t pages), peer && pages && pages <= sizeof(flash) / 256,
     for (uint32_t page = 0; page < pages; ++page)
-        expect_page(peer, page * 128, flash + page * 256, 256, false, 0);
-}
+        expect_page(peer, page * 128, flash + page * 256, 256, false, 0))
 
 static void expect_compact_readback(controller_t *peer, uint8_t last_byte, peer_case_t fault)
 {
@@ -648,9 +638,9 @@ static void collect_child(pid_t child, int output_fd, const char *expected, int 
     DRIVE_VALUE(diagnostic[got], '\0', assert(close(output_fd) == 0));
 
     FIXTURE_RESULT(int status, 0, waitpid(child, &status, 0) == child);
-    int code = WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
-    bool ok = exact_match ? (strcmp(diagnostic, expected) == 0)
-                          : (strstr(diagnostic, expected) != NULL);
+    int code = WIFEXITED(status) ? WEXITSTATUS(status) : -WTERMSIG(status);
+    bool ok = exact_match ? got == strlen(expected) && !memcmp(diagnostic, expected, got)
+                          : strstr(diagnostic, expected) != NULL;
     FAIL_FIXTURE_IF(!ok || code != exit_code,
                     "Wanted exit %d and %sGot exit %d and %s", exit_code, expected, code, diagnostic);
 }
@@ -1063,14 +1053,12 @@ static const char *const marks[] = {
     "receipt-dir/.motion-controller-write.3"
 };
 
-static int count_marks(int root)
-{
-    int count = 0;
+FIXTURE_MEASUREMENT(int count_marks(int root),
+    int count = 0,
     while (count < 3 && faccessat(root, marks[count], F_OK, 0) == 0)
         ++count;
-    EXPECT_RANGE(int, i, count, 3, faccessat(root, marks[i], F_OK, 0) < 0 && errno == ENOENT);
-    return count;
-}
+    EXPECT_RANGE(int, i, count, 3, faccessat(root, marks[i], F_OK, 0) < 0 && errno == ENOENT),
+    count)
 
 /* The repair that only --controller-repair images can do. */
 static void installed_repair_tests(const char *writer, const char *plain,
@@ -1227,8 +1215,7 @@ int main(int argc, char **argv)
         installed_repair_tests(argv[2], argv[3], argv[4], argv[5]);
         return 0;
     }
-    assert(argc >= 2 && argc <= 7);
-    const char *binary = argv[1];
+    const char *binary = FIXTURE_REPLY(argc >= 2 && argc <= 7, argv[1]);
     const char *fsync_probe = (argc >= 3) ? argv[2] : NULL;
     const char *tmp = getenv("TMPDIR");
     if (!tmp || !*tmp)
@@ -1365,16 +1352,13 @@ int main(int argc, char **argv)
     run_socket(cached, PEER_UNUSED, cache_failure, 14);
     AFTER_OK(deneb_motion_firmware_hash_file(image_path, hash), write_image(cache_path, hash, strlen(hash)));
     cached.cache = cache_path;
-    cached.receipt = CACHE_READ_ONLY;
-    run_socket(cached, PEER_UNUSED, cache_failure, 14);
+    DRIVE_VALUE(cached.receipt, CACHE_READ_ONLY, run_socket(cached, PEER_UNUSED, cache_failure, 14));
     cached.cache = NULL;
-    cached.receipt = CACHE_PIPE;
-    run_socket(cached, PEER_UNUSED, cache_failure, 14);
+    DRIVE_VALUE(cached.receipt, CACHE_PIPE, run_socket(cached, PEER_UNUSED, cache_failure, 14));
 
     /* Wrong signature aborts before flash mutation and leaves existing receipt intact. */
     cached.cache = cache_path;
-    cached.receipt = CACHE_FILE;
-    expect_receipt(image_path, cache_path, hash, DENEB_MOTION_FW_CACHE_MATCH);
+    DRIVE_VALUE(cached.receipt, CACHE_FILE, expect_receipt(image_path, cache_path, hash, DENEB_MOTION_FW_CACHE_MATCH));
     run_socket(cached, PEER_WRONG_MODEL, wrong_signature, 5);
     expect_receipt(image_path, cache_path, hash, DENEB_MOTION_FW_CACHE_MATCH);
 

@@ -7,11 +7,8 @@
 #define main deneb_api_main
 #include "../src/main.c"
 #undef main
-#include "command_format.h"
-#include "ipc_zmq.h"
 #include "pending_job_file.h"
-#include "service.h"
-#include "status_state.h"
+#include "../../printsvc/tests/service_fixture.h"
 #include "../../common/tests/fixture_file.h"
 #include <sys/mman.h>
 #include <sys/sysmacros.h>
@@ -30,15 +27,13 @@ static struct {
 } *shared;
 enum { JOB_STARTED = 1, JOB_REFUSED };
 
-static ssize_t card_read(int fd, void *buf, size_t size)
-{
+FIXTURE_READING(ssize_t card_read(int fd, void *buf, size_t size),
     if (size == 8) {
         int first = atomic_exchange(&shared->first_ms, 0);
         atomic_fetch_add(&shared->reads, 1);
         RUN_STEPS((first ? first : atomic_load(&shared->delay_ms)), usleep(1000));
-    }
-    return read(fd, buf, size);
-}
+    },
+    read(fd, buf, size))
 
 FIXTURE_SEQUENCE(void show_card(struct stat *st), st,
     SAMPLE_FIELDS_WHEN(fixture_at(st, "./dev/mmcblk0"), *st, st_mode, S_IFBLK | 0600, st_rdev, makedev(179, 0)),
@@ -69,9 +64,9 @@ FIXTURE_MEASUREMENT(int card_fstatat(int fd, const char *name, struct stat *st, 
 static int published_start_allowed(const deneb_status_t *status)
 {
     char json[1536], name[128] = "";
-    FIXTURE_INIT(deneb_backend_status_state_t, state, deneb_status_state_init);
+    FIXTURE_BACKEND_STATE(state);
     assert(deneb_status_serialize_payload(status, TEXT_BUFFER(json)) > 0);
-    assert(!deneb_status_state_apply_json(&state, NULL, json, TEXT_BUFFER(name), NULL, 1));
+    APPLY_SNAPSHOT(state, json, name, 1);
     return deneb_status_state_print_start_allowed(&state);
 }
 
@@ -81,10 +76,10 @@ static void run_service(int commands)
 {
     char frame[1024], reply[256];
     ssize_t size;
-    FIXTURE_INIT(deneb_print_service_t, svc, deneb_print_service_init);
+    FIXTURE_SERVICE(svc);
     while ((size = recv(commands, frame, sizeof(frame) - 1, 0)) > 0) {
         frame[size] = '\0';
-        deneb_printsvc_ipc_handle_frame(&svc, frame, TEXT_BUFFER(reply));
+        IPC_REPLY(&svc, frame, reply);
         assert(send(commands, reply, strlen(reply), 0) > 0);
         while (svc.job_check || (!svc.job_active && svc.upload.attempt.high)) {
             deneb_print_service_poll_job(&svc);
@@ -92,10 +87,8 @@ static void run_service(int commands)
         }
         int job = svc.job_active ? JOB_STARTED : JOB_REFUSED;
         fixture_format(shared->error, "%s", svc.status.error.detail);
-        if (job == JOB_STARTED) {
-            deneb_print_service_close(&svc);
-            deneb_print_service_init(&svc);
-        }
+        if (job == JOB_STARTED)
+            reset_job_fixture(&svc);
         atomic_store(&shared->startable, published_start_allowed(&svc.status));
         atomic_store(&shared->job, job);
     }
@@ -127,7 +120,7 @@ int backend_zmq_get_fd(void) { return -1; }
 const printer_state_t *backend_zmq_get_state(void) { assert(0); return NULL; }
 STUB_RESPONSE(const char *, backend_zmq_get_status_event, (size_t *len STUB_UNUSED, uint64_t *revision STUB_UNUSED), NULL)
 int api_auth_take_session_reset(void) { return 0; }
-int web_pair_create(char *code) { (void)code; return -1; }
+STUB_RESPONSE(int, web_pair_create, (char code[DENEB_WEB_PAIR_DIGITS + 1] STUB_UNUSED), -1)
 STUB_RESPONSE(int, deneb_df_bridge_run, (const char *action STUB_UNUSED, int timeout STUB_UNUSED,
     char *result STUB_UNUSED, size_t size STUB_UNUSED), -1)
 void __wrap_api_http_init(void) {}
@@ -145,11 +138,9 @@ static const char body[] = "--fixture\r\nContent-Disposition: form-data; name=\"
 static const http_request_t request = { .method = "POST", .path = "/api/v1/print_job",
     .is_multipart = 1, .multipart_boundary = "fixture", .content_length = sizeof(body) - 1 };
 
-static void expect_reply(int fd, const char *status)
-{
-    FIXTURE_OUTPUT(char reply[256] = {0}, recv(fd, reply, sizeof(reply) - 1, 0) > 0 && !strncmp(reply, "HTTP/1.1 ", 9));
-    FINISH_HANDLE(fd, !status || !strncmp(reply + 9, status, strlen(status)));
-}
+FIXTURE_SEQUENCE(void expect_reply(int fd, const char *status), fd >= 0,
+    FIXTURE_OUTPUT(char reply[256] = {0}, recv(fd, reply, sizeof(reply) - 1, 0) > 0 && !strncmp(reply, "HTTP/1.1 ", 9)),
+    FINISH_HANDLE(fd, !status || !strncmp(reply + 9, status, strlen(status))))
 
 /* Let the card answer at once, and wait until no read is left in it. */
 static void settle_card(void)

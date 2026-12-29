@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-#include "settings_fixture.h"
+#include "../../common/tests/fixture_file.h"
 #include "../src/locale.c"
 
 #include <ctype.h>
@@ -234,8 +234,7 @@ int main(int argc, char **argv)
 
     EXPECT_RESULT(argc, 2, chdir(argv[1]) == 0);
     for (size_t i = 0; i < sizeof(languages) / sizeof(languages[0]); i++) {
-        check_catalog(languages[i].code);
-        assert(locale_set(languages[i].code) == 0);
+        EXPECT_AFTER(check_catalog(languages[i].code), locale_set(languages[i].code) == 0);
         bool english = !strcmp(languages[i].code, "en");
         check_preview_text(english);
         check_setup_and_connections(english);
@@ -306,5 +305,4 @@ int main(int argc, char **argv)
     assert(strcmp(formatted, "已选择\nA.gcode\n\n开始前请检查材料/喷嘴。") == 0);
     EXPECT_RESULT(locale_set("missing"), 0, strcmp(locale_get(key), "Home") == 0);
     EXPECT_AFTER(locale_deinit(), locale_get(key) == key);
-    return 0;
 }

@@ -92,15 +92,13 @@ static void test_reconnect(void)
     AFTER_OK(close(peer), peer = open_controller_peer(&next_fd));
     EXPECT_MONITOR(&monitor, &svc, 30400, false, svc.serial_ready);
     EXPECT_SERVICE(&svc, !deneb_status_monitor_poll(&monitor, &svc, 30500, true), !svc.serial_ready);
-    expect_offline(&svc);
-    assert(!close(peer));
+    EXPECT_AFTER(expect_offline(&svc), !close(peer));
 
     peer = open_controller_peer(&next_fd);
     controller_report(peer, "Error:Thermal runaway\n");
     EXPECT_MONITOR(&monitor, &svc, 32500, true, !svc.serial_ready && svc.status.fault);
     expect_fault_snapshot(&svc.status, true, true);
-    unsigned before = opens;
-    assert(!deneb_status_monitor_poll(&monitor, &svc, 60000, false));
+    SNAPSHOT_BEFORE(before, opens, assert(!deneb_status_monitor_poll(&monitor, &svc, 60000, false)));
     CHECK_THEN(opens == before && svc.status.error.code == DENEB_ERROR_THERMAL, assert(!close(peer)));
 }
 
@@ -129,11 +127,10 @@ static void test_controller_identity(void)
     deneb_backend_status_state_t screen = {0};
     EXPECT_AFTER(ROUND_TRIP_STATUS(svc.status, json, screen, retained, 0), screen.pcb_id_valid && screen.pcb_id == 4);
     EXPECT_STRING(screen.machine_type, "E2", !strcmp(screen.firmware, "Jan  1 2000 00:00:00"));
-    deneb_print_service_close(&svc);
-    AFTER_OK(close(peer), peer = open_controller_peer(&next_fd));
+    close_controller_pair(&svc, &peer);
+    peer = open_controller_peer(&next_fd);
     EXPECT_RESULT(deneb_print_service_open_motion(&svc), 0, !svc.status.pcb_id_valid && svc.status.pcb_id == 0);
-    CHECK_THEN(!svc.status.machine_type[0] && !svc.status.firmware[0], deneb_print_service_close(&svc));
-    assert(!close(peer));
+    CHECK_THEN(!svc.status.machine_type[0] && !svc.status.firmware[0], close_controller_pair(&svc, &peer));
 }
 
 int main(void)
@@ -142,8 +139,8 @@ int main(void)
     test_controller_identity();
     char reply[128];
     FIXTURE_SOCKET_PAIR(wire, SOCK_STREAM | SOCK_NONBLOCK);
-    FIXTURE_SERVICE(svc);
-    attach_controller(&svc, wire[0]);
+    deneb_print_service_t svc;
+    init_with_controller(&svc, wire[0]);
 
     FOR_EACH_TEXT(frame, "JOB<{}", "ABORT<{}", "ACK_FILE_REJECT<123", "GCODE<{\"gcode\":[\"G28\"]}") {
         EXPECT_REFUSED(&svc, frame, reply, strstr(reply, "controller status only"));
@@ -160,8 +157,7 @@ int main(void)
     }
     expect_quiet(wire[1]);
 
-    const char report[] = "T:23.5 /0.0 B:21.0 /0.0\n";
-    assert(write(wire[1], report, sizeof(report) - 1) == sizeof(report) - 1);
+    controller_report(wire[1], "T:23.5 /0.0 B:21.0 /0.0\n");
     EXPECT_MOTION_PROGRESS(&svc, svc.status.head_t_cur == 23.5f && svc.status.bed_t_cur == 21.0f);
 
     deneb_flow_clear_inflight(&svc.flow);
@@ -171,15 +167,12 @@ int main(void)
     EXPECT_SERVICE(&svc, svc.flow.next_sequence == next, deneb_flow_inflight(&svc.flow) == 0);
     expect_quiet(wire[1]);
 
-    const char fault[] = "Error:Thermal runaway\nResend: 0\n";
-    assert(write(wire[1], fault, sizeof(fault) - 1) == sizeof(fault) - 1);
+    controller_report(wire[1], "Error:Thermal runaway\nResend: 0\n");
     EXPECT_MOTION_ERROR(&svc, svc.status.fault && svc.status.state == DENEB_PRINT_STATE_ERROR);
     expect_fault_snapshot(&svc.status, false, false);
     deneb_status_t partial = svc.status;
     SAMPLE_FIELDS(partial, head_report_count, 0, head_t_cur, partial.bed_t_cur = 0);
     expect_fault_snapshot(&partial, true, false);
     expect_quiet(wire[1]);
-    deneb_print_service_close(&svc);
-    close(wire[1]);
-    return 0;
+    close_controller_pair(&svc, &wire[1]);
 }

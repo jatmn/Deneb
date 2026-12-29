@@ -12,6 +12,22 @@
 
 set -euo pipefail
 
+# Inventory also sources these checks. Reject success even if the expected
+# diagnostic appears in the output.
+fail() {
+    if (( $# > 1 )); then cat "$2" >&2; fi
+    printf 'FAIL: %s\n' "$1" >&2
+    exit 1
+}
+
+reject_output() {
+    local label=$1 pattern=$2 match=$3 log="${tmp:?}/out.log"
+    shift 3
+    if "$@" > "$log" 2>&1 || ! grep "$match" -- "$pattern" "$log"; then
+        fail "expected $label to fail with: $pattern" "$log"
+    fi
+}
+
 # name version license recipe archive [origin changed]
 # Hash the current archives once per table. The inventory checks APK query
 # order separately, so leave sorting to the consumer.
@@ -41,11 +57,10 @@ script_dir=$(cd -- "$(dirname -- "$0")" && pwd)
 repo=$(cd -- "$script_dir/.." && pwd)
 notices="$script_dir/notices.sh"
 for tool in jq tar gzip xz git sha256sum; do
-    command -v "$tool" >/dev/null || { echo "FAIL: missing host tool $tool" >&2; exit 1; }
+    command -v "$tool" >/dev/null 2>&1 || fail "required host tool for selftest is missing: $tool"
 done
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
-fail() { echo "FAIL: $*" >&2; exit 1; }
 
 revs=(1111111111111111111111111111111111111111 2222222222222222222222222222222222222222
       3333333333333333333333333333333333333333 4444444444444444444444444444444444444444)
@@ -55,36 +70,33 @@ mkdir -p "$work/dl" "$deneb/image/packages/deneb-ui" "$deneb/LICENSES" "$work/de
 
 # Upstream archives with one top directory each.
 archive() {
-    local name=$1 top=$2 dir="$tmp/src/$2" target
-    shift 2
+    local name=$1 top=${1%.tar.*} target
+    shift
     while (( $# )); do
-        target="$dir/$1"
+        target="$tmp/src/$top/$1"
         [[ -d ${target%/*} ]] || mkdir -p "${target%/*}"
         printf '%s\n' "$2" > "$target"
         shift 2
     done
-    case $name in
-        *.tar.xz) tar -C "$tmp/src" -cJf "$work/dl/$name" "$top" ;;
-        *) tar -C "$tmp/src" -czf "$work/dl/$name" "$top" ;;
-    esac
+    tar -C "$tmp/src" -caf "$work/dl/$name" "$top"
 }
-archive linux-6.1.tar.xz linux-6.1 \
+archive linux-6.1.tar.xz \
     LICENSES/preferred/GPL-2.0 $'Valid-License-Identifier: GPL-2.0\nUsage-Guide:\n  header text\nLicense-Text:\n\nGNU GENERAL PUBLIC LICENSE\nVersion 2' \
     LICENSES/deprecated/ISC $'Valid-License-Identifier: ISC\nLicense-Text:\n\nISC License' \
     Makefile 'VERSION = 6'
-archive tool-1.tar.gz tool-1 \
+archive tool-1.tar.gz \
     LICENSE $'MIT License\n\nCopyright (c) 2020 Tool Author' \
     src/a.c '/* Copyright (C) 2021 Other Person <other@example.org> */' \
     src/b.c $' * Copyright (c) 2022 Tool Author */\nint x = a ? (c) : b;' \
     src/c.c $'/* Copyright (c) 2003 Foo Authors. Licensed under the MIT license. */\n * copyright holders and contributors\n * Copyright [yyyy] [name of copyright owner]' \
     docs/LICENSE 'not a top-level licence'
-archive util-2.tar.xz util-2 \
+archive util-2.tar.xz \
     COPYING 'The project as a whole is GPL.' \
     libuuid/COPYING 'Modified BSD License.' \
     libuuid/gen.c ' * Copyright (C) 1996 Theodore Ts'"'"'o.' \
     other/x.c '/* Copyright (C) 2000 Not Libuuid */'
-archive bare-1.tar.gz bare-1 src/main.c 'int main(void) { return 0; }'
-archive musl-1.tar.gz musl-1 COPYRIGHT $'musl as a whole is MIT.\nCopyright © 2005-2020 Rich Felker, et al.'
+archive bare-1.tar.gz src/main.c 'int main(void) { return 0; }'
+archive musl-1.tar.gz COPYRIGHT $'musl as a whole is MIT.\nCopyright © 2005-2020 Rich Felker, et al.'
 printf 'Copyright (c) 2021 LVGL Kft\n' > "$work/deneb-src/ui/lib/lvgl/LICENCE.txt"
 printf 'int ui;\n' > "$work/deneb-src/ui/main.c"
 # shellcheck disable=SC2016 # Make syntax, not shell expansions
@@ -123,7 +135,7 @@ tool-extra 1-r1 MIT_GPL-2.0 openwrt:package/utils/tool tool-1.tar.gz
 tool-zmq 1-r1 GPL-2.0 openwrt:package/utils/tool tool-1.tar.gz'
 records <<< "$packages"
 
-run() { bash "$notices" "$tmp/packages.json" "$tmp/sources.json" "$work" "$deneb" "$1" "${revs[@]}"; }
+run() { bash "$notices" "$tmp/packages.json" "$tmp/sources.json" "$work" "${2:-$deneb}" "$1" "${revs[@]}"; }
 expect_fail() {
     local label=$1 pattern=$2 check=run dest="$tmp/out" prefix=
     if [[ ${3-} == cs ]]; then
@@ -132,14 +144,13 @@ expect_fail() {
         prefix='corresponding source '
     fi
     rm -rf -- "$dest"
-    if "$check" "$dest" > "$tmp/log" 2>&1; then fail "${prefix}accepted $label"; fi
-    grep -Fq -- "$pattern" "$tmp/log" || { cat "$tmp/log" >&2; fail "$label failed without: $pattern"; }
+    reject_output "${prefix}$label" "$pattern" -Fq "$check" "$dest"
     [[ ! -e $dest ]] || fail "$label left output"
     [[ $check == cs || -z $(find "$tmp" -maxdepth 1 -name '.notices.*') ]] || fail "$label left a partial directory"
     echo "PASS: ${prefix}rejects $label"
 }
 
-run "$tmp/a" > "$tmp/log" 2>&1 || { cat "$tmp/log" >&2; fail 'clean notices'; }
+run "$tmp/a" > "$tmp/log" 2>&1 || fail 'clean notices' "$tmp/log"
 a="$tmp/a"
 grep -Fxq 'base-files 1-r1 | GPL-2.0 | licenses/GPL-2.0.txt | -' "$a/README.txt"
 grep -Fxq 'deneb-ui 1-r5 | MPL-2.0 MIT Zlib | licenses/MPL-2.0.txt, licenses/MIT.txt, licenses/Zlib.txt | notices/deneb-ui.txt' "$a/README.txt"
@@ -188,7 +199,7 @@ echo 'PASS: reproducible output'
 
 rm -rf -- "$tmp/out"
 mkdir "$tmp/out"
-if run "$tmp/out" > "$tmp/log" 2>&1 || ! grep -Fq 'destination exists' "$tmp/log"; then fail 'overwrote output'; fi
+reject_output 'overwrote output' 'destination exists' -Fq run "$tmp/out"
 rmdir "$tmp/out"
 echo 'PASS: refuses an existing destination'
 
@@ -256,11 +267,10 @@ awk '$1 == "licence" {for (i = 4; i <= NF; i++) print $i}' "$script_dir/licenses
             *) fail "unknown text source $source" ;;
         esac
     done
-tar -C "$tmp/src" -cJf "$work/dl/linux-6.1.tar.xz" linux-6.1
+archive linux-6.1.tar.xz
 records <<< "kernel 6.1-r1 GPL-2.0-only openwrt:target/linux linux-6.1.tar.xz
 tool 1-r1 $words openwrt:package/utils/tool tool-1.tar.gz"
-bash "$notices" "$tmp/packages.json" "$tmp/sources.json" "$work" "$tmp/real" "$tmp/c" "${revs[@]}" > "$tmp/log" 2>&1 ||
-    { cat "$tmp/log" >&2; fail 'the repository licence map'; }
+run "$tmp/c" "$tmp/real" > "$tmp/log" 2>&1 || fail 'the repository licence map' "$tmp/log"
 cmp -s "$tmp/c/licenses/GPL-3.0-or-later.txt" "$repo/LICENSES/GPL-3.0-or-later.txt" ||
     fail 'GPL-3.0 text differs from the one the controller package installs'
 echo 'PASS: the repository licence map names existing texts'
@@ -303,7 +313,7 @@ jq -n --arg d "$deneb_rev" --arg o "$openwrt" --arg f "$feed" --arg l "$lvgl" \
     '{revisions:{deneb:$d, openwrt:$o, packages:$f, lvgl:$l}, sha256:{config:$c, sources:$s, build_info:$i}}' > "$tmp/inv/build.json"
 (cd "$tmp/inv" && sha256sum -- * > SHA256SUMS)
 cs() { bash "$src/image/corresponding-source.sh" "$tmp/inv" "$tmp/build" "$work" "$1"; }
-cs "$tmp/cs" > "$tmp/log" 2>&1 || { cat "$tmp/log" >&2; fail 'corresponding source'; }
+cs "$tmp/cs" > "$tmp/log" 2>&1 || fail 'corresponding source' "$tmp/log"
 (cd "$tmp/cs" && sha256sum --strict --check --quiet SHA256SUMS)
 for archive in linux-6.1.tar.xz musl-1.tar.gz util-2.tar.xz tool-1.tar.gz; do
     cmp -s "$tmp/cs/dl/$archive" "$work/dl/$archive" || fail "missing archive $archive"

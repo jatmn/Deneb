@@ -1,5 +1,4 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-#include "../../common/tests/fixture_fd.h"
 #include "lvgl_fixture.h"
 #include "image_platform.h"
 #include "printer_identity.h"
@@ -110,8 +109,7 @@ static void check_notices(const char *catalogs)
 
 int main(int argc, char **argv)
 {
-    assert(argc == 2);
-    char *tmp = fixture_workdir("about");
+    char *tmp = FIXTURE_REPLY(argc == 2, fixture_workdir("about"));
     FIXTURE_RESULT(lv_display_t *display, create_panel(), display && !locale_init("en"));
     lv_display_set_color_format(display, LV_COLOR_FORMAT_RGB565);
     lv_display_set_buffers(display, pixels, NULL, sizeof(pixels), LV_DISPLAY_RENDER_MODE_FULL);

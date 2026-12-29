@@ -66,34 +66,27 @@ static void stop_at_fault(void)
         longjmp(ended, 1);
 }
 
-static void request(const char *frame)
-{
-    stop_at_fault();
+FIXTURE_SEQUENCE(void request(const char *frame), frame && *frame,
+    stop_at_fault(),
     if (send_ipc_frame(&svc, frame)) {
         CHECK(f.stopped); /* the heater that it needs is off */
         longjmp(ended, 1);
-    }
-}
+    })
 
-static void material(const char *action, int target)
-{
-    char payload[160], frame[176];
+FIXTURE_SEQUENCE(void material(const char *action, int target), action && fake_link_open(),
+    char payload[160],
     assert(!deneb_material_payload(TEXT_BUFFER(payload), action, target,
                                    (int)svc.status.head_t_set, deneb_manual_request_now()));
-    request(fixture_format(frame, "MACRO<%s", payload));
+    request(fixture_text(176, "MACRO<%s", payload));
     UNTIL(svc.status.manual_state != DENEB_MANUAL_RUNNING && !svc.pause_position_probe_pending);
-    RUN_STEPS(100, turn()); /* a fresh temperature */
-}
+    RUN_STEPS(100, turn())) /* a fresh temperature */
 
-static void change_material(int target)
-{
+FIXTURE_ACTION(void change_material(int target), target > 0,
     FOR_EACH_TEXT(action, "set", "unload", "load")
-        material(action, target);
-}
+        material(action, target))
 
-static void by_hand(const char *frame)
-{
-    request(frame);
+FIXTURE_SEQUENCE(void by_hand(const char *frame), frame && fake_link_open(),
+    request(frame),
     uint64_t id = svc.status.manual_id;
     CHECK(svc.status.manual_state == DENEB_MANUAL_RUNNING);
     POLL_UNTIL(5000, svc.status.manual_state != DENEB_MANUAL_RUNNING, turn(),
@@ -102,8 +95,7 @@ static void by_hand(const char *frame)
     CHECK(svc.status.manual_state == (svc.status.state == DENEB_PRINT_STATE_ERROR ?
                                           DENEB_MANUAL_ERROR : DENEB_MANUAL_COMPLETE));
     stop_at_fault();
-    CHECK(changes || !differs()); /* it is done */
-}
+    CHECK(changes || !differs())) /* it is done */
 
 /* Manual work is sent one request at a time. The relative move must
  * finish before the absolute one receives a new manual operation ID. */
@@ -128,9 +120,8 @@ static const struct {
 enum { WORKS = sizeof(works) / sizeof(works[0]) };
 _Static_assert(WORKS == 12, "incomplete controller workload");
 
-static void start(size_t work)
-{
-    work_name = works[work].name;
+FIXTURE_SEQUENCE(void start(size_t work), work < WORKS && !fake_link_open(),
+    work_name = works[work].name,
     fake_start();
     if (reload_uci) {
         fake_settings(DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID);
@@ -143,8 +134,7 @@ static void start(size_t work)
     alone = changes = NULL;
     RUN_STEPS(3 + idle, turn());
     turns = hot_turns = 0;
-    said_done = false;
-}
+    said_done = false)
 
 /* Whether it ended without a fault, also in the three seconds after it. */
 static bool run_to_end(size_t work)
@@ -168,10 +158,7 @@ static bool run_to_end(size_t work)
         if (works[work].then)
             by_hand(works[work].then);
     }
-    for (int i = 0; i < TURNS_AFTER; ++i) {
-        stop_at_fault();
-        turn();
-    }
+    RUN_STEPS(TURNS_AFTER, (stop_at_fault(), turn()));
     CHECK(!svc.move_check.waiting); /* only its own report ends this work */
     CHECK(svc.status.state != DENEB_PRINT_STATE_ERROR);
     return true;
@@ -180,12 +167,10 @@ static bool run_to_end(size_t work)
 FIXTURE_PROBE(bool noticed(void),
     svc.status.error.key && !strcmp(svc.status.error.key, "controller_stopped"))
 
-static void check_noticed(void)
-{
-    CHECK(svc.status.state == DENEB_PRINT_STATE_ERROR && svc.status.fault && noticed());
+FIXTURE_SEQUENCE(void check_noticed(void), fake_link_open(),
+    CHECK(svc.status.state == DENEB_PRINT_STATE_ERROR && svc.status.fault && noticed()),
     RUN_STEPS(100, turn());
-    CHECK(!f.target[FAKE_NOZZLE] && !f.target[FAKE_BED] && !svc.job_active);
-}
+    CHECK(!f.target[FAKE_NOZZLE] && !f.target[FAKE_BED] && !svc.job_active))
 
 /* The service starts again, or its controller stopped while nothing ran. */
 static void test_stopped_before(void)
@@ -322,15 +307,18 @@ static void test_stops_in_the_finish(void)
     turn_ms = 20;
 }
 
+FIXTURE_SEQUENCE(void stop_after_home(void), fake_link_open(),
+    by_hand(works[HOME].frame),
+    fake_halt(&f);
+    said_done = false) /* The homing itself was reported as complete. */
+
 static void test_damaged_reports(void)
 {
     /* A damaged one shows neither a move nor a stop. */
     for (const char *axis = "XYZ"; *axis; ++axis) {
         FAKE_SESSION(start(HOME));
         if (!setjmp(ended)) {
-            by_hand(works[HOME].frame);
-            fake_halt(&f);
-            said_done = false; /* that one was */
+            stop_after_home();
             f.damaged = *axis;
             by_hand(*axis == 'X' ? "GCODE<[\"G90\",\"G0 X50 F6000\"]" :
                     works[*axis == 'Y' ? MOVE_Y : MOVE_Z].frame);
@@ -351,9 +339,7 @@ static void test_short_moves(void)
 {
     FAKE_SESSION(start(HOME));
     if (!setjmp(ended)) {
-        by_hand(works[HOME].frame);
-        fake_halt(&f);
-        said_done = false; /* that one was */
+        stop_after_home();
         by_hand("GCODE<[\"G28 X\"]");
         by_hand("GCODE<[\"G91\",\"G1 X0.3\",\"G90\"]");
         CHECK(said_done);
@@ -443,5 +429,4 @@ int main(void)
                    test_damaged_reports, test_short_moves, test_no_false_alarm, test_works_again);
     assert(!unlink("uci") && !unlink(FAKE_WORK_FILE) && !chdir("/") && !rmdir(folder));
     puts("test_controller_stopped: OK");
-    return 0;
 }

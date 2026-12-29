@@ -49,8 +49,7 @@ static void run_level_step(deneb_print_service_t *svc, unsigned index, uint64_t 
         {"G90", "G1 Z5 F6000", "G1 X122 Y216 F6000", "G1 Z0.1 F300", "M400"},
         {"G90", "G28 Z", "G28 X Y", "M400", "M18"},
     };
-    assert(index < sizeof(paths) / sizeof(paths[0]));
-    assert(!step(svc, index, previous));
+    EXPECT_GIVEN(index < sizeof(paths) / sizeof(paths[0]), !step(svc, index, previous));
     size_t i = 0;
     if (expect_reset) {
         EXPECT_STRING(svc->gcode_queue[i++], "G90", !strcmp(svc->gcode_queue[i++], "M206 X0 Y0 Z0"));
@@ -143,8 +142,7 @@ int main(void)
             assert(deneb_flow_handle_response(&svc.flow, "ok", NULL) == 1);
         }
     }
-    assert(svc.status.manual_state == DENEB_MANUAL_CANCELLED && !svc.next_level_step);
-    assert(step(&svc, 1, first) < 0);
+    EXPECT_GIVEN(svc.status.manual_state == DENEB_MANUAL_CANCELLED && !svc.next_level_step, step(&svc, 1, first) < 0);
 
     /* Only the interrupted move above invalidated the manual position.
      * Between steps Cancel retires the successor without any serial I/O. */
@@ -188,5 +186,4 @@ int main(void)
         run_level_step(&svc, i, svc.status.manual_id, false);
     EXPECT_TRANSITION(!svc.next_level_step, svc.status.head_t_set = 100, step(&svc, 0, 0) < 0);
     AFTER_OK(close(fd[0]), deneb_print_service_close(&svc));
-    return 0;
 }

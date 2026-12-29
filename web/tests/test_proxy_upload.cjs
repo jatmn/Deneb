@@ -66,7 +66,15 @@ async function withUploadApi(test) {
         fs.writeFileSync(path.join(root, 'web-auth.conf'), 'setup_complete=1\nauth_disabled=1\n');
         const spool = path.join(root, 'spool');
         const pendingJob = path.join(temp, 'deneb-cluster-print-job.json');
-        await test({root, temp, spool, pendingJob, apiSocket: socketAddress(root, 'api.sock'), start, launch, children});
+        function storedJob(uuid, name, gcode) {
+            assert.match(uuid, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+            assert.deepEqual(fs.readFileSync(path.join(spool, name)), Buffer.from(gcode));
+            assert.deepEqual(fs.readdirSync(temp).sort(), pendingFiles);
+            const [job] = expectFields(JSON.parse(fs.readFileSync(pendingJob)), {length: 1});
+            return expectFields(job, {uuid, name, path: 'spool/' + name});
+        }
+        const apiSocket = socketAddress(root, 'api.sock');
+        await test({root, temp, spool, pendingJob, storedJob, apiSocket, start, launch, children});
     } catch (error) {
         for (const child of children) process.stderr.write(child.log);
         throw error;
@@ -245,8 +253,8 @@ function upFilteredRgbaPng(width, height, colors) {
     ]);
 }
 
-function expectUpload(reply, code, message) {
-    return expectFields(expectJson(reply, code, reply.data), {message});
+function expectUpload(reply, code, message, fields) {
+    return expectFields(expectJson(reply, code, reply.data), {message, ...fields});
 }
 
 function startUpload(port, {payload, first, rest}, { chunked = false, declaredLength } = {}) {
@@ -349,17 +357,15 @@ async function assertResponsive(port, clients, advanceStatus, phase) {
     const expected = advanceStatus();
     const freshEvents = waitForStatus(clients, 'Four fresh SSE updates exceeded the deadline ' + phase,
         (client, index) => client.events > before[index] && client.lastEvent === expected);
-    const replies = Promise.all([get(port, STATUS_PATH), get(port, STATUS_PATH)]).then((results) => {
-        for (const result of results) {
-            assert.equal(expectJson(result, 200), 'idle');
-        }
-    });
-    const checks = await Promise.allSettled([replies, freshEvents]);
+    async function checkIdle() {
+        assert.equal(expectJson(await get(port, STATUS_PATH), 200), 'idle');
+    }
+    const checks = await Promise.allSettled([checkIdle(), checkIdle(), freshEvents]);
     const failures = checks.filter((check) => check.status === 'rejected').map((check) => check.reason);
     if (failures.length) throw new AggregateError(failures, 'Status stalled ' + phase);
 }
 
-async function testProxy({root, temp, spool, pendingJob, apiSocket, start, launch, children}) {
+async function testProxy({root, temp, spool, pendingJob, storedJob, apiSocket, start, launch, children}) {
     let statusRevision = 1;
     function advanceStatus() {
         ++statusRevision;
@@ -468,12 +474,11 @@ async function testProxy({root, temp, spool, pendingJob, apiSocket, start, launc
         }
 
         const part = filename => multipartUpload(archive, filename);
-        const interrupted = startUpload(port, part('interrupted.ufp'));
+        const upload = (name, options) => startUpload(port, part(name), options);
+        const interrupted = upload('interrupted.ufp');
         await withinDeadline('Partial multipart data did not reach the API', uploadedBodyExists);
         await responsive('during incomplete upload');
-        expectUpload(await startUpload(port, part('over-budget.ufp'), {
-            declaredLength: 50 * 1024 * 1024
-        }).finish(), 500, 'Upload failed');
+        expectUpload(await upload('over-budget.ufp', {declaredLength: 50 * 1024 * 1024}).finish(), 500, 'Upload failed');
         interrupted.cancel();
 
         await responsive('after cancellation');
@@ -484,7 +489,7 @@ async function testProxy({root, temp, spool, pendingJob, apiSocket, start, launc
             'An interrupted upload reached print storage');
 
         armExtraction();
-        const cancelled = startUpload(port, part('cancelled-finalization.ufp'));
+        const cancelled = upload('cancelled-finalization.ufp');
         // lighttpd registers a client socket for events only once it has to
         // wait for request data. If the whole request is already buffered at
         // its first read, the socket is never registered and the reset below
@@ -525,7 +530,7 @@ async function testProxy({root, temp, spool, pendingJob, apiSocket, start, launc
         assert.deepEqual(fs.readdirSync(spool), []);
 
         fs.writeFileSync(failExtraction, '');
-        const failedExtraction = await startUpload(port, part('failed-extraction.ufp')).finish();
+        const failedExtraction = await upload('failed-extraction.ufp').finish();
         fs.rmSync(failExtraction);
         expectUpload(failedExtraction, 400, 'Failed to extract UFP model.gcode');
         for (const dir of [spool, temp]) assert.deepEqual(fs.readdirSync(dir), []);
@@ -542,20 +547,15 @@ async function testProxy({root, temp, spool, pendingJob, apiSocket, start, launc
         const result = await completing;
         fs.rmSync(delayExtraction);
         const response = expectUpload(result, 201, 'Print job accepted');
-        assert.match(response.uuid, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
         assert.equal(response.name, 'completed.gcode');
-        assert.equal(fs.readFileSync(path.join(spool, 'completed.gcode'), 'utf8'), gcode);
+        const pending = [storedJob(response.uuid, response.name, gcode)];
         assert.deepEqual(fs.readFileSync(path.join(root, 'deneb-active-thumb.rgb565')),
             Buffer.alloc(116 * 116 * 2, Buffer.from([0x00, 0xf8])));
-        const pending = expectFields(JSON.parse(fs.readFileSync(pendingJob, 'utf8')), {length: 1});
-        assert.equal(pending[0].path, 'spool/completed.gcode');
-        assert.deepEqual(fs.readdirSync(temp).sort(), pendingFiles);
 
         // The proxy still translates chunked requests for the Content-Length API.
         const chunkedRetry = startUpload(port, completed, { chunked: true });
         await responsive('during a chunked multipart upload');
-        const duplicate = expectUpload(await chunkedRetry.finish(), 200, 'Print job already queued');
-        assert.equal(duplicate.uuid, response.uuid);
+        expectUpload(await chunkedRetry.finish(), 200, 'Print job already queued', {uuid: response.uuid});
 
         // Keep the pending job while making the spool path unusable for staging.
         const savedSpool = path.join(root, 'saved-spool');
@@ -699,7 +699,7 @@ async function testProxy({root, temp, spool, pendingJob, apiSocket, start, launc
 
         await assertResponsive(port, streams(token), advanceStatus, 'before API restart');
         armExtraction();
-        void startUpload(port, part('shutdown-finalization.ufp')).finish();
+        void upload('shutdown-finalization.ufp').finish();
         const terminatingPid = await blockedExtractor();
         api.kill('SIGTERM');
         await withinDeadline('API shutdown left an active extractor', () =>
@@ -738,7 +738,7 @@ async function testProxy({root, temp, spool, pendingJob, apiSocket, start, launc
     }
 }
 
-async function testThumbnailUploads({root, temp, spool, pendingJob, apiSocket, start}) {
+async function testThumbnailUploads({root, temp, spool, pendingJob, storedJob, apiSocket, start}) {
     const thumbnailPath = path.join(root, 'deneb-active-thumb.rgb565');
     async function preview(id, suffix = '/preview_image', code = 404, headers = {}) {
         const {status, headers: reply, data: body} = await localReply({
@@ -758,6 +758,7 @@ async function testThumbnailUploads({root, temp, spool, pendingJob, apiSocket, s
 
     const overBudget = upFilteredRgbaPng(1024, 1025, [0xff000080]);
     const archive = makeArchive([overBudget]);
+    const submit = (name, payload) => startSocketUpload(apiSocket, multipartUpload(payload, name + '.ufp')).finish();
     const saved = path.join(spool, 'large-preview.gcode');
     fs.mkdirSync(spool);
     const original = fs.openSync(saved, 'wx+');
@@ -768,8 +769,7 @@ async function testThumbnailUploads({root, temp, spool, pendingJob, apiSocket, s
         const before = fs.fstatSync(original, { bigint: true });
         // Deny queue registration after UFP extraction and publication.
         fs.mkdirSync(pendingJob + '.lock');
-        expectStatusLine(await startSocketUpload(apiSocket, multipartUpload(archive, 'large-preview.ufp')).finish(),
-            /^HTTP\/1\.1 503 Service Unavailable\r\n/);
+        expectStatusLine(await submit('large-preview', archive), /^HTTP\/1\.1 503 Service Unavailable\r\n/);
         assert.deepEqual(fs.readdirSync(spool), ['large-preview.gcode']);
         assert.equal(fs.readFileSync(original, 'utf8'), previous);
         expectFields(fs.lstatSync(saved, { bigint: true }), {dev: before.dev, ino: before.ino});
@@ -780,25 +780,17 @@ async function testThumbnailUploads({root, temp, spool, pendingJob, apiSocket, s
     assert.equal(fs.existsSync(path.join(root, 'accepted-commands')), false);
     fs.rmdirSync(pendingJob + '.lock');
     async function publish(name, payload) {
-        const response = expectStatusLine(await startSocketUpload(apiSocket, multipartUpload(payload, name + '.ufp')).finish(),
-            /^HTTP\/1\.1 201 Created\r\n/);
+        const response = expectStatusLine(await submit(name, payload), /^HTTP\/1\.1 201 Created\r\n/);
         const {uuid} = JSON.parse(response.slice(response.indexOf('\r\n\r\n') + 4));
-        assert.match(uuid, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
-        assert.equal(fs.readFileSync(path.join(spool, name + '.gcode'), 'utf8'), gcode);
-        assert.deepEqual(fs.readdirSync(temp).sort(), pendingFiles);
-        const [queued] = JSON.parse(fs.readFileSync(pendingJob));
-        return expectFields(queued, {uuid});
+        return storedJob(uuid, name + '.gcode', gcode);
     }
     await publish('large-preview', archive);
     assert.deepEqual(fs.readdirSync(spool), ['large-preview.gcode']);
     assert.equal(fs.existsSync(thumbnailPath), false);
     fs.rmSync(pendingJob);
 
-    const metadata = Array.from({ length: 255 }, (_, index) => {
-        const name = 'Metadata/note-' + index + '.txt';
-        fs.writeFileSync(path.join(root, name), 'Fixture metadata\n');
-        return name;
-    });
+    const metadata = Array.from({length: 255}, (_, index) => 'Metadata/note-' + index + '.txt');
+    for (const name of metadata) writeFixture(root, name, 'Fixture metadata\n');
 
     // The eligible image occupies the last record within the lookup budget.
     const eligible = upFilteredRgbaPng(2048, 512, [0xff000080, 0x00ff0080, 0x0000ff80, 0xffff0080]);
@@ -856,7 +848,7 @@ async function testThumbnailUploads({root, temp, spool, pendingJob, apiSocket, s
     }
 }
 
-async function testMultipartFileRange({root, temp, spool, pendingJob, apiSocket, start}) {
+async function testMultipartFileRange({root, temp, spool, storedJob, apiSocket, start}) {
     await start('deneb-api multipart socket did not start');
     const headers = Buffer.from(field('cloud_job_id', 'cloud-fixture', ' \t') + '--' + boundary +
         '\r\nContent-Disposition: form-data; name="file"; filename="range.gcode"\r\n\r\n');
@@ -888,10 +880,8 @@ async function testMultipartFileRange({root, temp, spool, pendingJob, apiSocket,
     assert.match(JSON.parse(rejected.split('\r\n\r\n')[1]).message, /X min 0 mm, got -1e\+38 mm/);
 
     expectStatusLine(await post(Buffer.concat([headers, gcode]), suffix), /^HTTP\/1\.1 201 Created\r\n/);
-    assert.deepEqual(fs.readFileSync(path.join(spool, 'range.gcode')), gcode);
-    const [pending] = JSON.parse(fs.readFileSync(pendingJob, 'utf8'));
-    expectFields(pending, {uuid, cloud_job_id: 'cloud-fixture', owner: 'Cura', name: 'range.gcode',
-        path: 'spool/range.gcode', status: 'wait_user_action'});
+    const pending = storedJob(uuid, 'range.gcode', gcode);
+    expectFields(pending, {cloud_job_id: 'cloud-fixture', owner: 'Cura', status: 'wait_user_action'});
     assert.equal(pending.configuration[0].print_core_id, '0.8 mm');
 }
 

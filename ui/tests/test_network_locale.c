@@ -1,7 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-#include "../../common/tests/fixture_host.h"
-#include "../src/screens/screen_network.c"
 #include "settings_fixture.h"
+#include "../src/screens/screen_network.c"
 
 static pthread_t ui_thread;
 static pthread_mutex_t worker_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -149,8 +148,7 @@ static void read_calls(void)
     free(calls);
     FIXTURE_OUTPUT(struct stat log, !stat("uci-calls", &log) && (uintmax_t)log.st_size <= SIZE_MAX - 2);
     calls = fixture_alloc((size_t)log.st_size + 2);
-    calls[0] = '\n';
-    read_fixture_text("uci-calls", calls + 1, (size_t)log.st_size + 1);
+    DRIVE_VALUE(calls[0], '\n', read_fixture_text("uci-calls", calls + 1, (size_t)log.st_size + 1));
     assert(strlen(calls + 1) == (size_t)log.st_size && !strstr(calls, WRONG_ETH "."));
     for (const char *line = calls + 1; *line;) {
         size_t n = strcspn(line, "\n");
@@ -314,8 +312,7 @@ static void check_file_reads(void)
            length == NET_CONFIG_MAX_FILE && !text[length]);
     EXPECT_AFTER(put("large.txt", big),
         net_read_config_file("large.txt", text, sizeof(text), &length) == NET_USB_CONFIG_INVALID && !length && !text[0]);
-    assert(net_read_config_file("limit.txt", text, NET_CONFIG_MAX_FILE, &length) ==
-           NET_USB_CONFIG_FAILED);
+    CHECK_RETURN(net_read_config_file("limit.txt", text, NET_CONFIG_MAX_FILE, &length), ==, NET_USB_CONFIG_FAILED);
     assert(!symlink("limit.txt", "link.txt") && !mkfifo("fifo.txt", 0600));
     EXPECT_EACH_TEXT(path, net_read_config_file(path, text, sizeof(text), &length) == NET_USB_CONFIG_INVALID,
                      "link.txt", "fifo.txt");
@@ -510,15 +507,14 @@ int main(void)
     run_action(import_wifi_cb, "New Wi-Fi Fixture Network");
     expect_rename("Workshop", "network.wwan");
     run_action(import_eth_cb, "Ethernet set to DHCP");
-    put("wifi.txt", "ssid=Fixture Network\nhostname=Refused\n");
-    put("eth.txt", "ip=192.0.2.80\nhostname=Refused\n");
-    check_failed_save(import_wifi_cb, "network.wifi_save_failed", packages, 4);
-    check_failed_save(import_eth_cb, "network.eth_save_failed", eth_packages, 3);
-    /* The same without a new name. */
-    put("wifi.txt", "ssid=Fixture Network\nip=192.0.2.81\nntp=ntp.example\n");
-    put("eth.txt", "ip=192.0.2.80\nntp=ntp.example\n");
-    check_failed_save(import_wifi_cb, "network.wifi_save_failed", packages + 1, 3);
-    check_failed_save(import_eth_cb, "network.eth_save_failed", eth_packages + 1, 2);
+    /* A named import also saves the first (ultimaker) package. */
+    for (unsigned unnamed = 0; unnamed < 2; ++unnamed) {
+        put("wifi.txt", unnamed ? "ssid=Fixture Network\nip=192.0.2.81\nntp=ntp.example\n"
+                                : "ssid=Fixture Network\nhostname=Refused\n");
+        put("eth.txt", unnamed ? "ip=192.0.2.80\nntp=ntp.example\n" : "ip=192.0.2.80\nhostname=Refused\n");
+        check_failed_save(import_wifi_cb, "network.wifi_save_failed", packages + unnamed, 4 - unnamed);
+        check_failed_save(import_eth_cb, "network.eth_save_failed", eth_packages + unnamed, 3 - unnamed);
+    }
     put("wifi.txt", "ssid=Fixture Network\npassword=Bob's $guest key\ncountry=ca\n");
     put("eth.txt", "hostname=fixture\n");
 
@@ -565,7 +561,6 @@ int main(void)
     EXPECT_RANGE(size_t, i, 0, 4, !unlink(saved[i]) && !unlink(staged[i]));
     assert(!rmdir("config") && !rmdir("staged"));
     assert(unlink("uci") == 0 && unlink("uci-calls") == 0);
-    assert(fchdir(original_directory) == 0 && close(original_directory) == 0);
-    assert(rmdir(directory) == 0);
+    EXPECT_GIVEN(fchdir(original_directory) == 0 && close(original_directory) == 0, rmdir(directory) == 0);
     return 0;
 }

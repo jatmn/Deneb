@@ -2,12 +2,11 @@
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif
-#include "../../common/tests/fixture_fd.h"
+#include "usb_stage_fixture.h"
 #include "usb_import.h"
 #include "usb_media.h"
 #include "sd_card.h"
 #include "print_job_file.h"
-#include "usb_stage_fixture.h"
 #include "fat_fixture.h"
 #include "pending_job_file.h"
 #include <ftw.h>
@@ -18,12 +17,8 @@
 static int root = -1;
 static unsigned long long disk = 123;
 static bool busy, foreign, no_space, short_write, swap_drive, swap_card, cancel, killed;
-int usb_media_import_root(void)
-{
-    if (busy)
-        return USB_MEDIA_BUSY;
-    return root = open("usb", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-}
+STUB_RESPONSE(int, usb_media_import_root, (void),
+    busy ? USB_MEDIA_BUSY : (root = open("usb", O_RDONLY | O_DIRECTORY | O_CLOEXEC)))
 STUB_CALLBACK(usb_media_import_done, (int fd), fd == root && !close(fd), root = -1)
 bool usb_media_on_mount(int fd) { return fd >= 0 && root >= 0 && !foreign; }
 unsigned long long usb_media_id(int fd) { return usb_media_on_mount(fd) ? disk : 0; }
@@ -96,8 +91,7 @@ static void request(char *cmd, const char *arg, int code)
         WIFSIGNALED(status) && WTERMSIG(status) == SIGKILL,
         WIFEXITED(status) && WEXITSTATUS(status) == code);
     ssize_t n = read(channel[0], reply, sizeof(reply));
-    assert(n >= 0 && n < (ssize_t)sizeof(reply) && (n == 0) == (code != 0));
-    assert(!memchr(reply, 0, (size_t)n));
+    EXPECT_GIVEN(n >= 0 && n < (ssize_t)sizeof(reply) && (n == 0) == (code != 0), !memchr(reply, 0, (size_t)n));
     DRIVE_VALUE(reply[n], 0, FINISH_HANDLE(channel[0], !read(channel[0], reply, 1)));
 }
 
@@ -309,5 +303,4 @@ int main(void)
     CHECK_FD_CASES(check_list, check_save, check_root);
     CLEAN_PATHS({unlink, "receipt"}, {unlink, "pending.json.lock"}, {rmdir, "local"}, {rmdir, "usb"},
                 {chdir, ".."}, {rmdir, dir});
-    return 0;
 }

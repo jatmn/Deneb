@@ -6,10 +6,9 @@
 #ifdef DENEB_RESET_CONTROLLER_FIXTURE
 #define DENEB_FACTORY_RESET
 #endif
-#include "../../common/tests/fixture_host.h"
+#include "../../common/tests/fixture_file.h"
 #include "../src/screens/screen_image_reset.c"
 #include "maintenance_fixture.h"
-#include "settings_fixture.h"
 #include "sd_card.h"
 #include "usb_stage_fixture.h"
 
@@ -102,11 +101,9 @@ static void assert_untouched(void)
 }
 
 #ifndef DENEB_RESET_CONTROLLER_FIXTURE
-static void cancel_disabled_reset(void)
-{
-    CHECK_THEN(label_reads(dialog.status, locale_get("reset.disabled")), EXPECT_CLICK(dialog.confirm, dialog.lock < 0));
-    send_click(dialog.cancel);
-}
+FIXTURE_SEQUENCE(void cancel_disabled_reset(void), dialog.confirm && dialog.cancel,
+    CHECK_THEN(label_reads(dialog.status, locale_get("reset.disabled")), EXPECT_CLICK(dialog.confirm, dialog.lock < 0)),
+    send_click(dialog.cancel))
 
 /* Every image today: the prompt has no executor, a hold opens the same
  * disabled prompt, and the steps built without a controller command refuse. */
@@ -114,8 +111,7 @@ static void check_disabled(void)
 {
     EXPECT_OPEN(screen_factory_reset, !dialog.card && lv_obj_is_disabled(dialog.confirm));
     cancel_disabled_reset();
-    int depth = screen_mgr_depth();
-    button(0, 100);
+    SNAPSHOT_BEFORE(depth, screen_mgr_depth(), button(0, 100));
     EXPECT_SCREEN(hold_and_release(6100), screen_mgr_depth() == depth + 1 && !dialog.card);
     cancel_disabled_reset();
     /* The steps themselves, built without a controller command, offer no
@@ -152,8 +148,7 @@ static void open_reset(uint64_t token)
 /* Every refusal path leaves the card, SSH, overlay and setup untouched. */
 static void check_no_erase_before_confirmation(void)
 {
-    int depth = screen_mgr_depth();
-    open_reset(7);
+    SNAPSHOT_BEFORE(depth, screen_mgr_depth(), open_reset(7));
     EXPECT_CLICK(dialog.cancel, screen_mgr_depth() == depth);
     assert_untouched();
 
@@ -176,8 +171,7 @@ static void check_exclusions(void)
     DRIVE_VALUE(printing, true, open_reset(0));
     send_click(dialog.confirm);
     send_click(dialog.cancel);
-    int depth = screen_mgr_depth();
-    EXPECT_SCREEN(hold_and_release(6100), screen_mgr_depth() == depth);
+    SNAPSHOT_BEFORE(depth, screen_mgr_depth(), EXPECT_SCREEN(hold_and_release(6100), screen_mgr_depth() == depth));
     DRIVE_PAIR(printing, false, stopping, true, open_reset(0));
     send_click(dialog.cancel);
     stopping = false;
@@ -286,8 +280,7 @@ static void check_failed_controller_step(void)
     EXPECT_CLICK(dialog.confirm, dialog.lock >= 0 && controller_applied == 1);
     assert(label_reads(dialog.status, locale_get("reset.incomplete")));
     assert(!exists("ssh-running") && !exists("ssh-enabled"));
-    assert(same("uci-calls", "set dropbear.main.enable=0\ncommit dropbear\n"));
-    assert_card(true);
+    CHECK_THEN(same("uci-calls", "set dropbear.main.enable=0\ncommit dropbear\n"), assert_card(true));
     EXPECT_AFTER(assert_overlay_intact(), !exists("rebooted"));
     /* Nothing new can take a card lease until the restart. */
     CHECK_AND_POP(deneb_background_action_share(DENEB_SETUP_LOCK) < 0 && errno == EWOULDBLOCK);

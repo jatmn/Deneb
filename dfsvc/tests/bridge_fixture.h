@@ -19,8 +19,7 @@ static void expect_reply(void *output, const char *bridge)
     FIXTURE_OUTPUT(zmq_msg_t reply, zmq_msg_init(&reply) == 0);
     assert(zmq_msg_recv(&reply, output, 0) > 0 && zmq_msg_more(&reply));
     char action[32] = "", source[128] = "", target[160] = "", expected[160];
-    assert(read_key_parts(&reply, action, sizeof(action), source, sizeof(source),
-                          target, sizeof(target)) == 0);
+    CHECK_RETURN(read_key_parts(&reply, action, sizeof(action), source, sizeof(source), target, sizeof(target)), ==, 0);
     assert(snprintf(expected, sizeof(expected), "%s/rpc@reply|D1", bridge) > 0);
     assert(!strcmp(action, "rpc-reply") && !strcmp(source, SOURCE) && !strcmp(target, expected));
     assert(zmq_msg_recv(&reply, output, 0) == 11 && !zmq_msg_more(&reply));

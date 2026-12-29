@@ -98,7 +98,7 @@ int main(void)
     EXPECT_OVERRIDE(svc.serial_ready, 0, 1, !ready());
     /* A hangup must invalidate the sample even if the descriptor is
      * usable again by the next request. */
-    EXPECT_TRANSITION(ready(), close(wire[1]), !ready());
+    EXPECT_TRANSITION(ready(), CLOSE_FIXTURE_FDS(wire[1]), !ready());
     assert(!close(wire[0]));
     EXPECT_TRANSITION(!socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0, wire), svc.serial.fd = wire[0], !ready());
     /* A numbered reply to a probe from before a read error is too old. */
@@ -111,7 +111,7 @@ int main(void)
     assert(send_frame("MACRO<{\"macro\":\"init.gcode\"}", "maintenance active"));
     assert(send_frame("JOB<{\"file\":\"part.gcode\"}", "maintenance active"));
     EXPECT_FLAG(send_frame("ABORT<{}", "no active print"), true, !deneb_background_action_seal(lock));
-    close(lock); /* Even losing the maintenance owner cannot admit new work. */
+    CLOSE_FIXTURE_FDS(lock); /* Even losing the maintenance owner cannot admit new work. */
     assert(deneb_background_action_exclusive(DENEB_MAINTENANCE_LOCK) < 0);
     assert(send_frame("GCODE<[\"M104 S200\"]", "maintenance active"));
     assert(!svc.job_active && !svc.gcode_queue_active && !svc.status.head_t_set);
@@ -119,14 +119,11 @@ int main(void)
     /* The RPC can arrive before the normal motion tick. A blank line
      * leaves the next bytes buffered, then only a partial line remains. */
     assert(ready());
-    const char fault[] = "\nError:Thermal";
-    EXPECT_RESULT(write(wire[1], fault, sizeof(fault) - 1), sizeof(fault) - 1, !ready());
+    EXPECT_AFTER(controller_report(wire[1], "\nError:Thermal"), !ready());
     EXPECT_RESULT(deneb_print_service_poll_motion(&svc), 0, !ready());
     EXPECT_RESULT(deneb_print_service_poll_motion(&svc), 0, !ready());
-    const char rest[] = " runaway\n";
-    assert(write(wire[1], rest, sizeof(rest) - 1) == sizeof(rest) - 1);
+    controller_report(wire[1], " runaway\n");
     EXPECT_NEGATIVE(deneb_print_service_poll_motion(&svc), svc.status.fault && !ready());
     AFTER_OK(close(wire[1]), deneb_print_service_close(&svc));
-    CLEAN_PATHS({unlink, DENEB_MAINTENANCE_LOCK}, {chdir, ".."}, {rmdir, dir});
-    return 0;
+    return finish_workdir("..", dir, DENEB_MAINTENANCE_LOCK);
 }

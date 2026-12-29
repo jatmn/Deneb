@@ -40,24 +40,15 @@ build_rootfs() {
     chmod 755 "$dir/etc/init.d/boot"
 }
 
-fail_check() {
-    printf 'FAIL: %s: %s\n' "$1" "$2" >&2
-    cat "$tmp/out" "$tmp/err" >&2
-    exit 1
-}
-
 expect_exit() {
-    local expected=$1 name=$2 status=0
-    shift 2
-    bash "$checker" "$@" > "$tmp/out" 2> "$tmp/err" || status=$?
-    [[ $status == "$expected" ]] || fail_check "$name" "expected exit $expected, got $status"
+    local status=0
+    bash "$checker" "${@:3}" > "$tmp/out" 2> "$tmp/err" || status=$?
+    [[ $status == "$1" ]] || fail "$2: expected exit $1, got $status" "$tmp/out" "$tmp/err"
 }
 
 expect_pass() {
-    local name=$1
-    shift
-    expect_exit 0 "$name" --rootfs "$@"
-    grep -Fq 'PASS: no trace of the build machine' "$tmp/out" || fail_check "$name" 'no PASS line'
+    expect_exit 0 "$1" --rootfs "${@:2}"
+    grep -Fq 'PASS: no trace of the build machine' "$tmp/out" || fail "$1: no PASS line" "$tmp/out" "$tmp/err"
 }
 
 expect_fail() {
@@ -65,9 +56,9 @@ expect_fail() {
     shift 2
     if (( ! $# )); then set -- "${paths[@]}"; fi
     expect_exit 1 "$name" --rootfs "$root" "$@"
-    grep -Fq -- "$want" "$tmp/err" || fail_check "$name" "expected the message: $want"
+    grep -Fq -- "$want" "$tmp/err" || fail "$name: expected the message: $want" "$tmp/out" "$tmp/err"
     if grep -Fq 'PASS' "$tmp/out"; then
-        fail_check "$name" 'printed PASS with a finding'
+        fail "$name: printed PASS with a finding" "$tmp/out" "$tmp/err"
     fi
 }
 
@@ -86,7 +77,7 @@ reject_mode() {
         chmod "$mode" "$root$path"
 }
 reject_mode 'group-writable file' /etc/banner 664
-grep -Fq 'Build again with --clean' "$tmp/err" || { echo 'FAIL: no advice for a mode finding' >&2; exit 1; }
+grep -Fq 'Build again with --clean' "$tmp/err" || fail 'no advice for a mode finding' "$tmp/err"
 
 # A package may ship a directory everyone may write, with the sticky bit.
 seed_clean "$root"
@@ -109,7 +100,7 @@ writable=("$root"/etc/f{1..25})
 printf 'x\n' | tee "${writable[@]}" >/dev/null
 chmod 664 "${writable[@]}"
 expect_fail 'many group-writable files' 'FAIL [mode]: 5 more such paths'
-grep -Fq 'FAIL: 25 trace(s) of the build machine' "$tmp/err" || { echo 'FAIL: wrong count for many findings' >&2; exit 1; }
+grep -Fq 'FAIL: 25 trace(s) of the build machine' "$tmp/err" || fail 'wrong count for many findings' "$tmp/err"
 
 seed_clean "$root"
 printf 'ELF\000%s/build_dir/gcc/libstdc++-v3/src/debug.cc\000tail' "$build_a" > "$root/usr/lib/libstdc++.so.6"
@@ -168,8 +159,8 @@ expect_fail 'missing extra file' 'file to search does not exist' "${paths[@]}" -
 # Both kinds are reported in one run.
 reject_in_clean 'mode and build path together' 'FAIL [build-path]: /etc/banner holds the path of a build directory' \
     write_banner "built in $build_a\n" 664
-grep -Fq 'FAIL [mode]: /etc/banner' "$tmp/err" || { echo 'FAIL: mode finding missing next to a build path' >&2; exit 1; }
-grep -Fq 'FAIL: 2 trace(s) of the build machine' "$tmp/err" || { echo 'FAIL: wrong count for two findings' >&2; exit 1; }
+grep -Fq 'FAIL [mode]: /etc/banner' "$tmp/err" || fail 'mode finding missing next to a build path' "$tmp/err"
+grep -Fq 'FAIL: 2 trace(s) of the build machine' "$tmp/err" || fail 'wrong count for two findings' "$tmp/err"
 
 # A file the check cannot read must not pass. Root reads every file, so
 # this case needs an ordinary user.

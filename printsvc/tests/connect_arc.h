@@ -2,10 +2,10 @@
 #ifndef DENEB_TESTS_CONNECT_ARC_H
 #define DENEB_TESTS_CONNECT_ARC_H
 
+#include "../../common/tests/fixture_host.h"
 #include <math.h>
-#include <stdbool.h>
-#include <stdlib.h>
-#include <string.h>
+
+enum { X, Y, Z, E };
 
 static bool word(const char *line, char letter, float *value)
 {
@@ -15,13 +15,14 @@ static bool word(const char *line, char letter, float *value)
     return p;
 }
 
+FIXTURE_READING(float word_or(const char *line, char letter, float fallback),
+    (void)word(line, letter, &fallback), fallback)
+
 /* Into how many lines mc_arc() of the published firmware cuts an arc, or 0 if
  * it skips it. The same steps in the same precision. */
 static unsigned arc_lines(const char *line, const float from[], const float to[])
 {
-    float i = 0, j = 0;
-    (void)word(line, 'I', &i);
-    (void)word(line, 'J', &j);
+    float i = word_or(line, 'I', 0), j = word_or(line, 'J', 0);
     float center_x = from[0] + i, center_y = from[1] + j;
     float x = to[0] - center_x, y = to[1] - center_y;
     float angle = atan2f(-i * y + j * x, -i * x - j * y);
@@ -37,13 +38,45 @@ static unsigned arc_lines(const char *line, const float from[], const float to[]
     return lines ? lines : 1;
 }
 
-/* The end of the next of these lines. The first one starts where the planner
- * is, but is aimed from the position that the controller reports. Here X and Y
- * take a straight way: only their ends matter in these tests. */
-static void arc_line(const float from[], const float to[], unsigned lines, float end[])
+/* A skipped arc still updates the reported destination. Keep its endpoints
+ * separate from what each model decides the planner actually executed. */
+typedef struct {
+    float to[4], feed;
+    bool named[4], arc;
+    unsigned lines;
+} connect_move_t;
+
+FIXTURE_MEASUREMENT(connect_move_t read_move(const char *line, const float from[4], bool relative, bool relative_e),
+    connect_move_t move = {.arc = line[1] > '1'},
+    for (int i = X; i <= E; ++i) {
+        float value;
+        move.named[i] = word(line, "XYZE"[i], &value);
+        move.to[i] = move.named[i] ? value + (relative || (i == E && relative_e) ? from[i] : 0) : from[i];
+    }
+    move.feed = word_or(line, 'F', 0);
+    move.lines = move.arc ? arc_lines(line, from, move.to) : 1,
+    move)
+
+/* Even if the planner fell behind, add each float step from the reported
+ * position. Only endpoints matter in XY, so these test arcs travel straight.
+ * Pass the final target on the first intermediate step to check filament. */
+static void plan_path(float from[4], const float to[4], unsigned lines, bool arc,
+                      void (*plan)(const float end[4], bool arc, const float *first_target))
 {
-    for (int i = 0; i < 4; i++)
-        end[i] += (to[i] - from[i]) / lines;
+    if (lines > 1) {
+        float end[4], step[4];
+        memcpy(end, from, sizeof(end));
+        for (int i = 0; i < 4; ++i)
+            step[i] = (to[i] - from[i]) / lines;
+        for (unsigned n = 1; n < lines; ++n) {
+            for (int i = 0; i < 4; ++i)
+                end[i] += step[i];
+            plan(end, true, n == 1 ? to : NULL);
+        }
+    }
+    if (lines)
+        plan(to, arc, NULL);
+    memcpy(from, to, 4 * sizeof(*from)); /* Even a skipped arc changes the reported position. */
 }
 
 #endif

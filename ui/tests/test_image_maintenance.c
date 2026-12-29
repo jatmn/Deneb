@@ -1,7 +1,19 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #include "../../common/tests/fixture_fd.h"
-#include "binary_fixture.h"
-static struct dirent *scan_readdir(DIR *dir);
+
+/* Change the first root while the worker reads the other directory. */
+enum root_change { UNCHANGED, REPLACE, REMOVE, APPEAR };
+static atomic_int change_usb;
+FIXTURE_MEASUREMENT(struct dirent *scan_readdir(DIR *dir),
+    struct dirent *entry = readdir(dir),
+    if (entry && !strcmp(entry->d_name, "unrelated")) {
+        int change = atomic_exchange(&change_usb, UNCHANGED);
+        EXPECT_WHEN(change == REPLACE, !rename("usb", "detached"));
+        EXPECT_WHEN(change == REMOVE, !rmdir("usb"));
+        EXPECT_WHEN(change == REPLACE || change == APPEAR, !mkdir("usb", 0700));
+    },
+    entry)
+
 #define readdir scan_readdir
 #define DENEB_USB_ROOTS "usb", "other"
 #include "../src/screens/screen_image_update.c"
@@ -9,21 +21,6 @@ static struct dirent *scan_readdir(DIR *dir);
 #include "../src/screens/screen_image_reset.c"
 #include "../src/screens/release_button.h"
 #include "update_screen_fixture.h"
-
-/* Change the first root while the worker reads the other directory. */
-enum root_change { UNCHANGED, REPLACE, REMOVE, APPEAR };
-static atomic_int change_usb;
-static struct dirent *scan_readdir(DIR *dir)
-{
-    struct dirent *entry = readdir(dir);
-    if (entry && !strcmp(entry->d_name, "unrelated")) {
-        int change = atomic_exchange(&change_usb, UNCHANGED);
-        EXPECT_WHEN(change == REPLACE, !rename("usb", "detached"));
-        EXPECT_WHEN(change == REMOVE, !rmdir("usb"));
-        EXPECT_WHEN(change == REPLACE || change == APPEAR, !mkdir("usb", 0700));
-    }
-    return entry;
-}
 
 FIXTURE_ACTION(void release_reply(const char *text), text,
     write_fixture("release-reply", text, strlen(text)))
@@ -38,7 +35,7 @@ static void check_release_button(void)
            "test ! -f fail || exit 60\n"
            "exec /bin/cat release-reply\n");
     release_reply("none\n\n200");
-    lv_obj_t *page = lv_obj_create(lv_screen_active());
+    lv_obj_t *page = empty_page();
     add_release_button(page);
     EXPECT_SCREEN(refresh_release(), fixture_missing("release-called"));
     EXPECT_CLICK(release_check_button, lv_obj_is_disabled(release_check_button));
@@ -65,8 +62,7 @@ static void check_release_button(void)
     }
     const char embedded[] = "1.2.3\0extra\n200";
     write_fixture("release-reply", embedded, sizeof(embedded) - 1);
-    assert(deneb_check_release("1.0.0", stable) == DENEB_RELEASE_FAILED);
-    release_reply("1.2.3\n200");
+    CHECK_THEN(deneb_check_release("1.0.0", stable) == DENEB_RELEASE_FAILED, release_reply("1.2.3\n200"));
     EXPECT_AFTER(write_fixture("fail", "", 0), deneb_check_release("1.0.0", stable) == DENEB_RELEASE_FAILED);
     AFTER_OK(unlink("fail"), write_fixture("stall", "", 0));
     alarm(2);
@@ -144,22 +140,18 @@ static void check_usb(void)
 /* The stick stops answering while a stock-sized file is hashed, after the
  * 8-byte trailer read and the header read have succeeded. */
 static atomic_bool fail_stock_reads;
-WRAP_HOST_CALL(ssize_t, pread, int fd, void *buffer, size_t length, off_t offset)
-{
+INTERCEPT_CALL(ssize_t, pread, (int fd, void *buffer, size_t length, off_t offset),
+               (fd, buffer, length, offset),
     struct stat st;
-    if (atomic_load(&fail_stock_reads) && length > 64 && !fstat(fd, &st) && st.st_size == STOCK_ARCHIVE_SIZE)
-        return fail_syscall(EIO);
-    return __real_pread(fd, buffer, length, offset);
-}
+    FAIL_SYSCALL_WHEN(atomic_load(&fail_stock_reads) && length > 64 &&
+                      !fstat(fd, &st) && st.st_size == STOCK_ARCHIVE_SIZE, EIO))
 
 /* Every kind at once must fit above the button, by content alone. The
  * classifier itself has its own fixtures in test_install_file.c. */
 static void check_usb_kinds(void)
 {
     assert(!mkdir("usb", 0700));
-    char deneb[100] = "test";
-    memcpy(deneb + sizeof(deneb) - 72, "DENEB002", 8);
-    write_fixture("usb/update.deneb", deneb, sizeof(deneb));
+    store_sparse("usb/update.deneb", 100, "test", 4, "DENEB002", 8, 100 - 72);
     store_sparse("usb/huge.bin", 0x1f30000 + 1, "x", 1, "DENEB002", 8, 0x1f30000 + 1 - 72);
     static const unsigned char gzip[] = {0x1f, 0x8b, 0x08};
     /* This target swaps in a synthetic UltiMaker identity: the size and
@@ -347,8 +339,7 @@ static void check_interrupted_reset(int step)
 
     /* Neither another button hold nor rebuilding the prompt may rearm it. */
     screen_mgr_pop();
-    int depth = screen_mgr_depth();
-    EXPECT_SCREEN(hold_and_release(6050), screen_mgr_depth() == depth);
+    SNAPSHOT_BEFORE(depth, screen_mgr_depth(), EXPECT_SCREEN(hold_and_release(6050), screen_mgr_depth() == depth));
     screen_mgr_push(&screen_factory_reset);
     EXPECT_AFTER(check_reset_locked("reset.incomplete"), (int)next_step == step + 1);
 
@@ -396,6 +387,5 @@ void test_image_maintenance(void)
         assert(fixture_missing(names[i]));
     int owner = open("card/owner", O_RDONLY);
     FIXTURE_OUTPUT(char data[4], owner >= 0 && read(owner, data, 4) == 4 && !memcmp(data, "user", 4) && !close(owner));
-    assert(!unlink("card/owner") && !rmdir("card") && !unlink(DENEB_RESET_INPUT));
-    executor = NULL;
+    CHECK_THEN(!unlink("card/owner") && !rmdir("card") && !unlink(DENEB_RESET_INPUT), executor = NULL);
 }

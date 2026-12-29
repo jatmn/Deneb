@@ -29,15 +29,15 @@ STUB_RESPONSE(deneb_sd_state_t, deneb_sd_inspect, (deneb_sd_info_t *info STUB_UN
 bool deneb_sd_format_plan(deneb_sd_layout_t *layout) { (void)layout; return false; }
 
 static atomic_int later;
-FIXTURE_CLOCK_OVERRIDE(CLOCK_BOOTTIME, true, 1000 + later)
+FIXTURE_CLOCK_OVERRIDE(CLOCK_BOOTTIME, 1000 + later)
 
-static atomic_bool hold, creating;
+static atomic_int hold;
 INTERCEPT_CALL(ssize_t, getrandom, (void *buffer, size_t size, unsigned flags), (buffer, size, flags),
-    INPUT_STEP(creating, true, SLEEP_WHILE(hold, 1000)))
+    pause_if_requested(&hold))
 
 static void tick(void)
 {
-    tick_after_worker(1000, 251);
+    tick_after_worker(1000, 1, 251);
 }
 
 /* The code on the display, visible or not. An empty string if none is left. */
@@ -59,13 +59,10 @@ static bool find_code(lv_obj_t *parent, char code[17])
     DRIVE_VALUE(code[0], '\0', return false);
 }
 
-static lv_obj_t *button(const char *key)
-{
-    lv_obj_t *label = require_visible(locale_get(key));
-    FIXTURE_RESULT(lv_obj_t *btn, lv_obj_get_parent(label), btn && lv_obj_check_type(btn, &lv_button_class));
-    EXPECT_AFTER(lv_obj_update_layout(btn), lv_obj_get_width(label) <= lv_obj_get_content_width(btn));
-    return btn;
-}
+FIXTURE_MEASUREMENT(lv_obj_t *button(const char *key),
+    lv_obj_t *label = require_visible(locale_get(key)),
+    lv_obj_t *btn = laid_out(button_parent(label)),
+    FIXTURE_REPLY(lv_obj_get_width(label) <= lv_obj_get_content_width(btn), btn))
 
 FIXTURE_ACTION(void tap(const char *key), key, tap_enabled(button(key)))
 
@@ -173,10 +170,10 @@ int main(int argc, char **argv)
     assert(web_pair_consume(code));
 
     /* A code that arrives after the page has closed stays off the screen. */
-    DRIVE_PAIR(hold, true, creating, false, tap("admin.pair"));
-    SLEEP_WHILE(!creating, 1000);
+    DRIVE_VALUE(hold, WORK_REQUESTED, tap("admin.pair"));
+    SLEEP_WHILE(hold != WORK_PAUSED, 1000);
     screen_mgr_pop();
-    DRIVE_VALUE(hold, false, STEP_WHILE(2000, access(DENEB_WEB_PAIR_PATH, F_OK), usleep(1000)));
+    DRIVE_VALUE(hold, WORK_FREE, STEP_WHILE(2000, access(DENEB_WEB_PAIR_PATH, F_OK), usleep(1000)));
     EXPECT_AFTER(RUN_STEPS(20, tick()), !find_code(lv_screen_active(), other));
     EXPECT_AND_POP(request_code(OPEN_PAIRING, code), web_pair_consume(code));
 

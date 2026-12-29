@@ -56,11 +56,7 @@ FIXTURE_ACTION(void assert_no_job_details(void),
 
 static unsigned flush_delay, slow_pages, slow_renders;
 
-static lv_obj_t *slow_create(void)
-{
-    lv_tick_inc(250);
-    return empty_page();
-}
+FIXTURE_READING(lv_obj_t *slow_create(void), lv_tick_inc(250), empty_page())
 
 /* The screen manager's warnings go to the log socket, not syslog(). */
 ssize_t __wrap_sendto(int fd STUB_UNUSED, const void *buf, size_t len, int flags,
@@ -110,34 +106,28 @@ FIXTURE_SEQUENCE(void show_language(lv_display_t *display, size_t i),
     AFTER_OK(locale_set(languages[i].code), screen_mgr_rebuild_stack()),
     tick(display))
 
-/* Keep the refresh and the public labels from the same frame together. */
-static void check_frame_labels(const char *state, const char *file)
+/* With no refresh the checks sample the frame produced by the last action. */
+static void expect_status(lv_display_t *refresh, const char *state, const char *file)
 {
+    if (refresh)
+        tick(refresh);
     if (state)
         assert_label(state_label, state);
     if (file)
         assert_label(file_label, file);
 }
 
-FIXTURE_SEQUENCE(void expect_status(lv_display_t *display, const char *state, const char *file), display,
-    tick(display),
-    check_frame_labels(state, file))
-
-static void expect_readings(lv_display_t *display, const char *state, const char *file,
-                            const char *nozzle, const char *bed)
-{
-    expect_status(display, state, file);
+FIXTURE_SEQUENCE(void expect_readings(lv_display_t *display, const char *state, const char *file,
+                                      const char *nozzle, const char *bed), nozzle,
+    expect_status(display, state, file),
     assert_label(nozzle_temp_label, nozzle);
-    if (bed)
-        assert_label(bed_temp_label, bed);
-}
+    STEP_WHEN(bed, assert_label(bed_temp_label, bed)))
 
 #ifndef DENEB_STATUS_ONLY
 static lv_obj_t *material_page(void) { return lv_obj_create(NULL); }
 const screen_ops_t screen_material = {.name = "menu.material", .create = material_page};
 const screen_ops_t screen_material_confirm = {.name = "material.change", .create = material_page};
 extern const screen_ops_t screen_stop;
-bool stop_screen_close_if_over(void);
 
 FIXTURE_PROBE(bool asking(void), showing(screen_stop.name))
 
@@ -217,12 +207,10 @@ static void check_stop_question(lv_display_t *display)
     EXPECT_SCREEN(answer("stop.back"), !asking() && !stops);
 
     printer_state_t printing = observed;
-    for (int fault = 0; fault <= 1; ++fault) {
-        send_click(stop_btn);
-        if (fault)
-            observed.has_error = true;
-        else
-            observed.is_printing = false;
+    FOR_FIXTURE_ROWS(i, report, (const struct { bool printing, fault; }),
+        {false, false}, {true, true}, {false, true}) {
+        EXPECT_CLICK(stop_btn, asking());
+        SAMPLE_FIELDS(observed, is_printing, report[i].printing, has_error, report[i].fault);
         CHECK_THEN(stop_screen_close_if_over() && !asking(), observed = printing);
         tick(display);
     }
@@ -247,9 +235,8 @@ CHECKED_RESPONSE(int, backend_ack_file_refusal, (uint64_t id),
     id == UINT64_MAX && id == observed.file_refusal_id, acknowledgements++, ack_result)
 
 /* The text card of the refusal page: the reason, then the hint. */
-FIXTURE_READING(lv_obj_t *refusal_line(lv_obj_t *ack, int line),
-    lv_obj_t *card = child_at(lv_obj_get_parent(ack), 0),
-    row_item(card, 0, line))
+FIXTURE_PROBE(lv_obj_t *refusal_line(lv_obj_t *ack, int line),
+    row_item(child_at(lv_obj_get_parent(ack), 0), 0, line))
 
 FIXTURE_ACTION(void fault_kind(const char *key, const char *category), key && category,
     SAMPLE_TEXT(observed, error_key, key, error_category, category))
@@ -374,8 +361,7 @@ static void check_fault_poll(lv_display_t *display)
 {
     static const screen_ops_t below = {.name = "below", .create = empty_page, .show_back = true};
     printer_state_t idle = observed;
-    unsigned sent = acknowledgements;
-    EXPECT_OPEN(below, !poll_fault(display) && showing("below"));
+    SNAPSHOT_BEFORE(sent, acknowledgements, EXPECT_OPEN(below, !poll_fault(display) && showing("below")));
 
     /* A fault without any text is still a fault. */
     EXPECT_HANDLED(display, "", "", "", 0, showing("error.title") && screen_mgr_depth() == 3);
@@ -573,7 +559,7 @@ int main(void)
     assert(!unlink(DENEB_ACTIVITY_PATH));
     EXPECT_SCREEN(tick(display), lv_obj_is_hidden(remote_badge));
 #endif
-    check_frame_labels(WAIT_KEY, "status.no_file");
+    expect_status(NULL, WAIT_KEY, "status.no_file");
     assert_label(progress_label, "0%");
 #ifdef DENEB_STATUS_ONLY
     assert(!pause_resume_btn && !stop_btn);
@@ -691,7 +677,7 @@ int main(void)
     DRIVE_VALUE(observed.connected, false, tick(display));
     assert_no_job_details();
 #ifndef DENEB_STATUS_ONLY
-    check_frame_labels("status.lost", "status.unknown_job");
+    expect_status(NULL, "status.lost", "status.unknown_job");
     EXPECT_FLAG(lv_obj_is_hidden(cloud_badge), true, lv_obj_is_hidden(warning_btn));
     SAMPLE_FIELDS(observed, connected, true, is_printing, false);
     DRIVE_VALUE(observed.progress, 0, expect_status(display, "status.idle", "status.unknown_job"));
@@ -767,7 +753,7 @@ int main(void)
     AFTER_DELAY(observed.last_update_ms, 1, EXPECT_SCREEN(tick(display), !lv_obj_is_disabled(stop_btn)));
     /* The answer was given. Another try does not ask again. */
     EXPECT_CLICK_WITH(stop_btn, reply, BACKEND_STOP_QUEUE_UNCLEARED, stops == 2 && lv_obj_is_disabled(stop_btn));
-    check_frame_labels("print.stopping", "print.queue_uncleared");
+    expect_status(NULL, "print.stopping", "print.queue_uncleared");
 #endif
     DRIVE_TEXT(observed.current_req, "Abort", expect_status(display, "status.cooling", NULL));
     assert_no_job_details();
@@ -779,9 +765,7 @@ int main(void)
     EXPECT_TICK_LABEL(display, state_label, "status.error");
 #else
     EXPECT_TICK_LABEL(display, state_label, "error.details");
-#endif
 
-#ifndef DENEB_STATUS_ONLY
     /* Queue cleanup failed independently of aborting the print. Keep the
      * warning through idle, then retire it for the next job. */
     observed = (printer_state_t){.connected = true};
@@ -821,8 +805,7 @@ int main(void)
     observed = (printer_state_t){0};
     SAMPLE_PAIR(stopping, false, stops, 0);
     AFTER_OK(locale_set("nl"), screen_mgr_rebuild_stack());
-    assert_label(state_label, locale_get(WAIT_KEY));
-    assert_label(file_label, "Geen bestand geladen");
+    expect_status(NULL, locale_get(WAIT_KEY), "Geen bestand geladen");
     EXPECT_TICK_LABEL(display, state_label, locale_get(WAIT_KEY));
     DRIVE_VALUE(observed.connected, true, expect_status(display, "Inactief", "Geen bestand geladen"));
     assert_steady(display);
@@ -842,5 +825,4 @@ int main(void)
     locale_deinit();
     lv_display_delete(display);
     lv_deinit();
-    return 0;
 }

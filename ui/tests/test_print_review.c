@@ -56,15 +56,9 @@ STUB_RESPONSE(deneb_sd_state_t, deneb_sd_inspect, (deneb_sd_info_t *info, bool e
     ready ? DENEB_SD_READY : DENEB_SD_CHANGED)
 uint64_t deneb_sd_offer_replacement(void) { return 0; }
 deneb_sd_state_t deneb_sd_accept_replacement(uint64_t token) { abort(); }
-static int card_lock(int mode)
-{
-    int fd = checked_fd(open("maintenance.lock", O_RDWR | O_CREAT | O_CLOEXEC, 0600));
-    if (flock(fd, mode | LOCK_NB)) {
-        close(fd);
-        return -1;
-    }
-    return fd;
-}
+FIXTURE_READING(int card_lock(int mode),
+    int fd = checked_fd(open("maintenance.lock", O_RDWR | O_CREAT | O_CLOEXEC, 0600)),
+    !flock(fd, mode | LOCK_NB) ? fd : FIXTURE_REPLY(errno == EWOULDBLOCK && !close(fd), -1))
 int deneb_sd_acquire_ready(deneb_sd_lease_t *lease)
 {
     lease->lock = ready ? card_lock(LOCK_SH) : -1;
@@ -128,26 +122,25 @@ FIXTURE_SEQUENCE(void put_chunk(fixture_buffer_t *b, const char *type, const uns
 /* An 8-bit RGB PNG of one color, stored without compression. */
 static fixture_buffer_t make_png(uint32_t w, uint32_t h, unsigned char r, unsigned char g, unsigned char bl)
 {
-    fixture_buffer_t raw = {0}, z = {0}, png = {0};
-    unsigned char row[1 + 3 * 300] = {0}; /* largest fixture: 300 pixels */
-    assert(w && w <= (sizeof(row) - 1) / 3);
-    for (uint32_t x = 0; x < w; ++x)
-        memcpy(row + 1 + 3 * x, (unsigned char[]){r, g, bl}, 3);
-    for (uint32_t y = 0; y < h; ++y)
-        append_bytes(&raw, row, 1 + 3 * w);
+    fixture_buffer_t z = {0}, png = {0};
+    const unsigned char rgb[] = {r, g, bl};
+    assert(w && w <= 300);
+    size_t stride = 1 + sizeof(rgb) * w, length;
+    assert(!__builtin_mul_overflow(stride, h, &length));
     append_bytes(&z, (unsigned char[]){0x78, 0x01}, 2);
     uint32_t a = 1, s = 0;
-    for (size_t i = 0; i < raw.size; i++) {
-        a = (a + raw.data[i]) % 65521U;
+    for (size_t i = 0; i < length; ++i) {
+        if (i % 65535 == 0) {
+            size_t n = length - i > 65535 ? 65535 : length - i;
+            unsigned char block[5] = { i + n == length, n & 0xff, n >> 8,
+                                       ~n & 0xff, (~n >> 8) & 0xff };
+            append_bytes(&z, block, sizeof(block));
+        }
+        size_t column = i % stride; /* Each scanline starts with filter 0. */
+        unsigned char byte = column ? rgb[(column - 1) % sizeof(rgb)] : 0;
+        append_bytes(&z, &byte, 1);
+        a = (a + byte) % 65521U;
         s = (s + a) % 65521U;
-    }
-    for (size_t pos = 0; pos < raw.size;) {
-        size_t n = raw.size - pos > 65535 ? 65535 : raw.size - pos;
-        unsigned char block[5] = { pos + n == raw.size, n & 0xff, n >> 8,
-                                   ~n & 0xff, (~n >> 8) & 0xff };
-        append_bytes(&z, block, 5);
-        append_bytes(&z, raw.data + pos, n);
-        pos += n;
     }
     append_be32(&z, s << 16 | a);
     static const unsigned char sig[8] = { 0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n' };
@@ -156,7 +149,6 @@ static fixture_buffer_t make_png(uint32_t w, uint32_t h, unsigned char r, unsign
     put_chunk(&png, "IHDR", ihdr, 13);
     put_chunk(&png, "IDAT", z.data, z.size);
     put_chunk(&png, "IEND", NULL, 0);
-    free(raw.data);
     free(z.data);
     return png;
 }
@@ -174,12 +166,11 @@ FIXTURE_SEQUENCE(void put_block(fixture_buffer_t *b, const fixture_buffer_t *png
 static unsigned char *read_preview(const fixture_buffer_t *b)
 {
     FILE *f = fixture_scratch();
-    int fd = dup(fileno(f));
-    FINISH_HANDLE(f, fd >= 0 && (b->size == 0 || write(fd, b->data, b->size) == (ssize_t)b->size));
+    FIXTURE_RESULT(int fd, fileno(f), fd >= 0 && (!b->size || write(fd, b->data, b->size) == (ssize_t)b->size));
     FIXTURE_RESULT(off_t offset, lseek(fd, 3, SEEK_SET), offset == 3);
     unsigned char *pixels = deneb_print_job_file_read_gcode_thumbnail_fd(fd);
     /* The reader borrows the descriptor and leaves its offset alone. */
-    FINISH_HANDLE(fd, lseek(fd, 0, SEEK_CUR) == 3);
+    FINISH_HANDLE(f, lseek(fd, 0, SEEK_CUR) == 3);
     return pixels;
 }
 
@@ -328,9 +319,10 @@ static void check_reader(void)
     append_text(&valid, "G28\n");
     uint32_t state = 0x2545f491U;
     unsigned decoded = 0;
+    unsigned char *scratch = fixture_alloc(valid.size);
     for (int round = 0; round < 1500; round++) {
-        fixture_buffer_t m = {0};
-        append_bytes(&m, valid.data, valid.size);
+        fixture_buffer_t m = {scratch, valid.size, valid.size};
+        memcpy(m.data, valid.data, m.size);
         state ^= state << 13;
         state ^= state >> 17;
         state ^= state << 5;
@@ -351,11 +343,10 @@ static void check_reader(void)
                 break;
         }
         unsigned char *pixels = read_preview(&m);
-        if (pixels) {
-            COUNT_EVENT(decoded, free(pixels));
-        }
-        free(m.data);
+        ADVANCE_WHEN(pixels, decoded, 1);
+        free(pixels);
     }
+    free(scratch);
     /* Some damage misses the blocks, and the small preview is a fallback. */
     assert(decoded > 0 && decoded < 1500);
     printf("Damaged headers: %u of 1500 still gave a preview\n", decoded);
@@ -380,23 +371,27 @@ static unsigned count_images(lv_obj_t *object)
 
 FIXTURE_PROBE(bool shown(const char *text), visible_label(text) != NULL)
 
-static void pass(uint32_t ms)
-{
-    lv_tick_inc(ms);
-    lv_anim_refr_now();
-}
+FIXTURE_SEQUENCE(void pass(uint32_t ms), ms,
+    lv_tick_inc(ms),
+    lv_anim_refr_now())
+
+/* The page title may equal a button's text, so look only at buttons. */
+FIXTURE_PROBE(lv_obj_t *find_button(lv_obj_t *object, const char *text),
+    find_widget(object, &lv_button_class, text, true))
+
+FIXTURE_PROBE(lv_obj_t *button(const char *key), find_button(lv_screen_active(), locale_get(key)))
 
 /* Buttons that lead to a print are grey for the first second of their page. */
-static void wait_for_page(const char *text)
+static lv_obj_t *tap_target(const char *text, bool button_only)
 {
+    assert(text);
     if (!strcmp(text, locale_get("print.start")) || !strcmp(text, locale_get("print.import")) ||
         !strcmp(text, locale_get("print_conflict.continue")))
         pass(1000);
+    return button_only ? find_button(lv_screen_active(), text) : visible_button(text);
 }
 
-FIXTURE_SEQUENCE(void click(const char *text), text,
-    wait_for_page(text),
-    send_click(visible_button(text)))
+FIXTURE_ACTION(void click(const char *text), text, send_click(tap_target(text, false)))
 
 FIXTURE_ACTION(void click_key(const char *key), key, click(locale_get(key)))
 
@@ -405,23 +400,13 @@ FIXTURE_ACTION(void click_key(const char *key), key, click(locale_get(key)))
 #define EXPECT_REVIEW(field, value, key, effect) \
     INPUT_STEP(observed.field, value, EXPECT_BUTTON(key, effect))
 
-/* The page title may equal a button's text, so look only at buttons. */
-FIXTURE_PROBE(lv_obj_t *find_button(lv_obj_t *object, const char *text),
-    find_widget(object, &lv_button_class, text, true))
-
-FIXTURE_PROBE(lv_obj_t *button(const char *key), find_button(lv_screen_active(), locale_get(key)))
-
 static void review_file_row(bool deleting, const char *name)
 {
-    wait_for_page(name);
-    lv_obj_t *row = deleting ? find_button(lv_screen_active(), name) : visible_button(name);
-    EXPECT_CLICK(row, label_reads(preview_label, name));
+    EXPECT_CLICK(tap_target(name, deleting), label_reads(preview_label, name));
     click_key("print.review");
 }
 
-FIXTURE_SEQUENCE(void press(const char *key), key,
-    wait_for_page(locale_get(key)),
-    tap_enabled(button(key)))
+FIXTURE_ACTION(void press(const char *key), key, tap_enabled(tap_target(locale_get(key), true)))
 
 /* The button is grey for the rest of a double tap that opened its page. */
 static void second_tap(const char *key)
@@ -433,11 +418,9 @@ static void second_tap(const char *key)
     EXPECT_SCREEN(pass(100), button(key) == target && !lv_obj_is_disabled(target));
 }
 
-static void run_timers(void)
-{
-    advance_ui(100);
-    usleep(1000);
-}
+FIXTURE_SEQUENCE(void run_timers(void), lv_display_get_default(),
+    advance_ui(100),
+    usleep(1000))
 
 static void write_job(const char *name, const char *guid, const char *nozzle, const fixture_buffer_t *png)
 {
@@ -457,11 +440,9 @@ static void write_job(const char *name, const char *guid, const char *nozzle, co
     free(b.data);
 }
 
-static void wait_for_files(void)
-{
-    STEP_WHILE(5000, device_running || device_queued, poll_screen_worker(screen_print.refresh));
-    assert(!device_running && !device_queued);
-}
+FIXTURE_SEQUENCE(void wait_for_files(void), screen_print.refresh,
+    STEP_WHILE(5000, device_running || device_queued, poll_screen_worker(screen_print.refresh)),
+    assert(!device_running && !device_queued))
 
 static void select_during_pause(void)
 {
@@ -488,11 +469,9 @@ static void refresh_page(void)
     advance_ui(500);
 }
 
-static void refresh_until_stale(int elapsed_ms)
-{
+FIXTURE_ACTION(void refresh_until_stale(int elapsed_ms), elapsed_ms >= 0 && elapsed_ms < DENEB_STATUS_STALE_MS,
     for (; elapsed_ms < DENEB_STATUS_STALE_MS; elapsed_ms += 500)
-        refresh_page();
-}
+        refresh_page())
 
 static char starting[64];
 
@@ -506,10 +485,8 @@ static void start_covered(void)
 
 static bool names_start(void) { return label_reads(status_msg, starting); }
 
-static void return_to_print(bool named)
-{
-    EXPECT_AFTER(screen_mgr_pop(), showing("menu.print") && shown(starting) == named);
-}
+FIXTURE_ACTION(void return_to_print(bool named), screen_mgr_depth() > 1,
+    EXPECT_AFTER(screen_mgr_pop(), showing("menu.print") && shown(starting) == named))
 
 /* "Starting" ends with the first report of a job or of a new error, also while
  * another page covers it. It never describes a running or a later job. */
@@ -606,20 +583,16 @@ static void check_ended_start(const printer_state_t idle)
     }
 }
 
-static void wait_for_estimate(void)
-{
-    EXPECT_SCREEN(STEP_WHILE(5000, estimate_timer, run_timers()), !estimate_timer);
-    lv_obj_update_layout(lv_screen_active());
-}
+FIXTURE_SEQUENCE(void wait_for_estimate(void), lv_display_get_default(),
+    EXPECT_SCREEN(STEP_WHILE(5000, estimate_timer, run_timers()), !estimate_timer),
+    lv_obj_update_layout(lv_screen_active()))
 
-/* Check one comparison row: its title, the installed and the file value. */
 /* The mismatch page leads to Material. The file stays selected, and its next
  * review reads the material that was set there. */
 static void change_material_first(const char *file, const char *before, const char *after)
 {
     int depth = screen_mgr_depth();
-    unsigned sent = sent_jobs;
-    click_key("print.start");
+    SNAPSHOT_BEFORE(sent, sent_jobs, click_key("print.start"));
     EXPECT_SCREEN(click_key("material.change"), showing("menu.material"));
     CHECK_THEN(screen_mgr_depth() == depth + 1 && preview_fd < 0, put("material", after));
     EXPECT_SCREEN(click(LV_SYMBOL_LEFT), showing("print.review") && !strcmp(selected_path, file));
@@ -635,11 +608,9 @@ FIXTURE_READING(const char *older_material(void),
     FIXTURE_OUTPUT(static deneb_print_profile_materials_t materials, !deneb_print_profile_read_materials(&materials)),
     materials.older)
 
-static void click_and_wait_for_files(const char *text)
-{
-    click(text);
-    wait_for_files();
-}
+FIXTURE_SEQUENCE(void click_and_wait_for_files(const char *text), text && *text,
+    click(text),
+    wait_for_files())
 
 static void open_print_files(const char *folder)
 {
@@ -649,13 +620,11 @@ static void open_print_files(const char *folder)
         click_and_wait_for_files(folder);
 }
 
-static unsigned start_from_usb(void)
-{
-    screen_mgr_replace(&screen_print);
+FIXTURE_MEASUREMENT(unsigned start_from_usb(void),
+    screen_mgr_replace(&screen_print),
     wait_for_files();
-    EXPECT_SCREEN(start_file("match.gcode"), names_start());
-    return detached;
-}
+    EXPECT_SCREEN(start_file("match.gcode"), names_start()),
+    detached)
 
 /* Leaving the page or a new listing detaches the drive, but not before the
  * service has opened the file of a direct start. */
@@ -781,8 +750,7 @@ static void check_usb_names(void)
     assert(!mkdir("usb/Lenses", 0700) && !mkdir("usb/Lenses/move_buildplate_up.ufp", 0700));
     put("usb/Lenses/Macro Lens Cap.ufp", "archive");
     put("usb/Lenses/Macro Lens Cap.gcode", "G1 X1\n");
-    assert(!mkdir("usb/Lenses/Hidden folder", 0700));
-    put("usb/Lenses/hidden.gcode", "G1 X1\n");
+    CHECK_THEN(!mkdir("usb/Lenses/Hidden folder", 0700), put("usb/Lenses/hidden.gcode", "G1 X1\n"));
     hidden_folder = inode("usb/Lenses/Hidden folder");
     hidden_file = inode("usb/Lenses/hidden.gcode");
     RUN_TABLE(i, macros, put(fixture_text(64, "usb/Lenses/%s", macros[i]), "G1 X1\n"));
@@ -822,15 +790,14 @@ static void check_usb_names(void)
 
 /* Stop the worker at the second space check, after the real copy
  * and metadata validation but before the file can become visible. */
-static atomic_bool hold_copy, copy_waiting;
+static atomic_int hold_copy;
 static int space_checks;
 static unsigned free_blocks = 257;
 int __wrap_fstatvfs(int fd, struct statvfs *fs)
 {
     assert(fd >= 0);
-    if (++space_checks == 2 && atomic_load(&hold_copy)) {
-        DRIVE_ATOMIC(&copy_waiting, true, SLEEP_WHILE(atomic_load(&hold_copy), 1000));
-    }
+    if (++space_checks == 2)
+        pause_if_requested(&hold_copy);
     *fs = (struct statvfs){ .f_frsize = 4096, .f_bavail = free_blocks };
     return 0;
 }
@@ -841,8 +808,7 @@ FIXTURE_SEQUENCE(void write_archive(const char *model), model,
 
 static void begin_copy(bool pause)
 {
-    DRIVE_VALUE(space_checks, 0, atomic_store(&hold_copy, pause));
-    atomic_store(&copy_waiting, false);
+    DRIVE_VALUE(space_checks, 0, atomic_store(&hold_copy, pause ? WORK_REQUESTED : WORK_FREE));
     if (!*selected_path)
         click("gear.ufp");
     click_key("print.review");
@@ -851,13 +817,13 @@ static void begin_copy(bool pause)
     EXPECT_SCREEN(click_key("print.import"), copying && shows_key("print.importing"));
     EXPECT_WHEN(!archive, lv_obj_has_state(active_button("print.start"), LV_STATE_DISABLED));
     if (pause)
-        EXPECT_AFTER(STEP_WHILE(5000, !atomic_load(&copy_waiting) && !atomic_load(&copy.done), usleep(1000)),
-                     atomic_load(&copy_waiting));
+        EXPECT_AFTER(STEP_WHILE(5000, hold_copy != WORK_PAUSED && !atomic_load(&copy.done), usleep(1000)),
+                     hold_copy == WORK_PAUSED);
 }
 
 static void finish_copy(const char *message)
 {
-    DRIVE_ATOMIC(&hold_copy, false, STEP_WHILE(5000, copying, poll_screen_worker(refresh_copy)));
+    DRIVE_ATOMIC(&hold_copy, WORK_FREE, STEP_WHILE(5000, copying, poll_screen_worker(refresh_copy)));
     assert(!copying && (!message || shows_key(message)));
     if (message && !imported) {
         assert(shows_key("print.start") == shown("Parts/Macro Lens Cap.gcode"));
@@ -882,7 +848,7 @@ static void check_import(void)
     write_archive(";PRINT.SIZE.MIN.X:9\n;PRINT.SIZE.MIN.Y:9\n;PRINT.SIZE.MIN.Z:0.2\n"
                   ";PRINT.SIZE.MAX.X:310\n;PRINT.SIZE.MAX.Y:200\n;PRINT.SIZE.MAX.Z:50\nG1 X1\n");
     open_print_files("Parts");
-    EXPECT_SCREEN(copy_and_expect("print.bad_size"), access(path, F_OK));
+    EXPECT_SCREEN(copy_and_expect("print.bad_size"), fixture_missing(path));
 
     /* Replacing even a valid archive requires a fresh listing. */
     AFTER_OK(rename("usb/Parts/gear.ufp", "outside"), write_archive(model));
@@ -895,24 +861,24 @@ static void check_import(void)
     EXPECT_AFTER(copy_and_expect("material.busy"), !unlink(DENEB_PENDING_JOB_PATH));
     int lock = open(DENEB_PRINT_JOB_SPOOL_DIR, O_RDONLY | O_DIRECTORY);
     CHECK_THEN(lock >= 0 && !flock(lock, LOCK_SH), copy_and_expect("material.busy"));
-    close(lock);
+    CLOSE_FIXTURE_FDS(lock);
 
     EXPECT_SCREEN(begin_copy(true), deneb_pending_job_file_lock_empty_default() < 0);
     EXPECT_SCREEN(click(LV_SYMBOL_LEFT), atomic_load(&copy.cancel) && shown("gear.ufp"));
-    EXPECT_SCREEN(finish_copy(NULL), showing("menu.print") && access(path, F_OK));
+    EXPECT_SCREEN(finish_copy(NULL), showing("menu.print") && fixture_missing(path));
     /* A same-length change after validation must not reach Saved jobs. */
     begin_copy(true);
     int stage = open(DENEB_PRINT_JOB_LOCAL_SCAN_DIR "/" DENEB_PRINT_JOB_USB_STAGE_NAME "/" DENEB_PRINT_JOB_USB_STAGE_FILE, O_WRONLY | O_NOFOLLOW);
     assert(stage >= 0 && pwrite(stage, "9", 1, strlen(model) - 2) == 1);
     FINISH_HANDLE(stage, (!futimens(stage, (struct timespec[2]){{1, 0}, {1, 0}})));
     finish_copy("print.changed");
-    assert(access(path, F_OK) && access(DENEB_PRINT_JOB_LOCAL_SCAN_DIR "/" DENEB_PRINT_JOB_USB_STAGE_NAME, F_OK));
+    assert(fixture_missing(path) && fixture_missing(DENEB_PRINT_JOB_LOCAL_SCAN_DIR "/" DENEB_PRINT_JOB_USB_STAGE_NAME));
     begin_copy(true);
     WITH_OVERRIDE(removed, true, false, finish_copy("print.changed"));
     EXPECT_AFTER(begin_copy(true), !rename("receipt", "original"));
     put("receipt", "approved");
     finish_copy("print.changed");
-    assert(access(path, F_OK) && !unlink("receipt") && !rename("original", "receipt"));
+    assert(fixture_missing(path) && !unlink("receipt") && !rename("original", "receipt"));
     click_and_wait_for_files(LV_SYMBOL_REFRESH);
     click_and_wait_for_files("Parts");
 
@@ -935,8 +901,8 @@ static void check_import(void)
     copy_and_expect("print.start");
     EXPECT_SCREEN(press("print.delete"), shown("gear.gcode") && shows_key("print.delete_confirm"));
     press("print.delete");
-    STEP_WHILE(5000, strcmp(screen_mgr_current_name(), "menu.print"), run_timers());
-    assert(shown("Deleted: gear.gcode") && shown("gear.ufp") && access(path, F_OK));
+    STEP_WHILE(5000, !showing("menu.print"), run_timers());
+    assert(shown("Deleted: gear.gcode") && shown("gear.ufp") && fixture_missing(path));
     assert(!access("usb/Parts/gear.ufp", F_OK) && sent_jobs == before);
 
     EXPECT_AFTER(copy_and_expect("print.start"), imported && shown("deneb-uploads/gear.gcode") && sent_jobs == before);
@@ -963,8 +929,7 @@ static void check_plain_copy(void)
 {
     unsigned before = sent_jobs;
     const char *path = DENEB_PRINT_JOB_SPOOL_DIR "/Macro Lens Cap.gcode";
-    assert(!mkdir("local", 0700) && !mkdir("usb/Parts", 0700));
-    put("receipt", "approved");
+    CHECK_THEN(!mkdir("local", 0700) && !mkdir("usb/Parts", 0700), put("receipt", "approved"));
     FIXTURE_RESULT(FILE *file, fopen("usb/Parts/Macro Lens Cap.gcode", "w"), file && fputs("G1 X1\n", file) >= 0);
     EXPECT_RANGE(int, i, 0, 24000, fputs("G1 X2\n", file) >= 0);
     AFTER_OK(fclose(file), open_print_files("Parts"));
@@ -979,13 +944,13 @@ static void check_plain_copy(void)
     EXPECT_SCREEN(second_tap("print.import"), !copying);
     review.token[0] ^= 1;
     click_key("print.import");
-    EXPECT_SCREEN(finish_copy("print.changed"), access(path, F_OK));
+    EXPECT_SCREEN(finish_copy("print.changed"), fixture_missing(path));
     begin_copy(true);
     EXPECT_SCREEN(click_key("print.start"), sent_jobs == before && copying);
     click(LV_SYMBOL_LEFT);
-    EXPECT_SCREEN(finish_copy(NULL), access(path, F_OK));
+    EXPECT_SCREEN(finish_copy(NULL), fixture_missing(path));
     begin_copy(true);
-    WITH_OVERRIDE(removed, true, false, EXPECT_SCREEN(finish_copy("print.changed"), access(path, F_OK)));
+    WITH_OVERRIDE(removed, true, false, EXPECT_SCREEN(finish_copy("print.changed"), fixture_missing(path)));
     put(path, "existing");
     EXPECT_AFTER(copy_and_expect("print.exists"), !unlink(path));
     EXPECT_AFTER(copy_and_expect("print.start"), sent_jobs == before && shown("deneb-uploads/Macro Lens Cap.gcode"));
@@ -1063,15 +1028,11 @@ static void check_saved_jobs(unsigned before, unsigned checks)
 }
 
 /* Fail or hold the write that makes a deletion last. */
-static atomic_bool fail_sync, hold_sync, sync_waiting;
-WRAP_HOST_CALL(int, fsync, int fd)
-{
-    if (atomic_load(&hold_sync)) {
-        DRIVE_ATOMIC(&sync_waiting, true, SLEEP_WHILE(atomic_load(&hold_sync), 1000));
-    }
-    FAIL_SYSCALL_WHEN(atomic_load(&fail_sync), EIO);
-    return __real_fsync(fd);
-}
+static atomic_bool fail_sync;
+static atomic_int hold_sync;
+INTERCEPT_CALL(int, fsync, (int fd), (fd),
+    pause_if_requested(&hold_sync);
+    FAIL_SYSCALL_WHEN(atomic_load(&fail_sync), EIO))
 
 /* Another service's card lease that ends once it has refused an exclusive
  * lock on the card. */
@@ -1115,20 +1076,16 @@ static void expect_refusal(const char *reason)
     wait_for_files();
 }
 
-static void expect_deleted(const char *name)
-{
-    char message[128];
-    STEP_WHILE(5000, strcmp(screen_mgr_current_name(), "menu.print"), run_timers());
+FIXTURE_SEQUENCE(void expect_deleted(const char *name), name && *name,
+    STEP_WHILE(5000, !showing("menu.print"), run_timers()),
     wait_for_files();
-    fixture_format(message, locale_get("print.deleted_fmt"), name);
-    assert(shown(message) && !shown(name) && !*selected_path);
-}
+    assert(shown(fixture_text(128, locale_get("print.deleted_fmt"), name)) && !shown(name) && !*selected_path))
 
 static void ask_to_delete_last(char *last, size_t size)
 {
     click_and_wait_for_files(LV_SYMBOL_REFRESH);
-    FIXTURE_RESULT(lv_obj_t *number, visible_label("Page 1"), number && more_files);
-    send_click(child_at(lv_obj_get_parent(number), 2));
+    lv_obj_t *number = require_visible("Page 1");
+    CHECK_THEN(more_files, send_click(child_at(lv_obj_get_parent(number), 2)));
     EXPECT_SCREEN(wait_for_files(), file_offset == MAX_FILES && file_count == 1);
     ask_to_delete(checked_text(last, size, "%s", file_entries[0].name));
 }
@@ -1197,7 +1154,7 @@ static void check_delete(unsigned before, unsigned checks)
     EXPECT_AFTER(atomic_store(&short_lease, card_lock(LOCK_SH)), atomic_load(&short_lease) >= 0);
     press("print.delete");
     EXPECT_AFTER(expect_deleted("Broken.gcode"), atomic_load(&short_lease) < 0);
-    assert(access(BROKEN, F_OK) && !access(BRACKET, F_OK));
+    assert(fixture_missing(BROKEN) && !access(BRACKET, F_OK));
 
     /* The card did not confirm the deletion, so never claim success. */
     ask_to_delete("Bracket.gcode");
@@ -1208,18 +1165,17 @@ static void check_delete(unsigned before, unsigned checks)
      * and the page cannot be left. */
     put(BRACKET, "G1 X1\n");
     click_and_wait_for_files(LV_SYMBOL_REFRESH);
-    unsigned files = open_fds();
-    ask_to_delete("Bracket.gcode");
-    DRIVE_ATOMIC(&hold_sync, true, press("print.delete"));
-    STEP_WHILE(5000, !atomic_load(&sync_waiting), usleep(1000));
-    EXPECT_SCREEN(run_timers(), atomic_load(&sync_waiting) && shows_key("print.deleting"));
+    SNAPSHOT_BEFORE(files, open_fds(), ask_to_delete("Bracket.gcode"));
+    DRIVE_ATOMIC(&hold_sync, WORK_REQUESTED, press("print.delete"));
+    STEP_WHILE(5000, hold_sync != WORK_PAUSED, usleep(1000));
+    EXPECT_SCREEN(run_timers(), hold_sync == WORK_PAUSED && shows_key("print.deleting"));
     assert(!button(LV_SYMBOL_LEFT) && card_lock(LOCK_SH) < 0);
     assert(deneb_pending_job_file_lock_empty_default() < 0);
     EXPECT_FLAG(lv_obj_is_disabled(button("print.cancel")), true, lv_obj_is_disabled(button("print.delete")));
     send_click(button("print.cancel"));
     EXPECT_CLICK(button("print.delete"), showing("print.delete"));
-    atomic_store(&hold_sync, false);
-    EXPECT_AFTER(expect_deleted("Bracket.gcode"), access(BRACKET, F_OK) && !access(KEEP, F_OK) && shown("Keep.gcode"));
+    atomic_store(&hold_sync, WORK_FREE);
+    EXPECT_AFTER(expect_deleted("Bracket.gcode"), fixture_missing(BRACKET) && !access(KEEP, F_OK) && shown("Keep.gcode"));
     CHECK_THEN(file_count == 1 && open_fds() == files, queue = deneb_pending_job_file_lock_empty_default());
     EXPECT_AFTER(other = card_lock(LOCK_EX), queue >= 0 && !close(queue) && other >= 0 && !close(other));
 
@@ -1321,8 +1277,7 @@ static void check_pages(const char *dir)
     assert(!picture.data && preview_fd < 0);
     FOR_FIXTURE_ROWS(i, starts, (const struct { void (*check)(printer_state_t); unsigned calls; }),
         {check_ended_start, 17}, {check_drive_of_start, 3}) {
-        unsigned before = sent_jobs;
-        starts[i].check(observed);
+        SNAPSHOT_BEFORE(before, sent_jobs, starts[i].check(observed));
         CHECK_THEN(showing("menu.print") && sent_jobs == before + starts[i].calls, sent_jobs = before);
     }
 
@@ -1393,7 +1348,7 @@ static void check_pages(const char *dir)
     start_file("mismatch.gcode");
     conflict_row(locale_get("status.nozzle"), "0.4 mm", "0.8 mm", NULL);
     EXPECT_SCREEN(screen_mgr_rebuild_stack(), showing("print_conflict.title"));
-    EXPECT_FLAG(shows_key("print.changed"), true, lv_obj_is_disabled(active_button("print_conflict.continue")));
+    EXPECT_FLAG(shows_key("print.changed"), true, key_disabled("print_conflict.continue"));
     EXPECT_BUTTON("print_conflict.cancel", shows_key("print.changed") && !shows_key("print.start"));
     EXPECT_SCREEN(click(LV_SYMBOL_LEFT), showing("menu.print") && sent_jobs == 3);
 
@@ -1404,8 +1359,7 @@ static void check_pages(const char *dir)
     typedef void (*saved_case)(unsigned jobs, unsigned checks);
     FOR_FIXTURE_ROWS(i, saved, (const saved_case), check_saved_jobs, check_delete) {
         unsigned before = sent_jobs, checks = idle_checks;
-        assert(!mkdir("local", 0700) && !mkdir(DENEB_PRINT_JOB_SPOOL_DIR, 0700));
-        put("receipt", "accepted");
+        CHECK_THEN(!mkdir("local", 0700) && !mkdir(DENEB_PRINT_JOB_SPOOL_DIR, 0700), put("receipt", "accepted"));
         EXPECT_AFTER(saved[i](before, checks), !rmdir(DENEB_PRINT_JOB_SPOOL_DIR) && !rmdir("local"));
     }
     check_import();
@@ -1514,5 +1468,4 @@ int main(int argc, char **argv)
     assert(!chdir("..") && !rmdir(dir));
 
     close_panel(display);
-    return 0;
 }

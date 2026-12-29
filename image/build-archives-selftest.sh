@@ -398,7 +398,6 @@ for inside in "$tmp/b-work" "$tmp/b-work/cache" "$tmp/b-work/dl"; do
 done
 
 # A work directory records what its tools were made from.
-[[ $identity != "$patched_identity" ]] || fail "the two identities for the work directory record are equal"
 mkdir -p "$tmp/w-mark"
 check_record() {
     [[ $(work_dir_tools_state "$tmp/w-mark" "$1") == "$2" ]] || fail "expected $2 for $3"

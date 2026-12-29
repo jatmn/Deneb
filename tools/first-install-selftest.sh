@@ -534,7 +534,7 @@ PINS
 grep '^check /' "$script" | diff -u pins -
 grep -Fxq 'unset FAILSAFE REQUIRE_IMAGE_METADATA IPKG_INSTROOT DEBUG LD_PRELOAD LD_LIBRARY_PATH' "$script"
 while read -r _ file pin; do
-    mkdir -p "mock${file%/*}"
+    [[ -d mock${file%/*} ]] || mkdir -p "mock${file%/*}"
     case "$file" in
         /rom/*) cp "root/$controller_path" "mock$file" ;;
         /sbin/sysupgrade) ;; # Recorder above

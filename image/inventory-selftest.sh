@@ -56,11 +56,8 @@ unrelated=$(git -C "$repo" commit-tree 'HEAD^{tree}' -m unrelated)
 mkdir interrupted
 touch interrupted/.deneb-archive-extract-unfinished
 preflight() {
-    if GIT_ALLOW_PROTOCOL='' DENEB_RELEASE_VERSION=$1 bash "$here/build.sh" \
-        --work-dir "$tmp/interrupted" --output-dir "$tmp/output" > preflight.log 2>&1; then
-        exit 1
-    fi
-    grep -Fxq "$2" preflight.log || { cat preflight.log >&2; exit 1; }
+    GIT_ALLOW_PROTOCOL='' DENEB_RELEASE_VERSION=$1 reject_output "preflight $1" "$2" -Fxq \
+        bash "$here/build.sh" --work-dir "$tmp/interrupted" --output-dir "$tmp/output"
 }
 tag_error="version: expected refs/tags/v1.2.3 at $commit"
 git -C "$repo" branch v1.2.3
@@ -75,11 +72,7 @@ mkdir local-work local-work/package
 touch local-work/rules.mk
 reject_local() {
     for arg in --check-local local-work; do
-        if bash "$here/stage-packages.sh" "$arg" >local.log 2>&1; then
-            echo "Unexpectedly accepted $1" >&2
-            exit 1
-        fi
-        grep -Fq "$1" local.log
+        reject_output "local staging $arg with $1" "$1" -Fq bash "$here/stage-packages.sh" "$arg"
     done
 }
 stage_local_edit() {
@@ -174,14 +167,12 @@ info "$commit" "$version" > build/build-info.json
     printf '%s\n' "openwrt_commit=$openwrt_rev" "openwrt_packages_feed_commit=$feed_rev" "deneb_version=$version" "lvgl_commit=$pinned_lvgl"
 } > metadata
 profile() {
-    local flag edits=()
+    local IFS='|'
     rm -f build/*.bin
     ram="$stem-initramfs-ramboot$1.bin"
     echo example > "build/$ram"
-    for flag in "${@:2}"; do
-        edits+=(-e "s/^${flag}=0$/${flag}=1/")
-    done
-    sed -e '' "${edits[@]}" metadata > build/build-metadata.txt
+    shift
+    sed -E "s/^($*)=0$/\1=1/" metadata > build/build-metadata.txt
     printf 'ramboot_image=%s\nramboot_bytes=%s\n' "$ram" "$(stat -c %s "build/$ram")" >> build/build-metadata.txt
 }
 profile ''
@@ -193,11 +184,9 @@ cat > apk <<'APK'
 set -eu
 expected=(--root installed-root --no-network --no-logfile --repositories-file /dev/null
           query --from installed --installed --format json --fields "${FIELDS:-name,version,arch,license}" '*')
-[[ $# == "${#expected[@]}" ]]
-for arg in "${expected[@]}"; do
-    [[ $1 == "$arg" ]]
-    shift
-done
+printf -v actual '%q ' "$@"
+printf -v wanted '%q ' "${expected[@]}"
+[[ $actual == "$wanted" ]]
 cat "${QUERY:-query.json}"
 exit "$result"
 APK
@@ -234,33 +223,31 @@ cat > srcwork/rules.mk <<'MAKE'
 var.%:
 > @$(if $(filter undefined,$(origin $*)),echo "$* undefined" >&2,echo "$*='$($*)'")
 MAKE
-for archive in busybox-1.1.tar.bz2 fstools-2026.05.23~16718b6e.tar.zst gcc-3.tar.xz musl-1.2.tar.gz \
-               linux-6.1.tar.xz lighttpd-1.4.tar.xz mbedtls-4.tar.bz2; do
-    echo "$archive" > "srcwork/dl/$archive"
-done
 digest() { sha256sum < "srcwork/dl/$1" | cut -c1-64; }
 recipe() {
-    local dir=srcwork/$1
+    local dir=srcwork/$1 archive=${2-}
     mkdir -p "$dir"
+    if [[ -n $archive ]]; then
+        echo "$archive" > "srcwork/dl/$archive"
+        set -- "$1" "${3:-PKG_SOURCE}:=$archive" "${4:-PKG_HASH}:=$(digest "$archive")" "${@:5}"
+    fi
     printf '%s\n' "include \$(TOPDIR)/rules.mk" "${@:2}" > "$dir/Makefile"
 }
-recipe package/utils/busybox PKG_SOURCE:=busybox-1.1.tar.bz2 "PKG_HASH:=$(digest busybox-1.1.tar.bz2)"
+recipe package/utils/busybox busybox-1.1.tar.bz2
 # A git snapshot: the package scan names the full commit, the download the
 # abbreviated one. The recipe pins the snapshot with its mirror hash.
-recipe package/system/fstools PKG_SOURCE_PROTO:=git \
-    PKG_SOURCE_VERSION:=16718b6e3c0fc7db7be6ae5848db0eae88ac8a8b \
-    'PKG_SOURCE:=fstools-2026.05.23~16718b6e.tar.zst' \
-    "PKG_MIRROR_HASH:=$(digest 'fstools-2026.05.23~16718b6e.tar.zst')"
-recipe package/kernel/linux LINUX_SOURCE:=linux-6.1.tar.xz "LINUX_KERNEL_HASH:=$(digest linux-6.1.tar.xz)"
-recipe package/base-files LINUX_SOURCE:=linux-6.1.tar.xz "LINUX_KERNEL_HASH:=$(digest linux-6.1.tar.xz)"
+recipe package/system/fstools fstools-2026.05.23~16718b6e.tar.zst PKG_SOURCE PKG_MIRROR_HASH \
+    PKG_SOURCE_PROTO:=git PKG_SOURCE_VERSION:=16718b6e3c0fc7db7be6ae5848db0eae88ac8a8b
+recipe package/kernel/linux linux-6.1.tar.xz LINUX_SOURCE LINUX_KERNEL_HASH
+recipe package/base-files linux-6.1.tar.xz LINUX_SOURCE LINUX_KERNEL_HASH
 recipe package/libs/toolchain
-recipe toolchain/musl PKG_SOURCE:=musl-1.2.tar.gz "PKG_HASH:=$(digest musl-1.2.tar.gz)"
-recipe toolchain/gcc/final PKG_SOURCE:=gcc-3.tar.xz "PKG_HASH:=$(digest gcc-3.tar.xz)"
+recipe toolchain/musl musl-1.2.tar.gz
+recipe toolchain/gcc/final gcc-3.tar.xz
 recipe target/linux/generic
 recipe package/deneb/deneb-ui
 recipe package/deneb/deneb-controller-firmware
-recipe package/deneb/deneb-dfsvc PKG_SOURCE:=mbedtls-4.tar.bz2 "PKG_HASH:=$(digest mbedtls-4.tar.bz2)"
-recipe feeds/packages/net/lighttpd PKG_SOURCE:=lighttpd-1.4.tar.xz "PKG_HASH:=$(digest lighttpd-1.4.tar.xz)"
+recipe package/deneb/deneb-dfsvc mbedtls-4.tar.bz2
+recipe feeds/packages/net/lighttpd lighttpd-1.4.tar.xz
 ln -s ../../../feeds/packages/net/lighttpd srcwork/package/feeds/packages/lighttpd
 printf '%s\n' /dl/ /feeds/ /package/feeds/ /package/deneb/ > srcwork/.gitignore
 gitrepo srcwork pinned >/dev/null
@@ -292,9 +279,7 @@ jq -e --slurpfile expected records.json \
 reject_sources() {
     if sources_for "${3:-bad-query.json}" "${4:-all-packages.json}" >/dev/null 2>sources.log ||
        ! grep -Fq -- "$2" sources.log; then
-        echo "Expected source rejection: $1, $2" >&2
-        cat sources.log >&2
-        exit 1
+        fail "Expected source rejection: $1, $2" sources.log
     fi
 }
 for case in 'del(.[1].origin)|missing origin' '.[1].origin="/private/src"|private origin' \
@@ -307,7 +292,8 @@ jq '.[1].origin="feeds/other/utils/busybox"' all-query.json > bad-query.json
 reject_sources 'unknown feed' 'unknown origin for busybox'
 jq '.[1].origin="feeds/base/utils/absent"' all-query.json > bad-query.json
 reject_sources 'absent recipe' 'no recipe for busybox'
-recipe package/utils/broken "include \$(TOPDIR)/absent.mk"
+recipe package/utils/broken
+echo "include \$(TOPDIR)/absent.mk" >> srcwork/package/utils/broken/Makefile
 jq '.[1].origin="feeds/base/utils/broken"' all-query.json > bad-query.json
 reject_sources 'broken recipe' 'cannot read the recipe of busybox'
 jq '.[9].name="libfoo"' all-query.json > bad-query.json
@@ -338,18 +324,15 @@ sources_for build-query.json build/packages.json > build/sources.json
 run() { bash "$here/inventory.sh" build "$1"; }
 reject_new() {
     if run "$1" 2>rejection.log || [[ -e $1 || -L $1 ]] || compgen -G '.inventory.*' >/dev/null; then
-        echo "Expected rejection without output or staging files: $1" >&2
-        exit 1
+        fail "Expected rejection without output or staging files: $1" rejection.log
     fi
     if (( $# > 1 )) && ! grep "${3:--Fxq}" -- "$2" rejection.log; then
-        echo "Wrong rejection for $1, expected: $2" >&2
-        cat rejection.log >&2
-        exit 1
+        fail "Wrong rejection for $1, expected: $2" rejection.log
     fi
 }
 # Reseal before content checks, never between a checksum fault and its rejection.
 with_checksums() {
-    (cd build && rm -f SHA256SUMS && sha256sum -- * > ../sums && mv ../sums SHA256SUMS)
+    (cd build && rm -f SHA256SUMS && sha256sum -- * > SHA256SUMS)
     "$@"
 }
 # Every independent metadata fault starts with the default RAM profile.
@@ -585,8 +568,7 @@ diff -r a b
 cp -r build repeat
 compare() { bash "$here/inventory.sh" --compare build "$1"; }
 reject_comparison() {
-    if compare "$1" >comparison 2>&1; then exit 1; fi
-    grep "${@:2}" comparison
+    reject_output "comparison with $1" "$3" "$2" compare "$1"
 }
 reject_comparison ./build -Fq 'two different build directories'
 sed -i 's/^total_seconds=100$/total_seconds=200/' build/build-metadata.txt
@@ -605,7 +587,7 @@ check_spdx a mipsel_24kc GPL-2.0-only
 jq -e '(.relationships|length)==2 and .packages[1].licenseConcluded=="NOASSERTION" and
        .packages[2].licenseDeclared=="NOASSERTION" and .packages[2].licenseComments=="APK license field: MIT Zlib" and
        .packages[2].comment=="APK architecture: mipsel_24kc"' a/packages.spdx.json >/dev/null
-[[ $(jq -r .sha256.packages a/build.json) == "$(sha256sum < a/packages.json | cut -c1-64)" ]]
+check_digest packages.json packages
 jq '.[0].license="MIT/GPL-2.0-only"' original > query.json
 collect 0 > build/packages.json
 with_checksums run compound

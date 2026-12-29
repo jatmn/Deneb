@@ -32,12 +32,10 @@ INTERCEPT_CALL(ssize_t, pwrite, (int fd, const void *buf, size_t count, off_t of
 WRAP_RESPONSE(int, clock_gettime, (clockid_t clock_id, struct timespec *time),
     FIXTURE_REPLY(clock_id == CLOCK_MONOTONIC, (*time = (struct timespec){.tv_sec = fixture_seconds}, 0)))
 
-static void emit_fault(unsigned int line, const char *detail)
-{
-    deneb_status_t status = { 0 };
+FIXTURE_SEQUENCE(void emit_fault(unsigned int line, const char *detail), detail,
+    deneb_status_t status = { 0 },
     SAMPLE_FIELDS(status, job_line_number, line, fault, 1);
-    DRIVE_TEXT(status.error.detail, detail, deneb_diagnostics_log_status(&status, 1));
-}
+    DRIVE_TEXT(status.error.detail, detail, deneb_diagnostics_log_status(&status, 1)))
 
 FIXTURE_READING(struct stat log_stat(const char *path),
     FIXTURE_OUTPUT(struct stat st = {0}, !stat(path, &st) || errno == ENOENT), st)
@@ -45,10 +43,8 @@ FIXTURE_READING(struct stat log_stat(const char *path),
 #define LOG_RECORDS(path, ...) fixture_contains((path), true, (fixture_marker_t[]){__VA_ARGS__, {0}})
 FIXTURE_PROBE(int log_contains(const char *path, const char *fragment), LOG_RECORDS(path, {fragment}))
 
-static void remove_log(const char *path)
-{
-    EXPECT_WHEN(unlink(path) != 0, errno == ENOENT);
-}
+FIXTURE_ACTION(void remove_log(const char *path), path && *path,
+    EXPECT_WHEN(unlink(path) != 0, errno == ENOENT))
 
 FIXTURE_SEQUENCE(void close_primary(const char *other), other,
     deneb_diagnostics_log_close(),
@@ -257,8 +253,7 @@ static struct rlimit limit_writes(rlim_t size)
 
 static void test_write_failure(void)
 {
-    assert(signal(SIGXFSZ, SIG_IGN) != SIG_ERR);
-    assert(deneb_diagnostics_log_open(NULL) == 0);
+    EXPECT_GIVEN(signal(SIGXFSZ, SIG_IGN) != SIG_ERR, deneb_diagnostics_log_open(NULL) == 0);
     for (unsigned int i = 1; i <= 8; i++)
         emit_fault(i, "primary fault retained under write failure");
 
@@ -322,5 +317,4 @@ int main(void)
                    test_clip_boundaries, test_clip_failure);
     CLEAN_PATHS({rmdir, "primary"}, {rmdir, "fallback"});
     EXPECT_RESULT(chdir("/"), 0, rmdir(dir) == 0);
-    return 0;
 }

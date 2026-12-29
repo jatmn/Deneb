@@ -1,9 +1,9 @@
 /* SPDX-License-Identifier: MPL-2.0 */
+#include "../../common/tests/fixture_fd.h"
 #include "../../common/tests/fixture_file.h"
 #include "service_fixture.h"
 #include "service_context.h"
 
-#include <dirent.h>
 #include <math.h>
 
 static deneb_print_service_t svc;
@@ -125,13 +125,11 @@ FIXTURE_ACTION(void set_nozzle(const char *dir, const char *size), dir,
     write_settings(dir, size, DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID, ""))
 
 /* All lines reached the controller, in this order. */
-static void in_order(const char *sent, const char *const *lines)
-{
+FIXTURE_ACTION(void in_order(const char *sent, const char *const *lines), sent && lines,
     for (; *lines; ++lines) {
         EXPECT_AFTER(sent = strstr(sent, *lines), sent);
         sent += strlen(*lines);
-    }
-}
+    })
 
 static const char *const park[] = {"G90", "G28 Z", "G28 X Y", "G0 X105 Y0 F9000", "M400", NULL};
 
@@ -203,8 +201,7 @@ static void check_park(const char *dir)
         for (int i = 0; i < 5; ++i) {
             /* The controller reports nothing while it homes. */
             EXPECT_AFTER(svc.status.material_sample_ms -= DENEB_STATUS_STALE_MS, !deneb_gcode_control_poll(&svc));
-            assert(panel_phase() == (svc.material_parked_ms ? DENEB_MATERIAL_PHASE_NONE :
-                                                              DENEB_MATERIAL_PHASE_PARK));
+            CHECK_RETURN(panel_phase(), ==, (svc.material_parked_ms ? DENEB_MATERIAL_PHASE_NONE : DENEB_MATERIAL_PHASE_PARK));
             CHECK_THEN(action("finish", 210, 210) < 0, ack());
         }
         assert(!deneb_gcode_control_poll(&svc) && svc.material_parked_ms);
@@ -239,22 +236,22 @@ static void check_installed_macros(const char *dir)
 {
     FIXTURE_RESULT(DIR *macros, opendir(dir), macros);
     int count = 0, resets = 0;
-    for (struct dirent *entry; (entry = readdir(macros)); ) {
-        const char *end = strrchr(entry->d_name, '.');
+    for (const char *name; (name = next_fixture_name(macros));) {
+        const char *end = strrchr(name, '.');
         if (!end || strcmp(end, ".gcode"))
             continue;
-        char path[512], line[160], last[160] = "", reply[128], sent[2048] = "";
-        assert(snprintf(path, sizeof(path), "%s/%s", dir, entry->d_name) < (int)sizeof(path));
+        char line[160], last[160] = "", reply[128], sent[2048] = "";
+        const char *path = fixture_text(512, "%s/%s", dir, name);
         FILE *f = fixture_stream(path, "r");
         while (fgets(line, sizeof(line), f)) {
             line[strcspn(line, ";\r\n")] = '\0';
             if (*line)
                 strcpy(last, line);
         }
-        assert(!fclose(f));
+        FINISH_HANDLE(f, feof(f) && !ferror(f));
         while (*sent_lines()) {}
         FAIL_FIXTURE_IF(deneb_gcode_control_run_file(&svc, path, TEXT_BUFFER(reply)),
-                        "%s: %s\n", entry->d_name, reply);
+                        "%s: %s\n", name, reply);
         for (int i = 0; i < 64 && svc.gcode_queue_active; i++) {
             CHECK_THEN(deneb_gcode_control_poll(&svc) >= 0, ack());
             FIXTURE_RESULT(const char *more, sent_lines(), strlen(sent) + strlen(more) < sizeof(sent));
@@ -322,8 +319,7 @@ static void check_load_end(void)
         drain();
         const char *sent = sent_lines();
         EXPECT_INPUT(end[0], done ? "M401" : "M400", in_order(sent, end), done || !strstr(sent, "M401"));
-        assert(!svc.status.head_t_set && svc.status.state == DENEB_PRINT_STATE_IDLE);
-        assert(action("finish", 0, 0) < 0);
+        EXPECT_GIVEN(!svc.status.head_t_set && svc.status.state == DENEB_PRINT_STATE_IDLE, action("finish", 0, 0) < 0);
     }
     EXPECT_AFTER(heat(), !action("unload", 210, 210));
     EXPECT_AFTER(hold(), action("finish", 210, 210) < 0); /* an unload has no early end */
@@ -381,8 +377,7 @@ int main(int argc, char **argv)
     assert(deneb_material_temperature_ready(208, 210) && !deneb_material_temperature_ready(207.9f, 210));
     assert(deneb_material_temperature_ready(235, 210) && !deneb_material_temperature_ready(235.1f, 210));
     EXPECT_FLAG(deneb_material_temperature_ready(262.1f, 260), true, !deneb_material_temperature_ready(261, 261));
-    assert(!deneb_material_temperature_ready(210, NAN));
-    measured("T0:213/210@0 B25/0@0\n");
+    CHECK_THEN(!deneb_material_temperature_ready(210, NAN), measured("T0:213/210@0 B25/0@0\n"));
     check_panel_sample(true);
     measured("T0:208/210@0 B25/0@0\n");
     check_panel_sample(true);
@@ -458,10 +453,8 @@ int main(int argc, char **argv)
     EXPECT_AFTER(svc.gcode_queue_index = 3, !strcmp(svc.gcode_queue[svc.gcode_queue_index], "G1 E180 F60"));
     svc.status.material_sample_ms -= DENEB_STATUS_STALE_MS;
     assert(deneb_gcode_control_poll(&svc) < 0 && !*sent_lines());
-    assert(!svc.gcode_queue_active && svc.status.manual_state == DENEB_MANUAL_ERROR);
-    assert(action("set", 0, 190) < 0);
+    EXPECT_GIVEN(!svc.gcode_queue_active && svc.status.manual_state == DENEB_MANUAL_ERROR, action("set", 0, 190) < 0);
     EXPECT_RESULT(action("set", 0, 210), 0, !svc.status.head_t_set);
     close_fixture_pair(wire);
     assert(!unlink(fixture_text(64, "%s/uci", tools)) && !rmdir(tools));
-    return 0;
 }

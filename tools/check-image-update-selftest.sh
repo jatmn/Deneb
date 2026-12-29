@@ -262,31 +262,24 @@ for path in "${excluded[@]:2}"; do printf 'private fixture\n' > "old/$path"; don
 
 # The offline test rehearses the expected archive. Image CI also requires
 # the installed OpenWrt selector to produce exactly that set of paths.
-for new in ssh-on ssh-off; do
-    if [[ $new == ssh-off ]]; then
-        for path in "${boot[@]}"; do rm "old/$path"; done
-        ln -sfn ../usr/share/deneb/www old/www/deneb
-        echo "option enable '0'" > old/etc/config/dropbear
-        echo 0 > old/etc/deneb/touch-sound
-        echo 1 > old/etc/deneb/startup-sound
-        echo 1 > old/etc/deneb/reject-job-warnings
-        toggle=off
-    else
-        echo "option enable '1'" > old/etc/config/dropbear
-        echo 1 > old/etc/deneb/touch-sound
-        echo 0 > old/etc/deneb/startup-sound
-        echo 0 > old/etc/deneb/reject-job-warnings
-        toggle=on
-    fi
+for profile in 'on 1 1 0 0' 'off 0 0 1 1'; do
+    read -r toggle ssh touch_sound startup_sound warnings <<< "$profile"
+    new=ssh-$toggle
     paths=("${files[@]}" www/deneb)
     # The installed service claims the plate with an empty private file.
     # Exercise both an occupied plate and an already cleared one.
-    if [[ $new == ssh-on ]]; then
+    if [[ $toggle == on ]]; then
         : > "old/$plate"
         paths+=("${boot[@]}" "$plate")
     else
+        for path in "${boot[@]}"; do rm "old/$path"; done
+        ln -sfn ../usr/share/deneb/www old/www/deneb
         rm "old/$plate"
     fi
+    echo "option enable '$ssh'" > old/etc/config/dropbear
+    echo "$touch_sound" > old/etc/deneb/touch-sound
+    echo "$startup_sound" > old/etc/deneb/startup-sound
+    echo "$warnings" > old/etc/deneb/reject-job-warnings
     printf '%s\n' "${paths[@]}" | sort > approved
     if [[ -n $rootfs ]]; then
         select_settings || fail 'installed settings selection differs'

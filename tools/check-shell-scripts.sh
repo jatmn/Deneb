@@ -309,14 +309,13 @@ run_selftest() (
         fail_selftest "selftest did not check exactly the 8 non-fixture shell scripts"
 
     # The root lookup must not print a CDPATH match into the root path.
-    mkdir -p "$repo/tools"
     cp -- "$self" "$repo/tools/check-shell-scripts.sh"
     git -C "$repo" add -A
     if ! (cd "$repo" && CDPATH=. bash tools/check-shell-scripts.sh) > "$fixture/out" 2>&1 ||
         ! grep -Fq 'PASS: 9 tracked shell scripts' "$fixture/out"; then
         fail_selftest "selftest failed with CDPATH=."
     fi
-    git -C "$repo" rm -q --cached -- tools/check-shell-scripts.sh
+    # Each git add -A below also drops the previous case from the index.
     rm -f -- "$repo/tools/check-shell-scripts.sh"
 
     expect_failure() {
@@ -331,7 +330,6 @@ run_selftest() (
         fi
         grep -Fq -- "$report" "$fixture/out" ||
             fail_selftest "missing $report for $path (${1:-symlink})"
-        git -C "$repo" rm -q --cached -- "$path"
         rm -f -- "${repo:?}/$path"
     }
     expect_warning() {

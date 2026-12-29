@@ -525,5 +525,4 @@ int main(void)
     free(blob.data);
     assert(!system("rm -rf -- \"$PWD\""));
     printf("PASS: install file classifier\n");
-    return 0;
 }

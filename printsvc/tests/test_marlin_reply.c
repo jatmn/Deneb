@@ -67,5 +67,4 @@ int main(void)
     memcpy(padded + 122, " P1 B2\n", 7);
     check(padded, 128, (deneb_marlin_reply_t){DENEB_MARLIN_ADVANCED_OK, true, 0, 1, 2});
     check(padded, sizeof(padded), unknown);
-    return 0;
 }

@@ -122,12 +122,10 @@ static int fake_wait(clockid_t clock, int flags, const struct timespec *ts, stru
 #define clock_nanosleep fake_wait
 #include "../src/drivers/touch_sound.c"
 
-static void check(touch_sound_t gesture, int period, int duty)
-{
-    highs = 0;
+FIXTURE_SEQUENCE(void check(touch_sound_t gesture, int period, int duty), period > 0 && duty > 0,
+    highs = 0,
     EXPECT_INPUT(now, 999999990, play(gesture), second - first == period && pulse == period / duty);
-    EXPECT_FLAG(now - first <= 80000000 && now - first > 79000000, true, releases == closed && !high);
-}
+    EXPECT_FLAG(now - first <= 80000000 && now - first > 79000000, true, releases == closed && !high))
 
 /* A slider cycle whose second rising edge wakes delay ns late. The first
  * rise after the late wake is at rise ns from the start. Every pulse must
@@ -222,5 +220,4 @@ int main(void)
     DRIVE_ATOMIC(&stopping, 1, assert(!sem_post(&resume)));
     EXPECT_AFTER(touch_sound_stop(), !running && !high && highs == 1 && closed == 7 && releases == closed);
     assert(!sem_destroy(&entered) && !sem_destroy(&resume));
-    return 0;
 }

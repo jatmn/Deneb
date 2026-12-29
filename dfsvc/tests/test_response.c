@@ -239,13 +239,11 @@ static int fixture_ssl_write(mbedtls_ssl_context *ssl STUB_UNUSED, const unsigne
     return (int)count;
 }
 
-static psa_status_t fixture_generate_random(uint8_t *out, size_t len)
-{
-    CHECK_THEN(len == 4, ++masks);
+FIXTURE_MEASUREMENT(psa_status_t fixture_generate_random(uint8_t *out, size_t len),
+    CHECK_THEN(len == 4, ++masks),
     for (size_t i = 0; i < len; i++)
-        out[i] = (uint8_t)(17 * masks + 41 * i);
-    return PSA_SUCCESS;
-}
+        out[i] = (uint8_t)(17 * masks + 41 * i),
+    PSA_SUCCESS)
 
 #ifdef DENEB_IMAGE_STORAGE
 static void test_transfer_lifetime(void)
@@ -452,12 +450,11 @@ static void test_printer_rename(void)
         "-q revert ultimaker\n" REVERT_SYSTEM
     };
     static const char *const packages[] = {"config/ultimaker", "config/system", "config/network"};
-    assert(!mkdir("config", 0700));
-    install_command("uci", "#!/bin/sh\n"
+    CHECK_THEN(!mkdir("config", 0700), install_command("uci", "#!/bin/sh\n"
         "echo \"$*\" >> calls\n"
         "case $2 in\n"
         "commit) test \"$3\" != \"$FAIL_COMMIT\" && echo new > new && /bin/mv new config/$3;;\n"
-        "import) /bin/cat > new && /bin/mv new config/$3;;\nesac\n");
+        "import) /bin/cat > new && /bin/mv new config/$3;;\nesac\n"));
     /* Success, a failure after the first package was saved, then a failed
      * live hostname change. */
     for (int i = 0; i < 3; ++i) {

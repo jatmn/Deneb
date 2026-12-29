@@ -24,16 +24,20 @@ trap cleanup_restricted_tree EXIT
 # normal ELF binary so false positives are also tested.
 build_rootfs() {
     local dir=$1
-    mkdir -p "$dir/bin" "$dir/etc/init.d" "$dir/lib/apk/db" "$dir/usr/bin" "$dir/usr/lib"
-    local name version depends separator=''
-    while read -r name version depends; do
+    mkdir -p "$dir/bin" "$dir/etc/init.d" "$dir/lib/apk/db" "$dir/usr/bin" "$dir/usr/lib" "$dir/usr/share"
+    # The older opkg image has only the first two packages, both depending on libc.
+    local name version opkg depends separator=''
+    while read -r name version opkg depends; do
         printf '%sP:%s\nV:%s\nD:%s\n' "$separator" "$name" "$version" "$depends"
         printf '%s - %s\n' "$name" "$version" >&3
+        if [[ $opkg != - ]]; then
+            printf '%sPackage: %s\nVersion: %s\nDepends: libc\n' "$separator" "$name" "$opkg" >&4
+        fi
         separator=$'\n'
-    done 3> "$clean_manifest" > "$dir/lib/apk/db/installed" <<'EOF'
-base-files 1661~64900e756e-r1 libc netifd
-dropbear 2025.88-r1 libc
-wpa-supplicant-mbedtls 2025.08.26-r1 libc libmbedtls hostapd-common
+    done 3> "$clean_manifest" 4> "$tmp/status" > "$dir/lib/apk/db/installed" <<'EOF'
+base-files 1661~64900e756e-r1 1661 libc netifd
+dropbear 2025.88-r1 2025.88 libc
+wpa-supplicant-mbedtls 2025.08.26-r1 - libc libmbedtls hostapd-common
 EOF
     cat > "$dir/etc/init.d/dropbear" <<'EOF'
 #!/bin/sh /etc/rc.common
@@ -87,15 +91,7 @@ check_pass "clean rootfs with apk db and manifest" bash "$checker" --rootfs "$ro
 seed_clean "$root"
 rm -rf "$root/lib/apk"
 mkdir -p "$root/usr/lib/opkg"
-cat > "$root/usr/lib/opkg/status" <<'EOF'
-Package: base-files
-Version: 1661
-Depends: libc
-
-Package: dropbear
-Version: 2025.88
-Depends: libc
-EOF
+cp "$tmp/status" "$root/usr/lib/opkg/"
 check_pass "clean rootfs with opkg db" bash "$checker" --rootfs "$root" --manifest "$clean_manifest"
 
 # Fail-closed when no package database exists (even with an empty opkg/info dir).
@@ -141,10 +137,7 @@ reject_in_clean "form 4: /usr/lib/python3.12 directory" form-4-library-dir mkdir
 
 # Form 5a, 5b, 5c: .py, .pyc, .pyo files.
 for ext in py pyc pyo; do
-    seed_clean "$root"
-    mkdir -p "$root/usr/share"
-    printf 'data\n' > "$root/usr/share/module.$ext"
-    expect_fail "form 5: .$ext file" "form-5-py-extension"
+    reject_in_clean "form 5: .$ext file" form-5-py-extension write_line data "$root/usr/share/module.$ext"
 done
 
 # Form 6a, 6b, 6c: scripts whose first line names Python.

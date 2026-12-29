@@ -86,9 +86,8 @@ FIXTURE_SEQUENCE(void damage_packets(unsigned copies, size_t byte, unsigned char
     SAMPLE_FIELDS(f, hit_byte, byte, hit_bits, bits))
 
 /* As main() starts it. The one before it has left the heaters on. */
-static void begin(void)
-{
-    fake_start();
+FIXTURE_SEQUENCE(void begin(void), !fake_link_open(),
+    fake_start(),
     f.next = first;
     SAMPLE_FIELDS(f, target[FAKE_NOZZLE], 210, target[FAKE_BED], 60);
     DRIVE_VALUE(f.hit, trouble.packet, damage_packets(trouble.copies, trouble.byte, trouble.bits));
@@ -98,29 +97,24 @@ static void begin(void)
     svc.startup_status_probe_pending = svc.firmware_probe_pending = 1;
     turns = trouble.when; /* it only happens during the work */
     most = unheard = 0;
-    cut_ms = 0;
-}
+    cut_ms = 0)
 
 FIXTURE_SEQUENCE(void start(void), !fake_link_open(),
     begin(),
     UNTIL(!svc.startup_heat_off);
     turns = 0)
 
-static void pause_print(void)
-{
-    pause_at_move(false);
+FIXTURE_SEQUENCE(void pause_print(void), fake_link_open(),
+    pause_at_move(false),
     RUN_STEPS(20, turn());
     CHECK(trouble.mute || trouble.happens || (f.at[FAKE_X] == 5 && f.at[FAKE_Y] == 10 && !f.target[FAKE_NOZZLE]));
-    resume_print();
-}
+    resume_print())
 
-static void stop_print(void)
-{
-    print_to_move();
+FIXTURE_SEQUENCE(void stop_print(void), fake_link_open(),
+    print_to_move(),
     request("ABORT<{}");
     UNTIL(svc.status.state == DENEB_PRINT_STATE_IDLE);
-    CHECK(!f.target[FAKE_NOZZLE] && !f.target[FAKE_BED]);
-}
+    CHECK(!f.target[FAKE_NOZZLE] && !f.target[FAKE_BED]))
 
 FIXTURE_SEQUENCE(void move_by_hand(void), fake_link_open(),
     request("GCODE<[\"G91\",\"G1 Z-20 F600\",\"G1 X10 F6000\",\"G90\"]"),
@@ -161,15 +155,13 @@ FIXTURE_MEASUREMENT(long long complete_work(size_t work),
     elapsed)
 
 /* Learn what the work does without any trouble. Only the first request is refused. */
-static unsigned learn(size_t work)
-{
-    trouble.work = works[work].name;
+FIXTURE_MEASUREMENT(unsigned learn(size_t work),
+    trouble.work = works[work].name,
     DRIVE_PAIR(trouble.packet, trouble.copies = 0, trouble.flushed, 127, duration = complete_work(work));
     CHECK(!svc.flow.resend_count && svc.flow.reject_count == 1);
     DRIVE_VALUE(expected_count, f.count, memcpy(expected, f.log, f.count * sizeof(*expected)));
-    fake_stop();
-    return f.packets;
-}
+    fake_stop(),
+    f.packets)
 
 /* The same work with the same result: one resend for each copy that did not
  * arrive, and no long wait. Returns the size of the packet that was hit. */
@@ -241,24 +233,20 @@ static bool shut_down(void)
     return same_prefix(rest) && !f.target[FAKE_NOZZLE] && !f.target[FAKE_BED];
 }
 
-static void check_ended(const char *reason)
-{
+FIXTURE_ACTION(void check_ended(const char *reason), fake_link_open(),
     if (reason && strcmp(svc.status.error.detail, reason))
         fail(__FILE__, __LINE__, reason);
     CHECK(svc.status.state == DENEB_PRINT_STATE_ERROR);
     RUN_STEPS(250, turn());
-    CHECK(shut_down());
-}
+    CHECK(shut_down()))
 
 static const char interrupted_move[] = "G1 X40 Y40 E2";
 
-static void interrupt_move(unsigned copies, size_t byte, unsigned char bits)
-{
-    start();
+FIXTURE_SEQUENCE(void interrupt_move(unsigned copies, size_t byte, unsigned char bits), !fake_link_open(),
+    start(),
     start_print();
     f.bad = interrupted_move;
-    damage_packets(copies, byte, bits);
-}
+    damage_packets(copies, byte, bits))
 
 /* A packet that never gets through ends the print after eight resends. */
 static void test_limit(void)
@@ -424,6 +412,10 @@ static void test_fault_while_busy(void)
     step = 10;
 }
 
+FIXTURE_ACTION(void run_for(int duration_ms), step > 0 && duration_ms >= 0,
+    for (int ms = 0; ms < duration_ms; ms += step)
+        turn())
+
 /* The answers take a while, and a line of the print is lost. At any moment of its
  * repeat the service ends the work. Late answers to older commands then have the
  * numbers of the shutdown. Only what the controller has taken counts. If the planner
@@ -441,12 +433,10 @@ static void test_shutdown_with_late_answers(void)
                 if (kind >= 2) {
                     DRIVE_PAIR(f.moves, 15, f.flushed, 0, request("GCODE<[\"M106 S128\"]"));
                 }
-                for (int ms = 0; ms < when; ms += step)
-                    turn();
+                run_for(when);
                 CHECK(svc.status.state != DENEB_PRINT_STATE_COMPLETE);
                 svc.status.state = DENEB_PRINT_STATE_ERROR;
-                for (int ms = 0; ms < 4000 + 8 * late[i]; ms += step)
-                    turn();
+                run_for(4000 + 8 * late[i]);
                 /* After a second M401 can be skipped, but not the other two. */
                 CHECK(late[i] == 1000 || (kind < 2 ? shut_down() : !f.moves));
                 CHECK(!f.target[FAKE_NOZZLE] && !f.target[FAKE_BED] && !f.stopped);
@@ -469,8 +459,7 @@ static void test_shutdown_gives_up(void)
         svc.status.state = DENEB_PRINT_STATE_ERROR;
         long long began = fake_now_ms, last_one = 0;
         while (!f.stopped) {
-            unsigned packets = f.packets;
-            turn();
+            SNAPSHOT_BEFORE(packets, f.packets, turn());
             SAMPLE_WHEN(f.packets != packets, last_one, fake_now_ms);
             SAMPLE_WHEN(!f.bad && !f.stopped, f.target[FAKE_NOZZLE], 210);
             CHECK(fake_now_ms < began + 480000);
@@ -489,12 +478,10 @@ FIXTURE_ACTION(void lose_count(void), fake_link_open() && f.next < 255,
 /* One more command goes out, but the controller starts again before it reads
  * that. The numbers begin so that it then expects just this one. */
 static int waiting;
-static void restart(void)
-{
-    fake_poll(step);
+FIXTURE_SEQUENCE(void restart(void), step > 0,
+    fake_poll(step),
     waiting = deneb_flow_inflight(&svc.flow) ? (svc.flow.next_sequence + 254) % 255 : -1;
-    fake_restart(&f);
-}
+    fake_restart(&f))
 
 /* The answer to each command gets lost, or only the report in it, or only the
  * acknowledgement. The controller has taken the command already. Three reports are
@@ -535,11 +522,13 @@ static void test_every_answer(size_t work, unsigned answers)
     trouble.part = FAKE_ALL;
 }
 
-static void cut(void)
-{
-    cut_ms = fake_now_ms;
-    *(trouble.one_way ? &f.quiet_until : &f.down_until) = fake_now_ms + trouble.gap;
-}
+FIXTURE_SEQUENCE(void cut(void), trouble.gap > 0 && fake_now_ms <= LLONG_MAX - trouble.gap,
+    cut_ms = fake_now_ms,
+    *(trouble.one_way ? &f.quiet_until : &f.down_until) = fake_now_ms + trouble.gap)
+
+FIXTURE_SEQUENCE(void end_interruptions(void), trouble.happens && !fake_link_open(),
+    trouble.when = 0,
+    trouble.happens = NULL)
 
 /* The link is down for a while. After a short gap the work goes on. The controller
  * stops after five minutes, and without a word nobody can tell. So the work ends
@@ -559,7 +548,8 @@ static void test_silence(size_t work)
         SAMPLE_FIELDS(trouble, gap, gaps[i].gap, one_way, gaps[i].one_way);
         unsigned ends = 0, modes = 0;
         for (trouble.when = 1;; ++trouble.when) {
-            bool end = run_work(work) < 0, all = turns < trouble.when;
+            FAKE_SESSION(bool end = run_work(work) < 0);
+            bool all = turns < trouble.when;
             long long gone = fake_now_ms - cut_ms;
             if (end) {
                 CHECK(!gaps[i].goes_on);
@@ -573,15 +563,13 @@ static void test_silence(size_t work)
             CHECK(most <= DENEB_PRINTSVC_STREAM_WINDOW + 3 + DENEB_FLOW_REQUEST_LIMIT);
             CHECK(end ? same_prefix(ends_with_shutdown() ? f.count - 3 : f.count) :
                         same_work() && !f.stopped);
-            fake_stop();
             if (all)
                 break;
         }
         CHECK(gaps[i].goes_on ? !ends : ends > 5 && (work || modes));
     }
     trouble.one_way = false;
-    trouble.when = 0;
-    trouble.happens = NULL;
+    end_interruptions();
 }
 
 /* No answer arrives after a start, or only refusals. The controller does not take a
@@ -609,17 +597,19 @@ FIXTURE_SEQUENCE(void check_print_after_recovery(void), fake_link_open(),
     print(),
     CHECK(same_work()))
 
+FIXTURE_SEQUENCE(void start_idle(void), !fake_link_open(),
+    start(),
+    UNTIL(!deneb_flow_inflight(&svc.flow)))
+
 /* The controller is busy and takes a request late. It refuses the copy of it, and
  * that refusal is damaged. Nothing waits any more, so nothing has to go out again. */
 static void test_damaged_refusal_of_copy(void)
 {
     for (int idle = 0; idle < 2; ++idle) {
-        if (idle) {
-            start();
-            UNTIL(!deneb_flow_inflight(&svc.flow));
-        } else {
+        if (idle)
+            start_idle();
+        else
             DRIVE_VALUE(first, 0, begin());
-        }
         SAMPLE_FIELDS(f, busy_until, fake_now_ms + (idle ? 150000 : 400), bent, 1);
         ADVANCE_WHILE(fake_now_ms, f.busy_until || f.bent, turn());
         turn();
@@ -635,8 +625,7 @@ static void test_damaged_refusal_of_copy(void)
 static void test_silence_when_idle(void)
 {
     for (int early_print = 0; early_print < 2; ++early_print) {
-        FAKE_SESSION(start());
-        UNTIL(!deneb_flow_inflight(&svc.flow));
+        FAKE_SESSION(start_idle());
         DRIVE_PAIR(f.current[FAKE_NOZZLE], f.current[FAKE_BED] = 24, trouble.gap, 36000000, cut());
         if (early_print) {
             start_print();
@@ -664,8 +653,7 @@ static void test_full_planner(size_t work)
         FAKE_SESSION(COUNT_EVENT(trouble.when, CHECK(run_work(work) >= 0)));
         CHECK(same_work());
     } while (turns >= trouble.when);
-    trouble.when = 0;
-    trouble.happens = NULL;
+    end_interruptions();
 }
 
 /* The controller does not take the first request after a start of the service or
@@ -700,8 +688,8 @@ static void test_unknown_number(void)
             CHECK(svc.status.state != DENEB_PRINT_STATE_ERROR);
         }
         f.copies = 0;
-        for (long long end = fake_now_ms + 6000; fake_now_ms < end;)
-            turn();
+        long long recovered = fake_now_ms + 6000;
+        ADVANCE_WHILE(fake_now_ms, fake_now_ms < recovered, turn());
         check_print_after_recovery();
     }
 }
@@ -735,8 +723,7 @@ static void test_lost_count(size_t work)
         }
         CHECK(early > 5 && (i == 0 || zero > 5));
     }
-    trouble.when = 0;
-    trouble.happens = NULL;
+    end_interruptions();
 }
 
 static void test_interrupted_print(void)
@@ -758,8 +745,7 @@ int main(void)
      * duration and packet counts apply to all faults on that work. */
     for (size_t work = 0; work < WORKS; ++work) {
         unsigned packets = learn(work);
-        unsigned answers = f.taken;
-        test_packets(work, packets);
+        SNAPSHOT_BEFORE(answers, f.taken, test_packets(work, packets));
         test_every_answer(work, answers);
         test_silence(work);
         test_full_planner(work);
@@ -771,5 +757,4 @@ int main(void)
     }
     test_long_commands();
     assert(!unlink(FAKE_WORK_FILE));
-    return 0;
 }

@@ -24,8 +24,7 @@ static void test_file_refusal(void)
 {
     const char *id = "18446744073709551615";
     state = (printer_state_t){.connected = true, .file_refusal_id = UINT64_MAX};
-    assert(acknowledge(id) == 409);
-    state.has_error = true;
+    CHECK_THEN(acknowledge(id) == 409, state.has_error = true);
     EXPECT_EACH_TEXT(invalid, acknowledge(invalid) == 400, "18446744073709551616", "0", "01", " 1", "9\n");
     assert(acknowledge("18446744073709551614") == 409);
     EXPECT_OVERRIDE(state.connected, false, true, acknowledge(id) == 409);
@@ -59,5 +58,4 @@ int main(void)
         EXPECT_AFTER(lost = i, submit_jog(id) == (lost ? 503 : 200));
         EXPECT_FLAG(!strcmp(frame, expected) && calls == i + 1, true, submit_jog(id) == 409 && calls == i + 1);
     }
-    return 0;
 }

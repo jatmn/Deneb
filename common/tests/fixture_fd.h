@@ -24,20 +24,22 @@ FIXTURE_ACTION(inline void read_exact(int fd, void *data, size_t len), data || !
 FIXTURE_ACTION(inline void write_exact(int fd, const void *data, size_t len), data || !len,
     transfer_exact(fd, NULL, data, len))
 
+/* The loop body may leave errno set. Only a clean end of directory
+ * finishes a scan. The name is borrowed until the next read or close. */
+FIXTURE_MEASUREMENT(inline const char *next_fixture_name(DIR *dir),
+    errno = 0;
+    struct dirent *entry = readdir(dir),
+    FAIL_FIXTURE_IF(!entry && errno, "reading directory fd %d: %s\n", dirfd(dir), strerror(errno)),
+    entry ? entry->d_name : NULL)
+
 /* The scan itself holds a descriptor. Only the absolute resource report
  * subtracts it. Leak checks compare samples taken in the same way. */
-static inline unsigned count_fd_entries(bool include_dot_entries)
-{
-    FIXTURE_RESULT(DIR *dir, opendir("/proc/self/fd"), dir);
+FIXTURE_MEASUREMENT(inline unsigned count_fd_entries(bool include_dot_entries),
+    FIXTURE_RESULT(DIR *dir, opendir("/proc/self/fd"), dir),
     unsigned count = 0;
-    struct dirent *entry;
-    errno = 0;
-    while ((entry = readdir(dir))) {
-        ADVANCE_WHEN(include_dot_entries || entry->d_name[0] != '.', count, 1);
-    }
-    assert(!errno);
-    return FIXTURE_REPLY(!closedir(dir), count);
-}
+    for (const char *name; (name = next_fixture_name(dir));)
+        ADVANCE_WHEN(include_dot_entries || name[0] != '.', count, 1),
+    FIXTURE_REPLY(!closedir(dir), count))
 
 FIXTURE_ACTION(inline void put_at(int dir, const char *name, const char *text),
     (dir == AT_FDCWD || dir >= 0) && name && text,
@@ -49,13 +51,10 @@ FIXTURE_PROBE(inline unsigned open_fds(void), count_fd_entries(true))
 /* A job may finish before its last service poll. Check for a lost
  * storage lease, open stream or controller endpoint before the next
  * fixture can reuse it. Keep the probe from changing a caller's errno. */
-static inline unsigned fixture_fd_count(void)
-{
-    int previous = errno;
-    unsigned count = open_fds();
-    errno = previous;
-    return count;
-}
+FIXTURE_MEASUREMENT(inline unsigned fixture_fd_count(void),
+    int previous = errno,
+    unsigned count = open_fds(),
+    (errno = previous, count))
 
 /* Only split the list of function names on failure. */
 static inline void fail_case_fds(const char *tests, size_t index, unsigned expected, unsigned after)

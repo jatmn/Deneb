@@ -206,5 +206,4 @@ int main(void)
     EXPECT_AFTER(history_queue_close(), !history_queue_overflow_dropped());
     stalled_writer(&job);
     EXPECT_AFTER(replacement_retry(job), !fclose(receipt));
-    return 0;
 }

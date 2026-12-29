@@ -135,8 +135,7 @@ static void check_stale_connected_report(void)
     const char *connected = locale_get("digital_factory.status_connected");
     int commands = manual_commands;
     FIXTURE_OUTPUT(struct stat calls, !stat("uci-calls", &calls));
-    off_t lookups = calls.st_size;
-    put("binding", "bound");
+    SNAPSHOT_BEFORE(lookups, calls.st_size, put("binding", "bound"));
     launch_result = 0;
     write_live_report();
     expect_status(tick += DF_BINDING_REFRESH_MS, false, true, connected, lookups);

@@ -23,7 +23,7 @@ static atomic_bool freeze_deadline, delay_reap;
 static _Atomic(pid_t) stalled_pid;
 static int wait_error;
 static sem_t scan_reaped;
-FIXTURE_CLOCK_OVERRIDE(CLOCK_MONOTONIC, atomic_load(&freeze_deadline), 1)
+FIXTURE_CLOCK_OVERRIDE(CLOCK_MONOTONIC, atomic_load(&freeze_deadline))
 
 WRAP_HOST_CALL(pid_t, waitpid, pid_t pid, int *status, int options)
 {
@@ -204,12 +204,10 @@ FIXTURE_PROBE(bool page_message(const char *key), page_text(locale_get(key)))
 
 /* A setup page has a title, a card with the text, and a row of buttons. The
  * text needs no scrolling. */
-static const char *setup_text(void)
-{
-    FIXTURE_RESULT(lv_obj_t *content, layout_page(), lv_obj_get_child_count(content) == 3);
-    FIXTURE_RESULT(lv_obj_t *card, child_at(content, 1), !lv_obj_get_scroll_bottom(card));
-    return lv_label_get_text(caption_of(child_at(card, 0)));
-}
+FIXTURE_MEASUREMENT(const char *setup_text(void),
+    FIXTURE_RESULT(lv_obj_t *content, layout_page(), lv_obj_get_child_count(content) == 3),
+    FIXTURE_RESULT(lv_obj_t *card, child_at(content, 1), !lv_obj_get_scroll_bottom(card)),
+    lv_label_get_text(caption_of(child_at(card, 0))))
 
 FIXTURE_SEQUENCE(void step(const char *message, int button), message,
     EXPECT_FLAG(deneb_setup_active(), true, strstr(setup_text(), message)),
@@ -399,12 +397,9 @@ FIXTURE_READING(long long test_ms(void),
     FIXTURE_OUTPUT(struct timespec now, !__real_clock_gettime(CLOCK_MONOTONIC, &now)),
     now.tv_sec * 1000LL + now.tv_nsec / 1000000)
 
-static void wait_step(long long deadline, const screen_ops_t *screen)
-{
-    CHECK_THEN(test_ms() < deadline, usleep(2000));
-    if (screen)
-        screen->refresh();
-}
+FIXTURE_SEQUENCE(void wait_step(long long deadline, const screen_ops_t *screen), !screen || screen->refresh,
+    CHECK_THEN(test_ms() < deadline, usleep(2000)),
+    STEP_WHEN(screen, screen->refresh()))
 
 #define POLL_SCREEN(timeout, screen, pending) do { \
     const long long deadline = test_ms() + (timeout); \
@@ -429,18 +424,11 @@ FIXTURE_SEQUENCE(void tap_and_finish_scan(lv_obj_t *button), button,
     send_click(button),
     finish_scan())
 
-static void finish_delayed_scan(void)
-{
-    EXPECT_SCREEN(finish_scan(), page_message("usb.waiting"));
-    EXPECT_SCREEN(screen_print.refresh(), page_message("usb.waiting"));
-    EXPECT_AFTER(RELEASE_READER(page_message("usb.waiting")), page_message("update.incomplete"));
-}
-
 FIXTURE_ACTION(void refresh_print_with(usb_lookup_t lookup), screen_print.refresh,
     DRIVE_VALUE(identity, lookup, screen_print.refresh()))
 
 FIXTURE_ACTION(void scan_with_held_reader(lv_obj_t *button), button,
-    DRIVE_ATOMIC(&delay_reap, true, tap_and_finish_scan(button)))
+    EXPECT_SCREEN(DRIVE_ATOMIC(&delay_reap, true, tap_and_finish_scan(button)), scan.pending > 0))
 
 #define EXPECT_SCAN(button, effect) EXPECT_SCREEN(tap_and_finish_scan(button), effect)
 #define EXPECT_REFRESH(lookup, effect) EXPECT_SCREEN(refresh_print_with(lookup), effect)
@@ -459,15 +447,14 @@ FIXTURE_ACTION(void expect_test_listing(lv_obj_t *list), list,
                   find_label(list, "test.gcode") && !page_message("update.incomplete")))
 
 /* A late lookup queues the review. An ordinary tap starts its child. */
-static void select_for_review(lv_obj_t *list, int row, lv_obj_t *review, bool late)
-{
-    FIXTURE_RESULT(lv_obj_t *file, child_at(list, row), file_count == 1 && file == file_buttons[0]);
+FIXTURE_SEQUENCE(void select_for_review(lv_obj_t *list, int row, lv_obj_t *review, bool late),
+    list && review && row >= 0,
+    FIXTURE_RESULT(lv_obj_t *file, child_at(list, row), file_count == 1 && file == file_buttons[0]),
     EXPECT_CLICK(file, selected_idx == 0 && label_reads(preview_label, file_entries[0].name));
     if (late)
         EXPECT_USB_TAP(LATE, review, retry_review && !scanning && selected_idx == 0);
     else
-        EXPECT_SCAN(review, showing("print.review"));
-}
+        EXPECT_SCAN(review, showing("print.review")))
 
 FIXTURE_SEQUENCE(void hold_directory_scan(lv_obj_t *button), button,
     add_entry("hold-scan"),
@@ -537,8 +524,9 @@ static void check_usb_review(void)
     assert(!unlink("hold-scan") && !unlink("reading"));
     /* Keep waitpid pending past the worker's cleanup budget. No tap
      * should be needed to clear the waiting notice after the child exits. */
-    DRIVE_ATOMIC(&delay_reap, true, send_click(refresh));
-    finish_delayed_scan();
+    EXPECT_SCREEN(scan_with_held_reader(refresh), page_message("usb.waiting"));
+    EXPECT_SCREEN(screen_print.refresh(), page_message("usb.waiting"));
+    EXPECT_AFTER(RELEASE_READER(page_message("usb.waiting")), page_message("update.incomplete"));
     EXPECT_SCREEN(scan_with_held_reader(refresh), page_message("usb.waiting"));
     EXPECT_CLICK(refresh, page_message("usb.waiting"));
     EXPECT_SCREEN(RELEASE_READER(!page_text("test.gcode")), page_text("test.gcode") && !page_message("usb.waiting"));

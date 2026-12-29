@@ -12,11 +12,9 @@ static int held, idle_reply;
 
 int backend_zmq_print_start_allowed(void) { return state.connected && !printing; }
 int backend_zmq_has_active_job(void) { return printing; }
-int backend_zmq_send_command(const char *cmd, const char *args)
-{
-    assert(!strcmp(cmd, DENEB_COMMAND_VERB_CHECK_IDLE) && !strcmp(args, "{\"format\":true}"));
-    return FIXTURE_REPLY(format.lock >= 0 && deneb_background_action_share(LOCK) < 0, idle_reply);
-}
+CHECKED_RESPONSE(int, backend_zmq_send_command, (const char *cmd, const char *args),
+    !strcmp(cmd, DENEB_COMMAND_VERB_CHECK_IDLE), EXPECT_TEXT_EQ(args, "{\"format\":true}"),
+    FIXTURE_REPLY(format.lock >= 0 && deneb_background_action_share(LOCK) < 0, idle_reply))
 STUB_RESPONSE(int, deneb_status_state_has_abort_context,
     (const deneb_backend_status_state_t *s STUB_UNUSED, int inflight STUB_UNUSED),
     aborting)
@@ -62,8 +60,7 @@ int main(void)
 {
     char confirm[33], other[33];
     char *root = fixture_workdir("./admin-format");
-    next_token = 7;
-    state.connected = true;
+    SAMPLE_PAIR(next_token, 7, state.connected, true);
 
     /* Plain HTTP and an unpaired printer are refused before anything runs. */
     assert(send(false, "POST", "prepare") == 403 && !offers);
@@ -74,8 +71,7 @@ int main(void)
     /* No confirmation, a malformed or wrong one, or a reused one. */
     prepare(confirm);
     EXPECT_EACH_TEXT(invalid, send(true, "PUT", invalid) == 400, "", "yes", "0123456789ABCDEF0123456789abcdef");
-    assert(send(true, "POST", "format") == 400 && !formats);
-    prepare(confirm);
+    CHECK_THEN(send(true, "POST", "format") == 400 && !formats, prepare(confirm));
     memcpy(other, confirm, sizeof(other));
     EXPECT_AFTER(other[0] = other[0] == 'a' ? 'b' : 'a', refused_format(other, "expired"));
     assert(refused_format(confirm, "expired") && !formats); /* spent by the wrong one */
@@ -84,8 +80,7 @@ int main(void)
 
     /* Expired after a minute. */
     prepare(confirm);
-    format.issued -= FORMAT_CONFIRM_SECONDS;
-    assert(refused_format(confirm, "expired") && !formats);
+    EXPECT_AFTER(format.issued -= FORMAT_CONFIRM_SECONDS, refused_format(confirm, "expired") && !formats);
 
     /* Busy: print, pending Stop, lost link, unsupported build, upload. */
     EXPECT_OVERRIDE(printing, true, false, send(true, "POST", "prepare") == 409);

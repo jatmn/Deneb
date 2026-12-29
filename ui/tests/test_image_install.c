@@ -8,8 +8,10 @@
 #include "sysupgrade_fixture.h"
 #include "../../common/tests/fixture_file.h"
 
-static void after_copy(void);
-#define INSTALL_AFTER_COPY() after_copy()
+static int swap_after_copy;
+static void write_raw_openwrt(const char *name);
+#define INSTALL_AFTER_COPY() \
+    DRIVE_WHEN(swap_after_copy, swap_after_copy, 0, write_raw_openwrt("usb/update.deneb"))
 #define DENEB_USB_ROOTS "usb"
 #include "../src/screens/screen_image_update.c"
 #include "../src/screens/screen_image_install.c"
@@ -385,14 +387,6 @@ static void check_swap_after_copy(void)
 
 /* ---- The screens ---- */
 
-static int swap_after_copy;
-static void after_copy(void)
-{
-    if (!swap_after_copy)
-        return;
-    DRIVE_VALUE(swap_after_copy, 0, write_raw_openwrt("usb/update.deneb"));
-}
-
 static void scan_stick(void)
 {
     screen_mgr_push(&screen_update);
@@ -429,10 +423,8 @@ static enum image_install_verdict prepare_choice(int index)
 FIXTURE_PROBE(bool refused_with(const char *key),
     label_reads(ui.text, fixture_text(160, "%s%s", locale_get("update.refused"), locale_get(key))))
 
-static void leave_installer(void)
-{
-    EXPECT_AFTER(EXPECT_CLICK(ui.cancel, showing("maintenance.update_firmware")), fixture_missing(DENEB_INSTALL_FILE));
-}
+FIXTURE_ACTION(void leave_installer(void), ui.cancel,
+    EXPECT_AFTER(EXPECT_CLICK(ui.cancel, showing("maintenance.update_firmware")), fixture_missing(DENEB_INSTALL_FILE)))
 
 static void check_offer(void)
 {
@@ -519,10 +511,8 @@ static void check_installed_version(void)
 
 #ifdef DENEB_IMAGE_INSTALL
 /* The updating state's next tick, after it was drawn, runs the write. */
-static void run_write(void)
-{
-    CHECK_THEN(showing("install.updating"), screen_image_installing.refresh());
-}
+FIXTURE_ACTION(void run_write(void), screen_image_installing.refresh,
+    CHECK_THEN(showing("install.updating"), screen_image_installing.refresh()))
 
 static void simulate_restart(void)
 {

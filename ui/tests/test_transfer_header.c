@@ -62,5 +62,4 @@ int main(int argc, char **argv)
     AFTER_OK(unlink(DENEB_DF_TRANSFER_FILE), fb_driver_deinit());
     lv_deinit();
     locale_deinit();
-    return 0;
 }

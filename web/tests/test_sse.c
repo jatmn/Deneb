@@ -15,13 +15,13 @@ COUNTED_RESPONSE(bool, backend_zmq_poll, (void), status_polls, poll_result)
 
 STUB_RESPONSE(const printer_state_t *, backend_zmq_get_state, (void), &printer_state)
 
-int api_print_job_prepare_upload(const char *boundary, const char *upload_path,
-                                 api_print_upload_t *upload STUB_UNUSED, http_response_t *resp STUB_UNUSED,
-                                 const atomic_bool *cancelled)
-{
-    EXPECT_STRING(boundary, "status-fixture", strcmp(upload_path, UPLOAD_FD_PREFIX "17") == 0);
-    return FIXTURE_REPLY(!atomic_load(cancelled), 0);
-}
+static const upload_request_t status_upload = {
+    .multipart_boundary = "status-fixture", .upload_path = UPLOAD_FD_PREFIX "17"
+};
+CHECKED_RESPONSE(int, api_print_job_prepare_upload, (const char *boundary, const char *upload_path,
+    api_print_upload_t *upload STUB_UNUSED, http_response_t *resp STUB_UNUSED, const atomic_bool *cancelled),
+    !strcmp(boundary, status_upload.multipart_boundary), EXPECT_TEXT_EQ(upload_path, status_upload.upload_path),
+    FIXTURE_REPLY(!atomic_load(cancelled), 0))
 
 OUTPUT_RESPONSE(upload_result_t, api_print_job_commit_upload,
     (api_print_upload_t *upload STUB_UNUSED, http_response_t *resp),
@@ -31,18 +31,14 @@ void api_print_job_release_upload(const api_print_upload_t *upload STUB_UNUSED)
 {
 }
 
-int api_http_serialize_headers(const http_response_t *resp, char *dest, size_t size)
-{
-    assert(resp->status_code == 200);
-    return snprintf(dest, size, "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n");
-}
+STUB_RESPONSE(int, api_http_serialize_headers, (const http_response_t *resp, char *dest, size_t size),
+    FIXTURE_REPLY(resp->status_code == 200, snprintf(dest, size, "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n")))
 
 static void queued_result(int client, bool prepared)
 {
     uploads[0] = (upload_t){ .client_fd = client, .temp_fd = -1,
                              .request = calloc(1, sizeof(upload_request_t)) };
-    assert(uploads[0].request);
-    preparation.upload = &uploads[0];
+    CHECK_THEN(uploads[0].request, preparation.upload = &uploads[0]);
     preparation.prepared = prepared;
 }
 
@@ -66,8 +62,7 @@ static void test_event_wait(void)
 
     SAMPLE_FIELDS(printer_state, connected, true, last_update_ms, (uint32_t)(now - 100));
     assert(next_wait_ms(now, 1) == DENEB_STATUS_STALE_MS - 100);
-    upload_request_t request = { .multipart_boundary = "status-fixture",
-                                 .upload_path = UPLOAD_FD_PREFIX "17" };
+    upload_request_t request = status_upload;
     uploads[0].request = &request;
     EXPECT_AFTER(uploads[0].last_progress_ms = now - UPLOAD_IDLE_TIMEOUT_MS + 350, next_wait_ms(now, 1) == 350);
     EXPECT_INPUT(sse_client_count, 1, sse_last_push_ms = now - 50, next_wait_ms(now, 1) == SSE_PUSH_INTERVAL_MS - 50);
@@ -109,18 +104,17 @@ static void test_http_wait(void)
     assert(listen_fd >= 0 && bind(listen_fd, (struct sockaddr *)&addr, len) == 0);
     EXPECT_AFTER(len = sizeof(addr), getsockname(listen_fd, (struct sockaddr *)&addr, &len) == 0);
     EXPECT_FLAG(len > sizeof(sa_family_t) + 1 && len <= sizeof(addr), true, addr.sun_path[0] == '\0');
-    assert(listen(listen_fd, 1) == 0);
-    int extra = socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0);
+    int extra = FIXTURE_REPLY(listen(listen_fd, 1) == 0, socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0));
     CHECK_THEN(extra >= 0 && connect(extra, (struct sockaddr *)&addr, len) == 0, handle_accept());
     FIXTURE_OUTPUT(char response[128] = {0}, read(extra, response, sizeof(response) - 1) > 0);
     assert(!strcmp(response, "HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"));
-    CHECK_THEN(read(extra, response, sizeof(response)) == 0, close(extra));
+    FINISH_HANDLE(extra, read(extra, response, sizeof(response)) == 0);
     AFTER_OK(close(listen_fd), EXPECT_AFTER(listen_fd = -1, next_wait_ms(now, -1) == 50));
     EXPECT_AFTER(expire_http(now + 49), waiting_count == MAX_PENDING_HTTP);
     EXPECT_AFTER(expire_http(now + 50), waiting_count == MAX_PENDING_HTTP / 2);
     assert(next_wait_ms(now + 50, -1) == 50);
     EXPECT_AFTER(expire_http(now + 100), !waiting_count && next_wait_ms(now + 100, -1) == -1);
-    RUN_TABLE(i, peers, CHECK_THEN(fcntl(peers[i][0], F_GETFD) == -1 && errno == EBADF, close(peers[i][1])));
+    RUN_TABLE(i, peers, FINISH_HANDLE(peers[i][1], fcntl(peers[i][0], F_GETFD) == -1 && errno == EBADF));
 }
 
 const char *backend_zmq_get_status_event(size_t *len, uint64_t *revision)
@@ -138,10 +132,8 @@ FIXTURE_SEQUENCE(void assert_event(int fd, const char *expected), fd >= 0 && exp
         assert(recv(fd, received, length, MSG_WAITALL | MSG_DONTWAIT) == (ssize_t)length));
     assert(memcmp(received, expected, length) == 0))
 
-static void assert_quiet(int fd)
-{
-    FIXTURE_OUTPUT(char byte, recv(fd, &byte, 1, MSG_DONTWAIT) < 0 && errno == EAGAIN);
-}
+FIXTURE_ACTION(void assert_quiet(int fd), fd >= 0,
+    FIXTURE_OUTPUT(char byte, recv(fd, &byte, 1, MSG_DONTWAIT) < 0 && errno == EAGAIN))
 
 int main(void)
 {
@@ -161,7 +153,7 @@ int main(void)
     }
     assert(sse_client_count == MAX_SSE_CLIENTS);
     /* An over-capacity connection must have no unowned server descriptor. */
-    CHECK_THEN(fcntl(peers[MAX_SSE_CLIENTS][0], F_GETFD) == -1 && errno == EBADF, close(peers[MAX_SSE_CLIENTS][1]));
+    FINISH_HANDLE(peers[MAX_SSE_CLIENTS][1], fcntl(peers[MAX_SSE_CLIENTS][0], F_GETFD) == -1 && errno == EBADF);
 
     EXPECT_INPUT(now, monotonic_ms(), sse_push_status(now), snapshot_requests == 1);
     assert_event(peers[0][1], status_event);
@@ -178,7 +170,7 @@ int main(void)
     AFTER_DELAY(now, SSE_KEEPALIVE_MS, sse_push_status(now));
     RUN_SLICE(int, i, peers, 0, MAX_SSE_CLIENTS, assert_event(peers[i][1], "event: ping\ndata: 1\n\n"));
 
-    COUNT_EVENT(status_revision, RUN_SLICE(int, i, peers, 0, MAX_SSE_CLIENTS, close(peers[i][1])));
+    COUNT_EVENT(status_revision, RUN_SLICE(int, i, peers, 0, MAX_SSE_CLIENTS, CLOSE_FIXTURE_FDS(peers[i][1])));
     AFTER_DELAY(now, SSE_PUSH_INTERVAL_MS, EXPECT_AFTER(sse_push_status(now), sse_client_count == 0));
     EXPECT_RANGE(int, i, 0, MAX_SSE_CLIENTS, fcntl(peers[i][0], F_GETFD) == -1 && errno == EBADF);
     /* A client that stops reading cannot retain a slot or a partial event. */
@@ -188,14 +180,14 @@ int main(void)
     while (write(slow[0], fill, sizeof(fill)) > 0) {}
     assert(errno == EAGAIN || errno == EWOULDBLOCK);
     COUNT_EVENT(status_revision, EXPECT_AFTER(sse_push_status(now + SSE_PUSH_INTERVAL_MS), sse_client_count == 0));
-    CHECK_THEN(fcntl(slow[0], F_GETFD) == -1 && errno == EBADF, close(slow[1]));
+    FINISH_HANDLE(slow[1], fcntl(slow[0], F_GETFD) == -1 && errno == EBADF);
 
     /* A failed snapshot cannot extend a dashboard's last good reading. */
     FIXTURE_SOCKET_PAIR(stale, SOCK_STREAM);
     sse_register_client(stale[0], status_revision);
     status_event[0] = '\0';
     EXPECT_AFTER(sse_push_status(now + SSE_PUSH_INTERVAL_MS + SSE_KEEPALIVE_MS), sse_client_count == 0);
-    CHECK_THEN(recv(stale[1], fill, 1, MSG_DONTWAIT) == 0, close(stale[1]));
+    FINISH_HANDLE(stale[1], recv(stale[1], fill, 1, MSG_DONTWAIT) == 0);
 
     /* A long TMPDIR could truncate both the filename and its unique suffix. */
     char *dir = fixture_dir("sse");
@@ -206,5 +198,4 @@ int main(void)
     CLOSE_FIXTURE_FDS(owner, owner_lock_fd);
     CLEAN_PATHS({unlink, path}, {unlink, lock}, {rmdir, dir});
     assert(!close(epoll_fd));
-    return 0;
 }

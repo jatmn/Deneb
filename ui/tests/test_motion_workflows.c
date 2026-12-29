@@ -2,12 +2,9 @@
 #include "../../common/tests/fixture_fd.h"
 #include "../src/screens/screen_level.c"
 /* The lookup of the selected material is done at once here. */
-static int run_lookup(pthread_t *thread STUB_UNUSED, const void *attributes STUB_UNUSED,
-                      void *(*start)(void *), void *arg)
-{
-    start(arg);
-    return 0;
-}
+FIXTURE_READING(int run_lookup(pthread_t *thread STUB_UNUSED, const void *attributes STUB_UNUSED,
+                               void *(*start)(void *), void *arg),
+    start(arg), 0)
 #define pthread_create run_lookup
 #define pthread_detach(thread) ((void)(thread))
 #define set_btn_enabled material_set_btn_enabled
@@ -108,10 +105,12 @@ void lv_obj_add_state(lv_obj_t *obj, lv_state_t state) { (void)obj; (void)state;
 void lv_obj_remove_state(lv_obj_t *obj, lv_state_t state) { (void)obj; (void)state; }
 bool lv_obj_has_state(const lv_obj_t *obj, lv_state_t state) { (void)obj; (void)state; return false; }
 char *lv_label_get_text(const lv_obj_t *obj) { (void)obj; return NULL; }
-STUB_CALLBACK(lv_label_set_text, (lv_obj_t *obj STUB_UNUSED, const char *text), text, shown_status = text)
+STUB_CALLBACK(lv_label_set_text, (lv_obj_t *obj, const char *text),
+    obj && text && (obj == workflow_status_label || obj == jog_status_label), shown_status = text)
 static char shown_format[96];
-void lv_label_set_text_fmt(lv_obj_t *obj STUB_UNUSED, const char *fmt, ...)
+void lv_label_set_text_fmt(lv_obj_t *obj, const char *fmt, ...)
 {
+    assert(obj && obj == jog_status_label);
     va_list args;
     va_start(args, fmt);
     vsnprintf(shown_format, sizeof(shown_format), fmt, args);
@@ -148,13 +147,11 @@ STUB_CALLBACK(lv_timer_delete, (lv_timer_t *timer), timer == (lv_timer_t *)&time
 FIXTURE_ACTION(void observe_operation(uint64_t id, deneb_manual_state_t state), id,
     SAMPLE_FIELDS(observed, manual_id, id, manual_state, state))
 
-static void finish_first_point(uint64_t operation)
-{
-    admitted_operation = operation;
+FIXTURE_SEQUENCE(void finish_first_point(uint64_t operation), operation,
+    admitted_operation = operation,
     EXPECT_MOTION(level_next_cb(NULL), active_timer && level_sent_step == DENEB_BUILDPLATE_LEVEL_STEP_1);
     CHECK_THEN(!level_sent_previous, observe_operation(admitted_operation, DENEB_MANUAL_COMPLETE));
-    EXPECT_MOTION(active_timer(NULL), level_workflow.step_count == 1);
-}
+    EXPECT_MOTION(active_timer(NULL), level_workflow.step_count == 1))
 
 static void test_level_plate(void)
 {
@@ -177,9 +174,8 @@ static void test_level_instructions(void)
     assert(!deneb_buildplate_level_workflow_prepare(&level_workflow));
     assert(!strcmp(level_status_text(), "level.message"));
     for (int i = 0; i <= DENEB_BUILDPLATE_LEVEL_STEP_FINISH; ++i) {
-        assert(!(i ? deneb_buildplate_level_workflow_advance(&level_workflow, i) :
-                     deneb_buildplate_level_workflow_start(&level_workflow)));
-        assert(!strcmp(level_status_text(), "level.moving"));
+        EXPECT_GIVEN(!(i ? deneb_buildplate_level_workflow_advance(&level_workflow, i) :
+                     deneb_buildplate_level_workflow_start(&level_workflow)), !strcmp(level_status_text(), "level.moving"));
         EXPECT_RESULT(deneb_buildplate_level_workflow_complete_move(&level_workflow), 0,
             !strcmp(level_status_text(), i < DENEB_BUILDPLATE_LEVEL_STEP_FINISH ? shown[i] : "level.done"));
     }
@@ -201,21 +197,19 @@ static void test_level_restart(void)
             COUNT_EVENT(observed.manual_id, level_next_cb(NULL));
         } else if (attempt == 3) {
             WITH_OVERRIDE(observed.connected, false, true, level_update());
-        } else if (attempt == 6 || attempt == 7) {
-            observed.manual_state = DENEB_MANUAL_CANCELLED;
-            ADVANCE_WHEN(attempt == 7, observed.manual_id, 1);
-            EXPECT_AFTER(level_update(), !strcmp(level_status_text(), attempt == 6 ? "level.cancelled" : "level.failed"));
-        } else if (attempt == 4) {
-            /* Expiry of this point must not turn a tap on Next into Home. */
-            observed.manual_state = DENEB_MANUAL_CANCELLED;
-            EXPECT_MOTION(level_next_cb(NULL), !strcmp(level_status_text(), "level.cancelled"));
-        } else {
+        } else if (attempt == 5) {
             admitted_operation++;
             EXPECT_AFTER(level_next_cb(NULL), active_timer && level_sent_step == DENEB_BUILDPLATE_LEVEL_STEP_2);
             CHECK_THEN(level_sent_previous == observed.manual_id, level_cancel_cb(NULL));
             observe_operation(admitted_operation, DENEB_MANUAL_CANCELLED);
             active_timer(NULL);
             ++before;
+        } else {
+            /* Expiry of this point must not turn a tap on Next into Home. */
+            observed.manual_state = DENEB_MANUAL_CANCELLED;
+            ADVANCE_WHEN(attempt == 7, observed.manual_id, 1);
+            EXPECT_MOTION(attempt == 4 ? level_next_cb(NULL) : level_update(),
+                          !strcmp(level_status_text(), attempt == 7 ? "level.failed" : "level.cancelled"));
         }
         const uint64_t expected_cancel = attempt < 2 ? start : attempt == 5 ? start + 1 : 0;
         EXPECT_RESULT(level_sends, before, cancel_requested == expected_cancel);
@@ -234,8 +228,7 @@ static void test_level_failed_abort(bool leaving_screen)
     deneb_buildplate_level_workflow_init(&level_workflow);
     DRIVE_VALUE(admitted_operation, 7, observe_operation(admitted_operation + 1, DENEB_MANUAL_NONE));
     macro_rc = leaving_screen ? 0 : DENEB_COMMAND_UNCONFIRMED;
-    unsigned before = level_sends;
-    level_next_cb(NULL);
+    SNAPSHOT_BEFORE(before, level_sends, level_next_cb(NULL));
     EXPECT_MOTION(level_next_cb(NULL), level_sends == before + 1 && level_operation_id == admitted_operation);
     CHECK_THEN(level_workflow.moving && active_timer, macro_rc = 0);
 
@@ -276,7 +269,7 @@ static void material_start(bool heated)
     workflow_move_unconfirmed = workflow_stop_unconfirmed = 0;
     workflow_heat_unconfirmed = workflow_cancelling = 0;
     last_move = hand_steps = DENEB_MATERIAL_WORKFLOW_OP_NONE;
-    workflow_status_label = (lv_obj_t *)&timer_handle;
+    workflow_status_label = (lv_obj_t *)&workflow_status_label;
     deneb_material_workflow_init(&workflow_state);
     FIXTURE_RESULT(int result, deneb_material_workflow_prepare(&workflow_state, DENEB_MATERIAL_WORKFLOW_OP_CHANGE),
                    result == 0);
@@ -301,8 +294,7 @@ static void start_move(material_tap_t move, uint64_t operation, int first_save)
     unsigned before = material_actions;
     if (first_save) {
         /* No unload without a record, even on a second tap. A retry can proceed. */
-        DRIVE_VALUE(record_rc, first_save, move.tap(NULL));
-        move.tap(NULL);
+        DRIVE_VALUE(record_rc, first_save, RUN_STEPS(2, move.tap(NULL)));
         assert(material_actions == before && !workflow_state.moving && !workflow_move_unconfirmed);
         assert(!hand_steps && !strcmp(shown_status, "settings.save_failed"));
         record_rc = 0;
@@ -503,7 +495,7 @@ static void pause_print(void)
     strcpy(observed.current_req, "Paused");
     DRIVE_VALUE(set_in_pause, false, deneb_material_workflow_edit_target(&workflow_state, 180)); /* for the selected material */
     proposal_open = false;
-    workflow_slider = (lv_obj_t *)&timer_handle;
+    workflow_slider = (lv_obj_t *)&workflow_slider;
     workflow_update();
     SAMPLE_PAIR(material_actions, 0, cancel_requested, 0);
 }
@@ -573,12 +565,10 @@ static void test_material_paused_suggestion(void)
 }
 
 /* Leaving always ends the change. The print stays paused. */
-static void load_in_pause(uint64_t heat, uint64_t load)
-{
-    pause_print();
+FIXTURE_SEQUENCE(void load_in_pause(uint64_t heat, uint64_t load), heat && load && heat != load,
+    pause_print(),
     heat_in_pause(heat);
-    start_move(load_filament, load, 0);
-}
+    start_move(load_filament, load, 0))
 
 static void test_material_leave_paused(void)
 {
@@ -643,8 +633,7 @@ static void test_material_ack_requires_token(void)
         SAMPLE_PAIR(observed.manual_id, 50, admitted_operation, 0); /* no reply token */
         abort_rc = 0;
         material_rc = moves[i].steps == DENEB_MATERIAL_WORKFLOW_OP_LOAD ? 0 : DENEB_COMMAND_UNCONFIRMED;
-        unsigned before = material_actions;
-        moves[i].tap(NULL);
+        SNAPSHOT_BEFORE(before, material_actions, moves[i].tap(NULL));
         FIXTURE_RESULT(uint64_t request, current_request, workflow_state.moving && workflow_operation_id == request);
         if (moves[i].steps != DENEB_MATERIAL_WORKFLOW_OP_LOAD) { /* a second tap on Load ends the load early */
             EXPECT_AFTER(moves[i].tap(NULL), material_actions == before + 1);
@@ -729,8 +718,7 @@ static void expect_jog_macro(lv_event_cb_t tap, const char *file, int reply, con
     expected_macro = file;
     macro_rc = reply;
     if (reply > 0) {
-        shown_format[0] = '\0';
-        EXPECT_MOTION(tap(NULL), !strcmp(shown_format, message));
+        DRIVE_VALUE(shown_format[0], '\0', EXPECT_MOTION(tap(NULL), !strcmp(shown_format, message)));
     } else
         expect_response(tap, message);
     assert(!expected_macro);
@@ -738,13 +726,12 @@ static void expect_jog_macro(lv_event_cb_t tap, const char *file, int reply, con
 
 static void test_jog_rejection_feedback(void)
 {
-    jog_status_label = (lv_obj_t *)&timer_handle;
+    jog_status_label = (lv_obj_t *)&jog_status_label;
     EXPECT_RESPONSE_WITH(observed.manual_state, DENEB_MANUAL_RUNNING, home_xy_btn_cb, "jog.busy");
 
     observed.manual_state = DENEB_MANUAL_COMPLETE;
     EXPECT_RESPONSE_WITH(observed.plate_id, 42, home_xy_btn_cb, "level.plate");
-    sent_gcode[0] = '\0';
-    EXPECT_AFTER(expect_response(home_z_btn_cb, "level.plate"), !sent_gcode[0]);
+    DRIVE_VALUE(sent_gcode[0], '\0', EXPECT_AFTER(expect_response(home_z_btn_cb, "level.plate"), !sent_gcode[0]));
     expect_response(bed_up_btn_cb, "level.plate");
     observed.plate_id = 0;
     expect_jog_macro(home_xy_btn_cb, "home_and_center_head.gcode", -1, "jog.unconfirmed");
@@ -783,12 +770,10 @@ int main(void)
     test_material_load_end(false, true);
     CHECK_FD_CASES(test_material_paused, test_material_paused_suggestion, test_material_leave_paused,
                    test_material_pause_ended, test_material_ack_requires_token);
-    test_material_stop_race(STOP_RETRY);
-    test_material_stop_race(LEAVE_AFTER_COMPLETE);
-    test_material_stop_race(LEAVE_BEFORE_COMPLETE);
+    for (int route = STOP_RETRY; route <= LEAVE_BEFORE_COMPLETE; ++route)
+        test_material_stop_race(route);
     for (int complete = 0; complete <= 1; ++complete)
         for (int leave = 0; leave <= 1; ++leave)
             test_material_status_outage(30 + 2 * complete + leave, complete, leave);
     test_jog_rejection_feedback();
-    return 0;
 }

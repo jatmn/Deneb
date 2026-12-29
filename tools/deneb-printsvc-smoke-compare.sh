@@ -78,10 +78,10 @@ if [ "$#" -gt 0 ]; then
             exit 1
         fi
         {
-            printf '# summary_file=%s\n' "$file"
-            cat "$file"
-            printf '\n'
-        } >> "$TMP_NATIVE_EVIDENCE"
+            printf '# summary_file=%s\n' "$file" &&
+                cat < "$file" &&
+                printf '\n'
+        } >> "$TMP_NATIVE_EVIDENCE" || exit 1
     done
     NATIVE="$TMP_NATIVE_EVIDENCE"
     NATIVE_DISPLAY="$NATIVE_RESOURCE +$# evidence"
@@ -103,6 +103,20 @@ read_summary() {
             failed = 1
             exit 1
         }
+        # The recorder quotes the final command. Arguments inside those quotes
+        # are not samples. Reject duplicate counters and ambiguous trailing fields.
+        function driver_rss(line,    fields, n, i, value) {
+            sub(/[[:space:]]command="[^"]*"[[:space:]]*$/, "", line)
+            if (line ~ /(^|[[:space:]])command=("|.*[[:space:]]vmrss_kb=)/) return 0
+            n = split(line, fields)
+            for (i = 1; i <= n; i++) {
+                if (fields[i] !~ /^vmrss_kb=/) continue
+                if (value) return 0
+                value = substr(fields[i], length("vmrss_kb=") + 1)
+                if (value !~ /^[0-9]+$/ || value + 0 <= 0) return 0
+            }
+            return value + 0
+        }
         function scalar(key,    i, value) {
             for (i = 1; i <= NF; i++) {
                 if (index($i, key "=") != 1) continue
@@ -118,14 +132,22 @@ read_summary() {
             return v
         }
         { sub(/\r$/, "") }
-        / phase=firmware-proof / && !proof {
+        / phase=firmware-proof / {
             if ($0 !~ / phase=firmware-proof (.* )?rc=0 .*firmware=[A-Za-z0-9_.:-]+/) invalid("firmware-proof metadata")
             if ($0 !~ / phase=firmware-proof .*machine_type=[A-Za-z0-9_.:-]+/) invalid("firmware-proof machine type")
             positive = "([1-9][0-9]*([.][0-9]+)?|0[.][1-9][0-9]*)"
             if ($0 !~ (" phase=firmware-proof .*bed_current=" positive " .*nozzle_current=" positive))
                 invalid("ambient temperature proof")
-            identity = scalar("firmware") OFS scalar("machine_type") OFS scalar("pcb_id") OFS scalar("pcb_id_valid")
-            proof = identity OFS temperature("bed_current") OFS temperature("nozzle_current")
+            pcb = scalar("pcb_id")
+            valid = scalar("pcb_id_valid")
+            if (valid !~ /^(true|false|unknown)$/ || pcb !~ /^([0-9]+|unknown)$/ ||
+                (valid == "true" && pcb == "unknown") ||
+                /(^|[[:space:]])pcb_id=.*[[:space:]]pcb_id=/ || /(^|[[:space:]])pcb_id_valid=.*[[:space:]]pcb_id_valid=/)
+                invalid("firmware-proof PCB metadata")
+            current = scalar("firmware") OFS scalar("machine_type") OFS pcb OFS valid
+            if (proof && current != identity) invalid("conflicting firmware-proof identity")
+            identity = current
+            if (!proof) proof = identity OFS temperature("bed_current") OFS temperature("nozzle_current")
         }
         / phase=boot-sync-ready / && !boot++ { elapsed = scalar("elapsed_seconds") }
         / phase=job-throughput / && !job++ { throughput = scalar("bytes_per_second") }
@@ -134,12 +156,9 @@ read_summary() {
             if (!(sample in mem) && / mem_used_kb=/) mem[sample] = scalar("mem_used_kb")
             if (!(sample in cpu) && / cpu_total_jiffies=/) cpu[sample] = scalar("cpu_total_jiffies")
             if ($0 !~ / pid=/ || $0 !~ driver) next
-            for (i = 1; i <= NF; i++) {
-                if ($i !~ /^vmrss_kb=/) continue
-                value = substr($i, length("vmrss_kb=") + 1)
-                if (value !~ /^[0-9]+$/) invalid("driver RSS")
-                rss[sample] += value
-            }
+            value = driver_rss($0)
+            if (!value) invalid("driver RSS")
+            rss[sample] += value
         }
         END {
             if (failed) exit 1
@@ -166,16 +185,12 @@ require_counter() {
 }
 
 require_pattern() {
-    if ! grep -Eq "$2" "$1"; then
-        fail "$3"
-        return 1
-    fi
+    grep -Eq "$2" "$1" || fail "$3"
 }
 
-reject_pattern() {
-    if grep -Eq "$2" "$1"; then
-        fail "$3"
-        return 1
+reject_process() {
+    if grep -Eq "sample=[^ ]+ .*command=\"?.*$3" "$1"; then
+        fail "$2 summary contains $4 process sample"
     fi
 }
 
@@ -185,70 +200,25 @@ require_native() {
     require_pattern "$NATIVE" " phase=$1 .*$2" "native summary missing $3 evidence"
 }
 
-require_status_phase() {
-    require_pattern "$NATIVE" " phase=status-$1 .*rc=0 .*status=$2" \
-        "native summary missing scalar status evidence for $1"
-}
-
-require_printer_stop_phase() {
-    require_pattern "$NATIVE" " phase=printer-$1 .*rc=0 .*body=.*native_active:$2.*native_stop_allowed:$3" \
-        "native summary missing printer native active/stop evidence for $1"
-}
-
-require_abort_draining_phase() {
-    if grep -Eq " phase=status-$1 .*rc=0 .*status=aborting" "$NATIVE"; then
-        require_printer_stop_phase "$1" true false
-    else
-        require_status_phase "$1" idle
-        require_printer_stop_phase "$1" false false
-    fi
-}
-
-require_completion_runtime_evidence() {
-    require_native printer-job-completed 'rc=0 .*body=.*flow_inflight:0.*flow_resend:0' 'completed drained flow'
-
-    if grep -Eq ' phase=status-complete-job-running .*rc=0 .*status=printing' "$NATIVE" &&
-       grep -Eq ' phase=printer-complete-job-running .*rc=0 .*body=.*native_active:true.*native_stop_allowed:true' "$NATIVE"; then
-        return 0
-    fi
-
-    if grep -Eq ' phase=status-complete-job-running .*rc=0 .*status=idle' "$NATIVE" &&
-       grep -Eq ' phase=printer-complete-job-running .*rc=0 .*body=.*native_active:false.*native_stop_allowed:false' "$NATIVE" &&
-       grep -Eq ' phase=job-completion-wait .*elapsed=0 .*rc=0' "$NATIVE"; then
-        return 0
-    fi
-
-    fail "native summary missing completion active-running or fast-completed evidence"
-    return 1
-}
-
-require_local_job_evidence() {
-    require_native local-job-native 'kind=printsvc-cli .*rc=0' 'native local/USB job IPC smoke'
-    require_native local-job-start 'source=USB .*rc=0' 'native local/USB job source'
-    require_native local-job-accepted 'deneb_state=pre_print .*native_active=true .*native_stop_allowed=true .*source=USB .*rc=0' \
-        'native local/USB accepted stop-state'
-    require_native local-job-abort 'rc=0' 'native local/USB abort'
-    require_native local-job-aborted-state 'deneb_state=idle .*native_active=false .*native_stop_allowed=false .*rc=0' \
-        'native local/USB aborted idle-state'
-}
-
 require_safety_plan() {
     require_native "$1-safety" "kind=physical .*$2 .*rc=0" "$3 physical safety"
 }
 
-require_physical_safety_evidence() {
-    require_safety_plan heat 'axes=none .*required_home=none .*travel=bed_to_40C_nozzle_to_50C_then_cooldown' heat
-    require_safety_plan motion 'axes=Z .*required_home=Z .*travel=z_home_to_max_only' motion
-    require_safety_plan macro 'axes=(XYZ|Z) .*required_home=(XYZ|Z)' macro
-    require_safety_plan local-job 'axes=job_defined .*required_home=(z_home|home)' 'local/USB job'
-    require_safety_plan job 'axes=XYZ .*required_home=home' 'all-axis pause/resume job'
-    job_plan='axes=(job_defined|XYZ) .*required_home=(z_home|home)'
-    require_safety_plan cura-job "$job_plan" 'Cura job'
-    require_safety_plan preheat-abort "$job_plan" preheat-abort
-    require_safety_plan active-abort "$job_plan" active-abort
-    z_plan='axes=Z .*required_home=(z_home|home) .*travel=bounded_relative_Z_negative_max_96mm'
-    xyz_plan='axes=XYZ .*required_home=home .*travel=bounded_cura_style_xyz_no_heat_no_extrusion_to_completion'
-    require_safety_plan complete-job "(($z_plan)|($xyz_plan))" completion
+has_status() {
+    grep -Eq " phase=status-$1 .*rc=0 .*status=$2" "$NATIVE"
+}
+
+has_printer_stop() {
+    grep -Eq " phase=printer-$1 .*rc=0 .*body=.*native_active:$2.*native_stop_allowed:$3" "$NATIVE"
+}
+
+require_status_phase() {
+    has_status "$1" "$2" || fail "native summary missing scalar status evidence for $1"
+}
+
+require_printer_stop_phase() {
+    has_printer_stop "$1" "$2" "$3" ||
+        fail "native summary missing printer native active/stop evidence for $1"
 }
 
 compare_firmware_proof() {
@@ -311,14 +281,33 @@ require_summary "native evidence" "$NATIVE" "$NATIVE_DISPLAY"
 [ "$failures" -eq 0 ] || exit 1
 
 require_native native-driver-process 'deneb_printsvc=1 .*print_service_py=0 .*rc=0' 'deneb-printsvc process ownership'
-reject_pattern "$NATIVE" 'sample=[^ ]+ .*command="?.*print_service.py' \
-    "native summary contains stock print_service.py process sample"
+reject_process "$NATIVE" native print_service.py "stock print_service.py"
 require_native route-native-enabled 'rc=0 .*body=.*print_backend:native.*native_only_route:true' 'native-only route'
 require_native boot-sync-ready 'rc=0' 'successful boot-sync'
 require_native boot-sync-ready 'route_body=[^ ]*native_only_route:true' 'native-only boot-sync route'
 require_native boot-sync-ready 'status=(idle|printing|paused|error|offline|finished) ' 'scalar boot-sync status'
-require_physical_safety_evidence
-require_local_job_evidence
+
+require_safety_plan heat 'axes=none .*required_home=none .*travel=bed_to_40C_nozzle_to_50C_then_cooldown' heat
+require_safety_plan motion 'axes=Z .*required_home=Z .*travel=z_home_to_max_only' motion
+require_safety_plan macro 'axes=(XYZ|Z) .*required_home=(XYZ|Z)' macro
+require_safety_plan local-job 'axes=job_defined .*required_home=(z_home|home)' 'local/USB job'
+require_safety_plan job 'axes=XYZ .*required_home=home' 'all-axis pause/resume job'
+job_plan='axes=(job_defined|XYZ) .*required_home=(z_home|home)'
+require_safety_plan cura-job "$job_plan" 'Cura job'
+require_safety_plan preheat-abort "$job_plan" preheat-abort
+require_safety_plan active-abort "$job_plan" active-abort
+z_plan='axes=Z .*required_home=(z_home|home) .*travel=bounded_relative_Z_negative_max_96mm'
+xyz_plan='axes=XYZ .*required_home=home .*travel=bounded_cura_style_xyz_no_heat_no_extrusion_to_completion'
+require_safety_plan complete-job "(($z_plan)|($xyz_plan))" completion
+
+require_native local-job-native 'kind=printsvc-cli .*rc=0' 'native local/USB job IPC smoke'
+require_native local-job-start 'source=USB .*rc=0' 'native local/USB job source'
+require_native local-job-accepted 'deneb_state=pre_print .*native_active=true .*native_stop_allowed=true .*source=USB .*rc=0' \
+    'native local/USB accepted stop-state'
+require_native local-job-abort 'rc=0' 'native local/USB abort'
+require_native local-job-aborted-state 'deneb_state=idle .*native_active=false .*native_stop_allowed=false .*rc=0' \
+    'native local/USB aborted idle-state'
+
 for snapshot in job-abort-requested job-abort-draining \
     cura-job-abort-requested cura-job-abort-draining; do
     require_pattern "$NATIVE" \
@@ -335,18 +324,30 @@ require_status_phase heating heating
 for phase in job-running $other_printing_phases; do
     require_status_phase "$phase" printing
 done
-for phase in job-abort-requested cura-job-abort-requested \
-    preheat-abort-requested active-abort-requested; do
-    require_status_phase "$phase" aborting
-    require_printer_stop_phase "$phase" true false
+abort_jobs="job cura-job preheat active"
+for job in $abort_jobs; do
+    require_status_phase "$job-abort-requested" aborting
+    require_printer_stop_phase "$job-abort-requested" true false
 done
-for phase in job-abort-draining cura-job-abort-draining \
-    preheat-abort-draining active-abort-draining; do
-    require_abort_draining_phase "$phase"
+for job in $abort_jobs; do
+    phase=$job-abort-draining
+    if has_status "$phase" aborting; then
+        require_printer_stop_phase "$phase" true false
+    else
+        require_status_phase "$phase" idle
+        require_printer_stop_phase "$phase" false false
+    fi
 done
 require_status_phase job-paused paused
 require_native complete-job-fixture-check 'rc=0 .*reason=progress_command' 'non-dwell completion fixture'
-require_completion_runtime_evidence
+require_native printer-job-completed 'rc=0 .*body=.*flow_inflight:0.*flow_resend:0' 'completed drained flow'
+phase=complete-job-running
+if ! { has_status "$phase" printing && has_printer_stop "$phase" true true; } &&
+   ! { has_status "$phase" idle && has_printer_stop "$phase" false false &&
+       grep -Eq ' phase=job-completion-wait .*elapsed=0 .*rc=0' "$NATIVE"; }; then
+    fail "native summary missing completion active-running or fast-completed evidence"
+fi
+
 position=' phase=complete-job-position .*running_z=[0-9][0-9.]* .*final_z=[0-9][0-9.]* .*delta_z=[1-9][0-9.]* .*rc=0'
 require_pattern "$STOCK" "$position" "stock summary missing completion Z travel evidence"
 require_pattern "$NATIVE_RESOURCE" "$position" "native summary missing completion Z travel evidence"
@@ -356,8 +357,7 @@ for sample in initial final; do
     require_pattern "$STOCK" "sample=$sample .*pid=[0-9]+ .*command=\"?.*print_service.py" \
         "stock summary missing $sample print_service.py process evidence"
 done
-reject_pattern "$STOCK" 'sample=[^ ]+ .*command="?.*/usr/bin/deneb-printsvc' \
-    "stock summary contains native deneb-printsvc process sample"
+reject_process "$STOCK" stock /usr/bin/deneb-printsvc "native deneb-printsvc"
 require_printer_stop_phase heating false true
 for phase in job-running job-paused $other_printing_phases; do
     require_printer_stop_phase "$phase" true true

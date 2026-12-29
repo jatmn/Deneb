@@ -43,11 +43,9 @@ int __wrap_ioctl(int fd, unsigned long request, ...)
 FIXTURE_ACTION(void pin(FILE *fp, bool high), fp,
     assert(pwrite(fileno(fp), high ? "1\n" : "0\n", 2, 0) == 2))
 
-static void tick(void)
-{
-    lv_tick_inc(20);
-    DRIVE_VALUE(observed.last_update_ms, lv_tick_get(), lv_timer_handler());
-}
+FIXTURE_SEQUENCE(void tick(void), lv_display_get_default(),
+    lv_tick_inc(20),
+    DRIVE_VALUE(observed.last_update_ms, lv_tick_get(), lv_timer_handler()))
 
 static void acknowledge_link(void)
 {
@@ -64,8 +62,7 @@ static void report(int type, int code, int value)
  * configuration, including every raw value on each axis and edge clipping. */
 static void check_mapping(void)
 {
-    assert(touch_driver_init() == 0);
-    lv_indev_t *pointer = lv_indev_get_next(NULL);
+    lv_indev_t *pointer = FIXTURE_REPLY(touch_driver_init() == 0, lv_indev_get_next(NULL));
     assert(pointer && lv_indev_get_type(pointer) == LV_INDEV_TYPE_POINTER);
     for (int i = 0; i < 320; i++) {
         int raw_x = i % 240, raw_y = 319 - i;
@@ -108,11 +105,9 @@ static void tap(int i, int shift)
     EXPECT_AFTER(tick(), !view.check.down && view.check.point == i + 1);
 }
 
-static void sample_reset(bool high, int count)
-{
-    pin(button, high);
-    RUN_STEPS(count, tick());
-}
+FIXTURE_SEQUENCE(void sample_reset(bool high, int count), button && count > 0,
+    pin(button, high),
+    RUN_STEPS(count, tick()))
 
 static void pass(int shift)
 {
@@ -282,8 +277,7 @@ int main(int argc, char **argv)
 {
     /* Before any language is loaded a key is shown as it is, as on the other screens. */
     FIXTURE_RESULT(const char unloaded[], "check.reports", locale_get(unloaded) == unloaded);
-    assert(argc == 2 && !chdir(argv[1]) && !locale_init("en"));
-    light = tmpfile();
+    CHECK_THEN(argc == 2 && !chdir(argv[1]) && !locale_init("en"), light = tmpfile());
     EXPECT_AFTER(button = tmpfile(), light && button && pipe(events) == 0);
     AFTER_OK(fcntl(events[0], F_SETFL, O_NONBLOCK), pin(light, true));
     start_framebuffer();
@@ -298,5 +292,4 @@ int main(int argc, char **argv)
     lv_deinit();
     AFTER_OK(fclose(light), fclose(button));
     close_fixture_pair(events);
-    return 0;
 }

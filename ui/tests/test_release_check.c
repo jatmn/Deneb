@@ -144,5 +144,4 @@ int main(void)
     hostile_replies();
     comparisons();
     puts("release check parser tests passed");
-    return 0;
 }

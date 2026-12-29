@@ -9,7 +9,6 @@
 #include "../src/screens/screen_setup.c"
 #include "../src/screens/screen_sd_format.c"
 #include "print_profile.h"
-#include "system_language.h"
 #include "frame_light.h"
 #include "command_format.h"
 #include "settings_store.h"
@@ -79,17 +78,14 @@ INTERCEPT_CALL(int, kill, (pid_t pid, int sig), (pid, sig),
         return 0;
     })
 
-WRAP_HOST_CALL(int, fsync, int fd)
-{
+INTERCEPT_CALL(int, fsync, (int fd), (fd),
     FIXTURE_OUTPUT(struct stat st, !fstat(fd, &st));
     if (interrupt_sync && (st.st_mode & S_IFMT) == interrupt_sync)
         _exit(0); /* Lose the UI process before it can roll back the marker. */
     if (fail_sync && (st.st_mode & S_IFMT) == fail_sync) {
         DRIVE_WHEN(skip_first_sync, skip_first_sync, false, return __real_fsync(fd));
         DRIVE_VALUE(fail_sync, 0, return fail_syscall(EIO));
-    }
-    return __real_fsync(fd);
-}
+    })
 
 WRAP_RESPONSE(int, system, (const char *command STUB_UNUSED),
     FIXTURE_REPLY(0 && "image settings must not call system()", -1))
@@ -167,8 +163,7 @@ static void test_delayed_commit(void)
 {
     create_flag("delay");
     delay_exit = true;
-    alarm(8);
-    assert(deneb_settings_save("deneb.system.language", "deneb.system.language=nl") ==
+    EXPECT_AFTER(alarm(8), deneb_settings_save("deneb.system.language", "deneb.system.language=nl") ==
            DENEB_SAVE_UNCONFIRMED);
     EXPECT_AFTER(delay_exit = false, delayed > 0 && waitpid(delayed, NULL, WNOHANG) == 0);
     assert(deneb_background_action_exclusive(DENEB_SETUP_LOCK) < 0);
@@ -204,8 +199,7 @@ static void test_confirmation_race(void)
     create_flag("stall-show");
     alarm(5);
     deneb_settings_confirm_material(DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID);
-    alarm(0);
-    assert(waitpid(-1, NULL, WNOHANG) < 0 && errno == ECHILD && !unlink("stall-show"));
+    EXPECT_AFTER(alarm(0), waitpid(-1, NULL, WNOHANG) < 0 && errno == ECHILD && !unlink("stall-show"));
     assert(!deneb_print_profile_read_materials(&now) && !strcmp(now.older, PETG_GUID));
     AFTER_OK(symlink(self, "select"), deneb_settings_confirm_material(DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID));
     assert(!unlink("select") && !deneb_print_profile_read_materials(&now));
@@ -270,8 +264,7 @@ int fb_driver_init(void)
 /* The page is a column: title, text, storage choices if any, buttons. */
 static lv_obj_t *setup_page(void)
 {
-    assert(showing("setup.title"));
-    lv_obj_t *root = layout_page();
+    lv_obj_t *root = FIXTURE_REPLY(showing("setup.title"), layout_page());
     FIXTURE_RESULT(int parts, lv_obj_get_child_count(root), parts == 3 || parts == 4);
     int above = -1;
     for (int i = 0; i < parts; ++i) {
@@ -283,20 +276,17 @@ static lv_obj_t *setup_page(void)
     lv_obj_t *buttons = child_at(root, -1), *text = child_at(root, 1);
     /* Without the 8 px at the edges, the parts fill the page. */
     assert(!lv_obj_get_y(child_at(root, 0)) && lv_obj_get_y2(buttons) == UI_SCREEN_H - 16);
-    assert(!lv_obj_get_scroll_bottom(text));
-    lv_obj_t *left = child_at(buttons, 0);
+    lv_obj_t *left = FIXTURE_REPLY(!lv_obj_get_scroll_bottom(text), child_at(buttons, 0));
     FIXTURE_RESULT(lv_obj_t *right, child_at(buttons, 1), lv_obj_get_x2(left) < lv_obj_get_x(right));
     assert(lv_obj_get_width(caption_of(left)) <= lv_obj_get_width(left));
     return FIXTURE_REPLY(lv_obj_get_width(caption_of(right)) <= lv_obj_get_width(right), root);
 }
 
 /* -2 and -1 are the lower buttons, -3 is the storage choice. */
-static void click(int index, const char *text)
-{
-    lv_obj_t *root = setup_page();
+FIXTURE_SEQUENCE(void click(int index, const char *text), text,
+    lv_obj_t *root = setup_page(),
     lv_obj_t *button = index == -3 ? child_at(root, 2) : row_item(root, -1, index);
-    CHECK_THEN(label_reads(caption_of(button), text), send_click(button));
-}
+    CHECK_THEN(label_reads(caption_of(button), text), send_click(button)))
 
 FIXTURE_ACTION(void check_message(const char *text), text,
     FIXTURE_RESULT(lv_obj_t *body, caption_of(row_item(setup_page(), 1, 0)), strstr(lv_label_get_text(body), text)))
@@ -350,17 +340,13 @@ static void choose_light(bool success)
     CHECK_AND_POP(label_reads(page.label, success ? "Saved: on at 63%" : "Save failed"));
 }
 
-static void check_light_warning(light_page_t page, const char *text)
-{
-    assert(lv_color_eq(lv_obj_get_style_bg_color(page.on, 0), lv_color_hex(UI_COLOR_BTN)));
-    assert(lv_color_eq(lv_obj_get_style_bg_color(page.off, 0), lv_color_hex(UI_COLOR_BTN)));
-    assert(label_reads(page.label, text));
-}
+FIXTURE_ACTION(void check_light_warning(light_page_t page, const char *text), page.on && page.off && page.label,
+    FOR_FIXTURE_ROWS(i, buttons, (lv_obj_t *), page.on, page.off)
+        assert(lv_color_eq(lv_obj_get_style_bg_color(buttons[i], 0), lv_color_hex(UI_COLOR_BTN)));
+    assert(label_reads(page.label, text)))
 
-static void advance_light_startup(void)
-{
-    RUN_STEPS(7, advance_ui(1000));
-}
+FIXTURE_ACTION(void advance_light_startup(void), lv_display_get_default(),
+    RUN_STEPS(7, advance_ui(1000)))
 
 static void check_restored_settings(const char *nozzle_size, const char *command,
                                     int brightness, const char *status)
@@ -449,22 +435,8 @@ static void test_light_recovery(void)
     CHECK_AND_POP(!deneb_frame_light_read_saved_state(&saved) && !saved.enabled && saved.brightness == 47);
 }
 
-static void fail_retry(mode_t type)
-{
-    EXPECT_SCREEN_WITH(fail_sync, type, click(-1, "Try again"), !fail_sync && !setup_complete() && deneb_setup_active());
-}
-
-static void interrupt_retry(mode_t type)
-{
-    FIXTURE_CHILD(child) {
-        DRIVE_VALUE(interrupt_sync, type, click(-1, "Try again"));
-        _exit(1); /* Did not reach the requested sync. */
-    }
-    expect_child_exit(child, 0);
-    fresh_process("--unfinished");
-    FIXTURE_OUTPUT(struct stat st, !lstat(DENEB_SETUP_DIR "/" SETUP_MARKER, &st));
-    assert(S_ISREG(st.st_mode) && !(st.st_mode & 07777) && !setup_complete());
-}
+FIXTURE_ACTION(void fail_retry(mode_t type), !fail_sync && (type == S_IFREG || type == S_IFDIR),
+    EXPECT_SCREEN_WITH(fail_sync, type, click(-1, "Try again"), !fail_sync && !setup_complete() && deneb_setup_active()))
 
 static void review_nozzle(lv_obj_t *button, bool confirm, const char *expected)
 {
@@ -532,8 +504,17 @@ static void test_setup(void)
     EXPECT_SCREEN(click(-1, "Finish"), !setup_complete() && deneb_setup_active());
     check_message("Try again");
     AFTER_OK(close(lock), fail_retry(S_IFREG));
-    interrupt_retry(S_IFREG);
-    interrupt_retry(S_IFDIR); /* Interrupted again while repairing the first attempt. */
+    /* Interrupted first on the file, then again while repairing that attempt. */
+    FOR_FIXTURE_ROWS(i, syncs, (const mode_t), S_IFREG, S_IFDIR) {
+        FIXTURE_CHILD(child) {
+            DRIVE_VALUE(interrupt_sync, syncs[i], click(-1, "Try again"));
+            _exit(1); /* Did not reach the requested sync. */
+        }
+        expect_child_exit(child, 0);
+        fresh_process("--unfinished");
+        FIXTURE_OUTPUT(struct stat st, !lstat(DENEB_SETUP_DIR "/" SETUP_MARKER, &st));
+        assert(S_ISREG(st.st_mode) && !(st.st_mode & 07777) && !setup_complete());
+    }
     fail_retry(S_IFDIR);
     check_message("Try again");
     fresh_process("--unfinished"); /* Keep the language, repeat setup. */
@@ -610,8 +591,7 @@ static void test_invalid_marker(void)
     EXPECT_RESULT(link(path, "second-name"), 0, !setup_complete() && !save_setup());
     CHECK_AND_UNLINK("second-name", !stat(path, &st) && st.st_size == 1 && st.st_nlink == 2);
     EXPECT_RESULT(chmod(path, 0666), 0, !setup_complete() && !save_setup());
-    assert(!stat(path, &st) && st.st_size == 1);
-    assert(!chmod(path, 0600));
+    EXPECT_GIVEN(!stat(path, &st) && st.st_size == 1, !chmod(path, 0600));
 
     /* A malformed marker triggers setup. Finish must repair it so the next
      * startup can skip the wizard. Reading alone must leave it untouched. */
