@@ -49,14 +49,11 @@ void test_syslog(int level STUB_UNUSED, const char *format STUB_UNUSED, ...)
 
 /* Take the next queued warning, or with NULL check that none is left.
  * Each one carries the deneb-ui identity, PID and daemon.warning. */
-static bool logged(const char *expected)
-{
-    char line[160];
-    ssize_t n = recv(log_fd, line, sizeof(line) - 1, MSG_DONTWAIT);
-    if (!expected)
-        return n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK);
-    return n >= 0 && ui_warning_is(line, (size_t)n, expected);
-}
+FIXTURE_MEASUREMENT(bool logged(const char *expected),
+    char line[160],
+    ssize_t n = recv(log_fd, line, sizeof(line) - 1, MSG_DONTWAIT),
+    expected ? n >= 0 && ui_warning_is(line, (size_t)n, expected) :
+    n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK))
 
 /* What OpenWrt logd stores as the message: after the priority it drops a
  * 16-byte timestamp when the 16th byte is a space. */

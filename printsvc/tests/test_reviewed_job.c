@@ -149,17 +149,15 @@ FIXTURE_SEQUENCE(void long_fixture(const char *tail), tail,
     FILE *f = fixture_stream("sample.gcode", "w");
     FINISH_HANDLE(f, fprintf(f, "G1 X1\n;%.*s\n%s", (int)sizeof(padding), padding, tail) == 65534 + (int)strlen(tail)))
 
-static int finish_check(void)
-{
-    int result = 0;
+FIXTURE_MEASUREMENT(int finish_check(void),
+    int result = 0,
     while (svc.job_check) {
         result = deneb_print_service_poll_job(&svc);
         if (svc.job_check)
             usleep(1000);
     }
-    EXPECT_WHEN(result < 0, NO_JOB_STARTED());
-    return result;
-}
+    EXPECT_WHEN(result < 0, NO_JOB_STARTED()),
+    result)
 
 static void review_sample(char frame[static 512])
 {

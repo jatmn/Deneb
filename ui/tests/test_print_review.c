@@ -56,15 +56,13 @@ STUB_RESPONSE(deneb_sd_state_t, deneb_sd_inspect, (deneb_sd_info_t *info, bool e
     ready ? DENEB_SD_READY : DENEB_SD_CHANGED)
 uint64_t deneb_sd_offer_replacement(void) { return 0; }
 deneb_sd_state_t deneb_sd_accept_replacement(uint64_t token) { abort(); }
-static int card_lock(int mode)
-{
-    int fd = checked_fd(open("maintenance.lock", O_RDWR | O_CREAT | O_CLOEXEC, 0600));
+FIXTURE_MEASUREMENT(int card_lock(int mode),
+    int fd = checked_fd(open("maintenance.lock", O_RDWR | O_CREAT | O_CLOEXEC, 0600)),
     if (flock(fd, mode | LOCK_NB)) {
         close(fd);
         return -1;
-    }
-    return fd;
-}
+    },
+    fd)
 int deneb_sd_acquire_ready(deneb_sd_lease_t *lease)
 {
     lease->lock = ready ? card_lock(LOCK_SH) : -1;
@@ -424,11 +422,9 @@ static void second_tap(const char *key)
     EXPECT_SCREEN(pass(100), button(key) == target && !lv_obj_is_disabled(target));
 }
 
-static void run_timers(void)
-{
-    advance_ui(100);
-    usleep(1000);
-}
+FIXTURE_SEQUENCE(void run_timers(void), lv_display_get_default(),
+    advance_ui(100),
+    usleep(1000))
 
 static void write_job(const char *name, const char *guid, const char *nozzle, const fixture_buffer_t *png)
 {
@@ -493,10 +489,8 @@ static void start_covered(void)
 
 static bool names_start(void) { return label_reads(status_msg, starting); }
 
-static void return_to_print(bool named)
-{
-    EXPECT_AFTER(screen_mgr_pop(), showing("menu.print") && shown(starting) == named);
-}
+FIXTURE_ACTION(void return_to_print(bool named), screen_mgr_depth() > 1,
+    EXPECT_AFTER(screen_mgr_pop(), showing("menu.print") && shown(starting) == named))
 
 /* "Starting" ends with the first report of a job or of a new error, also while
  * another page covers it. It never describes a running or a later job. */
@@ -593,11 +587,9 @@ static void check_ended_start(const printer_state_t idle)
     }
 }
 
-static void wait_for_estimate(void)
-{
-    EXPECT_SCREEN(STEP_WHILE(5000, estimate_timer, run_timers()), !estimate_timer);
-    lv_obj_update_layout(lv_screen_active());
-}
+FIXTURE_SEQUENCE(void wait_for_estimate(void), lv_display_get_default(),
+    EXPECT_SCREEN(STEP_WHILE(5000, estimate_timer, run_timers()), !estimate_timer),
+    lv_obj_update_layout(lv_screen_active()))
 
 /* The mismatch page leads to Material. The file stays selected, and its next
  * review reads the material that was set there. */
@@ -632,13 +624,11 @@ static void open_print_files(const char *folder)
         click_and_wait_for_files(folder);
 }
 
-static unsigned start_from_usb(void)
-{
-    screen_mgr_replace(&screen_print);
+FIXTURE_MEASUREMENT(unsigned start_from_usb(void),
+    screen_mgr_replace(&screen_print),
     wait_for_files();
-    EXPECT_SCREEN(start_file("match.gcode"), names_start());
-    return detached;
-}
+    EXPECT_SCREEN(start_file("match.gcode"), names_start()),
+    detached)
 
 /* Leaving the page or a new listing detaches the drive, but not before the
  * service has opened the file of a direct start. */
@@ -1090,12 +1080,10 @@ static void expect_refusal(const char *reason)
     wait_for_files();
 }
 
-static void expect_deleted(const char *name)
-{
-    STEP_WHILE(5000, !showing("menu.print"), run_timers());
+FIXTURE_SEQUENCE(void expect_deleted(const char *name), name && *name,
+    STEP_WHILE(5000, !showing("menu.print"), run_timers()),
     wait_for_files();
-    assert(shown(fixture_text(128, locale_get("print.deleted_fmt"), name)) && !shown(name) && !*selected_path);
-}
+    assert(shown(fixture_text(128, locale_get("print.deleted_fmt"), name)) && !shown(name) && !*selected_path))
 
 static void ask_to_delete_last(char *last, size_t size)
 {

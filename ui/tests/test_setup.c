@@ -283,12 +283,10 @@ static lv_obj_t *setup_page(void)
 }
 
 /* -2 and -1 are the lower buttons, -3 is the storage choice. */
-static void click(int index, const char *text)
-{
-    lv_obj_t *root = setup_page();
+FIXTURE_SEQUENCE(void click(int index, const char *text), text,
+    lv_obj_t *root = setup_page(),
     lv_obj_t *button = index == -3 ? child_at(root, 2) : row_item(root, -1, index);
-    CHECK_THEN(label_reads(caption_of(button), text), send_click(button));
-}
+    CHECK_THEN(label_reads(caption_of(button), text), send_click(button)))
 
 FIXTURE_ACTION(void check_message(const char *text), text,
     FIXTURE_RESULT(lv_obj_t *body, caption_of(row_item(setup_page(), 1, 0)), strstr(lv_label_get_text(body), text)))
@@ -347,10 +345,8 @@ FIXTURE_ACTION(void check_light_warning(light_page_t page, const char *text), pa
         assert(lv_color_eq(lv_obj_get_style_bg_color(buttons[i], 0), lv_color_hex(UI_COLOR_BTN)));
     assert(label_reads(page.label, text)))
 
-static void advance_light_startup(void)
-{
-    RUN_STEPS(7, advance_ui(1000));
-}
+FIXTURE_ACTION(void advance_light_startup(void), lv_display_get_default(),
+    RUN_STEPS(7, advance_ui(1000)))
 
 static void check_restored_settings(const char *nozzle_size, const char *command,
                                     int brightness, const char *status)

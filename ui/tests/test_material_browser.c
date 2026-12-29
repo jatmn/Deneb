@@ -52,13 +52,11 @@ bool deneb_sd_lease_current(const deneb_sd_lease_t *lease)
 STUB_CALLBACK(deneb_sd_release, (deneb_sd_lease_t *lease), lease && leases && !close(lease->volume),
     INPUT_STEP(leases, leases - 1, lease->volume = -1))
 
-static bool browser_current(const deneb_material_record_t *entry)
-{
-    deneb_sd_lease_t lease = DENEB_SD_LEASE_INIT;
+FIXTURE_MEASUREMENT(bool browser_current(const deneb_material_record_t *entry),
+    deneb_sd_lease_t lease = DENEB_SD_LEASE_INIT,
     bool stale;
-    DIR *dir = browser_pin(entry, &lease, &stale);
-    return dir && deneb_material_catalog_finish(dir, &lease);
-}
+    DIR *dir = browser_pin(entry, &lease, &stale),
+    dir && deneb_material_catalog_finish(dir, &lease))
 
 FIXTURE_MEASUREMENT(unsigned find_brand(const material_browser_t *b, const char *brand),
     unsigned i = 0,
@@ -98,6 +96,10 @@ static void clear_profiles(void)
     assert(!closedir(dir) && !rmdir("profiles"));
 }
 
+#define EXPECT_FRESH_BROWSER(browser, check) \
+    material_browser_t browser = {0}; \
+    EXPECT_AFTER(browser_load(&browser), check)
+
 static void test_material_identity(void)
 {
     const char *upper = "AAAAAAAA-0000-0000-0000-000000000001";
@@ -114,8 +116,7 @@ static void test_material_identity(void)
     assert(!strcmp(response, "[{\"guid\":\"" DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID
         "\",\"version\":99},{\"guid\":\"aaaaaaaa-0000-0000-0000-000000000001\",\"version\":7}]"));
     CHECK_THEN(size == strlen(response), free(response));
-    material_browser_t b = {0};
-    EXPECT_AFTER(browser_load(&b), b.count == deneb_print_profile_material_choice_count() + 1);
+    EXPECT_FRESH_BROWSER(b, b.count == deneb_print_profile_material_choice_count() + 1);
     FIXTURE_RESULT(unsigned sample, find_brand(&b, "Sample"), browser_current(&b.entries[sample]));
     deneb_material_record_t details;
     deneb_print_profile_material_details(upper, &details);
@@ -155,8 +156,7 @@ static void test_print_temperature(void)
     assert(deneb_print_profile_material_print_temp(imported) == 245);
     assert(deneb_print_profile_material_print_temp("3EE70A86-77D8-4B87-8005-E4A1BC57D2CE") == 210);
     /* Set Material compares both kinds to keep the hotter one recorded. */
-    material_browser_t b = {0};
-    EXPECT_AFTER(browser_load(&b), browser_print_temp(&b, "AAAAAAAA-0000-0000-0000-000000000001") == 245);
+    EXPECT_FRESH_BROWSER(b, browser_print_temp(&b, "AAAAAAAA-0000-0000-0000-000000000001") == 245);
     assert(browser_print_temp(&b, "3EE70A86-77D8-4B87-8005-E4A1BC57D2CE") == 210);
     CHECK_THEN(browser_print_temp(&b, id) == INT_MAX && !leases, browser_clear(&b));
     int writer = hold_exclusive(open("profiles", O_DIRECTORY | O_RDONLY));
@@ -510,8 +510,7 @@ static void test_grouping_and_order(void)
     label_row(6, "Beta", "PLA", "Green");
     label_row(7, "Acme", "PETG", "Blue");
     label_row(8, "Acme", "ABS", "black");
-    material_browser_t b = {0};
-    EXPECT_AFTER(browser_load(&b), !b.unavailable && !b.limited && !b.low_memory && !leases);
+    EXPECT_FRESH_BROWSER(b, !b.unavailable && !b.limited && !b.low_memory && !leases);
     assert(b.count == deneb_print_profile_material_choice_count() + 9);
     EXPECT_RANGE(unsigned, i, 1, b.count, compare_material(&b.entries[i - 1], &b.entries[i]) < 0);
     expect_rows(&b, NULL, 6, (const char *const[]){"Acme", "acme", "Beta", "Generic", "Ultimaker", "zeta"});
@@ -606,8 +605,7 @@ static void test_incomplete_names(void)
     label_row(0xaa, "Acme", "PLA", "Blue");
     put("profiles/000000AA-0000-0000-0000-00000000000B.json",
                   "{\"guid\":\"000000AA-0000-0000-0000-00000000000B\",\"version\":2}");
-    material_browser_t b = {0};
-    EXPECT_AFTER(browser_load(&b), !b.unavailable && !b.limited && !leases);
+    EXPECT_FRESH_BROWSER(b, !b.unavailable && !b.limited && !leases);
     assert(b.count == deneb_print_profile_material_choice_count() + 1);
     expect_rows(&b, NULL, 3, (const char *const[]){"Acme", "Generic", "Ultimaker"});
     expect_rows(&b, "Acme", 1, (const char *const[]){"PLA"});
@@ -623,8 +621,7 @@ static void test_many_profiles(void)
     for (unsigned i = 0; i < 40 * 3; ++i)
         label_row(i, fixture_text(16, "Brand%02u", 39 - i / 3), i % 3 == 2 ? "PLA" : "ABS",
                   fixture_text(16, "Color%u", i % 3));
-    material_browser_t b = {0};
-    EXPECT_AFTER(browser_load(&b), !b.limited && b.count == deneb_print_profile_material_choice_count() + 120);
+    EXPECT_FRESH_BROWSER(b, !b.limited && b.count == deneb_print_profile_material_choice_count() + 120);
     FIXTURE_RESULT(material_page_t page, browser_page(&b), page.pages == 3 && page.count == MATERIAL_PAGE_SIZE);
     EXPECT_INPUT(b.page[0], 2, page = browser_page(&b), page.count == 42 - 2 * MATERIAL_PAGE_SIZE);
     assert(!strcmp(browser_row(&b, page.rows[page.count - 1]), "Ultimaker"));

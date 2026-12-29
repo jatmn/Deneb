@@ -97,21 +97,16 @@ static bool fake_word(const char *line, char letter, double *value)
     DRIVE_VALUE(*value, fake_number(p + 1), return true);
 }
 
-static void fake_arrive(fake_connect_t *f)
-{
-    f->moving = false;
+FIXTURE_SEQUENCE(void fake_arrive(fake_connect_t *f), f && isfinite(f->slack),
+    f->moving = false,
     for (int i = FAKE_X; i <= FAKE_Z; ++i)
-        f->steps[i] = f->goal[i] + (i == FAKE_X ? f->slack : i == FAKE_Y ? -f->slack : 0);
-}
+        f->steps[i] = f->goal[i] + (i == FAKE_X ? f->slack : i == FAKE_Y ? -f->slack : 0))
 
 /* It stops itself. The moves in the planner still end. */
-static void fake_halt(fake_connect_t *f)
-{
-    if (f->moving)
-        fake_arrive(f);
+FIXTURE_ACTION(void fake_halt(fake_connect_t *f), f,
+    STEP_WHEN(f->moving, fake_arrive(f));
     f->stopped = true;
-    f->target[FAKE_NOZZLE] = f->target[FAKE_BED] = 0;
-}
+    f->target[FAKE_NOZZLE] = f->target[FAKE_BED] = 0)
 
 /* From then on it moves nothing and does not say so. Only the position follows the
  * commands. G28 does not find the end of an axis, and leaves it at 0. */
@@ -457,18 +452,14 @@ static void fake_restart(fake_connect_t *f)
 }
 
 /* Heaters that work: the readings reach their targets at once. */
-static void fake_heat(fake_connect_t *f)
-{
+FIXTURE_ACTION(void fake_heat(fake_connect_t *f), f,
     for (int i = 0; i < 2; ++i)
-        SAMPLE_WHEN(f->target[i] > 0 && !f->stopped, f->current[i], f->target[i]);
-}
+        SAMPLE_WHEN(f->target[i] > 0 && !f->stopped, f->current[i], f->target[i]))
 
-static size_t fake_find(const fake_connect_t *f, size_t from, const char *command)
-{
+FIXTURE_READING(size_t fake_find(const fake_connect_t *f, size_t from, const char *command),
     while (from < f->count && strcmp(f->log[from], command))
-        ++from;
-    return from;
-}
+        ++from,
+    from)
 
 FIXTURE_PROBE(bool fake_sent(const fake_connect_t *f, const char *command),
     fake_find(f, 0, command) < f->count)
@@ -489,13 +480,11 @@ static void fake_observe(const deneb_print_service_t *svc, deneb_backend_status_
 /* What UCI reports about material left in the nozzle. Empty means the
  * selected material counts as loaded. */
 #define FAKE_UNREADABLE "unreadable"
-static void fake_settings(const char *older)
-{
+FIXTURE_SEQUENCE(void fake_settings(const char *older), older,
     put_format("uci", "w", "#!/bin/sh\n[ \"$2\" != show ] || echo \""
                            DENEB_PROFILE_NOZZLE_MATERIAL_KEY "='%s'\"\nexit %d\n",
-               older, !strcmp(older, FAKE_UNREADABLE));
-    assert(!chmod("uci", 0700));
-}
+               older, !strcmp(older, FAKE_UNREADABLE)),
+    assert(!chmod("uci", 0700)))
 
 /* A single service and peer own the link for each scenario. Never replace
  * a running pair, even when a simulated fault interrupted the last turn. */

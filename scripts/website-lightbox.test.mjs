@@ -275,9 +275,12 @@ function buildNetForm(body, kind) {
     assert.equal(status.classList.contains('is-error'), true);
     assert.match(status.textContent, reason, name);
   }
-  function expectOutput(checks) {
+  function expectOutput(checks, level = '') {
     for (const [text, present] of Object.entries(checks))
       assert.equal(output.textContent.includes(text), present, text);
+    assert.equal(copyBtn.disabled, level === 'error');
+    assert.equal(status.hidden, !level);
+    if (level) assert.equal(status.classList.contains('is-' + level), true);
   }
   return { presets, fields, copyBtn, dlBtn, output, preview, status, edit, expectDownload, expectBlocked, expectOutput };
 }
@@ -493,8 +496,7 @@ test('wifi builder blocks blank SSID, omits static-only fields in DHCP mode, and
 
   // Clearing SSID disables export and avoids emitting an invalid config without ssid=.
   f.expectBlocked('ssid', '   ', /SSID is required/);
-  f.expectOutput({ 'password=': false });
-  assert.equal(f.status.hidden, false);
+  f.expectOutput({ 'password=': false }, 'error');
   assert.equal(f.presets.wpa2.classList.contains('is-active'), false);
   assert.equal(f.presets.wpa2.getAttribute('aria-pressed'), 'false');
 
@@ -503,16 +505,12 @@ test('wifi builder blocks blank SSID, omits static-only fields in DHCP mode, and
 
   // Restore SSID, enter custom DNS without static IP -> omitted with DHCP warning.
   f.edit('dns', '1.1.1.1', { ssid: 'WorkshopNet' });
-  assert.equal(f.copyBtn.disabled, false);
-  f.expectOutput({ 'ssid=WorkshopNet': true, 'dns=': false });
-  assert.equal(f.status.hidden, false);
-  assert.equal(f.status.classList.contains('is-warn'), true);
+  f.expectOutput({ 'ssid=WorkshopNet': true, 'dns=': false }, 'warn');
 
   // Static preset sets active button and includes DNS; subsequent edit clears preset indicator.
   f.presets.static.click();
   assert.equal(f.presets.static.classList.contains('is-active'), true);
   f.expectOutput({ 'ip=10.0.0.50': true, 'dns=10.0.0.1 8.8.8.8': true });
-  assert.equal(f.status.hidden, true);
 
   f.edit('hostname', 'CustomPrinter');
   assert.equal(f.presets.static.classList.contains('is-active'), false);
@@ -523,9 +521,7 @@ test('ethernet builder omits DNS/netmask/gateway when IP is cleared and supports
   const { eth: f } = networkForms(['eth']);
 
   f.edit('ip', '');
-  assert.equal(f.copyBtn.disabled, false);
-  f.expectOutput({ 'dns=': false, 'netmask=': false, 'gateway=': false });
-  assert.equal(f.status.classList.contains('is-warn'), true);
+  f.expectOutput({ 'dns=': false, 'netmask=': false, 'gateway=': false }, 'warn');
 
   f.presets.dhcp.click();
   assert.equal(f.output.textContent, '# Omit ip= to reset Ethernet to DHCP\n');

@@ -93,15 +93,13 @@ static inline void tar_checksum(unsigned char *header, unsigned error)
 }
 
 /* Independent bitwise CRC-32, so the classifier's table is checked too. */
-static inline uint32_t crc32_ieee(const unsigned char *p, size_t length)
-{
-    uint32_t crc = 0xffffffffU;
+FIXTURE_MEASUREMENT(inline uint32_t crc32_ieee(const unsigned char *p, size_t length),
+    uint32_t crc = 0xffffffffU,
     for (size_t i = 0; i < length; ++i) {
         crc ^= p[i];
         RUN_STEPS(8, crc = crc >> 1 ^ (crc & 1 ? 0xedb88320U : 0));
-    }
-    return crc ^ 0xffffffffU;
-}
+    },
+    crc ^ 0xffffffffU)
 
 FIXTURE_ACTION(inline void append_text(fixture_buffer_t *b, const char *text), b && text,
     append_bytes(b, text, strlen(text)))

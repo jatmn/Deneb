@@ -184,16 +184,15 @@ static void test_command_parse(void)
 #define EXPECT_TEXT(out, expected, writer, ...) \
     EXPECT_TEXT_RESULT(out, 0, expected, writer(__VA_ARGS__, TEXT_BUFFER(out)))
 
-static void expect_frame_plan(char (*frame)[1024], deneb_command_frame_plan_t *plan,
-                              const char *verb, const char *args, const char *expected, const char *path)
-{
-    int n = deneb_command_plan_frame(verb, args, TEXT_BUFFER(*frame), plan);
+FIXTURE_SEQUENCE(void expect_frame_plan(char (*frame)[1024], deneb_command_frame_plan_t *plan,
+                                        const char *verb, const char *args, const char *expected, const char *path),
+    frame && verb && expected,
+    int n = deneb_command_plan_frame(verb, args, TEXT_BUFFER(*frame), plan),
     EXPECT_WRITTEN(*frame, expected, n);
     if (plan) {
         CHECK_FIXTURE(plan->len == n && !!plan->has_job_path == !!path, "frame plan", expected);
         EXPECT_WHEN(path, !strcmp(plan->job_path, path));
-    }
-}
+    })
 
 static void test_command_format_round_trip(void)
 {
@@ -991,13 +990,11 @@ static void test_job_control_policy(void)
 
 }
 
-static int open_test_stream(deneb_print_service_t *svc, const char *path)
-{
-    deneb_status_init(&svc->status);
+FIXTURE_MEASUREMENT(int open_test_stream(deneb_print_service_t *svc, const char *path),
+    deneb_status_init(&svc->status),
     deneb_flow_init(&svc->flow);
-    deneb_heater_wait_init(&svc->heater_wait);
-    return deneb_gcode_stream_open(&svc->job_stream, path);
-}
+    deneb_heater_wait_init(&svc->heater_wait),
+    deneb_gcode_stream_open(&svc->job_stream, path))
 
 static void start_test_stream(deneb_print_service_t *svc, const char *path,
                               const char *uuid, bool serial)
@@ -1138,14 +1135,12 @@ static void test_job_streamer_policy(void)
 #undef EXPECT_STREAM
 }
 
-static void pad_fixture(FILE *file, int byte, size_t count)
-{
-    FIXTURE_BYTES(char, block, 4096, byte);
+FIXTURE_SEQUENCE(void pad_fixture(FILE *file, int byte, size_t count), file && byte >= 0 && byte <= UCHAR_MAX,
+    FIXTURE_BYTES(char, block, 4096, byte),
     while (count) {
         size_t n = count < sizeof(block) ? count : sizeof(block);
         CHECK_THEN(fwrite(block, 1, n, file) == n, count -= n);
-    }
-}
+    })
 
 FIXTURE_SEQUENCE(void write_padded_fixture(const char *path, const char *prefix,
         int padding, size_t count, const char *suffix), path && prefix && suffix,
@@ -3885,14 +3880,13 @@ FIXTURE_SEQUENCE(void expect_volume_result(const char *path, const char *failure
     int rc = deneb_print_job_file_validate_build_volume_path(path, TEXT_BUFFER(error));
     assert(failure ? rc != 0 && strstr(error, failure) : rc == 0 && !*error))
 
-static void expect_split_bound(size_t row, const char *path, deneb_print_job_file_metadata_t *meta,
-                               size_t padding, int spaces, const char *key, const char *tail,
-                               unsigned bit, const float *field, bool exponent)
-{
-    ASSERT_ROW(row, load_padded_header(path, meta, padding, key, spaces, tail) == 0);
+FIXTURE_SEQUENCE(void expect_split_bound(size_t row, const char *path, deneb_print_job_file_metadata_t *meta,
+                                         size_t padding, int spaces, const char *key, const char *tail,
+                                         unsigned bit, const float *field, bool exponent),
+    path && meta && key && tail && field && bit < sizeof(unsigned) * CHAR_BIT,
+    ASSERT_ROW(row, load_padded_header(path, meta, padding, key, spaces, tail) == 0),
     EXPECT_ROW(row, meta->has_bounds && !meta->bounds_invalid, meta->bounds_field_mask == (1u << bit));
-    ASSERT_ROW(row, exponent ? *field > 1.79f && *field < 1.81f : *field == 180.5f);
-}
+    ASSERT_ROW(row, exponent ? *field > 1.79f && *field < 1.81f : *field == 180.5f))
 
 static void test_print_job_file_metadata(void)
 {

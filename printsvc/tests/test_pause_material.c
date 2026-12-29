@@ -323,13 +323,10 @@ static void test_refused(void)
 
 typedef enum { OPENING, HEATING, WAITING, UNLOADING, LOADING, CLOSING, MOMENTS } moment_t;
 
-static void start_parked(int target)
-{
-    start(JOB);
+FIXTURE_SEQUENCE(void start_parked(int target), target >= 0,
+    start(JOB),
     park_after("G1 X110 E10");
-    if (target)
-        heat(target);
-}
+    STEP_WHEN(target, heat(target)))
 
 /* Pause, and go on to this moment of a change. */
 static void reach(moment_t moment)

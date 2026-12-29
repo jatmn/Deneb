@@ -43,11 +43,9 @@ int __wrap_ioctl(int fd, unsigned long request, ...)
 FIXTURE_ACTION(void pin(FILE *fp, bool high), fp,
     assert(pwrite(fileno(fp), high ? "1\n" : "0\n", 2, 0) == 2))
 
-static void tick(void)
-{
-    lv_tick_inc(20);
-    DRIVE_VALUE(observed.last_update_ms, lv_tick_get(), lv_timer_handler());
-}
+FIXTURE_SEQUENCE(void tick(void), lv_display_get_default(),
+    lv_tick_inc(20),
+    DRIVE_VALUE(observed.last_update_ms, lv_tick_get(), lv_timer_handler()))
 
 static void acknowledge_link(void)
 {

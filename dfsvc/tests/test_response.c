@@ -239,13 +239,11 @@ static int fixture_ssl_write(mbedtls_ssl_context *ssl STUB_UNUSED, const unsigne
     return (int)count;
 }
 
-static psa_status_t fixture_generate_random(uint8_t *out, size_t len)
-{
-    CHECK_THEN(len == 4, ++masks);
+FIXTURE_MEASUREMENT(psa_status_t fixture_generate_random(uint8_t *out, size_t len),
+    CHECK_THEN(len == 4, ++masks),
     for (size_t i = 0; i < len; i++)
-        out[i] = (uint8_t)(17 * masks + 41 * i);
-    return PSA_SUCCESS;
-}
+        out[i] = (uint8_t)(17 * masks + 41 * i),
+    PSA_SUCCESS)
 
 #ifdef DENEB_IMAGE_STORAGE
 static void test_transfer_lifetime(void)

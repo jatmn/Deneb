@@ -35,13 +35,11 @@ static int test_fclose(FILE *fp)
     return EOF;
 }
 
-static int test_zmq_poll(zmq_pollitem_t *items, int nitems, long timeout)
-{
+FIXTURE_READING(int test_zmq_poll(zmq_pollitem_t *items, int nitems, long timeout),
     if (g_stop_ptr) {
         COUNT_EVENT(g_long_poll_calls, DRIVE_PAIR(g_last_poll_timeout, timeout, *g_stop_ptr, 1, return 0));
-    }
-    return zmq_poll(items, nitems, timeout);
-}
+    },
+    zmq_poll(items, nitems, timeout))
 
 #define DF_STATUS_FILE g_test_status_file
 #define fclose test_fclose

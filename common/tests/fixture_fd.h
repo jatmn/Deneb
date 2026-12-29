@@ -26,24 +26,20 @@ FIXTURE_ACTION(inline void write_exact(int fd, const void *data, size_t len), da
 
 /* The loop body may leave errno set. Only a clean end of directory
  * finishes a scan. The name is borrowed until the next read or close. */
-static inline const char *next_fixture_name(DIR *dir)
-{
+FIXTURE_MEASUREMENT(inline const char *next_fixture_name(DIR *dir),
     errno = 0;
-    struct dirent *entry = readdir(dir);
-    FAIL_FIXTURE_IF(!entry && errno, "reading directory fd %d: %s\n", dirfd(dir), strerror(errno));
-    return entry ? entry->d_name : NULL;
-}
+    struct dirent *entry = readdir(dir),
+    FAIL_FIXTURE_IF(!entry && errno, "reading directory fd %d: %s\n", dirfd(dir), strerror(errno)),
+    entry ? entry->d_name : NULL)
 
 /* The scan itself holds a descriptor. Only the absolute resource report
  * subtracts it. Leak checks compare samples taken in the same way. */
-static inline unsigned count_fd_entries(bool include_dot_entries)
-{
-    FIXTURE_RESULT(DIR *dir, opendir("/proc/self/fd"), dir);
+FIXTURE_MEASUREMENT(inline unsigned count_fd_entries(bool include_dot_entries),
+    FIXTURE_RESULT(DIR *dir, opendir("/proc/self/fd"), dir),
     unsigned count = 0;
     for (const char *name; (name = next_fixture_name(dir));)
-        ADVANCE_WHEN(include_dot_entries || name[0] != '.', count, 1);
-    return FIXTURE_REPLY(!closedir(dir), count);
-}
+        ADVANCE_WHEN(include_dot_entries || name[0] != '.', count, 1),
+    FIXTURE_REPLY(!closedir(dir), count))
 
 FIXTURE_ACTION(inline void put_at(int dir, const char *name, const char *text),
     (dir == AT_FDCWD || dir >= 0) && name && text,

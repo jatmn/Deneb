@@ -76,9 +76,7 @@ static void check_warning_and_disabled(void)
     lv_color_t red = lv_obj_get_style_text_color(dialog.warning, LV_PART_MAIN);
     assert(lv_color_to_u32(red) == lv_color_to_u32(lv_color_hex(UI_COLOR_DANGER)));
     FIXTURE_RESULT(const char *scope, lv_label_get_text(dialog.warning), !strcmp(scope, locale_get("format.scope")));
-    for (const char *word = "Print files\0print history\0material catalog\0logs\0other files\0";
-         *word; word += strlen(word) + 1)
-        assert(strstr(scope, word));
+    EXPECT_FRAGMENTS(scope, "Print files", "print history", "material catalog", "logs", "other files");
     CHECK_THEN(status_is("format.disabled") && !confirm_enabled() && !offers, EXPECT_CLICK(dialog.confirm, !formats));
     close_prompt_screen();
     supported = true;
@@ -95,16 +93,14 @@ static void check_cancel(void)
 /* Let a worker finish without running the display refresh callback. */
 static void finish_offer(void)
 {
+    bool done = false;
     hold_offer = false;
-    for (int i = 0; i < 2000; ++i) {
-        pthread_mutex_lock(&mutex);
-        bool done = work.job == OFFER && work.done;
-        pthread_mutex_unlock(&mutex);
-        if (done)
-            return;
-        usleep(1000);
-    }
-    assert(0 && "offer worker did not finish");
+    STEP_WHILE(2000, !done, {
+        WITH_FIXTURE_LOCK(mutex, done = work.job == OFFER && work.done);
+        if (!done)
+            usleep(1000);
+    });
+    assert(done && "offer worker did not finish");
 }
 
 static void check_late_offer(void)
@@ -136,14 +132,12 @@ static void check_late_offer(void)
  * shared card lock refuses before the owner is called. */
 static void check_busy(void)
 {
-    int before = offers;
-    printing = true;
-    EXPECT_OPEN(screen_sd_format, status_is("format.unavailable") && !confirm_enabled() && offers == before);
-    close_prompt_screen();
-    printing = false;
-
     for (size_t i = 0; i < sizeof(busy_states) / sizeof(busy_states[0]); ++i) {
-        open_offer();
+        SNAPSHOT_BEFORE(before, offers, *busy_states[i] = true);
+        EXPECT_OPEN(screen_sd_format, status_is("format.unavailable") && !confirm_enabled() && offers == before);
+        close_prompt_screen();
+
+        DRIVE_VALUE(*busy_states[i], false, open_offer());
         *busy_states[i] = true;
         EXPECT_CLICK(dialog.confirm, status_is("format.unavailable") && !confirm_enabled() && !formats);
         /* The capacity preview stays visible when a busy printer invalidates the offer. */

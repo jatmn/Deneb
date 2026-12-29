@@ -31,15 +31,13 @@ static const struct sample {
 
 /* Replace omitted geometry and settings with comments, including records
  * longer than the command buffer. Never store a complete printer program. */
-static void pad_to(FILE *f, long offset)
-{
-    long gap = offset - ftell(f);
+FIXTURE_SEQUENCE(void pad_to(FILE *f, long offset), f && offset >= 0,
+    long gap = offset - ftell(f),
     while (gap > 0) {
         FIXTURE_RESULT(int n, gap > 1200 ? 1000 : (int)gap, n >= 2 && fprintf(f, ";%*s\n", n - 2, "") == n);
         gap -= n;
     }
-    assert(ftell(f) == offset);
-}
+    assert(ftell(f) == offset))
 
 static void replay(const struct sample *sample, bool refuse)
 {

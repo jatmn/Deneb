@@ -212,12 +212,9 @@ static const char abs_guid[] = "60636bb4-518f-42e7-8237-fe77b194ebe0";
  * no other. */
 static const char imported_guid[] = "22222222-0000-0000-0000-000000000001";
 static const char imported_name[] = "Imported brand with a long name, a type and at the end its color";
-WRAP_HOST_CALL(int, deneb_print_profile_material_full_name, const char *guid, char *out, size_t size)
-{
-    if (strcmp(guid, imported_guid))
-        return __real_deneb_print_profile_material_full_name(guid, out, size);
-    return FIXTURE_REPLY((size_t)snprintf(out, size, "%s", imported_name) < size, 0);
-}
+WRAP_RESPONSE(int, deneb_print_profile_material_full_name, (const char *guid, char *out, size_t size),
+    strcmp(guid, imported_guid) ? __real_deneb_print_profile_material_full_name(guid, out, size) :
+    FIXTURE_REPLY((size_t)snprintf(out, size, "%s", imported_name) < size, 0))
 
 static int imported_temp;
 static atomic_int card_busy; /* reads that will still find the card in use */
@@ -654,11 +651,9 @@ STUB_RESPONSE(int, backend_send_pending_instruction,
     (const deneb_pending_job_file_t *shown, const char *instruction),
     deneb_pending_job_dispatch_conflict(shown, instruction, &dispatch))
 
-static void pump_timers(void)
-{
-    finish_lookups();
-    advance_ui(50);
-}
+FIXTURE_SEQUENCE(void pump_timers(void), lv_display_get_default(),
+    finish_lookups(),
+    advance_ui(50))
 
 FIXTURE_SEQUENCE(void open_conflict(const char *type, const char *loaded, const char *target),
     type && loaded && target,

@@ -101,11 +101,9 @@ static void assert_untouched(void)
 }
 
 #ifndef DENEB_RESET_CONTROLLER_FIXTURE
-static void cancel_disabled_reset(void)
-{
-    CHECK_THEN(label_reads(dialog.status, locale_get("reset.disabled")), EXPECT_CLICK(dialog.confirm, dialog.lock < 0));
-    send_click(dialog.cancel);
-}
+FIXTURE_SEQUENCE(void cancel_disabled_reset(void), dialog.confirm && dialog.cancel,
+    CHECK_THEN(label_reads(dialog.status, locale_get("reset.disabled")), EXPECT_CLICK(dialog.confirm, dialog.lock < 0)),
+    send_click(dialog.cancel))
 
 /* Every image today: the prompt has no executor, a hold opens the same
  * disabled prompt, and the steps built without a controller command refuse. */

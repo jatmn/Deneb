@@ -26,13 +26,11 @@ static void read_point(lv_indev_t *device STUB_UNUSED, lv_indev_data_t *data)
     data->state = pressed ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
 }
 
-static void flush(lv_display_t *display, const lv_area_t *area, uint8_t *pixels)
-{
+FIXTURE_ACTION(void flush(lv_display_t *display, const lv_area_t *area, uint8_t *pixels), display && area && pixels,
     if (!area->x1 && !area->y1) {
         COUNT_EVENT(frames, memcpy(&pixel, pixels, sizeof(pixel)));
     }
-    lv_display_flush_ready(display);
-}
+    lv_display_flush_ready(display))
 
 FIXTURE_MEASUREMENT(uint16_t advance(uint32_t ms),
     advance_ui(ms),

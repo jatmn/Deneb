@@ -22,18 +22,15 @@ mkdir -p \
 printf 'png' > "${repo}/docs/touchscreen-screens/home.png"
 printf 'jpg' > "${repo}/assets/branding/banner.jpg"
 
-printf '# Hub\n' > "${site}/content/_index.md"
-printf '# Docs\n[ok](/docs/ok/)\n' > "${site}/content/docs/_index.md"
-printf '# Ok\n' > "${site}/content/docs/ok.md"
-
-# Change one page for this check, then restore the shared three-page site.
+# Start each probe from the same three-page site.
 args=(--root "$site")
 check() {
-    local expected="$1" label="$2" file previous actual=pass
+    local expected="$1" label="$2" actual=pass
+    printf '# Hub\n' > "${site}/content/_index.md"
+    printf '# Docs\n[ok](/docs/ok/)\n' > "${site}/content/docs/_index.md"
+    printf '# Ok\n' > "${site}/content/docs/ok.md"
     if (($# > 2)); then
-        file="$site/content/$3"
-        previous=$(<"$file")
-        printf '%s\n' "$4" > "$file"
+        printf '%s\n' "$4" > "$site/content/$3"
     fi
     if [[ "$expected" == failure ]]; then
         bash "$checker" "${args[@]}" >/dev/null || actual=failure
@@ -43,9 +40,6 @@ check() {
     if [[ "$actual" != "$expected" ]]; then
         printf 'expected %s: %s\n' "$expected" "$label" >&2
         exit 1
-    fi
-    if (($# > 2)); then
-        printf '%s\n' "$previous" > "$file"
     fi
 }
 

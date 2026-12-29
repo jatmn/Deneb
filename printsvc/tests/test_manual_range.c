@@ -88,12 +88,10 @@ static bool at_position(double x, double y, double z)
 }
 
 /* These homing commands and no others went out since then. */
-static void expect_homing(size_t from, const char *const *lines)
-{
+FIXTURE_ACTION(void expect_homing(size_t from, const char *const *lines), lines && from <= f.count,
     for (; from < f.count; ++from)
         REQUIRE_BEFORE_IF(!strncmp(f.log[from], "G28", 3), *lines && !strcmp(f.log[from], *lines), ++lines);
-    assert(!*lines);
-}
+    assert(!*lines))
 #define HOMED(from, ...) expect_homing(from, (const char *const[]){__VA_ARGS__, NULL})
 #define NOT_HOMED(from) expect_homing(from, (const char *const[]){NULL})
 

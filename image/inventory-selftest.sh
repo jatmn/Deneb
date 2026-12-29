@@ -334,7 +334,7 @@ reject_new() {
 }
 # Reseal before content checks, never between a checksum fault and its rejection.
 with_checksums() {
-    (cd build && rm -f SHA256SUMS && sha256sum -- * > ../sums && mv ../sums SHA256SUMS)
+    (cd build && rm -f SHA256SUMS && sha256sum -- * > SHA256SUMS)
     "$@"
 }
 # Every independent metadata fault starts with the default RAM profile.

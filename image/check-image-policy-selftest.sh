@@ -479,8 +479,7 @@ reject_path() {
     if [[ -e $path || -L $path ]]; then
         cp -a "$path" "$saved"
     fi
-    "${@:4}" "$path"
-    expect_fail "$2" "$3"
+    expect_fail "$2" "$3" "${@:4}" "$path"
     rm -f "$path"
     if [[ -e $saved || -L $saved ]]; then
         mv "$saved" "$path"

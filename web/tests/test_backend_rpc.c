@@ -17,8 +17,7 @@
 #include "../../common/tests/fixture_file.h"
 
 #define READ_STATUS_SNAPSHOT(name) \
-    deneb_printer_status_response_t name; \
-    backend_zmq_get_printer_status_response(&(name))
+    FIXTURE_INIT(deneb_printer_status_response_t, name, backend_zmq_get_printer_status_response)
 
 #ifndef TEST_WEB_BACKEND
 #include <sys/socket.h>
@@ -227,13 +226,11 @@ struct status_stream {
     char rest[DENEB_PRINTER_ROOT_CAP];
 };
 
-static const char *read_views(struct status_stream *s, enum reader_order first, const char *scenario)
-{
-    const char *event = first == REST_FIRST ? NULL : checked_event(&s->revision, first == SSE_FIRST, scenario);
+FIXTURE_MEASUREMENT(const char *read_views(struct status_stream *s, enum reader_order first, const char *scenario),
+    const char *event = first == REST_FIRST ? NULL : checked_event(&s->revision, first == SSE_FIRST, scenario),
     backend_zmq_get_printer_status_response(&s->snapshot);
-    s->length = render_root(&s->snapshot, s->rest);
-    return event ? event : next_event(&s->revision, scenario);
-}
+    s->length = render_root(&s->snapshot, s->rest),
+    event ? event : next_event(&s->revision, scenario))
 
 static void check_light(struct status_stream *s, const char *fields, int expected)
 {
@@ -775,14 +772,14 @@ static void check_retry(struct status_stream *s, const char *category, const cha
 #define PLATE_ID "9845478210356722955"
 static void test_start_admission(struct status_stream *s)
 {
-    FOR_EACH_TEXT(category, "storage", "thermal", "command") {
-        bool retryable = strcmp(category, "thermal") != 0;
-        if (retryable) check_retry(s, category, "\"received_faults\":[]", false, false);
-        check_retry(s, category, "\"received_faults\":[],\"policyRefused\":true", false, retryable);
-        if (retryable) check_retry(s, category, "\"received_faults\":[1],\"policyRefused\":true", false, false);
+    check_retry(s, "thermal", "\"received_faults\":[],\"policyRefused\":true", false, false);
+    FOR_EACH_TEXT(category, "storage", "command") {
+        check_retry(s, category, "\"received_faults\":[]", false, false);
+        check_retry(s, category, "\"received_faults\":[],\"policyRefused\":true", false, true);
+        check_retry(s, category, "\"received_faults\":[1],\"policyRefused\":true", false, false);
+        check_retry(s, category, "\"received_faults\":[],\"policyRefused\":true,\"plateId\":\"7\"", false, false);
+        check_retry(s, category, "\"received_faults\":[],\"policyRefused\":true", true, false);
     }
-    check_retry(s, "command", "\"received_faults\":[],\"policyRefused\":true,\"plateId\":\"7\"", false, false);
-    check_retry(s, "command", "\"received_faults\":[],\"policyRefused\":true", true, false);
     for (int allowed = 0; allowed <= 1; ++allowed) {
         const char *frame = allowed ? "10001<{\"manualId\":\"9\"}" : MANUAL_STATUS "\"plateId\":\"" PLATE_ID "\"}";
         EXPECT_AFTER(publish_until(s->pub, frame, DENEB_MANUAL_NONE), backend_zmq_print_start_allowed() == allowed);
@@ -1047,8 +1044,7 @@ static void *serve_moves(void *peer)
 static void test_move_replies(void)
 {
     pthread_t thread;
-    memset(&state, 0, sizeof(state));
-    state.connected = true;
+    state = (printer_state_t){.connected = true};
     void *peer = command_peer("inproc://deneb-moves");
     EXPECT_RESULT(create_rpc_socket(), 0, !pthread_create(&thread, NULL, serve_moves, peer));
     for (size_t i = 0; i < sizeof(moves) / sizeof(moves[0]); ++i) {
@@ -1077,8 +1073,7 @@ static void queue_job(void)
 static void test_pending_recovery(void)
 {
     queue_job();
-    memset(&state, 0, sizeof(state));
-    state.connected = true;
+    state = (printer_state_t){.connected = true};
 #ifndef TEST_WEB_BACKEND
     assert(backend_print_start_allowed());
     state.plate_id = 17;

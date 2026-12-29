@@ -1,6 +1,19 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #include "../../common/tests/fixture_fd.h"
-static struct dirent *scan_readdir(DIR *dir);
+
+/* Change the first root while the worker reads the other directory. */
+enum root_change { UNCHANGED, REPLACE, REMOVE, APPEAR };
+static atomic_int change_usb;
+FIXTURE_MEASUREMENT(struct dirent *scan_readdir(DIR *dir),
+    struct dirent *entry = readdir(dir),
+    if (entry && !strcmp(entry->d_name, "unrelated")) {
+        int change = atomic_exchange(&change_usb, UNCHANGED);
+        EXPECT_WHEN(change == REPLACE, !rename("usb", "detached"));
+        EXPECT_WHEN(change == REMOVE, !rmdir("usb"));
+        EXPECT_WHEN(change == REPLACE || change == APPEAR, !mkdir("usb", 0700));
+    },
+    entry)
+
 #define readdir scan_readdir
 #define DENEB_USB_ROOTS "usb", "other"
 #include "../src/screens/screen_image_update.c"
@@ -8,21 +21,6 @@ static struct dirent *scan_readdir(DIR *dir);
 #include "../src/screens/screen_image_reset.c"
 #include "../src/screens/release_button.h"
 #include "update_screen_fixture.h"
-
-/* Change the first root while the worker reads the other directory. */
-enum root_change { UNCHANGED, REPLACE, REMOVE, APPEAR };
-static atomic_int change_usb;
-static struct dirent *scan_readdir(DIR *dir)
-{
-    struct dirent *entry = readdir(dir);
-    if (entry && !strcmp(entry->d_name, "unrelated")) {
-        int change = atomic_exchange(&change_usb, UNCHANGED);
-        EXPECT_WHEN(change == REPLACE, !rename("usb", "detached"));
-        EXPECT_WHEN(change == REMOVE, !rmdir("usb"));
-        EXPECT_WHEN(change == REPLACE || change == APPEAR, !mkdir("usb", 0700));
-    }
-    return entry;
-}
 
 FIXTURE_ACTION(void release_reply(const char *text), text,
     write_fixture("release-reply", text, strlen(text)))
@@ -37,7 +35,7 @@ static void check_release_button(void)
            "test ! -f fail || exit 60\n"
            "exec /bin/cat release-reply\n");
     release_reply("none\n\n200");
-    lv_obj_t *page = lv_obj_create(lv_screen_active());
+    lv_obj_t *page = empty_page();
     add_release_button(page);
     EXPECT_SCREEN(refresh_release(), fixture_missing("release-called"));
     EXPECT_CLICK(release_check_button, lv_obj_is_disabled(release_check_button));
@@ -153,9 +151,7 @@ INTERCEPT_CALL(ssize_t, pread, (int fd, void *buffer, size_t length, off_t offse
 static void check_usb_kinds(void)
 {
     assert(!mkdir("usb", 0700));
-    char deneb[100] = "test";
-    memcpy(deneb + sizeof(deneb) - 72, "DENEB002", 8);
-    write_fixture("usb/update.deneb", deneb, sizeof(deneb));
+    store_sparse("usb/update.deneb", 100, "test", 4, "DENEB002", 8, 100 - 72);
     store_sparse("usb/huge.bin", 0x1f30000 + 1, "x", 1, "DENEB002", 8, 0x1f30000 + 1 - 72);
     static const unsigned char gzip[] = {0x1f, 0x8b, 0x08};
     /* This target swaps in a synthetic UltiMaker identity: the size and

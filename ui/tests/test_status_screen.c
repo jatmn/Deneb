@@ -117,21 +117,17 @@ static void expect_status(lv_display_t *refresh, const char *state, const char *
         assert_label(file_label, file);
 }
 
-static void expect_readings(lv_display_t *display, const char *state, const char *file,
-                            const char *nozzle, const char *bed)
-{
-    expect_status(display, state, file);
+FIXTURE_SEQUENCE(void expect_readings(lv_display_t *display, const char *state, const char *file,
+                                      const char *nozzle, const char *bed), nozzle,
+    expect_status(display, state, file),
     assert_label(nozzle_temp_label, nozzle);
-    if (bed)
-        assert_label(bed_temp_label, bed);
-}
+    STEP_WHEN(bed, assert_label(bed_temp_label, bed)))
 
 #ifndef DENEB_STATUS_ONLY
 static lv_obj_t *material_page(void) { return lv_obj_create(NULL); }
 const screen_ops_t screen_material = {.name = "menu.material", .create = material_page};
 const screen_ops_t screen_material_confirm = {.name = "material.change", .create = material_page};
 extern const screen_ops_t screen_stop;
-bool stop_screen_close_if_over(void);
 
 FIXTURE_PROBE(bool asking(void), showing(screen_stop.name))
 
@@ -211,12 +207,10 @@ static void check_stop_question(lv_display_t *display)
     EXPECT_SCREEN(answer("stop.back"), !asking() && !stops);
 
     printer_state_t printing = observed;
-    for (int fault = 0; fault <= 1; ++fault) {
-        send_click(stop_btn);
-        if (fault)
-            observed.has_error = true;
-        else
-            observed.is_printing = false;
+    FOR_FIXTURE_ROWS(i, report, (const struct { bool printing, fault; }),
+        {false, false}, {true, true}, {false, true}) {
+        EXPECT_CLICK(stop_btn, asking());
+        SAMPLE_FIELDS(observed, is_printing, report[i].printing, has_error, report[i].fault);
         CHECK_THEN(stop_screen_close_if_over() && !asking(), observed = printing);
         tick(display);
     }

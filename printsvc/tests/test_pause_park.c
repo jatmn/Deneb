@@ -7,9 +7,10 @@
 #include "../../common/tests/fixture_fd.h"
 #include "service_fixture.h"
 
-enum { X, Y, Z, E };
 #define UUID "11111111-2222-4333-8444-555555555555"
 #define LINES 160
+
+typedef enum { LOSE_REPLY, LOSE_COMMAND, CORRUPT, GARBLE, SHIFT, CLOSE, STOP } trouble_t;
 
 static long long now_ms;
 long long __wrap_deneb_service_context_monotonic_ms(void) { return now_ms; }
@@ -44,8 +45,7 @@ static struct {
     char log[8192]; /* all commands outside a pause, but not the status polls */
     int shutdown; /* how much of the shutdown after a fault has arrived */
     /* Trouble, counted in commands since the pause began, from 1 */
-    int lose_reply, lose_command, corrupt, garble_position;
-    int shift_position; /* or -1 for the next M114 */
+    int inject[SHIFT + 1]; /* SHIFT also takes -1 for the next M114. */
     const char *lose_line;
     float flow; /* M221 */
     float lowest_travel, most_filament;
@@ -63,9 +63,8 @@ FIXTURE_ACTION(void machine(float out[4]), out,
     out[E] = c.filament)
 
 /* One straight line of the planner. */
-static void plan_line(const float end[4], bool arc STUB_UNUSED, const float *first_target STUB_UNUSED)
-{
-    float z = fmaxf(c.planned[Z], end[Z]) + c.origin[Z];
+FIXTURE_SEQUENCE(void plan_line(const float end[4], bool arc STUB_UNUSED, const float *first_target STUB_UNUSED),
+    end, float z = fmaxf(c.planned[Z], end[Z]) + c.origin[Z],
     /* The controller skips a move of at most five steps and stays behind. Then
      * the next line also moves the filament that this one left out. */
     if (!memcmp(c.planned, end, 3 * sizeof(*end)) &&
@@ -74,22 +73,16 @@ static void plan_line(const float end[4], bool arc STUB_UNUSED, const float *fir
     if (c.nozzle >= 170) /* the controller drops cold extrusion but counts it */
         c.filament += (end[E] - c.planned[E]) * c.flow;
     memcpy(c.planned, end, sizeof(c.planned));
-    SAMPLE_FIELDS_WHEN(c.filament > c.fed + 0.001f, c, fed, c.filament, printed, fmaxf(c.printed, z));
-}
+    SAMPLE_FIELDS_WHEN(c.filament > c.fed + 0.001f, c, fed, c.filament, printed, fmaxf(c.printed, z)))
 
 static void move(const char *line)
 {
-    float next[4], value, from[4], to[4];
-    memcpy(next, c.logical, sizeof(next));
-    for (int i = X; i <= E; i++) {
-        if (word(line, "XYZE"[i], &value))
-            next[i] = value + (c.relative || (i == E && c.e_relative) ? next[i] : 0);
-    }
-    SAMPLE_WHEN(word(line, 'F', &value) && value > 0, c.feedrate, value);
+    float from[4], to[4];
+    connect_move_t next = read_move(line, c.logical, c.relative, c.e_relative);
+    SAMPLE_WHEN(next.feed > 0, c.feedrate, next.feed);
     machine(from);
     /* The next line makes up for whatever a skipped arc left out. */
-    bool arc = line[1] > '1';
-    plan_path(c.logical, next, arc ? arc_lines(line, c.logical, next) : 1, arc, plan_line);
+    plan_path(c.logical, next.to, next.lines, next.arc, plan_line);
     EXPECT_AFTER(machine(to), !c.released);
     assert(to[X] >= 0 && to[X] <= 223 && to[Y] >= 0 && to[Y] <= 220 && to[Z] >= 0 && to[Z] <= 205);
     if (!c.paused) {
@@ -107,20 +100,15 @@ static void move(const char *line)
 }
 
 /* G28 and G92 for X, Y or Z: the reported position counts from now on. */
-static void accept_position(void)
-{
-    for (int i = X; i <= E; i++) {
-        if (i < E)
-            c.origin[i] += c.planned[i] - c.logical[i];
-        c.planned[i] = c.logical[i];
-    }
-}
+FIXTURE_SEQUENCE(void accept_position(void), c.fd >= 0,
+    for (int i = X; i <= Z; ++i)
+        c.origin[i] += c.planned[i] - c.logical[i],
+    memcpy(c.planned, c.logical, sizeof(c.planned)))
 
 /* The whole job arrives outside the pauses. During one, only what Pause, the
  * way back, Stop and the status polls write may arrive. */
-static void check_owner(const char *line)
-{
-    const char *code = fixture_text(16, " %.*s ", (int)strcspn(line, " "), line);
+FIXTURE_SEQUENCE(void check_owner(const char *line), line,
+    const char *code = fixture_text(16, " %.*s ", (int)strcspn(line, " "), line),
     if (strstr(" M105 M114 M115 ", code) || svc.finish_cleanup_pending)
         return;
     if (c.paused) {
@@ -128,8 +116,7 @@ static void check_owner(const char *line)
         return;
     }
     size_t room = sizeof(c.log) - c.logged - 1;
-    c.logged += fixture_count(snprintf(c.log + c.logged, room, "%s\n", line), room);
-}
+    c.logged += fixture_count(snprintf(c.log + c.logged, room, "%s\n", line), room))
 
 static void execute(const char *line, char *reply, size_t size)
 {
@@ -153,13 +140,12 @@ static void execute(const char *line, char *reply, size_t size)
         c.relative = line[2] == '1';
     } else if (!strncmp(line, "G92", 3)) {
         for (int i = X; i <= E; i++) {
-            if (!word(line, "XYZE"[i], &value))
+            if (!word(line, "XYZE"[i], &c.logical[i]))
                 continue;
-            c.logical[i] = value;
             if (i < E)
                 accept_position();
             else
-                c.planned[E] = value;
+                c.planned[E] = c.logical[E];
         }
     } else if (!strncmp(line, "M206", 4)) {
         for (int i = X; i <= Z; i++)
@@ -176,9 +162,9 @@ static void execute(const char *line, char *reply, size_t size)
         checked_text(reply, size, "T0:%.1f/%.1f@0 B%.1f/%.1f@0\n", c.nozzle, c.nozzle_target,
                  c.bed, c.bed_target);
     } else if (!strcmp(line, "M114")) {
-        bool shift = c.shift_position < 0 || (c.shift_position && c.received == c.shift_position);
-        SAMPLE_WHEN(c.shift_position < 0, c.shift_position, 0);
-        if (c.garble_position && c.received == c.garble_position)
+        bool shift = c.inject[SHIFT] < 0 || (c.inject[SHIFT] && c.received == c.inject[SHIFT]);
+        SAMPLE_WHEN(c.inject[SHIFT] < 0, c.inject[SHIFT], 0);
+        if (c.inject[GARBLE] && c.received == c.inject[GARBLE])
             checked_text(reply, size, "X:%.2f Y:abc\n", c.logical[X]);
         else
             checked_text(reply, size, "X:%.2f Y:%.2f Z:%.2f E:%.2f R0:0.000 count X:%.2fY:%.2fZ:%.2f\n",
@@ -199,13 +185,10 @@ FIXTURE_SEQUENCE(void sequence_error(unsigned received), c.fd >= 0,
     CHECK_THEN(write(c.fd, error, (size_t)size) == size, answer('r', c.expected)))
 
 /* After a fault: the stop, both heaters off, and then only temperatures. */
-static void check_shutdown(const char *line)
-{
-    static const char *const lines[] = {"M401", "M104 S0", "M140 S0"};
-    if (svc.status.state != DENEB_PRINT_STATE_ERROR || (!c.shutdown && strcmp(line, lines[0])))
-        return;
-    CHECK_THEN(!strcmp(line, c.shutdown < 3 ? lines[c.shutdown] : "M105"), c.shutdown += c.shutdown < 3);
-}
+static const char *const shutdown_commands[] = {"M401", "M104 S0", "M140 S0", "M105"};
+FIXTURE_ACTION(void check_shutdown(const char *line), line && c.shutdown >= 0 && c.shutdown <= 3,
+    if (svc.status.state == DENEB_PRINT_STATE_ERROR && (c.shutdown || !strcmp(line, shutdown_commands[0])))
+        CHECK_THEN(!strcmp(line, shutdown_commands[c.shutdown]), c.shutdown += c.shutdown < 3))
 
 static void controller_run(void)
 {
@@ -240,22 +223,22 @@ static void controller_run(void)
         }
         check_shutdown(line);
         c.received++;
-        if (c.received == c.lose_command)
+        if (c.received == c.inject[LOSE_COMMAND])
             continue;
         if (c.lose_line && !strcmp(line, c.lose_line)) {
             c.lose_line = NULL;
             sequence_error(sequence + 1);
             continue;
         }
-        if (c.received == c.corrupt) {
+        if (c.received == c.inject[CORRUPT]) {
             answer('r', sequence);
             continue;
         }
         DRIVE_VALUE(c.expected, (uint8_t)((sequence + 1) % 255), execute(line, report, sizeof(report)));
         /* An ACK already checks the link when the command has no report. */
-        if (*report || c.received == c.lose_reply)
+        if (*report || c.received == c.inject[LOSE_REPLY])
             controller_report(c.fd, report);
-        if (c.received != c.lose_reply)
+        if (c.received != c.inject[LOSE_REPLY])
             answer('o', sequence);
     }
     if (c.rx_len && frame != c.rx)
@@ -315,24 +298,25 @@ FIXTURE_SEQUENCE(void replay(void), *path,
 
 FIXTURE_ACTION(void end(void), c.fd != svc.serial.fd || c.fd < 0, close_controller_pair(&svc, &c.fd))
 
-#define RUN_UNTIL(condition) \
-    POLL_UNTIL(20000, condition, step(NORMAL), \
+#define STEP_UNTIL(kind, condition) \
+    POLL_UNTIL(20000, condition, step(kind), \
         fprintf(stderr, "line %d waiting for %s: state %d, %d job lines, error %s\n", \
                 __LINE__, #condition, (int)svc.status.state, c.job_lines, svc.status.error.detail))
+
+#define RUN_UNTIL(condition) STEP_UNTIL(NORMAL, condition)
+#define WAIT_RESUMED() STEP_UNTIL(RESUMING, svc.status.state == DENEB_PRINT_STATE_PRINTING)
 
 /* The first moves belong to preparation: "G0 X105 Y0" and "G0 F9000". */
 FIXTURE_ACTION(void print_lines(int lines), lines >= 0,
     RUN_UNTIL(c.job_lines >= lines + 2 && svc.status.state == DENEB_PRINT_STATE_PRINTING &&
               !svc.heater_wait.active))
 
-static void pause_job(void)
-{
-    FIXTURE_OUTPUT(char reply[256], !request("PAUSE", TEXT_BUFFER(reply)));
+FIXTURE_SEQUENCE(void pause_job(void), !c.paused,
+    FIXTURE_OUTPUT(char reply[256], !request("PAUSE", TEXT_BUFFER(reply))),
     c.paused = true;
     c.received = c.move_count = 0;
     c.lowest_travel = INFINITY;
-    c.most_filament = c.filament;
-}
+    c.most_filament = c.filament)
 
 /* Keep RUN_UNTIL's timeout diagnostic at the failing pause site. */
 #define PAUSE_AND_WAIT() do { \
@@ -340,37 +324,25 @@ static void pause_job(void)
     RUN_UNTIL(svc.status.state == DENEB_PRINT_STATE_PAUSED); \
 } while (0)
 
-static void resume_job(void)
-{
-    FIXTURE_OUTPUT(char reply[256], !request("RESUME", TEXT_BUFFER(reply)));
-    c.received = 0;
-}
+FIXTURE_SEQUENCE(void resume_job(void), c.paused,
+    FIXTURE_OUTPUT(char reply[256], !request("RESUME", TEXT_BUFFER(reply))),
+    c.received = 0)
 
-static void wait_resumed(void)
-{
-    for (int i = 0; svc.status.state != DENEB_PRINT_STATE_PRINTING; i++)
-        CHECK_THEN(i < 20000, step(RESUMING));
-}
-
-static void resume_and_wait(void)
-{
-    resume_job();
-    wait_resumed();
-}
+FIXTURE_SEQUENCE(void resume_and_wait(void), svc.status.state == DENEB_PRINT_STATE_PAUSED,
+    resume_job(),
+    WAIT_RESUMED())
 
 static char reference_log[sizeof(c.log)];
 static int reference_lines;
 
-static void print_reference(const char *job)
-{
-    start_service();
+FIXTURE_SEQUENCE(void print_reference(const char *job), job,
+    start_service(),
     c.job = reference;
     send_job("", job);
     RUN_UNTIL(svc.finish_cleanup_pending);
     memcpy(reference_log, c.log, c.logged + 1);
     reference_lines = c.job_lines;
-    end();
-}
+    end())
 
 FIXTURE_SEQUENCE(void start_with_reference(const char *job), job,
     print_reference(job),
@@ -453,7 +425,7 @@ static void test_every_line(const char *job, int first)
         int moves = c.move_count;
         EXPECT_AFTER(RUN_STEPS(200, step(NORMAL)), c.move_count == moves && c.nozzle < 25);
         resume_job();
-        EXPECT_INPUT(c.most_filament, c.job[c.job_lines - 1].to[E], wait_resumed(), c.nozzle >= 200);
+        EXPECT_INPUT(c.most_filament, c.job[c.job_lines - 1].to[E], WAIT_RESUMED(), c.nozzle >= 200);
         finish_and_compare();
     }
 }
@@ -567,7 +539,7 @@ static void test_flow(void)
             RUN_UNTIL(svc.status.state == DENEB_PRINT_STATE_PAUSED);
             check_pause(jobs[i].scale > 0 ? 15 : 0, 16.5f * jobs[i].scale);
             EXPECT_AFTER(resume_job(), IPC_REPLY(&svc, "GCODE<[\"M221 S80\"]", reply) < 0);
-            wait_resumed();
+            WAIT_RESUMED();
         }
         finish_and_compare();
     }
@@ -723,27 +695,21 @@ static void test_home_offset(void)
 
 #define FAULT_JOB HEAT "M83\n" FIRST_MOVE "G1 Y110 E1\nG1 Y120 E1\nG1 Y130 E1\n"
 
-typedef enum { LOSE_REPLY, LOSE_COMMAND, CORRUPT, GARBLE, SHIFT, CLOSE, STOP } trouble_t;
-
-static void begin_fault_pause(void)
-{
-    replay();
+FIXTURE_SEQUENCE(void begin_fault_pause(void), *path,
+    replay(),
     print_lines(3);
-    pause_job();
-}
+    pause_job())
 
-static void check_fault(int job_lines)
-{
-    assert(svc.status.state == DENEB_PRINT_STATE_ERROR);
+FIXTURE_SEQUENCE(void check_fault(int job_lines), job_lines >= 0,
+    assert(svc.status.state == DENEB_PRINT_STATE_ERROR),
     if (c.fd >= 0) {
         /* The stop goes out even if the open command never got a reply. */
         int moves = c.move_count;
-        c.lose_reply = c.lose_command = 0;
+        c.inject[LOSE_REPLY] = c.inject[LOSE_COMMAND] = 0;
         EXPECT_AFTER(RUN_STEPS(20, step(NORMAL)), c.shutdown == 3 && c.move_count == moves);
         assert(c.stop_count == 1 && c.nozzle_target == 0 && c.bed_target == 0);
     }
-    assert(c.job_lines == job_lines);
-}
+    assert(c.job_lines == job_lines))
 
 /* Bring the same trouble into the nth command of Pause or Resume, for every n.
  * Returns whether the run still had an nth command. */
@@ -758,9 +724,7 @@ static bool trouble_at(trouble_t what, bool resuming, int n)
         ADVANCE_WHILE(now_ms, deneb_flow_inflight(&svc.flow), step(NORMAL));
         resume_job();
     }
-    SAMPLE_FIELDS(c, lose_reply, what == LOSE_REPLY ? n : 0, lose_command, what == LOSE_COMMAND ? n : 0);
-    SAMPLE_FIELDS(c, corrupt, what == CORRUPT ? n : 0, garble_position, what == GARBLE ? n : 0);
-    c.shift_position = what == SHIFT ? n : 0;
+    SAMPLE_WHEN(what <= SHIFT, c.inject[what], n);
     deneb_print_state_t done = resuming ? DENEB_PRINT_STATE_PRINTING : DENEB_PRINT_STATE_PAUSED;
     for (int i = 0; svc.status.state != DENEB_PRINT_STATE_ERROR &&
                     svc.status.state != done; i++) {
@@ -794,9 +758,8 @@ static bool trouble_at(trouble_t what, bool resuming, int n)
         assert(what <= SHIFT);
         if (!resuming) {
             CHECK_THEN(c.move_count == 0 || what != SHIFT || c.received > n, resume_job());
-            c.lose_reply = c.lose_command = c.corrupt = 0;
-            c.garble_position = c.shift_position = 0;
-            wait_resumed();
+            memset(c.inject, 0, sizeof(c.inject));
+            WAIT_RESUMED();
         }
         finish_and_compare();
         return true;
@@ -823,7 +786,7 @@ static void test_deadlines(void)
     for (int hold = 0; hold <= 1; hold++) {
         for (int late = 0; late <= 1; late++) {
             begin_fault_pause();
-            SAMPLE_FIELDS(c, drain_ms, late ? 60500 : 59000, shift_position, hold ? -1 : 0);
+            SAMPLE_FIELDS(c, drain_ms, late ? 60500 : 59000, inject[SHIFT], hold ? -1 : 0);
             long long began = now_ms;
             RUN_UNTIL(svc.status.state == DENEB_PRINT_STATE_PAUSED ||
                       svc.status.state == DENEB_PRINT_STATE_ERROR);
@@ -832,9 +795,7 @@ static void test_deadlines(void)
                 end();
                 continue;
             }
-            CHECK_THEN(now_ms - began > 118000, check_pause(hold ? 0 : 15, 16.5f));
-            resume_and_wait();
-            finish_and_compare();
+            CHECK_THEN(now_ms - began > 118000, finish_parked(hold ? 0 : 15, 16.5f));
         }
     }
 }
@@ -855,17 +816,16 @@ static void test_parked(void)
         );
         EXPECT_AFTER(RUN_STEPS(40, step(NORMAL)), c.job_lines == lines && c.move_count == moves);
         check_pause(15, 16.5f);
-        if (i == 0) {
-            c.logical[X] += 0.1f;
-            RUN_UNTIL(svc.status.state == DENEB_PRINT_STATE_ERROR);
-            check_fault(lines);
-        } else if (i == 1) {
-            AFTER_OK(close(c.fd), EXPECT_AFTER(c.fd = -1, !request("ABORT", TEXT_BUFFER(reply))));
+        if (i < 2) {
+            if (!i)
+                c.logical[X] += 0.1f;
+            else
+                AFTER_OK(close(c.fd), EXPECT_AFTER(c.fd = -1, !request("ABORT", TEXT_BUFFER(reply))));
             RUN_UNTIL(svc.status.state == DENEB_PRINT_STATE_ERROR);
             check_fault(lines);
         } else {
             EXPECT_AFTER(resume_job(), request("PAUSE", TEXT_BUFFER(reply)) < 0);
-            CHECK_THEN(request("RESUME", TEXT_BUFFER(reply)) < 0, wait_resumed());
+            CHECK_THEN(request("RESUME", TEXT_BUFFER(reply)) < 0, WAIT_RESUMED());
         }
         end();
     }

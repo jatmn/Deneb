@@ -17,12 +17,8 @@
 static int root = -1;
 static unsigned long long disk = 123;
 static bool busy, foreign, no_space, short_write, swap_drive, swap_card, cancel, killed;
-int usb_media_import_root(void)
-{
-    if (busy)
-        return USB_MEDIA_BUSY;
-    return root = open("usb", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-}
+STUB_RESPONSE(int, usb_media_import_root, (void),
+    busy ? USB_MEDIA_BUSY : (root = open("usb", O_RDONLY | O_DIRECTORY | O_CLOEXEC)))
 STUB_CALLBACK(usb_media_import_done, (int fd), fd == root && !close(fd), root = -1)
 bool usb_media_on_mount(int fd) { return fd >= 0 && root >= 0 && !foreign; }
 unsigned long long usb_media_id(int fd) { return usb_media_on_mount(fd) ? disk : 0; }

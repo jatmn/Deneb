@@ -721,12 +721,9 @@ FIXTURE_READING(inline int fail_syscall(int error),
 /* Keep the flags, permissions and choice of open function at the call site. */
 #define checked_fd(operation) fixture_descriptor((operation), #operation, __FILE__, __LINE__)
 
-static inline int fixture_descriptor(int fd, const char *operation, const char *file, int line)
-{
-    if (fd < 0)
-        fprintf(stderr, "%s:%d: %s returned %d\n", file, line, operation, fd);
-    return FIXTURE_REPLY(fd >= 0, fd);
-}
+FIXTURE_READING(inline int fixture_descriptor(int fd, const char *operation, const char *file, int line),
+    STEP_WHEN(fd < 0, fprintf(stderr, "%s:%d: %s returned %d\n", file, line, operation, fd)),
+    FIXTURE_REPLY(fd >= 0, fd))
 
 /* Diagnose delayed I/O errors separately from the final operation. An
  * unsuccessful close still consumes the handle. Never retry it. */

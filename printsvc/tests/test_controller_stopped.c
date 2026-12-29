@@ -66,14 +66,12 @@ static void stop_at_fault(void)
         longjmp(ended, 1);
 }
 
-static void request(const char *frame)
-{
-    stop_at_fault();
+FIXTURE_SEQUENCE(void request(const char *frame), frame && *frame,
+    stop_at_fault(),
     if (send_ipc_frame(&svc, frame)) {
         CHECK(f.stopped); /* the heater that it needs is off */
         longjmp(ended, 1);
-    }
-}
+    })
 
 static void material(const char *action, int target)
 {

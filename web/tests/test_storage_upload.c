@@ -24,17 +24,15 @@ WRAP_HOST_CALL(int, fstatfs, int fd, struct statfs *fs)
 }
 
 /* Hidden names in the spool, or only the staged files below them. */
-static unsigned hidden_uploads(bool files)
-{
-    unsigned count = 0;
+FIXTURE_MEASUREMENT(unsigned hidden_uploads(bool files),
+    unsigned count = 0,
     FIXTURE_RESULT(DIR *dir, opendir(DENEB_PRINT_JOB_SPOOL_DIR), dir);
     for (const char *name; (name = next_fixture_name(dir));) {
         if (name[0] == '.' && strcmp(name, ".") && strcmp(name, "..") &&
             (!files || !fixture_missing(fixture_text(512, DENEB_PRINT_JOB_SPOOL_DIR "/%s/job", name))))
             ++count;
-    }
-    return FIXTURE_REPLY(!closedir(dir), count);
-}
+    },
+    FIXTURE_REPLY(!closedir(dir), count))
 
 static bool leftovers_fill_card;
 int __wrap_fstatvfs(int fd, struct statvfs *fs)

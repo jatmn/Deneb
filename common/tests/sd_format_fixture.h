@@ -33,14 +33,12 @@ int deneb_sd_format_lock(void)
 
 /* The caller's own descriptor must hold the exclusive lock for the whole
  * call: no job, upload or card worker can take even a shared lock. */
-static bool lock_held_by(int lock)
-{
-    int probe = deneb_background_action_share(LOCK);
+FIXTURE_MEASUREMENT(bool lock_held_by(int lock),
+    int probe = deneb_background_action_share(LOCK),
     if (probe >= 0) {
         close(probe);
         return false;
-    }
-    return lock >= 0 && !flock(lock, LOCK_EX | LOCK_NB);
-}
+    },
+    lock >= 0 && !flock(lock, LOCK_EX | LOCK_NB))
 
 #endif

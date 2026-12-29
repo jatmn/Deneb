@@ -22,12 +22,9 @@ FIXTURE_MEASUREMENT(int mock_clock(clockid_t id, struct timespec *now),
     rc)
 
 static pid_t held_pid, second_pid;
-static pid_t mock_waitpid(pid_t pid, int *status, int options)
-{
-    if (pid > 0 && (pid == held_pid || pid == second_pid) && options == WNOHANG)
-        return 0;
-    return waitpid(pid, status, options);
-}
+FIXTURE_PROBE(pid_t mock_waitpid(pid_t pid, int *status, int options),
+    pid > 0 && (pid == held_pid || pid == second_pid) && options == WNOHANG ?
+        0 : waitpid(pid, status, options))
 #define waitpid mock_waitpid
 #define clock_gettime mock_clock
 #include "../src/usb_child.h"
@@ -251,24 +248,19 @@ static int mock_SYS_move_mount(int fd, const char *from, int dir, const char *ta
 #include "../src/usb_media.c"
 /* Lose the drive just after the last root check. The detached mount can
  * still serve cached data, but sysfs no longer names this disk. */
-static int mock_import_root(void)
-{
-    int root = usb_media_import_root();
-    if (root >= 0 && fault == UNPLUG_AFTER_OPEN)
-        sequence_text = NULL;
-    return root;
-}
+FIXTURE_MEASUREMENT(int mock_import_root(void),
+    int root = usb_media_import_root(),
+    STEP_WHEN(root >= 0 && fault == UNPLUG_AFTER_OPEN, sequence_text = NULL),
+    root)
 /* The replacement is ready before the scan. Switch it into place
  * between the metadata check and the open, once. */
 static const char *swap_at_open;
-static int mock_openat(int dir, const char *name, int flags)
-{
+FIXTURE_READING(int mock_openat(int dir, const char *name, int flags),
     if (swap_at_open) {
         EXPECT_STRING(name, "wifi.txt", !renameat(dir, name, dir, "held.txt"));
         AFTER_OK(renameat(dir, swap_at_open, dir, name), swap_at_open = NULL);
-    }
-    return openat(dir, name, flags);
-}
+    },
+    openat(dir, name, flags))
 #define openat mock_openat
 #define usb_media_import_root mock_import_root
 #include "../src/usb_import.c"
@@ -988,12 +980,11 @@ static void check_material_archives(unsigned fds)
     assert(!close(fd));
 }
 
-static void run_material_import(const char *dir, void (*check)(unsigned), bool catalog)
-{
-    check(open_import_tree());
+FIXTURE_SEQUENCE(void run_material_import(const char *dir, void (*check)(unsigned), bool catalog),
+    dir && !strncmp(dir, "./", 2) && dir[2] && check,
+    check(open_import_tree()),
     DRIVE_VALUE(import_tree, false, assert(!close(usb_file) && !chdir("..")));
-    assert(!system(fixture_text(160, "rm -rf -- '%s'%s", dir + 2, catalog ? " catalog" : "")));
-}
+    assert(!system(fixture_text(160, "rm -rf -- '%s'%s", dir + 2, catalog ? " catalog" : ""))))
 
 int main(int argc, char **argv)
 {

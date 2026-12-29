@@ -2,10 +2,10 @@
 #ifndef DENEB_TESTS_CONNECT_ARC_H
 #define DENEB_TESTS_CONNECT_ARC_H
 
+#include "../../common/tests/fixture_host.h"
 #include <math.h>
-#include <stdbool.h>
-#include <stdlib.h>
-#include <string.h>
+
+enum { X, Y, Z, E };
 
 static bool word(const char *line, char letter, float *value)
 {
@@ -15,13 +15,14 @@ static bool word(const char *line, char letter, float *value)
     return p;
 }
 
+FIXTURE_READING(float word_or(const char *line, char letter, float fallback),
+    (void)word(line, letter, &fallback), fallback)
+
 /* Into how many lines mc_arc() of the published firmware cuts an arc, or 0 if
  * it skips it. The same steps in the same precision. */
 static unsigned arc_lines(const char *line, const float from[], const float to[])
 {
-    float i = 0, j = 0;
-    (void)word(line, 'I', &i);
-    (void)word(line, 'J', &j);
+    float i = word_or(line, 'I', 0), j = word_or(line, 'J', 0);
     float center_x = from[0] + i, center_y = from[1] + j;
     float x = to[0] - center_x, y = to[1] - center_y;
     float angle = atan2f(-i * y + j * x, -i * x - j * y);
@@ -36,6 +37,25 @@ static unsigned arc_lines(const char *line, const float from[], const float to[]
     unsigned lines = (unsigned)fmodf(length, 65536);
     return lines ? lines : 1;
 }
+
+/* A skipped arc still updates the reported destination. Keep its endpoints
+ * separate from what each model decides the planner actually executed. */
+typedef struct {
+    float to[4], feed;
+    bool named[4], arc;
+    unsigned lines;
+} connect_move_t;
+
+FIXTURE_MEASUREMENT(connect_move_t read_move(const char *line, const float from[4], bool relative, bool relative_e),
+    connect_move_t move = {.arc = line[1] > '1'},
+    for (int i = X; i <= E; ++i) {
+        float value;
+        move.named[i] = word(line, "XYZE"[i], &value);
+        move.to[i] = move.named[i] ? value + (relative || (i == E && relative_e) ? from[i] : 0) : from[i];
+    }
+    move.feed = word_or(line, 'F', 0);
+    move.lines = move.arc ? arc_lines(line, from, move.to) : 1,
+    move)
 
 /* Even if the planner fell behind, add each float step from the reported
  * position. Only endpoints matter in XY, so these test arcs travel straight.

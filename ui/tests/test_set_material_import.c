@@ -118,15 +118,13 @@ FIXTURE_READING(bool recorded_old_material(void),
 
 /* Open a list from the bottom of the one before it. Its choices must all be
  * within the card, which cannot scroll by itself. */
-static void open_from_bottom(lv_obj_t *row)
-{
-    lv_obj_scroll_to_y(screen, LV_COORD_MAX, LV_ANIM_OFF);
+FIXTURE_SEQUENCE(void open_from_bottom(lv_obj_t *row), screen && material_list,
+    lv_obj_scroll_to_y(screen, LV_COORD_MAX, LV_ANIM_OFF),
     if (row)
         send_click(row);
     else
         go_up(NULL);
-    EXPECT_LAYOUT(screen, !lv_obj_get_scroll_y(screen) && lv_obj_get_scroll_bottom(material_list) <= 0);
-}
+    EXPECT_LAYOUT(screen, !lv_obj_get_scroll_y(screen) && lv_obj_get_scroll_bottom(material_list) <= 0))
 
 static void check_built_in_choices(void)
 {

@@ -60,23 +60,19 @@ static enum {
     CLOSE_PIN, NO_FREE_FDS, FLUSH_VOLUME, WRITE_MARK, FLUSH_MARK
 } stall;
 
-static void stall_device(void)
-{
-    alarm(5);
+FIXTURE_SEQUENCE(void stall_device(void), io_test,
+    alarm(5),
     DRIVE_ATOMIC(&io_test->stalled, true, SLEEP_WHILE(!atomic_load(&io_test->release), 1000));
-    alarm(0);
-}
+    alarm(0))
 
 /* Set in the device process by its latest write to the whole disk. */
 static bool marking;
 
-static ssize_t format_pwrite(int fd, const void *buf, size_t size, off_t offset)
-{
-    marking = offset == 7;
+FIXTURE_MEASUREMENT(ssize_t format_pwrite(int fd, const void *buf, size_t size, off_t offset),
+    marking = offset == 7,
     if ((stall == WRITE_TABLE && !offset) || (stall == WRITE_MARK && marking))
-        stall_device();
-    return pwrite(fd, buf, size, offset);
-}
+        stall_device(),
+    pwrite(fd, buf, size, offset))
 
 /* Stand in for mke2fs in its child. Record which verified partition it
  * was given on fd 3, so a flush can prove it follows filesystem creation. */
@@ -561,18 +557,16 @@ INTERCEPT_CALL(ssize_t, pread, (int fd, void *buf, size_t size, off_t offset), (
         return read(admission_pipe[0], buf, size);
     })
 
-static int accept_small(deneb_print_service_t *svc, const deneb_command_t *cmd,
-                        char *reply, size_t size)
-{
-    int rc = deneb_job_control_accept(svc, cmd, reply, size);
+FIXTURE_MEASUREMENT(int accept_small(deneb_print_service_t *svc, const deneb_command_t *cmd,
+                                     char *reply, size_t size),
+    int rc = deneb_job_control_accept(svc, cmd, reply, size),
     while (svc->job_check) {
         usleep(1000);
         rc = deneb_print_service_poll_job(svc);
         if (rc < 0)
             snprintf(reply, size, "%s", svc->status.error.detail);
-    }
-    return rc;
-}
+    },
+    rc)
 
 static void stop_during_read(deneb_print_service_t *svc, const deneb_command_t *cmd,
                              size_t read_size)

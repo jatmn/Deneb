@@ -397,12 +397,9 @@ FIXTURE_READING(long long test_ms(void),
     FIXTURE_OUTPUT(struct timespec now, !__real_clock_gettime(CLOCK_MONOTONIC, &now)),
     now.tv_sec * 1000LL + now.tv_nsec / 1000000)
 
-static void wait_step(long long deadline, const screen_ops_t *screen)
-{
-    CHECK_THEN(test_ms() < deadline, usleep(2000));
-    if (screen)
-        screen->refresh();
-}
+FIXTURE_SEQUENCE(void wait_step(long long deadline, const screen_ops_t *screen), !screen || screen->refresh,
+    CHECK_THEN(test_ms() < deadline, usleep(2000)),
+    STEP_WHEN(screen, screen->refresh()))
 
 #define POLL_SCREEN(timeout, screen, pending) do { \
     const long long deadline = test_ms() + (timeout); \
@@ -450,15 +447,14 @@ FIXTURE_ACTION(void expect_test_listing(lv_obj_t *list), list,
                   find_label(list, "test.gcode") && !page_message("update.incomplete")))
 
 /* A late lookup queues the review. An ordinary tap starts its child. */
-static void select_for_review(lv_obj_t *list, int row, lv_obj_t *review, bool late)
-{
-    FIXTURE_RESULT(lv_obj_t *file, child_at(list, row), file_count == 1 && file == file_buttons[0]);
+FIXTURE_SEQUENCE(void select_for_review(lv_obj_t *list, int row, lv_obj_t *review, bool late),
+    list && review && row >= 0,
+    FIXTURE_RESULT(lv_obj_t *file, child_at(list, row), file_count == 1 && file == file_buttons[0]),
     EXPECT_CLICK(file, selected_idx == 0 && label_reads(preview_label, file_entries[0].name));
     if (late)
         EXPECT_USB_TAP(LATE, review, retry_review && !scanning && selected_idx == 0);
     else
-        EXPECT_SCAN(review, showing("print.review"));
-}
+        EXPECT_SCAN(review, showing("print.review")))
 
 FIXTURE_SEQUENCE(void hold_directory_scan(lv_obj_t *button), button,
     add_entry("hold-scan"),

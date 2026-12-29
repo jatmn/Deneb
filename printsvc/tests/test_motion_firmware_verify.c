@@ -312,12 +312,8 @@ static struct {
     int64_t longest_hold;
 } repair;
 
-static bool repair_cut(int command, int count)
-{
-    if (command != count)
-        return false;
-    return FIXTURE_REPLY(kill(repair.verifier, SIGKILL) == 0, true);
-}
+FIXTURE_PROBE(bool repair_cut(int command, int count),
+    command == count && FIXTURE_REPLY(kill(repair.verifier, SIGKILL) == 0, true))
 
 /* Answer a repair like the stock bootloader, on flash that keeps its
  * content between runs, until the verifier exits or the power is cut. */
@@ -1057,14 +1053,12 @@ static const char *const marks[] = {
     "receipt-dir/.motion-controller-write.3"
 };
 
-static int count_marks(int root)
-{
-    int count = 0;
+FIXTURE_MEASUREMENT(int count_marks(int root),
+    int count = 0,
     while (count < 3 && faccessat(root, marks[count], F_OK, 0) == 0)
         ++count;
-    EXPECT_RANGE(int, i, count, 3, faccessat(root, marks[i], F_OK, 0) < 0 && errno == ENOENT);
-    return count;
-}
+    EXPECT_RANGE(int, i, count, 3, faccessat(root, marks[i], F_OK, 0) < 0 && errno == ENOENT),
+    count)
 
 /* The repair that only --controller-repair images can do. */
 static void installed_repair_tests(const char *writer, const char *plain,

@@ -488,12 +488,10 @@ FIXTURE_ACTION(void lose_count(void), fake_link_open() && f.next < 255,
 /* One more command goes out, but the controller starts again before it reads
  * that. The numbers begin so that it then expects just this one. */
 static int waiting;
-static void restart(void)
-{
-    fake_poll(step);
+FIXTURE_SEQUENCE(void restart(void), step > 0,
+    fake_poll(step),
     waiting = deneb_flow_inflight(&svc.flow) ? (svc.flow.next_sequence + 254) % 255 : -1;
-    fake_restart(&f);
-}
+    fake_restart(&f))
 
 /* The answer to each command gets lost, or only the report in it, or only the
  * acknowledgement. The controller has taken the command already. Three reports are
@@ -534,11 +532,9 @@ static void test_every_answer(size_t work, unsigned answers)
     trouble.part = FAKE_ALL;
 }
 
-static void cut(void)
-{
-    cut_ms = fake_now_ms;
-    *(trouble.one_way ? &f.quiet_until : &f.down_until) = fake_now_ms + trouble.gap;
-}
+FIXTURE_SEQUENCE(void cut(void), trouble.gap > 0 && fake_now_ms <= LLONG_MAX - trouble.gap,
+    cut_ms = fake_now_ms,
+    *(trouble.one_way ? &f.quiet_until : &f.down_until) = fake_now_ms + trouble.gap)
 
 /* The link is down for a while. After a short gap the work goes on. The controller
  * stops after five minutes, and without a word nobody can tell. So the work ends

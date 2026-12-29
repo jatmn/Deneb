@@ -61,13 +61,10 @@ WRAP_RESPONSE(int, sethostname, (const char *name STUB_UNUSED, size_t len STUB_U
 static char status_path[4096];
 /* Keep the connector's publisher so the fixture can act as a bridge. */
 static void *connector_pub;
-static void *fixture_socket(void *ctx, int type)
-{
-    void *socket = zmq_socket(ctx, type);
-    if (type == ZMQ_PUB)
-        connector_pub = socket;
-    return socket;
-}
+FIXTURE_MEASUREMENT(void *fixture_socket(void *ctx, int type),
+    void *socket = zmq_socket(ctx, type),
+    STEP_WHEN(type == ZMQ_PUB, connector_pub = socket),
+    socket)
 #define zmq_socket fixture_socket
 #define DF_STATUS_FILE status_path
 #define mbedtls_net_connect fixture_connect
@@ -144,12 +141,8 @@ static int fixture_ssl_read(mbedtls_ssl_context *ssl, unsigned char *buf, size_t
     }
 }
 
-static int fixture_ssl_check_pending(const mbedtls_ssl_context *ssl)
-{
-    if (first_retry)
-        return retry_reads == 1;
-    return mbedtls_ssl_check_pending(ssl);
-}
+FIXTURE_PROBE(int fixture_ssl_check_pending(const mbedtls_ssl_context *ssl),
+    first_retry ? retry_reads == 1 : mbedtls_ssl_check_pending(ssl))
 
 FIXTURE_ACTION(void send_record(mbedtls_ssl_context *ssl, const void *data, size_t size), ssl && (data || !size),
     assert(size <= INT_MAX && mbedtls_ssl_write(ssl, data, size) == (int)size))

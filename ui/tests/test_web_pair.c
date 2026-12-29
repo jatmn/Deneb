@@ -59,12 +59,10 @@ static bool find_code(lv_obj_t *parent, char code[17])
     DRIVE_VALUE(code[0], '\0', return false);
 }
 
-static lv_obj_t *button(const char *key)
-{
-    lv_obj_t *label = require_visible(locale_get(key));
-    lv_obj_t *btn = laid_out(button_parent(label));
-    return FIXTURE_REPLY(lv_obj_get_width(label) <= lv_obj_get_content_width(btn), btn);
-}
+FIXTURE_MEASUREMENT(lv_obj_t *button(const char *key),
+    lv_obj_t *label = require_visible(locale_get(key)),
+    lv_obj_t *btn = laid_out(button_parent(label)),
+    FIXTURE_REPLY(lv_obj_get_width(label) <= lv_obj_get_content_width(btn), btn))
 
 FIXTURE_ACTION(void tap(const char *key), key, tap_enabled(button(key)))
 
