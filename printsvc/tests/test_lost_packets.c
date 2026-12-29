@@ -668,14 +668,13 @@ static void cut(void)
  * ever more seldom, and the requests leave places for other packets. */
 static void test_silence(size_t work)
 {
-    static const struct { long long gap; size_t works; bool goes_on, one_way; } gaps[] = {
+    char text[sizeof(expected)];
+    trouble.happens = cut;
+    FOR_FIXTURE_ROWS(i, gaps, (static const struct { long long gap; size_t works; bool goes_on, one_way; }),
         {5000, WORKS, true, false}, {100000, 1, true, false}, {299000, 1, false, false},
         {400000, WORKS, false, false}, {3600000, WORKS, false, false},
         {36000000, 1, false, false}, {4000000, WORKS, false, true},
-    };
-    char text[sizeof(expected)];
-    trouble.happens = cut;
-    for (size_t i = 0; i < sizeof(gaps) / sizeof(gaps[0]); ++i) {
+    ) {
         if (work >= gaps[i].works)
             continue;
         trouble.gap = gaps[i].gap;

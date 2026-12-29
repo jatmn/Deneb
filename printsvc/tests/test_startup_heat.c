@@ -39,13 +39,11 @@ static const char *const stops[] = {
  * of the last job may still run, also with cold heaters. */
 static void check_refused(void)
 {
-    static const char *const frames[] = {
-        "JOB<{\"file\":\"sample.gcode\"}", "GCODE<[\"M104 S200\"]",
-        "MACRO<{\"macro\":\"preheat\"}", "RESUME<{}",
-    };
     char reply[256];
-    for (size_t i = 0; i < sizeof(frames) / sizeof(frames[0]); ++i)
-        EXPECT_REFUSED(&svc, frames[i], reply, strstr(reply, "switching off heaters after a restart, try again"));
+    FOR_EACH_TEXT(frame,
+        "JOB<{\"file\":\"sample.gcode\"}", "GCODE<[\"M104 S200\"]",
+        "MACRO<{\"macro\":\"preheat\"}", "RESUME<{}",)
+        EXPECT_REFUSED(&svc, frame, reply, strstr(reply, "switching off heaters after a restart, try again"));
     for (size_t i = 0; i < sizeof(questions) / sizeof(questions[0]); ++i)
         EXPECT_REFUSED(&svc, questions[i], reply, i == 3 || reply_result(reply) == DENEB_COMMAND_STALE);
     /* Pause does not wait for a print that prepares: there is none. */
@@ -95,8 +93,7 @@ static void wait_off(long long limit)
 {
     long long began = fake_now_ms;
     while (svc.startup_heat_off) {
-        check_refused();
-        assert(!svc.status.fault && svc.status.state != DENEB_PRINT_STATE_ERROR);
+        EXPECT_AFTER(check_refused(), !svc.status.fault && svc.status.state != DENEB_PRINT_STATE_ERROR);
         assert(fake_now_ms - began < limit);
         EXPECT_AFTER(fake_turn(&f, &svc, 10), looks_ready() == !svc.startup_heat_off);
     }
@@ -223,8 +220,7 @@ static void test_silent_controller(void)
     start(37, 210, 60);
     svc.serial_ready = 0;
     RUN_STEPS(100, fake_turn(&f, &svc, 250));
-    check_refused();
-    assert(!svc.flow.sent_count && svc.startup_heat_off);
+    EXPECT_AFTER(check_refused(), !svc.flow.sent_count && svc.startup_heat_off);
     svc.serial_ready = 1;
     wait_off(5000);
     fake_stop(&f, &svc);

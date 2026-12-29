@@ -61,8 +61,7 @@ int __wrap_pclose(FILE *f)
 static void check_id(const char *id, bool expect_code)
 {
     ABOUT_CARD(page, card, 1);
-    assert(!strcmp(lv_label_get_text(lv_obj_get_child(card, 1)), id));
-    assert(lv_obj_get_child_count(card) == (expect_code ? 6 : 5));
+    EXPECT_LABEL(lv_obj_get_child(card, 1), id, lv_obj_get_child_count(card) == (expect_code ? 6 : 5));
     if (expect_code) {
         lv_obj_t *frame = lv_obj_get_child(card, 2);
         lv_obj_t *qr = lv_obj_get_child(frame, 0);
@@ -89,8 +88,7 @@ static void check(const char *content, const char *prefix)
     lv_obj_t *title = lv_obj_get_child(card, 0);
     lv_obj_t *name = lv_obj_get_child(title, 0);
     lv_obj_t *revision = lv_obj_get_child(title, 1);
-    assert(!strcmp(lv_label_get_text(name), "Deneb RAM"));
-    assert(!strcmp(lv_label_get_text(revision), DENEB_VERSION));
+    EXPECT_LABEL(name, "Deneb RAM", label_reads(revision, DENEB_VERSION));
     /* A complete label string can still scroll through a clipped viewport. */
     lv_point_t size;
     lv_text_get_size(&size, DENEB_VERSION, lv_obj_get_style_text_font(revision, 0),

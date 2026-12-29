@@ -1443,15 +1443,14 @@ static void installed_repair_tests(const char *writer, const char *plain,
 
     /* Cut the power while the receipt of a finished write is published, on
      * the last attempt. The next check must publish one without a write. */
-    static const struct {
+    const char *stage = "receipt-dir/.motion-controller-firmware.sha256.new";
+    FOR_FIXTURE_ROWS(i, publications, (static const struct {
         const char *step;
         off_t staged;   /* -1: no staging file is left, but a receipt. */
-    } publications[] = {
+    }),
         { "cut-created", 0 }, { "cut-partial", 32 }, { "cut-written", 65 },
         { "cut-synced", 65 }, { "cut-before-rename", 65 }, { "cut-renamed", -1 },
-    };
-    const char *stage = "receipt-dir/.motion-controller-firmware.sha256.new";
-    for (size_t i = 0; i < sizeof(publications) / sizeof(publications[0]); ++i) {
+    ) {
         memcpy(flash, other, sizeof(flash));
         for (int mark = 1; mark <= 2; ++mark) {
             char *name = fixture_text(64, "receipt-dir/.motion-controller-write.%d", mark);

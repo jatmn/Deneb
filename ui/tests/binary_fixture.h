@@ -73,8 +73,7 @@ static inline uint32_t crc32_ieee(const unsigned char *p, size_t length)
     uint32_t crc = 0xffffffffU;
     for (size_t i = 0; i < length; ++i) {
         crc ^= p[i];
-        for (int bit = 0; bit < 8; ++bit)
-            crc = crc >> 1 ^ (crc & 1 ? 0xedb88320U : 0);
+        RUN_STEPS(8, crc = crc >> 1 ^ (crc & 1 ? 0xedb88320U : 0));
     }
     return crc ^ 0xffffffffU;
 }

@@ -627,16 +627,15 @@ static void test_cold_nozzle(void)
  * a later line makes up for them. So Pause then holds until the job ends. */
 static void test_flow(void)
 {
-    static const struct { const char *lines; float scale; } jobs[] = {
+    char job[512], reply[256];
+    FOR_FIXTURE_ROWS(i, jobs, (static const struct { const char *lines; float scale; }),
         {"M221 S0\nG1 Y110 E2\n", 0}, {"M221 S0\nG1 Y110 E2\nM221 S100\n", 0},
         {"M221 S0\nG1 Y110 E2\nG1 E1\nM221 S100\n", 0},
         {"M221 S0\nG1 Y110 E2\nG1 E1\nM221 S100\nG92 E0\n", 0},
         {"M221 S0.9\nG1 Y110 E2\nG1 E1\nM221 S100\n", 0},
         {"M221 S1\nG1 Y110 E2\nG1 E1\nM221 S100\n", 0},
         {"M221 S50\nG1 Y110 E2\n", 0.5f}, {"M221 S120\nG1 Y110 E2\nG1 E1\n", 1.2f},
-    };
-    char job[512], reply[256];
-    for (size_t i = 0; i < sizeof(jobs) / sizeof(*jobs); i++) {
+    ) {
         fixture_format(job, HEAT "G0 X100 Y100 Z5 F9000\nG1 X110 Y100 E1 F1500\n%s"
                             "G0 Y120\nG1 Y130 E3\nG1 Y140 E4\nG1 Y150 E5\n", jobs[i].lines);
         start_with_reference(job);
@@ -750,8 +749,7 @@ static void test_hold(void)
 static void send_manual(const char *command)
 {
     char frame[96], reply[256];
-    snprintf(frame, sizeof(frame), "GCODE<[\"%s\"]", command);
-    assert(!IPC_REPLY(&svc, frame, reply));
+    EXPECT_AFTER(fixture_format(frame, "GCODE<[\"%s\"]", command), !IPC_REPLY(&svc, frame, reply));
     RUN_UNTIL(!svc.gcode_queue_active && !deneb_flow_inflight(&svc.flow));
 }
 

@@ -244,11 +244,10 @@ static deneb_backend_status_state_t observe(void)
 static void check_file_refusal(const char *job)
 {
     char frame[1536], reply[128];
-    const char *invalid[] = {"", "0", "01", "-1", "+1", "1 ", " 1", "1<2", "\"1\"",
-                             "{}", "18446744073709551616"};
     FIXTURE_RESULT(uint64_t first, observe().file_refusal_id, first && first == svc.status.error.file_refusal_id);
-    for (size_t i = 0; i < sizeof(invalid) / sizeof(*invalid); i++) {
-        snprintf(frame, sizeof(frame), "ACK_FILE_REJECT<%s", invalid[i]);
+    FOR_EACH_TEXT(token, "", "0", "01", "-1", "+1", "1 ", " 1", "1<2", "\"1\"",
+                             "{}", "18446744073709551616") {
+        snprintf(frame, sizeof(frame), "ACK_FILE_REJECT<%s", token);
         EXPECT_REFUSED(&svc, frame, reply,
                        strstr(reply, "bad command") && svc.status.error.file_refusal_id == first);
     }
@@ -507,8 +506,7 @@ static void check_queued_upload(void)
     deneb_pending_job_key_t key = {.tracker = upload.tracker, .attempt = attempt};
     strcpy(key.uuid, upload.uuid);
     strcpy(key.path, upload.path);
-    ++key.tracker;
-    assert(deneb_pending_job_file_clear_key(&key) == DENEB_COMMAND_STALE);
+    EXPECT_AFTER(++key.tracker, deneb_pending_job_file_clear_key(&key) == DENEB_COMMAND_STALE);
     --key.tracker;
     EXPECT_AFTER(strcpy(key.path, "other.gcode"), deneb_pending_job_file_clear_key(&key) == DENEB_COMMAND_STALE);
     strcpy(key.path, upload.path);
@@ -734,8 +732,7 @@ static void check_policy_retry(int deferred)
     const char *job = "JOB<{\"file\":\"sample.gcode\",\"uuid\":\"retry\"}";
     char result[256];
     if (deferred) {
-        long_fixture("M204 S600\n");
-        assert(!IPC_REPLY(&svc, job, result) && svc.job_check);
+        EXPECT_AFTER(long_fixture("M204 S600\n"), !IPC_REPLY(&svc, job, result) && svc.job_check);
         EXPECT_NEGATIVE(finish_check(), !strcmp(svc.status.error.detail, "job policy refused M204 on line 3"));
     } else {
         fixture(1);
@@ -824,8 +821,7 @@ static void check_admission(void)
     check_file_refusal(frame);
     hold_deadline = 0;
     assert(!svc.status.job_warning[0] && !svc.heater_wait.active && !svc.flow.sent_count);
-    long_fixture("M204 S600 ; private\n");
-    assert(!IPC_REPLY(&svc, job, reply) && svc.job_check);
+    EXPECT_AFTER(long_fixture("M204 S600 ; private\n"), !IPC_REPLY(&svc, job, reply) && svc.job_check);
     assert(!svc.status.bed_t_set && !svc.status.head_t_set && !svc.flow.sent_count);
     assert(finish_check() < 0 && !svc.job_active && svc.job_stream.fd < 0);
     assert(!strcmp(svc.status.error.detail, "job policy refused M204 on line 3"));
@@ -887,13 +883,11 @@ static void check_admission(void)
     assert(!pipe(stalled));
     pthread_mutex_lock(&lock);
     block_read = 1;
-    pthread_mutex_unlock(&lock);
-    assert(!IPC_REPLY(&svc, job, reply));
+    EXPECT_AFTER(pthread_mutex_unlock(&lock), !IPC_REPLY(&svc, job, reply));
     pthread_mutex_lock(&lock);
     while (!entered)
         pthread_cond_wait(&gate, &lock);
-    pthread_mutex_unlock(&lock);
-    assert(svc.job_check && !deneb_print_service_poll_job(&svc));
+    EXPECT_AFTER(pthread_mutex_unlock(&lock), svc.job_check && !deneb_print_service_poll_job(&svc));
     pthread_mutex_lock(&retiring);
     EXPECT_ACCEPTED(&svc, "ABORT<{}", reply,
                     !svc.job_active && !svc.abort_cleanup_pending && !svc.flow.sent_count);

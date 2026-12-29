@@ -409,13 +409,11 @@ static void random_line(char *line, size_t size)
 /* The move after M84 feeds what the job before left, though no E is in it. */
 static void test_leftover_filament(void)
 {
-    static const char *const job[] = {
-        "G90", "M82", "G3 X50 Y60 E0 R10", "M84", "G1 X60 Y60"
-    };
     begin(false);
     m.at[E] = m.planned[E] = -20;
-    for (size_t i = 0; i < sizeof(job) / sizeof(*job); i++)
-        run(job[i]);
+    FOR_EACH_TEXT(line,
+        "G90", "M82", "G3 X50 Y60 E0 R10", "M84", "G1 X60 Y60")
+        run(line);
     assert(m.printed > 0);
 }
 
@@ -581,20 +579,18 @@ static void test_arcs(void)
         {"G3 X105 Y100 Z1.2 J10", true}, {"G2 Z1.2", true}, {"G3 X115 Y110 Z0.8", true},
         {"G3 X105 Y100 Z1 J10 E5", false}, {"G2 E5", false}, {"G2 Z1.0012", false},
     };
-    static const struct { const char *command; bool recovers; } then[] = {
+    for (size_t i = 0; i < sizeof(edges) / sizeof(*edges); i++)
+        check_arc(edges[i].arc, edges[i].runs, NULL, true);
+    FOR_FIXTURE_ROWS(i, then, (static const struct { const char *command; bool recovers; }),
         {"G0 F600", true}, {"G1 E1", true}, {"G92 E0", true}, {"M83", true}, {"G28", true},
         {"G3 X115 Y110 J10", true}, {"G3 X115 Y110", true}, {"M400", true},
         /* These make the reported position of the other axes the real one. */
         {"G28 X", false}, {"G28 Z", false}, {"G92 Y100", false}, {"G92 Z1", false},
-    };
-    for (size_t i = 0; i < sizeof(edges) / sizeof(*edges); i++)
-        check_arc(edges[i].arc, edges[i].runs, NULL, true);
-    for (size_t i = 0; i < sizeof(then) / sizeof(*then); i++)
+    )
         check_arc("G3 X115 Y110 E5", false, then[i].command, then[i].recovers);
 
     /* A full circle or nothing, but without filament both come to the same. */
-    run_prepared_job(NULL);
-    assert(run("G3 X105 Y0 I10"));
+    EXPECT_AFTER(run_prepared_job(NULL), run("G3 X105 Y0 I10"));
 
     /* After homing, nothing tells whether this arc changes the height. */
     t = (deneb_position_tracker_t){0};

@@ -1145,8 +1145,7 @@ static void check_mount(void)
     check_split_unavailable();
     WITH_OVERRIDE(logs, makedev(8, 1), 0, check_split_unavailable());
     assert(!unlink(SD_RECEIPT));
-    check_split_unavailable();
-    assert(access(SD_RECEIPT, F_OK) < 0);
+    EXPECT_AFTER(check_split_unavailable(), access(SD_RECEIPT, F_OK) < 0);
     mounted = makedev(179, 1);
     check_split_unavailable();
 

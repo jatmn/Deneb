@@ -47,7 +47,7 @@ static void expect_link(bool online)
 {
     frame();
     const char *key = online ? "digital_factory.status_connected" : "home.no_link";
-    assert(!strcmp(lv_label_get_text(cloud), locale_get(key)));
+    assert(label_reads(cloud, locale_get(key)));
 }
 
 int main(void)
@@ -56,15 +56,14 @@ int main(void)
     start_framebuffer();
     assert(!locale_init("en"));
     open_test_screen(&screen_home);
-    expect_link(false);
-    assert(!strcmp(lv_label_get_text(printer), "deneb") && lookups == 1);
-    EXPECT_CLICK(lv_obj_get_parent(printer), !strcmp(screen_mgr_current_name(), "settings.network"));
+    EXPECT_AFTER(expect_link(false), label_reads(printer, "deneb") && lookups == 1);
+    EXPECT_CLICK(lv_obj_get_parent(printer), showing("settings.network"));
     EXPECT_SCREEN(INPUT_STEP(hostname, "new-host", frame()), lookups == 1); /* Covered menus do no work. */
-    EXPECT_SCREEN(screen_mgr_pop(), !strcmp(lv_label_get_text(printer), hostname) && lookups == 2);
+    EXPECT_SCREEN(screen_mgr_pop(), label_reads(printer, hostname) && lookups == 2);
     friendly = "West studio";
     int config = open(DENEB_PRINTER_NAME_CONFIG, O_WRONLY | O_CREAT, 0600);
     assert(config >= 0 && !close(config));
-    EXPECT_SCREEN(frame(), !strcmp(lv_label_get_text(printer), friendly) && lookups == 3);
+    EXPECT_SCREEN(frame(), label_reads(printer, friendly) && lookups == 3);
 
     int report = open(DF_STATUS_FILE, O_WRONLY | O_CREAT, 0600);
     assert(report >= 0 && dprintf(report, "state=connected\n") > 0);
@@ -75,7 +74,7 @@ int main(void)
     expect_link(false);
     assert(!fchmod(report, 0600));
     expect_link(true);
-    EXPECT_CLICK(lv_obj_get_parent(cloud), !strcmp(screen_mgr_current_name(), "settings.digital_factory"));
+    EXPECT_CLICK(lv_obj_get_parent(cloud), showing("settings.digital_factory"));
     assert(!close(report));
     screen_mgr_pop();
     expect_link(false);
@@ -103,12 +102,10 @@ int main(void)
     report = open(DF_STATUS_FILE, O_WRONLY | O_CREAT, 0600);
     EXPECT_FLAG(report >= 0 && dprintf(report, "state=connected\n") > 0, true, !flock(report, LOCK_EX | LOCK_NB));
     screen_mgr_replace(&screen_home_example);
-    expect_link(false);
-    assert(!strcmp(lv_label_get_text(printer), "Studio west"));
+    EXPECT_AFTER(expect_link(false), label_reads(printer, "Studio west"));
     screen_mgr_push(&screen_network);
     screen_mgr_pop();
-    expect_link(false);
-    assert(!strcmp(lv_label_get_text(printer), "Studio west") && lookups == before);
+    EXPECT_AFTER(expect_link(false), label_reads(printer, "Studio west") && lookups == before);
     assert(!close(report) && !unlink(DF_STATUS_FILE));
 
     /* The ready card capture shows the ready prompt and no card choice. */

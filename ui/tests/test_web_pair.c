@@ -107,7 +107,7 @@ enum code_request { OPEN_PAIRING, NEW_CODE };
 static void request_code(enum code_request request, char code[17])
 {
     if (request == OPEN_PAIRING)
-        EXPECT_SCREEN(tap("admin.pair"), !strcmp(screen_mgr_current_name(), "admin.pair"));
+        EXPECT_SCREEN(tap("admin.pair"), showing("admin.pair"));
     else
         tap("pair.new");
     STEP_WHILE(2000, lv_obj_is_disabled(button("pair.new")), tick());

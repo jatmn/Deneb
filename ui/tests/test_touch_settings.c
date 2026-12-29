@@ -37,7 +37,7 @@ static void visible(lv_obj_t *obj)
 
 static void wait_readback(int expected, bool warning)
 {
-    bool jobs = !strcmp(screen_mgr_current_name(), "settings.job_warnings");
+    bool jobs = showing("settings.job_warnings");
     lv_obj_t *off = button(jobs ? "job_warnings.warn" : "diagnostics.off");
     lv_obj_t *on = button(jobs ? "job_warnings.reject" : "diagnostics.on");
     for (int i = 0; i < 1000 && lv_obj_is_disabled(on); ++i) {
@@ -66,7 +66,7 @@ static void wait_readback(int expected, bool warning)
     assert(!find_label(lv_screen_active(), locale_get("admin.refresh")));
     lv_obj_t *page = lv_obj_get_parent(lv_obj_get_parent(on));
     assert(!lv_obj_get_scroll_bottom(lv_obj_get_child(page, 0)));
-    bool melody = !strcmp(screen_mgr_current_name(), "settings.startup_sound");
+    bool melody = showing("settings.startup_sound");
     assert((jobs ? deneb_reject_job_warnings() :
             melody ? deneb_startup_sound_enabled() : deneb_touch_sound_enabled()) == expected);
 }
@@ -87,7 +87,7 @@ static void open_page(const char *key)
     visible(row);
     assert(find_label(row, !strcmp(key, "settings.touch_sound") ? LV_SYMBOL_VOLUME_MID :
                            !strcmp(key, "settings.startup_sound") ? LV_SYMBOL_AUDIO : LV_SYMBOL_WARNING));
-    EXPECT_SCREEN(tap_enabled(row), !strcmp(screen_mgr_current_name(), key));
+    EXPECT_SCREEN(tap_enabled(row), showing(key));
 }
 
 static void open_and_check(const char *key, int expected)

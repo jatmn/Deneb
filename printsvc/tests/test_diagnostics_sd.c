@@ -243,9 +243,7 @@ static void failed_open_tests(void)
     assert(open_fds() == before);
     put(PREVIOUS, DENEB_SD_LOG_HEADER "previous\n");
     /* Both pins succeed before the log opener fails reading the tail. */
-    for (int i = 0; i < 8; ++i) {
-        EXPECT_AFTER(fail_tail_read = true, deneb_sd_log_probe() < 0 && !fail_tail_read);
-    }
+    RUN_STEPS(8, EXPECT_AFTER(fail_tail_read = true, deneb_sd_log_probe() < 0 && !fail_tail_read));
     assert(open_fds() == before && acquired == released);
     assert(!unlink(CURRENT) && !unlink(PREVIOUS));
 }
@@ -656,13 +654,12 @@ static void exported_summary(void)
     shown.connected = false;
     EXPECT_AFTER(json = deneb_diagnostics_report(&shown, "v1", &count),
         json && strstr(json, "\"last_fault\":{\"time\":\"20") && strstr(json, "\"text\":\"Error:Unknown command: \"}"));
-    const char *const lines[] = {" log_open\"", " command command.verb=", " native.phase=printing ",
+    const char *at = strstr(json, "\"log\":[\n");
+    FOR_EACH_TEXT(line, " log_open\"", " command command.verb=", " native.phase=printing ",
                                  " native.jobLine=41 ", " native.jobLine=42 ",
                                  "native.errorDetail=Error:HEATER_ERROR:0\"",
-                                 "native.errorDetail='Error:Unknown command: '\"", " log_close\"\n]}\n"};
-    const char *at = strstr(json, "\"log\":[\n");
-    for (size_t i = 0; i < sizeof(lines) / sizeof(lines[0]); i++) {
-        EXPECT_AFTER(at = at ? strstr(at, lines[i]) : NULL, at);
+                                 "native.errorDetail='Error:Unknown command: '\"", " log_close\"\n]}\n") {
+        EXPECT_AFTER(at = at ? strstr(at, line) : NULL, at);
     }
     /* An unchanged stop is told once. */
     EXPECT_AFTER(at = strstr(json, "Error:HEATER_ERROR:0"), at && !strstr(at + 1, "Error:HEATER_ERROR:0"));

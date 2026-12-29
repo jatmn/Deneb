@@ -555,20 +555,18 @@ static void test_restart_during_move(void)
  * where an axis has its zero or its ends. */
 static void test_lines(void)
 {
-    static const char *const refused[] = {
-        "G92 X0", "G92 Z5", "G92", "G28 Z10", "G28 X0 Y5", "M206 Z1", "M0206 X1", "M206",
-        "M12000 X300", "M12001 Z-20", "M12004 Z1", "G20", "G29", "G2 X223 Y20 I0 J3.75", "G3 X1"
-    };
     size_t from;
 
     EXPECT_AFTER(power_on(), command(CENTER) == 0);
     from = f.count;
-    for (size_t i = 0; i < sizeof(refused) / sizeof(refused[0]); ++i) {
+    FOR_EACH_TEXT(input,
+        "G92 X0", "G92 Z5", "G92", "G28 Z10", "G28 X0 Y5", "M206 Z1", "M0206 X1", "M206",
+        "M12000 X300", "M12001 Z-20", "M12004 Z1", "G20", "G29", "G2 X223 Y20 I0 J3.75", "G3 X1") {
         char frame[96];
         /* Without an axis G92 changes nothing. */
-        int expect = strcmp(refused[i], "G92") ? REFUSED : 0;
-        EXPECT_AFTER(snprintf(frame, sizeof(frame), "GCODE<[\"G90\",\"%s\"]", refused[i]), command(frame) == expect);
-        EXPECT_AFTER(snprintf(frame, sizeof(frame), "G90\n%s\n", refused[i]), macro(frame) == expect);
+        int expect = strcmp(input, "G92") ? REFUSED : 0;
+        EXPECT_AFTER(snprintf(frame, sizeof(frame), "GCODE<[\"G90\",\"%s\"]", input), command(frame) == expect);
+        EXPECT_AFTER(snprintf(frame, sizeof(frame), "G90\n%s\n", input), macro(frame) == expect);
     }
     assert(macro("M2060e-1 X5\n") == REFUSED && macro("M206E0 X5\n") == REFUSED);
     assert(macro("G92 E0\n") == 0 && command("GCODE<[\"G28 X0\"]") == 0);

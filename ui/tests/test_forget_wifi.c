@@ -222,7 +222,7 @@ static void test_setup_wifi(const char *locales)
     /* A notice can cover Network without destroying it. */
     enter_name();
     static const screen_ops_t notice = { .name = "notice.title", .create = empty_page };
-    EXPECT_SCREEN(screen_mgr_push(&notice), !lv_obj_get_child_count(top));
+    EXPECT_OPEN(notice, !lv_obj_get_child_count(top));
     screen_mgr_pop();
     review_wifi();
     EXPECT_SCREEN(screen_mgr_replace(&screen_network), !lv_obj_get_child_count(top));
@@ -269,7 +269,7 @@ static void check_time_sync_examples(void)
         lv_refr_now(NULL);
         lv_obj_t *root = lv_screen_active();
         lv_obj_t *power = find_widget(root, &lv_switch_class, NULL, false);
-        assert(power && lv_obj_has_state(power, LV_STATE_CHECKED) == !ethernet);
+        assert(power && lv_obj_is_checked(power) == !ethernet);
         assert(lv_obj_is_disabled(power) == ethernet);
         /* The capture is taken without waiting: the knob must not be moving. */
         assert(!lv_anim_get(power, NULL));

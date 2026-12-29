@@ -304,7 +304,7 @@ int fb_driver_init(void)
 /* The page is a column: title, text, storage choices if any, buttons. */
 static lv_obj_t *setup_page(void)
 {
-    assert(!strcmp(screen_mgr_current_name(), "setup.title"));
+    assert(showing("setup.title"));
     lv_obj_t *root = lv_obj_get_child(lv_screen_active(), -1);
     lv_obj_update_layout(root);
     FIXTURE_RESULT(int parts, lv_obj_get_child_count(root), parts == 3 || parts == 4);
@@ -333,7 +333,7 @@ static void click(int index, const char *text)
     lv_obj_t *root = setup_page();
     lv_obj_t *button = index == -3 ? lv_obj_get_child(root, 2) :
                                      lv_obj_get_child(lv_obj_get_child(root, -1), index);
-    assert(!strcmp(lv_label_get_text(lv_obj_get_child(button, 0)), text));
+    assert(label_reads(lv_obj_get_child(button, 0), text));
     send_click(button);
 }
 
@@ -356,18 +356,18 @@ static void check_setup_reformat(bool swap)
     lv_obj_t *row = lv_obj_get_child(setup_page(), 2);
     lv_obj_t *format = lv_obj_get_child(row, 0);
     lv_obj_t *use = lv_obj_get_child(row, 1);
-    assert(!strcmp(lv_label_get_text(lv_obj_get_child(format, 0)), locale_get("admin.format")));
+    assert(label_reads(lv_obj_get_child(format, 0), locale_get("admin.format")));
     assert(lv_obj_get_width(lv_obj_get_child(format, 0)) <= lv_obj_get_width(format));
     assert(lv_obj_get_x2(format) < lv_obj_get_x(use));
     if (swap)
         ++inserted;
     EXPECT_CLICK(format, deneb_setup_active() && !setup_complete() && screen_mgr_depth() == 1);
-    assert(!strcmp(screen_mgr_current_name(), "admin.format") && !prompt_allowed("admin.format"));
+    assert(showing("admin.format") && !prompt_allowed("admin.format"));
     for (int i = 0; i < 2000 && dialog.awaiting_offer; ++i) {
         usleep(1000);
         refresh();
     }
-    assert(!dialog.awaiting_offer && lv_obj_has_state(dialog.confirm, LV_STATE_DISABLED) == swap);
+    assert(!dialog.awaiting_offer && lv_obj_is_disabled(dialog.confirm) == swap);
     if (swap)
         send_click(dialog.confirm);
     send_click(dialog.cancel);
@@ -402,7 +402,7 @@ static void choose_light(bool success)
     assert(!strcmp(light_command[0], "M142 w161")); /* 63% of 255, rounded */
     EXPECT_WHEN(!success, !strcmp(light_command[1], "M142 w255")); /* on until it is saved off */
     assert(lv_slider_get_value(page.slider) == (success ? 63 : DENEB_FRAME_LIGHT_DEFAULT_BRIGHTNESS));
-    assert(!strcmp(lv_label_get_text(page.label), success ? "Saved: on at 63%" : "Save failed"));
+    assert(label_reads(page.label, success ? "Saved: on at 63%" : "Save failed"));
     screen_mgr_pop();
 }
 
@@ -410,7 +410,7 @@ static void check_light_warning(light_page_t page, const char *text)
 {
     assert(lv_color_eq(lv_obj_get_style_bg_color(page.on, 0), lv_color_hex(UI_COLOR_BTN)));
     assert(lv_color_eq(lv_obj_get_style_bg_color(page.off, 0), lv_color_hex(UI_COLOR_BTN)));
-    assert(!strcmp(lv_label_get_text(page.label), text));
+    assert(label_reads(page.label, text));
 }
 
 static void advance_light_startup(void)
@@ -421,17 +421,17 @@ static void advance_light_startup(void)
 static void check_restored_settings(const char *nozzle_size, const char *command,
                                     int brightness, const char *status)
 {
-    EXPECT_FLAG(!deneb_setup_active() && screen_mgr_depth() == 2, true, !strcmp(screen_mgr_current_name(), "status"));
+    EXPECT_FLAG(!deneb_setup_active() && screen_mgr_depth() == 2, true, showing("status"));
     assert(!light_calls);
     EXPECT_AFTER(advance_light_startup(), light_calls == 1 && !strcmp(light_command[0], command));
 
     screen_mgr_push(&screen_nozzle_size);
     lv_obj_t *nozzle = lv_obj_get_child(lv_screen_active(), -1);
     lv_obj_t *label = lv_obj_get_child(lv_obj_get_child(nozzle, -1), 0);
-    assert(!strcmp(lv_label_get_text(label), nozzle_size));
+    assert(label_reads(label, nozzle_size));
     screen_mgr_pop();
     FIXTURE_RESULT(light_page_t light, open_light(), lv_slider_get_value(light.slider) == brightness);
-    assert(!strcmp(lv_label_get_text(light.label), status));
+    assert(label_reads(light.label, status));
     screen_mgr_pop();
 }
 
@@ -499,8 +499,8 @@ static void test_light_recovery(void)
     lv_obj_send_event(page.slider, LV_EVENT_RELEASED, NULL);
     assert(light_calls == 2 && !strcmp(light_command[0], "M142 w102"));
     assert(!strcmp(light_command[1], "M142 w161") && lv_slider_get_value(page.slider) == 63);
-    assert(!strcmp(lv_label_get_text(lv_obj_get_child(lv_obj_get_parent(page.slider), 0)), "Brightness: 63%"));
-    assert(!strcmp(lv_label_get_text(page.label), "Save failed"));
+    assert(label_reads(lv_obj_get_child(lv_obj_get_parent(page.slider), 0), "Brightness: 63%"));
+    assert(label_reads(page.label, "Save failed"));
     light_calls = 0;
     reject_light_call = 2;
     EXPECT_CLICK(page.off, light_calls == 2 && !strcmp(light_command[0], "M142 w0"));
@@ -510,7 +510,7 @@ static void test_light_recovery(void)
     assert(!unlink("fail-commit"));
     light_calls = 0;
     EXPECT_CLICK(page.on, light_calls == 1 && !strcmp(light_command[0], "M142 w161"));
-    assert(!strcmp(lv_label_get_text(page.label), "Saved: on at 63%"));
+    assert(label_reads(page.label, "Saved: on at 63%"));
     screen_mgr_pop();
 
     /* A real commit whose exit status was lost must not be rolled back. */
@@ -548,14 +548,14 @@ static void interrupt_retry(mode_t type)
 
 static void review_nozzle(lv_obj_t *button, bool confirm, const char *expected)
 {
-    EXPECT_CLICK(button, !strcmp(screen_mgr_current_name(), "confirm.title"));
+    EXPECT_CLICK(button, showing("confirm.title"));
     lv_obj_t *page = lv_obj_get_child(lv_screen_active(), -1);
     lv_obj_t *details = lv_obj_get_child(lv_obj_get_child(page, 1), 0);
-    assert(!strcmp(lv_label_get_text(details), "0.6 mm"));
+    assert(label_reads(details, "0.6 mm"));
     assert(fixture_missing("deneb.system.nozzle_size"));
-    EXPECT_CLICK(lv_obj_get_child(page, confirm ? -1 : -2), !strcmp(screen_mgr_current_name(), "settings.nozzle_size"));
+    EXPECT_CLICK(lv_obj_get_child(page, confirm ? -1 : -2), showing("settings.nozzle_size"));
     page = lv_obj_get_child(lv_screen_active(), -1);
-    assert(!strcmp(lv_label_get_text(lv_obj_get_child(lv_obj_get_child(page, -1), 0)), expected));
+    assert(label_reads(lv_obj_get_child(lv_obj_get_child(page, -1), 0), expected));
     EXPECT_WHEN(strcmp(expected, "0.6 mm"), fixture_missing("deneb.system.nozzle_size"));
 }
 
@@ -570,7 +570,7 @@ static void check_storage_message(deneb_sd_state_t card, const char *message)
 static void test_setup(void)
 {
     check_message("microSD");
-    EXPECT_AFTER(click(-2, "Language"), deneb_setup_active() && !strcmp(screen_mgr_current_name(), "settings.language"));
+    EXPECT_AFTER(click(-2, "Language"), deneb_setup_active() && showing("settings.language"));
     lv_obj_t *languages = lv_obj_get_child(lv_screen_active(), -1);
     int locked = hold_exclusive(open(DENEB_SETUP_LOCK, O_CREAT | O_RDWR, 0600));
     EXPECT_CLICK(lv_obj_get_child(languages, 1), !strcmp(locale_current(), "en") && !close(locked));
@@ -588,7 +588,7 @@ static void test_setup(void)
         send_click(lv_obj_get_child(languages, 1));
         alarm(0);
         assert(!strcmp(locale_current(), "en"));
-        assert(!strcmp(lv_label_get_text(lv_obj_get_child(languages, -1)), failures[i].message));
+        assert(label_reads(lv_obj_get_child(languages, -1), failures[i].message));
         assert(waitpid(-1, NULL, WNOHANG) < 0 && errno == ECHILD);
         expect_presence("deneb.system.language", failures[i].committed);
         assert(!unlink(failures[i].flag));
@@ -634,7 +634,7 @@ static void test_setup(void)
     fail_retry(S_IFREG);
     fresh_process("--unfinished");
     EXPECT_SCREEN(click(-1, "Try again"), setup_complete() && !deneb_setup_active());
-    assert(screen_mgr_depth() == 2 && !strcmp(screen_mgr_current_name(), "status"));
+    assert(screen_mgr_depth() == 2 && showing("status"));
     fresh_process("--finished"); /* No nozzle or frame-light preference yet. */
     assert(save_setup()); /* idempotent */
 
@@ -665,7 +665,7 @@ static void test_setup(void)
     send_click(lv_obj_get_child(lv_obj_get_child(lv_screen_active(), -1), -1));
     char live[8];
     deneb_print_profile_read_loaded_nozzle_size(live, sizeof(live));
-    assert(!strcmp(live, "0.8") && !strcmp(lv_label_get_text(label), "Save failed"));
+    assert(!strcmp(live, "0.8") && label_reads(label, "Save failed"));
     assert(!unlink("deneb.system.nozzle_size"));
     screen_mgr_pop();
     screen_mgr_push(&screen_nozzle_size);
@@ -698,7 +698,7 @@ static void test_continue_once(void)
     click(-1, "Finish");
     click(-2, "Continue once");
     EXPECT_RESULT(chmod(DENEB_SETUP_DIR, 0700), 0, !deneb_setup_active() && !setup_complete() && !deneb_setup_ready());
-    assert(!strcmp(screen_mgr_current_name(), "status"));
+    assert(showing("status"));
     fresh_process("--defaults");
 }
 

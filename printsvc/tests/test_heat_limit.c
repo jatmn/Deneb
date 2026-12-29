@@ -51,8 +51,7 @@ static void until(const char *command)
 static void until_wait(int heater)
 {
     const deneb_heater_wait_t *wait = &svc.heater_wait;
-    for (int i = 0; i < 100 && !(wait->active && (heater ? wait->wait_bed : wait->wait_head)); ++i)
-        fake_turn(&f, &svc, 50);
+    STEP_WHILE(100, !(wait->active && (heater ? wait->wait_bed : wait->wait_head)), fake_turn(&f, &svc, 50));
     assert(wait->active);
 }
 

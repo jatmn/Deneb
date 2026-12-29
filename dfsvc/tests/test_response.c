@@ -328,15 +328,14 @@ static void test_transfer(void)
         {"POST", JOBS, 201, "{}", 0, false},
         {"GET", STATUS, 200, "idle", 0, false}
     };
-    const deneb_df_transfer_t expected[] = {
-        DENEB_DF_TRANSFER_NONE, DENEB_DF_TRANSFER_FAILED,
-        DENEB_DF_TRANSFER_UNCONFIRMED, DENEB_DF_TRANSFER_NONE
-    };
     ws_client_t ws = {0};
     pid_t pid = serve_replies(replies, sizeof(replies) / sizeof(*replies));
     install_command("wget", "#!/bin/sh\n>downloaded\ntest -z \"$FAIL_DOWNLOAD\" || exit 1\necho ';TIME:1'\n");
     fail_after = sizeof(captured);
-    for (size_t i = 0; i < sizeof(expected) / sizeof(*expected); ++i) {
+    FOR_FIXTURE_ROWS(i, expected, (const deneb_df_transfer_t),
+        DENEB_DF_TRANSFER_NONE, DENEB_DF_TRANSFER_FAILED,
+        DENEB_DF_TRANSFER_UNCONFIRMED, DENEB_DF_TRANSFER_NONE
+    ) {
         assert(!setenv("FAIL_DOWNLOAD", i == 1 ? "1" : "", 1));
         capture_size = 0;
         handle_print_request(&ws, "{\"job_id\":\"fixture\",\"job_name\":\"private.gcode\","
@@ -367,9 +366,8 @@ static void test_masked_frames(void)
 {
     ws_client_t ws = {0};
     static char text[65537];
-    const size_t lengths[] = {0, 125, 126, 8191, 65535};
     fail_after = sizeof(captured);
-    for (size_t i = 0; i < sizeof(lengths) / sizeof(lengths[0]); i++) {
+    FOR_FIXTURE_ROWS(i, lengths, (const size_t), 0, 125, 126, 8191, 65535) {
         size_t length = lengths[i];
         for (size_t j = 0; j < length; j++)
             text[j] = (char)('a' + j % 26);

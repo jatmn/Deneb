@@ -142,7 +142,7 @@ static void assert_untouched(void)
 #ifndef DENEB_RESET_CONTROLLER_FIXTURE
 static void cancel_disabled_reset(void)
 {
-    assert(!strcmp(lv_label_get_text(dialog.status), locale_get("reset.disabled")));
+    assert(label_reads(dialog.status, locale_get("reset.disabled")));
     EXPECT_CLICK(dialog.confirm, dialog.lock < 0);
     send_click(dialog.cancel);
 }
@@ -151,8 +151,7 @@ static void cancel_disabled_reset(void)
  * disabled prompt, and the steps built without a controller command refuse. */
 static void check_disabled(void)
 {
-    screen_mgr_push(&screen_factory_reset);
-    assert(!dialog.card && lv_obj_has_state(dialog.confirm, LV_STATE_DISABLED));
+    EXPECT_OPEN(screen_factory_reset, !dialog.card && lv_obj_is_disabled(dialog.confirm));
     cancel_disabled_reset();
     int depth = screen_mgr_depth();
     button(0, 100);
@@ -189,7 +188,7 @@ bool deneb_reset_controller_fixture(bool apply)
 
 static void open_reset(uint64_t token)
 {
-    EXPECT_SCREEN(screen_mgr_push(&screen_factory_reset), dialog.card == token && dialog.lock < 0);
+    EXPECT_OPEN(screen_factory_reset, dialog.card == token && dialog.lock < 0);
 }
 
 /* Every refusal path leaves the card, SSH, overlay and setup untouched. */
@@ -255,7 +254,7 @@ static void check_exclusions(void)
 static void refused(void (*fail)(void), void (*restore)(void))
 {
     fail();
-    EXPECT_AFTER(open_reset(0), !strcmp(lv_label_get_text(dialog.status), locale_get("reset.unavailable")));
+    EXPECT_AFTER(open_reset(0), label_reads(dialog.status, locale_get("reset.unavailable")));
     send_click(dialog.confirm);
     send_click(dialog.cancel);
     restore();
@@ -328,9 +327,8 @@ static void check_ui_crash(void)
     assert(deneb_background_action_exclusive(DENEB_SETUP_LOCK) < 0 && errno == EBUSY);
     /* A surviving guard is not proof of a live exclusive owner. */
     assert(!deneb_factory_reset_step(DENEB_RESET_PRINT_FILES, 7));
-    screen_mgr_push(&screen_factory_reset);
-    assert(!dialog.card && dialog.lock < 0 && lv_obj_has_state(dialog.confirm, LV_STATE_DISABLED));
-    assert(!strcmp(lv_label_get_text(dialog.status), locale_get("reset.blocked")));
+    EXPECT_OPEN(screen_factory_reset, !dialog.card && dialog.lock < 0 && lv_obj_is_disabled(dialog.confirm));
+    assert(label_reads(dialog.status, locale_get("reset.blocked")));
     send_click(dialog.confirm);
     send_click(dialog.cancel);
     assert_card(true);
@@ -344,7 +342,7 @@ static void check_failed_controller_step(void)
     controller_works = false;
     screen_mgr_push(&screen_factory_reset);
     EXPECT_CLICK(dialog.confirm, dialog.lock >= 0 && controller_applied == 1);
-    assert(!strcmp(lv_label_get_text(dialog.status), locale_get("reset.incomplete")));
+    assert(label_reads(dialog.status, locale_get("reset.incomplete")));
     assert(!exists("ssh-running") && !exists("ssh-enabled"));
     assert(same("uci-calls", "set dropbear.main.enable=0\ncommit dropbear\n"));
     assert_card(true);
@@ -440,7 +438,7 @@ static void check_steps(void)
 static void check_full_reset(void)
 {
     open_reset(7);
-    EXPECT_CLICK(dialog.confirm, !strcmp(lv_label_get_text(dialog.status), locale_get("reset.restarting")));
+    EXPECT_CLICK(dialog.confirm, label_reads(dialog.status, locale_get("reset.restarting")));
     assert(controller_applied == 1 && exists("rebooted"));
     assert(!exists("ssh-running") && !exists("ssh-enabled"));
     assert_card(false);

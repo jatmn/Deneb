@@ -311,26 +311,25 @@ static void test_plate(void)
     lv_obj_t *card = lv_obj_get_child(page, 0);
     lv_obj_t *btn = lv_obj_get_child(card, -1);
     lv_obj_t *msg = lv_obj_get_child(card, 1);
-    assert(screen_plate.show_back && lv_obj_has_state(btn, LV_STATE_DISABLED));
-    assert(!strcmp(lv_label_get_text(msg), locale_get("plate.cool")));
+    EXPECT_FLAG(screen_plate.show_back && lv_obj_is_disabled(btn), true, label_reads(msg, locale_get("plate.cool")));
     state.bed_temp_cur = 35;
     WITH_OVERRIDE(state.nozzle_temp_missing, true, false,
-        EXPECT_AFTER(screen_plate.refresh(), lv_obj_has_state(btn, LV_STATE_DISABLED)));
+        EXPECT_AFTER(screen_plate.refresh(), lv_obj_is_disabled(btn)));
     WITH_OVERRIDE(state.nozzle_temp_set, 100, 0,
-        EXPECT_AFTER(screen_plate.refresh(), lv_obj_has_state(btn, LV_STATE_DISABLED)));
-    EXPECT_AFTER(screen_plate.refresh(), !lv_obj_has_state(btn, LV_STATE_DISABLED));
-    assert(!strcmp(lv_label_get_text(msg), locale_get("plate.inspect")));
+        EXPECT_AFTER(screen_plate.refresh(), lv_obj_is_disabled(btn)));
+    EXPECT_AFTER(screen_plate.refresh(), !lv_obj_is_disabled(btn));
+    assert(label_reads(msg, locale_get("plate.inspect")));
     /* A service that has just started still ends the moves of the last job.
      * It would refuse, also on a tap before the next refresh. */
     strcpy(state.current_req, DENEB_PRINT_REQ_STARTING);
-    EXPECT_CLICK(btn, !sends && lv_obj_has_state(btn, LV_STATE_DISABLED));
-    assert(!strcmp(lv_label_get_text(msg), locale_get("status.wait")));
+    EXPECT_CLICK(btn, !sends && lv_obj_is_disabled(btn));
+    assert(label_reads(msg, locale_get("status.wait")));
     state.nozzle_temp_cur = 180;
-    EXPECT_AFTER(screen_plate.refresh(), !strcmp(lv_label_get_text(msg), locale_get("plate.cool")));
+    EXPECT_AFTER(screen_plate.refresh(), label_reads(msg, locale_get("plate.cool")));
     state.nozzle_temp_cur = 37;
     strcpy(state.current_req, DENEB_PRINT_REQ_IDLE);
-    EXPECT_AFTER(screen_plate.refresh(), !lv_obj_has_state(btn, LV_STATE_DISABLED));
-    assert(!strcmp(lv_label_get_text(msg), locale_get("plate.inspect")));
+    EXPECT_AFTER(screen_plate.refresh(), !lv_obj_is_disabled(btn));
+    assert(label_reads(msg, locale_get("plate.inspect")));
     /* A new service, heater target or loss of status between refresh and tap. */
     WITH_OVERRIDE(state.connected, false, true, send_click(btn));
     state.plate_id--;
@@ -341,19 +340,19 @@ static void test_plate(void)
     /* Back defers the question. Entering Status offers it again. */
     EXPECT_FLAG(plate_screen_poll("app.name"), false, plate_screen_poll("menu.status") && pushed == 3);
     page = screen_plate.create();
-    EXPECT_AFTER(btn = dismiss_button(page), !lv_obj_has_state(btn, LV_STATE_DISABLED));
+    EXPECT_AFTER(btn = dismiss_button(page), !lv_obj_is_disabled(btn));
     /* The tap is handled at the expiry boundary, before the main loop
      * polls: nothing is sent until fresh readings arrive. */
     state.last_update_ms = lv_tick_get();
     lv_tick_inc(DENEB_STATUS_STALE_MS);
     EXPECT_CLICK(btn, !sends && pops == 1 && !state.connected);
-    assert(lv_obj_has_state(btn, LV_STATE_DISABLED));
+    assert(lv_obj_is_disabled(btn));
     msg = lv_obj_get_child(lv_obj_get_child(page, 0), 1);
-    assert(!strcmp(lv_label_get_text(msg), locale_get("status.wait")));
+    assert(label_reads(msg, locale_get("status.wait")));
     EXPECT_CLICK(btn, !sends && !plate_screen_poll("plate.title") && pops == 1);
     state.connected = true;
     state.last_update_ms = lv_tick_get();
-    EXPECT_AFTER(screen_plate.refresh(), !lv_obj_has_state(btn, LV_STATE_DISABLED));
+    EXPECT_AFTER(screen_plate.refresh(), !lv_obj_is_disabled(btn));
     expected_cmd = "PLATE_CLEAR";
     expected_args = "{\"id\":\"18446744073709551614\"}";
     send_reply(btn, -1, 1, 1);

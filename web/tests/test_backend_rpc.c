@@ -240,12 +240,11 @@ static void test_frame_light(void *pub, uint64_t *previous)
         char rest[DENEB_PRINTER_ROOT_CAP];
         read_rest(rest);
         const char *event = next_event(previous, __func__);
-        const char *views[] = {rest, event + strlen("data: ")};
-        for (size_t j = 0; j < 2; ++j) {
+        FOR_EACH_TEXT(view, rest, event + strlen("data: ")) {
             int connected, target;
-            assert(!deneb_json_get_bool_value(views[j], "connected", &connected));
+            assert(!deneb_json_get_bool_value(view, "connected", &connected));
             assert(connected == (samples[i].fields != NULL));
-            EXPECT_RESULT(deneb_json_get_int_value(views[j], "frame_light_pct", &target), 0, target == expected);
+            EXPECT_RESULT(deneb_json_get_int_value(view, "frame_light_pct", &target), 0, target == expected);
         }
         http_response_t led = {.status_code = 200}, level = {.status_code = 200};
         api_printer_led_get(NULL, &led);
@@ -299,10 +298,9 @@ static void test_job_material(void *pub, uint64_t *previous)
         size_t n = read_rest(rest);
         size_t full = backend_zmq_add_job_material(rest, sizeof(rest), n);
         assert(full == strlen(rest) && rest[full - 1] == '}');
-        const char *views[] = {rest, event + strlen("data: ")};
-        for (size_t j = 0; j < 2; ++j) {
-            expect_string(views[j], "job_material", 40, expected);
-            EXPECT_WHEN(expected, strstr(views[j], "\"time_total\":244,\"time_left\":111"));
+        FOR_EACH_TEXT(view, rest, event + strlen("data: ")) {
+            expect_string(view, "job_material", 40, expected);
+            EXPECT_WHEN(expected, strstr(view, "\"time_total\":244,\"time_left\":111"));
         }
     }
 }
@@ -613,9 +611,8 @@ static void test_job_warning(void *pub, uint64_t *previous)
         READ_STATUS_SNAPSHOT(response);
         int n = deneb_printer_status_response_format_um_root(&response, rest, sizeof(rest));
         assert(n > 0 && (size_t)n == strlen(rest));
-        const char *views[] = {event + strlen("data: "), rest};
-        for (size_t j = 0; j < 2; ++j)
-            expect_string(views[j], "job_warning", 128, samples[i].visible ? state.job_warning : NULL);
+        FOR_EACH_TEXT(view, event + strlen("data: "), rest)
+            expect_string(view, "job_warning", 128, samples[i].visible ? state.job_warning : NULL);
         /* A tight response loses only the optional warning. */
         if (samples[i].visible) {
             int tight = deneb_printer_status_response_format_um_root(&response, rest, (size_t)n);
@@ -729,15 +726,14 @@ static void test_job_run(void *pub, uint64_t *previous)
 {
     /* A reprint of the same paused file differs only by its run ID. Both
      * interfaces carry it exactly, and a run change alone is an update. */
-    const char *runs[] = {"18446744073709551615", "18446744073709551614", NULL};
-    for (size_t i = 0; i < 3; ++i) {
+    FOR_EACH_TEXT(run, "18446744073709551615", "18446744073709551614", NULL) {
         char extra[48] = "", rest[DENEB_PRINTER_ROOT_CAP], expected[48];
-        if (runs[i]) snprintf(extra, sizeof(extra), "\"jobRun\":\"%s\"", runs[i]);
+        if (run) snprintf(extra, sizeof(extra), "\"jobRun\":\"%s\"", run);
         publish_complete(pub, "\"req\":\"" DENEB_PRINT_REQ_PAUSED "\",\"file\":\"same.gcode\"", extra);
         const char *event = next_event(previous, __func__);
         read_rest(rest);
-        if (runs[i]) {
-            snprintf(expected, sizeof(expected), "\"job_run\":\"%s\",", runs[i]);
+        if (run) {
+            snprintf(expected, sizeof(expected), "\"job_run\":\"%s\",", run);
             assert(strstr(event, expected) && strstr(rest, expected));
         } else {
             assert(!strstr(event, "job_run") && !strstr(rest, "job_run"));
@@ -831,18 +827,17 @@ static void test_worst_case_status_event(void)
 
 static void test_file_refusal(void *pub, uint64_t *previous)
 {
-    const char *ids[] = {"18446744073709551615", "18446744073709551614"};
-    for (size_t i = 0; i < 2; ++i) {
+    FOR_EACH_TEXT(id, "18446744073709551615", "18446744073709551614") {
         char rest[DENEB_PRINTER_ROOT_CAP], expected[48];
         PUBLISH_STATUS(pub, 384,
             "\"manualState\":0,\"denebState\":\"idle\","
             "\"denebActive\":false,\"denebStopAllowed\":false,\"req\":\"Idle\","
             "\"denebErrorKey\":\"command_fault\",\"denebErrorCategory\":\"command\","
             "\"denebErrorDetail\":\"Line 5\",\"received_faults\":[],\"fileRefusalId\":\"%s\"}",
-            ids[i]);
+            id);
         const char *event = next_event(previous, __func__);
         read_rest(rest);
-        snprintf(expected, sizeof(expected), "\"file_refusal_id\":\"%s\"", ids[i]);
+        snprintf(expected, sizeof(expected), "\"file_refusal_id\":\"%s\"", id);
         assert(strstr(event, expected) && strstr(rest, expected));
     }
     expire_status();
@@ -871,11 +866,10 @@ static void test_controller_identity(void *pub, uint64_t *previous)
         const char *event = next_event(previous, __func__);
         read_rest(rest);
         snprintf(expected, sizeof(expected), "\"controller_identity\":\"%s\",", samples[i].state);
-        const char *views[] = {event + strlen("data: "), rest};
-        for (size_t v = 0; v < 2; ++v) {
-            expect_string(views[v], "firmware", 64, samples[i].firmware);
-            expect_string(views[v], "machine_type", 64, samples[i].machine);
-            assert(strstr(views[v], samples[i].pcb) && strstr(views[v], expected));
+        FOR_EACH_TEXT(view, event + strlen("data: "), rest) {
+            expect_string(view, "firmware", 64, samples[i].firmware);
+            expect_string(view, "machine_type", 64, samples[i].machine);
+            assert(strstr(view, samples[i].pcb) && strstr(view, expected));
         }
     }
 }
@@ -912,11 +906,10 @@ static void test_policy_retry(void *pub, uint64_t *previous)
         EXPECT_WHEN(cases[i].allowed, !backend_zmq_has_active_job());
         read_rest(rest);
         const char *event = next_event(previous, __func__);
-        const char *views[] = {event, rest};
-        for (size_t j = 0; j < 2; ++j) {
-            assert(strstr(views[j], "\"has_error\":true"));
-            EXPECT_FLAG(strstr(views[j], "\"error_detail\":\"job policy refused G28 on line 3\""), true,
-                strstr(views[j], cases[i].allowed ? "\"print_start_allowed\":true" : "\"print_start_allowed\":false"));
+        FOR_EACH_TEXT(view, event, rest) {
+            assert(strstr(view, "\"has_error\":true"));
+            EXPECT_FLAG(strstr(view, "\"error_detail\":\"job policy refused G28 on line 3\""), true,
+                strstr(view, cases[i].allowed ? "\"print_start_allowed\":true" : "\"print_start_allowed\":false"));
         }
     }
 }
@@ -1142,10 +1135,9 @@ static void *serve(void *socket)
         reply_to(socket, frame, cases[i].reply);
     }
 #ifdef TEST_WEB_BACKEND
-    const char *replies[] = {"{\"status\":\"ok\"}", "{\"status\":\"stale\"}",
-        "{\"status\":\"ok\",\"nothingStopped\":\"yes\"}", "{\"status\":\"ok\"}"};
-    for (size_t i = 0; i < sizeof(replies) / sizeof(*replies); ++i)
-        reply_to(socket, stop, replies[i]);
+    FOR_EACH_TEXT(reply, "{\"status\":\"ok\"}", "{\"status\":\"stale\"}",
+        "{\"status\":\"ok\",\"nothingStopped\":\"yes\"}", "{\"status\":\"ok\"}")
+        reply_to(socket, stop, reply);
 #else
     for (size_t i = 0; i < sizeof(tracked) / sizeof(tracked[0]); ++i)
         reply_to(socket, NULL, tracked[i].reply);
@@ -1165,14 +1157,13 @@ static int send_pending(const deneb_pending_job_file_t *shown, const char *instr
 
 static void *serve_cancel(void *peer)
 {
-    const char *replies[] = {
+    FOR_EACH_TEXT(reply,
         "{\"status\":\"stale\",\"message\":\"Printer is busy\"}",
         "{\"status\":\"ok\",\"message\":\"idle\"}"
-    };
-    for (size_t i = 0; i < 2; ++i) {
+    ) {
         expect_frame(peer, "CHECK_IDLE<{}");
         assert(deneb_pending_job_file_lock(DENEB_PENDING_JOB_PATH) < 0);
-        assert(zmq_send(peer, replies[i], strlen(replies[i]), 0) >= 0);
+        assert(zmq_send(peer, reply, strlen(reply), 0) >= 0);
     }
 #ifndef TEST_WEB_BACKEND
     /* Explicit Stop on the touchscreen names the print that it shows. */

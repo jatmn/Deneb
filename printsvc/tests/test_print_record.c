@@ -707,8 +707,7 @@ static void test_service_sends_nothing(bool reviewed)
     snprintf(frame, sizeof(frame), "DISMISS_NOTICE<{\"review\":\"%s\"}", id);
     /* An action already in flight must not clear a replacement, even
      * with the same file and job UUID. History retries are immaterial. */
-    svc.record.interrupted.updated_at++;
-    assert(IPC_REPLY(&svc, frame, reply) != 0);
+    EXPECT_AFTER(svc.record.interrupted.updated_at++, IPC_REPLY(&svc, frame, reply) != 0);
     assert(strstr(reply, "stale") && svc.status.print_interrupted && svc.record.notice);
     svc.record.interrupted.updated_at--;
     svc.record.interrupted.history_saved = !svc.record.interrupted.history_saved;

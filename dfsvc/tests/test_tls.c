@@ -377,10 +377,9 @@ static void check_confirmation(ws_client_t *client, unsigned budget_ms)
 
 static void assert_idle_retries(ws_client_t *client, char *message, size_t cap)
 {
-    static const int retries[] = {MBEDTLS_ERR_SSL_WANT_READ, MBEDTLS_ERR_SSL_WANT_WRITE,
-                                  MBEDTLS_ERR_SSL_RECEIVED_NEW_SESSION_TICKET};
     retry_client = client;
-    for (size_t i = 0; i < sizeof(retries) / sizeof(retries[0]); i++) {
+    FOR_FIXTURE_ROWS(i, retries, (static const int), MBEDTLS_ERR_SSL_WANT_READ, MBEDTLS_ERR_SSL_WANT_WRITE,
+                                  MBEDTLS_ERR_SSL_RECEIVED_NEW_SESSION_TICKET) {
         retry_reads = 0;
         first_retry = retries[i];
         EXPECT_RESULT(ws_read_text(client, message, cap), WS_READ_IDLE, retry_reads == 2);
@@ -682,9 +681,8 @@ int main(int argc, char **argv)
         .expect_success = true,
     };
     test_release(&server);
-    const unsigned budgets[] = {3 * READ_MS, 5 * READ_MS, DF_WS_PING_TIMEOUT_MS};
     unsigned initial = count_fd_entries(false);
-    for (size_t i = 0; i < sizeof(budgets) / sizeof(*budgets); ++i) {
+    FOR_FIXTURE_ROWS(i, budgets, (const unsigned), 3 * READ_MS, 5 * READ_MS, DF_WS_PING_TIMEOUT_MS) {
         server.confirmation_ms = budgets[i];
         server.version = MBEDTLS_SSL_VERSION_TLS1_3;
         EXPECT_AFTER(assert_connection(&server, "localhost", argv[3]), count_fd_entries(false) == initial);

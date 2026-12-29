@@ -138,21 +138,20 @@ static bool saved(const char *guid)
 static bool in_nozzle;
 static void review_action(bool confirm)
 {
-    assert(!strcmp(screen_mgr_current_name(), "confirm.title"));
+    assert(showing("confirm.title"));
     lv_obj_t *page = lv_obj_get_child(lv_screen_active(), -1);
     lv_obj_t *card = lv_obj_get_child(page, 1);
-    assert(!strcmp(lv_label_get_text(lv_obj_get_child(card, 0)), "Sample\nPETG\n2. Blue"));
+    assert(label_reads(lv_obj_get_child(card, 0), "Sample\nPETG\n2. Blue"));
     lv_obj_t *cancel = lv_obj_get_child(page, -2);
     lv_obj_t *save = lv_obj_get_child(page, -1);
     lv_obj_t *row = lv_obj_get_parent(in_nozzle_switch);
     assert(lv_obj_get_y2(card) < lv_obj_get_y(row) && lv_obj_get_y2(row) < lv_obj_get_y(cancel));
     assert(lv_obj_get_x2(cancel) < lv_obj_get_x(save));
-    assert(!strcmp(lv_label_get_text(lv_obj_get_child(row, 0)), locale_get("material.in_nozzle")));
-    assert(!lv_obj_has_state(in_nozzle_switch, LV_STATE_CHECKED));
+    EXPECT_LABEL(lv_obj_get_child(row, 0), locale_get("material.in_nozzle"), !lv_obj_is_checked(in_nozzle_switch));
     if (in_nozzle)
         lv_obj_add_state(in_nozzle_switch, LV_STATE_CHECKED);
     assert(lv_obj_is_visible(save) && lv_obj_is_visible(cancel));
-    EXPECT_CLICK(confirm ? save : cancel, !strcmp(screen_mgr_current_name(), "material.set") && !leases);
+    EXPECT_CLICK(confirm ? save : cancel, showing("material.set") && !leases);
 }
 
 static bool recorded_old_material(void)
@@ -172,8 +171,7 @@ static void open_from_bottom(lv_obj_t *row)
         send_click(row);
     else
         go_up(NULL);
-    lv_obj_update_layout(screen);
-    assert(!lv_obj_get_scroll_y(screen) && lv_obj_get_scroll_bottom(material_list) <= 0);
+    EXPECT_LAYOUT(screen, !lv_obj_get_scroll_y(screen) && lv_obj_get_scroll_bottom(material_list) <= 0);
 }
 
 static void check_built_in_choices(void)
@@ -214,16 +212,15 @@ int main(void)
     check_built_in_choices();
 
     /* Each failed read shows its own message and saves nothing. */
-    static const struct { int status; const char *key; } failures[] = {
+    usb_material_import_t reply = {0};
+    reply.count = 1;
+    reply.records[0] = record("10000000-0000-0000-0000-000000000001", "Fail", 1);
+    FOR_FIXTURE_ROWS(i, failures, (static const struct { int status; const char *key; }),
         {USB_IMPORT_NO_DRIVE, "preview.no_usb"},
         {USB_IMPORT_BUSY, "usb.busy"},
         {USB_IMPORT_FAILED, "usb.read_failed"},
         {USB_IMPORT_INVALID, "usb.read_failed"},
-    };
-    usb_material_import_t reply = {0};
-    reply.count = 1;
-    reply.records[0] = record("10000000-0000-0000-0000-000000000001", "Fail", 1);
-    for (size_t i = 0; i < sizeof(failures) / sizeof(*failures); ++i) {
+    ) {
         reply.status = failures[i].status;
         EXPECT_AFTER(import_once(&reply), !strcmp(shown(), locale_get(failures[i].key)));
         assert(!saved("10000000-0000-0000-0000-000000000001"));
@@ -268,7 +265,7 @@ int main(void)
     send_click(lv_obj_get_child(material_list, 0));  /* PETG */
     assert(lv_obj_get_child_count(material_list) == 2);
     lv_obj_t *blue = lv_obj_get_child(material_list, 1);
-    assert(!strcmp(lv_label_get_text(lv_obj_get_child(blue, 0)), "2. Blue"));
+    assert(label_reads(lv_obj_get_child(blue, 0), "2. Blue"));
     send_click(blue);
     EXPECT_AFTER(review_action(false), access("attempted", F_OK));
     send_click(blue);
@@ -293,8 +290,7 @@ int main(void)
     save_usb_materials(import_timer);
     assert(!lv_obj_is_hidden(status_label) && !strcmp(shown(), locale_get("usb.read_failed")));
     blue = lv_obj_get_child(material_list, 1);
-    assert(!strcmp(lv_label_get_text(lv_obj_get_child(blue, 0)), LV_SYMBOL_OK));
-    assert(!strcmp(lv_label_get_text(lv_obj_get_child(blue, 1)), "2. Blue"));
+    EXPECT_LABEL(lv_obj_get_child(blue, 0), LV_SYMBOL_OK, label_reads(lv_obj_get_child(blue, 1), "2. Blue"));
     /* A later selection supersedes the error. A subsequent successful
      * import still needs to show the count when the worker returns. */
     start_import(&reply);

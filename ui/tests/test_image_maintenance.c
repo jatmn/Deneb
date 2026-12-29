@@ -43,9 +43,9 @@ static void check_release_button(void)
     lv_obj_t *page = lv_obj_create(lv_screen_active());
     add_release_button(page);
     EXPECT_SCREEN(refresh_release(), fixture_missing("release-called"));
-    EXPECT_CLICK(release_check_button, lv_obj_has_state(release_check_button, LV_STATE_DISABLED));
+    EXPECT_CLICK(release_check_button, lv_obj_is_disabled(release_check_button));
     STEP_WHILE(1000, atomic_load(&release_state) == RELEASE_CHECKING, usleep(1000));
-    EXPECT_SCREEN(refresh_release(), !lv_obj_has_state(release_check_button, LV_STATE_DISABLED));
+    EXPECT_SCREEN(refresh_release(), !lv_obj_is_disabled(release_check_button));
     assert(strstr(lv_label_get_text(check_result), "No stable release"));
     EXPECT_PATH_INFO("release-called", st, st.st_size == 1);
     lv_obj_delete(page);
@@ -131,10 +131,10 @@ static void check_usb(void)
     requested = true;
     screen_mgr_pop();
     screen_mgr_push(&screen_update);
-    EXPECT_SCREEN(screen_update.refresh(), lv_obj_has_state(scan_button, LV_STATE_DISABLED));
+    EXPECT_SCREEN(screen_update.refresh(), lv_obj_is_disabled(scan_button));
     EXPECT_AFTER(scan_usb(NULL), !requested && atomic_load(&result) == SCANNING);
     atomic_store(&result, 47);
-    EXPECT_SCREEN(screen_update.refresh(), !lv_obj_has_state(scan_button, LV_STATE_DISABLED));
+    EXPECT_SCREEN(screen_update.refresh(), !lv_obj_is_disabled(scan_button));
     lv_obj_t *count = label, *scan = scan_button;
     assert(strstr(lv_label_get_text(count), "Insert a USB"));
     EXPECT_SCREEN(scan_and_wait(scan), strstr(lv_label_get_text(count), "USB install files  1"));
@@ -146,8 +146,7 @@ static void check_usb(void)
     FOR_FIXTURE_ROWS(i, changes, (const enum root_change), REPLACE, REMOVE, APPEAR) {
         atomic_store(&change_usb, changes[i]);
         EXPECT_SCREEN(scan_and_wait(scan), atomic_load(&change_usb) == UNCHANGED);
-        assert(!strcmp(lv_label_get_text(count), locale_get("update.incomplete")));
-        assert(!lv_obj_has_state(scan, LV_STATE_DISABLED));
+        EXPECT_LABEL(count, locale_get("update.incomplete"), !lv_obj_is_disabled(scan));
         EXPECT_SCREEN(scan_and_wait(scan), strstr(lv_label_get_text(count), "USB install files  0"));
     }
     assert(!unlink("other/unrelated") && !rmdir("other"));
@@ -206,7 +205,7 @@ static void check_usb_kinds(void)
     EXPECT_FLAG(strstr(text, "USB install files  5"), true, strstr(text, locale_get("update.refused")));
     const char *keys[] = {"update.bad_signature", "update.wrong_board", "update.openwrt", "update.legacy"};
     EXPECT_TABLE(i, keys, strstr(text, locale_get(keys[i])));
-    assert(!strcmp(lv_label_get_text(notice), locale_get("update.stock_warning")));
+    assert(label_reads(notice, locale_get("update.stock_warning")));
     assert(lv_color_eq(lv_obj_get_style_text_color(notice, 0), lv_color_hex(UI_COLOR_DANGER)));
     check_update_text();
     assert(!strstr(text, locale_get("update.signed")));
@@ -233,8 +232,7 @@ static void check_usb_kinds(void)
     atomic_store(&fail_stock_reads, true);
     scan_and_wait(scan);
     atomic_store(&fail_stock_reads, false);
-    assert(!strcmp(lv_label_get_text(found), locale_get("update.incomplete")));
-    assert(!strcmp(lv_label_get_text(notice), locale_get("update.disabled")));
+    EXPECT_LABEL(found, locale_get("update.incomplete"), label_reads(notice, locale_get("update.disabled")));
 
     /* Same size and gzip magic, one changed byte: the digest decides, so
      * the file is unknown and the warning returns to the plain notice. */
@@ -242,7 +240,7 @@ static void check_usb_kinds(void)
     assert(changed >= 0 && pwrite(changed, "x", 1, 100) == 1 && !close(changed));
     scan_and_wait(scan);
     EXPECT_AFTER(text = lv_label_get_text(found), strstr(text, "USB install files  4"));
-    assert(!strcmp(lv_label_get_text(notice), locale_get("update.disabled")));
+    assert(label_reads(notice, locale_get("update.disabled")));
     assert(lv_color_eq(lv_obj_get_style_text_color(notice, 0), lv_color_hex(UI_COLOR_WARN)));
     screen_mgr_pop();
     const char *names[] = {"update.deneb", "huge.bin", "firmware.img", "openwrt.bin", "Deneb.deneb", "notes.txt"};
@@ -333,10 +331,9 @@ static void check_refusals(void)
     assert(strstr(scope, "print files") && strstr(scope, "print history") &&
            strstr(scope, "material catalog") && strstr(scope, "logs"));
     assert(lv_color_eq(lv_obj_get_style_text_color(warning, 0), lv_color_hex(UI_COLOR_DANGER)));
-    lv_obj_update_layout(card);
-    assert(!lv_obj_get_scroll_bottom(card) && lv_obj_get_y2(card) < lv_obj_get_y(dialog.status));
+    EXPECT_LAYOUT(card, !lv_obj_get_scroll_bottom(card) && lv_obj_get_y2(card) < lv_obj_get_y(dialog.status));
     assert(lv_obj_get_y2(dialog.status) < lv_obj_get_y(lv_obj_get_parent(dialog.confirm)));
-    assert(lv_obj_has_state(dialog.confirm, LV_STATE_DISABLED));
+    assert(lv_obj_is_disabled(dialog.confirm));
     attempt_refused();
 
     static const struct reset_executor fake = {idle_card, simulate};
@@ -364,16 +361,15 @@ static void check_refusals(void)
     screen_mgr_push(&screen_factory_reset);
     int upload = checked_fd(deneb_background_action_share(DENEB_SETUP_LOCK));
     attempt_refused();
-    EXPECT_SCREEN(screen_mgr_push(&screen_factory_reset), !dialog.card);
+    EXPECT_OPEN(screen_factory_reset, !dialog.card);
     assert(!close(upload));
     attempt_refused();
 }
 
 static void check_reset_locked(const char *message)
 {
-    EXPECT_FLAG(!dialog.card && dialog.lock >= 0, true, lv_obj_has_state(dialog.confirm, LV_STATE_DISABLED));
-    assert(lv_obj_has_state(dialog.cancel, LV_STATE_DISABLED));
-    assert(!strcmp(lv_label_get_text(dialog.status), locale_get(message)));
+    EXPECT_FLAG(!dialog.card && dialog.lock >= 0, true, lv_obj_is_disabled(dialog.confirm));
+    EXPECT_FLAG(lv_obj_is_disabled(dialog.cancel), true, label_reads(dialog.status, locale_get(message)));
     int depth = screen_mgr_depth();
     enum reset_step attempted = next_step;
     send_click(dialog.confirm);

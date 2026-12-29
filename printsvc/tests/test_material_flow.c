@@ -257,12 +257,11 @@ static void check_park(const char *dir)
     }
 
     /* A macro cannot get around it. */
-    static const char *const extrusions[] = {"M83\nG1 E20 F300\nM82\n", "G92 E0\nG1 E1\n",
-                                             "G92 E5\n", "G92 E0 E5\n", "G92 X0 E0\n"};
     char path[128], reply[128];
     snprintf(path, sizeof(path), "%s/feed.gcode", dir);
-    for (size_t i = 0; i < sizeof(extrusions) / sizeof(extrusions[0]); i++) {
-        EXPECT_AFTER(put(path, extrusions[i]), deneb_gcode_control_run_file(&svc, path, reply, sizeof(reply)) < 0);
+    FOR_EACH_TEXT(extrusion, "M83\nG1 E20 F300\nM82\n", "G92 E0\nG1 E1\n",
+                                             "G92 E5\n", "G92 E0 E5\n", "G92 X0 E0\n") {
+        EXPECT_AFTER(put(path, extrusion), deneb_gcode_control_run_file(&svc, path, reply, sizeof(reply)) < 0);
         assert(!svc.gcode_queue_active && !*sent_lines() && !unlink(path));
     }
     assert(!action("set", 0, 210));
@@ -357,9 +356,7 @@ static void check_load_end(void)
             assert(!deneb_gcode_control_poll(&svc) && !panel_phase());
             assert(action("finish", 210, 210) < 0);
         }
-        for (int i = 0; i < 6 && svc.status.head_t_set; i++) {
-            EXPECT_AFTER(ack(), !deneb_gcode_control_poll(&svc));
-        }
+        STEP_WHILE(6, svc.status.head_t_set, EXPECT_AFTER(ack(), !deneb_gcode_control_poll(&svc)));
         /* The controller wrote this before it read M104 S0. The page that
          * waits for the end must not take the old target for a hot nozzle. */
         EXPECT_AFTER(sample("T0:209/210\n"), svc.gcode_queue_active && svc.status.head_t_set == 210);

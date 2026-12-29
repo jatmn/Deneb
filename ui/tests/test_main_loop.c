@@ -75,8 +75,7 @@ static bool logged(const char *expected)
  * 16-byte timestamp when the 16th byte is a space. */
 static const char *logd_message(const char *line)
 {
-    const char *p = strchr(line, '>');
-    assert(p);
+    FIXTURE_RESULT(const char *p, strchr(line, '>'), p);
     p++;
     return strlen(p) > 16 && p[15] == ' ' ? p + 16 : p;
 }
@@ -283,15 +282,13 @@ int test_usleep(useconds_t usec)
     assert(usec > 0 && usec % 1000 == 0);
     if (!running) {
         /* The loop has ended and waits for the slow card. This is no stall. */
-        void *(*worker)(void *) = card_worker;
-        assert(worker && !card_attempts && !watching);
+        FIXTURE_RESULT(void *(*worker)(void *), card_worker, worker && !card_attempts && !watching);
         card_worker = NULL;
         worker(NULL);
         return 0;
     }
     sleeps++;
-    now_ms += usec / 1000;
-    assert(now_ms <= stop_ms);
+    EXPECT_AFTER(now_ms += usec / 1000, now_ms <= stop_ms);
     if (now_ms == stop_ms)
         signal_handler(SIGTERM);
     return 0;
@@ -526,8 +523,7 @@ int main(void)
         panel.connected = false;
         startup_sound = true;
         chimes = 0;
-        size_t size = strlen(reports[i]);
-        assert(write(pfd[1], reports[i], size) == (ssize_t)size);
+        FIXTURE_RESULT(size_t size, strlen(reports[i]), write(pfd[1], reports[i], size) == (ssize_t)size);
         EXPECT_LOOP(!startup_sound && chimes == (i == 3 || i == 4) && status_polls == size + 1);
         assert(!panel.is_printing && backend_print_start_allowed());
         assert(notice_prompts == (i == 0 || i == 5) && conflict_prompts == (i == 1));
@@ -540,8 +536,7 @@ int main(void)
 
     /* The warnings go to a datagram logger like OpenWrt logd. */
     char dir[] = "/tmp/deneb-ui-log-XXXXXX";
-    int cwd = open(".", O_RDONLY | O_DIRECTORY);
-    assert(cwd >= 0 && mkdtemp(dir) && !chdir(dir));
+    FIXTURE_RESULT(int cwd, open(".", O_RDONLY | O_DIRECTORY), cwd >= 0 && mkdtemp(dir) && !chdir(dir));
     static const struct sockaddr_un log_addr = {.sun_family = AF_UNIX, .sun_path = "log"};
     log_fd = socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC, 0);
     assert(log_fd >= 0 && !bind(log_fd, (const struct sockaddr *)&log_addr, sizeof(log_addr)));

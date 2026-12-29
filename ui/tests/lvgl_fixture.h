@@ -63,6 +63,16 @@ static inline lv_area_t widget_bounds(const lv_obj_t *widget)
     return box;
 }
 
+static inline bool showing(const char *name)
+{
+    return !strcmp(screen_mgr_current_name(), name);
+}
+
+static inline bool label_reads(lv_obj_t *label, const char *text)
+{
+    return !strcmp(lv_label_get_text(label), text);
+}
+
 static inline void assert_label(lv_obj_t *label, const char *text)
 {
     if (strcmp(lv_label_get_text(label), text))
@@ -168,6 +178,10 @@ static inline void send_click(lv_obj_t *target)
         abort(); \
     } \
 } while (0)
+
+#define EXPECT_LABEL(label, text, effect) EXPECT_STRING(lv_label_get_text(label), text, effect)
+#define EXPECT_OPEN(screen, effect) EXPECT_SCREEN(screen_mgr_push(&(screen)), effect)
+#define EXPECT_LAYOUT(object, effect) EXPECT_SCREEN(lv_obj_update_layout(object), effect)
 
 static inline void tap_enabled(lv_obj_t *button)
 {

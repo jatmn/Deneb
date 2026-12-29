@@ -742,10 +742,9 @@ static void start_running_unload(uint64_t operation)
 
 static void test_material_ack_requires_token(void)
 {
-    lv_event_cb_t callbacks[] = {workflow_load_cb, workflow_unload_cb,
-                                 workflow_load_cb, workflow_unload_cb};
     const char *actions[] = {"load", "unload", "feed", "retract"};
-    for (size_t i = 0; i < sizeof(callbacks) / sizeof(callbacks[0]); ++i) {
+    FOR_FIXTURE_ROWS(i, callbacks, (lv_event_cb_t), workflow_load_cb, workflow_unload_cb,
+                                 workflow_load_cb, workflow_unload_cb) {
         material_start(true);
         single_step = i >= 2;
         deneb_material_workflow_op_t steps =

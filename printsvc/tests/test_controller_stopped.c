@@ -458,10 +458,12 @@ static void test_short_moves(void)
 static void test_no_false_alarm(void)
 {
     static const char wait[] = "M400\nM400\nM400\nM400\nM400\nM400\nM400\nM400\n";
-    static const struct {
+    static const int travel[] = {0, 70, 500};
+    char lines[1024];
+    FOR_FIXTURE_ROWS(i, jobs, (static const struct {
         const char *before, *after; /* a wait between them */
         const char *changes;
-    } jobs[] = {
+    }),
         {usual_job, ""},
         /* Another origin, home offsets and relative moves */
         {"M190 S60\nM109 S210\nG0 X20 Y20 Z0.3 F9000\nM400\nG92 X0 Y0\n", "G1 X40 Y40 E1 F1500\n"},
@@ -473,10 +475,7 @@ static void test_no_false_alarm(void)
         /* These can change the steps for a millimeter, or are not known. */
         {"M190 S60\nM109 S210\nM501\nG0 X20 Y20 Z0.3 F9000\n", "G1 X40 Y40 E1 F1500\n", "M501"},
         {"M190 S60\nM109 S210\nM42 P3 S1\nG0 X20 Y20 Z0.3 F9000\n", "", "M42 P3 S1"},
-    };
-    static const int travel[] = {0, 70, 500};
-    char lines[1024];
-    for (size_t i = 0; i < sizeof(jobs) / sizeof(jobs[0]); ++i) {
+    ) {
         for (int n = 0; n < 9; ++n) {
             snprintf(lines, sizeof(lines), "%s%s%s%s", jobs[i].before, wait, jobs[i].after, wait);
             job = lines;
