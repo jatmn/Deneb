@@ -174,12 +174,10 @@ static void test_level_instructions(void)
         "level.adjust_back", "level.adjust_right", "level.adjust_left", "level.check_back"
     };
     level_workflow = (deneb_buildplate_level_workflow_t){0};
-    assert(!deneb_buildplate_level_workflow_prepare(&level_workflow));
-    assert(!strcmp(level_status_text(), "level.message"));
+    EXPECT_GIVEN(!deneb_buildplate_level_workflow_prepare(&level_workflow), !strcmp(level_status_text(), "level.message"));
     for (int i = 0; i <= DENEB_BUILDPLATE_LEVEL_STEP_FINISH; ++i) {
-        assert(!(i ? deneb_buildplate_level_workflow_advance(&level_workflow, i) :
-                     deneb_buildplate_level_workflow_start(&level_workflow)));
-        assert(!strcmp(level_status_text(), "level.moving"));
+        EXPECT_GIVEN(!(i ? deneb_buildplate_level_workflow_advance(&level_workflow, i) :
+                     deneb_buildplate_level_workflow_start(&level_workflow)), !strcmp(level_status_text(), "level.moving"));
         EXPECT_RESULT(deneb_buildplate_level_workflow_complete_move(&level_workflow), 0,
             !strcmp(level_status_text(), i < DENEB_BUILDPLATE_LEVEL_STEP_FINISH ? shown[i] : "level.done"));
     }
@@ -302,8 +300,7 @@ static void start_move(material_tap_t move, uint64_t operation, int first_save)
     if (first_save) {
         /* No unload without a record, even on a second tap. A retry can proceed. */
         DRIVE_VALUE(record_rc, first_save, move.tap(NULL));
-        move.tap(NULL);
-        assert(material_actions == before && !workflow_state.moving && !workflow_move_unconfirmed);
+        EXPECT_AFTER(move.tap(NULL), material_actions == before && !workflow_state.moving && !workflow_move_unconfirmed);
         assert(!hand_steps && !strcmp(shown_status, "settings.save_failed"));
         record_rc = 0;
     }

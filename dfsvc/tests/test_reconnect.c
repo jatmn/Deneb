@@ -98,8 +98,7 @@ static void reconnect_cycles(void *input, void *output)
         publish_request(output, cycle_bridge, DISCONNECT_SERVICE "@execute|D1");
         EXPECT_AFTER(wait_for_retry(input, input, 1, &want, &requested), !want && !requested);
         expect_reply(output, cycle_bridge);
-        check_status_write(DF_STATE_DISCONNECTED, "state=disconnected\n");
-        assert(count_fd_entries(false) == baseline);
+        EXPECT_AFTER(check_status_write(DF_STATE_DISCONNECTED, "state=disconnected\n"), count_fd_entries(false) == baseline);
     }
 }
 

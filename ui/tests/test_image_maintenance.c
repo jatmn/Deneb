@@ -65,8 +65,7 @@ static void check_release_button(void)
     }
     const char embedded[] = "1.2.3\0extra\n200";
     write_fixture("release-reply", embedded, sizeof(embedded) - 1);
-    assert(deneb_check_release("1.0.0", stable) == DENEB_RELEASE_FAILED);
-    release_reply("1.2.3\n200");
+    CHECK_THEN(deneb_check_release("1.0.0", stable) == DENEB_RELEASE_FAILED, release_reply("1.2.3\n200"));
     EXPECT_AFTER(write_fixture("fail", "", 0), deneb_check_release("1.0.0", stable) == DENEB_RELEASE_FAILED);
     AFTER_OK(unlink("fail"), write_fixture("stall", "", 0));
     alarm(2);
@@ -82,8 +81,7 @@ static void check_update_text(void)
     EXPECT_AFTER(lv_obj_update_layout(page), lv_obj_get_child_count(page) == 2 && !lv_obj_get_scroll_bottom(text));
     assert(lv_obj_get_y2(text) < lv_obj_get_y(child_at(page, 1)));
     EXPECT_AFTER(text = child_at(text, 0), strstr(lv_label_get_text(child_at(text, 0)), "Version"));
-    assert(child_at(text, 1) == label && child_at(text, 2) == notice);
-    assert(lv_obj_get_y2(label) < lv_obj_get_y(notice));
+    EXPECT_GIVEN(child_at(text, 1) == label && child_at(text, 2) == notice, lv_obj_get_y2(label) < lv_obj_get_y(notice));
 }
 
 static void check_usb(void)
@@ -377,8 +375,7 @@ void test_image_maintenance(void)
     write_fixture("update-key.pub", trusted_key, sizeof(trusted_key) - 1);
     check_usb();
     check_usb_kinds();
-    assert(!unlink("usign") && !unlink("update-key.pub"));
-    write_fixture(DENEB_SETUP_DIR "/setup-v1.complete", "", 0);
+    CHECK_THEN(!unlink("usign") && !unlink("update-key.pub"), write_fixture(DENEB_SETUP_DIR "/setup-v1.complete", "", 0));
     check_refusals();
     AFTER_OK(mkdir("card", 0700), write_fixture("card/owner", "user", 4));
     for (int i = PRINT_FILES; i <= DENEB_LOGS; i++)
@@ -396,6 +393,5 @@ void test_image_maintenance(void)
         assert(fixture_missing(names[i]));
     int owner = open("card/owner", O_RDONLY);
     FIXTURE_OUTPUT(char data[4], owner >= 0 && read(owner, data, 4) == 4 && !memcmp(data, "user", 4) && !close(owner));
-    assert(!unlink("card/owner") && !rmdir("card") && !unlink(DENEB_RESET_INPUT));
-    executor = NULL;
+    CHECK_THEN(!unlink("card/owner") && !rmdir("card") && !unlink(DENEB_RESET_INPUT), executor = NULL);
 }

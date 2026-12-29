@@ -263,10 +263,8 @@ int main(void)
         .guid = "../escape", .brand = "Sample", .type = "PETG", .color = "Blue", .version = 1,
     };
     import_once(&reply);
-    char count[] = "1";
-    assert(!locale_format_s(expected, sizeof(expected), "material.import_incomplete_fmt", count));
-    assert(!strcmp(shown(), expected) && saved(4));
-    assert(access("escape.json", F_OK) && access("../escape.json", F_OK));
+    FIXTURE_RESULT(char count[], "1", !locale_format_s(expected, sizeof(expected), "material.import_incomplete_fmt", count));
+    EXPECT_GIVEN(!strcmp(shown(), expected) && saved(4), access("escape.json", F_OK) && access("../escape.json", F_OK));
     SAMPLE_FIELDS(reply, count, 1, refused, 3);
     EXPECT_INPUT(reply.records[0], sample(5, "Sample", 1), import_once(&reply), !strcmp(shown(), expected) && saved(5));
 

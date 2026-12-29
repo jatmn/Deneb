@@ -359,8 +359,7 @@ static void check_seen_reports(lv_display_t *display)
     /* The ID can also arrive while the fault page shows the refusal. */
     report("command_fault", "command", "M207 on line 4", 0);
     open_details("error.title");
-    observed.file_refusal_id = 10;
-    assert(poll_fault(display) && showing("refusal.title") && screen_mgr_depth() == 2);
+    EXPECT_AFTER(observed.file_refusal_id = 10, poll_fault(display) && showing("refusal.title") && screen_mgr_depth() == 2);
     EXPECT_SCREEN(screen_mgr_pop(), !poll_fault(display) && screen_mgr_depth() == 1);
 
     /* A lost link, not the operator, closes this one. */
@@ -546,8 +545,7 @@ static void check_fault_updates(lv_display_t *display)
     ) {
         fault_kind(reports[i].key, reports[i].category);
         DRIVE_TEXT(observed.error_detail, reports[i].detail, EXPECT_TICK_LABEL(display, er_code_label, reports[i].heading));
-        assert(!lv_obj_get_scroll_y(lv_obj_get_parent(er_desc_label)));
-        assert_label(er_desc_label, reports[i].detail);
+        CHECK_THEN(!lv_obj_get_scroll_y(lv_obj_get_parent(er_desc_label)), assert_label(er_desc_label, reports[i].detail));
         assert_label(er_action_label, reports[i].advice);
     }
     DRIVE_VALUE(observed.connected, false, EXPECT_TICK_LABEL(display, er_code_label, "status.lost"));

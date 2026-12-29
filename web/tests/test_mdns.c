@@ -73,8 +73,7 @@ FILE *__wrap_fopen(const char *path, const char *mode)
     } else if (!strcmp(path, "/sys/class/net/eth0/address")) {
         contents = mac;
     } else {
-        assert(!strcmp(path, "/proc/sys/kernel/hostname"));
-        contents = now >= 56500 && now < 58500 ? renamed : hostname;
+        CHECK_THEN(!strcmp(path, "/proc/sys/kernel/hostname"), contents = now >= 56500 && now < 58500 ? renamed : hostname);
     }
     return fmemopen(contents, strlen(contents), mode);
 }
@@ -196,8 +195,7 @@ static void check_ttl(const uint8_t *data, size_t size, uint32_t ttl)
         while (data[at])
             at += data[at] + 1u;
         at += 5; /* The end of the name, the type and the class. */
-        assert(at + 6 <= size);
-        assert(((uint32_t)data[at] << 24 | (uint32_t)data[at + 1] << 16 |
+        EXPECT_GIVEN(at + 6 <= size, ((uint32_t)data[at] << 24 | (uint32_t)data[at + 1] << 16 |
                 (uint32_t)data[at + 2] << 8 | data[at + 3]) == ttl);
         at += 6u + ((size_t)data[at + 4] << 8 | data[at + 5]);
     }

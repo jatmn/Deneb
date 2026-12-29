@@ -274,16 +274,14 @@ static void failures(void)
     pin(button, false);
     ram_checks_open(NULL);
     EXPECT_AFTER(acknowledge_link(), view.touch_fd >= 0);
-    send_click(child_at(view.panel, 4));
-    assert(!view.panel && !view.timer && view.touch_fd < 0 && view.button_fd < 0);
+    EXPECT_AFTER(send_click(child_at(view.panel, 4)), !view.panel && !view.timer && view.touch_fd < 0 && view.button_fd < 0);
 }
 
 int main(int argc, char **argv)
 {
     /* Before any language is loaded a key is shown as it is, as on the other screens. */
     FIXTURE_RESULT(const char unloaded[], "check.reports", locale_get(unloaded) == unloaded);
-    assert(argc == 2 && !chdir(argv[1]) && !locale_init("en"));
-    light = tmpfile();
+    CHECK_THEN(argc == 2 && !chdir(argv[1]) && !locale_init("en"), light = tmpfile());
     EXPECT_AFTER(button = tmpfile(), light && button && pipe(events) == 0);
     AFTER_OK(fcntl(events[0], F_SETFL, O_NONBLOCK), pin(light, true));
     start_framebuffer();

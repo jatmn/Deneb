@@ -24,15 +24,13 @@ static void test_file_refusal(void)
 {
     const char *id = "18446744073709551615";
     state = (printer_state_t){.connected = true, .file_refusal_id = UINT64_MAX};
-    assert(acknowledge(id) == 409);
-    state.has_error = true;
+    CHECK_THEN(acknowledge(id) == 409, state.has_error = true);
     EXPECT_EACH_TEXT(invalid, acknowledge(invalid) == 400, "18446744073709551616", "0", "01", " 1", "9\n");
     assert(acknowledge("18446744073709551614") == 409);
     EXPECT_OVERRIDE(state.connected, false, true, acknowledge(id) == 409);
     EXPECT_OVERRIDE(state.native_active, true, false, acknowledge(id) == 409 && !calls);
     EXPECT_AFTER(refusal_reply = DENEB_COMMAND_STALE, acknowledge(id) == 409 && calls == 1 && strstr(data, "rejected"));
-    refusal_reply = DENEB_COMMAND_UNCONFIRMED;
-    assert(acknowledge(id) == 503 && calls == 2 && strstr(data, "unknown"));
+    EXPECT_AFTER(refusal_reply = DENEB_COMMAND_UNCONFIRMED, acknowledge(id) == 503 && calls == 2 && strstr(data, "unknown"));
     EXPECT_AFTER(refusal_reply = 0, acknowledge(id) == 200 && calls == 3 && strstr(data, "acknowledged"));
     assert(!strcmp(frame, id) && state.has_error && state.file_refusal_id == UINT64_MAX);
     state = (printer_state_t){0};

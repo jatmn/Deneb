@@ -167,8 +167,7 @@ static void check_park(const char *dir)
     EXPECT_FLAG(svc.status.head_t_set, false, !deneb_gcode_control_poll(&svc));
     ack(); /* G90 */
     EXPECT_RANGE(int, i, 0, 4, !deneb_gcode_control_poll(&svc));
-    const char *sent = sent_lines();
-    assert(strstr(sent, "G28 Z") && !strstr(sent, "G28 X") && !strstr(sent, "M104"));
+    FIXTURE_RESULT(const char *sent, sent_lines(), strstr(sent, "G28 Z") && !strstr(sent, "G28 X") && !strstr(sent, "M104"));
     EXPECT_TRANSITION(panel_phase() == DENEB_MATERIAL_PHASE_PARK, cancel(true), !panel_phase());
     EXPECT_AFTER(sent = sent_lines(), strstr(sent, "M401") && strstr(sent, "M104 S0") && !strstr(sent, "M104 S210"));
     assert(!strstr(sent, "G28 X"));
@@ -322,8 +321,7 @@ static void check_load_end(void)
         drain();
         const char *sent = sent_lines();
         EXPECT_INPUT(end[0], done ? "M401" : "M400", in_order(sent, end), done || !strstr(sent, "M401"));
-        assert(!svc.status.head_t_set && svc.status.state == DENEB_PRINT_STATE_IDLE);
-        assert(action("finish", 0, 0) < 0);
+        EXPECT_GIVEN(!svc.status.head_t_set && svc.status.state == DENEB_PRINT_STATE_IDLE, action("finish", 0, 0) < 0);
     }
     EXPECT_AFTER(heat(), !action("unload", 210, 210));
     EXPECT_AFTER(hold(), action("finish", 210, 210) < 0); /* an unload has no early end */
@@ -381,8 +379,7 @@ int main(int argc, char **argv)
     assert(deneb_material_temperature_ready(208, 210) && !deneb_material_temperature_ready(207.9f, 210));
     assert(deneb_material_temperature_ready(235, 210) && !deneb_material_temperature_ready(235.1f, 210));
     EXPECT_FLAG(deneb_material_temperature_ready(262.1f, 260), true, !deneb_material_temperature_ready(261, 261));
-    assert(!deneb_material_temperature_ready(210, NAN));
-    measured("T0:213/210@0 B25/0@0\n");
+    CHECK_THEN(!deneb_material_temperature_ready(210, NAN), measured("T0:213/210@0 B25/0@0\n"));
     check_panel_sample(true);
     measured("T0:208/210@0 B25/0@0\n");
     check_panel_sample(true);
@@ -458,8 +455,7 @@ int main(int argc, char **argv)
     EXPECT_AFTER(svc.gcode_queue_index = 3, !strcmp(svc.gcode_queue[svc.gcode_queue_index], "G1 E180 F60"));
     svc.status.material_sample_ms -= DENEB_STATUS_STALE_MS;
     assert(deneb_gcode_control_poll(&svc) < 0 && !*sent_lines());
-    assert(!svc.gcode_queue_active && svc.status.manual_state == DENEB_MANUAL_ERROR);
-    assert(action("set", 0, 190) < 0);
+    EXPECT_GIVEN(!svc.gcode_queue_active && svc.status.manual_state == DENEB_MANUAL_ERROR, action("set", 0, 190) < 0);
     EXPECT_RESULT(action("set", 0, 210), 0, !svc.status.head_t_set);
     close_fixture_pair(wire);
     assert(!unlink(fixture_text(64, "%s/uci", tools)) && !rmdir(tools));

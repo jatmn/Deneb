@@ -505,7 +505,7 @@ static void check_inventory(void)
     EXPECT_AFTER(fake_disk = 1, deneb_sd_inspect(&info, true) == DENEB_SD_FIRST_USE);
     assert(info.partitions == 2 && info.data_partition == 2 && info.sectors == 7812500);
     EXPECT_AFTER(fake_disk = 0, deneb_sd_prepare() == DENEB_SD_UNKNOWN); /* cannot verify the marker */
-    assert(access(SD_RECEIPT, F_OK) < 0);
+    assert(fixture_missing(SD_RECEIPT));
 }
 
 static void check_acceptance(void)
@@ -515,9 +515,9 @@ static void check_acceptance(void)
     /* Naming the state is not the acceptance: nothing is enrolled. */
     assert(deneb_sd_report() == DENEB_SD_FIRST_USE);
     assert(deneb_sd_acquire_ready(&background) == DENEB_SD_LEASE_UNAVAILABLE);
-    EXPECT_FLAG(background.volume == -1 && background.lock == -1, true, access(SD_RECEIPT, F_OK) < 0);
+    EXPECT_FLAG(background.volume == -1 && background.lock == -1, true, fixture_missing(SD_RECEIPT));
     swap_during_write = 1;
-    EXPECT_RESULT(deneb_sd_prepare(), DENEB_SD_UNKNOWN, access(SD_RECEIPT, F_OK) < 0);
+    EXPECT_RESULT(deneb_sd_prepare(), DENEB_SD_UNKNOWN, fixture_missing(SD_RECEIPT));
     identity(CID, 'a');
     EXPECT_AFTER(competing_writer = 1, deneb_sd_prepare() == DENEB_SD_CHANGED);
     assert(deneb_sd_acquire(&(deneb_sd_lease_t)DENEB_SD_LEASE_INIT) < 0);
@@ -762,8 +762,7 @@ static void check_late_marker(deneb_sd_lease_t *lease, int (*probe)(dev_t))
     put(SD_DEVICE, "DENEBSD1");
     atomic_store(marker_gate, 0);
     int marker;
-    SLEEP_WHILE((marker = probe(makedev(179, 0))) < 0, 1000);
-    assert(marker == 1 && !deneb_sd_lease_current(lease));
+    EXPECT_AFTER(SLEEP_WHILE((marker = probe(makedev(179, 0))) < 0, 1000), marker == 1 && !deneb_sd_lease_current(lease));
 }
 
 static void check_marker_stall(deneb_sd_lease_t *lease)
@@ -886,11 +885,9 @@ static void check_split_action(void)
     pthread_t card;
     atomic_store(marker_gate, -1);
     int reads = atomic_load(marker_reads);
-    assert(!deneb_sd_acquire_unread(&lease, true) && atomic_load(marker_reads) == reads);
-    assert(deneb_sd_format_lock() < 0);
+    EXPECT_GIVEN(!deneb_sd_acquire_unread(&lease, true) && atomic_load(marker_reads) == reads, deneb_sd_format_lock() < 0);
     assert(!pthread_create(&card, NULL, answer_late, NULL));
-    assert(deneb_sd_confirm_action(&lease, true) && !pthread_join(card, NULL));
-    assert(atomic_load(marker_reads) == reads + 1);
+    EXPECT_GIVEN(deneb_sd_confirm_action(&lease, true) && !pthread_join(card, NULL), atomic_load(marker_reads) == reads + 1);
     /* The answer counts for the rest of the lease. */
     atomic_store(marker_gate, -1);
     CHECK_THEN(deneb_sd_lease_current(&lease) && atomic_load(marker_reads) == reads + 1, deneb_sd_release(&lease));
@@ -900,8 +897,7 @@ static void check_split_action(void)
     EXPECT_AFTER(deneb_sd_release(&lease), await_marker_reader(true) > 0);
     atomic_store(marker_gate, 0);
     put(SD_DEVICE, "DENEBSD9");
-    assert(!deneb_sd_acquire_unread(&lease, true) && !deneb_sd_confirm_action(&lease, true));
-    deneb_sd_release(&lease);
+    CHECK_THEN(!deneb_sd_acquire_unread(&lease, true) && !deneb_sd_confirm_action(&lease, true), deneb_sd_release(&lease));
     put(SD_DEVICE, "ordinary");
 
     /* Nor for another volume at the same place. */
@@ -918,7 +914,7 @@ static void check_split_action(void)
     /* Only the confirmation accepts a first card, and only if asked to. */
     EXPECT_RESULT(unlink(SD_RECEIPT), 0, deneb_sd_acquire_unread(&lease, false) == DENEB_SD_LEASE_UNAVAILABLE);
     assert(!deneb_sd_acquire_unread(&lease, true) && !deneb_sd_confirm_action(&lease, false));
-    EXPECT_FLAG(access(SD_RECEIPT, F_OK) && deneb_sd_confirm_action(&lease, true), true, !access(SD_RECEIPT, F_OK));
+    EXPECT_FLAG(fixture_missing(SD_RECEIPT) && deneb_sd_confirm_action(&lease, true), true, !access(SD_RECEIPT, F_OK));
     deneb_sd_release(&lease);
 }
 
@@ -956,18 +952,18 @@ static void check_mount(void)
      * itself, so that it has met the stalled card. */
     do {
         EXPECT_AFTER(usleep(1000), deneb_sd_prepare() == DENEB_SD_UNKNOWN);
-        assert(!mounted && !tried[0] && !tried[1] && access(SD_RECEIPT, F_OK));
+        assert(!mounted && !tried[0] && !tried[1] && fixture_missing(SD_RECEIPT));
     } while (atomic_load(marker_gate) < 0);
     DRIVE_ATOMIC(marker_gate, 0, SLEEP_WHILE(layout_marker(makedev(179, 0)) < 0, 1000));
     alarm(0);
 
     swap_on_mount = 1;
     EXPECT_RESULT(deneb_sd_prepare(), DENEB_SD_NO_VOLUME, !mounted && tried[0] == 1 && !tried[1]);
-    CHECK_THEN(access(SD_RECEIPT, F_OK) && access("./volume1/deneb-uploads", F_OK), swap_on_mount = 0);
+    CHECK_THEN(fixture_missing(SD_RECEIPT) && fixture_missing("./volume1/deneb-uploads"), swap_on_mount = 0);
     identity(CID, 'a');
     char *stale = fixture_text(128, SD_SETTINGS "/.card-%ld.tmp", (long)getpid());
     assert(prepare_with_field(stale, "stale") == DENEB_SD_UNKNOWN);
-    EXPECT_FLAG(!mounted && access(SD_RECEIPT, F_OK) && !unlink(stale), true, tried[0] == 2 && !tried[1]);
+    EXPECT_FLAG(!mounted && fixture_missing(SD_RECEIPT) && !unlink(stale), true, tried[0] == 2 && !tried[1]);
     EXPECT_RESULT(deneb_sd_prepare(), DENEB_SD_READY, tried[0] == 3 && !tried[1] && mounted == makedev(179, 1));
     assert(!access(SD_SPOOL, F_OK) && !access(SD_DATA "/deneb-logs", F_OK));
     assert(deneb_sd_prepare() == DENEB_SD_READY && tried[0] == 3);
@@ -1011,13 +1007,12 @@ static void check_mount(void)
     put(SD_DEVICE, "DENEBSD1");
     check_split_unavailable();
     WITH_OVERRIDE(logs, makedev(8, 1), 0, check_split_unavailable());
-    EXPECT_TRANSITION(!unlink(SD_RECEIPT), check_split_unavailable(), access(SD_RECEIPT, F_OK) < 0);
+    EXPECT_TRANSITION(!unlink(SD_RECEIPT), check_split_unavailable(), fixture_missing(SD_RECEIPT));
     DRIVE_VALUE(mounted, makedev(179, 1), check_split_unavailable());
 
     /* On restart the first partition of a Deneb card is for logs only. */
     CHECK_THEN(!rename(SD_DATA, volume_path[2]) && !mkdir(SD_DATA, 0700), mounted = 0);
-    assert(!unlink("./volume1/deneb-logs"));
-    assert(prepare_with_field("./volume1/log", "previous boot") == DENEB_SD_READY);
+    EXPECT_GIVEN(!unlink("./volume1/deneb-logs"), prepare_with_field("./volume1/log", "previous boot") == DENEB_SD_READY);
     assert(mounted == makedev(179, 2) && logs == makedev(179, 1));
     assert(!access(SD_DATA "/keep", F_OK) && !access(SD_DATA "/deneb-logs/log", F_OK));
     EXPECT_RESULT(deneb_sd_prepare(), DENEB_SD_READY, !deneb_sd_acquire_ready(&lease));
@@ -1127,10 +1122,8 @@ static void check_busy_detach(void)
     deneb_sd_layout_t layout;
     for (detach_case = BUSY_DATA; detach_case <= NO_CLONE; ++detach_case) {
         EXPECT_AFTER(unmounts = 0, offer_format(&layout));
-        detach_lock = deneb_sd_format_lock();
-        assert(detach_lock >= 0 && !detach_card() && holds_lock(detach_lock));
-        assert(unmounts == (detach_case == NO_CLONE ? 0 : 2));
-        assert(!close(detach_lock) && !access(SD_DATA "/keep", F_OK));
+        EXPECT_AFTER(detach_lock = deneb_sd_format_lock(), detach_lock >= 0 && !detach_card() && holds_lock(detach_lock));
+        EXPECT_GIVEN(unmounts == (detach_case == NO_CLONE ? 0 : 2), !close(detach_lock) && !access(SD_DATA "/keep", F_OK));
         if (detach_case != BUSY_DATA && detach_case != NO_CLONE) {
             CHECK_THEN(!logs && !access("./volume1/log", F_OK), check_split_unavailable());
             EXPECT_WHEN(detach_case == OCCUPIED, !unlink(SD_DATA "/deneb-logs/keep"));
@@ -1446,8 +1439,7 @@ static void check_first_setup(void)
         io_test->refreshes = io_test->formatted = 0;
         EXPECT_AFTER(model.calls = 0, deneb_sd_prepare() == DENEB_SD_PREPARING);
         EXPECT_AFTER(await_setup(), io_test->refreshes == 2 && model.calls == 2 && !mounted);
-        fd = open(SD_DEVICE, O_RDONLY);
-        assert(fd >= 0 && inspect_bytes(fd, 1024, -1) == DENEB_SD_EMPTY && !close(fd));
+        EXPECT_AFTER(fd = open(SD_DEVICE, O_RDONLY), fd >= 0 && inspect_bytes(fd, 1024, -1) == DENEB_SD_EMPTY && !close(fd));
         if (race == SAVE_IDENTITY) assert(!unlink(SD_RECEIPT));
         if (race == CHANGE_CARD) identity(CID, 'a');
         if (race == NEW_PARTITION) assert(!rename(P1, "./partition1"));
@@ -1481,7 +1473,7 @@ static void check_first_setup(void)
         assert(io_test->formatted == (volume ? 1 << 1 : (1 << 1 | 1 << 2)));
         expect_device_tag(volume ? "DENEBSD!" : "DENEBSD1");
         EXPECT_BRANCH(volume,
-            access("./log-fs", F_OK) && access("./data-fs", F_OK),
+            fixture_missing("./log-fs") && fixture_missing("./data-fs"),
             !rmdir("./data-fs/deneb-uploads") && !rmdir("./data-fs") && !rmdir("./log-fs"));
         assert(!rename(P1, "./partition1") && !rename(P2, "./partition2"));
         assert(!truncate(SD_DEVICE, 0) && !truncate(SD_DEVICE, 1024));
@@ -1501,8 +1493,7 @@ static void check_format(void)
     model_t model = {0};
     FIXTURE_OUTPUT(deneb_sd_layout_t layout, !offer_format(&layout)); /* no disk sequence */
     put(SD_SYS "/diskseq", "12");
-    check_busy_detach();
-    assert(!execute_layout(0, false, format_fixture, &model));
+    EXPECT_AFTER(check_busy_detach(), !execute_layout(0, false, format_fixture, &model));
     assert(!execute_layout(0, true, format_fixture, &model)); /* partitioned */
     FIXTURE_RESULT(uint64_t token, offer_format(&layout), token && layout.data_sectors == 5713300);
     deneb_sd_lease_t lease;
@@ -1522,7 +1513,7 @@ static void check_format(void)
     CHECK_THEN(model.calls == 1 && !access(SD_DATA "/keep", F_OK), model = (model_t){0});
     EXPECT_AFTER(token = offer_format(&layout), execute_layout(token, false, format_fixture, &model));
     assert(!execute_layout(token, false, format_fixture, &model));
-    EXPECT_FLAG(model.calls == SD_MOUNT_BOTH && access(SD_DATA "/keep", F_OK), true, !deneb_sd_acquire(&lease));
+    EXPECT_FLAG(model.calls == SD_MOUNT_BOTH && fixture_missing(SD_DATA "/keep"), true, !deneb_sd_acquire(&lease));
     int log_dir = openat(lease.volume, "deneb-logs", O_RDONLY | O_DIRECTORY);
     assert(log_dir >= 0 && deneb_sd_log_partition_current(&lease, log_dir));
     assert(!deneb_sd_log_partition_current(&lease, lease.volume));
@@ -1538,7 +1529,7 @@ static void check_format(void)
     CHECK_THEN(!rename(P1, "./partition1") && !rename(P2, "./partition2"), identity(CID, 'a'));
     EXPECT_AFTER((model = (model_t){.blank = true, .fail = true}), !execute_layout(0, true, format_fixture, &model)); /* different card */
     EXPECT_FLAG(!model.calls && !unlink(SD_RECEIPT), true, !execute_layout(0, true, format_fixture, &model)); /* not all zero */
-    assert(model.calls == 1 && !mounted && access(SD_RECEIPT, F_OK));
+    assert(model.calls == 1 && !mounted && fixture_missing(SD_RECEIPT));
     check_first_setup();
     AFTER_OK(deneb_sd_acquire(&lease), deneb_sd_release(&lease));
 }
@@ -1594,7 +1585,7 @@ static void check_confirmed_format(void)
     assert(model.calls == SD_MOUNT_BOTH && deneb_background_action_running(SD_LOCK));
     assert(deneb_sd_format(token, lock) == DENEB_SD_UNKNOWN && model.calls == SD_MOUNT_BOTH);
     assert(!close(lock) && !deneb_background_action_running(SD_LOCK));
-    assert(access(SD_DATA "/owner.gcode", F_OK) && !access(SD_SPOOL, F_OK));
+    assert(fixture_missing(SD_DATA "/owner.gcode") && !access(SD_SPOOL, F_OK));
     AFTER_OK(deneb_sd_acquire(&lease), deneb_sd_release(&lease));
     FIXTURE_OUTPUT(field_t saved, !receipt_field(saved) && saved[0] == 'a');
     confirmed_model = NULL;

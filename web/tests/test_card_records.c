@@ -330,11 +330,10 @@ static void profile_label_tests(void)
 
 static void save_settings(const char *properties, const char *settings, const char *expected)
 {
-    put_format("upload", "wx", "<?xml version='1.0'?><fdmmaterial><metadata><name><brand>Sample</brand>"
+    EXPECT_AFTER(put_format("upload", "wx", "<?xml version='1.0'?><fdmmaterial><metadata><name><brand>Sample</brand>"
                                "<material>ABS</material><color>Blue</color></name><GUID>" GUID "</GUID>"
                                "<version>2</version></metadata><properties>%s</properties>"
-                               "<settings>%s</settings></fdmmaterial>", properties, settings);
-    assert(!store_upload(2));
+                               "<settings>%s</settings></fdmmaterial>", properties, settings), !store_upload(2));
     check_file(RECORD, fixture_text(256, "{\"guid\":\"" GUID "\",\"version\":2%s}", expected));
 }
 
@@ -397,8 +396,7 @@ static void profile_settings_tests(void)
     /* The same names exist for 1.75 mm. Known to Cura, but not offered. */
     save_settings("<diameter>1.75</diameter>", TEMP("240"), "");
     save_settings("<diameter>3.0</diameter>", TEMP("240"), LABELS_AT(240));
-    deneb_material_record_t saved;
-    assert(!deneb_material_catalog_lookup(GUID, &saved) && saved.print_temp_c == 240);
+    FIXTURE_OUTPUT(deneb_material_record_t saved, !deneb_material_catalog_lookup(GUID, &saved) && saved.print_temp_c == 240);
     CHECK_AND_UNLINK(RECORD, deneb_print_profile_material_print_temp(GUID) == 240);
     put_text(RECORD, "wx", "{\"guid\":\"" GUID "\",\"version\":2" LABELS_AT(2400) "}");
     assert(deneb_material_catalog_lookup(GUID, &saved));
@@ -513,8 +511,7 @@ int main(void)
     EXPECT_AFTER(check_file(RECORD, "foreign"), !unlink(RECORD) && !rmdir(CATALOG));
     EXPECT_RESULT(symlink("../flash", CATALOG), 0, save_profile(3));
     AFTER_OK(unlink(CATALOG), history_tests(&entry));
-    assert(!unlink(HISTORY) && !mkfifo(HISTORY, 0600));
-    assert(append_history(NORMAL, &entry));
+    EXPECT_GIVEN(!unlink(HISTORY) && !mkfifo(HISTORY, 0600), append_history(NORMAL, &entry));
     assert(!unlink(HISTORY) && !symlink("../flash/target", HISTORY));
     EXPECT_FLAG(append_history(NORMAL, &entry), true, !unlink(HISTORY) && !readers);
     assert(!rmdir("card") && !rmdir("flash"));

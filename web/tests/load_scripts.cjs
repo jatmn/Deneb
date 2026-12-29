@@ -101,6 +101,13 @@ module.exports.asyncRoute = (route, reply) => {
     return async (...args) => handle(...args);
 };
 
+// Deliver a reply, rejection or timeout after dispatch. Await the original
+// operation at the call site so no extra promise turn precedes its checks.
+module.exports.finish = function finish(pending, callback, ...args) {
+    callback(...args);
+    return pending;
+};
+
 // Return the signal from onSend to track cancellation. Abort can reject with
 // its event or a named error. Otherwise even a late reply can be delivered.
 module.exports.delayedRequest = function delayedRequest(onSend, abort) {

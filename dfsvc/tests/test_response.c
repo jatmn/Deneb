@@ -452,12 +452,11 @@ static void test_printer_rename(void)
         "-q revert ultimaker\n" REVERT_SYSTEM
     };
     static const char *const packages[] = {"config/ultimaker", "config/system", "config/network"};
-    assert(!mkdir("config", 0700));
-    install_command("uci", "#!/bin/sh\n"
+    CHECK_THEN(!mkdir("config", 0700), install_command("uci", "#!/bin/sh\n"
         "echo \"$*\" >> calls\n"
         "case $2 in\n"
         "commit) test \"$3\" != \"$FAIL_COMMIT\" && echo new > new && /bin/mv new config/$3;;\n"
-        "import) /bin/cat > new && /bin/mv new config/$3;;\nesac\n");
+        "import) /bin/cat > new && /bin/mv new config/$3;;\nesac\n"));
     /* Success, a failure after the first package was saved, then a failed
      * live hostname change. */
     for (int i = 0; i < 3; ++i) {

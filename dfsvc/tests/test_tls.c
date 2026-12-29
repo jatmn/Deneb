@@ -342,9 +342,8 @@ static void check_confirmation(ws_client_t *client, unsigned budget_ms)
         assert(budget_ms < 5 * READ_MS ? left > 4 : left == 4);
     } else {
         assert(!rc && state == DF_STATE_CONNECTED && status == session_ms && last_rx == session_ms);
-        assert(!read_and_handle_ws_message(pub, client, &state, TEXT_BUFFER(pin),
-                                           &status, &last_rx, &want, false));
-        assert(last_rx > status && last_rx == session_ms);
+        EXPECT_GIVEN(!read_and_handle_ws_message(pub, client, &state, TEXT_BUFFER(pin),
+                                           &status, &last_rx, &want, false), last_rx > status && last_rx == session_ms);
         EXPECT_AFTER(state = DF_STATE_ENTER_PIN,
             !read_and_handle_ws_message(pub, client, &state, TEXT_BUFFER(pin), &status, &last_rx, &want, true));
         assert(state == DF_STATE_ENTER_PIN && last_rx == session_ms);

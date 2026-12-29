@@ -128,26 +128,25 @@ FIXTURE_SEQUENCE(void put_chunk(fixture_buffer_t *b, const char *type, const uns
 /* An 8-bit RGB PNG of one color, stored without compression. */
 static fixture_buffer_t make_png(uint32_t w, uint32_t h, unsigned char r, unsigned char g, unsigned char bl)
 {
-    fixture_buffer_t raw = {0}, z = {0}, png = {0};
-    unsigned char row[1 + 3 * 300] = {0}; /* largest fixture: 300 pixels */
-    assert(w && w <= (sizeof(row) - 1) / 3);
-    for (uint32_t x = 0; x < w; ++x)
-        memcpy(row + 1 + 3 * x, (unsigned char[]){r, g, bl}, 3);
-    for (uint32_t y = 0; y < h; ++y)
-        append_bytes(&raw, row, 1 + 3 * w);
+    fixture_buffer_t z = {0}, png = {0};
+    const unsigned char rgb[] = {r, g, bl};
+    assert(w && w <= 300);
+    size_t stride = 1 + sizeof(rgb) * w, length;
+    assert(!__builtin_mul_overflow(stride, h, &length));
     append_bytes(&z, (unsigned char[]){0x78, 0x01}, 2);
     uint32_t a = 1, s = 0;
-    for (size_t i = 0; i < raw.size; i++) {
-        a = (a + raw.data[i]) % 65521U;
+    for (size_t i = 0; i < length; ++i) {
+        if (i % 65535 == 0) {
+            size_t n = length - i > 65535 ? 65535 : length - i;
+            unsigned char block[5] = { i + n == length, n & 0xff, n >> 8,
+                                       ~n & 0xff, (~n >> 8) & 0xff };
+            append_bytes(&z, block, sizeof(block));
+        }
+        size_t column = i % stride; /* Each scanline starts with filter 0. */
+        unsigned char byte = column ? rgb[(column - 1) % sizeof(rgb)] : 0;
+        append_bytes(&z, &byte, 1);
+        a = (a + byte) % 65521U;
         s = (s + a) % 65521U;
-    }
-    for (size_t pos = 0; pos < raw.size;) {
-        size_t n = raw.size - pos > 65535 ? 65535 : raw.size - pos;
-        unsigned char block[5] = { pos + n == raw.size, n & 0xff, n >> 8,
-                                   ~n & 0xff, (~n >> 8) & 0xff };
-        append_bytes(&z, block, 5);
-        append_bytes(&z, raw.data + pos, n);
-        pos += n;
     }
     append_be32(&z, s << 16 | a);
     static const unsigned char sig[8] = { 0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n' };
@@ -156,7 +155,6 @@ static fixture_buffer_t make_png(uint32_t w, uint32_t h, unsigned char r, unsign
     put_chunk(&png, "IHDR", ihdr, 13);
     put_chunk(&png, "IDAT", z.data, z.size);
     put_chunk(&png, "IEND", NULL, 0);
-    free(raw.data);
     free(z.data);
     return png;
 }
@@ -328,9 +326,10 @@ static void check_reader(void)
     append_text(&valid, "G28\n");
     uint32_t state = 0x2545f491U;
     unsigned decoded = 0;
+    unsigned char *scratch = fixture_alloc(valid.size);
     for (int round = 0; round < 1500; round++) {
-        fixture_buffer_t m = {0};
-        append_bytes(&m, valid.data, valid.size);
+        fixture_buffer_t m = {scratch, valid.size, valid.size};
+        memcpy(m.data, valid.data, m.size);
         state ^= state << 13;
         state ^= state >> 17;
         state ^= state << 5;
@@ -351,14 +350,12 @@ static void check_reader(void)
                 break;
         }
         unsigned char *pixels = read_preview(&m);
-        if (pixels) {
-            COUNT_EVENT(decoded, free(pixels));
-        }
-        free(m.data);
+        ADVANCE_WHEN(pixels, decoded, 1);
+        free(pixels);
     }
+    free(scratch);
     /* Some damage misses the blocks, and the small preview is a fallback. */
-    assert(decoded > 0 && decoded < 1500);
-    printf("Damaged headers: %u of 1500 still gave a preview\n", decoded);
+    CHECK_THEN(decoded > 0 && decoded < 1500, printf("Damaged headers: %u of 1500 still gave a preview\n", decoded));
     free(valid.data);
     memmove(red.data + red.size - 1024, red.data + red.size - 12, 12);
     ADVANCE_THEN(red.size, -1012, reject_block(&red, 116, 0, 78));
@@ -781,8 +778,7 @@ static void check_usb_names(void)
     assert(!mkdir("usb/Lenses", 0700) && !mkdir("usb/Lenses/move_buildplate_up.ufp", 0700));
     put("usb/Lenses/Macro Lens Cap.ufp", "archive");
     put("usb/Lenses/Macro Lens Cap.gcode", "G1 X1\n");
-    assert(!mkdir("usb/Lenses/Hidden folder", 0700));
-    put("usb/Lenses/hidden.gcode", "G1 X1\n");
+    CHECK_THEN(!mkdir("usb/Lenses/Hidden folder", 0700), put("usb/Lenses/hidden.gcode", "G1 X1\n"));
     hidden_folder = inode("usb/Lenses/Hidden folder");
     hidden_file = inode("usb/Lenses/hidden.gcode");
     RUN_TABLE(i, macros, put(fixture_text(64, "usb/Lenses/%s", macros[i]), "G1 X1\n"));
@@ -795,8 +791,7 @@ static void check_usb_names(void)
     for (int i = 0; i < 30; ++i)
         fixture_format(wanted[i + 3], "part%02d.gcode", i);
     for (int page = 0; page < 2; ++page) {
-        assert(file_offset == (unsigned)page * MAX_FILES && more_files == !page);
-        assert(file_count == (page ? 1 : MAX_FILES));
+        EXPECT_GIVEN(file_offset == (unsigned)page * MAX_FILES && more_files == !page, file_count == (page ? 1 : MAX_FILES));
         for (int i = 0; i < file_count; ++i) {
             const print_file_entry_t *entry = &file_entries[i];
             size_t row = 0;
@@ -815,22 +810,20 @@ static void check_usb_names(void)
     numbered_files(parts_pattern, 0, 30, 0, NULL, 0);
     EXPECT_TABLE(i, macros, !unlink(fixture_text(64, "usb/Lenses/%s", macros[i])));
     assert(!unlink("usb/Lenses/Macro Lens Cap.ufp") && !unlink("usb/Lenses/Macro Lens Cap.gcode"));
-    hidden_folder = hidden_file = 0;
-    assert(!rmdir("usb/Lenses/Hidden folder") && !unlink("usb/Lenses/hidden.gcode"));
+    EXPECT_AFTER(hidden_folder = hidden_file = 0, !rmdir("usb/Lenses/Hidden folder") && !unlink("usb/Lenses/hidden.gcode"));
     assert(!rmdir("usb/Lenses/move_buildplate_up.ufp") && !rmdir("usb/Lenses"));
 }
 
 /* Stop the worker at the second space check, after the real copy
  * and metadata validation but before the file can become visible. */
-static atomic_bool hold_copy, copy_waiting;
+static atomic_int hold_copy;
 static int space_checks;
 static unsigned free_blocks = 257;
 int __wrap_fstatvfs(int fd, struct statvfs *fs)
 {
     assert(fd >= 0);
-    if (++space_checks == 2 && atomic_load(&hold_copy)) {
-        DRIVE_ATOMIC(&copy_waiting, true, SLEEP_WHILE(atomic_load(&hold_copy), 1000));
-    }
+    if (++space_checks == 2)
+        pause_if_requested(&hold_copy);
     *fs = (struct statvfs){ .f_frsize = 4096, .f_bavail = free_blocks };
     return 0;
 }
@@ -841,8 +834,7 @@ FIXTURE_SEQUENCE(void write_archive(const char *model), model,
 
 static void begin_copy(bool pause)
 {
-    DRIVE_VALUE(space_checks, 0, atomic_store(&hold_copy, pause));
-    atomic_store(&copy_waiting, false);
+    DRIVE_VALUE(space_checks, 0, atomic_store(&hold_copy, pause ? WORK_REQUESTED : WORK_FREE));
     if (!*selected_path)
         click("gear.ufp");
     click_key("print.review");
@@ -851,13 +843,13 @@ static void begin_copy(bool pause)
     EXPECT_SCREEN(click_key("print.import"), copying && shows_key("print.importing"));
     EXPECT_WHEN(!archive, lv_obj_has_state(active_button("print.start"), LV_STATE_DISABLED));
     if (pause)
-        EXPECT_AFTER(STEP_WHILE(5000, !atomic_load(&copy_waiting) && !atomic_load(&copy.done), usleep(1000)),
-                     atomic_load(&copy_waiting));
+        EXPECT_AFTER(STEP_WHILE(5000, hold_copy != WORK_PAUSED && !atomic_load(&copy.done), usleep(1000)),
+                     hold_copy == WORK_PAUSED);
 }
 
 static void finish_copy(const char *message)
 {
-    DRIVE_ATOMIC(&hold_copy, false, STEP_WHILE(5000, copying, poll_screen_worker(refresh_copy)));
+    DRIVE_ATOMIC(&hold_copy, WORK_FREE, STEP_WHILE(5000, copying, poll_screen_worker(refresh_copy)));
     assert(!copying && (!message || shows_key(message)));
     if (message && !imported) {
         assert(shows_key("print.start") == shown("Parts/Macro Lens Cap.gcode"));
@@ -963,8 +955,7 @@ static void check_plain_copy(void)
 {
     unsigned before = sent_jobs;
     const char *path = DENEB_PRINT_JOB_SPOOL_DIR "/Macro Lens Cap.gcode";
-    assert(!mkdir("local", 0700) && !mkdir("usb/Parts", 0700));
-    put("receipt", "approved");
+    CHECK_THEN(!mkdir("local", 0700) && !mkdir("usb/Parts", 0700), put("receipt", "approved"));
     FIXTURE_RESULT(FILE *file, fopen("usb/Parts/Macro Lens Cap.gcode", "w"), file && fputs("G1 X1\n", file) >= 0);
     EXPECT_RANGE(int, i, 0, 24000, fputs("G1 X2\n", file) >= 0);
     AFTER_OK(fclose(file), open_print_files("Parts"));
@@ -1063,12 +1054,11 @@ static void check_saved_jobs(unsigned before, unsigned checks)
 }
 
 /* Fail or hold the write that makes a deletion last. */
-static atomic_bool fail_sync, hold_sync, sync_waiting;
+static atomic_bool fail_sync;
+static atomic_int hold_sync;
 WRAP_HOST_CALL(int, fsync, int fd)
 {
-    if (atomic_load(&hold_sync)) {
-        DRIVE_ATOMIC(&sync_waiting, true, SLEEP_WHILE(atomic_load(&hold_sync), 1000));
-    }
+    pause_if_requested(&hold_sync);
     FAIL_SYSCALL_WHEN(atomic_load(&fail_sync), EIO);
     return __real_fsync(fd);
 }
@@ -1210,15 +1200,15 @@ static void check_delete(unsigned before, unsigned checks)
     click_and_wait_for_files(LV_SYMBOL_REFRESH);
     unsigned files = open_fds();
     ask_to_delete("Bracket.gcode");
-    DRIVE_ATOMIC(&hold_sync, true, press("print.delete"));
-    STEP_WHILE(5000, !atomic_load(&sync_waiting), usleep(1000));
-    EXPECT_SCREEN(run_timers(), atomic_load(&sync_waiting) && shows_key("print.deleting"));
+    DRIVE_ATOMIC(&hold_sync, WORK_REQUESTED, press("print.delete"));
+    STEP_WHILE(5000, hold_sync != WORK_PAUSED, usleep(1000));
+    EXPECT_SCREEN(run_timers(), hold_sync == WORK_PAUSED && shows_key("print.deleting"));
     assert(!button(LV_SYMBOL_LEFT) && card_lock(LOCK_SH) < 0);
     assert(deneb_pending_job_file_lock_empty_default() < 0);
     EXPECT_FLAG(lv_obj_is_disabled(button("print.cancel")), true, lv_obj_is_disabled(button("print.delete")));
     send_click(button("print.cancel"));
     EXPECT_CLICK(button("print.delete"), showing("print.delete"));
-    atomic_store(&hold_sync, false);
+    atomic_store(&hold_sync, WORK_FREE);
     EXPECT_AFTER(expect_deleted("Bracket.gcode"), access(BRACKET, F_OK) && !access(KEEP, F_OK) && shown("Keep.gcode"));
     CHECK_THEN(file_count == 1 && open_fds() == files, queue = deneb_pending_job_file_lock_empty_default());
     EXPECT_AFTER(other = card_lock(LOCK_EX), queue >= 0 && !close(queue) && other >= 0 && !close(other));
@@ -1404,8 +1394,7 @@ static void check_pages(const char *dir)
     typedef void (*saved_case)(unsigned jobs, unsigned checks);
     FOR_FIXTURE_ROWS(i, saved, (const saved_case), check_saved_jobs, check_delete) {
         unsigned before = sent_jobs, checks = idle_checks;
-        assert(!mkdir("local", 0700) && !mkdir(DENEB_PRINT_JOB_SPOOL_DIR, 0700));
-        put("receipt", "accepted");
+        CHECK_THEN(!mkdir("local", 0700) && !mkdir(DENEB_PRINT_JOB_SPOOL_DIR, 0700), put("receipt", "accepted"));
         EXPECT_AFTER(saved[i](before, checks), !rmdir(DENEB_PRINT_JOB_SPOOL_DIR) && !rmdir("local"));
     }
     check_import();

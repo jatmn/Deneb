@@ -15,13 +15,13 @@ COUNTED_RESPONSE(bool, backend_zmq_poll, (void), status_polls, poll_result)
 
 STUB_RESPONSE(const printer_state_t *, backend_zmq_get_state, (void), &printer_state)
 
-int api_print_job_prepare_upload(const char *boundary, const char *upload_path,
-                                 api_print_upload_t *upload STUB_UNUSED, http_response_t *resp STUB_UNUSED,
-                                 const atomic_bool *cancelled)
-{
-    EXPECT_STRING(boundary, "status-fixture", strcmp(upload_path, UPLOAD_FD_PREFIX "17") == 0);
-    return FIXTURE_REPLY(!atomic_load(cancelled), 0);
-}
+static const upload_request_t status_upload = {
+    .multipart_boundary = "status-fixture", .upload_path = UPLOAD_FD_PREFIX "17"
+};
+CHECKED_RESPONSE(int, api_print_job_prepare_upload, (const char *boundary, const char *upload_path,
+    api_print_upload_t *upload STUB_UNUSED, http_response_t *resp STUB_UNUSED, const atomic_bool *cancelled),
+    !strcmp(boundary, status_upload.multipart_boundary), EXPECT_TEXT_EQ(upload_path, status_upload.upload_path),
+    FIXTURE_REPLY(!atomic_load(cancelled), 0))
 
 OUTPUT_RESPONSE(upload_result_t, api_print_job_commit_upload,
     (api_print_upload_t *upload STUB_UNUSED, http_response_t *resp),
@@ -31,18 +31,14 @@ void api_print_job_release_upload(const api_print_upload_t *upload STUB_UNUSED)
 {
 }
 
-int api_http_serialize_headers(const http_response_t *resp, char *dest, size_t size)
-{
-    assert(resp->status_code == 200);
-    return snprintf(dest, size, "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n");
-}
+STUB_RESPONSE(int, api_http_serialize_headers, (const http_response_t *resp, char *dest, size_t size),
+    FIXTURE_REPLY(resp->status_code == 200, snprintf(dest, size, "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n")))
 
 static void queued_result(int client, bool prepared)
 {
     uploads[0] = (upload_t){ .client_fd = client, .temp_fd = -1,
                              .request = calloc(1, sizeof(upload_request_t)) };
-    assert(uploads[0].request);
-    preparation.upload = &uploads[0];
+    CHECK_THEN(uploads[0].request, preparation.upload = &uploads[0]);
     preparation.prepared = prepared;
 }
 
@@ -66,8 +62,7 @@ static void test_event_wait(void)
 
     SAMPLE_FIELDS(printer_state, connected, true, last_update_ms, (uint32_t)(now - 100));
     assert(next_wait_ms(now, 1) == DENEB_STATUS_STALE_MS - 100);
-    upload_request_t request = { .multipart_boundary = "status-fixture",
-                                 .upload_path = UPLOAD_FD_PREFIX "17" };
+    upload_request_t request = status_upload;
     uploads[0].request = &request;
     EXPECT_AFTER(uploads[0].last_progress_ms = now - UPLOAD_IDLE_TIMEOUT_MS + 350, next_wait_ms(now, 1) == 350);
     EXPECT_INPUT(sse_client_count, 1, sse_last_push_ms = now - 50, next_wait_ms(now, 1) == SSE_PUSH_INTERVAL_MS - 50);

@@ -128,8 +128,7 @@ static int volume_fd = -1;
 static unsigned syncs, moves, detaches;
 static int mock_umount2(const char *target, int flags)
 {
-    assert(!strcmp(target, "/mnt/sda1") && flags == (MNT_DETACH | UMOUNT_NOFOLLOW));
-    COUNT_EVENT(detaches, return 0);
+    CHECK_THEN(!strcmp(target, "/mnt/sda1") && flags == (MNT_DETACH | UMOUNT_NOFOLLOW), COUNT_EVENT(detaches, return 0));
 }
 FIXTURE_MEASUREMENT(int mock_open(const char *path, int flags),
     assert(!strcmp(path, fixture_text(sizeof("/dev/sda1"), "/dev/sd%c1", disk))),
@@ -156,8 +155,7 @@ static int mock_ioctl(int fd, unsigned long request, void *out)
         FAIL_SYSCALL_WHEN(fail_attributes || !on_usb(fd), fail_attributes ? EIO : ENOTTY);
         DRIVE_VALUE(*(__u32 *)out, fat_attributes, return 0);
     }
-    assert(request == BLKGETDISKSEQ);
-    FAIL_SYSCALL_WHEN(fd != partition_fd || !same_object(fd, partition_file), ENOTTY);
+    CHECK_THEN(request == BLKGETDISKSEQ, FAIL_SYSCALL_WHEN(fd != partition_fd || !same_object(fd, partition_file), ENOTTY));
     DRIVE_VALUE(*(unsigned long long *)out, sequence, return 0);
 }
 
@@ -231,8 +229,7 @@ static int mock_SYS_syncfs(int fd)
 
 static int mock_SYS_move_mount(int fd, const char *from, int dir, const char *target, unsigned flags)
 {
-    assert(publishing && readonly && fd == volume_fd && on_usb(fd));
-    assert(!*from && dir == AT_FDCWD);
+    EXPECT_GIVEN(publishing && readonly && fd == volume_fd && on_usb(fd), !*from && dir == AT_FDCWD);
     EXPECT_STRING(target, "/mnt/sda1", flags == MOVE_MOUNT_F_EMPTY_PATH);
     moves++;
     return fault == FAIL_MOVE ? -1 : 0;
@@ -406,8 +403,7 @@ static void check_identity_timeout(void)
     set_reply_delay(30);
     EXPECT_AFTER(current = 100, usb_media_lookup(&current) == USB_LOOKUP_PENDING && !current);
     await_reply(POLLIN);
-    clock_skew_ms += 1000;
-    assert(usb_media_lookup(&current) == USB_LOOKUP_READY && current == 100 && !late_reply);
+    EXPECT_AFTER(clock_skew_ms += 1000, usb_media_lookup(&current) == USB_LOOKUP_READY && current == 100 && !late_reply);
     CHECK_THEN(identity_pid == pid, set_reply_delay(0));
 
     /* An answer that waited longer than the limit is stale: the stick was
@@ -770,8 +766,7 @@ static void check_text_import(void)
 
     /* A name changed after its check: to a link to the same file, or to
      * another file of the same size. Both are refused. */
-    assert(!symlink("held.txt", "link.txt"));
-    put_text("copy.txt", wifi);
+    CHECK_THEN(!symlink("held.txt", "link.txt"), put_text("copy.txt", wifi));
     FOR_EACH_TEXT(next, "link.txt", "copy.txt") {
         swap_at_open = next;
         EXPECT_AFTER(fresh_child(DRIVE_OK), read_text("wifi.txt", &reply) == USB_IMPORT_INVALID && !reply.length);
@@ -942,11 +937,10 @@ static void check_material_archives(unsigned fds)
      * newer version. */
     const deneb_print_profile_material_choice_t *a = deneb_print_profile_builtin_from_guid(GUID_A);
     const deneb_print_profile_material_choice_t *b = deneb_print_profile_builtin_from_guid(GUID_B);
-    assert(a && b && !deneb_print_profile_builtin_from_guid(GUID_NEW) &&
-           !deneb_print_profile_builtin_from_guid(GUID_JOB));
-    put_profile(".parts/new.xml.fdm_material", GUID_NEW, 2,
+    CHECK_THEN(a && b && !deneb_print_profile_builtin_from_guid(GUID_NEW) &&
+           !deneb_print_profile_builtin_from_guid(GUID_JOB), put_profile(".parts/new.xml.fdm_material", GUID_NEW, 2,
                 "<name><brand>Generic</brand><material>ASA</material><color>Generic</color></name>"
-                "<properties><diameter>2.85</diameter></properties>");
+                "<properties><diameter>2.85</diameter></properties>"));
     put_profile(".parts/thin.xml.fdm_material", GUID_C, 999, thin_abs);
     put_profile(".parts/typo.xml.fdm_material", "17668dfb-eb1c-46a5-a513-bdb7c06959p3", 5,
                 "<properties><diameter>1.75</diameter></properties>");

@@ -135,8 +135,7 @@ static void stage(int pair[2])
     FIXTURE_RESULT(upload_t *upload, find_upload(pair[0]), upload && upload->preparation_order);
     upload->request->storage.volume = storage_fd;
     EXPECT_AFTER(start_print_preparation(), preparation.upload == upload && !pthread_join(preparation.thread, NULL));
-    assert(confirmed_enroll && preparation.prepared == !consume_space);
-    assert(!access(preparation.files.staged_gcode, F_OK));
+    EXPECT_GIVEN(confirmed_enroll && preparation.prepared == !consume_space, !access(preparation.files.staged_gcode, F_OK));
 #ifdef DENEB_IMAGE_ADMIN
     /* A refused stage already saved its retryable result. Successful
      * preparation must hold the claim until the event loop collects it. */
@@ -289,8 +288,7 @@ static void check_spool(int swap, bool existing)
     EXPECT_AFTER(free_blocks = RESERVE_BLOCKS - 1, api_upload_spool_space(&upload, 0) == 0);
     FIXTURE_OUTPUT(unsigned long unit, !api_upload_room(storage_fd, &units, &unit) && units == -1 && unit == 4096);
     EXPECT_AFTER(free_blocks = RESERVE_BLOCKS + 1, !api_upload_room(storage_fd, &units, &unit) && units == 1);
-    assert(api_upload_room(-1, &units, &unit) < 0);
-    free_blocks = RESERVE_BLOCKS - 1;
+    CHECK_THEN(api_upload_room(-1, &units, &unit) < 0, free_blocks = RESERVE_BLOCKS - 1);
     assert(api_upload_spool_space(&(api_print_upload_t){ .volume_fd = -1 }, 4) < 0);
     put(upload.staged_gcode, "data");
     if (existing)
@@ -594,7 +592,6 @@ int main(void)
     put("next", fixture_text(256, form, "next.gcode", "; next\n"));
     for (enum crash step = BEFORE_FOLDER; step < CRASHES; ++step)
         RUN_TABLE(i, both, check_interrupted(step, both[i]));
-    assert(!unlink("replacement") && !unlink("next"));
-    check_foreign_kept();
+    CHECK_THEN(!unlink("replacement") && !unlink("next"), check_foreign_kept());
     return finish_workdir("..", tmp, "lock");
 }

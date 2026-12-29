@@ -565,7 +565,6 @@ int main(void)
     EXPECT_RANGE(size_t, i, 0, 4, !unlink(saved[i]) && !unlink(staged[i]));
     assert(!rmdir("config") && !rmdir("staged"));
     assert(unlink("uci") == 0 && unlink("uci-calls") == 0);
-    assert(fchdir(original_directory) == 0 && close(original_directory) == 0);
-    assert(rmdir(directory) == 0);
+    EXPECT_GIVEN(fchdir(original_directory) == 0 && close(original_directory) == 0, rmdir(directory) == 0);
     return 0;
 }

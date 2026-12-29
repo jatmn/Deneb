@@ -96,8 +96,7 @@ static void request(char *cmd, const char *arg, int code)
         WIFSIGNALED(status) && WTERMSIG(status) == SIGKILL,
         WIFEXITED(status) && WEXITSTATUS(status) == code);
     ssize_t n = read(channel[0], reply, sizeof(reply));
-    assert(n >= 0 && n < (ssize_t)sizeof(reply) && (n == 0) == (code != 0));
-    assert(!memchr(reply, 0, (size_t)n));
+    EXPECT_GIVEN(n >= 0 && n < (ssize_t)sizeof(reply) && (n == 0) == (code != 0), !memchr(reply, 0, (size_t)n));
     DRIVE_VALUE(reply[n], 0, FINISH_HANDLE(channel[0], !read(channel[0], reply, 1)));
 }
 

@@ -52,8 +52,7 @@ int __wrap_getifaddrs(struct ifaddrs **all)
     const char *ips[] = {"127.0.0.1", unseen, "198.51.100.7", wire, "198.51.100.8"};
     const int count = *wire ? 5 : 2;
     for (int i = 0; i < count; ++i) {
-        address[i].sin_family = AF_INET;
-        assert(!*ips[i] || inet_pton(AF_INET, ips[i], &address[i].sin_addr) == 1);
+        EXPECT_AFTER(address[i].sin_family = AF_INET, !*ips[i] || inet_pton(AF_INET, ips[i], &address[i].sin_addr) == 1);
         interfaces[i] = (struct ifaddrs){
             .ifa_name = i == 0 ? "lo" : i == 1 ? "wlan0" : "eth0",
             .ifa_addr = *ips[i] ? (struct sockaddr *)&address[i] : NULL,
@@ -145,8 +144,7 @@ static void check_languages(const char *locales)
         lv_obj_t *host = require_visible(locale_get("network.hostname_label"));
         lv_obj_t *row = lv_obj_get_parent(host);
         FIXTURE_RESULT(lv_obj_t *value, child_at(row, -1), lv_obj_get_x2(host) < lv_obj_get_x(value));
-        assert(lv_obj_get_x2(value) <= lv_obj_get_content_width(row));
-        tap_key("network.setup_wifi");
+        CHECK_THEN(lv_obj_get_x2(value) <= lv_obj_get_content_width(row), tap_key("network.setup_wifi"));
         tap(LV_SYMBOL_UP);
         RUN_STEPS(32, tap("W"));
         tap(LV_SYMBOL_OK);
@@ -290,8 +288,7 @@ int main(int argc, char **argv)
     saved_mode("removed");
     fb_driver_deinit();
     lv_deinit();
-    assert(!unlink("reloaded") && !unlink("sbin/wifi"));
-    assert(deneb_wifi_forget(saved) == 1 && !unlink("committed-mode"));
+    EXPECT_GIVEN(!unlink("reloaded") && !unlink("sbin/wifi"), deneb_wifi_forget(saved) == 1 && !unlink("committed-mode"));
     assert(!unlink("etc/config/wireless") && !rmdir("etc/config") && !rmdir("etc"));
     assert(!unlink("tmp/deneb-admin.lock") && !unlink("tmp/deneb-maintenance.lock"));
     assert(!rmdir("tmp") && !rmdir("sbin") && !chdir("..") && !rmdir(root));

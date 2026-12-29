@@ -286,8 +286,7 @@ static void check_failed_controller_step(void)
     EXPECT_CLICK(dialog.confirm, dialog.lock >= 0 && controller_applied == 1);
     assert(label_reads(dialog.status, locale_get("reset.incomplete")));
     assert(!exists("ssh-running") && !exists("ssh-enabled"));
-    assert(same("uci-calls", "set dropbear.main.enable=0\ncommit dropbear\n"));
-    assert_card(true);
+    CHECK_THEN(same("uci-calls", "set dropbear.main.enable=0\ncommit dropbear\n"), assert_card(true));
     EXPECT_AFTER(assert_overlay_intact(), !exists("rebooted"));
     /* Nothing new can take a card lease until the restart. */
     CHECK_AND_POP(deneb_background_action_share(DENEB_SETUP_LOCK) < 0 && errno == EWOULDBLOCK);

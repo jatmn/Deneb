@@ -2,7 +2,7 @@
 const assert = require('node:assert/strict');
 const {runChecks} = require('./service_fixture.cjs');
 const loadScripts = require('./load_scripts.cjs');
-const {atRoute, nextTurn, expectNow, expectSettled, expectSequence} = loadScripts;
+const {atRoute, finish, nextTurn, expectNow, expectSettled, expectSequence} = loadScripts;
 const timers = new Map();
 const sources = [];
 let id = 0;
@@ -65,21 +65,18 @@ async function testStatusFallback() {
     const last = () => updates.at(-1);
     api.onStatus(data => updates.push(data.status));
     api.get = atRoute('/printer', () => new Promise(resolve => requests.push(resolve)));
+    const reply = (poll, status) => finish(poll, requests.shift(), {status});
 
     api.connectSSE();
-    const startup = api.pollStatus();
-    requests.shift()({status: 'idle'});
-    expectSequence(await startup, () => updates, ['idle']);
+    expectSequence(await reply(api.pollStatus(), 'idle'), () => updates, ['idle']);
 
     const delayed = api.pollStatus();
     sources.at(-1).onmessage({data: '{"status":"printing"}'});
     api.disconnectSSE();
-    requests.shift()({status: 'idle'});
-    expectSequence(await delayed, () => updates, ['idle', 'printing'], 'a delayed poll cannot replace streamed status');
+    expectSequence(await reply(delayed, 'idle'), () => updates, ['idle', 'printing'],
+        'a delayed poll cannot replace streamed status');
 
-    const disconnected = api.pollStatus();
-    requests.shift()({status: 'offline'});
-    expectSequence(await disconnected, () => updates, ['idle', 'printing', 'offline']);
+    expectSequence(await reply(api.pollStatus(), 'offline'), () => updates, ['idle', 'printing', 'offline']);
 
     api.connectSSE();
     const printing = sources.at(-1);
@@ -91,11 +88,8 @@ async function testStatusFallback() {
     expectSequence(await Promise.resolve(), () => updates, ['idle', 'printing', 'offline', 'printing', 'offline', 'paused']);
 
     const older = api.pollStatus();
-    const newer = api.pollStatus();
-    requests.pop()({status: 'idle'});
-    await newer;
-    requests.shift()({status: 'paused'});
-    expectSettled(await older, last, 'idle', 'an older fallback reply cannot replace a newer one');
+    await finish(api.pollStatus(), requests.pop(), {status: 'idle'});
+    expectSettled(await reply(older, 'paused'), last, 'idle', 'an older fallback reply cannot replace a newer one');
     api.disconnectSSE();
     api.get = async () => { throw Error('unavailable'); };
     expectSettled(await api.pollStatus(), last, 'offline', 'REST failure must clear previously live status');

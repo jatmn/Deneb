@@ -167,8 +167,7 @@ static void test_delayed_commit(void)
 {
     create_flag("delay");
     delay_exit = true;
-    alarm(8);
-    assert(deneb_settings_save("deneb.system.language", "deneb.system.language=nl") ==
+    EXPECT_AFTER(alarm(8), deneb_settings_save("deneb.system.language", "deneb.system.language=nl") ==
            DENEB_SAVE_UNCONFIRMED);
     EXPECT_AFTER(delay_exit = false, delayed > 0 && waitpid(delayed, NULL, WNOHANG) == 0);
     assert(deneb_background_action_exclusive(DENEB_SETUP_LOCK) < 0);
@@ -204,8 +203,7 @@ static void test_confirmation_race(void)
     create_flag("stall-show");
     alarm(5);
     deneb_settings_confirm_material(DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID);
-    alarm(0);
-    assert(waitpid(-1, NULL, WNOHANG) < 0 && errno == ECHILD && !unlink("stall-show"));
+    EXPECT_AFTER(alarm(0), waitpid(-1, NULL, WNOHANG) < 0 && errno == ECHILD && !unlink("stall-show"));
     assert(!deneb_print_profile_read_materials(&now) && !strcmp(now.older, PETG_GUID));
     AFTER_OK(symlink(self, "select"), deneb_settings_confirm_material(DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID));
     assert(!unlink("select") && !deneb_print_profile_read_materials(&now));
@@ -412,8 +410,7 @@ static void test_lost_light_command(void)
             check_light_warning(page, "Light unknown. Choose On or Off.");
             lv_slider_set_value(page.slider, 40, LV_ANIM_OFF);
             lv_obj_send_event(page.slider, LV_EVENT_RELEASED, NULL);
-            deneb_frame_light_state_t saved;
-            assert(light_calls == 1 && !deneb_frame_light_read_saved_state(&saved));
+            FIXTURE_OUTPUT(deneb_frame_light_state_t saved, light_calls == 1 && !deneb_frame_light_read_saved_state(&saved));
             CHECK_THEN(saved.enabled && saved.brightness == 63, lv_slider_set_value(page.slider, 63, LV_ANIM_OFF));
         }
         EXPECT_CLICK_WITH(page.on, lost_light_call, 0, light_calls == 2 && !strcmp(light_command[1], "M142 w161"));
@@ -443,8 +440,7 @@ static void test_light_recovery(void)
     lv_slider_set_value(page.slider, 47, LV_ANIM_OFF);
     SAMPLE_PAIR(light_calls, 0, lose_status, 4); /* section, enabled, brightness, commit */
     EXPECT_CLICK(page.off, !lose_status && light_calls == 1 && !strcmp(light_command[0], "M142 w0"));
-    check_light_warning(page, "Save unconfirmed. Choose On or Off.");
-    assert(lv_slider_get_value(page.slider) == 63);
+    EXPECT_AFTER(check_light_warning(page, "Save unconfirmed. Choose On or Off."), lv_slider_get_value(page.slider) == 63);
     deneb_frame_light_state_t saved;
     CHECK_AND_POP(!deneb_frame_light_read_saved_state(&saved) && !saved.enabled && saved.brightness == 47);
 }
@@ -610,8 +606,7 @@ static void test_invalid_marker(void)
     EXPECT_RESULT(link(path, "second-name"), 0, !setup_complete() && !save_setup());
     CHECK_AND_UNLINK("second-name", !stat(path, &st) && st.st_size == 1 && st.st_nlink == 2);
     EXPECT_RESULT(chmod(path, 0666), 0, !setup_complete() && !save_setup());
-    assert(!stat(path, &st) && st.st_size == 1);
-    assert(!chmod(path, 0600));
+    EXPECT_GIVEN(!stat(path, &st) && st.st_size == 1, !chmod(path, 0600));
 
     /* A malformed marker triggers setup. Finish must repair it so the next
      * startup can skip the wizard. Reading alone must leave it untouched. */

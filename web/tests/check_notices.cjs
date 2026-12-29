@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const {inject, primeRequest, afterUnlink} = require('./service_fixture.cjs');
 const loadScripts = require('./load_scripts.cjs');
-const {delayedRequest, nextTurn, expectSettled, expectSequence, expectMatch} = loadScripts;
+const {delayedRequest, finish, nextTurn, expectSettled, expectSequence, expectMatch} = loadScripts;
 
 module.exports = async function checkNotices(root, request, web, token) {
     const route = '/api/v1/deneb/notices';
@@ -61,8 +61,7 @@ module.exports = async function checkNotices(root, request, web, token) {
     let delayed;
     const previous = network.loadNotices(new Promise(resolve => { delayed = resolve; }));
     await network.loadNotices({image_admin: false});
-    delayed({image_admin: true});
-    expectSettled(await previous, () => card.hidden && reads === 0);
+    expectSettled(await finish(previous, delayed, {image_admin: true}), () => card.hidden && reads === 0);
 
     // Jobs entry shares config with uploads. Do not offer to acknowledge
     // an unidentified interruption, even when an update can be dismissed.
@@ -82,8 +81,7 @@ module.exports = async function checkNotices(root, request, web, token) {
     await nextTurn();
     Deneb.api.get = get;
     await refresh();
-    earlierRead.resolve({print_interrupted: null, update: null});
-    expectSettled(await stale, () => rows.length, 3);
+    expectSettled(await finish(stale, earlierRead.resolve, {print_interrupted: null, update: null}), () => rows.length, 3);
     expectMatch(await rows[2].onclick(), () => question, /2\.1 → 2\.3/);
     assert.equal(writes.length, 0);
     agree = true;

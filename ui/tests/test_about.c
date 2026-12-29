@@ -58,8 +58,7 @@ static void check_id(const char *id, bool expect_code)
     }
     lv_obj_t *cert = child_at(card, -1);
     lv_obj_scroll_to_view_recursive(cert, LV_ANIM_OFF);
-    assert(lv_obj_is_visible(cert) && strstr(lv_label_get_text(cert), "R-R-UVB-2PC"));
-    destroy_page(&screen_about, page);
+    CHECK_THEN(lv_obj_is_visible(cert) && strstr(lv_label_get_text(cert), "R-R-UVB-2PC"), destroy_page(&screen_about, page));
 }
 
 static void check(const char *content, const char *prefix)

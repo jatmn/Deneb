@@ -289,7 +289,7 @@ static uint8_t flash[0x3e000];
 enum {
     REPAIR_PAGES = 281,
     REPAIR_BYTES = REPAIR_PAGES * 256,
-    POWER_CUT = 128 + SIGKILL
+    POWER_CUT = -SIGKILL
 };
 
 /* The faults of one repair run, and what the controller saw of it.
@@ -648,9 +648,9 @@ static void collect_child(pid_t child, int output_fd, const char *expected, int 
     DRIVE_VALUE(diagnostic[got], '\0', assert(close(output_fd) == 0));
 
     FIXTURE_RESULT(int status, 0, waitpid(child, &status, 0) == child);
-    int code = WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
-    bool ok = exact_match ? (strcmp(diagnostic, expected) == 0)
-                          : (strstr(diagnostic, expected) != NULL);
+    int code = WIFEXITED(status) ? WEXITSTATUS(status) : -WTERMSIG(status);
+    bool ok = exact_match ? got == strlen(expected) && !memcmp(diagnostic, expected, got)
+                          : strstr(diagnostic, expected) != NULL;
     FAIL_FIXTURE_IF(!ok || code != exit_code,
                     "Wanted exit %d and %sGot exit %d and %s", exit_code, expected, code, diagnostic);
 }
@@ -1155,8 +1155,7 @@ static void installed_repair_tests(const char *writer, const char *plain,
         run_repair(&writer_peer, NULL, cuts[i].fault, "", POWER_CUT);
         EXPECT_FLAG(fixture_missing(receipt), true, count_marks(root) == 1);
         if (cuts[i].differs) {
-            run_repair(&verify, NULL, none, cuts[i].differs, 10);
-            assert(repair.leaves == 0 && count_marks(root) == 1);
+            EXPECT_AFTER(run_repair(&verify, NULL, none, cuts[i].differs, 10), repair.leaves == 0 && count_marks(root) == 1);
             run_repair(&writer_peer, NULL, none, program_ok, 0);
             assert(repair.resets == 6 && repair.programs == REPAIR_PAGES + 1);
         } else {

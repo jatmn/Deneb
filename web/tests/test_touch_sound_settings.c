@@ -54,8 +54,7 @@ int main(void)
     assert(deneb_touch_sound_set(false) && deneb_touch_sound_enabled() == 0);
     assert(!unlink(PREF) && !symlink("/dev/null", PREF));
     assert(deneb_touch_sound_enabled() == -1 && !deneb_touch_sound_set(true));
-    assert(!unlink(PREF) && !mkfifo(PREF, 0600));
-    assert(deneb_touch_sound_enabled() == -1 && !deneb_touch_sound_set(true));
+    EXPECT_GIVEN(!unlink(PREF) && !mkfifo(PREF, 0600), deneb_touch_sound_enabled() == -1 && !deneb_touch_sound_set(true));
     EXPECT_FLAG(!unlink(PREF) && deneb_touch_sound_set(true) && !unlink(PREF), true, deneb_touch_sound_enabled() == 0);
 
     // A Web save needs visible Web pages. Without a known page link,
@@ -72,8 +71,7 @@ int main(void)
     assert(deneb_web_touch_sound_set(true) == 0 && deneb_touch_sound_enabled() == 1);
     // A busy lock leaves the save unconfirmed, which is not a refusal.
     int held = deneb_background_action_exclusive(locks[0]);
-    assert(held >= 0 && deneb_web_touch_sound_set(false) == -1 && !close(held));
-    assert(deneb_touch_sound_enabled() == 1);
+    EXPECT_GIVEN(held >= 0 && deneb_web_touch_sound_set(false) == -1 && !close(held), deneb_touch_sound_enabled() == 1);
 
     // The Web save takes the lock first: it completes, and the panel cannot
     // hide the pages until it ends.

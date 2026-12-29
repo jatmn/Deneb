@@ -145,8 +145,7 @@ static void test_axis_ends(void)
     EXPECT_RESULT(jog('X', 50), SHORT, at_position(223, 0, 207));
     EXPECT_FLAG(jog('X', 1) == SHORT && jog('Y', -1) == SHORT && jog('Z', 1) == SHORT, true, at_position(223, 0, 207));
     EXPECT_RANGE(int, i, 0, 4, jog('X', -50) == 0 && jog('Y', 50) == 0 && jog('Z', -50) == 0);
-    assert(jog('X', -50) == SHORT && jog('Y', 50) == SHORT && jog('Z', -50) == SHORT);
-    assert(at_position(0, 220, 0));
+    EXPECT_GIVEN(jog('X', -50) == SHORT && jog('Y', 50) == SHORT && jog('Z', -50) == SHORT, at_position(0, 220, 0));
     EXPECT_RESULT(command(UP), SHORT, at_position(0, 220, 0));
     /* Other parts of a shortened move stay as they are. */
     assert(command("GCODE<[\"G90\",\"G0 X500 Y12.5 Z-1 F1200\"]") == SHORT);

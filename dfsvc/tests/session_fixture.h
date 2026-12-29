@@ -93,9 +93,8 @@ static void printer_reply(int listener, const char *path, const char *body)
     do {
         assert(fgets(line, sizeof(line), stream));
     } while (strcmp(line, "\r\n"));
-    assert(dprintf(fd, "HTTP/1.1 200 OK\r\nContent-Length: %zu\r\n\r\n%s",
-                   strlen(body), body) > 0);
-    assert(!fclose(stream));
+    EXPECT_POSITIVE(dprintf(fd, "HTTP/1.1 200 OK\r\nContent-Length: %zu\r\n\r\n%s",
+                   strlen(body), body), !fclose(stream));
 }
 
 static void serve_session(mbedtls_ssl_context *ssl, unsigned left)

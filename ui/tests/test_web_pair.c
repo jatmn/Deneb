@@ -31,9 +31,9 @@ bool deneb_sd_format_plan(deneb_sd_layout_t *layout) { (void)layout; return fals
 static atomic_int later;
 FIXTURE_CLOCK_OVERRIDE(CLOCK_BOOTTIME, true, 1000 + later)
 
-static atomic_bool hold, creating;
+static atomic_int hold;
 INTERCEPT_CALL(ssize_t, getrandom, (void *buffer, size_t size, unsigned flags), (buffer, size, flags),
-    INPUT_STEP(creating, true, SLEEP_WHILE(hold, 1000)))
+    pause_if_requested(&hold))
 
 static void tick(void)
 {
@@ -93,8 +93,7 @@ static void request_code(enum code_request request, char code[17])
         EXPECT_SCREEN(tap("admin.pair"), showing("admin.pair"));
     else
         tap("pair.new");
-    STEP_WHILE(2000, lv_obj_is_disabled(button("pair.new")), tick());
-    assert(!lv_obj_is_disabled(button("pair.new")));
+    EXPECT_AFTER(STEP_WHILE(2000, lv_obj_is_disabled(button("pair.new")), tick()), !lv_obj_is_disabled(button("pair.new")));
     bool found = find_code(lv_screen_active(), code);
     CHECK_THEN(found == shows_key("pair.hint") && found == !shows_key("pair.failed"), check_layout());
 }
@@ -173,10 +172,10 @@ int main(int argc, char **argv)
     assert(web_pair_consume(code));
 
     /* A code that arrives after the page has closed stays off the screen. */
-    DRIVE_PAIR(hold, true, creating, false, tap("admin.pair"));
-    SLEEP_WHILE(!creating, 1000);
+    DRIVE_VALUE(hold, WORK_REQUESTED, tap("admin.pair"));
+    SLEEP_WHILE(hold != WORK_PAUSED, 1000);
     screen_mgr_pop();
-    DRIVE_VALUE(hold, false, STEP_WHILE(2000, access(DENEB_WEB_PAIR_PATH, F_OK), usleep(1000)));
+    DRIVE_VALUE(hold, WORK_FREE, STEP_WHILE(2000, access(DENEB_WEB_PAIR_PATH, F_OK), usleep(1000)));
     EXPECT_AFTER(RUN_STEPS(20, tick()), !find_code(lv_screen_active(), other));
     EXPECT_AND_POP(request_code(OPEN_PAIRING, code), web_pair_consume(code));
 

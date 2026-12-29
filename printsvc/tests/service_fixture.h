@@ -142,8 +142,7 @@ static inline void acknowledge_inflight(deneb_flow_control_t *flow, uint8_t *res
  * as text. The status parser must see exactly as many bytes as the peer. */
 static inline int emitted_text(int written, const char *out, size_t capacity)
 {
-    assert(written > 0 && (size_t)written < capacity);
-    assert(memchr(out, 0, (size_t)written + 1) == out + written);
+    EXPECT_GIVEN(written > 0 && (size_t)written < capacity, memchr(out, 0, (size_t)written + 1) == out + written);
     return written;
 }
 

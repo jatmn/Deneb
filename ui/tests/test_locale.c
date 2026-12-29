@@ -191,8 +191,7 @@ static void check_catalog(const char *code)
     locale_catalog_t *loaded = load_catalog(name);
     for (int i = 0; loaded && i < loaded->extra_count; i++, faults++)
         fprintf(stderr, "%s: %s has no built-in text\n", name, loaded->strings + loaded->extra_keys[i]);
-    free(loaded);
-    assert(!faults);
+    EXPECT_AFTER(free(loaded), !faults);
 }
 
 /* The RAM preview and test image text follows the language like the rest. */
@@ -234,8 +233,7 @@ int main(int argc, char **argv)
 
     EXPECT_RESULT(argc, 2, chdir(argv[1]) == 0);
     for (size_t i = 0; i < sizeof(languages) / sizeof(languages[0]); i++) {
-        check_catalog(languages[i].code);
-        assert(locale_set(languages[i].code) == 0);
+        EXPECT_AFTER(check_catalog(languages[i].code), locale_set(languages[i].code) == 0);
         bool english = !strcmp(languages[i].code, "en");
         check_preview_text(english);
         check_setup_and_connections(english);
@@ -301,8 +299,7 @@ int main(int argc, char **argv)
         }
     }
 
-    char formatted[128];
-    assert(locale_format_s(formatted, sizeof(formatted), "print.selected_fmt", "A.gcode") == 0);
+    FIXTURE_OUTPUT(char formatted[128], locale_format_s(formatted, sizeof(formatted), "print.selected_fmt", "A.gcode") == 0);
     assert(strcmp(formatted, "已选择\nA.gcode\n\n开始前请检查材料/喷嘴。") == 0);
     EXPECT_RESULT(locale_set("missing"), 0, strcmp(locale_get(key), "Home") == 0);
     EXPECT_AFTER(locale_deinit(), locale_get(key) == key);

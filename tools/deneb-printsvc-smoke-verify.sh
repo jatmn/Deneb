@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MPL-2.0
 #
 # Verify compact evidence produced by deneb-printsvc-smoke. This intentionally
-# stays shell/awk/grep-only so it can run on the target without Python.
+# stays shell/awk-only so it can run on the target without Python.
 
 set -u
 
@@ -56,322 +56,346 @@ API phase has a nonzero rc value.
 EOF
 }
 
-while [ "$#" -gt 0 ]; do
-    case "$1" in
+for arg do
+    case "$arg" in
         --native|--stock|--idle|--heat|--motion|--macro|--local-job|--job|--cura-job|\
         --preheat-abort|--active-abort|--pause-resume|--complete-job|--restart|\
-        --resources|--boot-sync|--client-proof|--firmware-proof)
-            requires "$1" || requirements="$requirements $1"
-            ;;
-        --full)
-            # Expand the same switches as individual runs, including their dependencies.
-            shift
-            set -- --native --idle --heat --motion --macro --local-job --pause-resume \
-                --cura-job --preheat-abort --active-abort --complete-job --restart \
-                --resources --boot-sync --client-proof --firmware-proof "$@"
-            continue
+        --resources|--boot-sync|--client-proof|--firmware-proof|--full)
+            requires "$arg" || requirements="$requirements $arg"
             ;;
         -h|--help)
             usage
             exit 0
             ;;
         --*)
-            echo "unknown option: $1" >&2
+            echo "unknown option: $arg" >&2
             usage >&2
             exit 2
             ;;
-        *)
-            SUMMARY="$1"
-            ;;
+        *) SUMMARY="$arg" ;;
     esac
-    shift
 done
 
-if requires --local-job || requires --restart; then
-    requirements="$requirements --native"
-fi
-if requires --pause-resume; then
-    requirements="$requirements --job"
-fi
-if requires --native && requires --stock; then
+if requires --stock && { requires --native || requires --local-job || requires --restart || requires --full; }; then
     echo "--native and --stock are mutually exclusive" >&2
     exit 2
 fi
-
-failures=0
-
-fail() {
-    echo "FAIL: $*" >&2
-    failures=$((failures + 1))
-}
-
-pass() {
-    echo "PASS: $*"
-}
-
-require_pattern() {
-    if grep -Eq "$1" "$SUMMARY"; then
-        pass "$2"
-    else
-        fail "$2"
-    fi
-}
-
-reject_pattern() {
-    if grep -Eq "$1" "$SUMMARY"; then
-        fail "$2"
-    else
-        pass "${3:-$2}"
-    fi
-}
-
-# An idle snapshot proves completion only if the job finished immediately.
-# Only native evidence needs a matching pair of active and stop flags.
-completion_snapshot() {
-    grep -Eq " phase=status-complete-job-running .*rc=0 .*status=$1" "$SUMMARY" || return 1
-    if [ "$1" = idle ]; then
-        grep -Eq ' phase=job-completion-wait .*elapsed=0 .*rc=0' "$SUMMARY" || return 1
-    fi
-    if requires --stock; then
-        pass "stock $3"
-    else
-        grep -Eq " phase=printer-complete-job-running .*rc=0 .*body=.*native_active:$2.*native_stop_allowed:$2" "$SUMMARY" || return 1
-        pass "${4:-$3}"
-    fi
-}
-
-require_resource_sample() {
-    require_pattern "sample=$1 .*mem_total_kb=" "$1 memory sample present"
-    require_pattern "sample=$1 .*uptime_seconds=" "$1 uptime sample present"
-    require_pattern "sample=$1 .*cpu_total_jiffies=" "$1 CPU sample present"
-    require_pattern "sample=$1 .*load1=" "$1 load sample present"
-}
-
-require_motion_action() {
-    require_pattern " phase=$1-safety .*kind=physical .*$2 .*rc=0" "$1 physical safety plan present"
-    require_pattern " phase=$3 .*rc=0" "$4 passed"
-    require_pattern " snapshot=$1" "$1 snapshot present"
-    require_pattern " phase=status-$1 .*rc=0 .*status=" "$1 status query passed"
-    require_pattern " phase=printer-$1 .*rc=0 .*body=" "$1 printer root query passed"
-}
-
-require_job_snapshot() {
-    require_pattern " snapshot=$1" "$2 snapshot present"
-    require_pattern " phase=status-$1 .*rc=0 .*status=$3" "$2 status is $3"
-    require_pattern " phase=printer-$1 .*rc=0 .*body=.*native_active:$4.*native_stop_allowed:$4" \
-        "${5:-$2} native active/stop flags are $4"
-}
-
-# Only preheat can finish before the abort request snapshot. Any job can
-# finish before the draining snapshot. Both states must have matching flags.
-require_abort_phase() {
-    require_pattern " snapshot=$1" "$2 snapshot present"
-    if [ "$3" != allow-idle ]; then
-        require_pattern " phase=status-$1 .*rc=0 .*status=aborting" "$2 status is aborting"
-        require_pattern " phase=printer-$1 .*rc=0 .*body=.*native_active:true.*native_stop_allowed:false" \
-            "$2 native active stays true and stop is disabled"
-    elif grep -Eq " phase=status-$1 .*rc=0 .*status=aborting" "$SUMMARY"; then
-        require_pattern " phase=printer-$1 .*rc=0 .*body=.*native_active:true.*native_stop_allowed:false" \
-            "$2 abort state keeps native active and stop disabled"
-    else
-        require_pattern " phase=status-$1 .*rc=0 .*status=idle" "$2 status is aborting or idle after cleanup"
-        require_pattern " phase=printer-$1 .*rc=0 .*body=.*native_active:false.*native_stop_allowed:false" \
-            "$2 idle state clears native active/stop flags"
-    fi
-}
-
-require_abort_cleanup() {
-    require_abort_phase "$1-abort-requested" "$2 requested" "$3"
-    require_abort_phase "$1-abort-draining" "$2 draining" allow-idle
-    require_job_snapshot "$1-aborted" "$4" idle false
-}
 
 if [ ! -s "$SUMMARY" ]; then
     echo "summary file missing or empty: $SUMMARY" >&2
     exit 1
 fi
 
-require_pattern '(^| )start .*native=' "start record present"
-require_pattern ' phase=printsvc-self-test rc=0' "printsvc self-test passed"
-require_pattern ' snapshot=initial' "initial snapshot present"
-require_pattern ' snapshot=final' "final snapshot present"
-if requires --stock; then
-    require_pattern ' phase=stock-driver-process .*deneb_printsvc=0 .*print_service_py=1 .*rc=0' "stock driver process owns marlindriver route"
-    require_pattern 'sample=initial pid=[0-9]+ .*command="?.*print_service[.]py' "initial stock print_service.py RSS sample present"
-    require_pattern 'sample=final pid=[0-9]+ .*command="?.*print_service[.]py' "final stock print_service.py RSS sample present"
-    reject_pattern 'sample=[^ ]+ .*command="?.*/usr/bin/deneb-printsvc' "stock summary has no native deneb-printsvc process samples"
-else
-    require_pattern ' phase=route-initial .*rc=0 .*body=.*native_only_route:true' "initial native-only route query passed"
-fi
-require_pattern ' phase=status-initial .*rc=0 .*status=' "initial status query passed with body"
-require_pattern ' phase=printer-initial .*rc=0 .*body=' "initial printer root query passed with body"
-require_resource_sample initial
-
-reject_pattern ' phase=[^ ]+ .*rc=[1-9][0-9]*' "one or more recorded phases failed" "no recorded phase failures"
-
-if requires --native; then
-    require_pattern ' phase=native-route-enabled ' "native route enabled"
-    require_pattern ' phase=native-driver-process .*deneb_printsvc=1 .*print_service_py=0 .*rc=0' "native driver process owns marlindriver route"
-    reject_pattern 'sample=[^ ]+ .*command="?.*print_service[.]py' "native summary has no stock print_service.py process samples"
-    require_pattern ' snapshot=native-enabled' "native route snapshot present"
-    require_pattern ' phase=route-native-enabled .*rc=0 .*body=.*print_backend:native.*native_only_route:true' "native-only route query passed"
-    require_pattern ' phase=status-native-enabled .*rc=0 .*status=' "native status query passed"
-    require_pattern ' phase=printer-native-enabled .*rc=0' "native printer root query passed"
-fi
-
-if requires --idle; then
-    require_pattern ' phase=status-initial .*rc=0 .*status=idle' "initial status is idle"
-    require_pattern ' phase=printer-initial .*rc=0 .*body=.*native_active:false.*native_stop_allowed:false' "initial idle native active/stop flags are false"
-fi
-
-if requires --heat; then
-    require_pattern ' phase=heat-safety .*kind=physical .*axes=none .*required_home=none .*travel=bed_to_40C_nozzle_to_50C_then_cooldown .*rc=0' "heat physical safety plan present"
-    require_pattern ' phase=bed-low-heat .*rc=0' "bed heat command passed"
-    require_pattern ' phase=nozzle-low-heat .*rc=0' "nozzle heat command passed"
-    require_pattern ' snapshot=heating' "heating snapshot present"
-    require_pattern ' phase=status-heating .*rc=0 .*status=heating' "manual heating has its own status"
-    require_pattern ' phase=printer-heating .*rc=0 .*body=.*native_active:false.*native_stop_allowed:true' "manual heating is stoppable without a job"
-    require_pattern ' phase=bed-cooldown .*rc=0' "bed cooldown command passed"
-    require_pattern ' phase=nozzle-cooldown .*rc=0' "nozzle cooldown command passed"
-    require_pattern ' snapshot=cooldown' "cooldown snapshot present"
-    require_pattern ' phase=status-cooldown .*rc=0 .*status=idle' "cooldown status is idle"
-    require_pattern ' phase=printer-cooldown .*rc=0 .*body=.*native_active:false.*native_stop_allowed:false' "cooldown printer root clears active/stop flags"
-fi
-
-if requires --motion; then
-    require_motion_action motion 'axes=Z .*required_home=Z .*travel=z_home_to_max_only' z-home 'Z-home command'
-fi
-
-if requires --macro; then
-    require_motion_action macro 'axes=(XYZ|Z) .*required_home=(XYZ|Z)' 'macro-(home|bed_up|bed_down)' 'macro-backed action'
-fi
-
-if requires --local-job; then
-    require_pattern ' phase=local-job-safety .*kind=physical .*axes=job_defined .*required_home=(z_home|home) .*rc=0' "local-job physical safety plan present"
-    require_pattern ' phase=local-job-native .*rc=0' "native local job smoke passed"
-    require_pattern ' phase=local-job-start .*source=USB .*rc=0' "local job source is USB"
-    require_pattern ' phase=local-job-accepted .*deneb_state=pre_print .*native_active=true .*native_stop_allowed=true .*source=USB .*rc=0' "local job native accepted state is stoppable"
-    require_pattern ' phase=local-job-abort .*rc=0' "local job abort passed"
-    require_pattern ' phase=local-job-aborted-state .*deneb_state=idle .*native_active=false .*native_stop_allowed=false .*rc=0' "local job native aborted state is idle"
-fi
-
-if requires --restart; then
-    require_pattern ' phase=service-restart .*rc=0' "service restart passed"
-    require_pattern ' snapshot=service-restarted' "service restart snapshot present"
-    require_pattern ' phase=route-service-restarted .*rc=0 .*body=.*native_only_route:true' "post-restart native-only route query passed"
-    require_pattern ' phase=status-service-restarted .*rc=0' "post-restart status query passed"
-    require_pattern ' phase=printer-service-restarted .*rc=0 .*body=.*native_active:false.*native_stop_allowed:false' "post-restart idle native active/stop flags are false"
-fi
-
-if requires --boot-sync; then
-    require_pattern ' phase=boot-sync-ready .*elapsed_seconds=[0-9]+ .*uptime_delta_seconds=[0-9]+ .*rc=0' "boot sync reached readiness"
-    require_pattern ' phase=boot-sync-ready .*route_body=[^ ]*native_only_route:true' "boot sync route body has native-only route evidence"
-    require_pattern ' phase=boot-sync-ready .*status=(idle|printing|paused|error|offline|finished) ' "boot sync status is scalar"
-fi
-
-if requires --client-proof; then
-    require_pattern ' snapshot=client-proof' "client-proof snapshot present"
-    require_pattern ' phase=client-deneb-route .*rc=0 .*body=.*native_only_route:true' "client Deneb route reports native-only"
-    require_pattern ' phase=client-um-status .*rc=0 .*status=' "client UM status endpoint responds"
-    require_pattern ' phase=client-um-printer .*rc=0 .*body=.*native_active:false.*native_stop_allowed:false' "client UM printer root has idle native flags"
-    require_pattern ' phase=client-um-system .*rc=0 .*body=' "client UM system endpoint responds"
-    require_pattern ' phase=client-cura-printers .*rc=0 .*body=' "client Cura printers endpoint responds"
-    require_pattern ' phase=client-cura-print-jobs .*rc=0 .*body=' "client Cura print_jobs endpoint responds"
-    require_pattern ' phase=client-cura-materials .*rc=0 .*body=' "client Cura materials endpoint responds"
-    require_pattern ' phase=client-digital-factory-status .*installed=1 .*body=.*(status[_=]timeout|state[_=][A-Za-z0-9_.:-]+|accepted[_=][01])' "client Digital Factory bridge reports status"
-    require_pattern ' phase=client-proof-complete .*rc=0' "client-proof completed"
-fi
-
-if requires --firmware-proof; then
-    positive_temp='([1-9][0-9]*([.][0-9]+)?|0[.][1-9][0-9]*)'
-    non_negative_temp='([0-9]+([.][0-9]+)?)'
-    require_pattern ' snapshot=firmware-proof' "firmware-proof snapshot present"
-    require_pattern ' phase=firmware-proof (.* )?rc=0( |$)' "firmware-proof API queries passed"
-    require_pattern ' phase=firmware-proof .*firmware=[A-Za-z0-9_.:-]+' "firmware field captured"
-    require_pattern ' phase=firmware-proof .*machine_type=[A-Za-z0-9_.:-]+' "machine type field captured"
-    require_pattern ' phase=firmware-proof .*pcb_id=([0-9]+|unknown) .*pcb_id_valid=(true|false|unknown)' "PCB metadata field captured"
-    require_pattern " phase=firmware-proof .*bed_current=${positive_temp} .*bed_target=${non_negative_temp}" "bed ambient/current temperature captured"
-    require_pattern " phase=firmware-proof .*nozzle_current=${positive_temp} .*nozzle_target=${non_negative_temp}" "nozzle ambient/current temperature captured"
-    require_pattern ' phase=firmware-proof .*topcap_present=(true|false|unknown) .*topcap_current=([0-9]+([.][0-9]+)?|unknown)' "topcap telemetry field captured"
-    require_pattern ' phase=firmware-proof .*status=(idle|printing|paused|aborting|error|offline|finished)' "firmware-proof status is scalar"
-fi
-
-if requires --resources; then
-    require_resource_sample final
-    require_pattern 'sample=initial pid=[0-9]+ .*vmrss_kb=' "initial process RSS sample present"
-    require_pattern 'sample=final pid=[0-9]+ .*vmrss_kb=' "final process RSS sample present"
-    if requires --native; then
-        require_pattern 'sample=initial pid=[0-9]+ .*vmrss_kb=[1-9][0-9]* .*command="?.*deneb-printsvc' "initial native driver RSS sample present"
-        require_pattern 'sample=final pid=[0-9]+ .*vmrss_kb=[1-9][0-9]* .*command="?.*deneb-printsvc' "final native driver RSS sample present"
-    fi
-    require_pattern ' phase=job-throughput .*bytes=[1-9][0-9]* .*elapsed_seconds=[1-9][0-9]* .*bytes_per_second=[1-9][0-9]* .*rc=0' "resource mode includes print throughput"
-fi
-
-if requires --job; then
-    if requires --pause-resume; then
-        require_pattern ' phase=job-safety .*kind=physical .*axes=XYZ .*required_home=home .*rc=0' "pause/resume job physical safety plan uses all-axis home"
-    else
-        require_pattern ' phase=job-safety .*kind=physical .*axes=(job_defined|XYZ) .*required_home=(z_home|home) .*rc=0' "job physical safety plan present"
-    fi
-    require_pattern ' phase=job-start .*rc=0' "job start passed"
-    require_job_snapshot job-running "job-running" printing true
-    if requires --pause-resume; then
-        require_pattern ' phase=job-pause .*rc=0' "job pause passed"
-        require_job_snapshot job-paused "job-paused" paused true
-        require_pattern ' phase=job-resume .*rc=0' "job resume passed"
-        require_job_snapshot job-resumed "job-resumed" printing true
-    fi
-    require_pattern ' phase=job-abort .*rc=0| phase=job-stop .*rc=0' "job abort/stop passed"
-    require_abort_cleanup job "job abort" pending job-aborted
-fi
-
-if requires --cura-job; then
-    require_pattern ' phase=cura-job-safety .*kind=physical .*axes=(job_defined|XYZ) .*required_home=(z_home|home) .*rc=0' "Cura job physical safety plan present"
-    require_pattern ' phase=cura-job-start .*rc=0' "Cura job start passed"
-    require_job_snapshot cura-job-running "Cura job-running" printing true
-    require_pattern ' phase=cura-job-abort .*rc=0' "Cura job abort passed"
-    require_abort_cleanup cura-job "Cura job abort" pending "Cura job-aborted"
-fi
-
-require_abort_job() {
-    require_pattern " phase=$1-abort-safety .*kind=physical .*axes=(job_defined|XYZ) .*required_home=(z_home|home) .*rc=0" \
-        "$1-abort physical safety plan present"
-    require_pattern " phase=$1-abort-start .*rc=0" "$1 abort job start passed"
-    require_job_snapshot "$1-abort-$2" "$1-abort $2" printing true "$1-abort"
-    require_pattern " phase=$1-abort .*rc=0| phase=$1-stop .*rc=0" "$1 abort/stop passed"
-    require_abort_cleanup "$1" "$1-abort" "$3" "$1-aborted"
+# Register the requested checks before reading any records. Keep one bit
+# per pattern and report in request order, even for interleaved snapshots.
+awk -v options="$requirements" '
+function requires(flag) {
+    return (full && flag != "--stock") || flag in selected
 }
+function present(pattern) {
+    if (reporting) return pattern in seen
+    # Avoid compiling expressions on unrelated records, particularly
+    # during a long wait for the job to finish.
+    match(pattern, /^[ a-zA-Z0-9=_-]+/)
+    pending[pattern] = index(pattern, "|") ? "" : substr(pattern, 1, RLENGTH)
+    return 0
+}
+function report(ok, label) {
+    if (!reporting) return
+    if (ok) print "PASS: " label
+    else {
+        print "FAIL: " label > "/dev/stderr"
+        failures++
+    }
+}
+function require(pattern, label) {
+    report(present(pattern), label)
+}
+function reject(pattern, label, ok) {
+    if (present(pattern)) report(0, label)
+    else report(1, ok ? ok : label)
+}
+function resources(stage) {
+    require("sample=" stage " .*mem_total_kb=", stage " memory sample present")
+    require("sample=" stage " .*uptime_seconds=", stage " uptime sample present")
+    require("sample=" stage " .*cpu_total_jiffies=", stage " CPU sample present")
+    require("sample=" stage " .*load1=", stage " load sample present")
+}
+function motion(name, axes, action, label) {
+    require(" phase=" name "-safety .*kind=physical .*" axes " .*rc=0", name " physical safety plan present")
+    require(" phase=" action " .*rc=0", label " passed")
+    require(" snapshot=" name, name " snapshot present")
+    require(" phase=status-" name " .*rc=0 .*status=", name " status query passed")
+    require(" phase=printer-" name " .*rc=0 .*body=", name " printer root query passed")
+}
+function flags(stage, active, stop) {
+    return " phase=printer-" stage " .*rc=0 .*body=.*native_active:" active ".*native_stop_allowed:" stop
+}
+function snapshot(stage, label, state, active, title) {
+    require(" snapshot=" stage, label " snapshot present")
+    require(" phase=status-" stage " .*rc=0 .*status=" state, label " status is " state)
+    require(flags(stage, active, active), (title ? title : label) " native active/stop flags are " active)
+}
+# A preheat abort may finish immediately. Any job may finish before its
+# draining sample. If we saw aborting, insist on the corresponding flags.
+function abort_phase(stage, label, policy,    status, aborting, held) {
+    require(" snapshot=" stage, label " snapshot present")
+    status = " phase=status-" stage " .*rc=0 .*status="
+    held = flags(stage, "true", "false")
+    if (policy != "allow-idle") {
+        require(status "aborting", label " status is aborting")
+        require(held, label " native active stays true and stop is disabled")
+        return
+    }
+    aborting = present(status "aborting")
+    if (!reporting || aborting)
+        require(held, label " abort state keeps native active and stop disabled")
+    if (!reporting || !aborting) {
+        require(status "idle", label " status is aborting or idle after cleanup")
+        require(flags(stage, "false", "false"), label " idle state clears native active/stop flags")
+    }
+}
+function cleanup(stage, label, policy, done) {
+    abort_phase(stage "-abort-requested", label " requested", policy)
+    abort_phase(stage "-abort-draining", label " draining", "allow-idle")
+    snapshot(stage "-aborted", done, "idle", "false")
+}
+function abort_job(stage, state, policy,    label) {
+    label = stage "-abort"
+    require(" phase=" label "-safety .*kind=physical .*axes=(job_defined|XYZ) .*required_home=(z_home|home) .*rc=0",
+            label " physical safety plan present")
+    require(" phase=" label "-start .*rc=0", stage " abort job start passed")
+    snapshot(label "-" state, label " " state, "printing", "true", label)
+    require(" phase=" label " .*rc=0| phase=" stage "-stop .*rc=0", stage " abort/stop passed")
+    cleanup(stage, label, policy, stage "-aborted")
+}
+# Prefer a running snapshot. Idle alone cannot prove fast completion.
+function completion(    stage, status, stock, running, idle, immediate, active_flags, idle_flags) {
+    stage = "complete-job-running"
+    status = " phase=status-" stage " .*rc=0 .*status="
+    stock = requires("--stock")
+    running = present(status "printing")
+    idle = present(status "idle")
+    immediate = present(" phase=job-completion-wait .*elapsed=0 .*rc=0")
+    active_flags = stock || present(flags(stage, "true", "true"))
+    idle_flags = stock || present(flags(stage, "false", "false"))
+    if (running && active_flags)
+        report(1, stock ? "stock completion job-running status evidence captured" : "completion job-running status/stop evidence captured")
+    else if (idle && immediate && idle_flags)
+        report(1, (stock ? "stock " : "") "completion finished before delayed running snapshot")
+    else
+        report(0, "completion runtime evidence is neither active-running nor fast-completed")
+}
+function check_all() {
+    require("(^| )start .*native=", "start record present")
+    require(" phase=printsvc-self-test rc=0", "printsvc self-test passed")
+    require(" snapshot=initial", "initial snapshot present")
+    require(" snapshot=final", "final snapshot present")
+    if (requires("--stock")) {
+        require(" phase=stock-driver-process .*deneb_printsvc=0 .*print_service_py=1 .*rc=0", "stock driver process owns marlindriver route")
+        require("sample=initial pid=[0-9]+ .*command=\"?.*print_service[.]py", "initial stock print_service.py RSS sample present")
+        require("sample=final pid=[0-9]+ .*command=\"?.*print_service[.]py", "final stock print_service.py RSS sample present")
+        reject("sample=[^ ]+ .*command=\"?.*/usr/bin/deneb-printsvc", "stock summary has no native deneb-printsvc process samples")
+    } else {
+        require(" phase=route-initial .*rc=0 .*body=.*native_only_route:true", "initial native-only route query passed")
+    }
+    require(" phase=status-initial .*rc=0 .*status=", "initial status query passed with body")
+    require(" phase=printer-initial .*rc=0 .*body=", "initial printer root query passed with body")
+    resources("initial")
 
-if requires --preheat-abort; then
-    require_abort_job preheat active allow-idle
-fi
+    reject(" phase=[^ ]+ .*rc=[1-9][0-9]*", "one or more recorded phases failed", "no recorded phase failures")
 
-if requires --active-abort; then
-    require_abort_job active printing pending
-fi
+    if (requires("--native")) {
+        require(" phase=native-route-enabled ", "native route enabled")
+        require(" phase=native-driver-process .*deneb_printsvc=1 .*print_service_py=0 .*rc=0", "native driver process owns marlindriver route")
+        reject("sample=[^ ]+ .*command=\"?.*print_service[.]py", "native summary has no stock print_service.py process samples")
+        require(" snapshot=native-enabled", "native route snapshot present")
+        require(" phase=route-native-enabled .*rc=0 .*body=.*print_backend:native.*native_only_route:true", "native-only route query passed")
+        require(" phase=status-native-enabled .*rc=0 .*status=", "native status query passed")
+        require(" phase=printer-native-enabled .*rc=0", "native printer root query passed")
+    }
 
-if requires --complete-job; then
-    require_pattern ' phase=complete-job-safety .*kind=physical .*((axes=Z .*required_home=(z_home|home) .*travel=bounded_relative_Z_negative_max_96mm)|(axes=XYZ .*required_home=home .*travel=bounded_cura_style_xyz_no_heat_no_extrusion_to_completion)) .*rc=0' "completion physical safety plan present"
-    require_pattern ' phase=complete-job-fixture-check .*rc=0 .*reason=progress_command' "completion fixture passed non-dwell check"
-    require_pattern ' phase=complete-job-start .*rc=0' "completion job start passed"
-    require_pattern ' snapshot=complete-job-running' "completion job-running snapshot present"
-    completion_snapshot printing true "completion job-running status evidence captured" \
-        "completion job-running status/stop evidence captured" ||
-        completion_snapshot idle false "completion finished before delayed running snapshot" ||
-        fail "completion runtime evidence is neither active-running nor fast-completed"
-    require_pattern ' phase=job-completion-wait .*rc=0' "completion wait observed inactive job"
-    require_pattern ' phase=job-throughput .*bytes=[1-9][0-9]* .*elapsed_seconds=[1-9][0-9]* .*bytes_per_second=[1-9][0-9]* .*rc=0' "completion throughput sample present"
-    require_pattern ' phase=complete-job-position .*running_z=[0-9][0-9.]* .*final_z=[0-9][0-9.]* .*delta_z=[1-9][0-9.]* .*rc=0' "completion job moved after running snapshot"
-    require_job_snapshot job-completed "job-completed" idle false
-    if requires --native; then
-        require_pattern ' phase=printer-job-completed-flow-wait .*status=idle .*native_active=false .*native_stop_allowed=false .*flow_resend=0 .*rc=0' "job-completed native flow wait observed idle without resend debt"
-        require_pattern ' phase=printer-job-completed .*rc=0 .*body=.*flow_resend:0' "job-completed native flow completed without resend debt"
-    fi
-fi
+    if (requires("--idle")) {
+        require(" phase=status-initial .*rc=0 .*status=idle", "initial status is idle")
+        require(" phase=printer-initial .*rc=0 .*body=.*native_active:false.*native_stop_allowed:false", "initial idle native active/stop flags are false")
+    }
 
-if [ "$failures" -ne 0 ]; then
-    echo "$failures verification failure(s)" >&2
-    exit 1
-fi
+    if (requires("--heat")) {
+        require(" phase=heat-safety .*kind=physical .*axes=none .*required_home=none .*travel=bed_to_40C_nozzle_to_50C_then_cooldown .*rc=0", "heat physical safety plan present")
+        require(" phase=bed-low-heat .*rc=0", "bed heat command passed")
+        require(" phase=nozzle-low-heat .*rc=0", "nozzle heat command passed")
+        require(" snapshot=heating", "heating snapshot present")
+        require(" phase=status-heating .*rc=0 .*status=heating", "manual heating has its own status")
+        require(" phase=printer-heating .*rc=0 .*body=.*native_active:false.*native_stop_allowed:true", "manual heating is stoppable without a job")
+        require(" phase=bed-cooldown .*rc=0", "bed cooldown command passed")
+        require(" phase=nozzle-cooldown .*rc=0", "nozzle cooldown command passed")
+        require(" snapshot=cooldown", "cooldown snapshot present")
+        require(" phase=status-cooldown .*rc=0 .*status=idle", "cooldown status is idle")
+        require(" phase=printer-cooldown .*rc=0 .*body=.*native_active:false.*native_stop_allowed:false", "cooldown printer root clears active/stop flags")
+    }
+
+    if (requires("--motion"))
+        motion("motion", "axes=Z .*required_home=Z .*travel=z_home_to_max_only", "z-home", "Z-home command")
+
+    if (requires("--macro"))
+        motion("macro", "axes=(XYZ|Z) .*required_home=(XYZ|Z)", "macro-(home|bed_up|bed_down)", "macro-backed action")
+
+    if (requires("--local-job")) {
+        require(" phase=local-job-safety .*kind=physical .*axes=job_defined .*required_home=(z_home|home) .*rc=0", "local-job physical safety plan present")
+        require(" phase=local-job-native .*rc=0", "native local job smoke passed")
+        require(" phase=local-job-start .*source=USB .*rc=0", "local job source is USB")
+        require(" phase=local-job-accepted .*deneb_state=pre_print .*native_active=true .*native_stop_allowed=true .*source=USB .*rc=0", "local job native accepted state is stoppable")
+        require(" phase=local-job-abort .*rc=0", "local job abort passed")
+        require(" phase=local-job-aborted-state .*deneb_state=idle .*native_active=false .*native_stop_allowed=false .*rc=0", "local job native aborted state is idle")
+    }
+
+    if (requires("--restart")) {
+        require(" phase=service-restart .*rc=0", "service restart passed")
+        require(" snapshot=service-restarted", "service restart snapshot present")
+        require(" phase=route-service-restarted .*rc=0 .*body=.*native_only_route:true", "post-restart native-only route query passed")
+        require(" phase=status-service-restarted .*rc=0", "post-restart status query passed")
+        require(" phase=printer-service-restarted .*rc=0 .*body=.*native_active:false.*native_stop_allowed:false", "post-restart idle native active/stop flags are false")
+    }
+
+    if (requires("--boot-sync")) {
+        require(" phase=boot-sync-ready .*elapsed_seconds=[0-9]+ .*uptime_delta_seconds=[0-9]+ .*rc=0", "boot sync reached readiness")
+        require(" phase=boot-sync-ready .*route_body=[^ ]*native_only_route:true", "boot sync route body has native-only route evidence")
+        require(" phase=boot-sync-ready .*status=(idle|printing|paused|error|offline|finished) ", "boot sync status is scalar")
+    }
+
+    if (requires("--client-proof")) {
+        require(" snapshot=client-proof", "client-proof snapshot present")
+        require(" phase=client-deneb-route .*rc=0 .*body=.*native_only_route:true", "client Deneb route reports native-only")
+        require(" phase=client-um-status .*rc=0 .*status=", "client UM status endpoint responds")
+        require(" phase=client-um-printer .*rc=0 .*body=.*native_active:false.*native_stop_allowed:false", "client UM printer root has idle native flags")
+        require(" phase=client-um-system .*rc=0 .*body=", "client UM system endpoint responds")
+        require(" phase=client-cura-printers .*rc=0 .*body=", "client Cura printers endpoint responds")
+        require(" phase=client-cura-print-jobs .*rc=0 .*body=", "client Cura print_jobs endpoint responds")
+        require(" phase=client-cura-materials .*rc=0 .*body=", "client Cura materials endpoint responds")
+        require(" phase=client-digital-factory-status .*installed=1 .*body=.*(status[_=]timeout|state[_=][A-Za-z0-9_.:-]+|accepted[_=][01])", "client Digital Factory bridge reports status")
+        require(" phase=client-proof-complete .*rc=0", "client-proof completed")
+    }
+
+    if (requires("--firmware-proof")) {
+        positive = "([1-9][0-9]*([.][0-9]+)?|0[.][1-9][0-9]*)"
+        nonnegative = "([0-9]+([.][0-9]+)?)"
+        require(" snapshot=firmware-proof", "firmware-proof snapshot present")
+        require(" phase=firmware-proof (.* )?rc=0( |$)", "firmware-proof API queries passed")
+        require(" phase=firmware-proof .*firmware=[A-Za-z0-9_.:-]+", "firmware field captured")
+        require(" phase=firmware-proof .*machine_type=[A-Za-z0-9_.:-]+", "machine type field captured")
+        require(" phase=firmware-proof .*pcb_id=([0-9]+|unknown) .*pcb_id_valid=(true|false|unknown)", "PCB metadata field captured")
+        require(" phase=firmware-proof .*bed_current=" positive " .*bed_target=" nonnegative, "bed ambient/current temperature captured")
+        require(" phase=firmware-proof .*nozzle_current=" positive " .*nozzle_target=" nonnegative, "nozzle ambient/current temperature captured")
+        require(" phase=firmware-proof .*topcap_present=(true|false|unknown) .*topcap_current=([0-9]+([.][0-9]+)?|unknown)", "topcap telemetry field captured")
+        require(" phase=firmware-proof .*status=(idle|printing|paused|aborting|error|offline|finished)", "firmware-proof status is scalar")
+    }
+
+    if (requires("--resources")) {
+        resources("final")
+        require("sample=initial pid=[0-9]+ .*vmrss_kb=", "initial process RSS sample present")
+        require("sample=final pid=[0-9]+ .*vmrss_kb=", "final process RSS sample present")
+        if (requires("--native")) {
+            require("sample=initial pid=[0-9]+ .*vmrss_kb=[1-9][0-9]* .*command=\"?.*deneb-printsvc", "initial native driver RSS sample present")
+            require("sample=final pid=[0-9]+ .*vmrss_kb=[1-9][0-9]* .*command=\"?.*deneb-printsvc", "final native driver RSS sample present")
+        }
+        require(" phase=job-throughput .*bytes=[1-9][0-9]* .*elapsed_seconds=[1-9][0-9]* .*bytes_per_second=[1-9][0-9]* .*rc=0", "resource mode includes print throughput")
+    }
+
+    if (requires("--job")) {
+        if (requires("--pause-resume")) {
+            require(" phase=job-safety .*kind=physical .*axes=XYZ .*required_home=home .*rc=0", "pause/resume job physical safety plan uses all-axis home")
+        } else {
+            require(" phase=job-safety .*kind=physical .*axes=(job_defined|XYZ) .*required_home=(z_home|home) .*rc=0", "job physical safety plan present")
+        }
+        require(" phase=job-start .*rc=0", "job start passed")
+        snapshot("job-running", "job-running", "printing", "true")
+        if (requires("--pause-resume")) {
+            require(" phase=job-pause .*rc=0", "job pause passed")
+            snapshot("job-paused", "job-paused", "paused", "true")
+            require(" phase=job-resume .*rc=0", "job resume passed")
+            snapshot("job-resumed", "job-resumed", "printing", "true")
+        }
+        require(" phase=job-abort .*rc=0| phase=job-stop .*rc=0", "job abort/stop passed")
+        cleanup("job", "job abort", "pending", "job-aborted")
+    }
+
+    if (requires("--cura-job")) {
+        require(" phase=cura-job-safety .*kind=physical .*axes=(job_defined|XYZ) .*required_home=(z_home|home) .*rc=0", "Cura job physical safety plan present")
+        require(" phase=cura-job-start .*rc=0", "Cura job start passed")
+        snapshot("cura-job-running", "Cura job-running", "printing", "true")
+        require(" phase=cura-job-abort .*rc=0", "Cura job abort passed")
+        cleanup("cura-job", "Cura job abort", "pending", "Cura job-aborted")
+    }
+
+    if (requires("--preheat-abort"))
+        abort_job("preheat", "active", "allow-idle")
+
+    if (requires("--active-abort"))
+        abort_job("active", "printing", "pending")
+
+    if (requires("--complete-job")) {
+        require(" phase=complete-job-safety .*kind=physical .*((axes=Z .*required_home=(z_home|home) .*travel=bounded_relative_Z_negative_max_96mm)|(axes=XYZ .*required_home=home .*travel=bounded_cura_style_xyz_no_heat_no_extrusion_to_completion)) .*rc=0", "completion physical safety plan present")
+        require(" phase=complete-job-fixture-check .*rc=0 .*reason=progress_command", "completion fixture passed non-dwell check")
+        require(" phase=complete-job-start .*rc=0", "completion job start passed")
+        require(" snapshot=complete-job-running", "completion job-running snapshot present")
+        completion()
+        require(" phase=job-completion-wait .*rc=0", "completion wait observed inactive job")
+        require(" phase=job-throughput .*bytes=[1-9][0-9]* .*elapsed_seconds=[1-9][0-9]* .*bytes_per_second=[1-9][0-9]* .*rc=0", "completion throughput sample present")
+        require(" phase=complete-job-position .*running_z=[0-9][0-9.]* .*final_z=[0-9][0-9.]* .*delta_z=[1-9][0-9.]* .*rc=0", "completion job moved after running snapshot")
+        snapshot("job-completed", "job-completed", "idle", "false")
+        if (requires("--native")) {
+            require(" phase=printer-job-completed-flow-wait .*status=idle .*native_active=false .*native_stop_allowed=false .*flow_resend=0 .*rc=0", "job-completed native flow wait observed idle without resend debt")
+            require(" phase=printer-job-completed .*rc=0 .*body=.*flow_resend:0", "job-completed native flow completed without resend debt")
+        }
+    }
+}
+# Reject a partial driver sample even when another process supplied RSS.
+function check_driver(    i, value, found) {
+    for (i = 1; i <= NF && $i !~ /^command=/; i++) {
+        if ($i !~ /^vmrss_kb=/) continue
+        value = substr($i, length("vmrss_kb=") + 1)
+        if (value !~ /^[0-9]+$/ || value + 0 <= 0) return 0
+        found = 1
+    }
+    return found
+}
+BEGIN {
+    n = split(options, args)
+    for (i = 1; i <= n; i++) selected[args[i]] = 1
+    full = "--full" in selected
+    if (requires("--local-job") || requires("--restart")) selected["--native"] = 1
+    if (requires("--pause-resume")) selected["--job"] = 1
+    stock = requires("--stock")
+    driver = stock ? "print_service[.]py" : "deneb-printsvc"
+    resources_requested = stock || (requires("--native") && requires("--resources"))
+    check_all()
+}
+{ sub(/\r$/, "") }
+resources_requested && /(^| )sample=(initial|final) / && / pid=/ && $0 ~ driver {
+    if (!check_driver()) bad_rss = 1
+}
+(stock || requires("--firmware-proof")) && / phase=firmware-proof / && / pcb_id_valid=/ {
+    if (!/ pcb_id_valid=(true|false|unknown)( |$)/ || / pcb_id_valid=.* pcb_id_valid=/)
+        bad_pcb = 1
+}
+{
+    for (pattern in pending) {
+        if ((!pending[pattern] || index($0, pending[pattern])) && $0 ~ pattern) {
+            seen[pattern] = 1
+            delete pending[pattern]
+        }
+    }
+}
+END {
+    reporting = 1
+    check_all()
+    if (bad_rss) report(0, "driver RSS missing or not positive")
+    if (bad_pcb) report(0, "invalid PCB validity flag")
+    if (failures) {
+        print failures " verification failure(s)" > "/dev/stderr"
+        exit 1
+    }
+}
+' < "$SUMMARY" || exit 1
 
 echo "summary verification passed: $SUMMARY"

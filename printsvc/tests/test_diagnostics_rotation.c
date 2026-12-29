@@ -257,8 +257,7 @@ static struct rlimit limit_writes(rlim_t size)
 
 static void test_write_failure(void)
 {
-    assert(signal(SIGXFSZ, SIG_IGN) != SIG_ERR);
-    assert(deneb_diagnostics_log_open(NULL) == 0);
+    EXPECT_GIVEN(signal(SIGXFSZ, SIG_IGN) != SIG_ERR, deneb_diagnostics_log_open(NULL) == 0);
     for (unsigned int i = 1; i <= 8; i++)
         emit_fault(i, "primary fault retained under write failure");
 

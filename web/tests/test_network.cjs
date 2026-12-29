@@ -3,7 +3,7 @@
 const assert = require('node:assert/strict');
 const {runChecks, expectFields} = require('./service_fixture.cjs');
 const loadScripts = require('./load_scripts.cjs');
-const {element, atRoute, asyncRoute, delayedRequest, nextTurn,
+const {element, atRoute, asyncRoute, delayedRequest, finish, nextTurn,
     expectNow, expectSettled, expectSequence, expectMatch} = loadScripts;
 const { Blob } = require('node:buffer');
 
@@ -373,23 +373,20 @@ async function run() {
             if (id === 'lan') assert(!field('diag-read').disabled);
             assert.equal(read(), undefined);
             assert.equal(result.textContent, 'web.' + id + '.reading');
-            response.resolve(data);
-            expectSettled(await task, () => !button.disabled);
+            expectSettled(await finish(task, response.resolve, data), () => !button.disabled);
             return result.textContent;
         }
         async function checkLate(sample, fresh) {
             const timeout = read();
             expectNow(() => advance(10000), () => response.signal.aborted);
-            response.resolve(sample);
-            expectSettled(await timeout, () => result.textContent, 'web.' + id + '.failed');
+            expectSettled(await finish(timeout, response.resolve, sample), () => result.textContent, 'web.' + id + '.failed');
             const stale = read(), late = response.resolve;
             expectNow(() => client.show(false), () => response.signal.aborted && field(id + '-card').hidden && !button.disabled);
             assert.equal(read(), undefined);
             assert.equal(result.textContent, '');
             client.show(true);
             const current = await refresh(fresh);
-            late(sample);
-            expectSettled(await stale, () => result.textContent, current);
+            expectSettled(await finish(stale, late, sample), () => result.textContent, current);
         }
         return {refresh, checkLate};
     }
@@ -525,8 +522,7 @@ async function run() {
         else client.cancel();
         checkStopped('web.upload.not_sent', 0);
         assert.ok(signal.aborted);
-        reservation.resolve({key: 'f'.repeat(32)});
-        await pendingUpload;
+        await finish(pendingUpload, reservation.resolve, {key: 'f'.repeat(32)});
         expectNotSent();
         assert.equal(receipts.size, 0);
     }
@@ -651,16 +647,12 @@ async function run() {
     assert.equal(info.textContent, 'web.files.busy');
     expectNow(() => inspect.onclick(), () => inspection.signal.aborted && info.hidden);
     async function inspectFile(reply) {
-        const task = inspect.onclick();
-        inspection.resolve(reply);
-        expectSettled(await task, () => !info.hidden);
+        expectSettled(await finish(inspect.onclick(), inspection.resolve, reply), () => !info.hidden);
         const output = info.textContent;
         expectNow(() => inspect.onclick(), () => info.textContent, '');
         return output;
     }
-    const latest = inspect.onclick();
-    inspection.resolve(sampleFile);
-    await latest;
+    await finish(inspect.onclick(), inspection.resolve, sampleFile);
     firstResult({...sampleFile, material: 'stale'});
     expectMatch(await old, () => info.textContent, /0\.25 mm\n.*<PLA>\n.*25:01:02\nweb\.files\.bounds_inside$/);
     inspect.onclick();
@@ -690,13 +682,11 @@ async function run() {
     }
     const stalledRead = inspect.onclick();
     expectNow(() => advance(10000), () => inspection.signal.aborted);
-    inspection.resolve(sampleFile);
-    expectSettled(await stalledRead, () => info.textContent, 'web.files.inspect_failed');
+    expectSettled(await finish(stalledRead, inspection.resolve, sampleFile), () => info.textContent, 'web.files.inspect_failed');
     inspect.onclick();
     const detached = inspect.onclick();
     inspect.isConnected = false;
-    inspection.resolve(sampleFile);
-    expectSettled(await detached, () => info.textContent, 'web.files.busy');
+    expectSettled(await finish(detached, inspection.resolve, sampleFile), () => info.textContent, 'web.files.busy');
     context.Deneb.api.post = pageFiles;
 
     context.document.querySelectorAll = selector => selector === '[data-reprint]' ?

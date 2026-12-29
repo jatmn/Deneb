@@ -245,8 +245,8 @@ function upFilteredRgbaPng(width, height, colors) {
     ]);
 }
 
-function expectUpload(reply, code, message) {
-    return expectFields(expectJson(reply, code, reply.data), {message});
+function expectUpload(reply, code, message, fields) {
+    return expectFields(expectJson(reply, code, reply.data), {message, ...fields});
 }
 
 function startUpload(port, {payload, first, rest}, { chunked = false, declaredLength } = {}) {
@@ -468,12 +468,11 @@ async function testProxy({root, temp, spool, pendingJob, apiSocket, start, launc
         }
 
         const part = filename => multipartUpload(archive, filename);
-        const interrupted = startUpload(port, part('interrupted.ufp'));
+        const upload = (name, options) => startUpload(port, part(name), options);
+        const interrupted = upload('interrupted.ufp');
         await withinDeadline('Partial multipart data did not reach the API', uploadedBodyExists);
         await responsive('during incomplete upload');
-        expectUpload(await startUpload(port, part('over-budget.ufp'), {
-            declaredLength: 50 * 1024 * 1024
-        }).finish(), 500, 'Upload failed');
+        expectUpload(await upload('over-budget.ufp', {declaredLength: 50 * 1024 * 1024}).finish(), 500, 'Upload failed');
         interrupted.cancel();
 
         await responsive('after cancellation');
@@ -484,7 +483,7 @@ async function testProxy({root, temp, spool, pendingJob, apiSocket, start, launc
             'An interrupted upload reached print storage');
 
         armExtraction();
-        const cancelled = startUpload(port, part('cancelled-finalization.ufp'));
+        const cancelled = upload('cancelled-finalization.ufp');
         // lighttpd registers a client socket for events only once it has to
         // wait for request data. If the whole request is already buffered at
         // its first read, the socket is never registered and the reset below
@@ -525,7 +524,7 @@ async function testProxy({root, temp, spool, pendingJob, apiSocket, start, launc
         assert.deepEqual(fs.readdirSync(spool), []);
 
         fs.writeFileSync(failExtraction, '');
-        const failedExtraction = await startUpload(port, part('failed-extraction.ufp')).finish();
+        const failedExtraction = await upload('failed-extraction.ufp').finish();
         fs.rmSync(failExtraction);
         expectUpload(failedExtraction, 400, 'Failed to extract UFP model.gcode');
         for (const dir of [spool, temp]) assert.deepEqual(fs.readdirSync(dir), []);
@@ -554,8 +553,7 @@ async function testProxy({root, temp, spool, pendingJob, apiSocket, start, launc
         // The proxy still translates chunked requests for the Content-Length API.
         const chunkedRetry = startUpload(port, completed, { chunked: true });
         await responsive('during a chunked multipart upload');
-        const duplicate = expectUpload(await chunkedRetry.finish(), 200, 'Print job already queued');
-        assert.equal(duplicate.uuid, response.uuid);
+        expectUpload(await chunkedRetry.finish(), 200, 'Print job already queued', {uuid: response.uuid});
 
         // Keep the pending job while making the spool path unusable for staging.
         const savedSpool = path.join(root, 'saved-spool');
@@ -699,7 +697,7 @@ async function testProxy({root, temp, spool, pendingJob, apiSocket, start, launc
 
         await assertResponsive(port, streams(token), advanceStatus, 'before API restart');
         armExtraction();
-        void startUpload(port, part('shutdown-finalization.ufp')).finish();
+        void upload('shutdown-finalization.ufp').finish();
         const terminatingPid = await blockedExtractor();
         api.kill('SIGTERM');
         await withinDeadline('API shutdown left an active extractor', () =>
@@ -758,6 +756,7 @@ async function testThumbnailUploads({root, temp, spool, pendingJob, apiSocket, s
 
     const overBudget = upFilteredRgbaPng(1024, 1025, [0xff000080]);
     const archive = makeArchive([overBudget]);
+    const submit = (name, payload) => startSocketUpload(apiSocket, multipartUpload(payload, name + '.ufp')).finish();
     const saved = path.join(spool, 'large-preview.gcode');
     fs.mkdirSync(spool);
     const original = fs.openSync(saved, 'wx+');
@@ -768,8 +767,7 @@ async function testThumbnailUploads({root, temp, spool, pendingJob, apiSocket, s
         const before = fs.fstatSync(original, { bigint: true });
         // Deny queue registration after UFP extraction and publication.
         fs.mkdirSync(pendingJob + '.lock');
-        expectStatusLine(await startSocketUpload(apiSocket, multipartUpload(archive, 'large-preview.ufp')).finish(),
-            /^HTTP\/1\.1 503 Service Unavailable\r\n/);
+        expectStatusLine(await submit('large-preview', archive), /^HTTP\/1\.1 503 Service Unavailable\r\n/);
         assert.deepEqual(fs.readdirSync(spool), ['large-preview.gcode']);
         assert.equal(fs.readFileSync(original, 'utf8'), previous);
         expectFields(fs.lstatSync(saved, { bigint: true }), {dev: before.dev, ino: before.ino});
@@ -780,8 +778,7 @@ async function testThumbnailUploads({root, temp, spool, pendingJob, apiSocket, s
     assert.equal(fs.existsSync(path.join(root, 'accepted-commands')), false);
     fs.rmdirSync(pendingJob + '.lock');
     async function publish(name, payload) {
-        const response = expectStatusLine(await startSocketUpload(apiSocket, multipartUpload(payload, name + '.ufp')).finish(),
-            /^HTTP\/1\.1 201 Created\r\n/);
+        const response = expectStatusLine(await submit(name, payload), /^HTTP\/1\.1 201 Created\r\n/);
         const {uuid} = JSON.parse(response.slice(response.indexOf('\r\n\r\n') + 4));
         assert.match(uuid, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
         assert.equal(fs.readFileSync(path.join(spool, name + '.gcode'), 'utf8'), gcode);
@@ -794,11 +791,8 @@ async function testThumbnailUploads({root, temp, spool, pendingJob, apiSocket, s
     assert.equal(fs.existsSync(thumbnailPath), false);
     fs.rmSync(pendingJob);
 
-    const metadata = Array.from({ length: 255 }, (_, index) => {
-        const name = 'Metadata/note-' + index + '.txt';
-        fs.writeFileSync(path.join(root, name), 'Fixture metadata\n');
-        return name;
-    });
+    const metadata = Array.from({length: 255}, (_, index) => 'Metadata/note-' + index + '.txt');
+    for (const name of metadata) writeFixture(root, name, 'Fixture metadata\n');
 
     // The eligible image occupies the last record within the lookup budget.
     const eligible = upFilteredRgbaPng(2048, 512, [0xff000080, 0x00ff0080, 0x0000ff80, 0xffff0080]);

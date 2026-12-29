@@ -408,6 +408,13 @@ static inline int reply_clock_ms(struct timespec *out, int64_t ms)
     assert(fixture_effect); \
 } while (0)
 
+/* Establish the fixture state before observing a dependent result. Report
+ * both the missing prerequisite and the observation it prevented. */
+#define EXPECT_GIVEN(prerequisite, effect) do { \
+    CHECK_FIXTURE((prerequisite), "before checking " #effect, #prerequisite); \
+    CHECK_FIXTURE((effect), "given " #prerequisite, #effect); \
+} while (0)
+
 /* A state change has two independent failure points. An unexpected
  * starting state must prevent the event from reaching the fixture. */
 #define EXPECT_TRANSITION(before, event, after) do { \

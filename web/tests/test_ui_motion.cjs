@@ -5,7 +5,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 const {runChecks, expectFields} = require('./service_fixture.cjs');
 const loadScripts = require('./load_scripts.cjs');
-const {atRoute, asyncRoute, delayedRequest, nextTurn, expectNow, expectList,
+const {atRoute, asyncRoute, delayedRequest, finish, nextTurn, expectNow, expectList,
     expectSettled, expectSequence, expectMatch} = loadScripts;
 
 const context = {};
@@ -419,16 +419,14 @@ runChecks(async function conflictRefresh() {
     assert.equal(message(), 'web.files.busy');
     expectNow(() => buttons()[0].onclick(), () => sent, 1);
     app.loadJobs();
-    app.api.put.reject(Error('lost reply'));
-    expectSettled(await decision, () => message(), 'web.files.check');
+    expectSettled(await finish(decision, app.api.put.reject, Error('lost reply')), () => message(), 'web.files.check');
     expectSettled(await finishRefresh(), () => message(), 'web.files.check');
     assert.ok(buttons().every(button => button.disabled));
     app.loadJobs();
     expectSettled(await finishRefresh(), () => buttons().every(button => !button.disabled));
     const cancel = buttons()[0].onclick();
     app.ui.updateJobsPage({...data, conflict_id: 'b'.repeat(64)});
-    app.api.put.reject(Error('old reply'));
-    expectSettled(await cancel, () => message(), '');
+    expectSettled(await finish(cancel, app.api.put.reject, Error('old reply')), () => message(), '');
     assert.ok(buttons().every(button => !button.disabled));
 });
 
@@ -774,17 +772,14 @@ async function checkRecovery(app) {
     context.setTimeout = (fn, ms) => { assert.equal(ms, 10000); expire = fn; return 42; };
     context.clearTimeout = id => assert.equal(id, 42);
     app.api.request = delayedRequest((method, path, action, signal) => signal, 'deadline');
-    const stalled = app.cmd('pause');
-    expire();
-    expectTranslation(await stalled, feedback, app, 'web.control.pause_unknown');
+    expectTranslation(await finish(app.cmd('pause'), expire), feedback, app, 'web.control.pause_unknown');
     const superseded = app.cmd('pause');
     const expirePause = expire;
     const cancellations = [];
     expectSequence(await cancelWith({message: 'OK'}, cancellations), () => cancellations, ['abort']);
     assert.ok(fields['pause-print-btn'].disabled);
     assert.equal(feedback.textContent, '');
-    expirePause();
-    expectSettled(await superseded, () => feedback.textContent, '');
+    expectSettled(await finish(superseded, expirePause), () => feedback.textContent, '');
     const stops = [];
     app.api.request = delayedRequest((method, path, action, signal) => {
         stops.push({method, path, action, signal});
@@ -795,8 +790,7 @@ async function checkRecovery(app) {
     ui.currentPage = 'status';
     checkStatus(running, () => fields['abort-print-btn'].disabled);
     app.cmdAbort();
-    expire();
-    expectSequence(await aborting, () => stops.map(s => [s.method, s.path, s.action, s.signal.aborted]),
+    expectSequence(await finish(aborting, expire), () => stops.map(s => [s.method, s.path, s.action, s.signal.aborted]),
         [['PUT', '/print_job/state', 'abort', true]]);
     assert.equal(fields['abort-print-btn'].disabled, false);
     assert.equal(fields['cancel-dismiss'].hidden, false);
@@ -913,8 +907,7 @@ async function checkRecovery(app) {
     const off = fields['bed-result'].textContent;
     assert.match(off, /0 °C/);
     assert.equal(fields['nozzle-result'].textContent, '0 °C · ' + app.i18n.t('web.heat.unknown'));
-    heatRequest.resolve({message: 'OK'});
-    expectSettled(await pendingHeat, () => fields['bed-result'].textContent, off);
+    expectSettled(await finish(pendingHeat, heatRequest.resolve, {message: 'OK'}), () => fields['bed-result'].textContent, off);
 
     // Readings describe the controls without renaming them on every live event.
     const control = ui.pages.control();
@@ -997,9 +990,7 @@ async function checkRecovery(app) {
         app.setLight(false);
         expectList(() => app.setLight(true), () => writes, [['/printer/led/brightness', percent]]);
         if (away) ui.showPage('about');
-        if (error) lightWrite.reject(error);
-        else lightWrite.resolve({});
-        await change;
+        await finish(change, error ? lightWrite.reject : lightWrite.resolve, error || {});
         if (away) ui.showPage('control');
         assert.equal(fields['light-result'].textContent, percent + '% · ' + app.i18n.t(key));
         assert.equal(fields['light-target'].textContent, '40%');
@@ -1186,8 +1177,7 @@ async function settings() {
             assert.equal(result.textContent, app.i18n.t('web.files.busy'),
                 'a saved write is not confirmed until the read-back returns the current choice');
         }
-        readBack.resolve();
-        await write;
+        await finish(write, readBack.resolve);
         app.api.get = getSettings;
         expectFields(button, {'aria-disabled': 'false', 'aria-pressed': 'true'});
         assert.equal(result.textContent, app.i18n.t('web.ssh.saved'));
@@ -1235,8 +1225,7 @@ async function settings() {
     const stalledPreference = app.saveJobPolicy();
     expectSettled(await nextTurn(), () => policy.card.hidden, false);
     assert.equal(policy.button['aria-disabled'], 'true');
-    expirePreference();
-    expectSettled(await stalledPreference, () => policy.card.hidden && !retry.hidden);
+    expectSettled(await finish(stalledPreference, expirePreference), () => policy.card.hidden && !retry.hidden);
     assert.equal(policies.length, 4, 'a read timeout never repeats a write');
     context.window.setTimeout = setTimeout;
     app.api.get = getSettings;
@@ -1420,8 +1409,7 @@ async function fileRefusal(app, error) {
     context.window.location.hash = '#/jobs';
     assert.deepEqual(sent, []);
     const lost = expectList(() => doubleClick(() => button.onclick()), () => sent, [refusal.file_refusal_id]);
-    expire();
-    expectTranslation(await lost, result, app, 'web.jobs.ack_unknown');
+    expectTranslation(await finish(lost, expire), result, app, 'web.jobs.ack_unknown');
     expectSettled(await nextTurn(() => app.loadJobs()), () => reconnects, 1);
     assert.ok(button.disabled, 'history and locale refresh cannot authorize another attempt');
     assert.equal(sent.length, 1);
@@ -1431,8 +1419,7 @@ async function fileRefusal(app, error) {
         [{acknowledged: true}, 'ack_sent']
     ]) {
         expectNow(() => app.liveStatus({...refusal}), () => !button.disabled);
-        const request = button.onclick();
-        answer.resolve(typeof reply === 'function' ? reply() : reply);
+        const request = finish(button.onclick(), answer.resolve, typeof reply === 'function' ? reply() : reply);
         expectTranslation(await request, result, app, 'web.jobs.' + key);
     }
     expectNow(() => app.liveStatus({...refusal}), () => button.disabled && !expire);
@@ -1515,10 +1502,8 @@ async function sdFormat(app, enable) {
     const formatting = app.formatCard();
     const saving = app.saveTouchSound();
     expectSettled(await nextTurn(), () => typeof readBack.resolve, 'function');
-    format.resolve({formatted: true});
-    expectSettled(await formatting, () => button.disabled, true);
-    readBack.resolve();
-    expectSettled(await saving, () => button.disabled, false);
+    expectSettled(await finish(formatting, format.resolve, {formatted: true}), () => button.disabled, true);
+    expectSettled(await finish(saving, readBack.resolve), () => button.disabled, false);
     assert.equal(fields['sd-preview'].textContent, '8192 MiB / 256 MiB');
     assert.equal(snapshots, 2);
     assert.equal(requests.length, 3);
@@ -1536,8 +1521,7 @@ async function sdFormat(app, enable) {
     expectTranslation(await nextTurn(), result, app, 'web.sd.running');
     expectSettled(await app.loadSettings(), () => problem.hidden, true);
     cardProblem = null;
-    format.resolve({formatted: true});
-    expectSettled(await replacing, () => problem.hidden, true);
+    expectSettled(await finish(replacing, format.resolve, {formatted: true}), () => problem.hidden, true);
     cardProblem = 'changed';
     answer = false;
     expectTranslation(await app.formatCard(), result, app, 'web.sd.cancelled');
@@ -1682,8 +1666,7 @@ async function language() {
     const first = i18n.load('de');
     context.fetch = async url => response(url.split('/').pop());
     await i18n.load('fr');
-    germanRequest.resolve(response('de'));
-    expectSequence(await first, () => stored, ['deneb_lang', 'fr']);
+    expectSequence(await finish(first, germanRequest.resolve, response('de')), () => stored, ['deneb_lang', 'fr']);
     assert.equal(fields['fault-help'].textContent, catalog('fr')['web.fault.serial']);
     assert.equal(label.textContent, 'Réglages');
     assert.equal(context.document.title, 'Réglages · Deneb');
@@ -1827,30 +1810,24 @@ runChecks(async function profileRead() {
     assert.doesNotMatch(view.pages.status(), /id="profile-read"/);
     Deneb.ramPreview = false;
     connected();
-    let pending = expectNow(() => view.readProfile(), () => button.disabled);
+    const pending = expectNow(() => view.readProfile(), () => button.disabled);
     assert.equal(view.readProfile(), undefined);
     assert.equal(result.textContent, 'web.profile.reading');
     reading.resolve(profile);
     expectMatch(await pending, () => result.textContent, /0\.6 mm[\s\S]*<Studio>[\s\S]*PETG[\s\S]*Sea blue/);
     assert.ok(!button.disabled && !expire);
     for (const bad of [{}, {...profile, nozzle_mm: '9'}, {...profile, color: {}}]) {
-        pending = view.readProfile();
-        reading.resolve(bad);
-        expectSettled(await pending, () => result.textContent, 'web.profile.failed');
+        expectSettled(await finish(view.readProfile(), reading.resolve, bad), () => result.textContent, 'web.profile.failed');
     }
-    pending = view.readProfile();
-    expire();
-    expectSettled(await pending, () => reading.signal.aborted && !button.disabled);
+    expectSettled(await finish(view.readProfile(), expire), () => reading.signal.aborted && !button.disabled);
     assert.equal(result.textContent, 'web.profile.failed');
-    pending = view.readProfile();
-    reading.resolve(profile);
+    const disconnected = finish(view.readProfile(), reading.resolve, profile);
     expectNow(() => view.updateProfileButton({connected: false}), () => reading.signal.aborted && button.disabled);
     connected();
     const next = view.readProfile();
-    expectSettled(await pending, () => result.textContent, 'web.profile.reading');
+    expectSettled(await disconnected, () => result.textContent, 'web.profile.reading');
     assert.ok(button.disabled);
-    reading.resolve(profile);
-    await next;
+    await finish(next, reading.resolve, profile);
     browser.window.location.protocol = 'http:';
     expectNow(() => view.updateProfileButton(idle), () => result.textContent, '');
     assert.ok(button.disabled);

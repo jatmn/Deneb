@@ -479,8 +479,7 @@ static void fail_next_page_lookup(lv_obj_t *overflow)
     EXPECT_USB_TAP(LATE, row_item(overflow, 0, -1),
                    has_text(overflow, locale_get("update.scanning")));
     EXPECT_REFRESH(LOST, retry_listing && !scanning && file_offset == MAX_FILES);
-    assert(has_text(overflow, locale_get("update.incomplete")));
-    assert(!has_text(overflow, locale_get("update.scanning")));
+    EXPECT_GIVEN(has_text(overflow, locale_get("update.incomplete")), !has_text(overflow, locale_get("update.scanning")));
 }
 
 FIXTURE_PROBE(bool scanning_notice(void),
@@ -1143,8 +1142,7 @@ int main(int argc, char **argv)
     screen_mgr_pop();
     EXPECT_SCREEN(select_row(7, 6, "menu.settings"), !page_message("settings.touch_sound"));
     EXPECT_FLAG(page_message("settings.startup_sound"), false, !page_message("settings.job_warnings"));
-    select_row(9, 2, "settings.network");
-    assert(page_text("Connecting to Fixture...") && page_text("not connected"));
+    EXPECT_AFTER(select_row(9, 2, "settings.network"), page_text("Connecting to Fixture...") && page_text("not connected"));
     FIXTURE_RESULT(const char *cert_title, locale_get("network.web_cert_label"), page_pair(cert_title, "Not created yet"));
     DRIVE_VALUE(link_up, true, select_row(8, 2, "settings.network"));
     assert(page_text("Connected to Fixture (radio)") && page_text("192.0.2.42 (static)"));

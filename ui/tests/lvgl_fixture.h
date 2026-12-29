@@ -130,6 +130,18 @@ static inline void advance_ui(uint32_t ms)
     lv_timer_handler();
 }
 
+/* A held worker must reach the intended operation before the panel acts.
+ * A second worker cannot satisfy the same request or pass it unnoticed. */
+enum { WORK_FREE, WORK_REQUESTED, WORK_PAUSED };
+static inline void pause_if_requested(atomic_int *state)
+{
+    int expected = WORK_REQUESTED;
+    if (atomic_compare_exchange_strong(state, &expected, WORK_PAUSED))
+        SLEEP_WHILE(*state == WORK_PAUSED, 1000);
+    else
+        assert(expected == WORK_FREE);
+}
+
 /* Poll a screen owner after giving its worker a millisecond to run. */
 FIXTURE_SEQUENCE(inline void poll_screen_worker(void (*refresh)(void)), refresh,
     usleep(1000),

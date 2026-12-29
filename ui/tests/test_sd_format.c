@@ -11,7 +11,7 @@
 
 static uint64_t replacement_ref;
 static atomic_int held_during_format;
-static atomic_bool hold_format, in_format;
+static atomic_int hold_format;
 
 bool deneb_sd_replacement_matches(uint64_t replacement, uint64_t format)
 {
@@ -23,13 +23,12 @@ bool deneb_sd_replacement_matches(uint64_t replacement, uint64_t format)
 deneb_sd_state_t deneb_sd_format(uint64_t token, int lock)
 {
     CHECK_THEN(token == next_token, ++formats);
-    in_format = true;
     if (lock_held_by(lock))
         ++held_during_format;
-    SLEEP_WHILE(hold_format, 1000);
+    pause_if_requested(&hold_format);
     if (lock_held_by(lock))
         ++held_during_format;
-    DRIVE_VALUE(in_format, false, return format_result);
+    return format_result;
 }
 
 FIXTURE_PROBE(bool status_is(const char *key), label_reads(dialog.status, locale_get(key)))
@@ -189,9 +188,10 @@ static void check_confirm(deneb_sd_state_t result, const char *outcome)
     formats = held_during_format = 0;
     open_offer();
     int offered = offers;
-    DRIVE_VALUE(hold_format, true, send_click(dialog.confirm));
+    DRIVE_VALUE(hold_format, WORK_REQUESTED, send_click(dialog.confirm));
     EXPECT_CLICK(dialog.confirm, status_is("format.running"));
-    EXPECT_AFTER(STEP_WHILE(2000, !in_format, usleep(1000)), in_format && formats == 1);
+    EXPECT_AFTER(STEP_WHILE(2000, hold_format != WORK_PAUSED, usleep(1000)),
+                 hold_format == WORK_PAUSED && formats == 1 && held_during_format == 1);
     EXPECT_FLAG(deneb_background_action_running(LOCK), true, deneb_background_action_share(LOCK) < 0); /* no job or upload starts */
     int depth = screen_mgr_depth();
     EXPECT_CLICK(dialog.cancel, screen_mgr_depth() == depth && lv_obj_is_disabled(dialog.cancel));
@@ -201,7 +201,7 @@ static void check_confirm(deneb_sd_state_t result, const char *outcome)
     EXPECT_SCREEN(screen_mgr_pop(), screen_mgr_depth() == depth - 1);
     EXPECT_OPEN(screen_sd_format, status_is("format.running") && !confirm_enabled());
     assert(lv_obj_is_disabled(dialog.cancel) && offers == offered);
-    EXPECT_SCREEN(INPUT_STEP(hold_format, false, settle(outcome)), formats == 1 && held_during_format == 2);
+    EXPECT_SCREEN(INPUT_STEP(hold_format, WORK_FREE, settle(outcome)), formats == 1 && held_during_format == 2);
     EXPECT_RESULT(deneb_background_action_running(LOCK), 0, lv_obj_is_hidden(dialog.confirm));
     EXPECT_CLICK(dialog.confirm, formats == 1);
     close_prompt_screen();

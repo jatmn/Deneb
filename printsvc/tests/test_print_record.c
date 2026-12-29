@@ -340,9 +340,8 @@ static void test_history_retry(bool failed_revert)
     deneb_print_record_t first, r;
     char staging[] = "." DENEB_PRINT_RECORD_INTERRUPTED ".tmp";
     SAMPLE_PAIR(appends, 0, append_result, -1);
-    assert(deneb_print_record_recover(dir, &first, claimed_append, failed_revert ? staging : NULL)
-           == DENEB_PRINT_RECORD_NOTICE);
-    assert(appends == 1 && !first.history_saved);
+    EXPECT_GIVEN(deneb_print_record_recover(dir, &first, claimed_append, failed_revert ? staging : NULL)
+           == DENEB_PRINT_RECORD_NOTICE, appends == 1 && !first.history_saved);
     EXPECT_WHEN(failed_revert, !rmdir(staging));
     assert(deneb_print_record_load(dir, DENEB_PRINT_RECORD_INTERRUPTED, &r) == 1 &&
            r.history_saved == failed_revert);
@@ -444,8 +443,7 @@ static void test_slow_card(void)
         tracker(&t);
         deneb_status_init(&status);
         if (event) {
-            settle(&t, &status, 1000, 1700001000);
-            assert(t.notice && t.history_pending && !rmdir(DENEB_HISTORY_NAME));
+            EXPECT_AFTER(settle(&t, &status, 1000, 1700001000), t.notice && t.history_pending && !rmdir(DENEB_HISTORY_NAME));
         }
         atomic_store(&slow_card, true);
         deneb_print_record_tracker_poll(&t, &status, event ? 17000 : 1000, event ? 1700001016 : 1700001000);
@@ -511,8 +509,7 @@ static void test_failure_before_change(void)
         /* The first save, before an idle poll, confirms the file and folder once each. */
         atomic_store(&confirmed, 0);
         printing(&status, "cube.gcode", first_id, 1000, 1000);
-        settle(&t, &status, 1000, 1700000000);
-        assert(atomic_load(&confirmed) == 2 && !t.dirty && !t.dismiss_pending);
+        EXPECT_AFTER(settle(&t, &status, 1000, 1700000000), atomic_load(&confirmed) == 2 && !t.dirty && !t.dismiss_pending);
         assert(exists(DENEB_PRINT_RECORD_ACTIVE));
         if (event == REMOVAL) {
             /* The removal has failed. The end of the service is its last try. */
