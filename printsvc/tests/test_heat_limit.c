@@ -10,8 +10,6 @@ enum { MINUTE = 60000, STEP = 1000, LAST = 5 };
 #define JOB_UUID "12345678-1234-4123-8123-123456789abc"
 
 static const char path[] = "heat.gcode", settings[] = "settings";
-static fake_connect_t f;
-static deneb_print_service_t svc;
 static deneb_backend_status_state_t seen;
 
 /* What the touchscreen and the Web API read from the service. */
@@ -26,7 +24,7 @@ static void start(const char *text, const char *targets)
 {
     char frame[192];
     put(path, text);
-    fake_start(&f, &svc);
+    fake_start();
     CHECK_THEN(!mkdir(settings, 0700) && deneb_plate_restore(&svc, settings), deneb_status_state_init(&seen));
     fake_send_ok(&svc, fixture_format(frame, "JOB<{\"file\":\"%s\",\"uuid\":\"" JOB_UUID "\"%s}", path, targets));
     (void)report();
@@ -34,27 +32,27 @@ static void start(const char *text, const char *targets)
 
 static void stop(void)
 {
-    fake_stop(&f, &svc);
+    fake_stop();
     (void)unlink("settings/plate-occupied");
     assert(!rmdir(settings) && !unlink(path));
 }
 
 /* Print until the controller has this command. */
 FIXTURE_ACTION(void until(const char *command), command,
-    EXPECT_AFTER(STEP_WHILE(100, !fake_sent(&f, command), fake_turn(&f, &svc, 50)), fake_sent(&f, command)))
+    EXPECT_AFTER(STEP_WHILE(100, !fake_sent(&f, command), fake_turn(50)), fake_sent(&f, command)))
 
 /* Print until the job waits for this heater. */
 static void until_wait(int heater)
 {
     const deneb_heater_wait_t *wait = &svc.heater_wait;
-    STEP_WHILE(100, !(wait->active && (heater ? wait->wait_bed : wait->wait_head)), fake_turn(&f, &svc, 50));
+    STEP_WHILE(100, !(wait->active && (heater ? wait->wait_bed : wait->wait_head)), fake_turn(50));
     assert(wait->active);
 }
 
 static void hold(long long ms, int state)
 {
     for (; ms > 0; ms -= STEP) {
-        EXPECT_AFTER(fake_turn(&f, &svc, STEP), (int)svc.status.state == state);
+        EXPECT_AFTER(fake_turn(STEP), (int)svc.status.state == state);
     }
 }
 
@@ -63,7 +61,7 @@ static void expect_reason(const char *key, const char *category, const char *det
 {
     const char *result = "";
     for (int i = 0; i < 20 && svc.status.state != DENEB_PRINT_STATE_IDLE; ++i) {
-        fake_turn(&f, &svc, STEP);
+        fake_turn(STEP);
         const char *label = report();
         if (*label)
             result = label;
@@ -128,7 +126,7 @@ static void test_job_targets(void)
 static void pause_and_cool(void)
 {
     fake_send_ok(&svc, "PAUSE<{}");
-    STEP_WHILE(50, svc.status.state != DENEB_PRINT_STATE_PAUSED, fake_turn(&f, &svc, STEP));
+    STEP_WHILE(50, svc.status.state != DENEB_PRINT_STATE_PAUSED, fake_turn(STEP));
     CHECK_THEN(svc.status.state == DENEB_PRINT_STATE_PAUSED, f.current[FAKE_NOZZLE] = 30);
 }
 
@@ -148,17 +146,17 @@ static void test_pause(bool warm)
     pause_bed_wait(5 * MINUTE);
     hold(180 * MINUTE, DENEB_PRINT_STATE_PAUSED);
     fake_send_ok(&svc, "RESUME<{}");
-    RUN_STEPS(60, fake_turn(&f, &svc, STEP));
-    DRIVE_VALUE(f.current[FAKE_NOZZLE], 210, RUN_STEPS(23 * 60, fake_turn(&f, &svc, STEP)));
+    RUN_STEPS(60, fake_turn(STEP));
+    DRIVE_VALUE(f.current[FAKE_NOZZLE], 210, RUN_STEPS(23 * 60, fake_turn(STEP)));
     assert(svc.job_active && !svc.status.fault && !fake_sent(&f, "G1 X10 Y10"));
     if (warm) {
         f.current[FAKE_BED] = 110;
-        EXPECT_AFTER(STEP_WHILE(20, !fake_sent(&f, "G1 X10 Y10"), fake_turn(&f, &svc, STEP)),
+        EXPECT_AFTER(STEP_WHILE(20, !fake_sent(&f, "G1 X10 Y10"), fake_turn(STEP)),
                      fake_sent(&f, "G1 X10 Y10"));
         stop();
         return;
     }
-    STEP_WHILE(90, svc.job_active, fake_turn(&f, &svc, STEP));
+    STEP_WHILE(90, svc.job_active, fake_turn(STEP));
     expect_stop("bed_timeout", "build plate did not reach 110 C within 30 minutes");
 }
 
@@ -169,7 +167,7 @@ static void test_resume_dip(void)
     fake_send_ok(&svc, "RESUME<{}");
     for (int i = 0; i < 80; ++i) {
         f.current[FAKE_BED] = i < 5 || (i >= 65 && i < 70) ? 108.5 : 110;
-        EXPECT_AFTER(fake_turn(&f, &svc, STEP), svc.job_active && !svc.abort_requested && !svc.status.fault);
+        EXPECT_AFTER(fake_turn(STEP), svc.job_active && !svc.abort_requested && !svc.status.fault);
     }
     DRIVE_VALUE(f.current[FAKE_NOZZLE], 210, until("G1 X10 Y10"));
     stop();
@@ -184,7 +182,7 @@ static void resume_until_late(double reached, int turns)
     pause_and_cool();
     /* The time of Resume decides when the readings come. */
     while (turns-- > 0)
-        fake_turn(&f, &svc, STEP / 4);
+        fake_turn(STEP / 4);
     fake_send_ok(&svc, "RESUME<{}");
     DRIVE_VALUE(f.current[FAKE_NOZZLE], reached, hold(10 * MINUTE - LAST * STEP, DENEB_PRINT_STATE_PREPARING));
 }
@@ -208,7 +206,7 @@ static void test_resume_last_reading(bool loses_target)
             if (i == late && loses_target)
                 f.target[FAKE_NOZZLE] = 0;
             else SAMPLE_WHEN(i == late, f.current[FAKE_NOZZLE], 210);
-            fake_turn(&f, &svc, STEP);
+            fake_turn(STEP);
         }
         bool stopped = svc.status.state == DENEB_PRINT_STATE_ABORTING;
         CHECK_THEN(stopped == (svc.status.head_t_cur < 209 && svc.status.head_report_target > 209), cold += stopped);
@@ -232,14 +230,14 @@ static void test_lost_file(void)
     /* The check of a longer file takes real time. */
     for (int i = 0; i < 10000 && svc.job_check; ++i) {
         usleep(1000);
-        fake_turn(&f, &svc, 0);
+        fake_turn(0);
     }
     until_wait(FAKE_NOZZLE);
     f.current[FAKE_NOZZLE] = 210;
     EXPECT_AFTER(until("G1 X5 Y20"), svc.status.state == DENEB_PRINT_STATE_PRINTING && f.target[FAKE_NOZZLE] == 210);
 
     replace_fixture_fd(open(".", O_RDONLY | O_DIRECTORY | O_CLOEXEC), svc.job_stream.fd);
-    STEP_WHILE(20000, svc.status.state == DENEB_PRINT_STATE_PRINTING, fake_turn(&f, &svc, 50));
+    STEP_WHILE(20000, svc.status.state == DENEB_PRINT_STATE_PRINTING, fake_turn(50));
     EXPECT_RESULT(svc.status.state, DENEB_PRINT_STATE_ABORTING,
                   fake_sent(&f, "G1 X50 Y20") && !fake_sent(&f, "G1 X100 Y20"));
     expect_reason("job_unreadable", "storage", "job stream read failed");

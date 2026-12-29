@@ -182,8 +182,7 @@ static void expect_rename(const char *name, const char *interface)
 
 static void start(void (*event)(lv_event_t *))
 {
-    CHECK_THEN(!pthread_mutex_lock(&worker_lock), worker_waiting = false);
-    EXPECT_AFTER(worker_released = false, !pthread_mutex_unlock(&worker_lock));
+    WITH_FIXTURE_LOCK(worker_lock, SAMPLE_PAIR(worker_waiting, false, worker_released, false));
 
     EXPECT_AFTER(event(NULL), active_callback && network_busy());
     WITH_FIXTURE_LOCK(worker_lock, WAIT_WHILE_LOCKED(worker_lock, worker_cond, !worker_waiting));
@@ -322,8 +321,8 @@ static void check_file_reads(void)
     assert(net_read_config_file("limit.txt", text, NET_CONFIG_MAX_FILE, &length) ==
            NET_USB_CONFIG_FAILED);
     assert(!symlink("limit.txt", "link.txt") && !mkfifo("fifo.txt", 0600));
-    assert(net_read_config_file("link.txt", text, sizeof(text), &length) == NET_USB_CONFIG_INVALID);
-    assert(net_read_config_file("fifo.txt", text, sizeof(text), &length) == NET_USB_CONFIG_INVALID);
+    EXPECT_EACH_TEXT(path, net_read_config_file(path, text, sizeof(text), &length) == NET_USB_CONFIG_INVALID,
+                     "link.txt", "fifo.txt");
     assert(net_read_config_file("absent.txt", text, sizeof(text), &length) == NET_USB_CONFIG_NO_FILE);
     assert(!unlink("limit.txt") && !unlink("large.txt") && !unlink("link.txt") && !unlink("fifo.txt"));
 

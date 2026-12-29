@@ -445,20 +445,6 @@ static void fake_serve(fake_connect_t *f)
         fake_watch(f);
 }
 
-static void fake_start(fake_connect_t *f, deneb_print_service_t *svc)
-{
-    int wire[2];
-    *f = (fake_connect_t){.current = {24, 24}, .feed = 1500, .feeder_limit = 45, .flushed = 127,
-                          .heard_ms = fake_now_ms};
-    deneb_print_service_init(svc);
-    AFTER_OK(socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0, wire), attach_controller(svc, wire[0]));
-    f->fd = wire[1];
-}
-
-FIXTURE_ACTION(void fake_stop(fake_connect_t *f, deneb_print_service_t *svc),
-    f && svc && f->fd >= 0 && f->fd != svc->serial.fd,
-    EXPECT_AFTER(deneb_print_service_close(svc), !close(f->fd)))
-
 /* It starts again, which it reports, and calls the place where it stands 0. What
  * was on its way is gone, and the numbers begin again. */
 static void fake_restart(fake_connect_t *f)
@@ -478,14 +464,6 @@ static void fake_restart(fake_connect_t *f)
     f->busy_until = 0;
     f->target[FAKE_NOZZLE] = f->target[FAKE_BED] = 0;
     fake_write(f, started);
-}
-
-/* One turn of the main loop, then the controller's answers. */
-static void fake_turn(fake_connect_t *f, deneb_print_service_t *svc, long long ms)
-{
-    AFTER_DELAY(fake_now_ms, ms, (void)deneb_print_service_poll_motion(svc));
-    (void)deneb_print_service_poll_job(svc);
-    fake_serve(f);
 }
 
 /* Heaters that work: the readings reach their targets at once. */
@@ -531,13 +509,39 @@ static void fake_settings(const char *older)
     assert(!chmod("uci", 0700));
 }
 
+/* A single service and peer own the link for each scenario. Never replace
+ * a running pair, even when a simulated fault interrupted the last turn. */
+static fake_connect_t f = {.fd = -1};
+static deneb_print_service_t svc;
+
+static void fake_start(void)
+{
+    assert(f.fd == -1);
+    f = (fake_connect_t){.current = {24, 24}, .feed = 1500, .feeder_limit = 45,
+                         .flushed = 127, .heard_ms = fake_now_ms};
+    deneb_print_service_init(&svc);
+    FIXTURE_SOCKET_PAIR(wire, SOCK_STREAM | SOCK_NONBLOCK);
+    attach_controller(&svc, wire[0]);
+    f.fd = wire[1];
+}
+
+/* One turn of the main loop, then the controller's answers. */
+static void fake_turn(long long ms)
+{
+    AFTER_DELAY(fake_now_ms, ms, (void)deneb_print_service_poll_motion(&svc));
+    (void)deneb_print_service_poll_job(&svc);
+    fake_serve(&f);
+}
+
+FIXTURE_SEQUENCE(void fake_stop(void), f.fd >= 0 && f.fd != svc.serial.fd,
+    EXPECT_AFTER(deneb_print_service_close(&svc), svc.serial.fd < 0 && !svc.serial_ready && svc.job_stream.fd < 0),
+    AFTER_OK(close(f.fd), f.fd = -1))
+
 #ifdef FAKE_WORK_FILE
 /* Packet loss and silent stops interrupt the same job controls. Each test
  * supplies its own requests, fault boundary, turn and UNTIL policy. */
 #include <setjmp.h>
 static const char *job;
-static fake_connect_t f;
-static deneb_print_service_t svc;
 static jmp_buf ended; /* where the work goes on after a fault */
 
 static void turn(void);

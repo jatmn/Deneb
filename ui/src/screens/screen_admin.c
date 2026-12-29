@@ -237,16 +237,14 @@ static lv_obj_t *create(void)
 }
 
 #if defined(BACKEND_COMM_STUB) && !defined(DENEB_STATUS_ONLY)
-static lv_obj_t *admin_example(void)
+static void admin_example(void)
 {
-    lv_obj_t *page = layout();
     result = (struct state){.pages = 1, .card = DENEB_SD_READY, .partition = 1};
     ready = true;
     refresh();
-    return page;
 }
 
-SCREEN_EXAMPLE(admin, "settings.admin", admin_example, NULL, true);
+SCREEN_VARIANT(admin, "settings.admin", show_sample(layout(), admin_example), NULL, true);
 #endif
 
 const screen_ops_t screen_admin = {

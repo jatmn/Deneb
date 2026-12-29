@@ -142,17 +142,17 @@ jobs:
                   ;;
               esac
               case "$path" in
-                tools/eslint/package-lock.json|website/package-lock.json|website/vendor-pins/flexsearch.bundle.min.js.sha256|website/go.mod|website/go.sum|docs/SOURCE_PROVENANCE.md|THIRD_PARTY_NOTICES.md|REUSE.toml|notices/*|tools/check-dependency-notices.sh|tools/ci-setup-bun.sh|.github/workflows/ci.yml)
+                tools/eslint/package-lock.json|website/package-lock.json|website/vendor-pins/flexsearch.bundle.min.js.sha256|website/go.mod|website/go.sum|docs/SOURCE_PROVENANCE.md|THIRD_PARTY_NOTICES.md|REUSE.toml|notices/*|tools/check-dependency-notices.sh|tools/check-root-selftest.sh|tools/ci-setup-bun.sh|.github/workflows/ci.yml)
                   needs_dep_notices=true
                   ;;
               esac
               case "$path" in
-                tools/check-dependency-notices.sh|.github/workflows/ci.yml)
+                tools/check-dependency-notices.sh|tools/check-root-selftest.sh|.github/workflows/ci.yml)
                   needs_dep_notices_selftest=true
                   ;;
               esac
               case "$path" in
-                tools/check-security-model.sh|.github/workflows/ci.yml)
+                tools/check-security-model.sh|tools/check-root-selftest.sh|.github/workflows/ci.yml)
                   needs_security_model_selftest=true
                   ;;
               esac

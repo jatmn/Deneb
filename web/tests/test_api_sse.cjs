@@ -8,7 +8,7 @@ const sources = [];
 let id = 0;
 const context = {
     localStorage: {getItem: () => null, setItem() {}, removeItem() {}},
-    window: {location: {}, AbortController},
+    window: Object.assign(new EventTarget(), {location: {}, AbortController}),
     setTimeout(fn, ms) { timers.set(++id, {fn, ms}); return id; },
     clearTimeout(key) { timers.delete(key); },
     EventSource: function() {
@@ -147,12 +147,12 @@ async function testSilentLinkLoss() {
 }
 
 async function testPageRestore() {
-    const events = {}, polls = [], updates = [];
-    context.document = {
-        hidden: true, body: {hasAttribute: () => false},
-        addEventListener(name, fn) { events[name] = fn; }
-    };
-    context.window.addEventListener = (name, fn) => { events[name] = fn; };
+    const polls = [], updates = [];
+    context.document = Object.assign(new EventTarget(), {hidden: true, body: {hasAttribute: () => false}});
+    function visibility(hidden) {
+        context.document.hidden = hidden;
+        context.document.dispatchEvent(new Event('visibilitychange'));
+    }
     context.Deneb.i18n = {load() {}};
     context.Deneb.ui = {updateStatus(data) { updates.push(data); }};
     context.fetch = (url, opts) => {
@@ -166,23 +166,20 @@ async function testPageRestore() {
     context.Deneb.route = () => {};
     const count = sources.length;
     expectNow(() => context.Deneb.init(), () => sources.length, count, 'a hidden tab does not consume a stream');
-    context.document.hidden = false;
-    events.visibilitychange({type: 'visibilitychange'});
-    expectNow(() => events.pageshow({type: 'pageshow'}), () => sources.length, count + 1);
+    visibility(false);
+    expectNow(() => context.window.dispatchEvent(new Event('pageshow')), () => sources.length, count + 1);
     const old = sources.at(-1);
     old.onmessage({data: '{"status":"printing","connected":true,"is_printing":true}'});
-    expectNow(() => events.pagehide({type: 'pagehide'}), () => old.closed);
+    expectNow(() => context.window.dispatchEvent(new Event('pagehide')), () => old.closed);
     assert.equal(updates.at(-1).connected, false);
     assert.equal(updates.at(-1).is_printing, true, 'preserve Stop eligibility');
     api.pollStatus(); // A command may finish in a background tab.
     expectNow(() => api.connectSSE(), () => polls.length, 1);
     assert.equal(sources.length, count + 1);
     assert.equal(timers.size, 0);
-    events.pageshow({type: 'pageshow'});
-    context.document.hidden = true;
-    expectNow(() => events.visibilitychange({type: 'visibilitychange'}), () => polls[1].signal.aborted);
-    context.document.hidden = false;
-    events.visibilitychange({type: 'visibilitychange'});
+    expectNow(() => context.window.dispatchEvent(new Event('pageshow')), () => polls.length, 2);
+    expectNow(() => visibility(true), () => polls[1].signal.aborted);
+    visibility(false);
     old.onmessage({data: '{"status":"idle","connected":true}'});
     polls[1].resolve({ok: true, json: async () => ({status: 'idle', connected: true})});
     expectSettled(await nextTurn(), () => updates.at(-1).connected, false, 'late events cannot revive stale readings');

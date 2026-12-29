@@ -88,18 +88,27 @@ export PATH="$clients:$PATH"
 for client in curl wget; do
     cat > "$clients/$client" <<'EOF_CLIENT'
 #!/bin/sh
-# Curl defaults to GET. Accept only read options and a single URL.
+# Curl defaults to GET. Require the failure and diagnostic flags even
+# when there is no explicit method, and allow exactly one URL.
 request=unexpected
+fail=no
+silent=no
+show_error=no
 while [ "$#" -gt 1 ]; do
     case "$1" in
-        -fsS|-f|-s|-S|-XGET|--request=GET) ;;
+        -fsS) fail=yes; silent=yes; show_error=yes ;;
+        -f) fail=yes ;;
+        -s) silent=yes ;;
+        -S) show_error=yes ;;
+        -XGET|--request=GET) ;;
         -X|--request) [ "$2" = GET ] || break; shift ;;
         *) break ;;
     esac
     shift
 done
 # A URL containing newlines could impersonate several reads in the log.
-if [ "${0##*/}" = curl ] && [ "$#" = 1 ] && [ "${1%%[[:cntrl:]]*}" = "$1" ]; then
+if [ "${0##*/}" = curl ] && [ "$fail:$silent:$show_error" = yes:yes:yes ] &&
+   [ "$#" = 1 ] && [ "${1#-}" = "$1" ] && [ "${1%%[[:cntrl:]]*}" = "$1" ]; then
     request="GET $1"
 fi
 printf '%s\n' "$request" >> "${0%/*}/requests"

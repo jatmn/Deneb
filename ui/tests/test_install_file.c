@@ -134,10 +134,13 @@ static void tar_member(const char *name, char type, size_t size, bool gnu, bool 
         append_bytes(&blob, block, 512);
 }
 
-static void tar_end(void)
+static void store_package(const char *name, enum install_file_kind kind, size_t truncate_to)
 {
     static const unsigned char zero[1024];
     append_bytes(&blob, zero, sizeof(zero));
+    if (truncate_to)
+        CHECK_THEN(truncate_to < blob.size, blob.size = truncate_to);
+    store_and_expect(name, kind, kind);
 }
 
 static void check_crc(void)
@@ -384,15 +387,13 @@ static void check_packages(void)
     tar_member("./a.json", '0', 10, true, false);
     tar_member("deneb-ui", '0', 1500, true, false);
     tar_member("update.sh", '0', 20, true, false);
-    tar_end();
-    store_and_expect("Deneb_Update_1.0.deneb", INSTALL_FILE_LEGACY_DENEB_PACKAGE, INSTALL_FILE_LEGACY_DENEB_PACKAGE);
+    store_package("Deneb_Update_1.0.deneb", INSTALL_FILE_LEGACY_DENEB_PACKAGE, 0);
     store_and_expect("renamed.bin", INSTALL_FILE_LEGACY_DENEB_PACKAGE, INSTALL_FILE_LEGACY_DENEB_PACKAGE);
     /* Stock-menu first-install archive: ustar with update.sh first. */
     reset();
     tar_member("update.sh", '0', 20, false, false);
     tar_member("firmware.bin", '0', 600, false, false);
-    tar_end();
-    store_and_expect("Deneb_verify_only.img", INSTALL_FILE_LEGACY_DENEB_PACKAGE, INSTALL_FILE_LEGACY_DENEB_PACKAGE);
+    store_package("Deneb_verify_only.img", INSTALL_FILE_LEGACY_DENEB_PACKAGE, 0);
     /* No script, a nested script, a directory, a bad checksum, an old tar
      * without the ustar magic or a member running past the end are not
      * packages Deneb names. */
@@ -407,14 +408,12 @@ static void check_packages(void)
             memset(blob.data + 257, 0, 8);
             tar_checksum(blob.data, 0);
         }
-        tar_end();
-        store_and_expect("other.deneb", INSTALL_FILE_UNKNOWN, INSTALL_FILE_UNKNOWN);
+        store_package("other.deneb", INSTALL_FILE_UNKNOWN, 0);
     }
     reset();
     tar_member("big.bin", '0', 4096, false, false);
     tar_member("update.sh", '0', 10, false, false);
-    tar_end();
-    DRIVE_VALUE(blob.size, 1024, store_and_expect("truncated.deneb", INSTALL_FILE_UNKNOWN, INSTALL_FILE_UNKNOWN));
+    store_package("truncated.deneb", INSTALL_FILE_UNKNOWN, 1024);
 }
 
 static void check_unknown(void)

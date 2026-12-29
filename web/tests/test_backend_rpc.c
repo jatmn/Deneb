@@ -201,7 +201,7 @@ static const char *checked_event(uint64_t *previous, bool require_new, const cha
     assert(event && (!require_new || revision > *previous));
     EXPECT_FLAG(len >= 3 && len < STATUS_EVENT_CAP && len == strlen(event), true, !strcmp(event + len - 3, "}\n\n"));
     SAMPLE_WHEN(previous, *previous, revision);
-    return event;
+    return FIXTURE_REPLY(!strncmp(event, "data: {", strlen("data: {")), event + strlen("data: "));
 }
 
 #define next_event(previous, scenario) checked_event(previous, true, scenario)
@@ -210,40 +210,36 @@ static const char *checked_event(uint64_t *previous, bool require_new, const cha
  * responses formatted a second time with a deliberately tight buffer. */
 static size_t render_root(const deneb_printer_status_response_t *response, char rest[static DENEB_PRINTER_ROOT_CAP])
 {
+    memset(rest, 0xa5, DENEB_PRINTER_ROOT_CAP); /* Detect a missing terminator. */
     int n = deneb_printer_status_response_format_um_root(response, rest, DENEB_PRINTER_ROOT_CAP);
     assert(n > 0 && (size_t)n < DENEB_PRINTER_ROOT_CAP && !rest[n]);
     return FIXTURE_REPLY((size_t)n == strlen(rest), (size_t)n);
 }
 
-static size_t read_rest(char rest[static DENEB_PRINTER_ROOT_CAP])
-{
-    READ_STATUS_SNAPSHOT(response);
-    return render_root(&response, rest);
-}
-
-/* These fixtures require a fresh SSE revision and a complete polled
- * response. Keep the first reader explicit for the cache tests. */
-#define SSE_THEN_REST(event, rest, previous, scenario) \
-    const char *event = next_event(previous, scenario); \
-    char rest[DENEB_PRINTER_ROOT_CAP]; \
-    read_rest(rest)
-#define REST_THEN_SSE(rest, event, previous) \
-    char rest[DENEB_PRINTER_ROOT_CAP]; \
-    read_rest(rest); \
-    const char *event = next_event(previous, __func__)
-
-/* A single subscription spans the transitions below. Every reader that
- * requires a new event advances this same revision. */
+/* One subscription spans all transitions. Preserve the first reader when
+ * checking cache invalidation, and keep the REST buffer for tight re-renders. */
+enum reader_order { SSE_FIRST, ALLOW_CACHED_SSE, REST_FIRST };
 struct status_stream {
     void *pub;
     uint64_t revision;
+    deneb_printer_status_response_t snapshot;
+    size_t length;
+    char rest[DENEB_PRINTER_ROOT_CAP];
 };
+
+static const char *read_views(struct status_stream *s, enum reader_order first, const char *scenario)
+{
+    const char *event = first == REST_FIRST ? NULL : checked_event(&s->revision, first == SSE_FIRST, scenario);
+    backend_zmq_get_printer_status_response(&s->snapshot);
+    s->length = render_root(&s->snapshot, s->rest);
+    return event ? event : next_event(&s->revision, scenario);
+}
 
 static void check_light(struct status_stream *s, const char *fields, int expected)
 {
     publish_complete(s->pub, "", fields);
-    REST_THEN_SSE(rest, event, &s->revision);
-    FOR_EACH_TEXT(view, rest, event + strlen("data: ")) {
+    const char *event = read_views(s, REST_FIRST, __func__);
+    FOR_EACH_TEXT(view, s->rest, event) {
         int connected, target;
         assert(!deneb_json_get_bool_value(view, "connected", &connected));
         assert(connected == (fields != NULL));
@@ -274,12 +270,10 @@ static void check_material(struct status_stream *s, const char *fields, const ch
 {
     publish_complete(s->pub, "\"Ttot\":244,\"Tleft\":111", fields);
     /* A material-only change must invalidate the cached event. */
-    const char *event = checked_event(&s->revision, require_new || !state.connected, __func__);
-
-    char rest[DENEB_PRINTER_ROOT_CAP];
-    size_t full = backend_zmq_add_job_material(rest, sizeof(rest), read_rest(rest));
-    assert(full == strlen(rest) && rest[full - 1] == '}');
-    FOR_EACH_TEXT(view, rest, event + strlen("data: ")) {
+    const char *event = read_views(s, require_new || !state.connected ? SSE_FIRST : ALLOW_CACHED_SSE, __func__);
+    size_t full = backend_zmq_add_job_material(s->rest, sizeof(s->rest), s->length);
+    assert(full == strlen(s->rest) && s->rest[full - 1] == '}');
+    FOR_EACH_TEXT(view, s->rest, event) {
         expect_string(view, "job_material", 40, expected);
         EXPECT_WHEN(expected, strstr(view, "\"time_total\":244,\"time_left\":111"));
     }
@@ -365,7 +359,9 @@ static void test_stopped_job_name(void *pub)
         const char *name = cases[i].dropped ? "" : cases[i].job;
         for (int step = 0; step < 3; ++step) {
             PUBLISH_STATUS(pub, 320,
-                "\"req\":\"%s\",\"denebActive\":true,\"file\":\"%s\",\"source\":\"%s\"," UPLOAD_ID_FIELD "}",
+                "\"req\":\"%s\","
+                "\"denebActive\":true,\"file\":\"%s\",\"source\":\"%s\","
+                UPLOAD_ID_FIELD "}",
                 step ? "ABORT" : "PREPARE", step && cases[i].dropped ? "none" : cases[i].job, cases[i].source);
             assert(!strcmp(state.filename, step ? name : cases[i].job));
         }
@@ -510,33 +506,29 @@ static const char zero_temps[] = "\"received_faults\":[1],\"headTcur\":0,\"bedTc
 
 static void check_readings(struct status_stream *s, const char *fields, bool nozzle, bool bed)
 {
-    char rest[DENEB_PRINTER_ROOT_CAP];
     publish_complete(s->pub, zero_temps, fields);
     READ_STATUS_SNAPSHOT(response);
     response.profile.nozzle_id = "0.4";
-    render_root(&response, rest);
-    EXPECT_FRAGMENTS(rest, "\"bed\":{\"temperature\":{\"current\":0.0,",
+    render_root(&response, s->rest);
+    EXPECT_FRAGMENTS(s->rest, "\"bed\":{\"temperature\":{\"current\":0.0,",
         "\"hotend\":{\"id\":\"0.4\",\"serial\":\"\",\"temperature\":{\"current\":0.0,");
     expect_missing_flags(next_event(&s->revision, __func__), nozzle, bed);
-    expect_missing_flags(rest, nozzle, bed);
+    expect_missing_flags(s->rest, nozzle, bed);
     expect_part_routes(nozzle, bed);
 }
 
 /* A delayed check can finish while every other field stays unchanged. */
 static void check_warning(struct status_stream *s, const char *fields, const char *expected)
 {
-    char rest[DENEB_PRINTER_ROOT_CAP];
     publish_complete(s->pub, "\"req\":\"PREPARE\"", fields);
-    const char *event = next_event(&s->revision, __func__);
-    READ_STATUS_SNAPSHOT(response);
-    size_t n = render_root(&response, rest);
+    const char *event = read_views(s, SSE_FIRST, __func__);
     EXPECT_WHEN(expected, !strcmp(state.job_warning, expected));
-    FOR_EACH_TEXT(view, event + strlen("data: "), rest)
+    FOR_EACH_TEXT(view, event, s->rest)
         expect_string(view, "job_warning", 128, expected);
     /* A tight response loses only the optional warning. */
     if (expected) {
-        int tight = deneb_printer_status_response_format_um_root(&response, rest, n);
-        assert(tight > 0 && rest[tight - 1] == '}' && !strstr(rest, "job_warning"));
+        int tight = deneb_printer_status_response_format_um_root(&s->snapshot, s->rest, s->length);
+        assert(tight > 0 && s->rest[tight - 1] == '}' && !strstr(s->rest, "job_warning"));
     }
 }
 
@@ -604,8 +596,7 @@ static void test_long_status_event(struct status_stream *s)
         file_json, firmware_json, machine_json, file_json, file_json, (int)DENEB_MANUAL_RUNNING);
     publish_until(s->pub, frame, DENEB_MANUAL_RUNNING);
 
-    FIXTURE_RESULT(const char *event, next_event(&s->revision, __func__), strlen(event) > 1056);
-    const char *json = event + strlen("data: ");
+    FIXTURE_RESULT(const char *json, next_event(&s->revision, __func__), strlen("data: ") + strlen(json) > 1056);
     expect_string(json, "filename", 128, filename);
     expect_string(json, "firmware", 128, firmware);
     expect_string(json, "machine_type", 128, machine);
@@ -617,11 +608,11 @@ static void test_long_status_event(struct status_stream *s)
     expect_string(json, "error_detail", 128, filename);
     READ_STATUS_SNAPSHOT(response);
     response.profile.material_guid = DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID;
-    FIXTURE_OUTPUT(char rest[DENEB_PRINTER_ROOT_CAP], render_root(&response, rest) >= 2048);
-    EXPECT_FRAGMENTS(rest, "\"nozzle_temp_missing\":true,", "\"bed_temp_missing\":true,");
-    expect_string(rest, "error_detail", 128, filename);
-    expect_string(rest, "flow_last_response", 128, filename);
-    assert(strstr(rest, "\"controller_identity\":\"complete\","));
+    assert(render_root(&response, s->rest) >= 2048);
+    EXPECT_FRAGMENTS(s->rest, "\"nozzle_temp_missing\":true,", "\"bed_temp_missing\":true,");
+    expect_string(s->rest, "error_detail", 128, filename);
+    expect_string(s->rest, "flow_last_response", 128, filename);
+    assert(strstr(s->rest, "\"controller_identity\":\"complete\","));
 }
 
 /* A hint-only change must invalidate the cached event in both directions.
@@ -631,9 +622,9 @@ static void check_notice(struct status_stream *s, const char *active, const char
 {
     for (unsigned i = 0; i < 4; ++i) {
         publish_complete(s->pub, i == 3 ? idle : active, i & 1 ? hint : "");
-        SSE_THEN_REST(event, rest, &s->revision, hint);
+        const char *event = read_views(s, SSE_FIRST, hint);
         bool in_event = strstr(event, expected) != NULL;
-        bool in_rest = strstr(rest, expected) != NULL;
+        bool in_rest = strstr(s->rest, expected) != NULL;
         FAIL_FIXTURE_IF(in_event != (i == 1) || in_rest != (i == 1),
                         "%s step %u: SSE %d REST %d\n", hint, i, in_event, in_rest);
     }
@@ -678,19 +669,19 @@ static void test_job_run(struct status_stream *s)
         char extra[48] = "";
         if (run) fixture_format(extra, "\"jobRun\":\"%s\"", run);
         publish_complete(s->pub, "\"req\":\"" DENEB_PRINT_REQ_PAUSED "\",\"file\":\"same.gcode\"", extra);
-        SSE_THEN_REST(event, rest, &s->revision, __func__);
+        const char *event = read_views(s, SSE_FIRST, __func__);
         if (run) {
             FIXTURE_LINE(expected, 48, "\"job_run\":\"%s\",", run);
-            assert(strstr(event, expected) && strstr(rest, expected));
+            assert(strstr(event, expected) && strstr(s->rest, expected));
         } else {
-            assert(!strstr(event, "job_run") && !strstr(rest, "job_run"));
+            assert(!strstr(event, "job_run") && !strstr(s->rest, "job_run"));
         }
     }
 }
 
 /* The largest possible event must still be served: an event that does not
  * fit STATUS_EVENT_CAP is dropped together with every SSE client. */
-static void test_worst_case_status_event(void)
+static void test_worst_case_status_event(struct status_stream *s)
 {
     printer_state_t saved = state;
     deneb_print_backend_route_t saved_route = backend_route;
@@ -734,7 +725,7 @@ static void test_worst_case_status_event(void)
     ++status_revision;
     const char *wire = checked_event(NULL, false, __func__);
     if (strstr(wire, "\"job_material\"")) {
-        expect_string(wire + strlen("data: "), "job_material", sizeof(state.job_material), state.job_material);
+        expect_string(wire, "job_material", sizeof(state.job_material), state.job_material);
     }
 
     assert(!strcmp(backend_zmq_get_status_label(), DENEB_PRINT_PHASE_NAME_PRE_PRINT));
@@ -758,11 +749,10 @@ static void test_worst_case_status_event(void)
     EXPECT_TRANSITION(!status_fields_changed(&state), len = serialize_status_event(event), len > 0 && len == strlen(event));
     expect_string(event + strlen("data: "), "error_detail", sizeof(state.error_detail), state.error_detail);
     assert(strstr(event, "\"error_advice\":\"other\"},"));
-    char rest[DENEB_PRINTER_ROOT_CAP];
     backend_zmq_get_printer_status_response(&response);
     response.profile.material_guid = DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID;
-    render_root(&response, rest);
-    CHECK_THEN(strstr(rest, "\"job_run\":\"18446744073709551615\","), state = saved);
+    render_root(&response, s->rest);
+    CHECK_THEN(strstr(s->rest, "\"job_run\":\"18446744073709551615\","), state = saved);
     backend_route = saved_route;
 }
 
@@ -775,9 +765,9 @@ static void test_file_refusal(struct status_stream *s)
             "\"denebErrorKey\":\"command_fault\",\"denebErrorCategory\":\"command\","
             "\"denebErrorDetail\":\"Line 5\",\"received_faults\":[],\"fileRefusalId\":\"%s\"}",
             id);
-        SSE_THEN_REST(event, rest, &s->revision, __func__);
+        const char *event = read_views(s, SSE_FIRST, __func__);
         FIXTURE_LINE(expected, 48, "\"file_refusal_id\":\"%s\"", id);
-        assert(strstr(event, expected) && strstr(rest, expected));
+        assert(strstr(event, expected) && strstr(s->rest, expected));
     }
     expire_status();
     FIXTURE_RESULT(const char *event, next_event(&s->revision, __func__), !strstr(event, "file_refusal_id"));
@@ -791,9 +781,9 @@ static void check_identity(struct status_stream *s, const char *firmware, const 
     FIXTURE_LINE(identity, 128, "\"firmware\":\"%s\",\"machineType\":\"%s\",\"pcbId\":%d,\"pcbIdValid\":%s",
         firmware, machine, board, valid ? "true" : "false");
     publish_complete(s->pub, identity, "");
-    SSE_THEN_REST(event, rest, &s->revision, __func__);
+    const char *event = read_views(s, SSE_FIRST, __func__);
     FIXTURE_LINE(expected, 64, "\"controller_identity\":\"%s\",", identity_state);
-    FOR_EACH_TEXT(view, event + strlen("data: "), rest) {
+    FOR_EACH_TEXT(view, event, s->rest) {
         expect_string(view, "firmware", 64, firmware);
         expect_string(view, "machine_type", 64, machine);
         assert(strstr(view, pcb) && strstr(view, expected));
@@ -812,8 +802,8 @@ static void check_retry(struct status_stream *s, const char *category, const cha
         category, category, fields, active ? "true" : "false");
     EXPECT_RESULT(backend_zmq_print_start_allowed(), allowed, !backend_zmq_manual_action_allowed());
     EXPECT_WHEN(allowed, !backend_zmq_has_active_job());
-    REST_THEN_SSE(rest, event, &s->revision);
-    FOR_EACH_TEXT(view, event, rest) {
+    const char *event = read_views(s, REST_FIRST, __func__);
+    FOR_EACH_TEXT(view, event, s->rest) {
         assert(strstr(view, "\"has_error\":true"));
         EXPECT_FLAG(strstr(view, "\"error_detail\":\"job policy refused G28 on line 3\""), true,
             strstr(view, allowed ? "\"print_start_allowed\":true" : "\"print_start_allowed\":false"));
@@ -823,11 +813,11 @@ static void check_retry(struct status_stream *s, const char *category, const cha
 static void check_plate(struct status_stream *s, const char *frame, int allowed)
 {
     EXPECT_AFTER(publish_until(s->pub, frame, DENEB_MANUAL_NONE), backend_zmq_print_start_allowed() == allowed);
-    REST_THEN_SSE(rest, event, &s->revision);
+    const char *event = read_views(s, REST_FIRST, __func__);
     const char *flag = allowed ? "\"plate_waiting\":false" : "\"plate_waiting\":true";
-    assert(strstr(event, flag) && strstr(rest, flag));
-    assert(!strstr(event, "9845478210356722955") && !strstr(rest, "9845478210356722955"));
-    assert(!strstr(event, "plateId") && !strstr(rest, "plateId"));
+    assert(strstr(event, flag) && strstr(s->rest, flag));
+    assert(!strstr(event, "9845478210356722955") && !strstr(s->rest, "9845478210356722955"));
+    assert(!strstr(event, "plateId") && !strstr(s->rest, "plateId"));
 }
 
 static void test_start_admission(struct status_stream *s)
@@ -847,18 +837,18 @@ static void test_start_admission(struct status_stream *s)
 
 /* Live and polled status name the touchscreen's support code and advice, or
  * neither without a fault. The code is absent for a fault that has none. */
-static void check_fault_help(void *pub, const char *key, const char *category, const char *detail,
+static void check_fault_help(struct status_stream *s, const char *key, const char *category, const char *detail,
                              const char *er, const char *advice)
 {
     if (key)
-        PUBLISH_STATUS(pub, 384, "\"manualState\":0,\"denebErrorKey\":\"%s\","
+        PUBLISH_STATUS(s->pub, 384, "\"manualState\":0,\"denebErrorKey\":\"%s\","
             "\"denebErrorCategory\":\"%s\",\"denebErrorDetail\":\"%s\"}", key, category, detail);
     else
-        publish_manual_until(pub, DENEB_MANUAL_NONE);
-    char event[STATUS_EVENT_CAP], rest[DENEB_PRINTER_ROOT_CAP];
+        publish_manual_until(s->pub, DENEB_MANUAL_NONE);
+    char event[STATUS_EVENT_CAP];
     READ_STATUS_SNAPSHOT(response);
-    CHECK_THEN(serialize_status_event(event), render_root(&response, rest));
-    FOR_EACH_TEXT(view, event + strlen("data: "), rest) {
+    CHECK_THEN(serialize_status_event(event), render_root(&response, s->rest));
+    FOR_EACH_TEXT(view, event + strlen("data: "), s->rest) {
         EXPECT_FLAG(!strstr(view, "\"error_advice\":"), !advice, !strstr(view, "\"error_code\":") == !er);
         if (advice)
             expect_string(view, "error_advice", 32, advice);
@@ -867,25 +857,25 @@ static void check_fault_help(void *pub, const char *key, const char *category, c
     }
 }
 
-static void test_fault_help(void *pub)
+static void test_fault_help(struct status_stream *s)
 {
-    check_fault_help(pub, "thermal_fault", "thermal", "Error:EXTRUDER_MAXTEMP_ERROR:0", "ER201", "nozzle");
-    check_fault_help(pub, "serial_fault", "serial", "Error:SERIAL_INPUT_TIMEOUT", "ER207", "serial");
-    check_fault_help(pub, "thermal_fault", "thermal", "Error:EXTRUDER_MAXTEMP_ERROR:1", NULL, "thermal");
-    check_fault_help(pub, "controller_unverified", "firmware",
+    check_fault_help(s, "thermal_fault", "thermal", "Error:EXTRUDER_MAXTEMP_ERROR:0", "ER201", "nozzle");
+    check_fault_help(s, "serial_fault", "serial", "Error:SERIAL_INPUT_TIMEOUT", "ER207", "serial");
+    check_fault_help(s, "thermal_fault", "thermal", "Error:EXTRUDER_MAXTEMP_ERROR:1", NULL, "thermal");
+    check_fault_help(s, "controller_unverified", "firmware",
                      "No matching controller firmware receipt", NULL, "unverified");
-    check_fault_help(pub, "controller_stopped", "firmware",
+    check_fault_help(s, "controller_stopped", "firmware",
                      "controller has stopped itself and ignores moves", NULL, "stopped");
-    check_fault_help(pub, "endstop_fault", "motion", "stuck", NULL, "motion");
-    check_fault_help(pub, "serial_fault", "serial", "flow desync", NULL, "serial");
-    check_fault_help(pub, "storage_fault", "storage", "failed to open job file", NULL, "storage");
-    check_fault_help(pub, "command_fault", "command", "Error:BED_MAXTEMP_ERROR", NULL, "command");
-    check_fault_help(pub, "bed_timeout", "heating", "build plate too slow", NULL, "slow_bed");
-    check_fault_help(pub, "nozzle_timeout", "heating", "nozzle too slow", NULL, "slow_nozzle");
-    check_fault_help(pub, "job_unreadable", "storage", "job stream read failed", NULL, "storage");
-    check_fault_help(pub, "marlin_fault", "firmware", "Error:unknown stop", NULL, "firmware");
-    check_fault_help(pub, "new_fault", "new", "", NULL, "other");
-    check_fault_help(pub, NULL, NULL, NULL, NULL, NULL);
+    check_fault_help(s, "endstop_fault", "motion", "stuck", NULL, "motion");
+    check_fault_help(s, "serial_fault", "serial", "flow desync", NULL, "serial");
+    check_fault_help(s, "storage_fault", "storage", "failed to open job file", NULL, "storage");
+    check_fault_help(s, "command_fault", "command", "Error:BED_MAXTEMP_ERROR", NULL, "command");
+    check_fault_help(s, "bed_timeout", "heating", "build plate too slow", NULL, "slow_bed");
+    check_fault_help(s, "nozzle_timeout", "heating", "nozzle too slow", NULL, "slow_nozzle");
+    check_fault_help(s, "job_unreadable", "storage", "job stream read failed", NULL, "storage");
+    check_fault_help(s, "marlin_fault", "firmware", "Error:unknown stop", NULL, "firmware");
+    check_fault_help(s, "new_fault", "new", "", NULL, "other");
+    check_fault_help(s, NULL, NULL, NULL, NULL, NULL);
 }
 
 static void test_cluster_faults(void *pub)
@@ -936,7 +926,7 @@ static void test_first_subscription(struct status_stream *s)
         DENEB_MANUAL_RUNNING, DENEB_MANUAL_CANCELLING, DENEB_MANUAL_COMPLETE};
     assert(!status_event);
     test_cluster_faults(s->pub);
-    test_fault_help(s->pub);
+    test_fault_help(s);
     /* Receiving status without an SSE consumer is lazy. */
     EXPECT_AFTER(publish_manual_until(s->pub, states[0]), !status_event);
 
@@ -962,8 +952,7 @@ static void test_first_subscription(struct status_stream *s)
         assert(strstr(event, allowed ? "\"manual_action_allowed\":true" :
                                        "\"manual_action_allowed\":false"));
         publish_manual_until(s->pub, states[i]);
-        size_t len;
-        FIXTURE_OUTPUT(uint64_t current_revision, backend_zmq_get_status_event(&len, &current_revision) == event);
+        FIXTURE_OUTPUT(uint64_t current_revision, checked_event(&current_revision, false, __func__) == event);
         assert(current_revision == s->revision);
     }
 }
@@ -983,7 +972,7 @@ static void test_status_projections(void)
     test_device_status(&stream);
     test_long_status_event(&stream);
     test_file_refusal(&stream);
-    test_worst_case_status_event();
+    test_worst_case_status_event(&stream);
     /* Neither interface may infer the resume hint from the zero live nozzle target. */
     check_notice(&stream, "\"req\":\"" DENEB_PRINT_REQ_PAUSED "\",\"headTset\":0",
                  "\"req\":\"Idle\",\"headTset\":0", "\"resumeNeedsStop\":true",

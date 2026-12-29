@@ -152,7 +152,8 @@ static void test_status_and_plate_removal(void)
     const char format[] = "{\"payload\":{\"print_jobs\":%s,\"printers\":%s,"
                           "\"recently_completed\":[]},\"type\":\"status_response\"}";
     char out[8192], expected[8192], printers[4096], jobs[4096];
-    size_t exact_jobs = sizeof(out) - 1 - 4095 - (size_t)fixture_length(expected, format, "", "");
+    size_t exact_jobs = sizeof(out) - 1 - 4095 -
+                        (size_t)fixture_length(expected, format, "", "");
     make_array(printers, 4095, 'p');
     make_array(jobs, exact_jobs, 'j');
     char over_printers[4097], over_jobs[4097];

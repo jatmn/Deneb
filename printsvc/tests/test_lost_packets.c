@@ -62,7 +62,7 @@ static void turn(void)
           (!f.target[FAKE_NOZZLE] && !f.target[FAKE_BED]));
     if (fake_now_ms < until)
         fixture_format(waited, "%s", oldest ? oldest->command : "");
-    fake_turn(&f, &svc, fake_now_ms + 1000 < until ? 250 : step);
+    fake_turn(fake_now_ms + 1000 < until ? 250 : step);
     ADVANCE_WHEN(fake_now_ms < f.down_until, unheard, f.packets - packets);
     SAMPLE_WHEN(deneb_flow_inflight(&svc.flow) > most, most, deneb_flow_inflight(&svc.flow));
 }
@@ -91,7 +91,7 @@ static void damage_packets(unsigned copies, size_t byte, unsigned char bits)
 /* As main() starts it. The one before it has left the heaters on. */
 static void begin(void)
 {
-    fake_start(&f, &svc);
+    fake_start();
     f.next = first;
     SAMPLE_FIELDS(f, target[FAKE_NOZZLE], 210, target[FAKE_BED], 60);
     DRIVE_VALUE(f.hit, trouble.packet, damage_packets(trouble.copies, trouble.byte, trouble.bits));
@@ -178,7 +178,7 @@ static unsigned learn(size_t work)
     CHECK(!svc.flow.resend_count && svc.flow.reject_count == 1);
     expected_count = f.count;
     memcpy(expected, f.log, f.count * sizeof(*expected));
-    fake_stop(&f, &svc);
+    fake_stop();
     return f.packets;
 }
 
@@ -193,7 +193,7 @@ static size_t check_work(size_t work)
     CHECK(svc.flow.resend_count <= trouble.copies);
     CHECK(elapsed <= duration + (trouble.copies + 1) * 500 + trouble.takes);
     size_t size = f.hit_size;
-    fake_stop(&f, &svc);
+    fake_stop();
     return size;
 }
 
@@ -229,7 +229,7 @@ static void test_long_commands(void)
     trouble.packet = trouble.copies = 0;
     trouble.work = works[0].name;
     duration = complete_work(0);
-    fake_stop(&f, &svc);
+    fake_stop();
     SAMPLE_PAIR(trouble.takes, 0, step, 10);
 }
 
@@ -283,7 +283,7 @@ static void test_limit(void)
         CHECK((svc.status.state == DENEB_PRINT_STATE_COMPLETE) == (i < 2));
         if (i >= 2)
             check_ended("flow control sequence desync");
-        fake_stop(&f, &svc);
+        fake_stop();
     }
 }
 
@@ -308,7 +308,7 @@ static void test_stop_after_loss(void)
         } else {
             check_ended("cancelled motion resend refused");
         }
-        fake_stop(&f, &svc);
+        fake_stop();
     }
 }
 
@@ -331,7 +331,7 @@ static void test_shutdown_after_loss(void)
             turn();
             check_ended("flow control rejected response");
             CHECK(!fake_sent(&f, interrupted_move) && svc.fault_shutdown_again == (how == NOT_ALLOWED));
-            fake_stop(&f, &svc);
+            fake_stop();
             continue;
         }
         DRIVE_VALUE(f.bent, how == UNREADABLE, request("GCODE<[\"M106 S128\"]"));
@@ -347,7 +347,7 @@ static void test_shutdown_after_loss(void)
                        how == FAULT ? "Error:HEATER_ERROR:0" :
                                       "flow control rejected response");
         CHECK(!fake_sent(&f, interrupted_move) && !fake_sent(&f, "M106 S128"));
-        fake_stop(&f, &svc);
+        fake_stop();
     }
 }
 
@@ -365,7 +365,7 @@ static void test_fault_in_long_command(void)
         while (f.busy_until)
             turn();
         check_ended(NULL);
-        fake_stop(&f, &svc);
+        fake_stop();
     }
     trouble.takes = 0;
 }
@@ -391,7 +391,7 @@ static void check_fault(void (*reach)(int), int phase)
             CHECK(!f.copies && !strcmp(svc.status.error.detail, "Error:HEATER_ERROR:0"));
             CHECK(svc.status.head_report_count && svc.status.bed_report_count);
             size = f.hit_size;
-            fake_stop(&f, &svc);
+            fake_stop();
         }
     }
     trouble.byte = trouble.bits = trouble.copies = 0;
@@ -446,7 +446,7 @@ static void test_fault_while_busy(void)
             CHECK(!sent || f.packets == sent);
             check_ended(NULL);
             CHECK(svc.status.head_report_count && svc.status.bed_report_count);
-            fake_stop(&f, &svc);
+            fake_stop();
         }
     }
     step = 10;
@@ -480,7 +480,7 @@ static void test_shutdown_with_late_answers(void)
                 CHECK(late[i] == 1000 || (kind < 2 ? shut_down() : !f.moves));
                 CHECK(!f.target[FAKE_NOZZLE] && !f.target[FAKE_BED] && !f.stopped);
                 CHECK(fake_now_ms - svc.status.head_report_ms < 2000);
-                fake_stop(&f, &svc);
+                fake_stop();
             }
         }
     }
@@ -509,7 +509,7 @@ static void test_shutdown_gives_up(void)
         CHECK(!f.target[FAKE_NOZZLE] && !f.target[FAKE_BED]);
         RUN_STEPS(2000, turn());
         CHECK(f.packets <= before + SHUTDOWN_PACKETS);
-        fake_stop(&f, &svc);
+        fake_stop();
     }
     step = 10;
 }
@@ -561,7 +561,7 @@ static void test_every_answer(size_t work, unsigned answers)
                     careful++;
                 }
             }
-            fake_stop(&f, &svc);
+            fake_stop();
         }
         trouble.mute = 0;
         CHECK(faults == (part == FAKE_ACK ? 0 : reports[work][0]));
@@ -609,7 +609,7 @@ static void test_silence(size_t work)
             CHECK(most <= DENEB_PRINTSVC_STREAM_WINDOW + 3 + DENEB_FLOW_REQUEST_LIMIT);
             CHECK(end ? same_prefix(ends_with_shutdown() ? f.count - 3 : f.count) :
                         same_work() && !f.stopped);
-            fake_stop(&f, &svc);
+            fake_stop();
             if (all)
                 break;
         }
@@ -637,7 +637,7 @@ static void test_start_without_answers(void)
             turn();
         }
         CHECK(f.stopped == !refusals && (refusals || f.taken <= 1));
-        fake_stop(&f, &svc);
+        fake_stop();
     }
     SAMPLE_PAIR(first, 230, step, 10);
 }
@@ -646,7 +646,7 @@ static void check_print_after_recovery(void)
 {
     print();
     CHECK(same_work());
-    fake_stop(&f, &svc);
+    fake_stop();
 }
 
 /* The controller is busy and takes a request late. It refuses the copy of it, and
@@ -684,7 +684,7 @@ static void test_silence_when_idle(void)
             while (svc.status.state != DENEB_PRINT_STATE_ERROR)
                 turn();
             CHECK(fake_now_ms - cut_ms < 300000);
-            fake_stop(&f, &svc);
+            fake_stop();
             continue;
         }
         while (fake_now_ms < f.down_until + 33000)
@@ -709,7 +709,7 @@ static void test_full_planner(size_t work)
     do {
         COUNT_EVENT(trouble.when, CHECK(run_work(work) >= 0));
         CHECK(same_work());
-        fake_stop(&f, &svc);
+        fake_stop();
     } while (turns >= trouble.when);
     trouble.when = 0;
     trouble.happens = NULL;
@@ -765,7 +765,7 @@ static void test_lost_count(size_t work)
             waiting = -1;
             bool end = run_work(work) < 0;
             if (waiting > 0) {
-                fake_stop(&f, &svc);
+                fake_stop();
                 first = (first + 255 - (unsigned)waiting) % 255;
                 DRIVE_VALUE(end, run_work(work) < 0, CHECK(!waiting));
                 first = 230;
@@ -777,7 +777,7 @@ static void test_lost_count(size_t work)
             else
                 CHECK(all || !svc.job_active);
             early += end;
-            fake_stop(&f, &svc);
+            fake_stop();
             if (all)
                 break;
         }

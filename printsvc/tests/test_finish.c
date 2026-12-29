@@ -13,56 +13,56 @@ typedef struct {
     bool straight, kept; /* no sideways move, no retract at all */
 } finish_case_t;
 
-static size_t print_job(fake_connect_t *f, deneb_print_service_t *svc, const char *last)
+static size_t print_job(const char *last)
 {
     char frame[128], reply[256];
-    EXPECT_AFTER(fixture_format(frame, "JOB<{\"file\":\"%s\"}", path), !IPC_REPLY(svc, frame, reply));
-    size_t from = f->count;
-    for (int i = 0; i < 400 && svc->status.state != DENEB_PRINT_STATE_COMPLETE; ++i) {
-        fake_turn(f, svc, 50);
-        fake_heat(f);
-        SAMPLE_WHEN(fake_find(f, from, "M84") < f->count, f->hide_position, false); /* Complete needs it */
-        assert(svc->status.state != DENEB_PRINT_STATE_ERROR);
+    EXPECT_AFTER(fixture_format(frame, "JOB<{\"file\":\"%s\"}", path), !IPC_REPLY(&svc, frame, reply));
+    size_t from = f.count;
+    for (int i = 0; i < 400 && svc.status.state != DENEB_PRINT_STATE_COMPLETE; ++i) {
+        fake_turn(50);
+        fake_heat(&f);
+        SAMPLE_WHEN(fake_find(&f, from, "M84") < f.count, f.hide_position, false); /* Complete needs it */
+        assert(svc.status.state != DENEB_PRINT_STATE_ERROR);
     }
-    assert(svc->status.state == DENEB_PRINT_STATE_COMPLETE);
-    FIXTURE_RESULT(size_t end, fake_find(f, from, last), end < f->count);
+    assert(svc.status.state == DENEB_PRINT_STATE_COMPLETE);
+    FIXTURE_RESULT(size_t end, fake_find(&f, from, last), end < f.count);
     return end + 1;
 }
 
 /* Finish one job and follow each step. */
-static void check_job(fake_connect_t *f, deneb_print_service_t *svc, const finish_case_t *c)
+static void check_job(const finish_case_t *c)
 {
     char *last = fixture_text(64, "G1 X%g Y%g Z10 E1.5", c->x, c->y);
     put_format(path, "w", "M190 S60\nM109 S%g\nG1 Z10 F9000\n%s\n%s\n%s",
                c->nozzle ? c->nozzle : 210, c->relative_e ? "M83" : "M82", last, c->after ? c->after : "");
-    f->hide_position = c->hide_position;
-    double fed = f->fed;
-    size_t i = fake_find(f, print_job(f, svc, last), "M400");
+    f.hide_position = c->hide_position;
+    double fed = f.fed;
+    size_t i = fake_find(&f, print_job(last), "M400");
     /* The next job starts with the filament where this one left it, with or
      * without a prime of its own, and nothing ran past the end of an axis. */
-    assert(fabs(f->fed - fed - 1.5) < 0.001);
-    assert(f->least[0] >= 0 && f->least[1] >= 0 && f->most[0] <= 223 && f->most[1] <= 220);
+    assert(fabs(f.fed - fed - 1.5) < 0.001);
+    assert(f.least[0] >= 0 && f.least[1] >= 0 && f.most[0] <= 223 && f.most[1] <= 220);
 
     /* Once more up to the end of the print. */
     fake_connect_t head = {.current = {200}, .feed = 1500};
     char none[128];
-    CHECK_THEN(i < f->count, RUN_SLICE(size_t, n, f->log, 0, i + 1, fake_run(&head, f->log[n], TEXT_BUFFER(none))));
+    CHECK_THEN(i < f.count, RUN_SLICE(size_t, n, f.log, 0, i + 1, fake_run(&head, f.log[n], TEXT_BUFFER(none))));
     double x = head.at[0], y = head.at[1];
     DRIVE_VALUE(head.seconds, 0, assert(head.at[2] == 10));
     /* The queued moves of the print end while the nozzle is still hot. Then
      * both heaters go off before anything else moves. */
-    assert(!strcmp(f->log[i + 1], "M104 S0") && !strcmp(f->log[i + 2], "M140 S0"));
+    assert(!strcmp(f.log[i + 1], "M104 S0") && !strcmp(f.log[i + 2], "M140 S0"));
     /* Then the filament comes back while the head moves aside. */
-    size_t home = fake_find(f, i, "G28 X Y"), pull = i + 3;
-    assert(home < f->count);
-    while (pull < home && !strstr(f->log[pull], " E-"))
-        fake_run(&head, f->log[pull++], TEXT_BUFFER(none));
+    size_t home = fake_find(&f, i, "G28 X Y"), pull = i + 3;
+    assert(home < f.count);
+    while (pull < home && !strstr(f.log[pull], " E-"))
+        fake_run(&head, f.log[pull++], TEXT_BUFFER(none));
     if (c->kept) {
         /* Too cold to give the filament back, so it stays where it is. */
         assert(pull == home && head.at[0] == x && head.at[1] == y && head.at[2] == 13);
     } else {
         assert(pull < home && head.at[0] == x && head.at[1] == y && head.at[2] == 10);
-        DRIVE_VALUE(head.fed, 0, fake_run(&head, f->log[pull], TEXT_BUFFER(none)));
+        DRIVE_VALUE(head.fed, 0, fake_run(&head, f.log[pull], TEXT_BUFFER(none)));
         assert(fabs(head.fed + 6.5) < 0.001 && head.at[2] == 10);
         if (c->straight) {
             assert(head.at[0] == x && head.at[1] == y);
@@ -71,28 +71,26 @@ static void check_job(fake_connect_t *f, deneb_print_service_t *svc, const finis
             EXPECT_FLAG(head.at[0] >= 0 && head.at[0] <= 223, true, head.at[1] >= 0 && head.at[1] <= 220);
         }
         /* The plate drops 3 mm before the head crosses the part to go home. */
-        RUN_SLICE(size_t, n, f->log, pull + 1, home, fake_run(&head, f->log[n], TEXT_BUFFER(none)));
+        RUN_SLICE(size_t, n, f.log, pull + 1, home, fake_run(&head, f.log[n], TEXT_BUFFER(none)));
         assert(head.at[2] == 13 && head.fed < -6);
     }
     /* The file's last speed never sets the pace of the way out. */
     assert(head.seconds < 1);
-    EXPECT_FLAG(fake_find(f, home, "G28 Z") < f->count, true, !strcmp(f->log[f->count - 1], "M84") && !f->relative);
-    assert(!f->target[0] && !f->target[1]);
+    EXPECT_FLAG(fake_find(&f, home, "G28 Z") < f.count, true, !strcmp(f.log[f.count - 1], "M84") && !f.relative);
+    assert(!f.target[0] && !f.target[1]);
 }
 
 /* The next job homes, so what the last one did to the origin is gone. */
 static void check_next_job(void)
 {
-    fake_connect_t f;
-    deneb_print_service_t svc;
-    fake_start(&f, &svc);
-    check_job(&f, &svc, &(finish_case_t){.x = 223, .y = 105, .after = "G92 X0\n", .straight = true});
-    check_job(&f, &svc, &(finish_case_t){.x = 223, .y = 105});
+    fake_start();
+    check_job(&(finish_case_t){.x = 223, .y = 105, .after = "G92 X0\n", .straight = true});
+    check_job(&(finish_case_t){.x = 223, .y = 105});
     /* A stopped or failed job can leave its overrides in the controller. */
     SAMPLE_FIELDS(f, flow, -50, speed, 100);
     size_t start = f.count;
-    check_job(&f, &svc, &(finish_case_t){.x = 223, .y = 105});
-    CHECK_THEN(!f.speed && fake_find(&f, start, "M220 S100") < fake_find(&f, start, "G28 X Y Z"), fake_stop(&f, &svc));
+    check_job(&(finish_case_t){.x = 223, .y = 105});
+    CHECK_THEN(!f.speed && fake_find(&f, start, "M220 S100") < fake_find(&f, start, "G28 X Y Z"), fake_stop());
 }
 
 /* Stop at any moment of the end leaves the filament where the job left it. */
@@ -101,29 +99,27 @@ static void check_stop(double nozzle, double cut, double flow)
     char reply[256];
     bool pulled = false;
     for (int turns = 0, complete = 0; !complete; ++turns) {
-        fake_connect_t f;
-        deneb_print_service_t svc;
         put_format(path, "w", "M190 S60\nM109 S%g\nM83\nG1 X90 Y90 Z10 E1500 F9000\n"
                               "M221 S%g\n", nozzle, flow);
-        EXPECT_AFTER(fake_start(&f, &svc), !IPC_REPLY(&svc, "JOB<{\"file\":\"finish.gcode\"}", reply));
+        EXPECT_AFTER(fake_start(), !IPC_REPLY(&svc, "JOB<{\"file\":\"finish.gcode\"}", reply));
         for (int i = 0; i < 400 && !svc.finish_cleanup_pending; ++i) {
-            fake_turn(&f, &svc, 50);
+            fake_turn(50);
             fake_heat(&f);
         }
-        CHECK_THEN(svc.finish_cleanup_pending && fabs(f.fed - 1500) < 0.001, RUN_STEPS(turns, fake_turn(&f, &svc, 50)));
+        CHECK_THEN(svc.finish_cleanup_pending && fabs(f.fed - 1500) < 0.001, RUN_STEPS(turns, fake_turn(50)));
         complete = svc.status.state == DENEB_PRINT_STATE_COMPLETE;
         if (!complete) {
             size_t stop = f.count;
             f.cut = svc.finish_cleanup_pending == DENEB_FINISH_MOVE ? cut : 0;
             pulled |= fake_find(&f, 0, "G1 X10 Y10 E-6.5 F9000") < stop;
             assert(!IPC_REPLY(&svc, "ABORT<{}", reply));
-            STEP_WHILE(100, svc.abort_cleanup_pending, fake_turn(&f, &svc, 50));
+            STEP_WHILE(100, svc.abort_cleanup_pending, fake_turn(50));
             assert(svc.status.state == DENEB_PRINT_STATE_IDLE && !svc.status.fault);
             assert(fake_find(&f, stop, "M401") < f.count);
             assert(!strcmp(f.log[f.count - 1], "M84") && !f.relative && !f.relative_e);
         }
         EXPECT_FLAG(fabs(f.fed - 1500) < 0.001, true, !complete || !f.flow); /* the next job starts with all of it */
-        fake_stop(&f, &svc);
+        fake_stop();
     }
     assert(pulled == (nozzle >= 190));
 }
@@ -161,11 +157,9 @@ int main(void)
         {.x = 110, .y = 105, .nozzle = 205, .after = "M104 S0\n", .kept = true},
         {.x = 110, .y = 105, .nozzle = 215, .after = "M104 S0\n"},
     ) {
-        fake_connect_t f;
-        deneb_print_service_t svc;
-        fake_start(&f, &svc);
-        DRIVE_VALUE(f.idle_loss, 19, check_job(&f, &svc, &cases[i]));
-        fake_stop(&f, &svc);
+        fake_start();
+        DRIVE_VALUE(f.idle_loss, 19, check_job(&cases[i]));
+        fake_stop();
     }
     check_next_job();
     for (double flow = 80; flow <= 120; flow += 20) {

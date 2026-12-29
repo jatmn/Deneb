@@ -54,7 +54,7 @@ static void turn(void)
         fake_halt(&f);
     SAMPLE_WHEN(alone && fake_sent(&f, alone), svc.last_status_probe_ms, fake_now_ms);
     SAMPLE_WHEN(changes && fake_sent(&f, changes), f.slack, 5);
-    fake_turn(&f, &svc, svc.material_drain_ms ? 1000 : turn_ms); /* a load takes minutes */
+    fake_turn(svc.material_drain_ms ? 1000 : turn_ms); /* a load takes minutes */
     said_done |= svc.status.manual_state == DENEB_MANUAL_COMPLETE;
     hot_turns += differs() && (f.target[FAKE_NOZZLE] > 0 || f.target[FAKE_BED] > 0);
 }
@@ -130,7 +130,7 @@ _Static_assert(WORKS == 12, "incomplete controller workload");
 static void start(size_t work)
 {
     work_name = works[work].name;
-    fake_start(&f, &svc);
+    fake_start();
     if (reload_uci) {
         fake_settings(DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID);
         reload_uci = false;
@@ -200,7 +200,7 @@ static void test_stopped_before(void)
                 /* A print does not heat. Material heats until the second of two regular
                  * requests, and one comes each second. */
                 CHECK(hot_turns <= (work < MOVE ? 0 : 75));
-                fake_stop(&f, &svc);
+                fake_stop();
             }
         }
         idle = 0;
@@ -221,7 +221,7 @@ static void test_stops_and_reports(void)
         double end[3];
         memcpy(end, f.steps, sizeof(end));
         memcpy(want, f.log, sizeof(want));
-        fake_stop(&f, &svc);
+        fake_stop();
 
         /* The controller stops in any turn of the work. */
         unsigned found = 0;
@@ -236,7 +236,7 @@ static void test_stops_and_reports(void)
             } else {
                 CHECK(!differs() && arrived(end));
             }
-            fake_stop(&f, &svc);
+            fake_stop();
         }
         idle = 0;
         CHECK(found > 0);
@@ -249,7 +249,7 @@ static void test_stops_and_reports(void)
                 start(work);
                 f.lose_report = first;
                 DRIVE_VALUE(f.lose_reports, some, CHECK(run_to_end(work) && f.count == count && arrived(end)));
-                fake_stop(&f, &svc);
+                fake_stop();
             }
         }
         for (int stopped = 0; stopped < 2; ++stopped) {
@@ -260,7 +260,7 @@ static void test_stops_and_reports(void)
             DRIVE_VALUE(f.lose_reports, -1U, CHECK(!run_to_end(work) && !noticed() && !said_done));
             CHECK(svc.status.fault && svc.status.error.code == DENEB_ERROR_SERIAL);
             CHECK(turns < 4000);
-            fake_stop(&f, &svc);
+            fake_stop();
         }
 
         /* One wrong report between correct ones must be harmless. */
@@ -268,7 +268,7 @@ static void test_stops_and_reports(void)
             start(work);
             DRIVE_VALUE(f.bad_report, bad, CHECK(run_to_end(work)));
             CHECK(f.count == count && !memcmp(want, f.log, count * sizeof(want[0])));
-            fake_stop(&f, &svc);
+            fake_stop();
         }
     }
 }
@@ -294,7 +294,7 @@ static void test_stops_in_a_pause(void)
         }
         CHECK(!said_done);
         check_noticed();
-        fake_stop(&f, &svc);
+        fake_stop();
     }
     turn_ms = 20;
 }
@@ -322,7 +322,7 @@ static void test_stops_in_the_finish(void)
             }
             CHECK(before <= f.reports && f.reports - before <= 2 + f.lose_reports);
             check_noticed();
-            fake_stop(&f, &svc);
+            fake_stop();
         }
     }
     turn_ms = 20;
@@ -342,7 +342,7 @@ static void test_damaged_reports(void)
                     works[*axis == 'Y' ? MOVE_Y : MOVE_Z].frame);
         }
         CHECK(svc.status.fault && !noticed() && !said_done);
-        fake_stop(&f, &svc);
+        fake_stop();
     }
     /* A command that moves no axis does not wait for one. */
     start(MOVE);
@@ -350,7 +350,7 @@ static void test_damaged_reports(void)
     if (setjmp(ended))
         fail(__FILE__, __LINE__, "fault on G90 without a report");
     by_hand("GCODE<[\"G90\"]");
-    fake_stop(&f, &svc);
+    fake_stop();
 }
 
 /* What a position cannot show: too short a move, and X that homes at 0. It counts as
@@ -369,7 +369,7 @@ static void test_short_moves(void)
     }
     CHECK(!said_done);
     check_noticed();
-    fake_stop(&f, &svc);
+    fake_stop();
 }
 
 /* What a controller that works can report. Each work ends as usual. */
@@ -404,7 +404,7 @@ static void test_no_false_alarm(void)
             /* The next job does not take M501 back. */
             install_job(usual_job);
             CHECK(!changes || strcmp(changes, "M501") || run_to_end(PRINT));
-            fake_stop(&f, &svc);
+            fake_stop();
         }
     }
     idle = 0;
@@ -414,7 +414,7 @@ static void test_no_false_alarm(void)
             start(work);
             SAMPLE_FIELDS(f, no_count, n == 3, travel, travel[n % 3]);
             DRIVE_VALUE(f.late, n == 1 ? 200 : 0, CHECK(run_to_end(work) == (n < 3) && !noticed()));
-            fake_stop(&f, &svc);
+            fake_stop();
         }
     }
     /* All reports end too early, and none shows then that the moves were made. */
@@ -426,12 +426,12 @@ static void test_no_false_alarm(void)
             f.cut_report = cut;
             bool finished = run_to_end(work);
             CHECK(!noticed() && (finished ? cut > 50 : cut < 62 && !said_done));
-            fake_stop(&f, &svc);
+            fake_stop();
         }
         start(HOME);
         fake_halt(&f);
         DRIVE_VALUE(f.cut_report, cut, CHECK(!run_to_end(HOME) && !said_done));
-        fake_stop(&f, &svc);
+        fake_stop();
     }
 }
 
@@ -446,7 +446,7 @@ static void test_works_again(void)
     RUN_STEPS(200, turn());
     svc.status.fault = 0;
     DRIVE_VALUE(svc.status.state, DENEB_PRINT_STATE_IDLE, CHECK(run_to_end(MOVE) && run_to_end(PRINT)));
-    fake_stop(&f, &svc);
+    fake_stop();
 }
 
 int main(void)

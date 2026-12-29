@@ -247,15 +247,7 @@ const screen_ops_t screen_settings = {
 };
 
 #if defined(BACKEND_COMM_STUB) && defined(DENEB_IMAGE_ADMIN) && !defined(DENEB_STATUS_ONLY)
-static lv_obj_t *settings_sound_example(void)
-{
-    lv_obj_t *page = settings_create();
-    lv_obj_update_layout(page);
-    lv_obj_scroll_to_y(page, lv_obj_get_scroll_bottom(page), LV_ANIM_OFF);
-    return page;
-}
-
-SCREEN_EXAMPLE(settings_sound, "menu.settings", settings_sound_example, settings_destroy, true);
+SCREEN_VARIANT(settings_sound, "menu.settings", sample_bottom(settings_create()), settings_destroy, true);
 SCREEN_VARIANT(touch_sound, "settings.touch_sound", preference_example(&sound, 0), NULL, true);
 SCREEN_VARIANT(melody_off, "settings.startup_sound", preference_example(&melody, 0), NULL, true);
 SCREEN_VARIANT(melody_on, "settings.startup_sound", preference_example(&melody, 1), NULL, true);

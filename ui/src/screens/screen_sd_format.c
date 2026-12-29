@@ -270,19 +270,17 @@ const screen_ops_t screen_sd_format = {
 
 #if defined(BACKEND_COMM_STUB) && defined(DENEB_IMAGE_BOOT)
 /* Display a sample 8 GiB split without requesting a format token. */
-static lv_obj_t *format_example(void)
+static void format_example(void)
 {
-    lv_obj_t *root = format_layout();
     deneb_sd_info_t card = {.sectors = 8192 * 2048};
     deneb_sd_layout_t layout;
     if (deneb_sd_preview(DENEB_SD_EMPTY, &card, &layout))
         display_plan(&layout);
     else
         refuse("format.unavailable");
-    return root;
 }
 
-SCREEN_EXAMPLE(format_card, "admin.format", format_example, close_prompt, false);
+SCREEN_VARIANT(format_card, "admin.format", show_sample(format_layout(), format_example), close_prompt, false);
 #endif
 
 void sd_format_replacement(uint64_t replacement, const screen_ops_t *origin)

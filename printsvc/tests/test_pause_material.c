@@ -9,8 +9,6 @@ static const char path[] = "change.gcode", settings[] = "change-settings";
 #define UUID "12345678-1234-4123-8123-123456789abc"
 #define HEAT "M140 S60\nM109 S210\n"
 
-static fake_connect_t f;
-static deneb_print_service_t svc;
 static char reply[256];
 static bool changing; /* since the first Set, until the change has ended */
 static bool opened;   /* from there on until Resume: it can hold anything now */
@@ -21,7 +19,7 @@ static size_t first;  /* command of this job in the log */
 static void turn(long long ms)
 {
     double fed = f.fed;
-    fake_turn(&f, &svc, ms);
+    fake_turn(ms);
     double aim = f.target[0] > 0 ? f.target[0] : 24, step = f.target[0] > 0 ? ms * 0.1 : ms * 0.002;
     if (!broken)
         f.current[0] = f.current[0] < aim ? fmin(f.current[0] + step, aim) : fmax(f.current[0] - step, aim);
@@ -77,13 +75,13 @@ FIXTURE_ACTION(void print_next(const char *job), job,
 
 static void start(const char *job)
 {
-    fake_start(&f, &svc);
+    fake_start();
     CHECK_THEN(!mkdir(settings, 0700) && deneb_plate_restore(&svc, settings), print(job));
 }
 
 static void end(void)
 {
-    fake_stop(&f, &svc);
+    fake_stop();
     (void)unlink("change-settings/plate-occupied");
     assert(!rmdir(settings) && !unlink(path));
 }

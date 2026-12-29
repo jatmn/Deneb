@@ -7,27 +7,22 @@
 
 /* Blocking controller streams can split a frame. Retry only interrupted
  * calls. EOF or a write that makes no progress is a failed exchange. */
-static inline void read_exact(int fd, void *data, size_t len)
+static inline void transfer_exact(int fd, unsigned char *dst, const unsigned char *src, size_t len)
 {
-    unsigned char *bytes = data;
     for (size_t pos = 0; pos < len;) {
-        ssize_t n = read(fd, bytes + pos, len - pos);
+        ssize_t n = dst ? read(fd, dst + pos, len - pos) : write(fd, src + pos, len - pos);
         if (n < 0 && errno == EINTR)
             continue;
-        CHECK_THEN(n > 0, pos += (size_t)n);
+        FAIL_FIXTURE_IF(n <= 0, "%s on fd %d stopped after %zu/%zu bytes: %s\n",
+                        dst ? "read" : "write", fd, pos, len, n ? strerror(errno) : "no progress");
+        pos += (size_t)n;
     }
 }
 
-static inline void write_exact(int fd, const void *data, size_t len)
-{
-    const unsigned char *bytes = data;
-    for (size_t pos = 0; pos < len;) {
-        ssize_t n = write(fd, bytes + pos, len - pos);
-        if (n < 0 && errno == EINTR)
-            continue;
-        CHECK_THEN(n > 0, pos += (size_t)n);
-    }
-}
+FIXTURE_ACTION(inline void read_exact(int fd, void *data, size_t len), data || !len,
+    transfer_exact(fd, data, NULL, len))
+FIXTURE_ACTION(inline void write_exact(int fd, const void *data, size_t len), data || !len,
+    transfer_exact(fd, NULL, data, len))
 
 /* The scan itself holds a descriptor. Only the absolute resource report
  * subtracts it. Leak checks compare samples taken in the same way. */

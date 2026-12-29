@@ -5,8 +5,6 @@
 enum { MINUTE = 60000, STEP = 1000 };
 
 static const char path[] = "manual.gcode";
-static fake_connect_t f;
-static deneb_print_service_t svc;
 
 /* What the touchscreen and the Web API read from the service. */
 static deneb_backend_status_state_t report(void)
@@ -33,7 +31,7 @@ static void run(long long ms)
     for (; ms > 0; ms -= STEP) {
         uint64_t notice = svc.status.heat_off_id;
         fake_heat(&f);
-        fake_turn(&f, &svc, STEP);
+        fake_turn(STEP);
         /* A new notice is a promise about the printer. */
         assert(svc.status.heat_off_id == notice || !svc.status.heat_off_id ||
                !(f.target[0] || f.target[1]));
@@ -50,7 +48,7 @@ enum initial_heat { COLD = 0, NOZZLE = 1, BED = 2 };
 
 static void start(unsigned heaters)
 {
-    fake_start(&f, &svc);
+    fake_start();
     EXPECT_AFTER(run(3 * STEP), svc.status.state == DENEB_PRINT_STATE_IDLE && !report().heat_off_id);
     if (heaters & NOZZLE)
         set("M104 S200");
@@ -104,7 +102,7 @@ static void test_targets(void)
     /* In one request these are a queue, but still no use of the heat. */
     EXPECT_AFTER(set("M106 S100\",\"M142 w50"), svc.status.manual_state == DENEB_MANUAL_COMPLETE);
     EXPECT_AFTER(expect_off(20 * MINUTE + 20 * STEP, 200, 60), report().heat_off_id > first);
-    fake_stop(&f, &svc);
+    fake_stop();
 }
 
 /* Off means that the controller says so, whatever got lost on the way. */
@@ -122,7 +120,7 @@ static void test_confirmation(void)
         EXPECT_STATE_AFTER(&svc, !f.target[0] && !f.target[1] && report().heat_off_id, IDLE);
         /* The printer works as before. */
         EXPECT_AFTER(set("M140 S50"), f.target[1] == 50 && !report().heat_off_id);
-        fake_stop(&f, &svc);
+        fake_stop();
     }
 
     /* No answer at all: an error, and never a word about heaters that are
@@ -134,7 +132,7 @@ static void test_confirmation(void)
     assert(!strcmp(svc.status.error.category, "serial"));
     unsigned sent = svc.flow.sent_count;
     EXPECT_AFTER(run(10 * MINUTE), svc.flow.sent_count == sent && !svc.status.heat_off_id);
-    fake_stop(&f, &svc);
+    fake_stop();
 }
 
 /* A command starts the time again if the controller will heat for it. Only a
@@ -190,7 +188,7 @@ static void test_commands(void)
         bool on = f.target[0] || f.target[1];
         FAIL_FIXTURE_IF((rc != 0) != (expect == REFUSED) || on != (expect == USE) || on == !!svc.status.heat_off_id,
                         "%s %s: rc %d on %d\n", i % 2 ? "manual" : "macro", line, rc, on);
-        fake_stop(&f, &svc);
+        fake_stop();
     }
 }
 
@@ -244,17 +242,17 @@ static void test_material(void)
     run(29 * MINUTE);
     set("M106 S0\",\"M104 S210");
     expect_off(5 * STEP, 210, 0);
-    fake_stop(&f, &svc);
+    fake_stop();
 }
 
 /* Heaters that are on without a command that this service knows of. */
 static void test_restart(void)
 {
-    fake_start(&f, &svc);
+    fake_start();
     f.target[0] = 200;
     DRIVE_VALUE(f.target[1], 60, run(5 * STEP));
     expect_off(5 * STEP, 200, 60);
-    fake_stop(&f, &svc);
+    fake_stop();
 }
 
 /* A job owns its heaters, also through a long pause. Its heat ends the notice. */
@@ -268,7 +266,7 @@ static void test_job(void)
     STEP_WHILE(60, fake_find(&f, 0, "G1 X20") == f.count, run(STEP));
     CHECK_THEN(fake_find(&f, 0, "G1 X20") < f.count && !report().heat_off_id, fake_send_ok(&svc, "PAUSE<{}"));
     EXPECT_AFTER(run(180 * MINUTE), svc.status.state == DENEB_PRINT_STATE_PAUSED && f.target[1] == 60);
-    CHECK_THEN(!report().heat_off_id, fake_stop(&f, &svc));
+    CHECK_THEN(!report().heat_off_id, fake_stop());
     assert(!unlink(path));
 }
 

@@ -288,34 +288,33 @@ static void material_start(bool heated)
         deneb_material_workflow_set_target(&workflow_state, 190, 1);
 }
 
-/* The first tap only shows what to do by hand, once the change is recorded. */
-static void start_move(lv_event_cb_t tap, deneb_material_workflow_op_t op)
+typedef struct {
+    const char *action;
+    lv_event_cb_t tap;
+    deneb_material_workflow_op_t steps;
+} material_tap_t;
+
+static const material_tap_t load_filament = {"load", workflow_load_cb, DENEB_MATERIAL_WORKFLOW_OP_LOAD};
+static const material_tap_t unload_filament = {"unload", workflow_unload_cb, DENEB_MATERIAL_WORKFLOW_OP_UNLOAD};
+
+/* The first successful tap only shows what to do by hand. */
+static void start_move(material_tap_t move, uint64_t operation, int first_save)
 {
+    admitted_operation = operation;
+    expected_material = move.action;
     unsigned before = material_actions;
+    if (first_save) {
+        /* No unload without a record, even on a second tap. A retry can proceed. */
+        DRIVE_VALUE(record_rc, first_save, move.tap(NULL));
+        move.tap(NULL);
+        assert(material_actions == before && !workflow_state.moving && !workflow_move_unconfirmed);
+        assert(!hand_steps && !strcmp(shown_status, "settings.save_failed"));
+        record_rc = 0;
+    }
     change_recorded = false;
-    EXPECT_MOTION(tap(NULL), !workflow_state.moving && hand_steps == op && material_actions == before);
+    EXPECT_MOTION(move.tap(NULL), !workflow_state.moving && hand_steps == move.steps && material_actions == before);
     assert(change_recorded);
-    EXPECT_MOTION(tap(NULL), workflow_state.moving && !hand_steps && material_actions == before + 1);
-}
-
-static void start_load(uint64_t operation)
-{
-    admitted_operation = operation;
-    expected_material = "load";
-    start_move(workflow_load_cb, DENEB_MATERIAL_WORKFLOW_OP_LOAD);
-}
-
-/* No unload without a record, even on a second tap. A retry can proceed. */
-static void retry_unload(uint64_t operation)
-{
-    expected_material = "unload";
-    admitted_operation = operation;
-    unsigned before = material_actions;
-    DRIVE_VALUE(record_rc, -1, workflow_unload_cb(NULL));
-    workflow_unload_cb(NULL);
-    assert(material_actions == before && !workflow_state.moving && !workflow_move_unconfirmed);
-    assert(!hand_steps && !strcmp(shown_status, "settings.save_failed"));
-    DRIVE_VALUE(record_rc, 0, start_move(workflow_unload_cb, DENEB_MATERIAL_WORKFLOW_OP_UNLOAD));
+    EXPECT_MOTION(move.tap(NULL), workflow_state.moving && !hand_steps && material_actions == before + 1);
 }
 
 static void report_motion(deneb_manual_state_t state)
@@ -406,7 +405,7 @@ static void test_material_heat(void)
     CHECK_THEN(!hand_steps, deneb_material_workflow_edit_target(&workflow_state, 200));
     expect_response(workflow_load_cb, "material.set_target");
     EXPECT_AFTER(deneb_material_workflow_edit_target(&workflow_state, 190), material_actions == 4);
-    retry_unload(91);
+    start_move(unload_filament, 91, -1);
     workflow_set_temp_cb(NULL);
     EXPECT_MOTION(workflow_load_cb(NULL), material_actions == 5);
     EXPECT_MOTION(report_operation(91, DENEB_MANUAL_COMPLETE), !strcmp(shown_status, "material.replace"));
@@ -463,7 +462,7 @@ static void test_material_load_end(bool early, bool stop_too_late)
     SAMPLE_PAIR(nozzle_holds_other, true, hotter_target, 190);
     material_loads = 0;
     uint64_t operation = 60 + early + 2 * stop_too_late;
-    start_load(operation);
+    start_move(load_filament, operation, 0);
     unsigned before = material_actions;
     /* A phase that belongs to an earlier operation starts nothing here. */
     observe_operation(operation - 1, DENEB_MANUAL_RUNNING);
@@ -554,9 +553,9 @@ static void test_material_paused(void)
     assert(!material_actions);
 
     EXPECT_MOTION(heat_in_pause(100), material_actions == 1);
-    EXPECT_MOTION(retry_unload(101), material_actions == 2);
+    EXPECT_MOTION(start_move(unload_filament, 101, -1), material_actions == 2);
     EXPECT_MOTION(INPUT_STEP(observed.manual_id, 101, workflow_update()), !strcmp(shown_status, "material.replace"));
-    start_load(102);
+    start_move(load_filament, 102, 0);
     SAMPLE_FIELDS(observed, manual_id, 102, nozzle_temp_set, 0);
     material_loads = 0;
     nozzle_holds_other = true;
@@ -592,7 +591,7 @@ static void load_in_pause(uint64_t heat, uint64_t load)
 {
     pause_print();
     heat_in_pause(heat);
-    start_load(load);
+    start_move(load_filament, load, 0);
 }
 
 static void test_material_leave_paused(void)
@@ -639,9 +638,7 @@ static void test_material_pause_ended(void)
 static void start_running_unload(uint64_t operation)
 {
     material_start(true);
-    admitted_operation = operation;
-    expected_material = "unload"; /* a load ends with the nozzle off */
-    start_move(workflow_unload_cb, DENEB_MATERIAL_WORKFLOW_OP_UNLOAD);
+    start_move(unload_filament, operation, 0); /* a load ends with the nozzle off */
     EXPECT_MOTION(report_operation(admitted_operation, DENEB_MANUAL_RUNNING), workflow_state.moving);
     expected_material = "cool";
     sent_gcode[0] = '\0';
@@ -649,11 +646,8 @@ static void start_running_unload(uint64_t operation)
 
 static void test_material_ack_requires_token(void)
 {
-    FOR_FIXTURE_ROWS(i, moves, (const struct {
-        const char *action; lv_event_cb_t tap; deneb_material_workflow_op_t steps;
-    }),
-        {"load", workflow_load_cb, DENEB_MATERIAL_WORKFLOW_OP_LOAD},
-        {"unload", workflow_unload_cb, DENEB_MATERIAL_WORKFLOW_OP_UNLOAD},
+    FOR_FIXTURE_ROWS(i, moves, (const material_tap_t),
+        load_filament, unload_filament,
         {"feed", workflow_load_cb, DENEB_MATERIAL_WORKFLOW_OP_NONE},
         {"retract", workflow_unload_cb, DENEB_MATERIAL_WORKFLOW_OP_NONE}) {
         material_start(true);

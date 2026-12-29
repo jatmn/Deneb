@@ -318,15 +318,13 @@ static const screen_ops_t screen_file_refusal = {
 };
 
 #ifdef BACKEND_COMM_STUB
-static lv_obj_t *warning_example(void)
+static void warning_example(void)
 {
-    lv_obj_t *page = create_warning();
     lv_label_set_text(warning_text, "T1 on line 12: outside the reviewed command set; "
                                      "2 lines outside the reviewed command set");
-    return page;
 }
 
-SCREEN_EXAMPLE(job_warning, "status.job_warning", warning_example, NULL, true);
+SCREEN_VARIANT(job_warning, "status.job_warning", show_sample(create_warning(), warning_example), NULL, true);
 
 /* Display the same widgets without submitting an acknowledgement. */
 static lv_obj_t *refusal_example(bool answered, int result)

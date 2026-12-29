@@ -6,13 +6,11 @@
 #define FAKE_EMPTY_QUEUE
 #include "fake_connect.h"
 
-static fake_connect_t f;
-static deneb_print_service_t svc;
 
 /* As main() starts it, with a controller that has counted this far. */
 static void start(unsigned next, double nozzle, double bed)
 {
-    fake_start(&f, &svc);
+    fake_start();
     SAMPLE_FIELDS(f, next, next, target[FAKE_NOZZLE], nozzle);
     DRIVE_VALUE(f.target[FAKE_BED], bed, fake_heat(&f)); /* a cold one stays at room temperature */
     SAMPLE_FIELDS(svc, startup_heat_off, true, flow.unsynced, 1);
@@ -87,7 +85,7 @@ static void wait_off(long long limit)
     long long began = fake_now_ms;
     while (svc.startup_heat_off) {
         EXPECT_AFTER(check_refused(), !svc.status.fault && svc.status.state != DENEB_PRINT_STATE_ERROR);
-        EXPECT_TRANSITION(fake_now_ms - began < limit, fake_turn(&f, &svc, 10), looks_ready() == !svc.startup_heat_off);
+        EXPECT_TRANSITION(fake_now_ms - began < limit, fake_turn(10), looks_ready() == !svc.startup_heat_off);
     }
     assert(!f.target[FAKE_NOZZLE] && !f.target[FAKE_BED]);
     assert(!svc.status.head_t_set && !svc.status.bed_t_set && !svc.status.heat_off_id);
@@ -101,16 +99,16 @@ static void check_ready_and_stop(void)
 {
     char reply[256];
     size_t from = f.count;
-    DRIVE_VALUE(f.current[FAKE_NOZZLE], f.current[FAKE_BED] = 24, RUN_STEPS(150, fake_turn(&f, &svc, 10)));
+    DRIVE_VALUE(f.current[FAKE_NOZZLE], f.current[FAKE_BED] = 24, RUN_STEPS(150, fake_turn(10)));
     EXPECT_TABLE(i, questions, !IPC_REPLY(&svc, questions[i], reply));
     EXPECT_FLAG(f.count == from && svc.status.state == DENEB_PRINT_STATE_IDLE, true, !svc.startup_status_probe_pending);
-    CHECK_THEN(!IPC_REPLY(&svc, "GCODE<[\"M104 S180\"]", reply), RUN_STEPS(1000, fake_turn(&f, &svc, 10)));
+    CHECK_THEN(!IPC_REPLY(&svc, "GCODE<[\"M104 S180\"]", reply), RUN_STEPS(1000, fake_turn(10)));
     assert(f.target[FAKE_NOZZLE] == 180 && fake_find(&f, from, "M104 S0") == f.count);
     assert(svc.status.state == DENEB_PRINT_STATE_MANUAL_HEATING && !svc.status.fault);
     /* Stop ends the heating, but not in place of another print. */
     EXPECT_REFUSED(&svc, stops[1], reply, reply_result(reply) == DENEB_COMMAND_STALE);
     EXPECT_FLAG(!IPC_REPLY(&svc, stops[0], reply) && svc.abort_cleanup_pending, true, !reply_result(reply));
-    fake_stop(&f, &svc);
+    fake_stop();
 }
 
 /* Include the numbers reused by the first packets and the wrap boundary. */
@@ -179,11 +177,11 @@ static void test_loss_at_the_limit(void)
         f.lost = 1000;
         while (svc.heat_off.tries < DENEB_FLOW_RESEND_ATTEMPT_LIMIT ||
                fake_now_ms + 10 - svc.heat_off.tried_ms < 3000)
-            fake_turn(&f, &svc, 10);
+            fake_turn(10);
         svc.last_status_probe_ms = 0; /* the next request is due now */
         f.bad = bad[i / 2];
         f.lost = i % 2 ? 0 : 1;
-        EXPECT_INPUT(f.unheard, i % 2, fake_turn(&f, &svc, 10), !svc.heat_off.tries && f.target[FAKE_NOZZLE] == 210);
+        EXPECT_INPUT(f.unheard, i % 2, fake_turn(10), !svc.heat_off.tries && f.target[FAKE_NOZZLE] == 210);
         wait_off(20000);
         check_ready_and_stop();
     }
@@ -196,7 +194,7 @@ static void test_silent_controller(void)
     start(37, 210, 60);
     f.down_until = fake_now_ms + 2400 * 1000;
     for (int i = 0; i < 2400; ++i) {
-        EXPECT_AFTER(fake_turn(&f, &svc, 1000), svc.startup_heat_off && svc.status.state == DENEB_PRINT_STATE_IDLE);
+        EXPECT_AFTER(fake_turn(1000), svc.startup_heat_off && svc.status.state == DENEB_PRINT_STATE_IDLE);
         check_refused();
     }
     wait_off(10000);
@@ -204,10 +202,10 @@ static void test_silent_controller(void)
 
     /* Without a link nothing is sent and nothing is accepted. */
     start(37, 210, 60);
-    DRIVE_VALUE(svc.serial_ready, 0, RUN_STEPS(100, fake_turn(&f, &svc, 250)));
+    DRIVE_VALUE(svc.serial_ready, 0, RUN_STEPS(100, fake_turn(250)));
     EXPECT_AFTER(check_refused(), !svc.flow.sent_count && svc.startup_heat_off);
     DRIVE_VALUE(svc.serial_ready, 1, wait_off(5000));
-    fake_stop(&f, &svc);
+    fake_stop();
 }
 
 /* A controller fault keeps its own shutdown. The start is not confirmed. */
@@ -215,11 +213,11 @@ static void test_fault(void)
 {
     static const char fault[] = "Error:Thermal runaway\n";
     EXPECT_AFTER(start(0, 210, 60), write(f.fd, fault, sizeof(fault) - 1) == sizeof(fault) - 1);
-    EXPECT_AFTER(RUN_STEPS(100, fake_turn(&f, &svc, 10)), svc.status.fault && svc.startup_heat_off);
+    EXPECT_AFTER(RUN_STEPS(100, fake_turn(10)), svc.status.fault && svc.startup_heat_off);
     assert(!f.target[FAKE_NOZZLE] && !f.target[FAKE_BED]);
     FIXTURE_OUTPUT(char reply[256], IPC_REPLY(&svc, "GCODE<[\"M104 S200\"]", reply) < 0);
     EXPECT_RESULT(IPC_REPLY(&svc, "ABORT<{}", reply), 0, strstr(reply, "controller recovery required"));
-    fake_stop(&f, &svc);
+    fake_stop();
 }
 
 int main(void)

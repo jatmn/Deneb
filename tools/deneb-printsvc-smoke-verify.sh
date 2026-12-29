@@ -121,35 +121,38 @@ reject_pattern() {
     if grep -Eq "$1" "$SUMMARY"; then
         fail "$2"
     else
-        pass "$2"
+        pass "${3:-$2}"
     fi
 }
 
-require_completion_runtime_evidence() {
-    if grep -Eq ' phase=status-complete-job-running .*rc=0 .*status=printing' "$SUMMARY"; then
-        if requires --stock; then
-            pass "stock completion job-running status evidence captured"
-            return
-        fi
-        if grep -Eq ' phase=printer-complete-job-running .*rc=0 .*body=.*native_active:true.*native_stop_allowed:true' "$SUMMARY"; then
-            pass "completion job-running status/stop evidence captured"
-            return
-        fi
+# An idle snapshot proves completion only if the job finished immediately.
+# Only native evidence needs a matching pair of active and stop flags.
+completion_snapshot() {
+    grep -Eq " phase=status-complete-job-running .*rc=0 .*status=$1" "$SUMMARY" || return 1
+    if [ "$1" = idle ]; then
+        grep -Eq ' phase=job-completion-wait .*elapsed=0 .*rc=0' "$SUMMARY" || return 1
     fi
-
-    if grep -Eq ' phase=status-complete-job-running .*rc=0 .*status=idle' "$SUMMARY" &&
-       grep -Eq ' phase=job-completion-wait .*elapsed=0 .*rc=0' "$SUMMARY"; then
-        if requires --stock; then
-            pass "stock completion finished before delayed running snapshot"
-            return
-        fi
-        if grep -Eq ' phase=printer-complete-job-running .*rc=0 .*body=.*native_active:false.*native_stop_allowed:false' "$SUMMARY"; then
-            pass "completion finished before delayed running snapshot"
-            return
-        fi
+    if requires --stock; then
+        pass "stock $3"
+    else
+        grep -Eq " phase=printer-complete-job-running .*rc=0 .*body=.*native_active:$2.*native_stop_allowed:$2" "$SUMMARY" || return 1
+        pass "${4:-$3}"
     fi
+}
 
-    fail "completion runtime evidence is neither active-running nor fast-completed"
+require_resource_sample() {
+    require_pattern "sample=$1 .*mem_total_kb=" "$1 memory sample present"
+    require_pattern "sample=$1 .*uptime_seconds=" "$1 uptime sample present"
+    require_pattern "sample=$1 .*cpu_total_jiffies=" "$1 CPU sample present"
+    require_pattern "sample=$1 .*load1=" "$1 load sample present"
+}
+
+require_motion_action() {
+    require_pattern " phase=$1-safety .*kind=physical .*$2 .*rc=0" "$1 physical safety plan present"
+    require_pattern " phase=$3 .*rc=0" "$4 passed"
+    require_pattern " snapshot=$1" "$1 snapshot present"
+    require_pattern " phase=status-$1 .*rc=0 .*status=" "$1 status query passed"
+    require_pattern " phase=printer-$1 .*rc=0 .*body=" "$1 printer root query passed"
 }
 
 require_job_snapshot() {
@@ -202,16 +205,9 @@ else
 fi
 require_pattern ' phase=status-initial .*rc=0 .*status=' "initial status query passed with body"
 require_pattern ' phase=printer-initial .*rc=0 .*body=' "initial printer root query passed with body"
-require_pattern 'sample=initial .*mem_total_kb=' "initial memory sample present"
-require_pattern 'sample=initial .*uptime_seconds=' "initial uptime sample present"
-require_pattern 'sample=initial .*cpu_total_jiffies=' "initial CPU sample present"
-require_pattern 'sample=initial .*load1=' "initial load sample present"
+require_resource_sample initial
 
-if grep -Eq ' phase=[^ ]+ .*rc=[1-9][0-9]*' "$SUMMARY"; then
-    fail "one or more recorded phases failed"
-else
-    pass "no recorded phase failures"
-fi
+reject_pattern ' phase=[^ ]+ .*rc=[1-9][0-9]*' "one or more recorded phases failed" "no recorded phase failures"
 
 if requires --native; then
     require_pattern ' phase=native-route-enabled ' "native route enabled"
@@ -243,19 +239,11 @@ if requires --heat; then
 fi
 
 if requires --motion; then
-    require_pattern ' phase=motion-safety .*kind=physical .*axes=Z .*required_home=Z .*travel=z_home_to_max_only .*rc=0' "motion physical safety plan present"
-    require_pattern ' phase=z-home .*rc=0' "Z-home command passed"
-    require_pattern ' snapshot=motion' "motion snapshot present"
-    require_pattern ' phase=status-motion .*rc=0 .*status=' "motion status query passed"
-    require_pattern ' phase=printer-motion .*rc=0 .*body=' "motion printer root query passed"
+    require_motion_action motion 'axes=Z .*required_home=Z .*travel=z_home_to_max_only' z-home 'Z-home command'
 fi
 
 if requires --macro; then
-    require_pattern ' phase=macro-safety .*kind=physical .*axes=(XYZ|Z) .*required_home=(XYZ|Z) .*rc=0' "macro physical safety plan present"
-    require_pattern ' phase=macro-(home|bed_up|bed_down) .*rc=0' "macro-backed action passed"
-    require_pattern ' snapshot=macro' "macro snapshot present"
-    require_pattern ' phase=status-macro .*rc=0 .*status=' "macro status query passed"
-    require_pattern ' phase=printer-macro .*rc=0 .*body=' "macro printer root query passed"
+    require_motion_action macro 'axes=(XYZ|Z) .*required_home=(XYZ|Z)' 'macro-(home|bed_up|bed_down)' 'macro-backed action'
 fi
 
 if requires --local-job; then
@@ -309,10 +297,7 @@ if requires --firmware-proof; then
 fi
 
 if requires --resources; then
-    require_pattern 'sample=final .*mem_total_kb=' "final memory sample present"
-    require_pattern 'sample=final .*uptime_seconds=' "final uptime sample present"
-    require_pattern 'sample=final .*cpu_total_jiffies=' "final CPU sample present"
-    require_pattern 'sample=final .*load1=' "final load sample present"
+    require_resource_sample final
     require_pattern 'sample=initial pid=[0-9]+ .*vmrss_kb=' "initial process RSS sample present"
     require_pattern 'sample=final pid=[0-9]+ .*vmrss_kb=' "final process RSS sample present"
     if requires --native; then
@@ -370,7 +355,10 @@ if requires --complete-job; then
     require_pattern ' phase=complete-job-fixture-check .*rc=0 .*reason=progress_command' "completion fixture passed non-dwell check"
     require_pattern ' phase=complete-job-start .*rc=0' "completion job start passed"
     require_pattern ' snapshot=complete-job-running' "completion job-running snapshot present"
-    require_completion_runtime_evidence
+    completion_snapshot printing true "completion job-running status evidence captured" \
+        "completion job-running status/stop evidence captured" ||
+        completion_snapshot idle false "completion finished before delayed running snapshot" ||
+        fail "completion runtime evidence is neither active-running nor fast-completed"
     require_pattern ' phase=job-completion-wait .*rc=0' "completion wait observed inactive job"
     require_pattern ' phase=job-throughput .*bytes=[1-9][0-9]* .*elapsed_seconds=[1-9][0-9]* .*bytes_per_second=[1-9][0-9]* .*rc=0' "completion throughput sample present"
     require_pattern ' phase=complete-job-position .*running_z=[0-9][0-9.]* .*final_z=[0-9][0-9.]* .*delta_z=[1-9][0-9.]* .*rc=0' "completion job moved after running snapshot"

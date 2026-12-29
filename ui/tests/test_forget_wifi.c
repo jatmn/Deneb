@@ -74,12 +74,8 @@ static void await_result(const char *key)
     EXPECT_AFTER(STEP_WHILE(100, !visible_label(done), tick_after_worker(10000, 210)), visible_label(done));
 }
 
-static void wait_ms(int ms)
-{
-    for (; ms > 0; ms -= 100) {
-        advance_ui(100);
-    }
-}
+FIXTURE_ACTION(void wait_ms(int ms), ms > 0 && ms % 100 == 0,
+    RUN_STEPS(ms / 100, advance_ui(100)))
 
 /* The address comes a few seconds after the change, and a lost one goes. When
  * an address is missing, also one that is a part of another, the page asks
@@ -95,9 +91,8 @@ static void check_followed(void)
     wire = "192.0.2.10";
     EXPECT_SCREEN(INPUT_STEP(fail, true, wait_ms(2000)), visible_label(none) && !fail);
     EXPECT_SCREEN(wait_ms(2000), visible_label("192.0.2.10 (DHCP)"));
-    static const char *const parts[] = { "192.0.2.1", "92.0.2.10" };
-    for (int i = 0; i < 2; i++) {
-        unseen = parts[i];
+    FOR_EACH_TEXT(part, "192.0.2.1", "92.0.2.10") {
+        unseen = part;
         wait_ms(2000);
         EXPECT_SCREEN(INPUT_STEP(reads, uci_reads, wait_ms(2000)), uci_reads > reads);
     }
@@ -240,7 +235,8 @@ static void check_time_sync_examples(void)
         EXPECT_FLAG(power && lv_obj_is_checked(power) == !ethernet, true, lv_obj_is_disabled(power) == ethernet);
         /* The capture is taken without waiting: the knob must not be moving. */
         assert(!lv_anim_get(power, NULL));
-        assert(!find_label(root, locale_get("network.disconnect_wifi")) == ethernet);
+        bool can_forget = find_label(root, locale_get("network.disconnect_wifi")) != NULL;
+        assert(can_forget == !ethernet);
         /* The warning stays inside the scrolled page, below the header. */
         lv_obj_t *warning = find_label(root, locale_get(ethernet ? "network.eth_ntp_restart_failed" :
                                                                    "network.wifi_ntp_restart_failed"));
