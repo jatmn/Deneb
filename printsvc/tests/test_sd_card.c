@@ -453,8 +453,8 @@ static void check_inventory(void)
     expect_unavailable(&background);
     put(SD_SYS "/device/type", "SD\n");
     CHECK_THEN(prepare_with_field(SD_SYS "/size", "7812499\n") == DENEB_SD_TOO_SMALL, expect_unavailable(&background));
-    assert(prepare_with_field(SD_SYS "/size", "7812500x\n") == DENEB_SD_UNKNOWN);
-    assert(prepare_with_field(SD_SYS "/size", "18446744073709551616\n") == DENEB_SD_UNKNOWN);
+    EXPECT_EACH_TEXT(size, prepare_with_field(SD_SYS "/size", size) == DENEB_SD_UNKNOWN,
+                     "7812500x\n", "18446744073709551616\n");
     EXPECT_AFTER(put(SD_SYS "/size", "7812500\n"), prepare_with_cid('0') == DENEB_SD_UNKNOWN);
     EXPECT_RESULT(prepare_with_cid('g'), DENEB_SD_UNKNOWN, prepare_with_cid('a') == DENEB_SD_NO_VOLUME);
     expect_unavailable(&background);
@@ -999,8 +999,7 @@ static void check_mount(void)
     VARY_FIELD(put, P2 "/size", "5713299", "5713300", rejected_split());
     VARY_FIELD(put, SD_DEVICE, "DENEBSD!", "DENEBSD1", rejected_split());
     EXPECT_OVERRIDE(fat_only, true, false, rejected_split());
-    put("./volume2/deneb-logs/keep", "never cover");
-    assert(rejected_split());
+    EXPECT_AFTER(put("./volume2/deneb-logs/keep", "never cover"), rejected_split());
     EXPECT_RESULT(unlink("./volume2/deneb-logs/keep"), 0, deneb_sd_prepare() == DENEB_SD_READY && logs);
 }
 
@@ -1521,8 +1520,7 @@ static void check_confirmed_format(void)
     uint64_t token = deneb_sd_format_offer(&layout);
     EXPECT_FLAG(token && layout.data_sectors == 5713300, true, deneb_sd_format(token, -1) == DENEB_SD_UNKNOWN);
     FIXTURE_RESULT(int lock, deneb_sd_format_lock(), lock >= 0 && deneb_sd_format(token, lock) == DENEB_SD_UNKNOWN); /* consumed */
-    assert(!close(lock));
-    assert(!model.calls && !access(SD_DATA "/owner.gcode", F_OK));
+    AFTER_OK(close(lock), !model.calls && !access(SD_DATA "/owner.gcode", F_OK));
 
     /* Another descriptor holds the lock, shared or exclusive. */
     token = deneb_sd_format_offer(&layout);

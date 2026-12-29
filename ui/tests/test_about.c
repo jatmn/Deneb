@@ -57,8 +57,7 @@ static void check_id(const char *id, bool expect_code)
     }
     lv_obj_t *cert = child_at(card, -1);
     lv_obj_scroll_to_view_recursive(cert, LV_ANIM_OFF);
-    assert(lv_obj_is_visible(cert) && strstr(lv_label_get_text(cert), "R-R-UVB-2PC"));
-    destroy_page(&screen_about, page);
+    CHECK_THEN(lv_obj_is_visible(cert) && strstr(lv_label_get_text(cert), "R-R-UVB-2PC"), destroy_page(&screen_about, page));
 }
 
 static void check(const char *content, const char *prefix)
@@ -90,9 +89,8 @@ static void check(const char *content, const char *prefix)
 /* One line in every shipped language says where to read the notices. */
 static void check_notices(const char *catalogs)
 {
-    static const char *const languages[] = {"en", "nl", "de", "fr", "zh-Hans", "en-pirate", "en-1337"};
     assert(!symlink(catalogs, "locales"));
-    for (size_t i = 0; i < sizeof(languages) / sizeof(*languages); ++i) {
+    FOR_FIXTURE_ROWS(i, languages, (static const char *const), "en", "nl", "de", "fr", "zh-Hans", "en-pirate", "en-1337") {
         assert(!locale_set(languages[i]));
         /* A catalog that did not load would show English here. */
         assert(!i == !strcmp(locale_get("about.description"), locale_english("about.description")));

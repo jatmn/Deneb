@@ -436,8 +436,7 @@ int main(void)
     /* Even with storage ready, the status-only build cannot serve history. */
     http_response_t response = {0};
     storage = DENEB_SD_READY;
-    api_deneb_print_jobs_get(&(http_request_t){0}, &response);
-    assert(response.status_code == 403);
+    EXPECT_AFTER(api_deneb_print_jobs_get(&(http_request_t){0}, &response), response.status_code == 403);
     free(response.body);
 #endif
     storage = DENEB_SD_MISSING;
@@ -467,8 +466,7 @@ int main(void)
     /* Printing a saved file again never accepts a first card either. */
     const http_request_t reprint = {.method = "POST", .path = "/api/v1/deneb/admin/reprint"};
     unsigned before = ready_attempts;
-    assert(start_upload(-1, &reprint, NULL, 0) == -2);
-    assert(!enroll_attempts && ready_attempts == before + 1);
+    EXPECT_RESULT(start_upload(-1, &reprint, NULL, 0), -2, !enroll_attempts && ready_attempts == before + 1);
     /* Refuse on headers, before a partial Web upload enrolls or leases a card. */
     EXPECT_INPUT(storage, DENEB_SD_READY, start(pair), !enroll_attempts && !find_upload(pair[0]));
     expect_status(pair[1], "403 Forbidden");

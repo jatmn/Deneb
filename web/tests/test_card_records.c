@@ -174,8 +174,7 @@ static void history_tests(const deneb_print_history_entry_t *entry)
         !strcmp(out, "[]") && out[sizeof("[]")] == 'x');
     /* The process stopped after quarantining the old file. Neither
      * that file nor the unpublished replacement may be consumed. */
-    assert(!READ_HISTORY(out));
-    put_text(CORRUPT "000000000000003f", "wx", "old history");
+    CHECK_THEN(!READ_HISTORY(out), put_text(CORRUPT "000000000000003f", "wx", "old history"));
     put_text(STAGE "000000000000003f.tmp", "wx", "partial");
     EXPECT_TEXT_RESULT(out, DENEB_HISTORY_BLOCKED, "[]", READ_HISTORY(out));
     EXPECT_NEGATIVE(append_history(NORMAL, entry), fixture_missing(HISTORY));
@@ -473,8 +472,7 @@ int main(void)
     EXPECT_TRANSITION(access(HISTORY ".tmp", F_OK) && save_profile(2), READ_HISTORY(out), !strcmp(out, "[]") && !readers);
     DRIVE_VALUE(removed, false, READ_HISTORY(out));
     assert(strstr(out, "first.gcode") && !strstr(out, "next.gcode"));
-    assert(strstr(out, "\"started_at\":\"1970-01-01T00:00:01Z\""));
-    assert(strstr(out, "\"finished_at\":\"1970-01-01T00:01:01Z\""));
+    EXPECT_FRAGMENTS(out, "\"started_at\":\"1970-01-01T00:00:01Z\"", "\"finished_at\":\"1970-01-01T00:01:01Z\"");
     check_file(RECORD, "{\"guid\":\"" GUID "\",\"version\":1}");
     assert(!append_history(NORMAL, &entry));
     CHECK_FD_CASES(profile_version_tests, profile_quota_tests, profile_label_tests, profile_settings_tests);

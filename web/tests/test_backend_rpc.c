@@ -695,8 +695,7 @@ static void test_worst_case_status_event(struct status_stream *s)
     }
     CHECK_THEN(!status_fields_changed(&state), event = event_payload(raw, serialize_status_event(raw)));
     expect_string(event, "error_detail", sizeof(state.error_detail), state.error_detail);
-    assert(strstr(event, "\"error_advice\":\"other\"},"));
-    backend_zmq_get_printer_status_response(&response);
+    CHECK_THEN(strstr(event, "\"error_advice\":\"other\"},"), backend_zmq_get_printer_status_response(&response));
     response.profile.material_guid = DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID;
     render_root(&response, s->rest);
     CHECK_THEN(strstr(s->rest, "\"job_run\":\"18446744073709551615\","), state = saved);
@@ -837,8 +836,7 @@ static void test_cluster_faults(void *pub)
         assert(deneb_print_is_job_uuid(fault->uuid) && strcmp(fault->uuid, previous));
         assert(*fault->timestamp && !fault->timestamp[strspn(fault->timestamp, "0123456789")]);
         memcpy(previous, fault->uuid, sizeof(previous));
-        publish_until(pub, frame, DENEB_MANUAL_NONE);
-        assert(!strcmp(backend_zmq_get_cluster_fault()->uuid, previous));
+        EXPECT_AFTER(publish_until(pub, frame, DENEB_MANUAL_NONE), !strcmp(backend_zmq_get_cluster_fault()->uuid, previous));
     }
     /* No intervening cluster GET is needed to observe a recovery. */
     EXPECT_AFTER(publish_manual_until(pub, DENEB_MANUAL_NONE), !backend_zmq_get_cluster_fault());
@@ -1143,10 +1141,8 @@ int main(void)
      * repeat must not consume the second reply, but the later Stop must. */
     deneb_print_stop_guard_init(&stop_guard, STOP_INFLIGHT_MS);
     state.is_printing = true;
-    fixture_format(state.uuid, UPLOAD_UUID);
-    assert(deneb_status_state_has_print_context(&state));
-    assert(backend_zmq_stop_print(state.uuid) == 0);
-    assert(backend_zmq_stop_print(NULL) == 0);
+    EXPECT_AFTER(fixture_format(state.uuid, UPLOAD_UUID), deneb_status_state_has_print_context(&state));
+    EXPECT_RESULT(backend_zmq_stop_print(state.uuid), 0, backend_zmq_stop_print(NULL) == 0);
     stop_guard.last_stop_ms -= STOP_INFLIGHT_MS;
     EXPECT_RESULT(backend_zmq_stop_print(state.uuid), DENEB_COMMAND_STALE, !stop_guard.in_flight);
     /* If nothing was stopped, the next Stop asks the service again. */
@@ -1182,8 +1178,7 @@ int main(void)
     EXPECT_AFTER(server = zmq_socket(zmq_ctx, ZMQ_REP), server && zmq_bind(server, backend_route.command_url) == 0);
     FIXTURE_CLOCK(start, CLOCK_MONOTONIC);
 #ifdef TEST_WEB_BACKEND
-    assert(create_rpc_socket() == 0);
-    assert(backend_zmq_send_macro("home") == DENEB_COMMAND_UNCONFIRMED);
+    EXPECT_RESULT(create_rpc_socket(), 0, backend_zmq_send_macro("home") == DENEB_COMMAND_UNCONFIRMED);
     close_rpc_socket();
 #else
     EXPECT_RESULT(backend_send_macro("home"), DENEB_COMMAND_UNCONFIRMED, rpc_socket == NULL);

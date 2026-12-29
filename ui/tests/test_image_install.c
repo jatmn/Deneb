@@ -758,8 +758,7 @@ static void check_disabled(void)
         }
         leave_installer();
     }
-    assert(prepare_choice(index_of("omega2.bin")) == IMAGE_INSTALL_STOCK);
-    assert(warning_color(ui.text, UI_COLOR_DANGER));
+    EXPECT_RESULT(prepare_choice(index_of("omega2.bin")), IMAGE_INSTALL_STOCK, warning_color(ui.text, UI_COLOR_DANGER));
     CHECK_THEN(lv_obj_is_disabled(ui.confirm), send_click(ui.confirm));
     EXPECT_AND_POP(leave_installer(), sysupgrade_calls() == 0);
 }

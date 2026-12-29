@@ -826,8 +826,7 @@ static void check_admission(void)
     /* The host's immediate cleanup reports the same cause. Starting a new
      * job clears it, and an operator Stop must not bring it back. */
     EXPECT_AFTER(fixture(1), accepted(job) && deneb_print_service_poll_job(&svc) >= 0);
-    lose_write_protection(false);
-    assert(!svc.abort_cleanup_pending && svc.status.state == DENEB_PRINT_STATE_IDLE);
+    EXPECT_AFTER(lose_write_protection(false), !svc.abort_cleanup_pending && svc.status.state == DENEB_PRINT_STATE_IDLE);
     assert(svc.status.error.code == DENEB_ERROR_JOB_UNREADABLE);
     assert(accepted(job) && svc.status.error.code == DENEB_ERROR_NONE);
     assert(svc.job_active && svc.status.state == DENEB_PRINT_STATE_PREPARING);

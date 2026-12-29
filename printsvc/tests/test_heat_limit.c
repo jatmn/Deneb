@@ -66,8 +66,7 @@ FIXTURE_SEQUENCE(void expect_reason(const char *key, const char *category, const
     /* The reason stays until the operator has looked at the plate. */
     char clear[64];
     assert(seen.plate_id && !deneb_status_state_print_start_allowed(&seen));
-    fake_send_ok(fixture_format(clear, "PLATE_CLEAR<{\"id\":\"%" PRIu64 "\"}", seen.plate_id));
-    assert(!*report());
+    EXPECT_AFTER(fake_send_ok(fixture_format(clear, "PLATE_CLEAR<{\"id\":\"%" PRIu64 "\"}", seen.plate_id)), !*report());
     assert(!seen.has_error && deneb_status_state_print_start_allowed(&seen) &&
            deneb_status_state_heater_allowed(&seen));
     stop())

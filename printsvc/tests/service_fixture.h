@@ -46,8 +46,7 @@ typedef char fake_command_t[FAKE_MAX_PAYLOAD + 1];
  * The flow parser sees a bare packet, the serial peer terminates the line. */
 static inline void format_sync_packet(char code, uint8_t seq, uint8_t space, char out[static 8])
 {
-    assert(out && code);
-    assert(snprintf(out, 8, "%c%02X%02X", code, seq, space) == 5);
+    EXPECT_GIVEN(out && code, snprintf(out, 8, "%c%02X%02X", code, seq, space) == 5);
     assert(snprintf(out + 5, 3, "%02X", deneb_crc8((const uint8_t *)out, 5)) == 2);
 }
 

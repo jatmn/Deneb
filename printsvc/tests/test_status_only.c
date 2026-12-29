@@ -51,8 +51,7 @@ static void test_reconnect(void)
     deneb_status_monitor_t monitor = {0};
     EXPECT_AFTER(deneb_print_service_init(&svc), deneb_status_monitor_poll(&monitor, &svc, 0, false));
     expect_offline(&svc);
-    const int deadlines[] = {1000, 3000, 7000, 15000, 23000};
-    for (unsigned i = 0; i < sizeof(deadlines) / sizeof(deadlines[0]); i++) {
+    FOR_FIXTURE_ROWS(i, deadlines, (const int), 1000, 3000, 7000, 15000, 23000) {
         EXPECT_MONITOR(&monitor, &svc, deadlines[i] - 1, false, opens == i + 1);
         if (i + 1 == sizeof(deadlines) / sizeof(deadlines[0]))
             break;

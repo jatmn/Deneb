@@ -559,8 +559,7 @@ static void check_usb_review(void)
     add_entry("usb/gone.gcode");
     struct scan_info skipped;
     assert(scan_print_files("usb", "", file_entries, atomic_load(&mount_id), MAX_FILES, &skipped) < 0);
-    assert(fixture_missing("usb/gone.gcode"));
-    add_entry("usb/gone.gcode");
+    CHECK_THEN(fixture_missing("usb/gone.gcode"), add_entry("usb/gone.gcode"));
     EXPECT_SCAN(refresh, fixture_missing("usb/gone.gcode"));
     assert(rejected_listing());
     EXPECT_SCAN(refresh, job_listed());

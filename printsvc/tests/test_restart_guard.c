@@ -103,9 +103,8 @@ int main(void)
     EXPECT_AFTER(reply_to_probe(cold, true), !ready());
     sample(cold, true);
     FIXTURE_RESULT(int lock, deneb_background_action_exclusive(DENEB_MAINTENANCE_LOCK), lock >= 0 && ready());
-    assert(send_frame("GCODE<[\"G28\"]", "maintenance active"));
-    assert(send_frame("MACRO<{\"macro\":\"init.gcode\"}", "maintenance active"));
-    assert(send_frame("JOB<{\"file\":\"part.gcode\"}", "maintenance active"));
+    EXPECT_EACH_TEXT(frame, send_frame(frame, "maintenance active"),
+                     "GCODE<[\"G28\"]", "MACRO<{\"macro\":\"init.gcode\"}", "JOB<{\"file\":\"part.gcode\"}");
     EXPECT_FLAG(send_frame("ABORT<{}", "no active print"), true, !deneb_background_action_seal(lock));
     CLOSE_FIXTURE_FDS(lock); /* Even losing the maintenance owner cannot admit new work. */
     assert(deneb_background_action_exclusive(DENEB_MAINTENANCE_LOCK) < 0);

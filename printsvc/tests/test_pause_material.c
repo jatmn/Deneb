@@ -621,8 +621,7 @@ static void test_service_restart(void)
         size_t from = f.count;
 #ifndef DENEB_IMAGE_STORAGE
         /* The change has left the record, so the owner hears about the print. */
-        settle_record();
-        assert(svc.status.print_interrupted && !strcmp(svc.record.interrupted.uuid, UUID));
+        EXPECT_AFTER(settle_record(), svc.status.print_interrupted && !strcmp(svc.record.interrupted.uuid, UUID));
         assert(!strcmp(svc.record.interrupted.file, path));
         assert(!unlink(DENEB_PRINT_RECORD_INTERRUPTED) && !unlink(DENEB_HISTORY_NAME));
 #endif

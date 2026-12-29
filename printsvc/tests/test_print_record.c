@@ -460,8 +460,7 @@ static void test_slow_recovery(void)
         deneb_status_init(&status);
         EXPECT_AFTER(deneb_print_record_tracker_poll(&t, &status, 2000, 1700001001), t.pass && !t.moved && !t.tracking);
         end_slow_card();
-        settle_record(&t, &status, 3000, 1700001002, true);
-        assert(t.moved && !exists(DENEB_PRINT_RECORD_ACTIVE));
+        EXPECT_AFTER(settle_record(&t, &status, 3000, 1700001002, true), t.moved && !exists(DENEB_PRINT_RECORD_ACTIVE));
         assert(t.history_pending == refused && exists(DENEB_PRINT_RECORD_INTERRUPTED) == refused);
         REQUIRE_BEFORE_IF(refused, !rmdir(DENEB_HISTORY_NAME), settle(&t, &status, t.history_next_ms, 1700001020));
         assert(!t.notice && !t.history_pending && !t.dismiss_pending);

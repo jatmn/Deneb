@@ -30,8 +30,7 @@ int main(int argc, char **argv)
             assert(pwrite(fd, &record, sizeof(record), 0) == sizeof(record));
             for (int poll = 0; poll < 2; poll++) {
                 EXPECT_AFTER(lv_tick_inc(60000), lv_display_get_inactive_time(lv_display_get_default()) >= 60000);
-                screen_mgr_update_transfer(true);
-                assert(lv_display_get_inactive_time(lv_display_get_default()) == 0);
+                EXPECT_AFTER(screen_mgr_update_transfer(true), lv_display_get_inactive_time(lv_display_get_default()) == 0);
             }
             EXPECT_AFTER(lv_refr_now(NULL), strstr(lv_label_get_text(title), locale_get("digital_factory.title")));
             const char *message = locale_get(keys[state]);

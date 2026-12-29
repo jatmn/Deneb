@@ -138,8 +138,7 @@ int main(void)
     assert(snprintf(status_event, sizeof(status_event), "data: {\"filename\":\"%1100s\"}\n\n", "changed") > 1056);
 
     for (int i = 0; i <= MAX_SSE_CLIENTS; ++i) {
-        assert(socketpair(AF_UNIX, SOCK_STREAM, 0, peers[i]) == 0);
-        assert(watch_fd(peers[i][0]) == 0);
+        EXPECT_RESULT(socketpair(AF_UNIX, SOCK_STREAM, 0, peers[i]), 0, watch_fd(peers[i][0]) == 0);
         sse_register_client(peers[i][0], i ? status_revision : status_revision - 1);
     }
     assert(sse_client_count == MAX_SSE_CLIENTS);

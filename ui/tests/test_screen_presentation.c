@@ -753,8 +753,7 @@ static void check_answered_elsewhere(void)
             queue_fixture(7, material, NULL);
         else
             assert(!deneb_pending_job_file_clear_default());
-        assert(print_conflict_close_if_answered() && screen_mgr_depth() == 1);
-        assert(!print_conflict_close_if_answered());
+        EXPECT_GIVEN(print_conflict_close_if_answered() && screen_mgr_depth() == 1, !print_conflict_close_if_answered());
         /* A new job gets its own page. */
         assert(print_conflict_has_pending() == replies[i].replaced);
         assert(starts == previous_starts + 1 && aborts == previous_aborts + replies[i].aborted);

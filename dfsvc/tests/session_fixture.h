@@ -28,8 +28,7 @@ static void connect_while_connected(void)
         EXPECT_STRING(state, "state=connected\n", access(DF_PAIR_REQUEST_FILE, F_OK) && errno == ENOENT);
 #ifdef DENEB_IMAGE_STORAGE
         int report = open(DF_STATUS_FILE, O_RDONLY);
-        assert(report >= 0 && flock(report, LOCK_SH | LOCK_NB) < 0 && errno == EWOULDBLOCK);
-        assert(!close(report));
+        FINISH_HANDLE(report, report >= 0 && flock(report, LOCK_SH | LOCK_NB) < 0 && errno == EWOULDBLOCK);
 #endif
         connect_phase = 2;
     } else if (connect_phase == 2 && sessions_left == DF_TEST_SESSIONS - 1 &&

@@ -221,8 +221,7 @@ FIXTURE_PROBE(uint64_t idle_card(void), busy ? 0 : generation)
 
 static bool simulate(enum reset_step step, uint64_t card)
 {
-    assert(card && card == generation);
-    assert(deneb_background_action_share(DENEB_SETUP_LOCK) < 0);
+    EXPECT_GIVEN(card && card == generation, deneb_background_action_share(DENEB_SETUP_LOCK) < 0);
     assert(deneb_background_action_exclusive(DENEB_SETUP_LOCK) < 0);
     assert(step == next_step++);
     if ((int)step == fail_at)
