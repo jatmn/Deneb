@@ -190,15 +190,15 @@ static void execute(const char *line, char *reply, size_t size)
     } else if (!strncmp(line, "M140", 4)) {
         assert(word(line, 'S', &c.bed_target));
     } else if (!strcmp(line, "M105")) {
-        snprintf(reply, size, "T0:%.1f/%.1f@0 B%.1f/%.1f@0\n", c.nozzle, c.nozzle_target,
+        checked_text(reply, size, "T0:%.1f/%.1f@0 B%.1f/%.1f@0\n", c.nozzle, c.nozzle_target,
                  c.bed, c.bed_target);
     } else if (!strcmp(line, "M114")) {
         bool shift = c.shift_position < 0 || (c.shift_position && c.received == c.shift_position);
         SAMPLE_WHEN(c.shift_position < 0, c.shift_position, 0);
         if (c.garble_position && c.received == c.garble_position)
-            snprintf(reply, size, "X:%.2f Y:abc\n", c.logical[X]);
+            checked_text(reply, size, "X:%.2f Y:abc\n", c.logical[X]);
         else
-            snprintf(reply, size, "X:%.2f Y:%.2f Z:%.2f E:%.2f R0:0.000 count X:%.2fY:%.2fZ:%.2f\n",
+            checked_text(reply, size, "X:%.2f Y:%.2f Z:%.2f E:%.2f R0:0.000 count X:%.2fY:%.2fZ:%.2f\n",
                      c.logical[X], c.logical[Y], c.logical[Z] + (shift ? 0.1f : 0), c.logical[E],
                      c.planned[X], c.planned[Y], c.planned[Z]);
     } else if (!strcmp(line, "M84")) {

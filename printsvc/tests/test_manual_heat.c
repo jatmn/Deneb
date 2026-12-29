@@ -144,41 +144,37 @@ static void test_confirmation(void)
  * character that is no digit. */
 static void test_commands(void)
 {
-    enum { USE, OTHER, REFUSED };
-    static const struct { const char *line; int macro, manual; } command[] = {
-        {"G1 E10 F1500", REFUSED, REFUSED}, {"G0 E10", REFUSED, REFUSED}, {"G1E5", REFUSED, REFUSED},
-        {"G01 E10 F1500", REFUSED, REFUSED}, {"G001E-5", REFUSED, REFUSED}, {"G1 X10E5", REFUSED, REFUSED},
-        {"G2 X10 I5 E2", REFUSED, REFUSED}, {"G03 X10 I5 E2", REFUSED, REFUSED},
-        {"N12 G1 E10", REFUSED, REFUSED}, {"N12G01E10*7", REFUSED, REFUSED}, {" \tG1 E10 ; push", REFUSED, REFUSED},
-        {"X5 G1 E10", REFUSED, REFUSED}, {"G1 e10", OTHER, REFUSED}, {"g1 E10", OTHER, REFUSED},
-        {"G1 F1500 ; FEEDRATE", OTHER, OTHER}, {"G1 X10 ;E5", OTHER, OTHER}, {"G1 X10", OTHER, OTHER},
-        {"G1 X10 (E5)", REFUSED, REFUSED}, {"G92 E0", OTHER, REFUSED}, {"G28 ; HOME", OTHER, OTHER},
-        {"G4 P1", OTHER, OTHER}, {"G10 E5", REFUSED, REFUSED}, {"; EXTRUDE G1 E5", OTHER, OTHER},
-        {"M104 S200", USE, USE}, {"M104 S0", USE, USE}, {"M104S200", USE, USE}, {"M0104 S200", USE, USE},
-        {"M140 S50", USE, USE}, {"M140 S0 ; off", USE, USE}, {"N7 M140 S50", USE, USE},
-        {"M109 S0", USE, USE}, {"M190 S0", USE, USE}, {"M104", OTHER, OTHER}, {"M104 ; S200", OTHER, OTHER},
-        {"m104 S200", OTHER, OTHER}, {"M105 S104", OTHER, OTHER}, {"M106 S140", OTHER, OTHER},
-        {"M107", OTHER, OTHER}, {"M142 w50 ; SHINE", OTHER, OTHER}, {"M117 M104 S200", OTHER, OTHER},
-        {"M83", OTHER, OTHER}, {"M203 E45", OTHER, REFUSED}, {"T0 E5", OTHER, REFUSED},
-        {"M104e-1 S200", OTHER, REFUSED}, {"N7 M104e-1 S200", OTHER, REFUSED},
-        {"M1400e-1 S60", USE, REFUSED}, {"N7 M1400E-1 S60", USE, REFUSED},
-        {"M104E0 S200", USE, REFUSED}, {"M00104e+0 S200", USE, REFUSED}, {"M1e2 S200", OTHER, REFUSED},
-        {"M6564E1 S200", USE, REFUSED}, {"M65640 S200", REFUSED, REFUSED}, {"M109E0 S200", OTHER, REFUSED},
-        {"M104.0 S200", REFUSED, REFUSED}, {"M1.04e2 S200", REFUSED, REFUSED},
-        {"M+104 S200", REFUSED, REFUSED}, {"M-104 S200", REFUSED, REFUSED},
-        {"M 104 S200", REFUSED, REFUSED}, {"M10 4 S200", REFUSED, REFUSED},
-        {"M0x68 S200", OTHER, OTHER}, {"M0X8C S60", OTHER, OTHER}, {"M00140 S60", USE, USE},
-        {"M104 S+200", USE, USE}, {"M104 S 200", USE, USE}, {"M104 S0200.0", USE, USE},
-        {"M104 S2e2", USE, REFUSED}, {"M104 S", USE, USE}, {"M104 s200", OTHER, OTHER},
-        {"M104 T0 S200", USE, USE}, {"M104 T1 S200", OTHER, OTHER}, {"M104 T0.5 S200", USE, USE},
-        {"M104 T10e-1 S200", OTHER, REFUSED}, {"M140 T1 S60", USE, USE},
-        {"G1e1 E5", REFUSED, REFUSED}, {"G10e-1 E5", REFUSED, REFUSED}, {"G92e-1 E5", REFUSED, REFUSED},
-        {"G01.0 E5", REFUSED, REFUSED}, {"G+1 E5", REFUSED, REFUSED}, {"G 1 E5", REFUSED, REFUSED},
-        {"G0x1 E5", REFUSED, REFUSED}, {"G00001 E5", REFUSED, REFUSED}
+    enum { USE, OTHER, REFUSED, FILE_USE, FILE_OTHER };
+    static const struct { const char *line; int effect; } command[] = {
+        {"G1 E10 F1500", REFUSED}, {"G0 E10", REFUSED}, {"G1E5", REFUSED}, {"G01 E10 F1500", REFUSED},
+        {"G001E-5", REFUSED}, {"G1 X10E5", REFUSED}, {"G2 X10 I5 E2", REFUSED}, {"G03 X10 I5 E2", REFUSED},
+        {"N12 G1 E10", REFUSED}, {"N12G01E10*7", REFUSED}, {" \tG1 E10 ; push", REFUSED},
+        {"X5 G1 E10", REFUSED}, {"G1 e10", FILE_OTHER}, {"g1 E10", FILE_OTHER},
+        {"G1 F1500 ; FEEDRATE", OTHER}, {"G1 X10 ;E5", OTHER}, {"G1 X10", OTHER}, {"G1 X10 (E5)", REFUSED},
+        {"G92 E0", FILE_OTHER}, {"G28 ; HOME", OTHER}, {"G4 P1", OTHER}, {"G10 E5", REFUSED},
+        {"; EXTRUDE G1 E5", OTHER},
+        {"M104 S200", USE}, {"M104 S0", USE}, {"M104S200", USE}, {"M0104 S200", USE}, {"M140 S50", USE},
+        {"M140 S0 ; off", USE}, {"N7 M140 S50", USE}, {"M109 S0", USE}, {"M190 S0", USE}, {"M104", OTHER},
+        {"M104 ; S200", OTHER}, {"m104 S200", OTHER}, {"M105 S104", OTHER}, {"M106 S140", OTHER},
+        {"M107", OTHER}, {"M142 w50 ; SHINE", OTHER}, {"M117 M104 S200", OTHER}, {"M83", OTHER},
+        {"M203 E45", FILE_OTHER}, {"T0 E5", FILE_OTHER},
+        {"M104e-1 S200", FILE_OTHER}, {"N7 M104e-1 S200", FILE_OTHER}, {"M1400e-1 S60", FILE_USE},
+        {"N7 M1400E-1 S60", FILE_USE}, {"M104E0 S200", FILE_USE}, {"M00104e+0 S200", FILE_USE},
+        {"M1e2 S200", FILE_OTHER}, {"M6564E1 S200", FILE_USE}, {"M65640 S200", REFUSED},
+        {"M109E0 S200", FILE_OTHER}, {"M104.0 S200", REFUSED}, {"M1.04e2 S200", REFUSED},
+        {"M+104 S200", REFUSED}, {"M-104 S200", REFUSED}, {"M 104 S200", REFUSED}, {"M10 4 S200", REFUSED},
+        {"M0x68 S200", OTHER}, {"M0X8C S60", OTHER}, {"M00140 S60", USE}, {"M104 S+200", USE},
+        {"M104 S 200", USE}, {"M104 S0200.0", USE}, {"M104 S2e2", FILE_USE}, {"M104 S", USE},
+        {"M104 s200", OTHER}, {"M104 T0 S200", USE}, {"M104 T1 S200", OTHER}, {"M104 T0.5 S200", USE},
+        {"M104 T10e-1 S200", FILE_OTHER}, {"M140 T1 S60", USE},
+        {"G1e1 E5", REFUSED}, {"G10e-1 E5", REFUSED}, {"G92e-1 E5", REFUSED}, {"G01.0 E5", REFUSED},
+        {"G+1 E5", REFUSED}, {"G 1 E5", REFUSED}, {"G0x1 E5", REFUSED}, {"G00001 E5", REFUSED}
     };
     for (size_t i = 0; i < 2 * sizeof(command) / sizeof(command[0]); ++i) {
         const char *line = command[i / 2].line;
-        int expect = i % 2 ? command[i / 2].manual : command[i / 2].macro;
+        int expect = command[i / 2].effect;
+        if (expect == FILE_USE || expect == FILE_OTHER)
+            expect = i % 2 ? REFUSED : expect == FILE_USE ? USE : OTHER;
         char frame[128], reply[256];
         int rc;
         start(NOZZLE | BED);

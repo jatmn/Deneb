@@ -18,7 +18,6 @@ static const char usual_job[] =
 
 static const char *work_name;
 static bool reload_uci = true; /* reset after a swap, including faults */
-static const char *job = usual_job;
 static int turns, stop_turn;  /* the controller stops itself in this one, or never if 0 */
 static int hot_turns;         /* so many with a heater on and with a move left out */
 static int idle;              /* so many turns before the work, for the regular requests */
@@ -396,14 +395,14 @@ static void test_no_false_alarm(void)
         {PREHEAT "M42 P3 S1\n" APPROACH, "", "M42 P3 S1"},
     ) {
         for (int n = 0; n < 9; ++n) {
-            job = fixture_format(lines, "%s%s%s%s", jobs[i].before, wait, jobs[i].after, wait);
+            install_job(fixture_format(lines, "%s%s%s%s", jobs[i].before, wait, jobs[i].after, wait));
             DRIVE_VALUE(idle, n, start(PRINT));
             changes = jobs[i].changes;
             f.slack = (n / 3 - 1) * 0.0625;
             DRIVE_VALUE(f.travel, travel[n % 3], CHECK(run_to_end(PRINT)));
             CHECK(!changes || run_to_end(MOVE)); /* nothing can be told, so as usual */
             /* The next job does not take M501 back. */
-            job = usual_job;
+            install_job(usual_job);
             CHECK(!changes || strcmp(changes, "M501") || run_to_end(PRINT));
             fake_stop(&f, &svc);
         }
@@ -454,6 +453,7 @@ int main(void)
 {
     char *folder = fixture_workdir("/tmp/deneb-stopped");
     prepend_tools(folder, getenv("PATH"));
+    install_job(usual_job);
     test_stopped_before();
     test_stops_and_reports();
     test_stops_in_a_pause();
@@ -462,7 +462,7 @@ int main(void)
     test_short_moves();
     test_no_false_alarm();
     test_works_again();
-    assert(!unlink("uci") && !unlink(path) && !chdir("/") && !rmdir(folder));
+    assert(!unlink("uci") && !unlink(FAKE_WORK_FILE) && !chdir("/") && !rmdir(folder));
     puts("test_controller_stopped: OK");
     return 0;
 }

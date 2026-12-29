@@ -252,17 +252,11 @@ static void select_row(unsigned rows, int row, const char *name)
 }
 
 /* A title label directly followed by its value in the same column. */
-static bool has_pair(lv_obj_t *obj, const char *title, const char *value)
+static bool page_pair(const char *title, const char *value)
 {
-    for (unsigned i = 0; i < lv_obj_get_child_count(obj); ++i) {
-        lv_obj_t *child = lv_obj_get_child(obj, i), *next = lv_obj_get_child(obj, i + 1);
-        if (lv_obj_check_type(child, &lv_label_class) && label_reads(child, title) &&
-            next && lv_obj_check_type(next, &lv_label_class) && label_reads(next, value))
-            return true;
-        if (has_pair(child, title, value))
-            return true;
-    }
-    return false;
+    lv_obj_t *heading = find_widget(layout_page(), &lv_label_class, title, false);
+    lv_obj_t *next = heading ? lv_obj_get_sibling(heading, 1) : NULL;
+    return next && lv_obj_check_type(next, &lv_label_class) && label_reads(next, value);
 }
 
 /* Only the picker fixture has access to an approved catalog. */
@@ -382,10 +376,10 @@ static void check_certificate_card(const char *title)
 {
     AFTER_OK(mkdir("tls", 0700), put("tls/server.pem", tls_fixture));
     screen_mgr_pop();
-    EXPECT_SCREEN(select_row(9, 2, "settings.network"), has_pair(layout_page(), title, tls_fixture_display));
+    EXPECT_SCREEN(select_row(9, 2, "settings.network"), page_pair(title, tls_fixture_display));
     put("tls/server.pem", "-----BEGIN CERTIFICATE-----\nnot base64\n-----END CERTIFICATE-----\n");
     screen_mgr_pop();
-    EXPECT_SCREEN(select_row(9, 2, "settings.network"), has_pair(layout_page(), title, locale_get("network.web_cert_invalid")));
+    EXPECT_SCREEN(select_row(9, 2, "settings.network"), page_pair(title, locale_get("network.web_cert_invalid")));
     EXPECT_FLAG(page_text(tls_fixture_display), false, !unlink("tls/server.pem") && !rmdir("tls"));
 }
 
@@ -820,8 +814,8 @@ static void check_usb_review(void)
     POLL_SCREEN(5000, NULL, !atomic_load(&scan.done));
     EXPECT_REFRESH(LATE, scanning && showing("menu.print"));
     EXPECT_SCREEN(INPUT_STEP(identity, USB_LOOKUP_READY, finish_scan()), showing("print.review"));
-    EXPECT_FLAG(page_message("print.requirements"), true, has_pair(layout_page(), "Installed", "Generic PETG   /   0.6"));
-    assert(has_pair(layout_page(), "File requires", "Unknown   /   0.4"));
+    EXPECT_FLAG(page_message("print.requirements"), true, page_pair("Installed", "Generic PETG   /   0.6"));
+    assert(page_pair("File requires", "Unknown   /   0.4"));
     /* The fixture has no preview, so the review shows the fallback frame. */
     EXPECT_FLAG(!picture.data && page_message("print.no_preview"), true, page_message("print_conflict.title"));
     EXPECT_FLAG(page_message("preview.read_only"), true, !page_message("print.start"));
@@ -1179,7 +1173,7 @@ int main(int argc, char **argv)
     select_row(9, 2, "settings.network");
     assert(page_text("Connecting to Fixture...") && page_text("not connected"));
     const char *cert_title = locale_get("network.web_cert_label");
-    assert(has_pair(layout_page(), cert_title, "Not created yet"));
+    assert(page_pair(cert_title, "Not created yet"));
     DRIVE_VALUE(link_up, true, select_row(8, 2, "settings.network"));
     assert(page_text("Connected to Fixture (radio)") && page_text("192.0.2.42 (static)"));
     EXPECT_SCREEN(INPUT_STEP(wired_dhcp, true, select_row(8, 2, "settings.network")), page_text("192.0.2.42 (DHCP)"));

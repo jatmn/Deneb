@@ -213,12 +213,11 @@ static void check_file_refusal(const char *job)
     refuse(job);
     FIXTURE_RESULT(uint64_t id, observe().file_refusal_id, id && id != first);
     acknowledge(first, DENEB_COMMAND_STALE);
-    int n = STATUS_FRAME(&svc.status, frame);
-    assert(n > 0 && strstr(frame, "\"fileRefusalId\":\""));
+    FIXTURE_RESULT(int n, STATUS_FRAME(&svc.status, frame), n > 0 && strstr(frame, "\"fileRefusalId\":\""));
     char *field = strstr(frame, "\"fileRefusalId\":");
     FOR_EACH_TEXT(bad_value, "0", "1", "\"0\"", "\"01\"", "\"+1\"", "\"1x\"", "\"1",
                              "\"18446744073709551616\"", "\"1\",\"fileRefusalId\":\"2\"") {
-        snprintf(field, sizeof(frame) - (field - frame), "\"fileRefusalId\":%s}", bad_value);
+        checked_text(field, sizeof(frame) - (field - frame), "\"fileRefusalId\":%s}", bad_value);
         deneb_status_payload_t payload;
         EXPECT_RESULT(deneb_status_payload_parse(frame + 6, &payload), 0, payload.has_error && !payload.file_refusal_id);
     }
@@ -350,8 +349,7 @@ static void check_queued_upload(void)
     for (int busy = 1; busy >= 0; --busy) {
         assert(!deneb_pending_job_publish_start(&upload, &fd, &attempt));
         assert(!dispatch_upload(&upload, attempt, NULL) && svc.job_check);
-        deneb_backend_status_state_t checking = observe();
-        assert(checking.is_printing && !checking.file_refusal_id);
+        FIXTURE_RESULT(deneb_backend_status_state_t checking, observe(), checking.is_printing && !checking.file_refusal_id);
 #ifndef DENEB_IMAGE_STORAGE
         svc.record.dir = ".";
         settle_service(&svc, 1000, 1700000000);

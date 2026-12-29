@@ -7,9 +7,6 @@
     POLL_UNTIL(100000, condition, (stop_at_fault(), turn()), fail(__FILE__, __LINE__, "timeout: " #condition))
 #include "fake_connect.h"
 
-static const char *job =
-    "M190 S60\nM109 S210\nM82\nG92 E0\nG0 X20 Y20 Z0.3 F9000\nG1 X40 Y20 E1 F1500\n"
-    "G1 X40 Y40 E2\nG1 X20 Y40 E3\nG1 X20 Y20 E4\nG0 X30 Y30 Z0.6 F9000\nG1 X50 Y30 E5\n";
 static fake_log_t expected; /* every command of the work without any trouble */
 static size_t expected_count;
 static long long duration;  /* and how long it took */
@@ -809,6 +806,9 @@ static void test_interrupted_print(void)
 
 int main(void)
 {
+    install_job(
+        "M190 S60\nM109 S210\nM82\nG92 E0\nG0 X20 Y20 Z0.3 F9000\nG1 X40 Y20 E1 F1500\n"
+        "G1 X40 Y40 E2\nG1 X20 Y40 E3\nG1 X20 Y20 E4\nG0 X30 Y30 Z0.6 F9000\nG1 X50 Y30 E5\n");
     /* Each fault starts a new controller. The same clean command log,
      * duration and packet counts apply to all faults on that work. */
     for (size_t work = 0; work < WORKS; ++work) {
@@ -825,6 +825,6 @@ int main(void)
             test_interrupted_print();
     }
     test_long_commands();
-    (void)remove(path);
+    assert(!unlink(FAKE_WORK_FILE));
     return 0;
 }

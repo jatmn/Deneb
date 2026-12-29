@@ -748,10 +748,9 @@ static void check_unconfirmed_conflict(void)
         lv_obj_t *button = active_button("print_conflict.continue");
         lv_obj_t *last = lv_obj_get_parent(require_visible(locale_get("status.nozzle")));
         CHECK_THEN(hint && button && active_label("material.current_unknown"), lv_obj_update_layout(hint));
-        lv_area_t text = widget_bounds(hint);
+        lv_area_t text = panel_bounds(hint, 0);
         lv_area_t above = widget_bounds(last);
         FIXTURE_RESULT(lv_area_t below, widget_bounds(button), text.y1 > above.y2 && text.y2 < below.y1 && below.y2 < 240);
-        assert(text.x1 >= 0 && text.x2 < 320);
         /* Each of the three buttons shows its whole text. */
         lv_obj_t *actions = lv_obj_get_parent(button);
         assert(lv_obj_get_child_count(actions) == 3 && active_button("material.change"));

@@ -42,28 +42,22 @@ static void drain(deneb_print_service_t *svc)
 static void run_level_step(deneb_print_service_t *svc, unsigned index, uint64_t previous,
                            bool expect_reset)
 {
-    static const char *const wheel[] = {
-        "G1 X122 Y216 F6000", "G1 X222 Y40 F6000", "G1 X23 Y40 F6000", "G1 X122 Y216 F6000"
+    static const char *const paths[][7] = {
+        {"G90", "G28 Z", "G28 X Y", "G1 X122 Y216 F6000", "G1 Z5 F6000", "G1 Z0.1 F300", "M400"},
+        {"G90", "G1 Z5 F6000", "G1 X222 Y40 F6000", "G1 Z0.1 F300", "M400"},
+        {"G90", "G1 Z5 F6000", "G1 X23 Y40 F6000", "G1 Z0.1 F300", "M400"},
+        {"G90", "G1 Z5 F6000", "G1 X122 Y216 F6000", "G1 Z0.1 F300", "M400"},
+        {"G90", "G28 Z", "G28 X Y", "M400", "M18"},
     };
-    bool first = index == DENEB_BUILDPLATE_LEVEL_STEP_1;
-    bool finish = index == DENEB_BUILDPLATE_LEVEL_STEP_FINISH;
+    assert(index < sizeof(paths) / sizeof(paths[0]));
     assert(!step(svc, index, previous));
     size_t i = 0;
     if (expect_reset) {
         EXPECT_STRING(svc->gcode_queue[i++], "G90", !strcmp(svc->gcode_queue[i++], "M206 X0 Y0 Z0"));
     }
-    assert(!strcmp(svc->gcode_queue[i++], "G90"));
-    if (first || finish) {
-        EXPECT_STRING(svc->gcode_queue[i++], "G28 Z", !strcmp(svc->gcode_queue[i++], "G28 X Y"));
-    }
-    if (!finish) {
-        EXPECT_WHEN(!first, !strcmp(svc->gcode_queue[i++], "G1 Z5 F6000"));
-        assert(!strcmp(svc->gcode_queue[i++], wheel[index]));
-        EXPECT_WHEN(first, !strcmp(svc->gcode_queue[i++], "G1 Z5 F6000"));
-        assert(!strcmp(svc->gcode_queue[i++], "G1 Z0.1 F300"));
-    }
-    assert(!strcmp(svc->gcode_queue[i++], "M400"));
-    EXPECT_WHEN(finish, !strcmp(svc->gcode_queue[i++], "M18"));
+    for (size_t j = 0; j < sizeof(*paths) / sizeof(**paths) && paths[index][j]; ++j, ++i)
+        FAIL_FIXTURE_IF(i >= svc->gcode_queue_count || strcmp(svc->gcode_queue[i], paths[index][j]),
+                        "level step %u, queue[%zu] expected %s\n", index + 1, i, paths[index][j]);
     /* The service adds a final drain after the macro's own stop. */
     EXPECT_STRING(svc->gcode_queue[i++], "M400", i == svc->gcode_queue_count);
     drain(svc);

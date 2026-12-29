@@ -387,8 +387,7 @@ static void test_frame_light_status(void)
     EXPECT_AFTER(deneb_status_state_init(&state), state.frame_light_pct == -1);
     char payload[1536], retained[128] = "", line[32], frame[64], reply[128];
     FIXTURE_SERVICE(svc);
-    int initial = STATUS_PAYLOAD(&svc.status, payload);
-    assert(initial > 0 && !strstr(payload, "frameLightPct"));
+    FIXTURE_RESULT(int initial, STATUS_PAYLOAD(&svc.status, payload), initial > 0 && !strstr(payload, "frameLightPct"));
     for (int i = 0; i <= 100; ++i) {
         deneb_print_service_init(&svc);
         assert(deneb_gcode_format_frame_light(i, TEXT_BUFFER(line)) == 0);
@@ -1290,9 +1289,8 @@ static int format_refusal(unsigned received, unsigned expected, char *out, size_
 {
     char reject[8];
     format_sync_packet('r', (uint8_t)expected, 5, reject);
-    int length = snprintf(out, size, "\nProtoError:Sequence number is unexpected "
-                          "(received, expected): %u,%u\n%s\n", received, expected, reject);
-    return FIXTURE_REPLY(length > 0 && (size_t)length < size, length);
+    return fixture_count(snprintf(out, size, "\nProtoError:Sequence number is unexpected "
+                                  "(received, expected): %u,%u\n%s\n", received, expected, reject), size);
 }
 
 #define CHECK_SEND_FAILURE(call, reason, code) \
@@ -1863,22 +1861,19 @@ static void test_print_state_rules(void)
     const char preheating[] = DENEB_PRINT_REQ_PREHEATING;
     EXPECT_AFTER(deneb_print_observation_init(&obs, preheating, NULL, 0, 0, 60.0f, 210.0f), obs.req == preheating);
     EXPECT_TEMPERATURES(obs.bed_target, 60.0f, obs.nozzle_target, 210.0f);
-    {
-        deneb_print_context_flags_t flags;
+    deneb_print_context_flags_t flags = {0};
+    EXPECT_CONTEXT(flags, observation, true, true, true, &obs, 0, 0, 1);
 
-        EXPECT_CONTEXT(flags, observation, true, true, true, &obs, 0, 0, 1);
+    EXPECT_CONTEXT(flags, observation, false, false, false, NULL, 1, 1, 1);
 
-        EXPECT_CONTEXT(flags, observation, false, false, false, NULL, 1, 1, 1);
+    EXPECT_CONTEXT(flags, fields, true, true, true,
+        DENEB_PRINT_REQ_PREHEATING, "/home/3D/cube.gcode", 0, 0, 60.0f, 210.0f, 0, 0, 1);
 
-        EXPECT_CONTEXT(flags, fields, true, true, true,
-            DENEB_PRINT_REQ_PREHEATING, "/home/3D/cube.gcode", 0, 0, 60.0f, 210.0f, 0, 0, 1);
+    EXPECT_CONTEXT(flags, fields, true, false, false,
+        DENEB_PRINT_REQ_PREHEATING, NULL, 0, 0, 60.0f, 210.0f, 0, 0, 0);
 
-        EXPECT_CONTEXT(flags, fields, true, false, false,
-            DENEB_PRINT_REQ_PREHEATING, NULL, 0, 0, 60.0f, 210.0f, 0, 0, 0);
-
-        assert(deneb_print_fields_have_active_context(
-            "", "/home/3D/cube.gcode", 0, 0, 0.0f, 0.0f, 0, 0, 1));
-    }
+    assert(deneb_print_fields_have_active_context(
+        "", "/home/3D/cube.gcode", 0, 0, 0.0f, 0.0f, 0, 0, 1));
 
     deneb_print_observation_init(&obs, "HOME", NULL, 0, 0, 0.0f, 0.0f);
     EXPECT_RESULT(deneb_print_observation_has_context(&obs), 0, !deneb_print_has_stoppable_context(&obs, 0, 0, 0));
@@ -1891,17 +1886,14 @@ static void test_print_state_rules(void)
     obs.req = DENEB_COMMAND_VERB_ABORT;
     obs.file = "/home/3D/cube.gcode";
     EXPECT_INPUT(obs.time_total, 120, obs.time_left = 100, !deneb_print_observation_has_context(&obs));
-    {
-        deneb_print_context_flags_t flags;
+    flags = (deneb_print_context_flags_t){1, 1, 1};
+    EXPECT_CONTEXT(flags, observation, false, false, false, &obs, 1, 1, 1);
 
-        EXPECT_CONTEXT(flags, observation, false, false, false, &obs, 1, 1, 1);
-
-        EXPECT_CONTEXT(flags, fields, false, false, false,
-            DENEB_COMMAND_VERB_ABORT, "/home/3D/cube.gcode", 120, 100, 60.0f, 210.0f, 1, 1, 1);
-        assert(!deneb_print_fields_have_active_context(
-            DENEB_COMMAND_VERB_ABORT, "/home/3D/cube.gcode",
-            120, 100, 60.0f, 210.0f, 1, 1, 1));
-    }
+    EXPECT_CONTEXT(flags, fields, false, false, false,
+        DENEB_COMMAND_VERB_ABORT, "/home/3D/cube.gcode", 120, 100, 60.0f, 210.0f, 1, 1, 1);
+    assert(!deneb_print_fields_have_active_context(
+        DENEB_COMMAND_VERB_ABORT, "/home/3D/cube.gcode",
+        120, 100, 60.0f, 210.0f, 1, 1, 1));
 
     obs.req = DENEB_COMMAND_VERB_JOB;
     EXPECT_INPUT(obs.time_total, 120, obs.time_left = 80, deneb_print_has_stoppable_context(&obs, 1, 0, 1));
@@ -3065,7 +3057,6 @@ static void test_status_state_helpers(void)
 {
     deneb_backend_status_state_t prev;
     deneb_status_filename_context_t ctx;
-    deneb_print_context_flags_t flags;
     deneb_print_stop_guard_t stop_guard;
     deneb_status_transition_t transition;
     deneb_print_preheat_tracker_t preheat_tracker;
@@ -3101,8 +3092,7 @@ static void test_status_state_helpers(void)
     EXPECT_STRING(ctx.req, DENEB_PRINT_REQ_PREHEATING, strcmp(ctx.filename, "cube.gcode") == 0);
     EXPECT_FLAG(deneb_status_state_has_print_name(&state, NULL), true, deneb_status_state_has_print_context(&state));
     EXPECT_RESULT(deneb_status_state_has_abort_context(&state, 0), 0, deneb_status_state_has_abort_context(&state, 1));
-    flags = deneb_status_state_context_flags(&state, 1);
-    expect_context_flags(flags, true, true, true);
+    expect_context_flags(deneb_status_state_context_flags(&state, 1), true, true, true);
 
 #define NEXT_REPORT(when, guard, json) do { \
     prev = state; \
@@ -3138,7 +3128,7 @@ static void test_status_state_helpers(void)
         {DENEB_PRINT_REQ_PRINTING, true},
         {DENEB_COMMAND_VERB_ABORT, false},
     ) {
-        snprintf(state.current_req, sizeof(state.current_req), "%s", after_pause[i].req);
+        fixture_format(state.current_req, "%s", after_pause[i].req);
         ASSERT_ROW(i, deneb_status_state_transition_from_pair(&transition, &prev, &state) == 0);
         ASSERT_ROW(i, transition.req_changed);
         EXPECT_ROW(i, !!transition.print_resumed == after_pause[i].resumed, !transition.print_paused);
@@ -6183,8 +6173,7 @@ static void test_service_status_probe_waits_for_busy_flow(void)
 static void write_temporary_job(char *path, size_t size, const char *name, const char *gcode)
 {
     const char *tmp = getenv("TMPDIR");
-    int length = snprintf(path, size, "%s/%s-XXXXXX", tmp ? tmp : "/tmp", name);
-    CHECK_THEN(length >= 0 && (size_t)length < size, create_job_file(path, gcode));
+    create_job_file(checked_text(path, size, "%s/%s-XXXXXX", tmp ? tmp : "/tmp", name), gcode);
 }
 
 static void test_service_slow_status_probes_allow_job_progress(void)

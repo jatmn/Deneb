@@ -88,8 +88,7 @@ static int scan(const char *name, char *code)
         } else if (*p == ' ' || *p == '\t' || *p == '\r') {
             p++;
         } else if (p[0] == '/' && p[1] == '*') {
-            const char *end = strstr(p + 2, "*/");
-            assert(end);
+            FIXTURE_RESULT(const char *end, strstr(p + 2, "*/"), end);
             for (; p < end + 2; ++p) line += *p == '\n';
         } else if (p[0] == '/' && p[1] == '/') {
             p += strcspn(p, "\n");
@@ -215,7 +214,6 @@ int main(int argc, char **argv)
 
     assert(argc == 2);
     char *screens = fixture_text(512, "%s/screens", argv[1]);
-    int found = scan_directory(argv[1]) + scan_directory(screens);
-    assert(found == 0);
+    FIXTURE_RESULT(int found, scan_directory(argv[1]) + scan_directory(screens), found == 0);
     return 0;
 }

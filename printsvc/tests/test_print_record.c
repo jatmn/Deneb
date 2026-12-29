@@ -139,12 +139,11 @@ FIXTURE_ACTION(void remove_card(deneb_print_record_tracker_t *t, bool missing), 
 
 static void reset_dir(void)
 {
-    FOR_EACH_TEXT(name,
+    EXPECT_EACH_TEXT(name, !unlink(name) || errno == ENOENT,
         DENEB_PRINT_RECORD_ACTIVE, DENEB_PRINT_RECORD_INTERRUPTED,
         "." DENEB_PRINT_RECORD_ACTIVE ".tmp", "." DENEB_PRINT_RECORD_INTERRUPTED ".tmp",
         DENEB_HISTORY_NAME
-    )
-        unlink(name);
+    );
 }
 
 /* Start, progress, completion. The record exists only while the job does. */
@@ -192,14 +191,15 @@ static void interrupt_file(const char *name, long long wall_s)
     /* Power is lost here: no completion is ever observed. */
 }
 
-static void leave_interrupted_job(void)
+static void leave_interrupted_job(bool block_history)
 {
     interrupt_file("boat \"v2\".gcode", 1700000100);
+    EXPECT_WHEN(block_history, !mkdir(DENEB_HISTORY_NAME, 0700)); /* Appends now fail. */
 }
 
 static void test_interrupted_notice(void)
 {
-    leave_interrupted_job();
+    leave_interrupted_job(false);
 
     RECOVER_RECORD(t, idle, 1700001000, t.notice && !t.history_pending && !exists(DENEB_PRINT_RECORD_ACTIVE));
     assert(!strcmp(t.interrupted.file, "boat \"v2\".gcode") &&
@@ -231,7 +231,7 @@ static void test_partial_and_corrupt_records(void)
     assert(no_interruption_logged());
 
     /* A staging file beside a committed record changes nothing. */
-    leave_interrupted_job();
+    leave_interrupted_job(false);
     put("." DENEB_PRINT_RECORD_ACTIVE ".tmp", "garbage");
     EXPECT_IDLE_RECORD(&t, &idle, 1700000000, t.notice && t.interrupted.progress_tenths == 600);
 
@@ -271,8 +271,7 @@ enum successor { REPLACE_JOB, RETRY_HISTORY, INTERRUPT_AGAIN };
 static void test_notice_replacement(enum successor next)
 {
     bool pending = next != REPLACE_JOB;
-    leave_interrupted_job();
-    EXPECT_WHEN(pending, !mkdir(DENEB_HISTORY_NAME, 0700)); /* Appends now fail. */
+    leave_interrupted_job(pending);
     deneb_print_record_t r;
     RECOVER_RECORD(t, status, 1700001000, t.notice && t.history_pending == pending && !exists(DENEB_PRINT_RECORD_ACTIVE));
     EXPECT_RECORD(DENEB_PRINT_RECORD_INTERRUPTED, r, r.history_saved == !pending);
@@ -339,7 +338,7 @@ FIXTURE_ACTION(void expect_saved(int dir, deneb_print_record_t *notice, const de
  * to mark it pending again and the caller has the only surviving evidence. */
 static void test_history_retry(bool failed_revert)
 {
-    leave_interrupted_job();
+    leave_interrupted_job(false);
     int dir = checked_fd(open(".", O_RDONLY | O_DIRECTORY | O_CLOEXEC));
     deneb_print_record_t first, r;
     char staging[] = "." DENEB_PRINT_RECORD_INTERRUPTED ".tmp";
@@ -448,11 +447,10 @@ static void test_slow_card(void)
     /* A new print can begin, and the operator can dismiss the notice, before
      * the card has answered. Neither brings the notice back. */
     for (int event = 0; event < 2; ++event) {
-        leave_interrupted_job();
+        leave_interrupted_job(event != 0);
         tracker(&t);
         deneb_status_init(&status);
         if (event) {
-            assert(!mkdir(DENEB_HISTORY_NAME, 0700)); /* a retry follows */
             settle(&t, &status, 1000, 1700001000);
             assert(t.notice && t.history_pending && !rmdir(DENEB_HISTORY_NAME));
         }
@@ -480,8 +478,7 @@ static void test_slow_recovery(void)
         const int refused = variant & 1, asked_first = variant & 2;
         deneb_print_record_tracker_t t;
         deneb_status_t status;
-        leave_interrupted_job();
-        EXPECT_WHEN(refused, !mkdir(DENEB_HISTORY_NAME, 0700));
+        leave_interrupted_job(refused);
         tracker(&t);
         atomic_store(&slow_card, true);
         if (asked_first) {
@@ -633,7 +630,7 @@ static void test_manual_heat_not_recorded(void)
 /* Recovery and dismissal only touch files. No command, motion or heat. */
 static void test_service_sends_nothing(bool reviewed)
 {
-    leave_interrupted_job();
+    leave_interrupted_job(false);
     FIXTURE_SERVICE(svc);
     /* A live service without its card cannot confirm a dismissal. */
     remove_card(&svc.record, true);

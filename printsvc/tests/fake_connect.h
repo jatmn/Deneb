@@ -223,7 +223,7 @@ static void fake_run(fake_connect_t *f, const char *line, char *report, size_t s
         for (int i = FAKE_X; i <= FAKE_Z; ++i)
             SAMPLE_WHEN(!strpbrk(line + 1, "XYZE") || strchr(line + 1, "XYZ"[i]), f->homed[i], false);
     } else if (letter == 'M' && code == 105) {
-        snprintf(report, size, "T0:%.1f/%.1f@%d B%.1f/%.1f@%d\n", f->current[0],
+        checked_text(report, size, "T0:%.1f/%.1f@%d B%.1f/%.1f@%d\n", f->current[0],
                  f->target[0], f->target[0] > 0, f->current[1], f->target[1],
                  f->target[1] > 0);
     } else if (letter == 'M' && code == 114 && !f->hide_position) {
@@ -231,15 +231,15 @@ static void fake_run(fake_connect_t *f, const char *line, char *report, size_t s
         if (this >= f->lose_report && this - f->lose_report < f->lose_reports)
             return;
         bool wrong = f->bad_report && (this == f->bad_report || this == f->bad_report + 2);
-        int n = snprintf(report, size, "X:%.2fY:%.2fZ:%.2fE:%.2f", f->pos[0], f->pos[1],
-                         f->pos[2], f->pos[3]);
+        char count[128] = "";
         if (!f->no_count)
-            n += snprintf(report + n, size - (size_t)n, " count X:%.2fY:%.2fZ:%.2f",
-                          f->damaged == 'X' ? NAN : f->steps[0] + (wrong ? 10 : 0),
-                          f->damaged == 'Y' ? NAN : f->steps[1],
-                          f->damaged == 'Z' ? NAN : f->steps[2]);
-        SAMPLE_WHEN(f->cut_report && f->cut_report < (size_t)n, n, (int)f->cut_report);
-        snprintf(report + n, size - (size_t)n, "\n");
+            fixture_format(count, " count X:%.2fY:%.2fZ:%.2f",
+                           f->damaged == 'X' ? NAN : f->steps[0] + (wrong ? 10 : 0),
+                           f->damaged == 'Y' ? NAN : f->steps[1],
+                           f->damaged == 'Z' ? NAN : f->steps[2]);
+        checked_text(report, size, "X:%.2fY:%.2fZ:%.2fE:%.2f%s\n", f->pos[0], f->pos[1], f->pos[2], f->pos[3], count);
+        if (f->cut_report && f->cut_report < strlen(report) - 1)
+            memcpy(report + f->cut_report, "\n", 2);
     }
 }
 
@@ -289,8 +289,8 @@ static void fake_answer(fake_connect_t *f, const char *report, char code, unsign
 /* It refuses a packet as soon as it can, and with it all that has arrived. */
 static void fake_refuse(fake_connect_t *f, const char *reason, unsigned a, unsigned b)
 {
-    char report[128], *end = report + snprintf(report, sizeof(report), "\nProtoError:%s%u", reason, a);
-    snprintf(end, sizeof(report) - (size_t)(end - report), b < 256 ? ",%u\n" : "\n", b);
+    char report[128];
+    fixture_format(report, "\nProtoError:%s%u%s\n", reason, a, b < 256 ? fixture_text(5, ",%u", b) : "");
     if (f->garbled) {
         f->garbled--;
         *strchr(report, ':') = '?';
@@ -535,7 +535,6 @@ static void fake_settings(const char *older)
 /* Packet loss and silent stops interrupt the same job controls. Each test
  * supplies its own requests, fault boundary, turn and UNTIL policy. */
 #include <setjmp.h>
-static const char path[] = FAKE_WORK_FILE;
 static const char *job;
 static fake_connect_t f;
 static deneb_print_service_t svc;
@@ -547,11 +546,12 @@ static void stop_at_fault(void);
 static void fail(const char *file, int line, const char *what);
 #define CHECK(condition) do { if (!(condition)) fail(__FILE__, __LINE__, #condition); } while (0)
 
-static void start_print(void)
-{
-    put(path, job);
-    request(fixture_text(64, "JOB<{\"file\":\"%s\"}", path));
-}
+/* Keep the installed job for every replay and for failure reports. */
+FIXTURE_SEQUENCE(void install_job(const char *text), text && *text,
+    put(FAKE_WORK_FILE, text),
+    job = text)
+
+FIXTURE_ACTION(void start_print(void), job, request(fixture_text(64, "JOB<{\"file\":\"%s\"}", FAKE_WORK_FILE)))
 
 static void print(void)
 {

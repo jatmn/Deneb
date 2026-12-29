@@ -380,6 +380,7 @@ static void check_reader(void)
 static unsigned count_images(lv_obj_t *object)
 {
     unsigned n = !lv_obj_is_hidden(object) && lv_obj_check_type(object, &lv_image_class);
+    EXPECT_WHEN(n, lv_image_get_src(object) == &picture);
     for (uint32_t i = 0, count = lv_obj_get_child_count(object); i < count; i++)
         n += count_images(lv_obj_get_child(object, i));
     return n;
@@ -432,6 +433,8 @@ FIXTURE_SEQUENCE(void press(const char *key), key,
 static void second_tap(const char *key)
 {
     lv_obj_t *target = button(key);
+    FIXTURE_RESULT(lv_anim_t *hold, target ? lv_anim_get(target, NULL) : NULL,
+                   hold && lv_anim_get_time(hold) == 1000);
     EXPECT_SCREEN(pass(900), target && button(key) == target && lv_obj_is_disabled(target));
     EXPECT_SCREEN(pass(100), button(key) == target && !lv_obj_is_disabled(target));
 }
@@ -1466,8 +1469,8 @@ static void check_delete_layout(void)
     lv_obj_t *question = find_label(page, locale_get("print.delete_confirm"));
     FIXTURE_RESULT(lv_obj_t *status, find_label(page, locale_get("print.changed")), question && status);
     lv_obj_update_layout(page);
-    lv_area_t cancel = fitted_button(page, "print.cancel"), confirm = fitted_button(page, "print.delete"), area;
-    EXPECT_AFTER(lv_obj_get_coords(question, &area), area.x1 >= 0 && area.x2 < 320 && area.y2 < cancel.y1);
+    lv_area_t cancel = fitted_button(page, "print.cancel"), confirm = fitted_button(page, "print.delete");
+    assert(panel_bounds(question, 0).y2 < cancel.y1);
     assert(confirm.x2 < cancel.x1 && confirm.x2 < ask.x1 && cancel.y2 == 240 - 9);
     assert(cancel.x1 <= ask.x1 && cancel.x2 >= ask.x2 && cancel.y1 <= ask.y1 + 8);
     lv_obj_t *text_card = lv_obj_get_parent(lv_obj_get_parent(status));
@@ -1475,7 +1478,7 @@ static void check_delete_layout(void)
                           "print.delete_unknown", "print.delete_failed", "storage.changed") {
         lv_label_set_text(status, locale_get(reason));
         lv_obj_update_layout(page);
-        EXPECT_AFTER(lv_obj_get_coords(status, &area), area.x1 >= 0 && area.x2 < 320 && area.y2 < confirm.y1);
+        assert(panel_bounds(status, 0).y2 < confirm.y1);
         assert(lv_obj_get_scroll_bottom(text_card) <= 0);
     }
     lv_label_set_text(require_label(button("print.cancel"), locale_get("print.cancel")),

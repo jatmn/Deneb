@@ -142,6 +142,11 @@ static void make_array(char *out, size_t length, char fill)
     memcpy(out + length - 2, "\"]", 3);
 }
 
+/* A successful response must provide a complete string of its own.
+ * A previous reply must not supply a matching field or a terminator. */
+FIXTURE_READING(const char *status_body(char *out, size_t cap),
+    EXPECT_AFTER(memset(out, 0xa5, cap), build_status_response(out, cap) && *out && memchr(out, 0, cap)), out)
+
 static void test_status_and_plate_removal(void)
 {
     const char format[] = "{\"payload\":{\"print_jobs\":%s,\"printers\":%s,"
@@ -178,19 +183,16 @@ static void test_status_and_plate_removal(void)
         {"GET", STATUS, 200, "idle", 0, false},
     };
     pid_t pid = serve_replies(replies, sizeof(replies) / sizeof(replies[0]));
-    assert(build_status_response(out, sizeof(out)));
-    EXPECT_POSITIVE(snprintf(expected, sizeof(expected), format, "[]", "[1]"), strcmp(out, expected) == 0);
-    assert(build_status_response(out, sizeof(out)));
-    EXPECT_RESULT(fixture_length(expected, format, jobs, printers), sizeof(out) - 1, !strcmp(out, expected));
-    assert(build_status_response(out, sizeof(out)));
-    EXPECT_FRAGMENTS(out, "\"status\":\"printing\"", "\"print_jobs\":[]");
-    assert(build_status_response(out, sizeof(out)) && strstr(out, "\"status\":\"unreachable\""));
+    const char *body = status_body(TEXT_BUFFER(out));
+    EXPECT_POSITIVE(snprintf(expected, sizeof(expected), format, "[]", "[1]"), strcmp(body, expected) == 0);
+    body = status_body(TEXT_BUFFER(out));
+    EXPECT_RESULT(fixture_length(expected, format, jobs, printers), sizeof(out) - 1, !strcmp(body, expected));
+    EXPECT_FRAGMENTS(status_body(TEXT_BUFFER(out)), "\"status\":\"printing\"", "\"print_jobs\":[]");
+    EXPECT_FRAGMENTS(status_body(TEXT_BUFFER(out)), "\"status\":\"unreachable\"");
 
     char plate[4096];
-    assert(build_status_response(plate, sizeof(plate)));
-    assert(strstr(plate, printing) && strstr(plate, cleanup));
-    assert(build_status_response(plate, sizeof(plate)));
-    EXPECT_FRAGMENTS(plate, "\"status\":\"printing\"", "\"print_jobs\":[]");
+    EXPECT_FRAGMENTS(status_body(TEXT_BUFFER(plate)), printing, cleanup);
+    EXPECT_FRAGMENTS(status_body(TEXT_BUFFER(plate)), "\"status\":\"printing\"", "\"print_jobs\":[]");
     assert(!df_printer_is_idle());
     EXPECT_FLAG(df_printer_is_idle(), false, df_printer_is_idle());
     CHECK_THEN(df_printer_is_idle(), finish_replies(pid));
@@ -212,18 +214,16 @@ static void test_profile_fallback(void)
         "ultimaker.option.material_guid) echo 60636bb4-518f-42e7-8237-fe77b194ebe0;;\n"
         "ultimaker.option.nozzle_size) echo 0.25;;\n"
         "*) exit 1;;\nesac\n");
-    FIXTURE_OUTPUT(char out[4096], build_status_response(out, sizeof(out)));
+    char out[4096];
 #ifdef DENEB_IMAGE_STORAGE
-    assert(strstr(out, "\"guid\":\"11111111-2222-4333-8aaa-bbbbbbbbbbbb\""));
-    assert(strstr(out, "\"material\":\"PETG\"") && strstr(out, "\"brand\":\"Fixture\""));
-    assert(strstr(out, "\"color\":\"Amber\"") && strstr(out, "\"print_core_id\":\"0.6 mm\""));
+    EXPECT_FRAGMENTS(status_body(TEXT_BUFFER(out)), "\"guid\":\"11111111-2222-4333-8aaa-bbbbbbbbbbbb\"",
+        "\"material\":\"PETG\"", "\"brand\":\"Fixture\"", "\"color\":\"Amber\"", "\"print_core_id\":\"0.6 mm\"");
     approved = false;
-    assert(build_status_response(out, sizeof(out)));
-    assert(!strstr(out, "Fixture") && !strstr(out, "Amber"));
+    REJECT_FRAGMENTS(status_body(TEXT_BUFFER(out)), "Fixture", "Amber");
     approved = true;
 #else
-    assert(strstr(out, "\"guid\":\"60636bb4-518f-42e7-8237-fe77b194ebe0\""));
-    assert(strstr(out, "\"material\":\"ABS\"") && strstr(out, "\"print_core_id\":\"0.25 mm\""));
+    EXPECT_FRAGMENTS(status_body(TEXT_BUFFER(out)), "\"guid\":\"60636bb4-518f-42e7-8237-fe77b194ebe0\"",
+        "\"material\":\"ABS\"", "\"print_core_id\":\"0.25 mm\"");
 #endif
     EXPECT_RESULT(setenv("PATH", "/nonexistent", 1), 0, !unlink("uci") && !unlink(path) && !rmdir("profiles"));
 }

@@ -145,8 +145,7 @@ static void test_status_continues_after_batch(void)
     FIXTURE_OUTPUT(char frame[128], zmq_recv(pub, frame, sizeof(frame), 0) == (int)sizeof(STATUS_TOPIC));
 
     for (int i = 1; i <= MAX_STATUS_MSGS + 1; i++) {
-        int n = fixture_length(frame, "10001<{\"X\":%d}", i);
-        assert(zmq_send(pub, frame, (size_t)n, 0) == n);
+        FIXTURE_RESULT(int n, fixture_length(frame, "10001<{\"X\":%d}", i), zmq_send(pub, frame, (size_t)n, 0) == n);
     }
     EXPECT_FLAG(backend_zmq_poll(), true, state.pos_x == MAX_STATUS_MSGS);
     EXPECT_RESULT(backend_zmq_poll(), 0, state.pos_x == MAX_STATUS_MSGS + 1);
@@ -1255,8 +1254,7 @@ int main(void)
 #endif
 #ifndef TEST_WEB_BACKEND
     void *first_rpc_socket = NULL;
-    uint64_t local_request = backend_new_manual_request();
-    assert(local_request & DENEB_MANUAL_REQUEST_BIT);
+    FIXTURE_RESULT(uint64_t local_request, backend_new_manual_request(), local_request & DENEB_MANUAL_REQUEST_BIT);
 #endif
     for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
 #ifdef TEST_WEB_BACKEND

@@ -269,8 +269,7 @@ static void expect_page(controller_t *peer, uint32_t word, const uint8_t *page, 
 static void expect_identity(controller_t *peer, peer_case_t fault)
 {
     for (uint8_t index = 0; index < sizeof(chip); ++index) {
-        const uint8_t *body = expect_request(peer, 0x1b);
-        assert(body[4] == index);
+        FIXTURE_RESULT(const uint8_t *body, expect_request(peer, 0x1b), body && body[4] == index);
         EXPECT_WHEN(fault == PEER_DISCONNECT, shutdown(peer->fd, SHUT_WR) == 0);
         if (fault == PEER_TIMEOUT || fault == PEER_DISCONNECT)
             return;
@@ -883,8 +882,7 @@ static void run_pty_case(const verifier_t *peer, const char *fail_dir_fsync,
     if (peer->busy) {
         assert(deneb_serial_open(&held_serial, slave_name, 250000) == 0);
         /* A second deneb_serial_open on the same TTY must also fail closed. */
-        deneb_serial_transport_t second_serial;
-        assert(deneb_serial_open(&second_serial, slave_name, 250000) != 0);
+        FIXTURE_OUTPUT(deneb_serial_transport_t second_serial, deneb_serial_open(&second_serial, slave_name, 250000) != 0);
     }
 
     verifier_fds_t fds = {.peer = {master}, .reset = {-1, -1}, .reset_mode = peer->reset, .slave_name = slave_name};
