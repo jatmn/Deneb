@@ -121,9 +121,15 @@ function resources(stage) {
     require("sample=" stage " .*cpu_total_jiffies=", stage " CPU sample present")
     require("sample=" stage " .*load1=", stage " load sample present")
 }
-function motion(name, axes, action, label) {
-    require(" phase=" name "-safety .*kind=physical .*" axes " .*rc=0", name " physical safety plan present")
+function command(action, label) {
     require(" phase=" action " .*rc=0", label " passed")
+}
+function safety(name, axes, label) {
+    require(" phase=" name "-safety .*kind=physical .*" axes " .*rc=0", (label ? label : name) " physical safety plan present")
+}
+function motion(name, axes, action, label) {
+    safety(name, axes)
+    command(action, label)
     require(" snapshot=" name, name " snapshot present")
     require(" phase=status-" name " .*rc=0 .*status=", name " status query passed")
     require(" phase=printer-" name " .*rc=0 .*body=", name " printer root query passed")
@@ -162,12 +168,27 @@ function cleanup(stage, label, policy, done) {
 }
 function abort_job(stage, state, policy,    label) {
     label = stage "-abort"
-    require(" phase=" label "-safety .*kind=physical .*axes=(job_defined|XYZ) .*required_home=(z_home|home) .*rc=0",
-            label " physical safety plan present")
-    require(" phase=" label "-start .*rc=0", stage " abort job start passed")
+    safety(label, job_axes)
+    command(label "-start", stage " abort job start")
     snapshot(label "-" state, label " " state, "printing", "true", label)
-    require(" phase=" stage "-(abort|stop) .*rc=0", stage " abort/stop passed")
+    command(stage "-(abort|stop)", stage " abort/stop")
     cleanup(stage, label, policy, stage "-aborted")
+}
+function upload(stage, label, pause) {
+    if (pause)
+        require(" phase=job-safety .*kind=physical .*axes=XYZ .*required_home=home .*rc=0", "pause/resume job physical safety plan uses all-axis home")
+    else safety(stage, job_axes, label)
+    command(stage "-start", label " start")
+    snapshot(stage "-running", label "-running", "printing", "true")
+    if (pause) {
+        command("job-pause", "job pause")
+        snapshot("job-paused", "job-paused", "paused", "true")
+        command("job-resume", "job resume")
+        snapshot("job-resumed", "job-resumed", "printing", "true")
+    }
+    if (stage == "cura-job") command("cura-job-abort", "Cura job abort")
+    else command("job-(abort|stop)", "job abort/stop")
+    cleanup(stage, label " abort", "pending", label "-aborted")
 }
 # Prefer a running snapshot. Idle alone cannot prove fast completion.
 function completion(    stage, status, stock, running, idle, immediate, active_flags, idle_flags) {
@@ -219,26 +240,26 @@ function check_all() {
         require(" snapshot=native-enabled", "native route snapshot present")
         require(" phase=route-native-enabled .*rc=0 .*body=.*print_backend:native.*native_only_route:true", "native-only route query passed")
         require(" phase=status-native-enabled .*rc=0 .*status=", "native status query passed")
-        require(" phase=printer-native-enabled .*rc=0", "native printer root query passed")
+        command("printer-native-enabled", "native printer root query")
     }
 
     if (requires("--idle")) {
         require(" phase=status-initial .*rc=0 .*status=idle", "initial status is idle")
-        require(" phase=printer-initial .*rc=0 .*body=.*native_active:false.*native_stop_allowed:false", "initial idle native active/stop flags are false")
+        require(flags("initial", "false", "false"), "initial idle native active/stop flags are false")
     }
 
     if (requires("--heat")) {
-        require(" phase=heat-safety .*kind=physical .*axes=none .*required_home=none .*travel=bed_to_40C_nozzle_to_50C_then_cooldown .*rc=0", "heat physical safety plan present")
-        require(" phase=bed-low-heat .*rc=0", "bed heat command passed")
-        require(" phase=nozzle-low-heat .*rc=0", "nozzle heat command passed")
+        safety("heat", "axes=none .*required_home=none .*travel=bed_to_40C_nozzle_to_50C_then_cooldown")
+        command("bed-low-heat", "bed heat command")
+        command("nozzle-low-heat", "nozzle heat command")
         require(" snapshot=heating", "heating snapshot present")
         require(" phase=status-heating .*rc=0 .*status=heating", "manual heating has its own status")
-        require(" phase=printer-heating .*rc=0 .*body=.*native_active:false.*native_stop_allowed:true", "manual heating is stoppable without a job")
-        require(" phase=bed-cooldown .*rc=0", "bed cooldown command passed")
-        require(" phase=nozzle-cooldown .*rc=0", "nozzle cooldown command passed")
+        require(flags("heating", "false", "true"), "manual heating is stoppable without a job")
+        command("bed-cooldown", "bed cooldown command")
+        command("nozzle-cooldown", "nozzle cooldown command")
         require(" snapshot=cooldown", "cooldown snapshot present")
         require(" phase=status-cooldown .*rc=0 .*status=idle", "cooldown status is idle")
-        require(" phase=printer-cooldown .*rc=0 .*body=.*native_active:false.*native_stop_allowed:false", "cooldown printer root clears active/stop flags")
+        require(flags("cooldown", "false", "false"), "cooldown printer root clears active/stop flags")
     }
 
     if (requires("--motion"))
@@ -248,20 +269,20 @@ function check_all() {
         motion("macro", "axes=(XYZ|Z) .*required_home=(XYZ|Z)", "macro-(home|bed_up|bed_down)", "macro-backed action")
 
     if (requires("--local-job")) {
-        require(" phase=local-job-safety .*kind=physical .*axes=job_defined .*required_home=(z_home|home) .*rc=0", "local-job physical safety plan present")
-        require(" phase=local-job-native .*rc=0", "native local job smoke passed")
+        safety("local-job", "axes=job_defined .*required_home=(z_home|home)")
+        command("local-job-native", "native local job smoke")
         require(" phase=local-job-start .*source=USB .*rc=0", "local job source is USB")
         require(" phase=local-job-accepted .*deneb_state=pre_print .*native_active=true .*native_stop_allowed=true .*source=USB .*rc=0", "local job native accepted state is stoppable")
-        require(" phase=local-job-abort .*rc=0", "local job abort passed")
+        command("local-job-abort", "local job abort")
         require(" phase=local-job-aborted-state .*deneb_state=idle .*native_active=false .*native_stop_allowed=false .*rc=0", "local job native aborted state is idle")
     }
 
     if (requires("--restart")) {
-        require(" phase=service-restart .*rc=0", "service restart passed")
+        command("service-restart", "service restart")
         require(" snapshot=service-restarted", "service restart snapshot present")
         require(" phase=route-service-restarted .*rc=0 .*body=.*native_only_route:true", "post-restart native-only route query passed")
-        require(" phase=status-service-restarted .*rc=0", "post-restart status query passed")
-        require(" phase=printer-service-restarted .*rc=0 .*body=.*native_active:false.*native_stop_allowed:false", "post-restart idle native active/stop flags are false")
+        command("status-service-restarted", "post-restart status query")
+        require(flags("service-restarted", "false", "false"), "post-restart idle native active/stop flags are false")
     }
 
     if (requires("--boot-sync")) {
@@ -285,9 +306,10 @@ function check_all() {
 
     if (requires("--firmware-proof")) require(" snapshot=firmware-proof", "firmware-proof snapshot present")
     nonnegative = "([0-9]+([.][0-9]+)?)"
+    if (duplicate_proof) report(0, "ambiguous firmware-proof field " duplicate_proof)
     proof_field(" rc=0", "firmware-proof API queries passed")
-    proof_field(" firmware=[A-Za-z0-9_.:-]+", "firmware field captured")
-    proof_field(" machine_type=[A-Za-z0-9_.:-]+", "machine type field captured")
+    proof_field(" firmware=[A-Za-z0-9_.:-]+", "firmware field captured", bad_firmware)
+    proof_field(" machine_type=[A-Za-z0-9_.:-]+", "machine type field captured", bad_machine)
     proof_field(" pcb_id=([0-9]+|unknown) .*pcb_id_valid=(true|false|unknown)", "PCB metadata field captured", bad_pcb)
     proof_field(" bed_current=" positive " .*bed_target=" nonnegative, "bed ambient/current temperature captured")
     proof_field(" nozzle_current=" positive " .*nozzle_target=" nonnegative, "nozzle ambient/current temperature captured")
@@ -302,35 +324,13 @@ function check_all() {
             report(present("sample=initial pid=[0-9]+ .*vmrss_kb=[1-9][0-9]* .*command=\"?.*deneb-printsvc") && !bad_rss["initial"], "initial native driver RSS sample present")
             report(present("sample=final pid=[0-9]+ .*vmrss_kb=[1-9][0-9]* .*command=\"?.*deneb-printsvc") && !bad_rss["final"], "final native driver RSS sample present")
         }
-        require(" phase=job-throughput .*bytes=[1-9][0-9]* .*elapsed_seconds=[1-9][0-9]* .*bytes_per_second=[1-9][0-9]* .*rc=0", "resource mode includes print throughput")
+        require(throughput, "resource mode includes print throughput")
     }
 
-    if (requires("--job")) {
-        if (requires("--pause-resume")) {
-            require(" phase=job-safety .*kind=physical .*axes=XYZ .*required_home=home .*rc=0", "pause/resume job physical safety plan uses all-axis home")
-        } else {
-            require(" phase=job-safety .*kind=physical .*axes=(job_defined|XYZ) .*required_home=(z_home|home) .*rc=0", "job physical safety plan present")
-        }
-        require(" phase=job-start .*rc=0", "job start passed")
-        snapshot("job-running", "job-running", "printing", "true")
-        if (requires("--pause-resume")) {
-            require(" phase=job-pause .*rc=0", "job pause passed")
-            snapshot("job-paused", "job-paused", "paused", "true")
-            require(" phase=job-resume .*rc=0", "job resume passed")
-            snapshot("job-resumed", "job-resumed", "printing", "true")
-        }
-        require(" phase=job-(abort|stop) .*rc=0", "job abort/stop passed")
-        cleanup("job", "job abort", "pending", "job-aborted")
-    }
-
-    if (requires("--cura-job")) {
-        require(" phase=cura-job-safety .*kind=physical .*axes=(job_defined|XYZ) .*required_home=(z_home|home) .*rc=0", "Cura job physical safety plan present")
-        require(" phase=cura-job-start .*rc=0", "Cura job start passed")
-        snapshot("cura-job-running", "Cura job-running", "printing", "true")
-        require(" phase=cura-job-abort .*rc=0", "Cura job abort passed")
-        cleanup("cura-job", "Cura job abort", "pending", "Cura job-aborted")
-    }
-
+    if (requires("--job"))
+        upload("job", "job", requires("--pause-resume"))
+    if (requires("--cura-job"))
+        upload("cura-job", "Cura job", 0)
     if (requires("--preheat-abort"))
         abort_job("preheat", "active", "allow-idle")
 
@@ -338,13 +338,13 @@ function check_all() {
         abort_job("active", "printing", "pending")
 
     if (requires("--complete-job")) {
-        require(" phase=complete-job-safety .*kind=physical .*((axes=Z .*required_home=(z_home|home) .*travel=bounded_relative_Z_negative_max_96mm)|(axes=XYZ .*required_home=home .*travel=bounded_cura_style_xyz_no_heat_no_extrusion_to_completion)) .*rc=0", "completion physical safety plan present")
+        safety("complete-job", "((axes=Z .*required_home=(z_home|home) .*travel=bounded_relative_Z_negative_max_96mm)|(axes=XYZ .*required_home=home .*travel=bounded_cura_style_xyz_no_heat_no_extrusion_to_completion))", "completion")
         require(" phase=complete-job-fixture-check .*rc=0 .*reason=progress_command", "completion fixture passed non-dwell check")
-        require(" phase=complete-job-start .*rc=0", "completion job start passed")
+        command("complete-job-start", "completion job start")
         require(" snapshot=complete-job-running", "completion job-running snapshot present")
         completion()
         require(" phase=job-completion-wait .*rc=0", "completion wait observed inactive job")
-        require(" phase=job-throughput .*bytes=[1-9][0-9]* .*elapsed_seconds=[1-9][0-9]* .*bytes_per_second=[1-9][0-9]* .*rc=0", "completion throughput sample present")
+        require(throughput, "completion throughput sample present")
         require(" phase=complete-job-position .*running_z=[0-9][0-9.]* .*final_z=[0-9][0-9.]* .*delta_z=[1-9][0-9.]* .*rc=0", "completion job moved after running snapshot")
         snapshot("job-completed", "job-completed", "idle", "false")
         if (requires("--native")) {
@@ -353,19 +353,24 @@ function check_all() {
         }
     }
 }
-# The recorder quotes the final command. Arguments inside those quotes
-# are not samples. Reject duplicate counters and ambiguous trailing fields.
-function driver_rss(line,    fields, n, i, value) {
-    sub(/[[:space:]]command="[^"]*"[[:space:]]*$/, "", line)
-    if (line ~ /(^|[[:space:]])command=("|.*[[:space:]]vmrss_kb=)/) return 0
+# A second field, even with the same value, makes this record ambiguous.
+function unique_field(line, key,    fields, n, i, found) {
     n = split(line, fields)
     for (i = 1; i <= n; i++) {
-        if (fields[i] !~ /^vmrss_kb=/) continue
-        if (value) return 0
-        value = substr(fields[i], length("vmrss_kb=") + 1)
-        if (value !~ /^[0-9]+$/ || value + 0 <= 0) return 0
+        if (index(fields[i], key) != 1) continue
+        if (found) return ""
+        found = fields[i]
     }
-    return value + 0
+    return found
+}
+function valid_driver_rss(line,    rss) {
+    # Arguments of a quoted final command are not samples.
+    sub(/[[:space:]]command="[^"]*"[[:space:]]*$/, "", line)
+    if (line ~ /(^|[[:space:]])command=("|.*[[:space:]]vmrss_kb=)/) return 0
+    if (unique_field(line, "sample=") !~ /^sample=(initial|final)$/) return 0
+    if (unique_field(line, "pid=") !~ /^pid=[0-9]+$/) return 0
+    rss = unique_field(line, "vmrss_kb=")
+    return rss ~ /^vmrss_kb=[0-9]+$/ && substr(rss, length("vmrss_kb=") + 1) + 0 > 0
 }
 BEGIN {
     n = split(options, args)
@@ -376,28 +381,35 @@ BEGIN {
     stock = requires("--stock")
     driver = stock ? "print_service[.]py" : "deneb-printsvc"
     positive = "([1-9][0-9]*([.][0-9]+)?|0[.][1-9][0-9]*)"
+    job_axes = "axes=(job_defined|XYZ) .*required_home=(z_home|home)"
+    throughput = " phase=job-throughput .*bytes=[1-9][0-9]* .*elapsed_seconds=[1-9][0-9]* .*bytes_per_second=[1-9][0-9]* .*rc=0"
     resources_requested = stock || (requires("--native") && requires("--resources"))
     check_all()
 }
 { sub(/\r$/, "") }
-(stock || requires("--native")) && /(^|[[:space:]])sample=(initial|final)[[:space:]]/ && /[[:space:]]pid=/ && $0 ~ driver {
-    if (!driver_rss($0)) bad_rss[$0 ~ /(^|[[:space:]])sample=initial[[:space:]]/ ? "initial" : "final"] = 1
+(stock || requires("--native")) && /(^|[[:space:]])sample=(initial|final)[[:space:]]/ && /[[:space:]](pid|command)=/ && $0 ~ driver {
+    if (!valid_driver_rss($0)) bad_rss[$0 ~ /(^|[[:space:]])sample=initial[[:space:]]/ ? "initial" : "final"] = 1
 }
-/^([^"]*[[:space:]])?phase=firmware-proof([[:space:]]|$)/ {
+function check_keys(    i, key, seen) {
+    for (i = 1; i <= NF; i++) {
+        if ($i !~ /^[a-z_]+=/) continue
+        key = substr($i, 1, index($i, "=") - 1)
+        if (seen[key]++) duplicate_proof = key
+    }
+}
+function proof_record(line) {
+    sub(/[[:space:]]command="[^"]*"[[:space:]]*$/, "", line)
+    return line ~ /(^|[[:space:]])phase=firmware-proof([[:space:]]|$)/
+}
+proof_record($0) {
+    check_keys()
     have_proof = 1
     for (field in proof_fields)
         if ($0 !~ (" phase=firmware-proof( .*)?" field "([[:space:]]|$)")) incomplete[field] = 1
-    pcb = valid = ""
-    for (i = 1; i <= NF; i++) {
-        if ($i ~ /^pcb_id=/) {
-            if (pcb) bad_pcb = 1
-            pcb = $i
-        }
-        if ($i ~ /^pcb_id_valid=/) {
-            if (valid) bad_pcb = 1
-            valid = $i
-        }
-    }
+    if (unique_field($0, "firmware=") !~ /^firmware=[A-Za-z0-9_.:-]+$/) bad_firmware = 1
+    if (unique_field($0, "machine_type=") !~ /^machine_type=[A-Za-z0-9_.:-]+$/) bad_machine = 1
+    pcb = unique_field($0, "pcb_id=")
+    valid = unique_field($0, "pcb_id_valid=")
     if (pcb !~ /^pcb_id=([0-9]+|unknown)$/ || valid !~ /^pcb_id_valid=(true|false|unknown)$/ ||
         (pcb == "pcb_id=unknown" && valid == "pcb_id_valid=true") ||
         (board && board != (pcb OFS valid))) bad_pcb = 1

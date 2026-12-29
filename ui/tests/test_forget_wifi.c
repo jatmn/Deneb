@@ -82,16 +82,14 @@ static void check_followed(void)
     EXPECT_SCREEN(wait_ms(2500), visible_label("192.0.2.9 (DHCP)"));
     unsigned reads = uci_reads;
     EXPECT_SCREEN(wait_ms(4000), uci_reads == reads);
-    wire = "192.0.2.10";
-    EXPECT_SCREEN(INPUT_STEP(fail, true, wait_ms(2000)), visible_label(none) && !fail);
+    EXPECT_SCREEN_WITH(wire, "192.0.2.10", INPUT_STEP(fail, true, wait_ms(2000)), visible_label(none) && !fail);
     EXPECT_SCREEN(wait_ms(2000), visible_label("192.0.2.10 (DHCP)"));
     FOR_EACH_TEXT(part, "192.0.2.1", "92.0.2.10") {
         unseen = part;
         wait_ms(2000);
         EXPECT_SCREEN(INPUT_STEP(reads, uci_reads, wait_ms(2000)), uci_reads > reads);
     }
-    unseen = "";
-    EXPECT_SCREEN(INPUT_STEP(wire, "", wait_ms(2000)), visible_label(none));
+    EXPECT_SCREEN_WITH(unseen, "", INPUT_STEP(wire, "", wait_ms(2000)), visible_label(none));
     wait_ms(10000);
     EXPECT_SCREEN(INPUT_STEP(wire, "192.0.2.9", wait_ms(10000)), visible_label(none));
 }
@@ -268,8 +266,7 @@ int main(int argc, char **argv)
     EXPECT_SCREEN(tap_key("print.cancel"), screen_mgr_depth() == 1 && access("committed-mode", F_OK));
 
     tap_key("network.disconnect_wifi");
-    idle = false;
-    EXPECT_AFTER(tap_key("network.disconnect_wifi"), screen_mgr_depth() == 1 && access("committed-mode", F_OK));
+    EXPECT_INPUT(idle, false, tap_key("network.disconnect_wifi"), screen_mgr_depth() == 1 && access("committed-mode", F_OK));
     CHECK_THEN(active_label("install.busy"), idle = true);
     EXPECT_SCREEN_OVERRIDE(shown_ssid, "Previous network", saved,
                            tap_key("network.disconnect_wifi"), visible_label(shown_ssid));

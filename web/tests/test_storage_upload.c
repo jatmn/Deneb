@@ -159,24 +159,27 @@ FIXTURE_SEQUENCE(void receive(api_print_upload_t *upload, const char *path, int 
     int rc = api_print_job_prepare_upload("body", path, upload, &resp, &cancelled);
     CHECK_THEN(expected_error ? rc < 0 && resp.status_code == expected_error : rc == 0, free(resp.body)))
 
-static void check_ufp_space(unsigned blocks, bool enough)
-{
+FIXTURE_MEASUREMENT(int create_card(bool spool),
+    assert(!mkdir("card", 0700)),
+    EXPECT_WHEN(spool, !mkdir(DENEB_PRINT_JOB_SPOOL_DIR, 0755)),
+    checked_fd(open("card", O_RDONLY | O_DIRECTORY | O_CLOEXEC)))
+
+FIXTURE_SEQUENCE(void check_ufp_space(unsigned blocks, bool enough), storage == DENEB_SD_READY,
     /* Synthetic ZIP directory only. Its compressed body fits in one
      * block, but the declared model requires two. Never run unzip. */
-    FILE *file = fixture_stream("multipart", "wb");
+    FILE *file = fixture_stream("multipart", "wb"),
     assert(fputs("--body\r\nContent-Disposition: form-data; name=\"file\"; filename=\"job.ufp\"\r\n\r\n", file) >= 0);
     unsigned char hdr[46] = {'P','K',1,2, [24] = 1, [25] = 16, [28] = 14};
     unsigned char end[22] = {'P','K',5,6};
     EXPECT_RESULT(fwrite(hdr, 1, sizeof(hdr), file), sizeof(hdr), fputs("3D/model.gcode", file) >= 0);
     assert(fwrite(end, 1, sizeof(end), file) == sizeof(end));
     FINISH_HANDLE(file, fputs("\r\n--body--\r\n", file) >= 0);
-    CHECK_THEN(!mkdir("card", 0700), storage_fd = checked_fd(open("card", O_RDONLY | O_DIRECTORY | O_CLOEXEC)));
+    storage_fd = create_card(false);
     api_print_upload_t upload;
     SAMPLE_PAIR(free_blocks, blocks, extracts, 0);
     EXPECT_AFTER(receive(&upload, "multipart", enough ? 400 : 507), extracts == (enough ? 1u : 0u));
     EXPECT_AFTER(api_upload_spool_release(&upload), !close(storage_fd) && !unlink("multipart"));
-    assert(!rmdir(DENEB_PRINT_JOB_SPOOL_DIR) && !rmdir("card"));
-}
+    assert(!rmdir(DENEB_PRINT_JOB_SPOOL_DIR) && !rmdir("card")))
 
 FIXTURE_ACTION(void put(const char *path, const char *text), path && text,
     fixture_write_fd(open(path, O_WRONLY | O_CREAT | O_EXCL, 0600), text, strlen(text)))
@@ -188,13 +191,11 @@ FIXTURE_SEQUENCE(void expect_file(const char *path, const char *text), path,
     assert(fd >= 0 && read(fd, data, sizeof(data) - 1) == (ssize_t)strlen(text) && !close(fd));
     assert(!strcmp(data, text)))
 
-static void swap_volume(void)
-{
+FIXTURE_ACTION(void swap_volume(void), storage_fd >= 0,
     /* Simulate the mount disappearing. A new tree at the same path must
      * neither receive the job nor lose its own file during rollback. */
     EXPECT_RESULT(rename("card", "detached"), 0, !mkdir("card", 0700));
-    AFTER_OK(mkdir(DENEB_PRINT_JOB_SPOOL_DIR, 0700), put(JOB, "safe"));
-}
+    AFTER_OK(mkdir(DENEB_PRINT_JOB_SPOOL_DIR, 0700), put(JOB, "safe")))
 
 /* Where a separate API process dies while it saves a job. Registration
  * leaves the spool alone, so PUBLISHED covers everything up to release. */
@@ -229,13 +230,12 @@ INTERCEPT_CALL(int, renameat, (int from, const char *src, int to, const char *de
 
 static api_print_upload_t stage_job(void)
 {
-    assert(!mkdir("card", 0700));
     api_print_upload_t upload = {
-        .volume_fd = open("card", O_RDONLY | O_DIRECTORY | O_CLOEXEC),
+        .volume_fd = create_card(false),
         .spool_fd = -1,
         .storage = { .filename = "job.gcode", .dest_path = JOB }
     };
-    return FIXTURE_REPLY(upload.volume_fd >= 0 && !api_upload_spool_stage(&upload), upload);
+    return FIXTURE_REPLY(!api_upload_spool_stage(&upload), upload);
 }
 
 static void check_spool(int swap, bool existing)
@@ -321,9 +321,6 @@ static void check_failed_restore(bool during_publish)
     EXPECT_FLAG(during_publish ? !unlink(JOB) : !rmdir(JOB), true, !rmdir(DENEB_PRINT_JOB_SPOOL_DIR) && !rmdir("card"));
 }
 
-FIXTURE_ACTION(void open_card(void), !mkdir("card", 0700) && !mkdir(DENEB_PRINT_JOB_SPOOL_DIR, 0755),
-    storage_fd = checked_fd(open("card", O_RDONLY | O_DIRECTORY | O_CLOEXEC)))
-
 #define OLD_JOB "; old\n"
 #define NEW_JOB "; replacement\n"
 #define NEXT DENEB_PRINT_JOB_SPOOL_DIR "/next.gcode"
@@ -338,9 +335,8 @@ FIXTURE_SEQUENCE(void next_upload(void), storage_fd >= 0,
 
 /* An API process dies at each step. The job keeps its old or its new
  * content, complete, and the next upload finds the leftover space free. */
-static void check_interrupted(enum crash step, bool existing)
-{
-    open_card();
+FIXTURE_SEQUENCE(void check_interrupted(enum crash step, bool existing), step > NO_CRASH && step < CRASHES,
+    storage_fd = create_card(true),
     free_blocks = RESERVE_BLOCKS + 1;
     if (existing) put(JOB, OLD_JOB);
     FIXTURE_CHILD(api) {
@@ -360,8 +356,7 @@ static void check_interrupted(enum crash step, bool existing)
     EXPECT_AFTER(next_upload(), !hidden_uploads(false));
     expect_file(JOB, saved);
     if (saved) assert(!unlink(JOB));
-    assert(!close(storage_fd) && !rmdir(DENEB_PRINT_JOB_SPOOL_DIR) && !rmdir("card"));
-}
+    assert(!close(storage_fd) && !rmdir(DENEB_PRINT_JOB_SPOOL_DIR) && !rmdir("card")))
 
 /* Only an exact leftover goes. The plain ones beside these prove that the
  * cleanup ran and did not stop at one of them, in any directory order. */
@@ -374,7 +369,7 @@ static void check_foreign_kept(void)
         "card/.upload-abcdef", "outside"
     };
     char path[128];
-    open_card();
+    storage_fd = create_card(true);
     RUN_TABLE(i, names, AFTER_OK(mkdir(names[i], 0700),
         put(fixture_format(path, "%s/job", names[i]), "keep")));
     assert(!symlink("../.upload-abcdef", IN_SPOOL(".upload-linked")));
@@ -475,9 +470,7 @@ int main(void)
     assert(start_upload(-1, &reprint, NULL, 0) == -2);
     assert(!enroll_attempts && ready_attempts == before + 1);
     /* Refuse on headers, before a partial Web upload enrolls or leases a card. */
-    storage = DENEB_SD_READY;
-    start(pair);
-    assert(!enroll_attempts && !find_upload(pair[0]));
+    EXPECT_INPUT(storage, DENEB_SD_READY, start(pair), !enroll_attempts && !find_upload(pair[0]));
     expect_status(pair[1], "403 Forbidden");
     assert(!unlink(DENEB_ACTIVITY_PATH));
     setup_complete = 1;
@@ -495,8 +488,8 @@ int main(void)
     EXPECT_AFTER(close_client(pair[0]), fixture_missing(partial));
     assert(!close(pair[1]) && !deneb_background_action_running("lock"));
 
-    CHECK_THEN(!mkdir("card", 0700), storage_fd = open("card", O_RDONLY | O_DIRECTORY | O_CLOEXEC));
-    EXPECT_AFTER(epoll_fd = epoll_create1(EPOLL_CLOEXEC), storage_fd >= 0 && epoll_fd >= 0);
+    storage_fd = create_card(false);
+    epoll_fd = checked_fd(epoll_create1(EPOLL_CLOEXEC));
 #ifdef DENEB_IMAGE_ADMIN
     /* Reuse one browser reservation after the space refusal and disconnect. */
     assert(!upload_reserve(storage_fd, key));
@@ -505,10 +498,8 @@ int main(void)
     memset(again.body, 'a', UPLOAD_KEY_LEN + 66);
     assert(!socketpair(AF_UNIX, SOCK_STREAM, 0, pair) && !watch_fd(pair[0]));
     assert(!start_upload(pair[0], &again, NULL, 0));
-    storage = DENEB_SD_FIRST_USE;
-    confirmed_enroll = true;
-    start_print_preparation();
-    assert(!pthread_join(preparation.thread, NULL) && !confirmed_enroll);
+    DRIVE_PAIR(storage, DENEB_SD_FIRST_USE, confirmed_enroll, true, start_print_preparation());
+    EXPECT_RESULT(pthread_join(preparation.thread, NULL), 0, !confirmed_enroll);
     collect();
     expect_status(pair[1], "503 Service Unavailable");
     storage = DENEB_SD_READY;

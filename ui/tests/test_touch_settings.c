@@ -150,8 +150,7 @@ int main(int argc, char **argv)
 
     open_and_check("settings.job_warnings", 1);
     check_blocked_choice("tmp/deneb-maintenance.lock", "job_warnings.warn", 1);
-    assert(deneb_set_reject_job_warnings(false));
-    reopen_page(0);
+    CHECK_THEN(deneb_set_reject_job_warnings(false), reopen_page(0));
     check_record(0);
     FOR_EACH_TEXT(rejected, "", "1", "0\nx", "2\n", "invalid") {
         put(WARNINGS, rejected);

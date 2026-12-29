@@ -208,9 +208,7 @@ static void check_deneb(void)
     signed_printer_update();
     store_sparse("oversized.deneb", FIRMWARE_LIMIT + 1, blob.data, 64, blob.data + blob.size - 80, 80,
                  FIRMWARE_LIMIT + 1 - 80);
-    verify_calls = 0;
-    expect_both("oversized.deneb", INSTALL_FILE_WRONG_BOARD_OR_LAYOUT);
-    assert(!verify_calls);
+    EXPECT_INPUT(verify_calls, 0, expect_both("oversized.deneb", INSTALL_FILE_WRONG_BOARD_OR_LAYOUT), !verify_calls);
 }
 
 /* The host shell checkers print these reasons and their selftests match
@@ -311,6 +309,11 @@ static void check_openwrt(void)
     expect_both("oversized.bin", INSTALL_FILE_WRONG_BOARD_OR_LAYOUT);
 }
 
+#define EXPECT_STOCK_CASE(name, size, magic, tail, length, offset, kind) do { \
+    store_sparse(name, size, magic, sizeof(magic), tail, length, offset); \
+    expect_both(name, kind); \
+} while (0)
+
 static void check_stock(void)
 {
     static const unsigned char gzip[] = {0x1f, 0x8b, 0x08};
@@ -329,14 +332,11 @@ static void check_stock(void)
     expect_both("UM2C_00100503.img", INSTALL_FILE_STOCK_ULTIMAKER);
     expect_both("omega2.bin", INSTALL_FILE_STOCK_ULTIMAKER);
     /* A renamed copy is still recognized. */
-    store_sparse("firmware.dat", STOCK_ARCHIVE_SIZE, gzip, sizeof(gzip), NULL, 0, 0);
-    expect_both("firmware.dat", INSTALL_FILE_STOCK_ULTIMAKER);
+    EXPECT_STOCK_CASE("firmware.dat", STOCK_ARCHIVE_SIZE, gzip, NULL, 0, 0, INSTALL_FILE_STOCK_ULTIMAKER);
     /* One changed byte: same size and magic, a different digest. Neither
      * pass calls it UltiMaker firmware. */
-    store_sparse("UM2C_00100503.img", STOCK_ARCHIVE_SIZE, gzip, sizeof(gzip), "x", 1, 100);
-    expect_both("UM2C_00100503.img", INSTALL_FILE_UNKNOWN);
-    store_sparse("omega2.bin", STOCK_PAYLOAD_SIZE, uimage, sizeof(uimage), "x", 1, STOCK_PAYLOAD_SIZE - 1);
-    expect_both("omega2.bin", INSTALL_FILE_UNKNOWN);
+    EXPECT_STOCK_CASE("UM2C_00100503.img", STOCK_ARCHIVE_SIZE, gzip, "x", 1, 100, INSTALL_FILE_UNKNOWN);
+    EXPECT_STOCK_CASE("omega2.bin", STOCK_PAYLOAD_SIZE, uimage, "x", 1, STOCK_PAYLOAD_SIZE - 1, INSTALL_FILE_UNKNOWN);
     struct install_file_report report;
     assert(strstr(classify_reason("firmware.dat", &report), "UltiMaker firmware identified"));
 #else
@@ -346,10 +346,8 @@ static void check_stock(void)
     expect_both("omega2.bin", INSTALL_FILE_UNKNOWN);
 #endif
     /* Off by one byte, or another gzip file, is not stock. */
-    store_sparse("UM2C_short.img", STOCK_ARCHIVE_SIZE - 1, gzip, sizeof(gzip), NULL, 0, 0);
-    expect_both("UM2C_short.img", INSTALL_FILE_UNKNOWN);
-    store_sparse("other.img", 4097, gzip, sizeof(gzip), NULL, 0, 0);
-    expect_both("other.img", INSTALL_FILE_UNKNOWN);
+    EXPECT_STOCK_CASE("UM2C_short.img", STOCK_ARCHIVE_SIZE - 1, gzip, NULL, 0, 0, INSTALL_FILE_UNKNOWN);
+    EXPECT_STOCK_CASE("other.img", 4097, gzip, NULL, 0, 0, INSTALL_FILE_UNKNOWN);
     /* At any other size an unreadable file is only unknown. */
     assert(identify_from("other.img", 0) == INSTALL_FILE_UNKNOWN);
 }
@@ -428,8 +426,7 @@ FIXTURE_MEASUREMENT(bool verify_message(struct install_file_usign *usign, const 
 
 static bool usign_run(const char *status, const uint8_t signature[64], bool *error)
 {
-    write_text("usign-status", status);
-    assert(!unlink("usign-message") || errno == ENOENT);
+    EXPECT_AFTER(write_text("usign-status", status), !unlink("usign-message") || errno == ENOENT);
     struct install_file_usign usign = {"./usign", "usign.pub", false};
     bool ok = verify_message(&usign, signature);
     DRIVE_VALUE(*error, usign.error, return ok);

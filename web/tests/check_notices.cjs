@@ -4,7 +4,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const {inject, primeRequest, afterUnlink} = require('./service_fixture.cjs');
+const {expectStatus, inject, primeRequest, afterUnlink} = require('./service_fixture.cjs');
 const loadScripts = require('./load_scripts.cjs');
 const {delayedRequest, finish, nextTurn, expectSettled, expectSequence, expectMatch} = loadScripts;
 
@@ -19,33 +19,24 @@ module.exports = async function checkNotices(root, request, web, token) {
     fs.writeFileSync(file('interrupted'), '');
     fs.writeFileSync(file('etc/deneb/version'), '2.3\n');
     saveUpdate('2.1');
-    assert.equal((await request(true, route, 'GET', '', web)).status, 401);
-    assert.equal((await request(true, dismiss, 'POST', '{"notice":"update"}', web)).status, 401);
+    expectStatus(await request(true, route, 'GET', '', web), 401);
+    expectStatus(await request(true, dismiss, 'POST', '{"notice":"update"}', web), 401);
 
     const fields = {};
     const writes = [];
     let agree = false, question, reads = 0, failRead = false;
-    const Deneb = loadScripts({
-        document: {
-            addEventListener() {},
-            getElementById: id => fields[id],
-            createElement: loadScripts.element
-        },
-        window: {Promise, AbortController, location: {hash: '#/jobs', protocol: 'https:'}},
-        setTimeout, clearTimeout,
-        localStorage: {getItem: key => key === 'deneb_token' ? token : null},
-        confirm(text) { question = text; return agree; },
-        async fetch(url, options) {
-            const {headers, body, method} = options;
-            if (method !== 'GET') writes.push([url, JSON.parse(body)]);
-            if (url === route) {
-                reads++;
-                if (failRead) throw Error('link lost');
-            }
-            const response = await request(true, url, method, body, {...web, ...headers});
-            return {status: response.status, ok: response.status === 200,
-                json: async () => JSON.parse(response.data)};
+    const page = loadScripts.servicePage(fields, () => token, request, web, (url, method, body) => {
+        if (method !== 'GET') writes.push([url, JSON.parse(body)]);
+        if (url === route) {
+            reads++;
+            if (failRead) throw Error('link lost');
         }
+    });
+    page.document.createElement = loadScripts.element;
+    const Deneb = loadScripts({
+        ...page, setTimeout, clearTimeout,
+        window: {Promise, AbortController, location: {hash: '#/jobs', protocol: 'https:'}},
+        confirm(text) { question = text; return agree; }
     }, 'api', 'ui', 'network', 'app', 'i18n');
     Deneb.i18n.strings = require('../www/locales/en.json');
     loadScripts.mountPage(fields, Deneb.ui.pages.jobs(), loadScripts.element,
@@ -58,10 +49,10 @@ module.exports = async function checkNotices(root, request, web, token) {
         await network.loadNotices(Deneb.api.get('/deneb/config'));
         if (hidden) assert.ok(card.hidden, hidden);
     }
-    let delayed;
-    const previous = network.loadNotices(new Promise(resolve => { delayed = resolve; }));
+    const delayed = delayedRequest();
+    const previous = network.loadNotices(delayed());
     await network.loadNotices({image_admin: false});
-    expectSettled(await finish(previous, delayed, {image_admin: true}), () => card.hidden && reads === 0);
+    expectSettled(await finish(previous, delayed.resolve, {image_admin: true}), () => card.hidden && reads === 0);
 
     // Jobs entry shares config with uploads. Do not offer to acknowledge
     // an unidentified interruption, even when an update can be dismissed.
@@ -145,9 +136,7 @@ module.exports = async function checkNotices(root, request, web, token) {
     }
     // The service clears the flag and reports another interruption before
     // Jobs reads again. Even an unreadable replacement must be shown.
-    fs.unlinkSync(file('interrupted'));
-    fs.unlinkSync(print);
-    fs.unlinkSync(file('queued-interruption'));
+    for (const marker of [file('interrupted'), print, file('queued-interruption')]) fs.unlinkSync(marker);
     await inject(root, 'next-interruption', () => unreadableInterruption(6));
 
     // An observed clear also retires the dismissal, even if the fixture

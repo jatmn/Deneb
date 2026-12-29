@@ -5,7 +5,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 const {runChecks, expectFields} = require('./service_fixture.cjs');
 const loadScripts = require('./load_scripts.cjs');
-const {atRoute, asyncRoute, delayedRequest, finish, nextTurn, expectNow, expectList,
+const {atRoute, asyncRoute, delayedRequest, finish, nextTurn, expectNow, expectList, answer,
     expectSettled, expectSequence, expectMatch} = loadScripts;
 
 const context = {};
@@ -51,8 +51,8 @@ function addFields(ids, create = () => ({}), page) {
 function removeFields(...ids) {
     for (const id of ids) delete fields[id];
 }
-function expectTranslation(result, field, app, key) {
-    assert.equal(field.textContent, app.i18n.t(key), key);
+function expectTranslation(result, field, key) {
+    assert.equal(field.textContent, context.Deneb.i18n.t(key), key);
     return result;
 }
 function openWithStatus(page, status) {
@@ -661,7 +661,7 @@ async function checkRecovery(app) {
     context.confirm = () => false;
     expectList(() => app.cmdAbort(), () => commands, []);
     context.confirm = () => true;
-    expectTranslation(await app.cmdAbort(), cancelledResult, app, 'web.control.cancel_accepted');
+    expectTranslation(await app.cmdAbort(), cancelledResult, 'web.control.cancel_accepted');
     expectSequence(await app.cmdCooldown(), () => commands.map(([, body]) => body.temperature ?? body), ['abort', 0, 0]);
 
     const feedback = fields['print-command-result'] = {};
@@ -691,7 +691,7 @@ async function checkRecovery(app) {
     const reason = app.i18n.t('web.control.resume_blocked_reason');
     const ok = app.api.request;
     function cancelWith(reply, aborts) {
-        app.api.request = async (method, path, action) => { aborts.push(action); return reply; };
+        app.api.request = async (method, path, action) => { aborts?.push(action); return reply; };
         return app.cmdAbort();
     }
     for (const [reply, shown] of [[{message: 'OK'}, reason], [{accepted: true, queue_cleared: false}, reason],
@@ -724,8 +724,7 @@ async function checkRecovery(app) {
         const label = JSON.stringify([replies, frame.job_run]);
         assert.equal(feedback.textContent, shown, 'before the Pause reply ' + label);
         assert.equal(app.printCommand.pending, true, 'Pause and Resume stay blocked until Pause settles');
-        pause.resolve({message: 'OK'});
-        expectSettled(await late, () => feedback.textContent, shown, 'after the Pause reply ' + label);
+        expectSettled(await finish(late, pause.resolve, {message: 'OK'}), () => feedback.textContent, shown, 'after the Pause reply ' + label);
         assert.ok(fields['resume-print-btn'].disabled && !fields['abort-print-btn'].disabled);
         assert.equal(feedbackFor(frame), shown);
         assert.equal(aborts.length, replies.length);
@@ -768,7 +767,7 @@ async function checkRecovery(app) {
     context.setTimeout = (fn, ms) => { assert.equal(ms, 10000); expire = fn; return 42; };
     context.clearTimeout = id => assert.equal(id, 42);
     app.api.request = delayedRequest((method, path, action, signal) => signal, 'deadline');
-    expectTranslation(await finish(app.cmd('pause'), expire), feedback, app, 'web.control.pause_unknown');
+    expectTranslation(await finish(app.cmd('pause'), expire), feedback, 'web.control.pause_unknown');
     const superseded = app.cmd('pause');
     const expirePause = expire;
     const cancellations = [];
@@ -797,16 +796,13 @@ async function checkRecovery(app) {
         [{}, 'cancel_unknown'], [{message: 'invalid'}, 'cancel_unknown'],
         [{accepted: true, queue_cleared: false}, 'cancel_queue']
     ]) {
-        app.api.request = async () => response;
-        expectTranslation(await app.cmdAbort(), cancelledResult, app, 'web.control.' + key);
+        expectTranslation(await cancelWith(response), cancelledResult, 'web.control.' + key);
     }
     // A print service that has just started accepts Cancel and goes on cooling.
     // Neither its status nor the deadline of the request may cast doubt on that.
-    app.api.request = async () => ({message: 'OK'});
-    await app.cmdAbort();
+    await cancelWith({message: 'OK'});
     expire();
-    expectTranslation(ui.updateStatus({...starting, native_stop_allowed: true}), cancelledResult, app,
-        'web.control.cancel_accepted');
+    expectTranslation(ui.updateStatus({...starting, native_stop_allowed: true}), cancelledResult, 'web.control.cancel_accepted');
     assert.equal(fields['abort-print-btn'].disabled, false);
     ui.currentPage = 'control';
     Object.assign(context, nativeTimers);
@@ -1177,7 +1173,7 @@ async function settings() {
         assert.equal(result.textContent, app.i18n.t('web.ssh.saved'));
     }
     await checkReadBack(sound);
-    expectTranslation(await app.saveTouchSound(), sound.result, app, 'web.ssh.unknown');
+    expectTranslation(await app.saveTouchSound(), sound.result, 'web.ssh.unknown');
     assert.equal(sound.button['aria-pressed'], 'true');
     assert.deepEqual(sounds, [['/deneb/admin/touch-sound', 'on'], ['/deneb/admin/touch-sound', 'off']]);
     preferences.sound = null;
@@ -1244,7 +1240,7 @@ async function settings() {
     expectSettled(await dispatchTwice(() => app.checkRelease()), () => checks, 1);
     assert.match(releaseResult.textContent, /1\.10\.0$/);
     app.api.post = async () => ({result: 'newer', stable: '<img>'});
-    expectTranslation(await app.checkRelease(), releaseResult, app, 'web.release.failed');
+    expectTranslation(await app.checkRelease(), releaseResult, 'web.release.failed');
     assert.equal(htmlWrites, 0);
     assert.deepEqual(releaseResult.childNodes, []);
     assert.equal(fields['release-check'].disabled, false);
@@ -1285,12 +1281,11 @@ async function settings() {
     fields['ssh-pair'].value = 'fixture';
     fields['ssh-password'].value = fields['ssh-confirm'].value = 'fixture value';
     app.api.put = async () => { throw Object.assign(new Error(), {rejected: true, pairingConsumed: true}); };
-    expectTranslation(await app.saveSSH(true), fields['ssh-result'], app, 'web.ssh.new_pair');
+    expectTranslation(await app.saveSSH(true), fields['ssh-result'], 'web.ssh.new_pair');
     assert.equal(fields['ssh-pair'].value, '');
     for (const rejected of [true, false]) {
         app.api.put = async () => { throw Object.assign(new Error(), {rejected}); };
-        expectTranslation(await app.saveSSH(false), fields['ssh-result'], app,
-            rejected ? 'web.settings.retry' : 'web.ssh.unknown');
+        expectTranslation(await app.saveSSH(false), fields['ssh-result'], rejected ? 'web.settings.retry' : 'web.ssh.unknown');
     }
     await sdFormat(app, () => { formatSupported = true; });
     app.api.get = async () => ({auth_enabled: true});
@@ -1402,7 +1397,7 @@ async function fileRefusal(app, error) {
     context.window.location.hash = '#/jobs';
     assert.deepEqual(sent, []);
     const lost = expectList(() => dispatchTwice(() => button.onclick()), () => sent, [refusal.file_refusal_id]);
-    expectTranslation(await finish(lost, expire), result, app, 'web.jobs.ack_unknown');
+    expectTranslation(await finish(lost, expire), result, 'web.jobs.ack_unknown');
     expectSettled(await nextTurn(() => app.loadJobs()), () => reconnects, 1);
     assert.ok(button.disabled, 'history and locale refresh cannot authorize another attempt');
     assert.equal(sent.length, 1);
@@ -1413,14 +1408,13 @@ async function fileRefusal(app, error) {
     ]) {
         expectNow(() => app.liveStatus({...refusal}), () => !button.disabled);
         const request = finish(button.onclick(), answer.resolve, typeof reply === 'function' ? reply() : reply);
-        expectTranslation(await request, result, app, 'web.jobs.' + key);
+        expectTranslation(await request, result, 'web.jobs.' + key);
     }
     expectNow(() => app.liveStatus({...refusal}), () => button.disabled && !expire);
     app.liveStatus({...refusal, file_refusal_id: '8'});
     const later = box.firstChild.onclick();
     app.liveStatus({...refusal, file_refusal_id: '9'});
-    answer.resolve({acknowledged: true});
-    expectSettled(await later, () => !box.firstChild.disabled && !result.textContent);
+    expectSettled(await finish(later, answer.resolve, {acknowledged: true}), () => !box.firstChild.disabled && !result.textContent);
     const before = reads;
     expectNow(() => app.liveStatus(idle), () => !box.firstChild && fields['jobs-fault'].hidden);
     assert.equal(reads, before + 1);
@@ -1511,13 +1505,13 @@ async function sdFormat(app, enable) {
     expectSettled(await app.loadSettings(), () => problem.hidden, false);
     formatted = format();
     const replacing = expectNow(() => app.formatCard(), () => problem.hidden, true);
-    expectTranslation(await nextTurn(), result, app, 'web.sd.running');
+    expectTranslation(await nextTurn(), result, 'web.sd.running');
     expectSettled(await app.loadSettings(), () => problem.hidden, true);
     cardProblem = null;
     expectSettled(await finish(replacing, format.resolve, {formatted: true}), () => problem.hidden, true);
     cardProblem = 'changed';
     answer = false;
-    expectTranslation(await app.formatCard(), result, app, 'web.sd.cancelled');
+    expectTranslation(await app.formatCard(), result, 'web.sd.cancelled');
     assert.equal(problem.hidden, false);
     answer = true;
     app.api.get = get;
@@ -1532,7 +1526,7 @@ async function sdFormat(app, enable) {
         reply = prepared;
         formatted = done;
         requests.length = 0;
-        expectTranslation(await app.formatCard(), result, app, message);
+        expectTranslation(await app.formatCard(), result, message);
         assert.ok(requests.filter(r => r[0] === '/deneb/admin/format' && r[1] !== 'prepare')
             .every(r => r[1] === '0123456789abcdef0123456789abcdef'));
     }
@@ -1611,8 +1605,7 @@ async function firmwareSettings(app) {
     let deadline;
     context.window.setTimeout = (fn, ms) => { assert.equal(ms, 28000); deadline = fn; };
     answer = delayedRequest(null, true);
-    expectTranslation(await finish(app.scanFirmware(), deadline), result.firstChild.firstChild, app,
-        'web.firmware.failed');
+    expectTranslation(await finish(app.scanFirmware(), deadline), result.firstChild.firstChild, 'web.firmware.failed');
     context.window.setTimeout = setTimeout;
     answer = delayedRequest();
     const previous = app.scanFirmware();
@@ -1803,8 +1796,7 @@ runChecks(async function profileRead() {
     const pending = expectNow(() => view.readProfile(), () => button.disabled);
     assert.equal(view.readProfile(), undefined);
     assert.equal(result.textContent, 'web.profile.reading');
-    reading.resolve(profile);
-    expectMatch(await pending, () => result.textContent, /0\.6 mm[\s\S]*<Studio>[\s\S]*PETG[\s\S]*Sea blue/);
+    expectMatch(await finish(pending, reading.resolve, profile), () => result.textContent, /0\.6 mm[\s\S]*<Studio>[\s\S]*PETG[\s\S]*Sea blue/);
     assert.ok(!button.disabled && !expire);
     for (const bad of [{}, {...profile, nozzle_mm: '9'}, {...profile, color: {}}]) {
         expectSettled(await finish(view.readProfile(), reading.resolve, bad), () => result.textContent, 'web.profile.failed');
@@ -1824,8 +1816,6 @@ runChecks(async function profileRead() {
     assert.equal(view.readProfile(), undefined);
 });
 
-const answer = (status, data) => ({status, ok: status === 200, json: async () => data});
-
 runChecks(async function jobsLogin() {
     const location = {protocol: 'https:', hash: '#/jobs'};
     // An offline printer's clock can be months behind the browser.
@@ -1840,10 +1830,7 @@ runChecks(async function jobsLogin() {
         Date: {now: () => browser * 1000},
         window: {location, AbortController},
         document: {addEventListener() {}, getElementById: id => elements[id]},
-        localStorage: {
-            getItem: key => stored.get(key) ?? null, setItem: (key, value) => stored.set(key, value),
-            removeItem: key => stored.delete(key)
-        },
+        localStorage: loadScripts.storage(stored, key => stored.get(key) ?? null),
         EventSource: function(url) {
             this.addEventListener = () => {};
             this.close = () => { this.closed = true; };
@@ -2032,7 +2019,7 @@ runChecks(async function passwordMessages() {
             querySelectorAll: selector => selector !== '[data-i18n]' ? [] :
                 [error, ...Object.values(elements)].filter(el => el.getAttribute('data-i18n'))
         },
-        localStorage: {getItem: () => null, setItem() {}, removeItem() {}},
+        localStorage: loadScripts.storage(),
         EventSource: function() { this.addEventListener = this.close = () => {}; },
         setTimeout() {}, clearTimeout() {},
         fetch: async url => {

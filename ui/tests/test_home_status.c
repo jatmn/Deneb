@@ -34,7 +34,7 @@ FIXTURE_SEQUENCE(void frame(void), lv_display_get_default(),
 FIXTURE_SEQUENCE(void expect_link(bool online), cloud,
     frame(),
     const char *key = online ? "digital_factory.status_connected" : "home.no_link";
-    assert(label_reads(cloud, locale_get(key))))
+    assert_label(cloud, locale_get(key)))
 
 int main(void)
 {

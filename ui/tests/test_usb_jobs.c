@@ -195,8 +195,7 @@ static void check_save(void)
         DRIVE_VALUE(hidden_folder, inode(folder), request(LIST, "0\nParts/青", 4));
         request(SAVE, arg, 4);
     }
-    hidden_folder = 0;
-    DRIVE_VALUE(unreadable, inode("usb/Parts/青/gear.GCODE"), request(LIST, "0\nParts/青", 4));
+    DRIVE_PAIR(hidden_folder, 0, unreadable, inode("usb/Parts/青/gear.GCODE"), request(LIST, "0\nParts/青", 4));
     request(SAVE, arg, 4);
     DRIVE_VALUE(unreadable, 0, assert(fixture_missing(saved)));
     char original = arg[0];

@@ -360,8 +360,7 @@ static void check_identity_timeout(void)
     pid_t pid = identity_pid;
     for (int i = 0; i < 30; ++i) {
         usleep(10000);
-        expect_pending(&current);
-        assert(identity_pid == pid && !retired_identity && identity_fd >= 0);
+        EXPECT_AFTER(expect_pending(&current), identity_pid == pid && !retired_identity && identity_fd >= 0);
     }
     assert(!waitpid(pid, NULL, WNOHANG) && !unlink("cold-start"));
     EXPECT_AFTER(expect_identity(100), identity_pid == pid && late_since < 0);

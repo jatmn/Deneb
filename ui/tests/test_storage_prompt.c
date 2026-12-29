@@ -41,16 +41,14 @@ FIXTURE_MEASUREMENT(const char *scan_device_files(bool refresh),
 static void check_slow_page(void)
 {
     discard_device_page();
-    file_offset = MAX_FILES;
-    DRIVE_ATOMIC(&pause_read, true, queue_device_page(false));
+    DRIVE_VALUE(file_offset, MAX_FILES, DRIVE_ATOMIC(&pause_read, true, queue_device_page(false)));
     FIXTURE_OUTPUT(const char *notice, !poll_device_page(&notice));
     long long deadline = now_ms() + 5000;
     CHECK_DURING_WAIT(!atomic_load(&entered), 1000, now_ms() < deadline);
     /* The UI can still refresh, leave and reopen Print during fstatat.
      * Only the new first page can be published when the read returns. */
     CHECK_THEN(!poll_device_page(&notice) && !file_entries && !file_count, discard_device_page());
-    file_offset = 0;
-    EXPECT_AFTER(queue_device_page(true), !poll_device_page(&notice) && device_queued && device_running);
+    EXPECT_INPUT(file_offset, 0, queue_device_page(true), !poll_device_page(&notice) && device_queued && device_running);
     EXPECT_AFTER(atomic_store(&pause_read, false), !finish_page() && file_count == MAX_FILES && more_files);
     assert(!device_queued && !device_running);
 }
@@ -62,8 +60,7 @@ static void check_file_sources(void)
     assert(!mkdir("local", 0700));
     EXPECT_RESULT(fclose(fixture_stream("local/saved.gcode", "wx")), 0, !scan_device_files(true));
     assert(file_count == 1 && !strcmp(file_entries[0].name, "saved.gcode"));
-    EXPECT_RESULT(mkdir("usb", 0700), 0, !scan_device_files(true));
-    assert(file_count == 1);
+    EXPECT_RESULT(mkdir("usb", 0700), 0, !scan_device_files(true) && file_count == 1);
     EXPECT_AFTER(fail_read = true, !strcmp(scan_device_files(true), "update.incomplete") && !file_count && !fail_read);
     for (int count = 0; count <= 1; ++count) {
         EXPECT_WHEN(count, !close(open("usb/keep.gcode", O_WRONLY | O_CREAT | O_EXCL, 0600)));
@@ -86,8 +83,7 @@ static void check_file_sources(void)
     file_offset = MAX_FILES;
     const int types[] = {DT_UNKNOWN, DT_REG};
     for (int i = 0; i < 2; ++i) {
-        job_type = types[i];
-        EXPECT_AFTER(metadata_reads = 0, !scan_device_files(false) && metadata_reads == MAX_FILES + 1);
+        EXPECT_SAMPLES(job_type, types[i], metadata_reads, 0, !scan_device_files(false) && metadata_reads == MAX_FILES + 1);
     }
     CHECK_THEN(file_count == 1 && !more_files, job_type = -1);
     EXPECT_RANGE(int, i, 0, MAX_FILES, strcmp(first[i].name, file_entries[0].name));

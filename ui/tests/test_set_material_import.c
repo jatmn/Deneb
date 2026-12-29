@@ -90,7 +90,7 @@ FIXTURE_PROBE(bool saved(unsigned number),
 static bool in_nozzle;
 FIXTURE_SEQUENCE(void review_action(bool confirm), showing("confirm.title") && in_nozzle_switch,
     WITH_WIDGET(page, front_page(), card, 1),
-    assert(label_reads(caption_of(card), "Sample\nPETG\n2. Blue"));
+    assert_label(caption_of(card), "Sample\nPETG\n2. Blue");
     WIDGET_PAIR(page, cancel, -2, save, -1);
     lv_obj_t *row = lv_obj_get_parent(in_nozzle_switch);
     assert(lv_obj_get_y2(card) < lv_obj_get_y(row) && lv_obj_get_y2(row) < lv_obj_get_y(cancel));
@@ -151,8 +151,7 @@ int main(void)
     check_built_in_choices();
 
     /* Each failed read shows its own message and saves nothing. */
-    usb_material_import_t reply = {0};
-    reply.count = 1;
+    usb_material_import_t reply = {.count = 1};
     reply.records[0] = sample(1, "Fail", 1);
     FOR_FIXTURE_ROWS(i, failures, (static const struct { int status; const char *key; }),
         {USB_IMPORT_NO_DRIVE, "preview.no_usb"},
@@ -160,8 +159,7 @@ int main(void)
         {USB_IMPORT_FAILED, "usb.read_failed"},
         {USB_IMPORT_INVALID, "usb.read_failed"},
     ) {
-        reply.status = failures[i].status;
-        EXPECT_AFTER(import_once(&reply), !strcmp(shown(), locale_get(failures[i].key)));
+        EXPECT_INPUT(reply.status, failures[i].status, import_once(&reply), !strcmp(shown(), locale_get(failures[i].key)));
         assert(!saved(1));
     }
 
@@ -176,8 +174,8 @@ int main(void)
     reply.records[1] = sample(3, "Sample", 2);
     import_once(&reply);
     char expected[160];
-    EXPECT_AFTER(fixture_format(expected, "%s: 2", locale_get("material.import")), !strcmp(shown(), expected));
-    assert(saved(2) && saved(3));
+    fixture_format(expected, "%s: 2", locale_get("material.import"));
+    EXPECT_STRING(shown(), expected, saved(2) && saved(3));
 
     /* A second import can finish after the user chooses a color. The check
      * mark hides the current-material summary, never the import error. */
@@ -233,9 +231,8 @@ int main(void)
     assert(!strcmp(current_guid, reply.records[1].guid));
 
     /* A profile can also disappear on disk without a picker refresh. */
-    send_click(child_at(material_list, 1));
-    send_click(child_at(material_list, 0));
-    send_click(child_at(material_list, 1));
+    FOR_FIXTURE_ROWS(i, path, (const int), 1, 0, 1)
+        send_click(child_at(material_list, path[i]));
     assert(!unlink("profiles/10000000-0000-0000-0000-000000000003.json"));
     EXPECT_AFTER(review_action(true), !strcmp(shown(), locale_get("material.changed")) && access("attempted", F_OK));
     assert(!unlink("uci") && !unlink("selected") && !leases);

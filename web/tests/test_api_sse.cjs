@@ -7,7 +7,7 @@ const timers = new Map();
 const sources = [];
 let id = 0;
 const context = {
-    localStorage: {getItem: () => null, setItem() {}, removeItem() {}},
+    localStorage: loadScripts.storage(),
     window: Object.assign(new EventTarget(), {location: {}, AbortController}),
     setTimeout(fn, ms) { timers.set(++id, {fn, ms}); return id; },
     clearTimeout(key) { timers.delete(key); },
@@ -47,7 +47,7 @@ api.disconnectSSE();
 
 async function testStatusFallback() {
     function refused(name, value, status, body, check) {
-        context.fetch = async () => ({status, ok: false, json: async () => body});
+        context.fetch = async () => loadScripts.answer(status, body);
         return assert.rejects(api.put('/deneb/admin/' + name, value), check);
     }
     for (const [status, body, rejected] of [

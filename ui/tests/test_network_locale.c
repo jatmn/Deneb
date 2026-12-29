@@ -293,6 +293,9 @@ static void check_parsers(void)
 #ifndef NET_USB_IMPORT_CHILD
 /* Builds without the USB owner read an already mounted file with the same
  * limits. They never follow a link or open a FIFO. */
+FIXTURE_ACTION(void check_read_error(net_usb_config_result_t error, const char *expected), expected,
+    EXPECT_TEXT_EQ(net_usb_config_error(error, "missing", "invalid"), expected))
+
 static void check_file_reads(void)
 {
     char text[NET_CONFIG_MAX_FILE + 1], big[NET_CONFIG_MAX_FILE + 2];
@@ -311,11 +314,11 @@ static void check_file_reads(void)
     assert(!unlink("limit.txt") && !unlink("large.txt") && !unlink("link.txt") && !unlink("fifo.txt"));
 
     /* Each failed read names its own message. */
-    assert(!strcmp(net_usb_config_error(NET_USB_CONFIG_NO_USB, "missing", "invalid"), NET_NO_USB_KEY));
-    assert(!strcmp(net_usb_config_error(NET_USB_CONFIG_NO_FILE, "missing", "invalid"), "missing"));
-    assert(!strcmp(net_usb_config_error(NET_USB_CONFIG_INVALID, "missing", "invalid"), "invalid"));
-    assert(!strcmp(net_usb_config_error(NET_USB_CONFIG_BUSY, "missing", "invalid"), "usb.busy"));
-    assert(!strcmp(net_usb_config_error(NET_USB_CONFIG_FAILED, "missing", "invalid"), "usb.read_failed"));
+    check_read_error(NET_USB_CONFIG_NO_USB, NET_NO_USB_KEY);
+    check_read_error(NET_USB_CONFIG_NO_FILE, "missing");
+    check_read_error(NET_USB_CONFIG_INVALID, "invalid");
+    check_read_error(NET_USB_CONFIG_BUSY, "usb.busy");
+    check_read_error(NET_USB_CONFIG_FAILED, "usb.read_failed");
 }
 #endif
 
@@ -523,8 +526,7 @@ int main(void)
         {NET_USB_CONFIG_INVALID, "network.eth_parse_error"},
         {NET_USB_CONFIG_FAILED, "usb.read_failed"},
     ) {
-        worker_usb_result = failures[i].result;
-        run_action(import_eth_cb, locale_get(failures[i].key));
+        DRIVE_VALUE(worker_usb_result, failures[i].result, run_action(import_eth_cb, locale_get(failures[i].key)));
     }
     WITH_OVERRIDE(worker_usb_result, NET_USB_CONFIG_INVALID, NET_USB_CONFIG_FOUND,
                   run_action(import_wifi_cb, locale_get("network.wifi_parse_error")));

@@ -361,8 +361,7 @@ static void test_material_save(const material_browser_t *b, const deneb_material
     DRIVE_VALUE(card_ready, false, check_save(b, entry, selected, MATERIAL_UNAVAILABLE));
     DRIVE_PAIR(maintenance, true, card_ready, true, check_save(b, entry, selected, MATERIAL_UNAVAILABLE));
     maintenance = false;
-    fail_after_profile = true;
-    EXPECT_AFTER(check_save(b, entry, selected, MATERIAL_UNAVAILABLE), !fail_next_read);
+    EXPECT_INPUT(fail_after_profile, true, check_save(b, entry, selected, MATERIAL_UNAVAILABLE), !fail_next_read);
     int writer = hold_exclusive(open("profiles", O_DIRECTORY | O_RDONLY));
     EXPECT_AFTER(check_save(b, entry, selected, MATERIAL_UNAVAILABLE), !close(writer));
     DRIVE_VALUE(change_on_close, true, check_save(b, entry, selected, MATERIAL_UNAVAILABLE));
@@ -469,6 +468,12 @@ static void expect_rows(material_browser_t *b, const char *parent, unsigned coun
                         b->depth, i, rows[i].text, expected[i]);
 }
 
+#define EXPECT_ROWS(browser, parent, count, ...) do { \
+    const char *const names_[] = {__VA_ARGS__}; \
+    _Static_assert(sizeof(names_) / sizeof(*names_) == (count), "row count must match expected names"); \
+    expect_rows(browser, parent, count, names_); \
+} while (0)
+
 FIXTURE_ACTION(void up_to_brands(material_browser_t *b), b,
     INPUT_STEP(b->depth, 0, memset(b->page, 0, sizeof(b->page))))
 
@@ -496,7 +501,7 @@ static void test_grouping_and_order(void)
     EXPECT_FRESH_BROWSER(b, !b.unavailable && !b.limited && !b.low_memory && !leases);
     assert(b.count == deneb_print_profile_material_choice_count() + 9);
     EXPECT_RANGE(unsigned, i, 1, b.count, compare_material(&b.entries[i - 1], &b.entries[i]) < 0);
-    expect_rows(&b, NULL, 6, (const char *const[]){"Acme", "acme", "Beta", "Generic", "Ultimaker", "zeta"});
+    EXPECT_ROWS(&b, NULL, 6, "Acme", "acme", "Beta", "Generic", "Ultimaker", "zeta");
     /* UltiMaker's own materials, each color a row of its own */
     expect_rows(&b, "Ultimaker", 10, builtin_types);
     static const char *const maker_colors[] = {
@@ -506,17 +511,17 @@ static void test_grouping_and_order(void)
     FIXTURE_RESULT(unsigned black_row, open_row(&b, "Black", 0), !strcmp(b.entries[black_row].guid, black));
     up_to_brands(&b);
     expect_rows(&b, "Generic", sizeof(builtin_types) / sizeof(*builtin_types), builtin_types);
-    expect_rows(&b, "Tough PLA", 1, (const char *const[]){"Generic"});
+    EXPECT_ROWS(&b, "Tough PLA", 1, "Generic");
     up_to_brands(&b);
-    expect_rows(&b, "Acme", 3, (const char *const[]){"ABS", "PETG", "petg"});
-    expect_rows(&b, "ABS", 3, (const char *const[]){"Black", "black", "white"});
+    EXPECT_ROWS(&b, "Acme", 3, "ABS", "PETG", "petg");
+    EXPECT_ROWS(&b, "ABS", 3, "Black", "black", "white");
     up_to_brands(&b);
     open_row(&b, "Acme", 0);
-    expect_rows(&b, "PETG", 2, (const char *const[]){"Blue", "Blue"});
+    EXPECT_ROWS(&b, "PETG", 2, "Blue", "Blue");
     unsigned first = open_row(&b, "Blue", 0), second = open_row(&b, "Blue", 1);
     assert(!strcmp(b.entries[first].guid, "00000002-0000-0000-0000-00000000000b"));
     CHECK_THEN(!strcmp(b.entries[second].guid, "00000007-0000-0000-0000-00000000000b"), up_to_brands(&b));
-    expect_rows(&b, "acme", 1, (const char *const[]){"PLA"});
+    EXPECT_ROWS(&b, "acme", 1, "PLA");
 
     /* Save the second identical Blue through the existing selection path. */
     install_uci(material_uci);
@@ -588,9 +593,9 @@ static void test_incomplete_names(void)
                   "{\"guid\":\"000000AA-0000-0000-0000-00000000000B\",\"version\":2}");
     EXPECT_FRESH_BROWSER(b, !b.unavailable && !b.limited && !leases);
     assert(b.count == deneb_print_profile_material_choice_count() + 1);
-    expect_rows(&b, NULL, 3, (const char *const[]){"Acme", "Generic", "Ultimaker"});
-    expect_rows(&b, "Acme", 1, (const char *const[]){"PLA"});
-    expect_rows(&b, "PLA", 1, (const char *const[]){"Red"});
+    EXPECT_ROWS(&b, NULL, 3, "Acme", "Generic", "Ultimaker");
+    EXPECT_ROWS(&b, "Acme", 1, "PLA");
+    EXPECT_ROWS(&b, "PLA", 1, "Red");
     browser_clear(&b);
     clear_profiles();
 }
@@ -608,8 +613,8 @@ static void test_many_profiles(void)
     assert(!strcmp(browser_row(&b, page.rows[page.count - 1]), "Ultimaker"));
     FIXTURE_OUTPUT(listed_row_t rows[MAX_ROWS], list_rows(&b, rows) == 42);
     EXPECT_RANGE(unsigned, i, 0, 40, !strcmp(rows[i].text, fixture_text(16, "Brand%02u", i)));
-    expect_rows(&b, "Brand07", 2, (const char *const[]){"ABS", "PLA"});
-    expect_rows(&b, "ABS", 2, (const char *const[]){"Color0", "Color1"});
+    EXPECT_ROWS(&b, "Brand07", 2, "ABS", "PLA");
+    EXPECT_ROWS(&b, "ABS", 2, "Color0", "Color1");
     browser_clear(&b);
 
     /* More than the card limit: the browser marks the list incomplete. */
@@ -619,6 +624,9 @@ static void test_many_profiles(void)
     CHECK_THEN(list_rows(&b, rows) <= 43, browser_clear(&b));
     clear_profiles();
 }
+
+FIXTURE_ACTION(void expect_builtin_fallback(material_browser_t *b), b,
+    EXPECT_AFTER(browser_load(b), b->unavailable && !leases && b->count == deneb_print_profile_material_choice_count()))
 
 int main(void)
 {
@@ -647,15 +655,12 @@ int main(void)
     FIXTURE_OUTPUT(size_t length, !deneb_material_catalog_build_response(NULL, 0, "profiles", &stock, &length));
     CHECK_THEN(!strcmp(stock, "[]") && !leases, free(stock));
     stock = NULL;
-    card_ready = maintenance = true;
-    EXPECT_AFTER(browser_load(&b), b.unavailable && !leases && b.count == deneb_print_profile_material_choice_count());
+    DRIVE_PAIR(maintenance, true, card_ready, true, expect_builtin_fallback(&b));
     EXPECT_NEGATIVE(deneb_material_catalog_build_response(NULL, 0, "profiles", &stock, &length), !stock && !leases);
     maintenance = false;
-    WITH_OVERRIDE(read_only, true, false,
-        EXPECT_AFTER(browser_load(&b), b.unavailable && !leases && b.count == deneb_print_profile_material_choice_count()));
+    WITH_OVERRIDE(read_only, true, false, expect_builtin_fallback(&b));
     EXPECT_AFTER(browser_load(&b), !b.unavailable && !leases && b.count == deneb_print_profile_material_choice_count() + 1);
-    change_on_close = true;
-    EXPECT_AFTER(browser_load(&b), b.unavailable && !leases && b.count == deneb_print_profile_material_choice_count());
+    DRIVE_VALUE(change_on_close, true, expect_builtin_fallback(&b));
     EXPECT_AFTER(card_current = true, deneb_material_catalog_lookup(id, &rejected) && !leases);
     EXPECT_AFTER(card_current = true, deneb_material_catalog_build_response(NULL, 0, "profiles", &stock, &length) < 0);
     CHECK_THEN(!stock && !leases, SAMPLE_PAIR(change_on_close, false, card_current, true));

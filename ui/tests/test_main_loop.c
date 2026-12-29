@@ -298,6 +298,12 @@ static void reset_fixture(uint64_t start, uint32_t duration,
     EXPECT_LOOP(effect); \
 } while (0)
 
+#define EXPECT_PAGE(name, field, value, effect) do { \
+    page = (name); \
+    DRIVE_VALUE(field, value, reset_fixture(4000, 50, LV_NO_TIMER_READY, 0)); \
+    EXPECT_LOOP(effect); \
+} while (0)
+
 int main(void)
 {
     check_log_header();
@@ -317,8 +323,7 @@ int main(void)
      * backend, even after a pending notice opened. */
     for (int pending = 0; pending <= 1; ++pending) {
         reset_fixture(4000, 1008, LV_NO_TIMER_READY, 5);
-        notice_waiting = pending;
-        EXPECT_LOOP(status_polls == 21 && conflict_checks == 2 && conflict_prompts == 1);
+        DRIVE_VALUE(notice_waiting, pending, EXPECT_LOOP(status_polls == 21 && conflict_checks == 2 && conflict_prompts == 1));
         assert(prompt_evaluated && !cleared && notice_checks == 1 && notice_prompts == pending);
     }
 
@@ -342,8 +347,7 @@ int main(void)
      * other attempt until that one ends. It does not exit before that. */
     reset_fixture(4000, 1008, LV_NO_TIMER_READY, 5);
     SAMPLE_PAIR(card_retries, 5, card, DENEB_SD_UNKNOWN);
-    card_attempts = 0;
-    DRIVE_VALUE(card_slow, true, EXPECT_LOOP(status_polls == 21 && conflict_checks == 2));
+    DRIVE_PAIR(card_attempts, 0, card_slow, true, EXPECT_LOOP(status_polls == 21 && conflict_checks == 2));
     CHECK_THEN(!card_worker && card_attempts == 1 && card_retries == 4, card_slow = false);
     reset_fixture(4000, 50, LV_NO_TIMER_READY, 0);
     EXPECT_LOOP(card_attempts == 2 && card_retries == 3);
@@ -357,19 +361,13 @@ int main(void)
 
     /* Setup, factory reset and a running installation keep the screen. */
     FOR_FIXTURE_ROWS(i, kept, (static const char *const), "setup.title", "settings.factory_reset", "install.updating") {
-        page = kept[i];
-        DRIVE_VALUE(setup_active, i == 0, reset_fixture(4000, 50, LV_NO_TIMER_READY, 0));
-        EXPECT_LOOP(!fault_checks && !plate_checks);
+        EXPECT_PAGE(kept[i], setup_active, i == 0, !fault_checks && !plate_checks);
     }
     /* The Stop question closes once its job is over, before a fault page
      * can cover it. The fault then opens at once. */
-    page = "stop.title";
-    DRIVE_VALUE(fault_open, true, reset_fixture(4000, 50, LV_NO_TIMER_READY, 0));
-    EXPECT_LOOP(stop_checks == 1 && !page && fault_checks == 1 && !notice_checks);
+    EXPECT_PAGE("stop.title", fault_open, true, stop_checks == 1 && !page && fault_checks == 1 && !notice_checks);
     /* So does the mismatch page after an answer from another client. */
-    page = "print_conflict.title";
-    DRIVE_VALUE(answered_checks, 0, reset_fixture(4000, 50, LV_NO_TIMER_READY, 0));
-    EXPECT_LOOP(answered_checks == 1 && !page && fault_checks == 1 && !notice_checks);
+    EXPECT_PAGE("print_conflict.title", answered_checks, 0, answered_checks == 1 && !page && fault_checks == 1 && !notice_checks);
     fault_open = false;
 
     /* Event-driven mode wakes immediately from poll() on readable touch input. */
@@ -385,8 +383,7 @@ int main(void)
         DRIVE_PAIR(notice_waiting, i == 2, startup_sound, true, EXPECT_LOOP(chimes == (i == 4)));
     }
     assert(!startup_sound);
-    assert(write(pfd[1], "t", 1) == 1);
-    reset_fixture(5000, 5000, LV_NO_TIMER_READY, 0);
+    CHECK_THEN(write(pfd[1], "t", 1) == 1, reset_fixture(5000, 5000, LV_NO_TIMER_READY, 0));
     SAMPLE_PAIR(test_touch_fd, pfd[0], test_zmq_fd, -1);
     DRIVE_VALUE(touch_services, 0, EXPECT_LOOP(touch_services == 1 && sleeps == 0));
     test_touch_fd = -1;

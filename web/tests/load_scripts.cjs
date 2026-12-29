@@ -21,6 +21,34 @@ module.exports = function loadScripts(browser, ...files) {
     return browser.Deneb;
 };
 
+// Reloaded API scripts keep the same journal. Some fixtures use a storage
+// stub that discards writes and always reports an absent key.
+module.exports.storage = function storage(journal, read = key => journal.get(key)) {
+    if (!journal) return {getItem: () => null, setItem() {}, removeItem() {}};
+    return {
+        getItem: read,
+        setItem: (key, value) => journal.set(key, value),
+        removeItem: key => journal.delete(key)
+    };
+};
+
+module.exports.answer = (status, data) => ({status, ok: status === 200, json: async () => data});
+
+// Drive the installed HTTPS fixture. Read the token at lookup time, and
+// parse the body only when the real API client calls json().
+module.exports.servicePage = function servicePage(fields, token, request, web, before, after) {
+    return {
+        document: {addEventListener() {}, getElementById: id => fields[id]},
+        localStorage: {getItem: key => key === 'deneb_token' ? token() : null},
+        async fetch(url, {method, headers, body}) {
+            before(url, method, body);
+            const {status, data} = await request(true, url, method, body, {...web, ...headers});
+            if (after) after(url, method);
+            return {status, ok: status === 200, json: async () => JSON.parse(data)};
+        }
+    };
+};
+
 // Keep childNodes live across clears and record each live region announcement.
 // Controls mounted from markup retain the page's own attributes and roles.
 module.exports.element = function element(tag, write = () => {}) {

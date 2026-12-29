@@ -9,7 +9,6 @@
 
 static int lease_result, acquisitions, readings;
 static deneb_sd_state_t card = DENEB_SD_READY;
-static const char *reason;
 static int volume = -1;
 static unsigned free_blocks;
 static bool stat_error;
@@ -134,7 +133,7 @@ WRAP_VOLUME_SPACE(4096, fixture_missing(LEFTOVER "/job") ? free_blocks : 0,
     RETURN_ERROR_IF(stat_error, -1),
     (void)0)
 
-static void check_storage(unsigned blocks, const char *expected)
+static void check_storage(unsigned blocks, const char *expected, const char *reason)
 {
     http_request_t req = { .method = "GET", .image_https = 1 };
     FIXTURE_INIT(http_response_t, resp, api_http_response_init);
@@ -181,22 +180,22 @@ int main(void)
     check_files();
     check_diagnostics();
     /* 256 blocks are reserved for metadata. */
-    check_storage(255, "{\"free_bytes\":0}");
-    check_storage(256, "{\"free_bytes\":0}");
-    check_storage(258, "{\"free_bytes\":8192}");
+    check_storage(255, "{\"free_bytes\":0}", NULL);
+    check_storage(256, "{\"free_bytes\":0}", NULL);
+    check_storage(258, "{\"free_bytes\":8192}", NULL);
     /* The browser refuses a file above this reading and sends nothing, so
      * the reading itself must clear a leftover, but never a held upload. */
     char *root = fixture_workdir("space");
     assert(!mkdir(DENEB_PRINT_JOB_SPOOL_NAME, 0755) && !mkdir(LEFTOVER, 0700));
     assert(!close(open(LEFTOVER "/job", O_CREAT | O_WRONLY, 0600)));
     int upload = hold_exclusive(open(DENEB_PRINT_JOB_SPOOL_NAME, O_RDONLY | O_DIRECTORY));
-    EXPECT_AFTER(check_storage(258, "{\"free_bytes\":0}"), !access(LEFTOVER "/job", F_OK) && !close(upload));
-    check_storage(258, "{\"free_bytes\":8192}");
+    EXPECT_AFTER(check_storage(258, "{\"free_bytes\":0}", NULL), !access(LEFTOVER "/job", F_OK) && !close(upload));
+    check_storage(258, "{\"free_bytes\":8192}", NULL);
     CHECK_THEN(fixture_missing(LEFTOVER) && !rmdir(DENEB_PRINT_JOB_SPOOL_NAME), finish_workdir("..", root, NULL));
-    WITH_OVERRIDE(stat_error, true, false, check_storage(258, NULL));
+    WITH_OVERRIDE(stat_error, true, false, check_storage(258, NULL, NULL));
     FOR_FIXTURE_ROWS(i, refusals, (const int),
         DENEB_SD_LEASE_ABSENT, DENEB_SD_LEASE_UNAVAILABLE, DENEB_SD_LEASE_READ_ONLY)
-        INPUT_STEP(lease_result, refusals[i], check_storage(258, NULL));
+        INPUT_STEP(lease_result, refusals[i], check_storage(258, NULL, NULL));
     /* A refused reading names the card's state for the browser, but not a
      * first card, which the upload itself still accepts. */
     FOR_FIXTURE_ROWS(i, cards, (static const struct { deneb_sd_state_t state; const char *reason; }),
@@ -205,9 +204,6 @@ int main(void)
         {DENEB_SD_READ_ONLY, "read_only"}, {DENEB_SD_NO_VOLUME, "no_volume"},
         {DENEB_SD_EMPTY, "unavailable"}, {DENEB_SD_PREPARING, "unavailable"},
         {DENEB_SD_FIRST_USE, NULL}, {DENEB_SD_READY, NULL},
-    ) {
-        card = cards[i].state;
-        reason = cards[i].reason;
-        check_storage(258, NULL);
-    }
+    )
+        DRIVE_VALUE(card, cards[i].state, check_storage(258, NULL, cards[i].reason));
 }

@@ -274,8 +274,7 @@ static void check_failed_controller_step(void)
 {
     DRIVE_VALUE(controller_works, false, screen_mgr_push(&screen_factory_reset));
     EXPECT_CLICK(dialog.confirm, dialog.lock >= 0 && controller_applied == 1);
-    assert(label_reads(dialog.status, locale_get("reset.incomplete")));
-    assert(!exists("ssh-running") && !exists("ssh-enabled"));
+    EXPECT_LABEL(dialog.status, locale_get("reset.incomplete"), !exists("ssh-running") && !exists("ssh-enabled"));
     CHECK_THEN(same("uci-calls", "set dropbear.main.enable=0\ncommit dropbear\n"), assert_card(true));
     EXPECT_AFTER(assert_overlay_intact(), !exists("rebooted"));
     /* Nothing new can take a card lease until the restart. */

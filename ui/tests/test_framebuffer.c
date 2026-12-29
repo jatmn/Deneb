@@ -63,8 +63,7 @@ WRAP_RESPONSE(int, close, (int fd), FIXTURE_REPLY(fd == DEVICE_FD, 0))
 
 static void check_display(bool swap_red_blue)
 {
-    bgr = swap_red_blue;
-    memset(framebuffer, 0, sizeof(framebuffer));
+    DRIVE_VALUE(bgr, swap_red_blue, memset(framebuffer, 0, sizeof(framebuffer)));
     RUN_SLICE(unsigned, y, framebuffer, 0, HEIGHT,
         RUN_SLICE(unsigned, x, framebuffer[y], 0, WIDTH, framebuffer[y][x] = 0x1234));
     lv_display_t *display = FIXTURE_REPLY(fb_driver_init() == 0, lv_display_get_default());

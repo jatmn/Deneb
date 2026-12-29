@@ -4,7 +4,8 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const {expectFields, expectJson, expectReplies, consumeText, inject, primeRequest} = require('./service_fixture.cjs');
+const {expectFields, expectJson, expectReplies, expectStatus, expectOutcome,
+    consumeText, inject, primeRequest, afterUnlink} = require('./service_fixture.cjs');
 const loadScripts = require('./load_scripts.cjs');
 const {expectMatch, expectNow, expectSettled, expectSequence} = loadScripts;
 
@@ -22,23 +23,24 @@ module.exports = async function checkRestart(root, request, web, password, cycle
     const send = (method, value, session = token, tls = true) =>
         request(tls, route, method, value, {...web, 'Content-Type': 'text/plain',
             ...(session && {Authorization: 'Bearer ' + session})});
+    const ask = () => send('POST', 'prepare');
     const prepare = async () => {
-        const offer = expectJson(await send('POST', 'prepare'), 200, r => r.data);
+        const offer = expectJson(await ask(), 200, r => r.data);
         assert.match(offer.confirm, /^[0-9a-f]{32}$/);
         return expectFields(offer, {expires: 15}).confirm;
     };
     const spent = async value => {
-        assert.equal(expectJson(await send('PUT', value), 409).outcome, 'expired');
+        expectOutcome(await send('PUT', value), 409, 'expired');
     };
     await expectReplies(403, tls => send('POST', 'prepare', token, tls), [false, null]);
-    assert.equal((await send('POST', 'prepare', '')).status, 401);
+    expectStatus(await send('POST', 'prepare', ''), 401);
     await expectReplies(400, invalid => send('POST', invalid), ['prepare\n', 'prepare\0', 'restart']);
-    assert.equal((await inject(root, 'short-random-read', () => send('POST', 'prepare'))).status, 503);
+    expectStatus(await inject(root, 'short-random-read', ask), 503);
     const first = await prepare();
     const second = await prepare();
     for (const offer of [first, second]) await spent(offer);
     const bound = await prepare();
-    assert.equal((await send('PUT', bound, await login())).status, 409);
+    expectStatus(await send('PUT', bound, await login()), 409);
     await spent(bound);
     const clock = file('restart-clock-ms');
     const delayedPrepare = async () => {
@@ -47,7 +49,7 @@ module.exports = async function checkRestart(root, request, web, password, cycle
         return expectSettled(await prepare(), () => fs.readFileSync(clock, 'utf8'), '100900');
     };
     const current = await delayedPrepare();
-    assert.equal((await primeRequest(clock, '115899', () => send('PUT', current))).status, 200);
+    expectStatus(await primeRequest(clock, '115899', () => send('PUT', current)), 200);
     consumeText(log, 'accepted\n');
     token = await login(() => cycle(true));
     const expired = await delayedPrepare();
@@ -62,18 +64,17 @@ module.exports = async function checkRestart(root, request, web, password, cycle
     for (const target of [lock, pending + '.lock']) {
         const offer = await prepare();
         await withLock(target, '-sn', async () => {
-            assert.equal((await send('PUT', offer)).status, 409);
-            assert.equal((await send('POST', 'prepare')).status, 409);
+            expectStatus(await send('PUT', offer), 409);
+            expectStatus(await ask(), 409);
         });
     }
     const queued = await prepare();
-    assert.equal((await primeRequest(pending, 'corrupt', () => send('PUT', queued))).status, 409);
-    fs.unlinkSync(pending);
-    const hidden = await prepare();
+    expectStatus(await primeRequest(pending, 'corrupt', () => send('PUT', queued)), 409);
+    const hidden = await afterUnlink(pending, prepare);
     const pages = file('www/deneb');
     fs.renameSync(pages, pages + '.hidden');
-    assert.equal((await send('PUT', hidden)).status, 409);
-    assert.equal((await send('POST', 'prepare')).status, 409);
+    expectStatus(await send('PUT', hidden), 409);
+    expectStatus(await ask(), 409);
     fs.renameSync(pages + '.hidden', pages);
     assert.equal(fs.existsSync(log), false);
 
@@ -88,24 +89,21 @@ module.exports = async function checkRestart(root, request, web, password, cycle
         let wallOffset = 0;
         let decisionMs = 15000;
         const context = {
+            ...loadScripts.servicePage(fields, () => token, request, web, (url, method) => {
+                if (url === route) calls.push(method);
+            }, (url, method) => {
+                if (url === route && method === 'POST') now += 900;
+                if (method === 'PUT' && result === 'lost') throw Error('reply lost');
+            }),
             performance: {now: () => now},
             Date: class extends Date { static now() { return now + wallOffset; } },
-            document: {addEventListener() {}, getElementById: id => fields[id]},
             window: {location: {hash: '#/settings', protocol: 'https:'}, AbortController, setTimeout, clearTimeout},
-            localStorage: {getItem: key => key === 'deneb_token' ? token : null},
             confirm(text) {
                 assert.match(text, /Restart the printer/);
                 now += decisionMs;
                 // Step wall time back at expiry and forward just before it.
                 if (agree) wallOffset += decisionMs === 15000 ? -1000 : 1000;
                 return agree;
-            },
-            async fetch(url, {method, headers, body}) {
-                if (url === route) calls.push(method);
-                const reply = await request(true, url, method, body, {...web, ...headers});
-                if (url === route && method === 'POST') now += 900;
-                if (method === 'PUT' && result === 'lost') throw Error('reply lost');
-                return {status: reply.status, ok: reply.status === 200, json: async () => JSON.parse(reply.data)};
             }
         };
         const Deneb = loadScripts(context, 'api', 'ui', 'app', 'i18n');
@@ -149,9 +147,9 @@ module.exports = async function checkRestart(root, request, web, password, cycle
         expectNow(() => Deneb.ui.updateStatus(idle), () => button.disabled, true);
         expectSequence(await Deneb.restartPrinter(), () => calls, ['POST', 'POST', 'POST', 'PUT']);
         consumeText(log, 'accepted\n');
-        assert.equal((await send('POST', 'prepare')).status, 409);
+        expectStatus(await ask(), 409);
         token = await login(() => cycle(false));
-        assert.equal((await send('POST', 'prepare')).status, 409, 'API restart must preserve exclusion');
+        expectStatus(await ask(), 409, 'API restart must preserve exclusion');
         token = await login(() => cycle(true));
     }
 };

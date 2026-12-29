@@ -173,11 +173,9 @@ static void test_interrupted_screen(void)
     /* A failed tap cannot dismiss the notice while the link is down or
      * the service is still reading the card after reconnecting. */
     EXPECT_AFTER(page = screen_notice.create(), !notice_screen_close_if_cleared());
-    state.connected = false;
-    EXPECT_AFTER(state.print_interrupted = false, !notice_screen_close_if_cleared());
+    EXPECT_SAMPLES(state.connected, false, state.print_interrupted, false, !notice_screen_close_if_cleared());
     send_reply(dismiss_button(page), -1, 3, 1);
-    state.print_interrupted_known = false;
-    EXPECT_AFTER(state.connected = true, !notice_screen_close_if_cleared());
+    EXPECT_SAMPLES(state.print_interrupted_known, false, state.connected, true, !notice_screen_close_if_cleared());
     send_reply(dismiss_button(page), -1, 4, 1);
     /* A confirmed clear closes the notice without another command. */
     EXPECT_AFTER(state.print_interrupted_known = true, notice_screen_close_if_cleared());
@@ -269,15 +267,15 @@ static void test_plate(void)
     WITH_OVERRIDE(state.nozzle_temp_set, 100, 0,
         EXPECT_AFTER(screen_plate.refresh(), lv_obj_is_disabled(btn)));
     EXPECT_AFTER(screen_plate.refresh(), !lv_obj_is_disabled(btn));
-    assert(label_reads(msg, locale_get("plate.inspect")));
+    assert_label(msg, locale_get("plate.inspect"));
     /* A service that has just started still ends the moves of the last job.
      * It would refuse, also on a tap before the next refresh. */
     DRIVE_TEXT(state.current_req, DENEB_PRINT_REQ_STARTING, EXPECT_CLICK(btn, !sends && lv_obj_is_disabled(btn)));
-    assert(label_reads(msg, locale_get("status.wait")));
+    assert_label(msg, locale_get("status.wait"));
     WITH_OVERRIDE(state.nozzle_temp_cur, 180, 37,
         EXPECT_AFTER(screen_plate.refresh(), label_reads(msg, locale_get("plate.cool"))));
     DRIVE_TEXT(state.current_req, DENEB_PRINT_REQ_IDLE, EXPECT_AFTER(screen_plate.refresh(), !lv_obj_is_disabled(btn)));
-    assert(label_reads(msg, locale_get("plate.inspect")));
+    assert_label(msg, locale_get("plate.inspect"));
     /* A new service, heater target or loss of status between refresh and tap. */
     WITH_OVERRIDE(state.connected, false, true, send_click(btn));
     ADVANCE_THEN(state.plate_id, -1, EXPECT_CLICK(btn, !sends && plate_screen_poll("plate.title") && pops == 1));
@@ -291,8 +289,7 @@ static void test_plate(void)
     /* The tap is handled at the expiry boundary, before the main loop
      * polls: nothing is sent until fresh readings arrive. */
     DRIVE_VALUE(state.last_update_ms, lv_tick_get(), lv_tick_inc(DENEB_STATUS_STALE_MS));
-    EXPECT_CLICK(btn, !sends && pops == 1 && !state.connected);
-    assert(lv_obj_is_disabled(btn));
+    EXPECT_CLICK(btn, !sends && pops == 1 && !state.connected && lv_obj_is_disabled(btn));
     EXPECT_AFTER(msg = row_item(page, 0, 1), label_reads(msg, locale_get("status.wait")));
     EXPECT_CLICK(btn, !sends && !plate_screen_poll("plate.title") && pops == 1);
     state.connected = true;

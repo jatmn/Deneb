@@ -105,16 +105,19 @@ FIXTURE_SEQUENCE(void sample_reset(bool high, int count), button && count > 0,
     pin(button, high),
     RUN_STEPS(count, tick()))
 
+FIXTURE_SEQUENCE(void open_checks_with(FILE *input, bool high), input,
+    pin(input, high),
+    ram_checks_open(NULL))
+
 static void pass(int shift)
 {
-    pin(button, true);
-    ram_checks_open(NULL);
+    open_checks_with(button, true);
     EXPECT_AFTER(tick(), view.touch_fd == -1 && view.check.step == RAM_LINK);
     EXPECT_AFTER(acknowledge_link(), label_reads(view.stage, "TOUCH     1 / 5"));
-    assert(label_reads(view.prompt, "Tap the gold dot"));
+    assert_label(view.prompt, "Tap the gold dot");
     for (int i = 0; i < 5; ++i) tap(i, i == 2 ? shift : 0);
     EXPECT_FLAG(view.check.max_dx == shift && view.check.max_dy == 0, true, view.check.misses == (shift > 15));
-    assert(label_reads(view.prompt, "Release reset"));
+    assert_label(view.prompt, "Release reset");
     RUN_STEPS(10, tick());
     EXPECT_AFTER(sample_reset(false, 1), label_reads(view.prompt, "Tap reset briefly"));
     EXPECT_LABEL(view.stage, "RESET     1 / 2", label_reads(view.detail, "Use the physical button"));
@@ -130,14 +133,13 @@ static void pass(int shift)
         if (i % 50 == 0) observed.flow_ack++;
         tick();
     }
-    assert(label_reads(view.prompt, "Release reset"));
-    EXPECT_STRING(lv_label_get_text(view.reading), "Held   6.5 s", lv_bar_get_value(view.hold) == 65);
+    assert_label(view.prompt, "Release reset");
+    EXPECT_LABEL(view.reading, "Held   6.5 s", lv_bar_get_value(view.hold) == 65);
     EXPECT_AFTER(sample_reset(false, 2), view.check.long_ms == 6520 && view.check.step == RAM_VERIFY);
     EXPECT_AFTER(acknowledge_link(), view.check.step == RAM_DONE && !view.timer && view.button_fd < 0 && view.touch_fd < 0);
-    assert(label_reads(view.stage, shift > 15 ? "TOUCH MISSED" : "CHECKS PASSED"));
-    assert(!strcmp(lv_label_get_text(view.prompt), shift > 15 ? "Touch   4 / 5   within 15 px" :
-                                                               "Touch   5 / 5   within 15 px"));
-    assert(label_reads(view.reading, "Reset   400 ms   /   6520 ms"));
+    assert_label(view.stage, shift > 15 ? "TOUCH MISSED" : "CHECKS PASSED");
+    assert_label(view.prompt, shift > 15 ? "Touch   4 / 5   within 15 px" : "Touch   5 / 5   within 15 px");
+    assert_label(view.reading, "Reset   400 ms   /   6520 ms");
     const char *summary = lv_label_get_text(view.detail);
     CHECK_THEN(!strncmp(summary, "Link OK    |    ", 16) && strstr(summary, " MiB available"), ram_checks_close());
 }
@@ -205,8 +207,7 @@ static void translated(void)
     EXPECT_AFTER(rewind(log), fgets(line, sizeof(line), log));
     EXPECT_RESULT(fclose(log), 0, strstr(line, "ram-check result=Check backlight released=0 "));
     assert(!view.timer && label_reads(view.stage, "PRÜFUNG GESTOPPT"));
-    assert(label_reads(view.prompt, "Hintergrundlicht prüfen"));
-    assert(label_reads(view.detail, "Vor neuem Versuch zurück zum Status"));
+    EXPECT_LABEL(view.prompt, "Hintergrundlicht prüfen", label_reads(view.detail, "Vor neuem Versuch zurück zum Status"));
     CHECK_THEN(label_reads(caption_of(child_at(view.panel, 4)), "Zum Status"), ram_checks_close());
     pin(light, true);
     pin(button, true);
@@ -247,8 +248,8 @@ static void failures(void)
     EXPECT_AFTER(s.manual_state = DENEB_MANUAL_RUNNING, ram_check_status(&c, &s, 5000));
     EXPECT_AFTER(s.manual_state = DENEB_MANUAL_CANCELLING, ram_check_status(&c, &s, 5000));
     s.manual_state = DENEB_MANUAL_NONE;
-    EXPECT_AFTER(strcpy(s.current_req, DENEB_PRINT_REQ_MANUAL_HEATING), ram_check_status(&c, &s, 5000));
-    EXPECT_AFTER(strcpy(s.current_req, DENEB_PRINT_REQ_MANUAL_STOPPING), ram_check_status(&c, &s, 5000));
+    FOR_EACH_TEXT(request, DENEB_PRINT_REQ_MANUAL_HEATING, DENEB_PRINT_REQ_MANUAL_STOPPING)
+        EXPECT_AFTER(fixture_format(s.current_req, "%s", request), ram_check_status(&c, &s, 5000));
     EXPECT_AFTER(s.current_req[0] = 0, !ram_check_status(&c, &s, 5000));
     EXPECT_OVERRIDE(s.has_error, true, false, ram_check_status(&c, &s, 5000));
     EXPECT_OVERRIDE(s.bed_temp_set, 50, 0, ram_check_status(&c, &s, 5000));
@@ -260,12 +261,10 @@ static void failures(void)
     EXPECT_STOPPED(acknowledge_link(), "Check touch input");
     DRIVE_VALUE(bad_axis, false, pin(light, false));
     EXPECT_STOPPED(ram_checks_open(NULL), "Check backlight");
-    pin(light, true);
-    ram_checks_open(NULL);
+    open_checks_with(light, true);
     DRIVE_VALUE(view.check.step, RAM_VERIFY, pin(button, true));
     EXPECT_STOPPED(acknowledge_link(), "Reset pressed again");
-    pin(button, false);
-    ram_checks_open(NULL);
+    open_checks_with(button, false);
     EXPECT_AFTER(acknowledge_link(), view.touch_fd >= 0);
     EXPECT_CLICK(child_at(view.panel, 4), !view.panel && !view.timer && view.touch_fd < 0 && view.button_fd < 0);
 }

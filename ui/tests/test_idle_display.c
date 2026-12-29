@@ -74,8 +74,7 @@ int main(void)
     EXPECT_OVERRIDE(status.connected, false, true, advance(250) == 0xffff);
     EXPECT_OVERRIDE(status.nozzle_temp_set, 190, 0, advance(180000) == 0xffff);
     EXPECT_AFTER(status.bed_temp_cur = 60, advance(180000) == 0xffff);
-    status.bed_temp_cur = 23;
-    EXPECT_AFTER(page = "app.name", advance(60000) == first);
+    DRIVE_VALUE(status.bed_temp_cur, 23, EXPECT_AFTER(page = "app.name", advance(60000) == first));
     EXPECT_AFTER(page = "notice.title", advance(250) == 0xffff);
     DRIVE_TEXT(status.current_req, "Prepare", EXPECT_AFTER(page = "menu.status", advance(180000) == 0xffff && taps == 1));
 

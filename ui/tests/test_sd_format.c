@@ -37,6 +37,8 @@ FIXTURE_PROBE(bool confirm_enabled(void),
     !lv_obj_is_disabled(dialog.confirm) &&
     !lv_obj_is_hidden(dialog.confirm))
 
+FIXTURE_PROBE(bool offer_unavailable(void), status_is("format.unavailable") && !confirm_enabled())
+
 FIXTURE_SEQUENCE(void open_offer(void), !dialog.token && !dialog.awaiting_offer,
     int depth = screen_mgr_depth(),
     EXPECT_OPEN(screen_sd_format, screen_mgr_depth() == depth + 1);
@@ -97,7 +99,7 @@ static void check_late_offer(void)
 {
     EXPECT_SCREEN(INPUT_STEP(hold_offer, true, screen_mgr_push(&screen_sd_format)), !confirm_enabled());
     EXPECT_SCREEN(close_prompt_screen(), !dialog.awaiting_offer);
-    EXPECT_OPEN(screen_sd_format, status_is("format.unavailable") && !confirm_enabled());
+    EXPECT_OPEN(screen_sd_format, offer_unavailable());
     finish_offer();
     EXPECT_SCREEN(refresh(), !confirm_enabled() && !dialog.token && status_is("format.unavailable"));
     close_prompt_screen();
@@ -106,8 +108,7 @@ static void check_late_offer(void)
     DRIVE_VALUE(hold_offer, true, EXPECT_OPEN(screen_sd_format, dialog.awaiting_offer && !confirm_enabled()));
     close_prompt_screen();
     finish_offer();
-    int before = offers;
-    COUNT_EVENT(next_token, EXPECT_AFTER(open_offer(), offers == before + 1 && !formats));
+    SNAPSHOT_BEFORE(before, offers, COUNT_EVENT(next_token, EXPECT_AFTER(open_offer(), offers == before + 1 && !formats)));
     close_prompt_screen();
 
     /* A click queued before the details were displayed cannot confirm. */
@@ -124,12 +125,11 @@ static void check_busy(void)
 {
     for (size_t i = 0; i < sizeof(busy_states) / sizeof(busy_states[0]); ++i) {
         SNAPSHOT_BEFORE(before, offers, *busy_states[i] = true);
-        EXPECT_OPEN(screen_sd_format, status_is("format.unavailable") && !confirm_enabled() && offers == before);
+        EXPECT_OPEN(screen_sd_format, offer_unavailable() && offers == before);
         close_prompt_screen();
 
         DRIVE_VALUE(*busy_states[i], false, open_offer());
-        *busy_states[i] = true;
-        EXPECT_CLICK(dialog.confirm, status_is("format.unavailable") && !confirm_enabled() && !formats);
+        EXPECT_CLICK_WITH(dialog.confirm, *busy_states[i], true, offer_unavailable() && !formats);
         /* The capacity preview stays visible when a busy printer invalidates the offer. */
         lv_obj_t *card = lv_obj_get_parent(lv_obj_get_parent(dialog.plan));
         EXPECT_LAYOUT(card, !lv_obj_get_scroll_bottom(card) && lv_obj_get_y2(card) < lv_obj_get_y(dialog.status));

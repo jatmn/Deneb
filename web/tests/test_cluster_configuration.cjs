@@ -2,7 +2,7 @@
 const assert = require('node:assert/strict');
 const {expectSettled, expectSequence} = require('./load_scripts.cjs');
 const fs = require('node:fs');
-const {fixtureRoot, reportFailure, expectFields, localReply,
+const {fixtureRoot, reportFailure, expectFields, localReply, multipart,
     writeFixture, consumeText, inject, primeRequest, afterUnlink, startService, stopService} = require('./service_fixture.cjs');
 const path = require('node:path');
 const { socketAddress } = require('./socket_address.cjs');
@@ -31,18 +31,15 @@ function getJson(socketPath, reqPath, timeout = 2000) {
     return requestJson(socketPath, reqPath, timeout, null, 200);
 }
 
-async function checkPendingActions(socketPath, tmp) {
-    const action = (name, status = 200, id = guid) => requestJson(socketPath,
-        '/cluster-api/v1/print_jobs/' + id + '/action', 2000, JSON.stringify({action: name}), status);
+const jobs = '/cluster-api/v1/print_jobs';
+async function checkPendingActions(socketPath, tmp, {file, pending, action}) {
+    const accepted = () => fs.readFileSync(path.join(tmp, 'accepted-commands'), 'utf8').trim().split('\n');
+    const job = (id, body, status, method) => requestJson(socketPath, jobs + '/' + id, 2000, body, status, method);
     // What Cura's Override button sends on the local network. The cloud sends an action.
-    const override = (status = 200, id = guid, body = '{"force": true}') => requestJson(socketPath,
-        '/cluster-api/v1/print_jobs/' + id, 2000, body, status);
-    const remove = (id, status) => requestJson(socketPath,
-        '/cluster-api/v1/print_jobs/' + id, 2000, null, status, 'DELETE');
+    const override = (status = 200, id = guid, body = '{"force": true}') => job(id, body, status);
+    const remove = (id, status) => job(id, null, status, 'DELETE');
     const state = (verb, status = 200) =>
         requestJson(socketPath, '/api/v1/print_job/state', 2000, JSON.stringify(verb), status);
-    const accepted = () => fs.readFileSync(path.join(tmp, 'accepted-commands'), 'utf8').trim().split('\n');
-    const file = path.join(tmp, 'tmp', 'deneb-cluster-print-job.json');
     fs.mkdirSync(path.dirname(file));
     // The stub consumes each flag once. Fail if a previous flag survived.
     const mark = name => writeFixture(tmp, name, '', {flag: 'wx'});
@@ -83,8 +80,8 @@ async function checkPendingActions(socketPath, tmp) {
     const printer = expectFields(await getPrinter(socketPath), {status: 'printing'});
     assert.ok(!JSON.stringify(printer).includes('123456789'));
     assert.equal(await getJson(socketPath, '/api/v1/printer/status'), 'printing');
-    assert.deepEqual(await getJson(socketPath, '/cluster-api/v1/print_jobs'), []);
-    await requestJson(socketPath, '/cluster-api/v1/print_jobs', 2000, '{}', 409, 'POST');
+    assert.deepEqual(await getJson(socketPath, jobs), []);
+    await requestJson(socketPath, jobs, 2000, '{}', 409, 'POST');
     for (const verb of ['continue', 'cancel', 'resume', 'stop'])
         assert.match((await action(verb, 409)).message, /touchscreen/);
     assert.match((await override(409)).message, /touchscreen/);
@@ -92,7 +89,7 @@ async function checkPendingActions(socketPath, tmp) {
     assertAbsent(path.join(tmp, 'accepted-commands'));
     assert.equal(await afterUnlink(occupied, () => getJson(socketPath, '/api/v1/printer/status')), 'idle');
     assert.equal((await getPrinter(socketPath)).status, 'idle');
-    assert.equal((await getJson(socketPath, '/cluster-api/v1/print_jobs'))[0].uuid, guid);
+    assert.equal((await getJson(socketPath, jobs))[0].uuid, guid);
     for (const id of [fallbackGuid, '0', defaultGuid, guid + '/extra']) {
         for (const verb of ['continue', 'cancel']) await action(verb, 409, id);
         await override(409, id);
@@ -109,7 +106,6 @@ async function checkPendingActions(socketPath, tmp) {
     const unknown = {message: 'Command unconfirmed. Check job status. Do not retry.'};
     const refused = 'refuse-idle-abort';
     const cleanup = 'block-pending-cleanup';
-    const pending = () => JSON.parse(fs.readFileSync(file))[0];
     async function blockedCleanup(verb) {
         assert.deepEqual(await flagged(cleanup, verb), warning);
         if (verb === 'cancel') fs.unlinkSync(path.join(tmp, refused)); // An idle ABORT would have consumed this flag.
@@ -282,16 +278,14 @@ async function checkPendingActions(socketPath, tmp) {
 }
 
 // PLA is selected for the next load, but nothing was loaded since the ABS.
-async function checkUnconfirmedMaterial(socketPath, tmp, store) {
-    const file = path.join(tmp, 'tmp', 'deneb-cluster-print-job.json');
+async function checkUnconfirmedMaterial(socketPath, tmp, store, {file, pending, action}) {
     const settings = path.join(tmp, 'config/ultimaker');
     const accepted = () => fs.readFileSync(path.join(tmp, 'accepted-commands'), 'utf8').trim().split('\n').length;
-    const pending = () => JSON.parse(fs.readFileSync(file))[0];
     const clear = () => { for (const name of [file, file + '.lock']) fs.rmSync(name, {force: true}); };
-    const upload = (name = 'part', status = 201) => requestJson(socketPath, '/cluster-api/v1/print_jobs', 2000,
-        '--test\r\nContent-Disposition: form-data; name="file"; filename="' + name + '.gcode"\r\n\r\n' +
-        '; material_guid: ' + pla + '\n; nozzle_size: 0.4\nG28\n\r\n--test--\r\n', status, 'POST',
-        'multipart/form-data; boundary=test');
+    const form = multipart('test');
+    const model = '; material_guid: ' + pla + '\n; nozzle_size: 0.4\nG28\n';
+    const upload = (name = 'part', status = 201) =>
+        requestJson(socketPath, jobs, 2000, form.file(name + '.gcode', model), status, 'POST', form.type);
     const older = 'ultimaker.option.nozzle_material_guid=' + abs + '\n';
     const selected = fs.readFileSync(settings, 'utf8');
     fs.mkdirSync(path.join(tmp, 'spool'), {recursive: true});
@@ -308,8 +302,7 @@ async function checkUnconfirmedMaterial(socketPath, tmp, store) {
     // Cura keeps matching jobs with the selected material. The printer asks.
     await checkMaterial(socketPath, pla, '0.4 mm');
     // Override through the cloud. One answer is enough for later jobs too.
-    await requestJson(socketPath, '/cluster-api/v1/print_jobs/' + pending().uuid + '/action', 2000,
-        JSON.stringify({action: 'force'}), 200);
+    await action('force', 200, pending().uuid);
     assert.equal(accepted(), before + 1);
     assert.equal(fs.readFileSync(settings, 'utf8'), selected);
     clear();
@@ -676,9 +669,13 @@ exit 1
             touches: [['io', 'touch']]
         });
         await checkNetwork(socketPath, tmp, store);
-        await checkPendingActions(socketPath, tmp);
+        const file = path.join(tmp, 'tmp', 'deneb-cluster-print-job.json');
+        const pending = () => JSON.parse(fs.readFileSync(file))[0];
+        const action = (name, status = 200, id = guid) =>
+            requestJson(socketPath, jobs + '/' + id + '/action', 2000, JSON.stringify({action: name}), status);
+        await checkPendingActions(socketPath, tmp, {file, pending, action});
         store('config/ultimaker', config);
-        await checkUnconfirmedMaterial(socketPath, tmp, store);
+        await checkUnconfirmedMaterial(socketPath, tmp, store, {file, pending, action});
     } finally {
         await stopService(api, 1000);
         fs.rmSync(tmp, {recursive: true, force: true});

@@ -5,6 +5,9 @@
 #include "binary_fixture.h"
 #include "maintenance_fixture.h"
 
+FIXTURE_PROBE(bool warning_color(lv_obj_t *label, uint32_t color),
+    FIXTURE_REPLY(label, lv_color_eq(lv_obj_get_style_text_color(label, 0), lv_color_hex(color))))
+
 /* An interrupted scan is a valid result on the maintenance page. The
  * installer needs a count before it can offer the files on the stick. */
 enum scan_requirement { ALLOW_INTERRUPTED, REQUIRE_COUNT };

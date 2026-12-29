@@ -302,8 +302,8 @@ static void test_jobs_after_error(void *pub)
     PUBLISH_STATUS(pub, 320, UPLOAD_JOB, "PREPARE", "bench.gcode", "Cura");
     publish_until(pub, IDLE_JOB ",\"denebErrorKey\":\"command_fault\"}", DENEB_MANUAL_NONE);
     char *body = get_jobs_body();
-    EXPECT_FLAG(strstr(body, "\"current\":null"), true, strstr(body, "\"pending\":[]"));
-    EXPECT_FLAG(strstr(body, "\"history\":[{\"name\":\"bench.gcode\""), true, strstr(body, "\"state\":\"error\""));
+    EXPECT_FRAGMENTS(body, "\"current\":null", "\"pending\":[]",
+        "\"history\":[{\"name\":\"bench.gcode\"", "\"state\":\"error\"");
     free(body);
     EXPECT_RESULT(unlink(DENEB_PRINT_HISTORY_PATH), 0, state.has_error && !strcmp(state.error_key, "command_fault"));
     assert(!backend_zmq_print_start_allowed() && !backend_zmq_manual_action_allowed());
@@ -320,8 +320,7 @@ static void test_jobs_after_error(void *pub)
         EXPECT_WHEN(fields != no_job, strstr(body, "\"state\":\"error\""));
         free(body);
     }
-    publish_manual_until(pub, DENEB_MANUAL_NONE);
-    assert(!unlink(DENEB_PRINT_HISTORY_PATH));
+    EXPECT_AFTER(publish_manual_until(pub, DENEB_MANUAL_NONE), !unlink(DENEB_PRINT_HISTORY_PATH));
 }
 
 /* Stop can wait for the controller. The job keeps its name until it ends,
@@ -438,8 +437,7 @@ static void test_plate_removal(void *pub)
     publish_until(pub, PLATE_STATUS("Complete", "123456789")
         ",\"plateJobUuid\":\"22222222-2222-4333-8aaa-bbbbbbbbbbbb\"}", DENEB_MANUAL_COMPLETE);
     EXPECT_RESULT(backend_zmq_get_cleanup_job(&job), 0, !strcmp(backend_zmq_get_client_status_label(), "printing"));
-    publish_manual_until(pub, DENEB_MANUAL_NONE);
-    assert(!unlink(DENEB_PRINT_HISTORY_PATH));
+    EXPECT_AFTER(publish_manual_until(pub, DENEB_MANUAL_NONE), !unlink(DENEB_PRINT_HISTORY_PATH));
 }
 
 FIXTURE_ACTION(void expect_missing_flags(const char *json, bool nozzle, bool bed), json,
@@ -580,9 +578,8 @@ static void test_long_status_event(struct status_stream *s)
 
 /* A hint-only change must invalidate the cached event in both directions.
  * The hint has no meaning when idle, even if the controller still sends it. */
-static void check_notice(struct status_stream *s, const char *active, const char *idle,
-                         const char *hint, const char *expected)
-{
+FIXTURE_ACTION(void check_notice(struct status_stream *s, const char *active, const char *idle,
+        const char *hint, const char *expected), s && s->pub && active && idle && hint && expected,
     for (unsigned i = 0; i < 4; ++i) {
         publish_complete(s->pub, i == 3 ? idle : active, i & 1 ? hint : "");
         const char *event = read_views(s, SSE_FIRST, hint);
@@ -590,8 +587,7 @@ static void check_notice(struct status_stream *s, const char *active, const char
         bool in_rest = strstr(s->rest, expected) != NULL;
         FAIL_FIXTURE_IF(in_event != (i == 1) || in_rest != (i == 1),
                         "%s step %u: SSE %d REST %d\n", hint, i, in_event, in_rest);
-    }
-}
+    })
 
 /* Cura takes Pause away for "pre_print" and "pausing". The other job routes
  * keep "printing". */
@@ -621,8 +617,7 @@ static void test_cluster_job_states(void *pub)
     }
 }
 
-static void test_job_run(struct status_stream *s)
-{
+FIXTURE_ACTION(void test_job_run(struct status_stream *s), s && s->pub,
     /* A reprint of the same paused file differs only by its run ID. Both
      * interfaces carry it exactly, and a run change alone is an update. */
     FOR_EACH_TEXT(run, "18446744073709551615", "18446744073709551614", NULL) {
@@ -631,8 +626,7 @@ static void test_job_run(struct status_stream *s)
         const char *event = read_views(s, SSE_FIRST, __func__);
         const char *field = run ? fixture_text(48, "\"job_run\":\"%s\",", run) : "job_run";
         EXPECT_EACH_TEXT(view, !!strstr(view, field) == !!run, event, s->rest);
-    }
-}
+    })
 
 /* The largest possible event must still be served: an event that does not
  * fit STATUS_EVENT_CAP is dropped together with every SSE client. */
@@ -709,8 +703,7 @@ static void test_worst_case_status_event(struct status_stream *s)
     backend_route = saved_route;
 }
 
-static void test_file_refusal(struct status_stream *s)
-{
+FIXTURE_ACTION(void test_file_refusal(struct status_stream *s), s && s->pub,
     FOR_EACH_TEXT(id, "18446744073709551615", "18446744073709551614") {
         PUBLISH_STATUS(s->pub, 384,
             "\"manualState\":0,\"denebState\":\"idle\","
@@ -723,8 +716,7 @@ static void test_file_refusal(struct status_stream *s)
         assert(strstr(event, expected) && strstr(s->rest, expected));
     }
     expire_status();
-    FIXTURE_RESULT(const char *event, next_event(&s->revision, __func__), !strstr(event, "file_refusal_id"));
-}
+    FIXTURE_RESULT(const char *event, next_event(&s->revision, __func__), !strstr(event, "file_refusal_id")))
 
 /* Identity reaches SSE and REST only as reported by M115: missing, partial,
  * populated, then empty again when a later status reports no identity. */
@@ -742,22 +734,20 @@ FIXTURE_SEQUENCE(void check_identity(struct status_stream *s, const char *firmwa
 
 /* A preflight refusal is still a diagnostic, but not an active print. Changing
  * only the retry decision must invalidate the cached event as well. */
-static void check_retry(struct status_stream *s, const char *category, const char *fields, bool active, bool allowed)
-{
+FIXTURE_SEQUENCE(void check_retry(struct status_stream *s, const char *category, const char *fields,
+        bool active, bool allowed), s && s->pub && category && fields,
     PUBLISH_STATUS(s->pub, 512,
         "\"req\":\"Idle\","
         "\"denebState\":\"idle\",\"denebStopAllowed\":false,"
         "\"denebErrorKey\":\"%s_fault\",\"denebErrorCategory\":\"%s\","
         "\"denebErrorDetail\":\"job policy refused G28 on line 3\",%s,\"denebActive\":%s}",
-        category, category, fields, active ? "true" : "false");
+        category, category, fields, active ? "true" : "false"),
     EXPECT_RESULT(backend_zmq_print_start_allowed(), allowed, !backend_zmq_manual_action_allowed());
     EXPECT_WHEN(allowed, !backend_zmq_has_active_job());
     FOR_EACH_TEXT(view, read_views(s, REST_FIRST, __func__), s->rest) {
-        assert(strstr(view, "\"has_error\":true"));
-        EXPECT_FLAG(strstr(view, "\"error_detail\":\"job policy refused G28 on line 3\""), true,
-            strstr(view, allowed ? "\"print_start_allowed\":true" : "\"print_start_allowed\":false"));
-    }
-}
+        EXPECT_FRAGMENTS(view, "\"has_error\":true", "\"error_detail\":\"job policy refused G28 on line 3\"",
+            allowed ? "\"print_start_allowed\":true" : "\"print_start_allowed\":false");
+    })
 
 #define PLATE_ID "9845478210356722955"
 static void test_start_admission(struct status_stream *s)
@@ -1118,8 +1108,7 @@ static void test_pending_recovery(void)
     deneb_print_stop_guard_init(&stop_guard, STOP_INFLIGHT_MS);
     assert(backend_stop_print() == DENEB_COMMAND_NOTHING_STOPPED);
     assert(!backend_is_stop_print_inflight() && !access(DENEB_PENDING_JOB_PATH, F_OK));
-    assert(backend_stop_print() == 0 && backend_is_stop_print_inflight());
-    assert(fixture_missing(DENEB_PENDING_JOB_PATH));
+    EXPECT_RESULT(backend_stop_print(), 0, backend_is_stop_print_inflight() && fixture_missing(DENEB_PENDING_JOB_PATH));
 #endif
     AFTER_OK(pthread_join(thread, NULL), close_rpc_socket());
     EXPECT_RESULT(zmq_close(peer), 0, unlink(DENEB_PENDING_JOB_PATH ".lock") == 0);

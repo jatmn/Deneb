@@ -132,7 +132,9 @@ static void replace_current(void)
 OBSERVE_IO(ssize_t, pread, (int fd, void *data, size_t length, off_t offset), (fd, data, length, offset), n,
     FAIL_ONCE_WHEN(fail_tail_read, offset > 0, EIO),
     DRIVE_WHEN(replace_at == AFTER_READ && n > (ssize_t)sizeof(DENEB_SD_LOG_HEADER),
-        replace_at, NO_REPLACEMENT, replace_current()))
+        replace_at, NO_REPLACEMENT,
+        CHECK_THEN(n > 0 && memmem(data, (size_t)n, "event=log_open", sizeof("event=log_open") - 1),
+                   replace_current())))
 
 OBSERVE_IO(ssize_t, write, (int fd, const void *data, size_t length), (fd, data, length), n,
     FAIL_SYSCALL_WHEN(fail_write, ENOSPC),

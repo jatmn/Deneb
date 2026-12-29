@@ -42,11 +42,8 @@ function advance(ms) {
 let reserved = 0;
 const context = {
     window: {location, Promise, Uint8Array, AbortController, crypto: require('node:crypto').webcrypto},
-    localStorage: {
-        getItem: key => receipts.get(key),
-        setItem: (key, value) => receipts.set(key, value),
-        removeItem: key => receipts.delete(key)
-    }, confirm: question => { questions.push(question); return confirmed; }, Blob,
+    localStorage: loadScripts.storage(receipts),
+    confirm: question => { questions.push(question); return confirmed; }, Blob,
     XMLHttpRequest: FakeRequest,
     FormData: class { append(key, file) { assert.equal(key, 'file'); this.file = file; } },
     setTimeout(fn, delay) {
@@ -138,6 +135,7 @@ async function usbFolderRefresh(dir, seen, copies) {
     });
     context.Deneb.api.put = (url, body) => { copies.push([url, body]); return copy(); };
     const reload = field('usb-reload'), active = () => context.document.activeElement;
+    const prompt = 'web.usb.confirm\n' + nested + '/part9.gcode';
     await client.usb(0, dir.name);
     await primary(rows[0]).onclick();
     expectSequence(await field('usb-next').onclick(), () => seen.slice(-3), ['0\n' + dir.name, '0\n' + nested, '8\n' + nested]);
@@ -152,7 +150,7 @@ async function usbFolderRefresh(dir, seen, copies) {
     const pick = async (target, expected) => {
         const count = copies.length;
         context.document.activeElement = target;
-        expectSettled(await target.onclick(), () => questions.at(-1), 'web.usb.confirm\n' + nested + '/part9.gcode');
+        expectSettled(await target.onclick(), () => questions.at(-1), prompt);
         const selection = drive.repeat(64) + '\n' + nested + '/part9.gcode';
         assert.deepEqual(copies.slice(count), [['/deneb/admin/usb', selection]]);
         expectReload(expected);
@@ -174,7 +172,7 @@ async function usbFolderRefresh(dir, seen, copies) {
     drive = 'b';
     expectSettled(await refresh(), () => result.textContent, '9–10');
     assert.ok(!field('usb-prev').hidden && field('usb-next').hidden);
-    expectSettled(await decline(primary(rows[1]), 'web.usb.confirm\n' + nested + '/part9.gcode', copies), () => rows.length, 2);
+    expectSettled(await decline(primary(rows[1]), prompt, copies), () => rows.length, 2);
     copy = async () => { throw Object.assign(new Error(), {rejected: true, reason: 'exists'}); };
     await pick(primary(rows[1]), 'web.usb.exists');
     // A changed or removed drive keeps Refresh until a page lists again.
@@ -333,8 +331,7 @@ async function run() {
     await nextTurn(() => config.resolve({image_admin: true, usb_jobs: true}));
     assert.notEqual(storage.resolve, answerOld);
     assert.equal(field('upload-space').textContent, '');
-    storage.resolve({free_bytes: 0});
-    expectSettled(await reopened, () => field('upload-space').textContent, 'web.upload.free 0 MiB');
+    expectSettled(await finish(reopened, storage.resolve, {free_bytes: 0}), () => field('upload-space').textContent, 'web.upload.free 0 MiB');
     storage = usable;
     expectSettled(await client.loadUpload(), () => field('upload-space').textContent, 'web.upload.free 1024 MiB');
     field('wifi-ssid').value = 'é'.repeat(17);
@@ -823,8 +820,7 @@ async function run() {
     const delayed = client.usb(0, '');
     fields['usb-card'] = {hidden: false};
     result.textContent = 'new visit';
-    context.Deneb.api.post.resolve({files: [dir], more: false});
-    expectSettled(await delayed, () => result.textContent, 'new visit');
+    expectSettled(await finish(delayed, context.Deneb.api.post.resolve, {files: [dir], more: false}), () => result.textContent, 'new visit');
 }
 
 runChecks(run, closedUploads);

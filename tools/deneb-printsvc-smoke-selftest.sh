@@ -13,16 +13,12 @@ STOCK_SUMMARY="$TMP_DIR/stock.summary"
 NATIVE_SUMMARY="$TMP_DIR/native.summary"
 
 # Support source names and the extensionless tools in a staged package.
-smoke_tool() {
-    if [ -f "$1.sh" ]; then
-        printf '%s.sh\n' "$1"
-    else
-        printf '%s\n' "$1"
-    fi
-}
-VERIFY=$(smoke_tool "$SCRIPT_DIR/deneb-printsvc-smoke-verify")
-COMPARE=$(smoke_tool "$SCRIPT_DIR/deneb-printsvc-smoke-compare")
-SMOKE=$(smoke_tool "$SCRIPT_DIR/deneb-printsvc-smoke")
+VERIFY="$SCRIPT_DIR/deneb-printsvc-smoke-verify"
+COMPARE="$SCRIPT_DIR/deneb-printsvc-smoke-compare"
+SMOKE="$SCRIPT_DIR/deneb-printsvc-smoke"
+[ ! -f "$VERIFY.sh" ] || VERIFY="$VERIFY.sh"
+[ ! -f "$COMPARE.sh" ] || COMPARE="$COMPARE.sh"
+[ ! -f "$SMOKE.sh" ] || SMOKE="$SMOKE.sh"
 
 expect_failure() {
     label="$1"
@@ -125,6 +121,13 @@ event() {
     printf '2026-06-08T00:%sZ %s\n' "$1" "$2"
 }
 
+# The recorder quotes the entire command, including any arguments.
+python_driver='/usr/bin/python3 /home/cygnus/marlindriver/print_service.py'
+coordinator='/usr/bin/python3 /home/cygnus/coordinator.py'
+process_sample() {
+    event "$1" "sample=$2 pid=$3 vmsize_kb=$4 vmrss_kb=$5 command=\"$6\""
+}
+
 # resource_sample TIME PHASE USED_KB UPTIME JIFFIES LOAD
 resource_sample() {
     for field in "mem_total_kb=250000 mem_used_kb=$3" "uptime_seconds=$4" "cpu_total_jiffies=$5" "load1=$6"; do
@@ -140,16 +143,16 @@ resource_sample() {
     event 00:00 'snapshot=initial'
     event 00:00 'phase=status-initial kind=api method=GET path=/printer/status rc=0 status=idle body=idle'
     event 00:00 'phase=printer-initial kind=api method=GET path=/printer rc=0 body={status:idle}'
-    event 00:00 'sample=initial pid=111 vmsize_kb=33000 vmrss_kb=12000 command="/usr/bin/python3 /home/cygnus/marlindriver/print_service.py"'
-    event 00:00 'sample=initial pid=112 vmsize_kb=42000 vmrss_kb=30000 command="/usr/bin/python3 /home/cygnus/coordinator.py"'
+    process_sample 00:00 initial 111 33000 12000 "$python_driver"
+    process_sample 00:00 initial 112 42000 30000 "$coordinator"
     event 00:10 'phase=boot-sync-ready elapsed_seconds=10 uptime_delta_seconds=10 route_body=_print_backend:native_native_only_route:true status=idle status_body=idle rc=0'
     event 00:11 'snapshot=firmware-proof'
     event 00:11 'phase=firmware-proof kind=api root_rc=0 bed_rc=0 nozzle_rc=0 airmanager_rc=0 rc=0 firmware=Apr_30_2020 machine_type=E2 pcb_id=4 pcb_id_valid=true bed_current=29.5 bed_target=0.0 nozzle_current=31.2 nozzle_target=0.0 topcap_present=true topcap_current=30.1 status=idle'
     event 01:00 'phase=job-throughput path=/home/3D/stock.gcode bytes=10000 elapsed_seconds=20 bytes_per_second=500 rc=0'
     event 01:00 'phase=complete-job-position running_z=207.0 final_z=111.0 delta_z=96.000 rc=0'
     resource_sample 02:00 final 122000 220 1500 0.30
-    event 02:00 'sample=final pid=111 vmsize_kb=33000 vmrss_kb=12100 command="/usr/bin/python3 /home/cygnus/marlindriver/print_service.py"'
-    event 02:00 'sample=final pid=112 vmsize_kb=42000 vmrss_kb=30000 command="/usr/bin/python3 /home/cygnus/coordinator.py"'
+    process_sample 02:00 final 111 33000 12100 "$python_driver"
+    process_sample 02:00 final 112 42000 30000 "$coordinator"
     event 02:00 'snapshot=final'
 } > "$STOCK_SUMMARY"
 
@@ -163,6 +166,11 @@ snapshot() {
     fi
     event "$1" "phase=status-$2 kind=api method=GET path=/printer/status rc=0 status=$3 body=$3"
     event "$1" "phase=printer-$2 kind=api method=GET path=/printer rc=0 body={status:$3,native_active:$4,native_stop_allowed:$5}"
+}
+
+# safety_plan TIME ACTION AXES REQUIRED_HOME TRAVEL STOP_CONDITIONS
+safety_plan() {
+    event "$1" "phase=$2-safety kind=physical axes=$3 required_home=$4 travel=$5 stop_conditions=$6 rc=0"
 }
 
 start_job() {
@@ -182,8 +190,8 @@ abort_sequence() {
     event 00:00 'phase=printsvc-self-test rc=0'
     snapshot 00:00 initial idle false false route
     resource_sample 00:00 initial 100000 100 1000 0.10
-    event 00:00 'sample=initial pid=222 vmsize_kb=9000 vmrss_kb=3000 command="/usr/bin/deneb-printsvc"'
-    event 00:00 'sample=initial pid=223 vmsize_kb=65000 vmrss_kb=50000 command="/usr/bin/deneb-api"'
+    process_sample 00:00 initial 222 9000 3000 /usr/bin/deneb-printsvc
+    process_sample 00:00 initial 223 65000 50000 /usr/bin/deneb-api
     event 00:01 'phase=native-route-enabled previous=native-only'
     event 00:01 'phase=native-driver-process kind=process deneb_printsvc=1 print_service_py=0 rc=0'
     snapshot 00:01 native-enabled idle false false route
@@ -201,43 +209,43 @@ abort_sequence() {
     event 00:02 'phase=client-proof-complete rc=0'
     event 00:02 snapshot=firmware-proof
     event 00:02 'phase=firmware-proof kind=api root_rc=0 bed_rc=0 nozzle_rc=0 airmanager_rc=0 rc=0 firmware=Apr_30_2020 machine_type=E2 pcb_id=4 pcb_id_valid=true bed_current=30.3 bed_target=0.0 nozzle_current=32.8 nozzle_target=0.0 topcap_present=true topcap_current=31.0 status=idle'
-    event 00:03 'phase=heat-safety kind=physical axes=none required_home=none travel=bed_to_40C_nozzle_to_50C_then_cooldown stop_conditions=temperature_sensor_fault_or_runaway rc=0'
+    safety_plan 00:03 heat none none bed_to_40C_nozzle_to_50C_then_cooldown temperature_sensor_fault_or_runaway
     event 00:03 'phase=bed-low-heat kind=api rc=0'
     event 00:03 'phase=nozzle-low-heat kind=api rc=0'
     snapshot 00:03 heating heating false true
     event 00:04 'phase=bed-cooldown kind=api rc=0'
     event 00:04 'phase=nozzle-cooldown kind=api rc=0'
     snapshot 00:04 cooldown idle false false
-    event 00:05 'phase=motion-safety kind=physical axes=Z required_home=Z travel=z_home_to_max_only stop_conditions=z_endstop_or_unexpected_direction rc=0'
+    safety_plan 00:05 motion Z Z z_home_to_max_only z_endstop_or_unexpected_direction
     event 00:05 'phase=z-home kind=api rc=0'
     snapshot 00:05 motion idle false false
-    event 00:06 'phase=macro-safety kind=physical axes=XYZ required_home=XYZ travel=stock_home_macro stop_conditions=endstop_or_unexpected_motion rc=0'
+    safety_plan 00:06 macro XYZ XYZ stock_home_macro endstop_or_unexpected_motion
     event 00:06 'phase=macro-home kind=api rc=0'
     snapshot 00:06 macro idle false false
-    event 00:07 'phase=local-job-safety kind=physical axes=job_defined required_home=z_home travel=user_supplied_gcode stop_conditions=endstop_temperature_or_unexpected_motion rc=0'
+    safety_plan 00:07 local-job job_defined z_home user_supplied_gcode endstop_temperature_or_unexpected_motion
     event 00:07 'phase=local-job-native kind=printsvc-cli path=/media/usb/local.gcode rc=0'
     event 00:07 'phase=local-job-start path=/media/usb/local.gcode source=USB rc=0'
     event 00:07 'phase=local-job-accepted deneb_state=pre_print native_active=true native_stop_allowed=true source=USB rc=0'
     event 00:07 'phase=local-job-abort rc=0'
     event 00:07 'phase=local-job-aborted-state deneb_state=idle native_active=false native_stop_allowed=false source=USB rc=0'
-    event 00:08 'phase=job-safety kind=physical axes=XYZ required_home=home travel=pause_resume_restore_and_user_supplied_gcode_until_abort stop_conditions=endstop_temperature_or_unexpected_motion rc=0'
+    safety_plan 00:08 job XYZ home pause_resume_restore_and_user_supplied_gcode_until_abort endstop_temperature_or_unexpected_motion
     start_job 00:08 job multipart job running
     event 00:09 'phase=job-pause kind=api rc=0'
     snapshot 00:09 job-paused paused true true
     event 00:10 'phase=job-resume kind=api rc=0'
     snapshot 00:10 job-resumed printing true true
     abort_sequence 00:11 job
-    event 00:12 'phase=cura-job-safety kind=physical axes=job_defined required_home=z_home travel=cura_uploaded_gcode_until_abort stop_conditions=endstop_temperature_or_unexpected_motion rc=0'
+    safety_plan 00:12 cura-job job_defined z_home cura_uploaded_gcode_until_abort endstop_temperature_or_unexpected_motion
     start_job 00:12 cura-job cluster-multipart cura running
     abort_sequence 00:13 cura-job 'kind=cluster-api method=DELETE path=/print_jobs/current rc=0'
-    event 00:14 'phase=preheat-abort-safety kind=physical axes=job_defined required_home=z_home travel=preheat_until_abort stop_conditions=temperature_sensor_fault_or_unexpected_motion rc=0'
+    safety_plan 00:14 preheat-abort job_defined z_home preheat_until_abort temperature_sensor_fault_or_unexpected_motion
     start_job 00:14 preheat-abort multipart preheat active
     abort_sequence 00:15 preheat
-    event 00:16 'phase=active-abort-safety kind=physical axes=job_defined required_home=z_home travel=user_supplied_gcode_until_active_abort stop_conditions=endstop_temperature_or_unexpected_motion rc=0'
+    safety_plan 00:16 active-abort job_defined z_home user_supplied_gcode_until_active_abort endstop_temperature_or_unexpected_motion
     start_job 00:16 active-abort multipart active printing
     abort_sequence 00:17 active
     event 00:18 'phase=complete-job-fixture-check path=/tmp/complete.gcode rc=0 reason=progress_command'
-    event 00:18 'phase=complete-job-safety kind=physical axes=Z required_home=z_home travel=bounded_relative_Z_negative_max_96mm stop_conditions=z_endstop_or_unexpected_direction rc=0'
+    safety_plan 00:18 complete-job Z z_home bounded_relative_Z_negative_max_96mm z_endstop_or_unexpected_direction
     start_job 00:18 complete-job multipart complete running
     event 00:38 'phase=job-completion-wait elapsed=20 rc=0'
     event 00:38 'phase=job-throughput path=/tmp/complete.gcode bytes=9000 elapsed_seconds=18 bytes_per_second=500 rc=0'
@@ -249,8 +257,8 @@ abort_sequence() {
     event 00:39 'phase=service-restart kind=service-restart rc=0'
     snapshot 00:39 service-restarted idle false false route
     resource_sample 01:00 final 101000 160 1300 0.15
-    event 01:00 'sample=final pid=222 vmsize_kb=9000 vmrss_kb=3100 command="/usr/bin/deneb-printsvc"'
-    event 01:00 'sample=final pid=223 vmsize_kb=65000 vmrss_kb=50000 command="/usr/bin/deneb-api"'
+    process_sample 01:00 final 222 9000 3100 /usr/bin/deneb-printsvc
+    process_sample 01:00 final 223 65000 50000 /usr/bin/deneb-api
     event 01:00 snapshot=final
 } > "$NATIVE_SUMMARY"
 
@@ -259,16 +267,27 @@ sh "$VERIFY" --full "$NATIVE_SUMMARY"
 sh "$COMPARE" "$STOCK_SUMMARY" "$NATIVE_SUMMARY"
 sh "$COMPARE" --require-reduction "$STOCK_SUMMARY" "$NATIVE_SUMMARY"
 
-grep -E 'start |sample=initial |sample=final |phase=printsvc-self-test |phase=native-route-enabled |phase=native-driver-process |snapshot=initial|snapshot=native-enabled|snapshot=final|phase=route-initial |phase=status-initial |phase=printer-initial |phase=route-native-enabled |phase=status-native-enabled |phase=printer-native-enabled |phase=boot-sync-ready |snapshot=client-proof|phase=client-|snapshot=firmware-proof|phase=firmware-proof |phase=complete-job-|snapshot=complete-job-running|phase=status-complete-job-running |phase=printer-complete-job-running |phase=job-completion-wait |phase=job-throughput |phase=complete-job-position |snapshot=job-completed|phase=status-job-completed |phase=printer-job-completed-flow-wait |phase=printer-job-completed |phase=service-restart |snapshot=service-restarted|phase=route-service-restarted |phase=status-service-restarted |phase=printer-service-restarted ' \
+# Split API views along with their snapshots. Workflow prefixes also
+# include the requested, draining and completed stages of each abort.
+routes='initial|native-enabled|service-restarted'
+resource_views="$routes|complete-job-running|job-completed"
+resource_phases="printsvc-self-test |native-route-enabled |native-driver-process |route-($routes) |boot-sync-ready |client-|firmware-proof |complete-job-|job-completion-wait |job-throughput |printer-job-completed-flow-wait |service-restart "
+grep -E "start |sample=(initial|final) |snapshot=($resource_views|final|client-proof|firmware-proof)|phase=($resource_phases|(status|printer)-($resource_views) )" \
     "$NATIVE_SUMMARY" > "$TMP_DIR/native-resource-only.summary"
-grep -E 'phase=heat-|phase=bed-|phase=nozzle-|snapshot=heating|snapshot=cooldown|phase=status-heating |phase=printer-heating |phase=status-cooldown |phase=printer-cooldown |phase=motion-|phase=z-home |snapshot=motion|phase=status-motion |phase=printer-motion |phase=macro-|snapshot=macro|phase=status-macro |phase=printer-macro |phase=local-job-|phase=job-safety |phase=job-start |snapshot=job-|phase=status-job-|phase=printer-job-|phase=job-pause |phase=job-resume |phase=job-abort |phase=cura-job-|snapshot=cura-job-|phase=status-cura-job-|phase=printer-cura-job-|phase=preheat-abort-|snapshot=preheat-|phase=status-preheat-|phase=printer-preheat-|phase=active-abort-|snapshot=active-|phase=status-active-|phase=printer-active-' \
+
+manual='heating|cooldown|motion|macro'
+jobs='job-|cura-job-|preheat-|active-'
+actions='heat-|bed-|nozzle-|motion-|z-home |macro-|local-job-|job-(safety|start|pause|resume|abort) |cura-job-|preheat-abort-|active-abort-'
+grep -E "snapshot=($manual|$jobs)|phase=($actions|(status|printer)-(($manual) |$jobs))" \
     "$NATIVE_SUMMARY" > "$TMP_DIR/native-workflow-only.summary"
 sh "$COMPARE" --require-reduction "$STOCK_SUMMARY" \
     "$TMP_DIR/native-resource-only.summary" \
     "$TMP_DIR/native-workflow-only.summary"
 echo "PASS: split native resource/workflow evidence accepted"
 
-sed '/phase=status-complete-job-running /s/status=printing/status=idle/; /phase=status-complete-job-running /s/body=printing/body=idle/; /phase=printer-complete-job-running /s/status:printing/status:idle/; /phase=printer-complete-job-running /s/native_active:true/native_active:false/; /phase=printer-complete-job-running /s/native_stop_allowed:true/native_stop_allowed:false/; /phase=job-completion-wait /s/elapsed=20/elapsed=0/' \
+sed -e '/phase=status-complete-job-running /{s/status=printing/status=idle/;s/body=printing/body=idle/;}' \
+    -e '/phase=printer-complete-job-running /{s/status:printing/status:idle/;s/native_active:true/native_active:false/;s/native_stop_allowed:true/native_stop_allowed:false/;}' \
+    -e '/phase=job-completion-wait /s/elapsed=20/elapsed=0/' \
     "$NATIVE_SUMMARY" > "$TMP_DIR/native-fast-complete.summary"
 sh "$VERIFY" --full "$TMP_DIR/native-fast-complete.summary"
 sh "$COMPARE" "$STOCK_SUMMARY" "$TMP_DIR/native-fast-complete.summary"
@@ -284,13 +303,15 @@ reject_summary "$NATIVE_SUMMARY" missing_active_stop \
 # The native source audit checks this safety-plan rejection by name.
 reject_missing_phase verify_rejects_missing_physical_safety active-abort-safety
 
-reject_summary "$NATIVE_SUMMARY" missing_initial_idle \
-    sed '/phase=status-initial /s/status=idle/status=printing/; /phase=status-initial /s/status:idle/status:printing/; /phase=printer-initial /s/native_active:false/native_active:true/; /phase=printer-initial /s/native_stop_allowed:false/native_stop_allowed:true/'
-
 hide_stop='s/native_stop_allowed:true/native_stop_allowed:false/'
 show_stop='s/native_stop_allowed:false/native_stop_allowed:true/'
+make_active='s/native_active:false/native_active:true/'
+reject_summary "$NATIVE_SUMMARY" missing_initial_idle \
+    sed "/phase=status-initial /{s/status=idle/status=printing/;s/status:idle/status:printing/;}
+         /phase=printer-initial /{$make_active;$show_stop;}"
+
 reject_phase verify manual_heat_printing status-heating 's/status=heating/status=printing/' --native --heat
-reject_phase compare manual_heat_active printer-heating 's/native_active:false/native_active:true/'
+reject_phase compare manual_heat_active printer-heating "$make_active"
 reject_phase compare missing_one_active_stop printer-cura-job-running "$hide_stop"
 reject_phase verify pause_resume_without_all_axis_home job-safety \
     's/axes=XYZ required_home=home/axes=job_defined required_home=z_home/' --native --job --pause-resume
@@ -298,25 +319,24 @@ reject_phase verify pause_resume_without_all_axis_home job-safety \
 reject_phase compare missing_one_inactive_stop printer-job-completed "$show_stop"
 reject_phase both completed_flow_debt printer-job-completed 's/flow_inflight:0,flow_resend:0/flow_inflight:1,flow_resend:16/'
 reject_phase verify completed_without_z_travel complete-job-position 's/delta_z=96.000/delta_z=0.000/' --native --complete-job
-reject_phase verify service_restart_active_stuck printer-service-restarted 's/native_active:false/native_active:true/' --full
+reject_phase verify service_restart_active_stuck printer-service-restarted "$make_active" --full
 reject_phase compare missing_local_job local-job-start 'd'
 reject_phase both local_job_missing_stop local-job-accepted 's/native_stop_allowed=true/native_stop_allowed=false/'
-reject_missing_phase verify_rejects_missing_complete_running_status status-complete-job-running
-reject_missing_phase verify_rejects_missing_complete_fixture_check complete-job-fixture-check
+reject_missing_phase missing_complete_running_status status-complete-job-running
+reject_missing_phase missing_complete_fixture_check complete-job-fixture-check
 
 reject_phase compare wrong_one_status status-preheat-abort-active \
-    's/status=printing/status=idle/; /phase=status-preheat-abort-active /s/status:printing/status:idle/'
-reject_missing_phase verify_rejects_missing_active_abort_status status-active-abort-printing
+    '{s/status=printing/status=idle/;s/status:printing/status:idle/;}'
+reject_missing_phase missing_active_abort_status status-active-abort-printing
 reject_phase both active_abort_missing_stop printer-active-abort-printing "$hide_stop"
-reject_missing_phase verify_rejects_missing_active_abort_requested_status status-active-abort-requested
-reject_missing_phase verify_rejects_missing_job_abort_requested_status status-job-abort-requested
-reject_missing_phase verify_rejects_missing_cura_job_abort_requested_status status-cura-job-abort-requested
+reject_missing_phase missing_active_abort_requested_status status-active-abort-requested
+reject_missing_phase missing_job_abort_requested_status status-job-abort-requested
+reject_missing_phase missing_cura_job_abort_requested_status status-cura-job-abort-requested
 
 reject_phase both cura_job_abort_requested_stop_enabled printer-cura-job-abort-requested "$show_stop"
-reject_phase both active_abort_draining_idle status-active-abort-draining \
-    's/status=aborting/status=idle/; /phase=status-active-abort-draining /s/body=aborting/body=idle/'
-reject_phase both cura_job_abort_draining_idle_still_active status-cura-job-abort-draining \
-    's/status=aborting/status=idle/; /phase=status-cura-job-abort-draining /s/body=aborting/body=idle/'
+draining_idle='{s/status=aborting/status=idle/;s/body=aborting/body=idle/;}'
+reject_phase both active_abort_draining_idle status-active-abort-draining "$draining_idle"
+reject_phase both cura_job_abort_draining_idle_still_active status-cura-job-abort-draining "$draining_idle"
 reject_phase both preheat_abort_draining_stop_enabled printer-preheat-abort-draining "$show_stop"
 reject_phase both active_aborted_stop_stuck printer-active-aborted "$show_stop"
 
@@ -339,7 +359,7 @@ extra_driver() {
     ' "$3"
 }
 reject_summary "$NATIVE_SUMMARY" returned_stock_driver extra_driver snapshot=service-restarted \
-    "$(event 00:38 'sample=service-restarted pid=333 vmsize_kb=33000 vmrss_kb=12100 command="/usr/bin/python3 /home/cygnus/marlindriver/print_service.py"')"
+    "$(process_sample 00:38 service-restarted 333 33000 12100 "$python_driver")"
 
 grep -v 'print_service.py' "$STOCK_SUMMARY" > "$TMP_DIR/stock-missing-python.summary"
 expect_failure compare_rejects_missing_stock_python_baseline \
@@ -349,7 +369,7 @@ expect_failure compare_rejects_missing_stock_python_baseline \
 reject_summary "$STOCK_SUMMARY" stock_native_also_running \
     sed '/phase=stock-driver-process /s/deneb_printsvc=0 print_service_py=1/deneb_printsvc=1 print_service_py=1/'
 reject_summary "$STOCK_SUMMARY" stock_native_process_sample extra_driver 'sample=initial pid=112' \
-    "$(event 00:00 'sample=initial pid=222 vmsize_kb=9000 vmrss_kb=3000 command="/usr/bin/deneb-printsvc"')"
+    "$(process_sample 00:00 initial 222 9000 3000 /usr/bin/deneb-printsvc)"
 
 reject_summary "$NATIVE_SUMMARY" missing_native_driver_rss \
     grep -v 'command="/usr/bin/deneb-printsvc"'
@@ -389,6 +409,15 @@ reject_supplement() {
 }
 reject_supplement invalid_flag 's/pcb_id_valid=true/pcb_id_valid=tru/'
 reject_supplement zero_rss 's/vmrss_kb=3000 /vmrss_kb=0 /'
+reject_supplement conflicting_stage 's/sample=initial pid=222/sample=initial sample=final pid=222/'
+reject_supplement conflicting_status '/ phase=firmware-proof /s/ status=/ status=bad status=/'
+reject_supplement conflicting_result '/ phase=firmware-proof /s/ rc=0 / rc=0 rc=1 /'
+reject_supplement missing_pid 's/pid=222 //;s/vmrss_kb=3000 /vmrss_kb=0 /'
+reject_supplement duplicate_firmware '/ phase=firmware-proof /s/ firmware=/ firmware=other firmware=/'
+reject_supplement duplicate_model '/ phase=firmware-proof /s/ machine_type=/ machine_type=E3 machine_type=/'
+reject_supplement missing_target '/ phase=firmware-proof /s/ nozzle_target=[^ ]*//'
+reject_supplement missing_topcap '/ phase=firmware-proof /s/ topcap_present=[^ ]*//'
+reject_supplement quoted_label '/ phase=firmware-proof /{p;s/ phase=/ label="test" phase=/;s/pcb_id=4/pcb_id=5/;}'
 reject_supplement conflicting_pcb '/ phase=firmware-proof /{p;s/pcb_id=4/pcb_id=5/;}'
 reject_supplement truncated '/ phase=firmware-proof /{p;s/phase=firmware-proof .*/phase=firmware-proof/;}'
 reject_supplement missing_status '/ phase=firmware-proof /{p;s/ status=.*//;}'

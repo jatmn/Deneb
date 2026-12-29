@@ -10,7 +10,7 @@ const path = require('node:path');
 const { digestAnswer } = require('./digest_client.cjs');
 const { socketAddress } = require('./socket_address.cjs');
 const {
-    reportFailure, expectFields, expectJson, expectStatus, localReply, startReply, pollEvery, unusedPort,
+    reportFailure, expectFields, expectJson, expectStatus, localReply, startReply, pollEvery, unusedPort, multipart,
     fixtureRoot, writeFixture, inject, primeRequest, afterUnlink, countDescriptors, startService, stopService, withFileSync
 } = require('./service_fixture.cjs');
 const { deflateSync } = require('node:zlib');
@@ -23,7 +23,7 @@ const LOCALE_PATH = '/api/v1/deneb/locale/test';
 const UPLOAD_PATH = '/cluster-api/v1/print_jobs';
 const AUTH_UPLOAD_PATH = '/api/v1/print_job';
 const boundary = 'deneb-host-upload';
-const multipart = 'multipart/form-data; boundary=' + boundary;
+const form = multipart(boundary);
 const sockets = new Set();
 const withinDeadline = pollEvery(25, DEADLINE_MS);
 
@@ -203,10 +203,9 @@ function field(name, value, padding = '') {
 // deadline and headers, including chunked and concurrent retries.
 function multipartUpload(body, filename) {
     const payload = Buffer.concat([
-        Buffer.from(field('owner', 'Cura') + '--' + boundary + '\r\nContent-Disposition: form-data; name="file"; filename="' + filename +
-            '"\r\nContent-Type: application/octet-stream\r\n\r\n'),
+        Buffer.from(field('owner', 'Cura') + form.header(filename, 'application/octet-stream')),
         body,
-        Buffer.from('\r\n--' + boundary + '--\r\n')
+        Buffer.from(form.end)
     ]);
     const split = Math.floor(payload.length / 2);
     return {payload, first: payload.subarray(0, split), rest: payload.subarray(split)};
@@ -258,7 +257,7 @@ function expectUpload(reply, code, message, fields) {
 }
 
 function startUpload(port, {payload, first, rest}, { chunked = false, declaredLength } = {}) {
-    const headers = { 'Content-Type': multipart,
+    const headers = { 'Content-Type': form.type,
         ...(chunked ? { 'Transfer-Encoding': 'chunked' } :
             { 'Content-Length': declaredLength ?? payload.length })
     };
@@ -285,7 +284,7 @@ function startSocketPost(apiSocket, pathname, contentType, firstBody, restBody, 
 }
 
 function startSocketUpload(apiSocket, {first, rest}, { pathname = UPLOAD_PATH, authorizations = [] } = {}) {
-    return startSocketPost(apiSocket, pathname, multipart, first, rest, authorizations);
+    return startSocketPost(apiSocket, pathname, form.type, first, rest, authorizations);
 }
 
 function expectStatusLine(reply, pattern) {
@@ -306,7 +305,7 @@ async function enableAuth(port, password, root, apiSocket) {
         { method: 'POST', socketPath, headers }, 'Auth setup timed out').finish(body);
     // The stock HTTP proxy must strip the forged header. Only the direct
     // fixture connection represents the installed image's HTTPS proxy.
-    assert.equal((await setup()).status, 403);
+    expectStatus(await setup(), 403);
     return setup(apiSocket);
 }
 
@@ -439,7 +438,7 @@ async function testProxy({root, temp, spool, pendingJob, storedJob, apiSocket, s
         });
         const proxy = launch(lighttpd, ['-D', '-f', config]).child;
         await withinDeadline('lighttpd did not start listening', () => children[1].log.includes('server started'));
-        assert.equal((await get(port, STATUS_PATH)).status, 200);
+        expectStatus(await get(port, STATUS_PATH), 200);
         await withinDeadline('REST client socket did not close', () => sockets.size === 0);
         const baseline = [process.pid, api.pid, proxy.pid].map(countDescriptors);
         const atBaseline = owner => sockets.size === 0 &&
@@ -530,8 +529,7 @@ async function testProxy({root, temp, spool, pendingJob, storedJob, apiSocket, s
         assert.equal(fs.existsSync(pendingJob), false);
         assert.deepEqual(fs.readdirSync(spool), []);
 
-        fs.writeFileSync(failExtraction, '');
-        const failedExtraction = await upload('failed-extraction.ufp').finish();
+        const failedExtraction = await primeRequest(failExtraction, '', () => upload('failed-extraction.ufp').finish());
         fs.rmSync(failExtraction);
         expectUpload(failedExtraction, 400, 'Failed to extract UFP model.gcode');
         for (const dir of [spool, temp]) assert.deepEqual(fs.readdirSync(dir), []);
@@ -838,7 +836,7 @@ async function testThumbnailUploads({root, temp, spool, pendingJob, storedJob, a
         fs.rmSync(pendingJob);
         const prefix = field('job_instance_uuid', id) +
             (route === UPLOAD_PATH ? field('cloud_job_id', 'cloud-job') : '');
-        expectStatusLine(await startSocketPost(apiSocket, route, multipart,
+        expectStatusLine(await startSocketPost(apiSocket, route, form.type,
             Buffer.from(prefix), image.payload).finish(), /^HTTP\/1\.1 201 Created\r\n/);
         assert.equal(JSON.parse(fs.readFileSync(pendingJob))[0].uuid, id);
         await preview(id, '/preview_image', route === UPLOAD_PATH + '/' ? 200 : 404);
@@ -847,8 +845,7 @@ async function testThumbnailUploads({root, temp, spool, pendingJob, storedJob, a
 
 async function testMultipartFileRange({root, temp, spool, storedJob, apiSocket, start}) {
     await start('deneb-api multipart socket did not start');
-    const headers = Buffer.from(field('cloud_job_id', 'cloud-fixture', ' \t') + '--' + boundary +
-        '\r\nContent-Disposition: form-data; name="file"; filename="range.gcode"\r\n\r\n');
+    const headers = Buffer.from(field('cloud_job_id', 'cloud-fixture', ' \t') + form.header('range.gcode'));
     const text = Buffer.from(';TIME:12\n; nozzle_size=0.8\n; file bytes\0\r\n--' + boundary + '-text\r\n;');
     // The real delimiter starts at the end of the first parser buffer.
     const gcode = Buffer.concat([text, Buffer.alloc(8190 - headers.length - text.length, 0x61)]);
@@ -857,7 +854,7 @@ async function testMultipartFileRange({root, temp, spool, storedJob, apiSocket, 
         field('job_instance_uuid', 'aaaaaaaa-bbbb-4ccc-adef-1234567890ab') + field('owner', 'Cura') +
         '--' + boundary + '-- \t');
 
-    const post = (first, last) => startSocketPost(apiSocket, UPLOAD_PATH, multipart, first, last).finish();
+    const post = (first, last) => startSocketPost(apiSocket, UPLOAD_PATH, form.type, first, last).finish();
     expectStatusLine(await post(headers, gcode), /^HTTP\/1\.1 400 Bad Request\r\n/);
     assert.deepEqual(fs.readdirSync(temp), []);
 
