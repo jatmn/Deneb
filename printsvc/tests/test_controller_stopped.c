@@ -476,8 +476,7 @@ static void test_no_false_alarm(void)
         /* Zero travel and on-time reports are the reference above. */
         for (int n = 1; n < 4; ++n) {
             start(work);
-            f.no_count = n == 3;
-            f.travel = travel[n % 3];
+            SAMPLE_FIELDS(f, no_count, n == 3, travel, travel[n % 3]);
             f.late = n == 1 ? 200 : 0;
             CHECK(run_to_end(work) == (n < 3) && !noticed());
             fake_stop(&f, &svc);

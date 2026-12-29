@@ -14,11 +14,9 @@ static deneb_print_service_t svc;
 static void start(unsigned next, double nozzle, double bed)
 {
     fake_start(&f, &svc);
-    f.next = next;
-    f.target[FAKE_NOZZLE] = nozzle;
+    SAMPLE_FIELDS(f, next, next, target[FAKE_NOZZLE], nozzle);
     DRIVE_VALUE(f.target[FAKE_BED], bed, fake_heat(&f)); /* a cold one stays at room temperature */
-    svc.startup_heat_off = true;
-    svc.flow.unsynced = 1;
+    SAMPLE_FIELDS(svc, startup_heat_off, true, flow.unsynced, 1);
     svc.plate_directory = "."; /* an interrupted print is still on the plate */
     svc.status.plate_id = 7;
     svc.startup_status_probe_pending = svc.firmware_probe_pending = 1;

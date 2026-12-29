@@ -639,8 +639,7 @@ int main(void)
     expect_readings(display, WAIT_KEY, NULL, "-- / --", NULL);
     assert_steady(display);
 
-    observed.connected = true;
-    observed.nozzle_temp_cur = 21.2f;
+    SAMPLE_FIELDS(observed, connected, true, nozzle_temp_cur, 21.2f);
     expect_readings(display, "status.idle", NULL, "21 / 0 \u00b0C", NULL);
 #ifndef DENEB_STATUS_ONLY
     check_refusal(display);
@@ -701,8 +700,7 @@ int main(void)
     observed.progress = 42.9f;
     DRIVE_VALUE(observed.nozzle_temp_cur, 197.4f, assert_steady(display));
 
-    observed.progress = 43.0f;
-    observed.nozzle_temp_cur = 197.6f;
+    SAMPLE_FIELDS(observed, progress, 43.0f, nozzle_temp_cur, 197.6f);
     observed.time_left--;
     EXPECT_TICK_LABEL(display, nozzle_temp_label, "198 / 205 \u00b0C");
     EXPECT_AFTER(assert_label(progress_label, "43%"), lv_bar_get_value(progress_bar) == 43);
@@ -897,8 +895,7 @@ int main(void)
     check_pause_buttons(display);
 #endif
     observed = (printer_state_t){0};
-    stopping = false;
-    stops = 0;
+    SAMPLE_INPUTS(stopping, false, stops, 0);
     AFTER_OK(locale_set("nl"), screen_mgr_rebuild_stack());
     assert_label(state_label, locale_get(WAIT_KEY));
     assert_label(file_label, "Geen bestand geladen");

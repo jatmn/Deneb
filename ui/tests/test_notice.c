@@ -231,8 +231,7 @@ static void test_heat_off_screen(void)
     destroy_page(&screen_notice, page);
 
     /* A material change in a pause: the plate stays warm. */
-    state.heat_off_id = 1500;
-    state.is_paused = true;
+    SAMPLE_FIELDS(state, heat_off_id, 1500, is_paused, true);
     EXPECT_AFTER(page = screen_notice.create(), !strcmp(body_text(page, 0), locale_get("notice.heat_off_paused")));
     destroy_page(&screen_notice, page);
     state.is_paused = false;

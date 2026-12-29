@@ -480,8 +480,7 @@ static void test_light_recovery(void)
     /* A real commit whose exit status was lost must not be rolled back. */
     page = open_light();
     lv_slider_set_value(page.slider, 47, LV_ANIM_OFF);
-    light_calls = 0;
-    lose_status = 4; /* section, enabled, brightness, commit */
+    SAMPLE_INPUTS(light_calls, 0, lose_status, 4); /* section, enabled, brightness, commit */
     EXPECT_CLICK(page.off, !lose_status && light_calls == 1 && !strcmp(light_command[0], "M142 w0"));
     check_light_warning(page, "Save unconfirmed. Choose On or Off.");
     assert(lv_slider_get_value(page.slider) == 63);

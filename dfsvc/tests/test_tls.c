@@ -240,8 +240,7 @@ static void serve_websocket(test_tls_server_t *server)
                 "\x01\x08{\"type\":" "\x8a\x00" "\x80\x16\"connection_response\"}" "\x8a\x00\x8a\x00";
             uint8_t traffic[2 * PONGS + sizeof(confirm) - 1];
             for (size_t i = 0; i < 2 * PONGS; i += 2) {
-                traffic[i] = 0x8a;
-                traffic[i + 1] = 0;
+                SAMPLE_INPUTS(traffic[i], 0x8a, traffic[i + 1], 0);
             }
             memcpy(traffic + 2 * PONGS, confirm, sizeof(confirm) - 1);
             assert(mbedtls_ssl_write(&ssl, traffic, sizeof(traffic)) == (int)sizeof(traffic));
@@ -252,8 +251,7 @@ static void serve_websocket(test_tls_server_t *server)
                 /* One TLS record with a late response still buffered when the
                  * operator disconnects. Keep the socket quiet until close. */
                 uint8_t frames[] = "\x81\x02" "00" "\x81\x00" "{\"type\":\"connection_response\"}";
-                frames[2] = '0' + server->cycle / 10;
-                frames[3] = '0' + server->cycle % 10;
+                SAMPLE_INPUTS(frames[2], '0' + server->cycle / 10, frames[3], '0' + server->cycle % 10);
                 frames[5] = sizeof(frames) - 1 - 6;
                 assert(mbedtls_ssl_write(&ssl, frames, sizeof(frames) - 1) == (int)sizeof(frames) - 1);
                 expect_client_control(&ssl, 0x8);
@@ -373,8 +371,7 @@ static void assert_idle_retries(ws_client_t *client, char *message, size_t cap)
     retry_client = client;
     FOR_FIXTURE_ROWS(i, retries, (static const int), MBEDTLS_ERR_SSL_WANT_READ, MBEDTLS_ERR_SSL_WANT_WRITE,
                                   MBEDTLS_ERR_SSL_RECEIVED_NEW_SESSION_TICKET) {
-        retry_reads = 0;
-        first_retry = retries[i];
+        SAMPLE_INPUTS(retry_reads, 0, first_retry, retries[i]);
         EXPECT_RESULT(ws_read_text(client, message, cap), WS_READ_IDLE, retry_reads == 2);
     }
     first_retry = 0;
@@ -477,12 +474,10 @@ static void assert_connection(test_tls_server_t *server, const char *host,
         goto finished;
     }
     ws_client_t client;
-    count_upgrade_reads = true;
-    upgrade_reads = 0;
+    SAMPLE_INPUTS(count_upgrade_reads, true, upgrade_reads, 0);
     reject_upgrade = server->reject_upgrade;
     int rc = ws_connect(&client, &url, ca_directory);
-    reject_upgrade = false;
-    count_upgrade_reads = false;
+    SAMPLE_INPUTS(reject_upgrade, false, count_upgrade_reads, false);
     bool connected = client.connected;
     bool expect_connected = server->expect_success && !server->reject_upgrade && !server->unavailable;
     assert((rc == 0) == expect_connected && connected == expect_connected);

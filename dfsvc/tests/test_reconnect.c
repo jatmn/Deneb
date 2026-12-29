@@ -153,8 +153,7 @@ int main(void)
     {
         g_stop = 0;
         g_stop_ptr = &g_stop;
-        g_long_poll_calls = 0;
-        g_last_poll_timeout = -1;
+        SAMPLE_INPUTS(g_long_poll_calls, 0, g_last_poll_timeout, -1);
         g_stop_on_long_poll = true;
         start = monotonic_ms();
         wait_for_retry(input, input, 30, &want_connect, &connect_requested);

@@ -409,8 +409,7 @@ static void fake_carry(fake_connect_t *f)
                 f->packets == f->hit || (f->packets > f->hit && packet[2] == f->hit_number);
             if (hit && f->copies) {
                 f->copies--;
-                f->hit_number = packet[2];
-                f->hit_size = size + 6;
+                SAMPLE_FIELDS(*f, hit_number, packet[2], hit_size, size + 6);
                 lost |= !f->hit_bits;
                 packet[f->hit_byte % (size + 6)] ^= f->hit_bits;
             }

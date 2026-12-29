@@ -32,8 +32,7 @@ WRAP_HOST_CALL(struct dirent *, readdir, DIR *dir)
     }
     struct dirent *entry = __real_readdir(dir);
     if (fail_after_profile && entry && strstr(entry->d_name, id)) {
-        fail_after_profile = false;
-        fail_next_read = true;
+        SAMPLE_INPUTS(fail_after_profile, false, fail_next_read, true);
     }
     return entry;
 }
@@ -414,8 +413,7 @@ static void test_material_save(const material_browser_t *b, const deneb_material
     assert(browser_save(b, entry, selected, false) == MATERIAL_UNAVAILABLE && !leases && !close(writer));
     EXPECT_AFTER(change_on_close = true, browser_save(b, entry, selected, false) == MATERIAL_UNAVAILABLE && !leases);
     assert(fixture_missing("uci.log"));
-    change_on_close = false;
-    card_current = true;
+    SAMPLE_INPUTS(change_on_close, false, card_current, true);
     assert(!strcmp(selected, DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID));
     /* What the nozzle holds is not known without the settings. */
     put("unreadable", "");
@@ -777,8 +775,7 @@ int main(void)
     EXPECT_AFTER(card_current = true, deneb_material_catalog_lookup(id, &rejected) && !leases);
     EXPECT_AFTER(card_current = true, deneb_material_catalog_build_response(NULL, 0, "profiles", &stock, &length) < 0);
     assert(!stock && !leases);
-    change_on_close = false;
-    card_current = true;
+    SAMPLE_INPUTS(change_on_close, false, card_current, true);
     fail_after_profile = true;
     EXPECT_AFTER(browser_load(&b), b.unavailable && !fail_after_profile && !fail_next_read && !leases && !b.limited);
     expect_builtin_order(&b);

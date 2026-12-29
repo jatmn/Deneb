@@ -117,8 +117,7 @@ static void test_confirmation(void)
         set("M140 S60");
         run(30 * MINUTE - 6 * STEP);
         f.bad = trouble[i].bad;
-        f.lost = trouble[i].lost;
-        f.unheard = trouble[i].unheard;
+        SAMPLE_FIELDS(f, lost, trouble[i].lost, unheard, trouble[i].unheard);
         EXPECT_INPUT(broken_writes, trouble[i].broken, run(40 * STEP), !f.lost && !f.unheard && !broken_writes);
         EXPECT_STATE_AFTER(&svc, !f.target[0] && !f.target[1] && report().heat_off_id, IDLE);
         /* The printer works as before. */

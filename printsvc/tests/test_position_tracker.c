@@ -197,8 +197,7 @@ static void model_set_position(const char *line)
             continue;
         m.at[i] = value;
         if (i == E) {
-            m.planned[E] = value;
-            m.near[E] = false;
+            SAMPLE_FIELDS(m, planned[E], value, near[E], false);
         } else {
             if (!m.given[i])
                 m.sound[i] = false;

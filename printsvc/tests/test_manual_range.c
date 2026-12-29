@@ -423,8 +423,7 @@ typedef struct {
 static void place_home(place_t *w, int axis)
 {
     static const double home[] = {0, 220, 207};
-    w->at[axis] = home[axis];
-    w->known[axis] = true;
+    SAMPLE_FIELDS(*w, at[axis], home[axis], known[axis], true);
 }
 
 static void place_after(place_t *w, const char *line)

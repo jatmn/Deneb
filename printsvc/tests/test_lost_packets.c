@@ -94,8 +94,7 @@ static void request(const char *frame)
 static void damage_packets(unsigned copies, size_t byte, unsigned char bits)
 {
     f.copies = copies;
-    f.hit_byte = byte;
-    f.hit_bits = bits;
+    SAMPLE_FIELDS(f, hit_byte, byte, hit_bits, bits);
 }
 
 /* As main() starts it. The one before it has left the heaters on. */
@@ -105,12 +104,9 @@ static void begin(void)
     f.next = first;
     SAMPLE_FIELDS(f, target[FAKE_NOZZLE], 210, target[FAKE_BED], 60);
     DRIVE_VALUE(f.hit, trouble.packet, damage_packets(trouble.copies, trouble.byte, trouble.bits));
-    f.flushed = trouble.flushed;
-    f.takes = trouble.takes;
-    f.mute = trouble.mute;
-    f.mute_part = trouble.part;
-    svc.startup_heat_off = true;
-    svc.flow.unsynced = 1;
+    SAMPLE_FIELDS(f, flushed, trouble.flushed, takes, trouble.takes);
+    SAMPLE_FIELDS(f, mute, trouble.mute, mute_part, trouble.part);
+    SAMPLE_FIELDS(svc, startup_heat_off, true, flow.unsynced, 1);
     svc.startup_status_probe_pending = svc.firmware_probe_pending = 1;
     turns = trouble.when; /* it only happens during the work */
     most = unheard = 0;
@@ -234,42 +230,36 @@ static void test_packets(size_t work, unsigned packets)
 {
     static const size_t flushed[] = {127, 0, 9};
     for (trouble.packet = 1; trouble.packet <= packets; trouble.packet += trouble.takes ? 3 : 1) {
-        trouble.bits = 0;
-        trouble.copies = 1 + trouble.packet % 2;
+        SAMPLE_FIELDS(trouble, bits, 0, copies, 1 + trouble.packet % 2);
         size_t size = check_work(work);
         if (trouble.takes)
             continue;
         for (trouble.byte = 0; trouble.byte < size; ++trouble.byte) {
             size_t mix = trouble.packet + trouble.byte;
             trouble.bits = mix % 2 ? 0x01 : 0x80;
-            trouble.copies = 1 + mix / 2 % 2;
-            trouble.flushed = flushed[mix % 3];
+            SAMPLE_FIELDS(trouble, copies, 1 + mix / 2 % 2, flushed, flushed[mix % 3]);
             (void)check_work(work);
         }
     }
     trouble.packet = trouble.copies = trouble.bits = 0;
-    trouble.byte = 0;
-    trouble.flushed = 127;
+    SAMPLE_FIELDS(trouble, byte, 0, flushed, 127);
 }
 
 /* A long command is no loss: the controller gets a few requests, but nothing
  * again. What gets lost meanwhile is still found when it ends. */
 static void test_long_commands(void)
 {
-    step = 50;
-    trouble.takes = 25000;
+    SAMPLE_INPUTS(step, 50, trouble.takes, 25000);
     for (size_t work = 0; work < WORKS; ++work)
         test_packets(work, learn(work));
     /* For 20 minutes its receive buffer cannot even hold the requests. Only a
      * print waits that long. */
-    step = 250;
-    trouble.takes = 1200000;
+    SAMPLE_INPUTS(step, 250, trouble.takes, 1200000);
     trouble.packet = trouble.copies = 0;
     trouble.work = works[0].name;
     run_work(0);
     fake_stop(&f, &svc);
-    trouble.takes = 0;
-    step = 10;
+    SAMPLE_INPUTS(trouble.takes, 0, step, 10);
 }
 
 /* The controller has taken a part of the work, the whole shutdown, and no more. If
@@ -468,8 +458,7 @@ static void test_fault(void)
         for (early = 0; early < 4; ++early)
             check_fault(reach_start);
     }
-    first = 230;
-    step = 10;
+    SAMPLE_INPUTS(first, 230, step, 10);
 }
 
 /* The controller is busy when the fault comes. It gets the shutdown a few times,
@@ -663,8 +652,7 @@ static void test_silence(size_t work)
     ) {
         if (work >= gaps[i].works)
             continue;
-        trouble.gap = gaps[i].gap;
-        trouble.one_way = gaps[i].one_way;
+        SAMPLE_FIELDS(trouble, gap, gaps[i].gap, one_way, gaps[i].one_way);
         unsigned ends = 0, modes = 0;
         for (trouble.when = 1;; ++trouble.when) {
             bool end = ends_early(work), all = turns < trouble.when;
@@ -717,8 +705,7 @@ static void test_start_without_answers(void)
         CHECK(f.stopped == !refusals && (refusals || f.taken <= 1));
         fake_stop(&f, &svc);
     }
-    first = 230;
-    step = 10;
+    SAMPLE_INPUTS(first, 230, step, 10);
 }
 
 static void check_print_after_recovery(void)

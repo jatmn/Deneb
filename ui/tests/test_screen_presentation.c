@@ -263,8 +263,7 @@ int backend_send_command(const char *verb, const char *payload)
         "\"previous\":%d,\"request\":\"%" PRIu64 "\"}",
         move.action, move.target, move.previous, request)));
     if (move.target && strcmp(move.action, "finish")) {
-        observed.manual_id = request;
-        observed.manual_state = DENEB_MANUAL_RUNNING;
+        SAMPLE_FIELDS(observed, manual_id, request, manual_state, DENEB_MANUAL_RUNNING);
     }
     return i == 2 ? DENEB_COMMAND_UNCONFIRMED : 0;
 }
@@ -670,8 +669,7 @@ static void check_temperature_actions(void)
         lv_obj_send_event(slider, LV_EVENT_VALUE_CHANGED, NULL);
     }
     CHECK_AND_POP(heater_tap(cooldown, off));
-    observed.manual_id = cooldown_id;
-    observed.manual_state = DENEB_MANUAL_RUNNING;
+    SAMPLE_FIELDS(observed, manual_id, cooldown_id, manual_state, DENEB_MANUAL_RUNNING);
     EXPECT_AND_POP(cards = open_heater_cards("175\u00b0C", "45\u00b0C"), !heater_tap(lv_obj_get_child(cards, 3), ""));
     observed.manual_state = DENEB_MANUAL_ERROR;
     cards = open_heater_cards("175\u00b0C", "45\u00b0C");
@@ -907,8 +905,7 @@ static void check_answered_elsewhere(void)
         assert(print_conflict_has_pending() == (i == 3));
     }
     assert(starts == previous_starts + 1 && aborts == previous_aborts + 1);
-    starts = previous_starts;
-    aborts = previous_aborts;
+    SAMPLE_INPUTS(starts, previous_starts, aborts, previous_aborts);
     /* The answer came just before the page opened, or before a tap on it. */
     for (int i = 0; i < 2; ++i) {
         queue_fixture(7, nozzle, NULL);
@@ -1041,8 +1038,7 @@ static void heat_nozzle(int target)
 {
     observed.connected = true;
     observed.nozzle_temp_set = observed.bed_temp_set = 0;
-    observed.material_sample_ms = 0;
-    observed.manual_state = DENEB_MANUAL_NONE;
+    SAMPLE_FIELDS(observed, material_sample_ms, 0, manual_state, DENEB_MANUAL_NONE);
     DRIVE_VALUE(observed.current_req[0], 0, expect_proposal(target));
     expect_move("set", target, 0);
     head_in_front(target);
@@ -1079,10 +1075,8 @@ static void start_load(int target)
 
 static void finish_load(deneb_manual_state_t state)
 {
-    observed.manual_state = state;
-    observed.material_phase = DENEB_MATERIAL_PHASE_NONE;
-    observed.nozzle_temp_set = 0;
-    observed.current_req[0] = 0;
+    SAMPLE_FIELDS(observed, manual_state, state, material_phase, DENEB_MATERIAL_PHASE_NONE);
+    SAMPLE_FIELDS(observed, nozzle_temp_set, 0, current_req[0], 0);
     EXPECT_AFTER(tick_count(1), lv_obj_is_disabled(visible_button(locale_get("material.stop"))));
 }
 
@@ -1295,8 +1289,7 @@ static void unload(int target, bool leave)
     EXPECT_READING(manual_state, DENEB_MANUAL_COMPLETE, active_label("material.replace"));
     expect_move("set", 0, target);
     click(leave ? LV_SYMBOL_LEFT : locale_get("material.stop"));
-    observed.nozzle_temp_set = 0;
-    observed.current_req[0] = 0;
+    SAMPLE_FIELDS(observed, nozzle_temp_set, 0, current_req[0], 0);
 }
 
 /* One visit to Load / Change Material */
@@ -1347,8 +1340,7 @@ static void check_resume_question(void)
     unsigned sent = material_requests;
     observed.connected = observed.is_paused = true;
     SAMPLE_FIELDS(observed, nozzle_temp_set, 0, bed_temp_set, 60);
-    observed.plate_id = 7;
-    observed.change_target = 210;
+    SAMPLE_FIELDS(observed, plate_id, 7, change_target, 210);
     observed.manual_state = DENEB_MANUAL_NONE;
     strcpy(observed.current_req, "Paused");
     resume_result = DENEB_COMMAND_MATERIAL;
@@ -1378,8 +1370,7 @@ static void open_change(deneb_manual_state_t state, deneb_material_phase_t phase
 {
     observed.is_paused = true;
     observed.manual_id++;
-    observed.manual_state = state;
-    observed.material_phase = phase;
+    SAMPLE_FIELDS(observed, manual_state, state, material_phase, phase);
     observed.nozzle_temp_set = observed.nozzle_temp_cur = (float)target;
     screen_mgr_push(&screen_material_workflow);
     look_up_again();
@@ -1410,8 +1401,7 @@ static void check_change_taken_over(void)
     settings_hold(pla_guid, pla_guid);
     observed.connected = true;
     observed.bed_temp_set = 60;
-    observed.plate_id = 7;
-    observed.change_target = 210;
+    SAMPLE_FIELDS(observed, plate_id, 7, change_target, 210);
     strcpy(observed.current_req, "Paused");
 
     /* An unload: until it has settled, then left, and stopped. The status names
@@ -1449,8 +1439,7 @@ static void check_change_taken_over(void)
     EXPECT_SCREEN(click(LV_SYMBOL_LEFT), material_requests == sent && cancel_requests == cancelled);
 
     /* The page was open before the first status, and the settings answer late. */
-    observed.is_paused = false;
-    observed.manual_state = DENEB_MANUAL_NONE;
+    SAMPLE_FIELDS(observed, is_paused, false, manual_state, DENEB_MANUAL_NONE);
     atomic_store(&hold_selection, true);
     screen_mgr_push(&screen_material_workflow);
     DRIVE_VALUE(observed.is_paused, true, end_move());
@@ -1670,8 +1659,7 @@ int main(int argc, char **argv)
            visible, covered, rebuilt_covered, rebuild, immediate, rebuilt_immediate);
 
     screen_mgr_pop();
-    card = DENEB_SD_CHANGED;
-    card_token = 123;
+    SAMPLE_INPUTS(card, DENEB_SD_CHANGED, card_token, 123);
     DRIVE_VALUE(compatible, false, EXPECT_OPEN(screen_print, !active_label("storage.use")));
     assert(active_label("storage.reformat"));
     EXPECT_SCREEN(INPUT_STEP(compatible, true, click(locale_get("admin.format"))), warnings == 1 && !card_accepts);

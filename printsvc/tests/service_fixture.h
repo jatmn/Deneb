@@ -21,8 +21,7 @@
  * whether to initialize the service or keep the current job and state. */
 static inline void attach_controller(deneb_print_service_t *svc, int fd)
 {
-    svc->serial.fd = fd;
-    svc->serial_ready = 1;
+    SAMPLE_FIELDS(*svc, serial.fd, fd, serial_ready, 1);
 }
 
 static inline void init_with_controller(deneb_print_service_t *svc, int fd)

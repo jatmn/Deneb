@@ -280,8 +280,7 @@ static void session_tests(void)
     int dir = hold_exclusive(open(LOGS, O_RDONLY | O_DIRECTORY));
     deneb_diag_event_t event = { .text = "event=log_open component=deneb-printsvc\n" };
     event.length = strlen(event.text);
-    syncs = 0;
-    fail_sync = 2;
+    SAMPLE_INPUTS(syncs, 0, fail_sync, 2);
     EXPECT_RESULT(deneb_diagnostics_write_sd_record(dir, &event, false), DENEB_SD_LOG_UNCONFIRMED, syncs == 2);
     assert(contains(CURRENT, "event=log_open"));
     EXPECT_AFTER(fail_sync = syncs = 0, !deneb_diagnostics_write_sd_record(dir, &event, false) && !syncs);
@@ -762,8 +761,7 @@ int main(void)
         off_t original = bytes(slots[i]);
         enum { TAIL_READ, COPY, RENAME };
         for (int fault = TAIL_READ; fault <= RENAME; ++fault) {
-            fail_tail_read = fault == TAIL_READ;
-            interrupt_copy = fault == COPY;
+            SAMPLE_INPUTS(fail_tail_read, fault == TAIL_READ, interrupt_copy, fault == COPY);
             fail_move = fault == RENAME ? 2 : 0;
             assert(!attempt() && !fail_tail_read && !interrupt_copy && !fail_move);
             assert(bytes(slots[i]) == original && contains(slots[i], "old record"));

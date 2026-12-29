@@ -209,8 +209,7 @@ static void expect_rename(const char *name, const char *dhcp_option)
 static void start(void (*event)(lv_event_t *))
 {
     assert(!pthread_mutex_lock(&worker_lock));
-    worker_waiting = false;
-    worker_released = false;
+    SAMPLE_INPUTS(worker_waiting, false, worker_released, false);
     assert(!pthread_mutex_unlock(&worker_lock));
 
     EXPECT_AFTER(event(NULL), active_callback && network_busy());

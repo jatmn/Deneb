@@ -372,8 +372,7 @@ static void check_material_pages(void)
                    "\"brand\":\"Sample%02u\",\"type\":\"PETG\",\"color\":\"Blue%02u\"}",
                    i, i < 16 ? i : 16, i == 32 ? 31 : i);
     }
-    catalog_present = true;
-    fail_growth = true;
+    SAMPLE_INPUTS(catalog_present, true, fail_growth, true);
     EXPECT_CLICK(reload, !fail_growth && has_text(list, "Generic") && has_text(list, locale_get("material.memory")));
     assert(!page_message("material.limit") && !has_text(list, locale_get("storage.unavailable")));
     /* Start with the first of the identically named colors selected. */
@@ -462,8 +461,7 @@ static void check_temperatures(void)
     EXPECT_AFTER(screen_temp.refresh(), page_message("preview.fault") && page_text("22\u00b0C"));
     snprintf(temperatures.error_key, sizeof(temperatures.error_key), "controller_unavailable");
     EXPECT_AFTER(screen_temp.refresh(), !page_text("22\u00b0C") && page_message("status.lost"));
-    temperatures.has_error = false;
-    temperatures.connected = false;
+    SAMPLE_FIELDS(temperatures, has_error, false, connected, false);
     EXPECT_AND_POP(screen_temp.refresh(), !page_text("22\u00b0C") && page_message("status.lost"));
 }
 

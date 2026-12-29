@@ -164,8 +164,7 @@ static void scratch_failure_tests(const deneb_print_history_entry_t *entry)
         fail_at_creation = creation;
         for (size_t i = 0; i < sizeof(replacements) / sizeof(replacements[0]); ++i) {
             scratch_replacement = replacements[i];
-            fail_stage_stat = true;
-            saw_lookup_error = false;
+            SAMPLE_INPUTS(fail_stage_stat, true, saw_lookup_error, false);
             CHECK_THEN(deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, entry) < 0, failed_stage = -1);
             EXPECT_FLAG(saw_lookup_error, fail_stage_lookup, !fail_stage_stat && fixture_missing(HISTORY));
             if (scratch_replacement) {
@@ -489,8 +488,7 @@ static void profile_publication_tests(void)
         {0, 0, false}, {4, 2, false}, {5, 1, true}
     ) {
         int count = 0;
-        fail_sync = attempts[i].fail_at;
-        ready = fail_sync != 0;
+        SAMPLE_INPUTS(fail_sync, attempts[i].fail_at, ready, fail_sync != 0);
         int rc = deneb_material_catalog_import_tree("usb", DENEB_MATERIAL_CATALOG_DIR, 1, &count);
         assert(attempts[i].uncertain ? rc == DENEB_MATERIAL_UNCONFIRMED : rc < 0);
         assert(count == attempts[i].imported && !readers && !fail_sync);

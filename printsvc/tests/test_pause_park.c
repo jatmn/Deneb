@@ -326,8 +326,7 @@ static void start_service(void)
 {
     memset(&c, 0, sizeof(c));
     c.nozzle = c.bed = 20;
-    c.flow = 1;
-    c.released = true;
+    SAMPLE_FIELDS(c, flow, 1, released, true);
     AFTER_OK(socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0, wire), c.fd = wire[1]);
     init_with_controller(&svc, wire[0]);
 }

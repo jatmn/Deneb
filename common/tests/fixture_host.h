@@ -228,6 +228,13 @@ static inline int reply_clock_ms(struct timespec *out, int64_t ms)
     event; \
 } while (0)
 
+/* A scripted response can use separate controls, such as a read budget
+ * and an interrupt count. Identify both values if either one changes. */
+#define SAMPLE_INPUTS(a, first, b, second) do { \
+    CHECK_SAMPLE(a, first, #a " and " #b); \
+    CHECK_SAMPLE(b, second, #a " and " #b); \
+} while (0)
+
 /* Install two related readings on the same report, in order. Retain the
  * field names and check the representation of each reading separately. */
 #define SAMPLE_FIELDS(report, a, first, b, second) do { \

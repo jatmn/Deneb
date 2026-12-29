@@ -262,8 +262,7 @@ static void check_file_refusal(const char *job)
     EXPECT_AFTER(acknowledge(id, DENEB_COMMAND_STALE), svc.status.manual_state == DENEB_MANUAL_RUNNING);
     svc.status.manual_state = DENEB_MANUAL_NONE;
     EXPECT_INPUT(svc.heater_wait.active, 1, acknowledge(id, DENEB_COMMAND_STALE), svc.heater_wait.active);
-    svc.heater_wait.active = 0;
-    svc.status.state = DENEB_PRINT_STATE_COMPLETE;
+    SAMPLE_FIELDS(svc, heater_wait.active, 0, status.state, DENEB_PRINT_STATE_COMPLETE);
     strcpy(svc.status.req, DENEB_PRINT_REQ_COMPLETE);
     EXPECT_AFTER(svc.record.notice = svc.status.print_interrupted = true, observe().file_refusal_id == id);
     EXPECT_AFTER(acknowledge(id, 0), svc.status.state == DENEB_PRINT_STATE_COMPLETE && svc.record.notice &&

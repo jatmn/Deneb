@@ -249,8 +249,7 @@ static void expect_sign_on(int fd, uint8_t *seq, const char *sig, bool with_nois
     }
     size_t sig_len = strlen(sig);
     uint8_t resp[3 + 32];
-    resp[0] = 0x01;
-    resp[1] = 0x00;
+    SAMPLE_INPUTS(resp[0], 0x01, resp[1], 0x00);
     resp[2] = (uint8_t)sig_len;
     memcpy(resp + 3, sig, sig_len);
     reply(fd, *seq, resp, 3 + sig_len, PEER_MATCH);
@@ -369,8 +368,7 @@ static void simulate_repair(int fd, int reset_fd)
             if (clock_ms(CLOCK_MONOTONIC) - held_since > repair.longest_hold)
                 repair.longest_hold = clock_ms(CLOCK_MONOTONIC) - held_since;
             ++repair.resets;
-            address = UINT32_MAX;
-            written = false;
+            SAMPLE_INPUTS(address, UINT32_MAX, written, false);
             identity = 0;
             continue;
         }

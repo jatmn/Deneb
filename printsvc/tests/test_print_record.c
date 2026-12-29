@@ -95,8 +95,7 @@ static void printing(deneb_status_t *status, const char *file, const char *uuid,
     status->state = DENEB_PRINT_STATE_PRINTING;
     SAMPLE_TEXT(*status, file, file, uuid, uuid);
     snprintf(status->source, sizeof(status->source), "%s", "USB");
-    status->time_total = total;
-    status->time_left = left;
+    SAMPLE_FIELDS(*status, time_total, total, time_left, left);
 }
 
 static void tracker(deneb_print_record_tracker_t *t)
@@ -360,8 +359,7 @@ static void test_history_retry(bool failed_revert)
     int dir = checked_fd(open(".", O_RDONLY | O_DIRECTORY | O_CLOEXEC));
     deneb_print_record_t first, r;
     char staging[] = "." DENEB_PRINT_RECORD_INTERRUPTED ".tmp";
-    appends = 0;
-    append_result = -1;
+    SAMPLE_INPUTS(appends, 0, append_result, -1);
     assert(deneb_print_record_recover(dir, &first, claimed_append, failed_revert ? staging : NULL)
            == DENEB_PRINT_RECORD_NOTICE);
     assert(appends == 1 && !first.history_saved);

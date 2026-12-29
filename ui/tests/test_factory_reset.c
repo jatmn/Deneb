@@ -337,8 +337,7 @@ static void check_failed_controller_step(void)
     assert(!close(dialog.lock));
     EXPECT_AFTER(dialog.lock = -1, deneb_background_action_share(DENEB_SETUP_LOCK) < 0 && errno == EBUSY);
     assert(!unlink(DENEB_SETUP_LOCK)); /* Fresh /tmp for the next trial. */
-    controller_works = true;
-    controller_applied = 0;
+    SAMPLE_INPUTS(controller_works, true, controller_applied, 0);
 }
 
 static void check_steps(void)

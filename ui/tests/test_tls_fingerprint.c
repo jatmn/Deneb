@@ -42,8 +42,7 @@ WRAP_HOST_CALL(ssize_t, read, int fd, void *buf, size_t count)
 WRAP_HOST_CALL(int, close, int fd)
 {
     if (watch && fd == read_fd) {
-        closed_seen = true;
-        closed_wiped = true;
+        SAMPLE_INPUTS(closed_seen, true, closed_wiped, true);
         for (size_t i = 0; i < watched_len; i++)
             if (watched_buf[i])
                 closed_wiped = false;
@@ -55,10 +54,8 @@ static void watch_reads(size_t budget, int error, int interruptions)
 {
     watch = true;
     closed_seen = closed_wiped = false;
-    read_fd = -1;
-    read_error = error;
-    eintr_reads = interruptions;
-    read_budget = budget;
+    SAMPLE_INPUTS(read_fd, -1, read_error, error);
+    SAMPLE_INPUTS(eintr_reads, interruptions, read_budget, budget);
     watched_len = 0;
     watched_buf = NULL;
 }
@@ -224,8 +221,7 @@ static void test_synthetic_sequences(void)
 
     /* Valid base64 and DER wrapped at another width, as MIME's 76. */
     der[1] = 0x82;
-    der[2] = 0x01;
-    der[3] = 0x28;
+    SAMPLE_INPUTS(der[2], 0x01, der[3], 0x28);
     FOR_FIXTURE_ROWS(i, widths, (static const struct { size_t width; tls_fingerprint_result_t result; }),
         {64, TLS_FINGERPRINT_OK}, {65, TLS_FINGERPRINT_INVALID},
         {76, TLS_FINGERPRINT_INVALID}, {63, TLS_FINGERPRINT_INVALID},

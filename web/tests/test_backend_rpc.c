@@ -1271,8 +1271,7 @@ static void test_pending_recovery(void)
 #ifndef TEST_WEB_BACKEND
     /* An upload, a USB job, a fault during that job, then manual heating. */
     for (int i = 0; i < 4; ++i) {
-        state.is_printing = i < 3;
-        state.has_error = i == 2;
+        SAMPLE_FIELDS(state, is_printing, i < 3, has_error, i == 2);
         strcpy(state.uuid, i ? DENEB_PRINT_DEFAULT_JOB_UUID : "11111111-2222-4333-8aaa-bbbbbbbbbbbb");
         EXPECT_AFTER(deneb_print_stop_guard_init(&stop_guard, STOP_INFLIGHT_MS), backend_stop_print() == 0);
     }

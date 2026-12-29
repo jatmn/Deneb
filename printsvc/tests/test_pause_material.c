@@ -716,8 +716,7 @@ static void settle_record(void)
 static void restart_service(void)
 {
     int wire = svc.serial.fd;
-    svc.serial.fd = -1;
-    svc.serial_ready = 0;
+    SAMPLE_FIELDS(svc, serial.fd, -1, serial_ready, 0);
     deneb_print_service_close(&svc);
     init_with_controller(&svc, wire);
     svc.startup_heat_off = true; /* as main() does */

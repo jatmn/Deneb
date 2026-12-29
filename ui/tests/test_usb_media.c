@@ -560,8 +560,7 @@ static void fresh_child(const char *table)
 static void fail_mount(int i)
 {
     fresh_child(i == 3 ? MOUNTED : ROOT);
-    swap_disk = i == 0;
-    fail_create = i == 1;
+    SAMPLE_INPUTS(swap_disk, i == 0, fail_create, i == 1);
     if (i == 2)
         sequence_text = NULL;
 }
