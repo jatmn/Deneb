@@ -148,10 +148,10 @@ FIXTURE_SEQUENCE(inline void poll_screen_worker(void (*refresh)(void)), refresh,
     refresh())
 
 /* On timer-driven pages, worker scheduling and the LVGL clock are independent. */
-static inline void tick_after_worker(unsigned delay_us, uint32_t elapsed_ms)
+static inline void tick_after_worker(unsigned delay_us, int frames, uint32_t elapsed_ms)
 {
     usleep(delay_us);
-    advance_ui(elapsed_ms);
+    RUN_STEPS(frames, advance_ui(elapsed_ms));
 }
 
 /* One 320 x 240 display per fixture. Its buffer must survive the last refresh. */
@@ -198,19 +198,21 @@ FIXTURE_PROBE(inline lv_obj_t *active_label(const char *key), visible_label(loca
 
 FIXTURE_PROBE(inline bool shows_key(const char *key), active_label(key) != NULL)
 
-FIXTURE_READING(inline lv_obj_t *require_label(lv_obj_t *root, const char *text),
-    FIXTURE_RESULT(lv_obj_t *label, root && text ? find_label(root, text) : NULL, label),
-    label)
+FIXTURE_MEASUREMENT(inline lv_obj_t *require_label(lv_obj_t *root, const char *text),
+    lv_obj_t *label = root && text ? find_label(root, text) : NULL,
+    FAIL_FIXTURE_IF(!label, "missing label %s under %p\n", text ? text : "(null)", (void *)root), label)
 
 FIXTURE_PROBE(inline lv_obj_t *require_visible(const char *text), require_label(lv_screen_active(), text))
 
-FIXTURE_READING(inline lv_obj_t *button_in(lv_obj_t *root, const char *text),
-    lv_obj_t *button = lv_obj_get_parent(require_label(root, text)),
+FIXTURE_READING(inline lv_obj_t *button_parent(lv_obj_t *label),
+    lv_obj_t *button = lv_obj_get_parent(label),
     FIXTURE_REPLY(button && lv_obj_check_type(button, &lv_button_class), button))
 
-FIXTURE_PROBE(inline lv_obj_t *visible_button(const char *text), button_in(lv_screen_active(), text))
+FIXTURE_PROBE(inline lv_obj_t *visible_button(const char *text), button_parent(require_visible(text)))
 
 FIXTURE_PROBE(inline lv_obj_t *active_button(const char *key), visible_button(locale_get(key)))
+
+FIXTURE_PROBE(inline bool key_disabled(const char *key), lv_obj_is_disabled(active_button(key)))
 
 /* Some refusal tests deliberately send clicks to disabled controls. A handler
  * can replace the screen, so never inspect the target after delivery. */
@@ -225,14 +227,13 @@ FIXTURE_ACTION(inline void send_click(lv_obj_t *target), target,
 
 /* A render or navigation step can replace every widget on the page.
  * Diagnose the resulting stack without keeping pointers to the old page. */
-#define CHECK_SCREEN(condition, when, expected) do { \
-    if (!(condition)) { \
-        const char *page_name = screen_mgr_current_name(); \
-        fprintf(stderr, "%s:%d: %s: %s on screen %s (depth %d), expected %s\n", \
-                __FILE__, __LINE__, __func__, when, page_name ? page_name : "(unnamed)", screen_mgr_depth(), expected); \
-        abort(); \
-    } \
-} while (0)
+FIXTURE_READING(inline const char *diagnostic_page(void),
+    const char *name = screen_mgr_current_name(),
+    name ? name : "(unnamed)")
+
+#define CHECK_SCREEN(condition, when, expected) \
+    FAIL_FIXTURE_IF(!(condition), "%s on screen %s (depth %d), expected %s\n", \
+                    when, diagnostic_page(), screen_mgr_depth(), expected)
 #define EXPECT_SCREEN(action, effect) do { \
     action; \
     CHECK_SCREEN((effect), "after " #action, #effect); \

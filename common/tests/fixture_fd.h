@@ -55,13 +55,10 @@ FIXTURE_PROBE(inline unsigned open_fds(void), count_fd_entries(true))
 /* A job may finish before its last service poll. Check for a lost
  * storage lease, open stream or controller endpoint before the next
  * fixture can reuse it. Keep the probe from changing a caller's errno. */
-static inline unsigned fixture_fd_count(void)
-{
-    int previous = errno;
-    unsigned count = open_fds();
-    errno = previous;
-    return count;
-}
+FIXTURE_MEASUREMENT(inline unsigned fixture_fd_count(void),
+    int previous = errno,
+    unsigned count = open_fds(),
+    (errno = previous, count))
 
 /* Only split the list of function names on failure. */
 static inline void fail_case_fds(const char *tests, size_t index, unsigned expected, unsigned after)

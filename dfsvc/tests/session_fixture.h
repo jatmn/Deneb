@@ -68,8 +68,7 @@ static void send_message(mbedtls_ssl_context *ssl, const char *text)
 {
     uint8_t frame[127] = {0x81};
     FIXTURE_RESULT(size_t n, strlen(text), n <= 125);
-    frame[1] = n;
-    memcpy(frame + 2, text, n);
+    DRIVE_VALUE(frame[1], n, memcpy(frame + 2, text, n));
     send_record(ssl, frame, n + 2);
 }
 

@@ -101,8 +101,11 @@ static const char oversized_bounds[] = BOUNDS_FROM_ZERO("224", "180", "100");
 static const char partial_bounds[] =
     ";PRINT.MIN.X:0\n;PRINT.MAX.X:200\n;PRINT.MAX.Y:180\n";
 
-static void write_build_volume_fixture(const char *path,
-                                       const char *bounds_metadata);
+FIXTURE_ACTION(void write_build_volume_fixture(const char *path,
+                                               const char *bounds_metadata), path && *path,
+    write_fixture(path, "%s; material_guid='506c9f0d-e3aa-4bd4-b2d2-23e2425b1aa9'\n"
+                        "; nozzle_size=0.4\n"
+                        "G28\nG1 X1 Y1 Z0.2\n", bounds_metadata ? bounds_metadata : ""))
 
 /* These synchronous controller fixtures start at the admission decision.
  * Let a delayed host worker finish. test_reviewed_job covers the live
@@ -625,14 +628,12 @@ static void test_command_audit_policy(void)
     EXPECT_SERVICE(&svc, svc.status.job_queue_depth == 1, svc.status.job_line_number == 77);
 }
 
-static void expect_missing_readings(const deneb_status_t *status, bool nozzle, bool bed)
-{
-    char frame[1536];
+FIXTURE_SEQUENCE(void expect_missing_readings(const deneb_status_t *status, bool nozzle, bool bed), status,
+    char frame[1536],
     EXPECT_FRAME(status, frame, !strncmp(frame, "10001<", 6));
     FIXTURE_OUTPUT(deneb_status_payload_t payload, deneb_status_payload_parse(frame + 6, &payload) == 0);
     assert(payload.nozzle_temp_missing == nozzle && payload.bed_temp_missing == bed);
-    assert(payload.nozzle_temp_cur == status->head_t_cur && payload.bed_temp_cur == status->bed_t_cur);
-}
+    assert(payload.nozzle_temp_cur == status->head_t_cur && payload.bed_temp_cur == status->bed_t_cur))
 
 FIXTURE_SEQUENCE(void expect_readings(deneb_status_t *status, const char *line, bool nozzle_missing, bool bed_missing),
     status && line, expect_report(status, line, DENEB_PARSE_TEMPERATURE),
@@ -1575,28 +1576,24 @@ typedef struct {
     int result;
 } macro_script_t;
 
-static int macro_step(void *ctx, enum macro_step step)
-{
-    macro_script_t *script = ctx;
+FIXTURE_MEASUREMENT(int macro_step(void *ctx, enum macro_step step),
+    macro_script_t *script = ctx,
     FAIL_FIXTURE_IF(*script->next != step, "macro run %zu got callback %d, expected %d\n",
                     script->row, step, *script->next);
-    ++script->next;
-    return *script->next == DONE ? script->result : 0;
-}
+    ++script->next,
+    *script->next == DONE ? script->result : 0)
 
 FIXTURE_PROBE(int macro_runner_fake_abort(void *ctx), macro_step(ctx, CHECK_ABORT) != 0)
 FIXTURE_PROBE(int macro_runner_fake_poll(void *ctx), macro_step(ctx, POLL))
 FIXTURE_READING(int macro_runner_fake_wait(void *ctx, long long timeout_ms),
     assert(timeout_ms == DENEB_MACRO_RUNNER_WINDOW_TIMEOUT_MS), macro_step(ctx, WINDOW))
 
-static int macro_runner_fake_send(void *ctx, const char *line)
-{
-    macro_script_t *script = ctx;
+FIXTURE_MEASUREMENT(int macro_runner_fake_send(void *ctx, const char *line),
+    macro_script_t *script = ctx,
     assert(*script->command);
     EXPECT_TEXT_EQ(line, *script->command);
-    ++script->command;
-    return macro_step(ctx, SEND);
-}
+    ++script->command,
+    macro_step(ctx, SEND))
 
 FIXTURE_MEASUREMENT(int macro_runner_fake_heater_wait(void *ctx, int bed, int nozzle,
         float target, long long timeout_ms),
@@ -2108,8 +2105,7 @@ static void test_printer_status_response(void)
     status.firmware = "Apr 30 2020 12:57:04";
     status.machine_type = "E2";
     SAMPLE_FIELDS(status, pcb_id, 4, pcb_id_valid, 1);
-    status.progress = 42.5f;
-    SAMPLE_FIELDS(status, time_total, 1200, time_left, 690);
+    DRIVE_VALUE(status.progress, 42.5f, SAMPLE_FIELDS(status, time_total, 1200, time_left, 690));
     status.filename = "cube\"one.gcode";
     status.status_label = "printing";
     status.error_key = "serial_fault";
@@ -3057,8 +3053,7 @@ static void test_status_state_helpers(void)
     /* Only the matching plate identifies this Idle as the job's terminal
      * state. The elapsed estimate alone cannot distinguish an abort. */
     fixture_format(prev.uuid, "11111111-2222-4333-8aaa-bbbbbbbbbbbb");
-    state.plate_id = 123;
-    fixture_format(state.plate_job_uuid, "22222222-2222-4333-8aaa-bbbbbbbbbbbb");
+    DRIVE_VALUE(state.plate_id, 123, fixture_format(state.plate_job_uuid, "22222222-2222-4333-8aaa-bbbbbbbbbbbb"));
     assert(deneb_status_state_transition_from_pair(&transition, &prev, &state) == 0);
     assert(strcmp(transition.completion_label, "completed") == 0);
     fixture_format(state.plate_job_uuid, "%s", prev.uuid);
@@ -3303,22 +3298,44 @@ typedef struct {
     deneb_start_attempt_t attempt;
 } pending_dispatch_fake_t;
 
-static int pending_dispatch_fake_start_allowed(void *ctx)
+FIXTURE_MEASUREMENT(int pending_dispatch_fake_start_allowed(void *ctx),
+    pending_dispatch_fake_t *fake = ctx,
+    ADVANCE_WHEN(fake, fake->start_checks, 1),
+    fake && fake->reply != DENY_START)
+
+static void pending_dispatch_block_cleanup(pending_dispatch_fake_t *fake);
+
+FIXTURE_MEASUREMENT(int pending_dispatch_fake_abort(void *ctx),
+    pending_dispatch_fake_t *fake = ctx,
+    RETURN_ERROR_IF(!fake || fake->reply == FAIL_ABORT, -1);
+    COUNT_EVENT(fake->abort_calls, pending_dispatch_block_cleanup(fake)),
+    fake->reply == LOST_REPLY ? DENEB_COMMAND_UNCONFIRMED : 0)
+
+static int pending_dispatch_fake_job(void *ctx,
+                                     const deneb_print_job_start_plan_t *plan)
 {
     pending_dispatch_fake_t *fake = (pending_dispatch_fake_t *)ctx;
-    ADVANCE_WHEN(fake, fake->start_checks, 1);
-    return fake && fake->reply != DENY_START;
+    RETURN_ERROR_IF(!fake || !plan, -1);
+    COUNT_EVENT(fake->job_calls, pending_dispatch_block_cleanup(fake));
+    RETURN_ERROR_IF(fake->reply == FAIL_JOB, -1);
+    RETURN_ERROR_IF(fake->reply == LOST_REPLY, DENEB_COMMAND_UNCONFIRMED);
+    /* The plan and its text are borrowed. Validate the complete request
+     * here and keep the attempt for comparison after dispatch. */
+    assert(fake->path && fake->uuid && *fake->uuid);
+    assert(plan->path && plan->uuid && plan->source && plan->cloud_job_id);
+    EXPECT_TEXT_EQ(plan->path, fake->path);
+    EXPECT_TEXT_EQ(plan->uuid, fake->uuid);
+    EXPECT_TEXT_EQ(plan->source, DENEB_PRINT_DEFAULT_JOB_SOURCE);
+    assert(!*plan->cloud_job_id && plan->tracker == fake->tracker);
+    EXPECT_TEMPERATURES(plan->bed_target, 0, plan->nozzle_target, 0);
+    fake->attempt = plan->attempt;
+    return 0;
 }
 
-static int pending_dispatch_fake_abort(void *ctx);
-static int pending_dispatch_fake_job(void *ctx, const deneb_print_job_start_plan_t *plan);
-
-static deneb_pending_job_dispatch_ops_t dispatch_ops(pending_dispatch_fake_t *fake)
-{
-    return (deneb_pending_job_dispatch_ops_t){
+FIXTURE_PROBE(deneb_pending_job_dispatch_ops_t dispatch_ops(pending_dispatch_fake_t *fake),
+    ((deneb_pending_job_dispatch_ops_t){
         fake, pending_dispatch_fake_start_allowed, pending_dispatch_fake_abort, pending_dispatch_fake_job
-    };
-}
+    }))
 
 static void pending_dispatch_block_cleanup(pending_dispatch_fake_t *fake)
 {
@@ -3343,35 +3360,6 @@ static void pending_dispatch_block_cleanup(pending_dispatch_fake_t *fake)
     assert(deneb_pending_job_file_state_default() == DENEB_PENDING_JOB_UNTRACKED);
 }
 
-static int pending_dispatch_fake_abort(void *ctx)
-{
-    pending_dispatch_fake_t *fake = (pending_dispatch_fake_t *)ctx;
-    RETURN_ERROR_IF(!fake || fake->reply == FAIL_ABORT, -1);
-    COUNT_EVENT(fake->abort_calls, pending_dispatch_block_cleanup(fake));
-    return fake->reply == LOST_REPLY ? DENEB_COMMAND_UNCONFIRMED : 0;
-}
-
-static int pending_dispatch_fake_job(void *ctx,
-                                     const deneb_print_job_start_plan_t *plan)
-{
-    pending_dispatch_fake_t *fake = (pending_dispatch_fake_t *)ctx;
-    RETURN_ERROR_IF(!fake || !plan, -1);
-    COUNT_EVENT(fake->job_calls, pending_dispatch_block_cleanup(fake));
-    RETURN_ERROR_IF(fake->reply == FAIL_JOB, -1);
-    RETURN_ERROR_IF(fake->reply == LOST_REPLY, DENEB_COMMAND_UNCONFIRMED);
-    /* The plan and its text are borrowed. Validate the complete request
-     * here and keep the attempt for comparison after dispatch. */
-    assert(fake->path && fake->uuid && *fake->uuid);
-    assert(plan->path && plan->uuid && plan->source && plan->cloud_job_id);
-    EXPECT_TEXT_EQ(plan->path, fake->path);
-    EXPECT_TEXT_EQ(plan->uuid, fake->uuid);
-    EXPECT_TEXT_EQ(plan->source, DENEB_PRINT_DEFAULT_JOB_SOURCE);
-    assert(!*plan->cloud_job_id && plan->tracker == fake->tracker);
-    EXPECT_TEMPERATURES(plan->bed_target, 0, plan->nozzle_target, 0);
-    fake->attempt = plan->attempt;
-    return 0;
-}
-
 #define MATERIAL_CHANGE_JSON \
     "[{\"type_of_change\":\"material_change\",\"origin_name\":\"PLA\",\"target_name\":\"PETG\"}]"
 #define WAITING_CHANGES "\"configuration_changes_required\":" MATERIAL_CHANGE_JSON
@@ -3379,12 +3367,6 @@ static int pending_dispatch_fake_job(void *ctx,
 FIXTURE_ACTION(void write_pending_dispatch_fixture(const char *path), path && *path,
     write_fixture(path, "[{\"name\":\"Cube\",\"path\":\"/home/3D/cube.gcode\","
                         "\"status\":\"wait_user_action\",\"deneb_tracker\":42," WAITING_CHANGES "}]\n"))
-
-FIXTURE_ACTION(void write_build_volume_fixture(const char *path,
-                                               const char *bounds_metadata), path && *path,
-    write_fixture(path, "%s; material_guid='506c9f0d-e3aa-4bd4-b2d2-23e2425b1aa9'\n"
-                        "; nozzle_size=0.4\n"
-                        "G28\nG1 X1 Y1 Z0.2\n", bounds_metadata ? bounds_metadata : ""))
 
 static void test_pending_job_dispatch_helpers(void)
 {
@@ -3880,11 +3862,13 @@ static void test_slicer_estimate(void)
     }
 }
 
-FIXTURE_MEASUREMENT(int load_header_fixture(const char *path, deneb_print_job_file_metadata_t *meta,
-                                            const char *header),
-    write_text_fixture(path, header),
+FIXTURE_READING(int read_header(const char *path, deneb_print_job_file_metadata_t *meta),
     deneb_print_job_file_metadata_init(meta),
     deneb_print_job_file_metadata_load(path, meta))
+
+FIXTURE_READING(int load_header_fixture(const char *path, deneb_print_job_file_metadata_t *meta,
+                                        const char *header),
+    write_text_fixture(path, header), read_header(path, meta))
 
 /* Position a key and its value independently across read and scan boundaries. */
 static int load_padded_header(const char *path, deneb_print_job_file_metadata_t *meta,
@@ -3893,16 +3877,13 @@ static int load_padded_header(const char *path, deneb_print_job_file_metadata_t 
     FILE *f = fixture_stream(path, "wb");
     pad_fixture(f, ';', padding);
     FINISH_HANDLE(f, fprintf(f, "%s%*s%s", key, spaces, "", value) >= 0);
-    deneb_print_job_file_metadata_init(meta);
-    return deneb_print_job_file_metadata_load(path, meta);
+    return read_header(path, meta);
 }
 
-static void expect_volume_result(const char *path, const char *failure)
-{
-    char error[256] = "";
+FIXTURE_SEQUENCE(void expect_volume_result(const char *path, const char *failure), path && *path,
+    char error[256] = "",
     int rc = deneb_print_job_file_validate_build_volume_path(path, TEXT_BUFFER(error));
-    assert(failure ? rc != 0 && strstr(error, failure) : rc == 0 && !*error);
-}
+    assert(failure ? rc != 0 && strstr(error, failure) : rc == 0 && !*error))
 
 static void expect_split_bound(size_t row, const char *path, deneb_print_job_file_metadata_t *meta,
                                size_t padding, int spaces, const char *key, const char *tail,
@@ -3981,7 +3962,7 @@ static void test_print_job_file_metadata(void)
         ';', 4020,
         "\n;material_guid=primary-across-boundary\n;print_core_id=0.8\n;PRINT.TIME:777\n"
         ";PRINT.MIN.X:1.0\n;PRINT.MAX.Y:180.5\n");
-    EXPECT_AFTER(deneb_print_job_file_metadata_init(&meta), deneb_print_job_file_metadata_load(path, &meta) == 0);
+    assert(read_header(path, &meta) == 0);
     EXPECT_STRING(meta.material_guid, "primary-across-boundary", strcmp(meta.nozzle_size, "0.8") == 0);
     EXPECT_RESULT(meta.print_time_seconds, 777, meta.has_bounds && !meta.bounds_invalid);
     EXPECT_RESULT(meta.bounds_field_mask, ((1u << 0) | (1u << 4)), meta.min_x == 1.0f && meta.max_y == 180.5f);
@@ -4020,7 +4001,7 @@ static void test_print_job_file_metadata(void)
     expect_volume_result(path, "incomplete");
 
     assert(remove(path) == 0);
-    EXPECT_AFTER(deneb_print_job_file_metadata_init(&meta), deneb_print_job_file_metadata_load(path, &meta) < 0);
+    assert(read_header(path, &meta) < 0);
     expect_volume_result(path, "read print job file");
 }
 
@@ -4615,16 +4596,14 @@ FIXTURE_SEQUENCE(void controller_refuse(int peer, unsigned received, unsigned ex
     char refusal[128],
     write_exact(peer, refusal, (size_t)format_refusal(received, expected, TEXT_BUFFER(refusal))))
 
-static void controller_acknowledge(int fd, uint8_t sequence, const char *report)
-{
-    char frame[128];
+FIXTURE_SEQUENCE(void controller_acknowledge(int fd, uint8_t sequence, const char *report), fd >= 0,
+    char frame[128],
     size_t size = report ? strlen(report) : 0;
     assert(size <= sizeof(frame) - 9); /* Eight wire bytes and the terminator. */
     if (size)
         memcpy(frame, report, size);
     format_sync_line('o', sequence, 15, frame + size);
-    write_exact(fd, frame, size + 8);
-}
+    write_exact(fd, frame, size + 8))
 
 /* Deliver one report or fragment separately from its acknowledgment. */
 FIXTURE_READING(int poll_report(deneb_print_service_t *svc, int peer, const char *text),
@@ -4954,9 +4933,8 @@ static void expect_faulted_readings(const deneb_print_service_t *svc, bool missi
 }
 
 /* A hot print fails. Leave the shutdown unanswered in the fixture's wire. */
-static int start_faulted_fixture(deneb_print_service_t *svc, uint8_t shutdown[3])
-{
-    test_monotonic_ms = 1000;
+FIXTURE_MEASUREMENT(int start_faulted_fixture(deneb_print_service_t *svc, uint8_t shutdown[3]),
+    test_monotonic_ms = 1000,
     int peer = start_controller(svc, ACTIVE_JOB);
     svc->last_status_probe_ms = test_monotonic_ms;
     SAMPLE_FIELDS(svc->status, head_t_set, 260, bed_t_set, 40);
@@ -4965,9 +4943,8 @@ static int start_faulted_fixture(deneb_print_service_t *svc, uint8_t shutdown[3]
     const char fault[] = "T0:221.0/260.0@255f0/0 B40.0/40.0@9t1/25\nError:HEATER_ERROR:0\n";
     write_exact(peer, fault, sizeof(fault) - 1);
     poll_faulted(svc);
-    RUN_TABLE(i, shutdown_commands, shutdown[i] = expect_controller_command(peer, shutdown_commands[i]));
-    return FIXTURE_REPLY(controller_quiet(peer), peer);
-}
+    RUN_TABLE(i, shutdown_commands, shutdown[i] = expect_controller_command(peer, shutdown_commands[i])),
+    FIXTURE_REPLY(controller_quiet(peer), peer))
 
 FIXTURE_SEQUENCE(void check_cooling(deneb_print_service_t *svc, int peer, uint8_t seq,
         float nozzle, float bed), svc && peer >= 0,
@@ -5772,10 +5749,9 @@ static const char format_idle[] = "CHECK_IDLE<{\"format\":true}";
 
 /* Keep the identity, temperature and position queries outstanding together.
  * The startup case also checks the format interlock before the first ACK. */
-static int startup_probes(deneb_print_service_t *svc, enum link_state state,
-                          const char *identity, bool check_format)
-{
-    int peer = start_controller(svc, state);
+FIXTURE_MEASUREMENT(int startup_probes(deneb_print_service_t *svc, enum link_state state,
+                                       const char *identity, bool check_format),
+    int peer = start_controller(svc, state),
     EXPECT_AFTER(SAMPLE_FIELDS(*svc, startup_status_probe_pending, 1, firmware_probe_pending, 1),
                  poll_motion_at(svc, 0) == 0);
     assert(!svc->startup_status_probe_pending && svc->firmware_probe_pending);
@@ -5786,9 +5762,8 @@ static int startup_probes(deneb_print_service_t *svc, enum link_state state,
         FIXTURE_OUTPUT(char reply[128], IPC_REPLY(svc, format_idle, reply) == 0);
     }
     controller_acknowledge(peer, version, identity);
-    EXPECT_AFTER(controller_acknowledge(peer, pair.heat, NULL), poll_after_ack(svc, peer, pair.position, NULL) > 0);
-    return peer;
-}
+    EXPECT_AFTER(controller_acknowledge(peer, pair.heat, NULL), poll_after_ack(svc, peer, pair.position, NULL) > 0),
+    peer)
 
 static void test_service_startup_status_probe(void)
 {
@@ -6315,18 +6290,6 @@ static void test_print_history_array_reader(void)
     assert(strstr(buf, "\"cube\\\"one.gcode\""));
 }
 
-static void expect_invalid_header(size_t row, deneb_print_job_file_metadata_t *meta, char (*error)[256],
-                                  const char *file, const char *header, unsigned mask, int malformed,
-                                  float max_x, const char *reason)
-{
-    SCRATCH_FILE(path, file);
-    ASSERT_ROW(row, load_header_fixture(path, meta, header) == 0);
-    ASSERT_ROW(row, meta->has_bounds && meta->bounds_field_mask == mask);
-    ASSERT_ROW(row, meta->bounds_invalid == malformed);
-    ASSERT_ROW(row, meta->max_x == max_x);
-    EXPECT_ROW(row, deneb_print_job_file_check_build_volume(meta, TEXT_BUFFER(*error)) != 0, strstr(*error, reason));
-}
-
 static void test_build_volume_validation(void)
 {
     deneb_print_job_file_metadata_t meta;
@@ -6381,14 +6344,21 @@ static void test_build_volume_validation(void)
     WITH_OVERRIDE(meta.bounds_field_mask, 0x0f, 0x3f,
         EXPECT_NONZERO(deneb_print_job_file_check_build_volume(&meta, TEXT_BUFFER(err)), strstr(err, "incomplete")));
 
-    expect_invalid_header(0, &meta, &err, "/tmp/deneb-build-volume-meta-test.gcode",
-                          BOUNDS_FROM_ZERO("223.5", "220", "205"), 0x3f, 0, 223.5f, "X max");
-    expect_invalid_header(1, &meta, &err, "/tmp/deneb-build-volume-nan-test.gcode",
-                          BOUNDS_FROM_ZERO("223", "nan", "205"), 0x3f, 0, 223, "invalid");
-    expect_invalid_header(2, &meta, &err, "/tmp/deneb-build-volume-malformed-test.gcode",
-                          BOUNDS_FROM_ZERO("223", "abc", "205"), 0x2f, 1, 223, "invalid");
-    expect_invalid_header(3, &meta, &err, "/tmp/deneb-build-volume-partial-test.gcode",
-                          partial_bounds, 0x19, 0, 200, "incomplete");
+    FOR_FIXTURE_ROWS(i, bad, (static const struct {
+        const char *name, *header; unsigned mask; int malformed; float max_x; const char *reason;
+    }),
+        {"meta", BOUNDS_FROM_ZERO("223.5", "220", "205"), 0x3f, 0, 223.5f, "X max"},
+        {"nan", BOUNDS_FROM_ZERO("223", "nan", "205"), 0x3f, 0, 223, "invalid"},
+        {"malformed", BOUNDS_FROM_ZERO("223", "abc", "205"), 0x2f, 1, 223, "invalid"},
+        {"partial", partial_bounds, 0x19, 0, 200, "incomplete"},
+    ) {
+        SCRATCH_FILE(path, fixture_text(64, "/tmp/deneb-build-volume-%s-test.gcode", bad[i].name));
+        ASSERT_ROW(i, load_header_fixture(path, &meta, bad[i].header) == 0);
+        ASSERT_ROW(i, meta.has_bounds && meta.bounds_field_mask == bad[i].mask);
+        ASSERT_ROW(i, meta.bounds_invalid == bad[i].malformed);
+        ASSERT_ROW(i, meta.max_x == bad[i].max_x);
+        EXPECT_ROW(i, deneb_print_job_file_check_build_volume(&meta, TEXT_BUFFER(err)) != 0, strstr(err, bad[i].reason));
+    }
 
     /* The names in the header that Cura writes for this printer. The size
      * comes after the material, nozzle and time. */
@@ -6406,8 +6376,7 @@ static void test_build_volume_validation(void)
                             ";EXTRUDER_TRAIN.0.NOZZLE.DIAMETER:0.4\n;PRINT.TIME:72\n;PRINT.GROUPS:1\n"
                             HEADER_XYZ(";PRINT.SIZE.MIN", "9.5", "9.5", "0.27")
                             "%s;END_OF_HEADER\nG0 X10 Y10\n", cura[i].max);
-        deneb_print_job_file_metadata_init(&meta);
-        EXPECT_RESULT(deneb_print_job_file_metadata_load(path, &meta), 0, meta.has_bounds && meta.min_x == 9.5f);
+        EXPECT_RESULT(read_header(path, &meta), 0, meta.has_bounds && meta.min_x == 9.5f);
         assert(deneb_print_job_file_check_build_volume(&meta, TEXT_BUFFER(err)) == cura[i].result);
         ASSERT_ROW(i, !cura[i].reason || !strcmp(err, cura[i].reason));
     }

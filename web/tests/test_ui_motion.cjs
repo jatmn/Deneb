@@ -452,8 +452,7 @@ runChecks(async function jobsReadFailure() {
     }, 'api', 'ui', 'app');
     app.ui.currentPage = 'jobs';
     app.loadJobs();
-    app.loadJobs();
-    expectNow(() => app.loadJobs(), () => reads.length, 1);
+    expectNow(() => dispatchTwice(() => app.loadJobs()), () => reads.length, 1);
     assert.equal(typeof expire, 'function', 'a stalled Jobs read must have a deadline');
     expectSettled(await nextTurn(expire), () => reads.length, 2, 'only one queued refresh after a stalled read');
     await nextTurn(() => reads[1](async () => { throw Error('truncated body'); }));
@@ -864,8 +863,7 @@ async function checkRecovery(app) {
     }
     // Two failures of anything else are said twice, also with the same words.
     alerts.said = [];
-    ui.showError('Fixture');
-    expectList(() => ui.showError('Fixture'), () => alerts.said, ['Fixture', 'Fixture']);
+    expectList(() => dispatchTwice(() => ui.showError('Fixture')), () => alerts.said, ['Fixture', 'Fixture']);
     // A preset or a valid entry replaces it.
     expectNow(() => app.setMotionStep(1), () => stepField.value, '1');
     assert.equal(stepField['aria-invalid'], 'false');
@@ -1011,8 +1009,8 @@ async function checkRecovery(app) {
     assert.equal(savedJobName(), 'saved.gcode');
 }
 
-// Send both clicks before the first operation settles.
-function doubleClick(action) {
+// Dispatch both events before any pending work from the first can settle.
+function dispatchTwice(action) {
     const first = action();
     action();
     return first;
@@ -1048,7 +1046,7 @@ async function settings() {
     expectSettled(await first, () => toggle['aria-pressed'], 'true');
     assert.equal(pair.hidden, false);
     app.api.get = async () => ({auth_enabled: false});
-    expectSettled(await doubleClick(() => app.toggleAuth()), () => saves, 1);
+    expectSettled(await dispatchTwice(() => app.toggleAuth()), () => saves, 1);
     assert.equal(toggle['aria-pressed'], 'false');
     assert.equal(pair.hidden, true);
     for (const get of [async () => ({}), async () => { throw Error('offline'); }]) {
@@ -1247,7 +1245,7 @@ async function settings() {
     releaseBuilt = true;
     expectSettled(await app.loadSettings(), () => release.hidden, false);
     assert.equal(checks, 0, 'opening Settings must not contact the release service');
-    expectSettled(await doubleClick(() => app.checkRelease()), () => checks, 1);
+    expectSettled(await dispatchTwice(() => app.checkRelease()), () => checks, 1);
     assert.match(releaseResult.textContent, /1\.10\.0$/);
     app.api.post = async () => ({result: 'newer', stable: '<img>'});
     expectTranslation(await app.checkRelease(), releaseResult, app, 'web.release.failed');
@@ -1278,7 +1276,7 @@ async function settings() {
     app.i18n.strings = spoken;
     cardProblem = null;
     expectSettled(await app.loadSettings(), () => problem.hidden && !problem.textContent);
-    expectSequence(await doubleClick(() => app.saveSSH(false)), () => updates, [['/deneb/admin/ssh', 'on']]);
+    expectSequence(await dispatchTwice(() => app.saveSSH(false)), () => updates, [['/deneb/admin/ssh', 'on']]);
     assert.equal(fields['ssh-toggle']['aria-pressed'], 'true');
     fields['ssh-pair'].value = ' 0000 1111 2222 3333';
     fields['ssh-password'].value = 'fixture value';
@@ -1324,8 +1322,7 @@ async function liveJobs(app) {
     for (let i = 0; i < 100; i++) app.liveStatus({...print, time_left: 100 - i});
     app.liveStatus({...print, status: 'paused', is_paused: true});
     const error = {...idle, status: 'error', has_error: true, diagnostics: {error_detail: '<M204> line 7125'}};
-    app.liveStatus(error);
-    expectNow(() => app.liveStatus(error), () => replies.length, 1);
+    expectNow(() => dispatchTwice(() => app.liveStatus(error)), () => replies.length, 1);
     assert.equal(banner.hidden, false);
     assert.equal(detail.textContent, '<M204> line 7125');
     await reply({current: {name: 'obsolete'}, pending: [{name: 'obsolete'}]});
@@ -1408,7 +1405,7 @@ async function fileRefusal(app, error) {
     button.onclick();
     context.window.location.hash = '#/jobs';
     assert.deepEqual(sent, []);
-    const lost = expectList(() => doubleClick(() => button.onclick()), () => sent, [refusal.file_refusal_id]);
+    const lost = expectList(() => dispatchTwice(() => button.onclick()), () => sent, [refusal.file_refusal_id]);
     expectTranslation(await finish(lost, expire), result, app, 'web.jobs.ack_unknown');
     expectSettled(await nextTurn(() => app.loadJobs()), () => reconnects, 1);
     assert.ok(button.disabled, 'history and locale refresh cannot authorize another attempt');
@@ -1466,7 +1463,7 @@ async function sdFormat(app, enable) {
     expectSequence(await app.formatCard(), () => requests, []);
     context.window.location.protocol = 'https:';
 
-    expectSettled(await doubleClick(() => app.formatCard()), () => requests.length, 2);
+    expectSettled(await dispatchTwice(() => app.formatCard()), () => requests.length, 2);
     assert.deepEqual(requests[0], ['/deneb/admin/format', 'prepare']);
     assert.ok(requests[1][1].startsWith(app.i18n.t('web.sd.confirm') + '\n'));
     for (const lost of ['print files', 'print history', 'material catalog', 'logs', 'other files'])
@@ -1618,15 +1615,13 @@ async function firmwareSettings(app) {
     let deadline;
     context.window.setTimeout = (fn, ms) => { assert.equal(ms, 28000); deadline = fn; };
     answer = delayedRequest(null, true);
-    const stalled = app.scanFirmware();
-    deadline();
-    expectTranslation(await stalled, result.firstChild.firstChild, app, 'web.firmware.failed');
+    expectTranslation(await finish(app.scanFirmware(), deadline), result.firstChild.firstChild, app,
+        'web.firmware.failed');
     context.window.setTimeout = setTimeout;
     answer = delayedRequest();
     const previous = app.scanFirmware();
     await app.loadSettings();
-    answer.resolve({...report, signed: 1});
-    expectSettled(await previous, () => result.firstChild, undefined);
+    expectSettled(await finish(previous, answer.resolve, {...report, signed: 1}), () => result.firstChild, undefined);
     assert.equal(scan.getAttribute('aria-disabled'), 'false');
     app.api = api;
 }
@@ -1945,7 +1940,7 @@ runChecks(async function jobsLogin() {
     assert.equal(errors.at(-1), 'web.login.https');
     location.protocol = 'https:';
     password.value = 'test';
-    expectSettled(await doubleClick(() => app.signIn()), () => posts, 1);
+    expectSettled(await dispatchTwice(() => app.signIn()), () => posts, 1);
     assert.equal(stored.get('deneb_token'), token);
     assert.equal(location.hash, '#/jobs');
     assert.deepEqual(streams, ['/api/v1/deneb/events?token=' + token]);
@@ -1978,13 +1973,13 @@ runChecks(async function jobsLogin() {
 
     // Reload uses the browser's own cache clock. The printer can still
     // revoke access sooner, for example when its service restarts.
-    function reload() {
+    function reloadAfterDays(days) {
+        browser += days * day;
         app.api.disconnectSSE();
         loadScripts(client, 'api');
         app.api.connectSSE();
     }
-    browser += day;
-    expectNow(() => reload(), () => app.api.token, replacement);
+    expectNow(() => reloadAfterDays(1), () => app.api.token, replacement);
     assert.equal(streams.at(-1), '/api/v1/deneb/events?token=' + replacement);
     client.fetch = async () => ({status: 401});
     expectSettled(await assert.rejects(app.api.get('/deneb/print_jobs')), () => stored.has('deneb_token'), false);
@@ -2022,8 +2017,7 @@ runChecks(async function jobsLogin() {
     expectSettled(await app.setup(true), () => location.hash, '#/status');
     assert.equal(stored.get('deneb_token'), token);
     assert.equal(streams.at(-1), '/api/v1/deneb/events?token=' + token);
-    browser += 30 * day;
-    expectNow(() => reload(), () => stored.has('deneb_token'), false);
+    expectNow(() => reloadAfterDays(30), () => stored.has('deneb_token'), false);
     assert.equal(streams.at(-1), '/api/v1/deneb/events');
 });
 

@@ -299,8 +299,7 @@ static void begin(bool offset)
     if (offset)
         memcpy(m.offset, (const float[]){10, -5, 0.2f}, sizeof(m.offset));
     t = (deneb_position_tracker_t){0};
-    lines = 0;
-    deneb_position_tracker_start_job(&t);
+    DRIVE_VALUE(lines, 0, deneb_position_tracker_start_job(&t));
 }
 
 static const char *const prepare[] = {

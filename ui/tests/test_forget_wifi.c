@@ -66,7 +66,7 @@ void __wrap_freeifaddrs(struct ifaddrs *all) { assert(all == interfaces); }
 
 FIXTURE_SEQUENCE(void await_result(const char *key), key,
     const char *done = locale_get(key),
-    EXPECT_AFTER(STEP_WHILE(100, !visible_label(done), tick_after_worker(10000, 210)), visible_label(done)))
+    EXPECT_AFTER(STEP_WHILE(100, !visible_label(done), tick_after_worker(10000, 1, 210)), visible_label(done)))
 
 FIXTURE_ACTION(void wait_ms(int ms), ms > 0 && ms % 100 == 0,
     RUN_STEPS(ms / 100, advance_ui(100)))
@@ -98,7 +98,7 @@ static void check_followed(void)
 
 /* The fixture UCI accepts only these two synthetic values. Drive the
  * actual keys, including spaces, a quote and a shift on each keyboard. */
-FIXTURE_ACTION(void tap(const char *text), text, tap_enabled(button_in(lv_layer_top(), text)))
+FIXTURE_ACTION(void tap(const char *text), text, tap_enabled(button_parent(require_label(lv_layer_top(), text))))
 
 static void enter_name(void)
 {
@@ -201,7 +201,7 @@ static void test_setup_wifi(const char *locales)
 
     review_wifi();
     EXPECT_SCREEN(tap("Save WPA2"), lv_obj_is_disabled(visible_button("Set up Wi-Fi")));
-    CHECK_THEN(lv_obj_is_disabled(active_button("network.import_wifi")), await_result("network.wifi_configured"));
+    CHECK_THEN(key_disabled("network.import_wifi"), await_result("network.wifi_configured"));
     check_followed();
     saved_mode("psk2");
     CHECK_THEN(!unlink("reloaded") && !rename("sbin/wifi", "sbin/off"), save_wpa3("network.wifi_reload"));
@@ -215,7 +215,8 @@ static void test_setup_wifi(const char *locales)
  * shows Wi-Fi on and saved. An Ethernet import leaves Wi-Fi as it was. */
 static void check_time_sync_examples(void)
 {
-    SNAPSHOT_BEFORE(reads, uci_reads, screen_network_set_catalog_placeholder_mode(1));
+    unsigned reads = uci_reads;
+    screen_network_set_catalog_placeholder_mode(1);
     for (int ethernet = 0; ethernet <= 1; ethernet++) {
         screen_mgr_replace(ethernet ? &screen_eth_time_sync_example : &screen_wifi_time_sync_example);
         lv_refr_now(NULL);

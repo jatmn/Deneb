@@ -2,12 +2,9 @@
 #include "../../common/tests/fixture_fd.h"
 #include "../src/screens/screen_level.c"
 /* The lookup of the selected material is done at once here. */
-static int run_lookup(pthread_t *thread STUB_UNUSED, const void *attributes STUB_UNUSED,
-                      void *(*start)(void *), void *arg)
-{
-    start(arg);
-    return 0;
-}
+FIXTURE_READING(int run_lookup(pthread_t *thread STUB_UNUSED, const void *attributes STUB_UNUSED,
+                               void *(*start)(void *), void *arg),
+    start(arg), 0)
 #define pthread_create run_lookup
 #define pthread_detach(thread) ((void)(thread))
 #define set_btn_enabled material_set_btn_enabled
@@ -200,21 +197,19 @@ static void test_level_restart(void)
             COUNT_EVENT(observed.manual_id, level_next_cb(NULL));
         } else if (attempt == 3) {
             WITH_OVERRIDE(observed.connected, false, true, level_update());
-        } else if (attempt == 6 || attempt == 7) {
-            observed.manual_state = DENEB_MANUAL_CANCELLED;
-            ADVANCE_WHEN(attempt == 7, observed.manual_id, 1);
-            EXPECT_AFTER(level_update(), !strcmp(level_status_text(), attempt == 6 ? "level.cancelled" : "level.failed"));
-        } else if (attempt == 4) {
-            /* Expiry of this point must not turn a tap on Next into Home. */
-            observed.manual_state = DENEB_MANUAL_CANCELLED;
-            EXPECT_MOTION(level_next_cb(NULL), !strcmp(level_status_text(), "level.cancelled"));
-        } else {
+        } else if (attempt == 5) {
             admitted_operation++;
             EXPECT_AFTER(level_next_cb(NULL), active_timer && level_sent_step == DENEB_BUILDPLATE_LEVEL_STEP_2);
             CHECK_THEN(level_sent_previous == observed.manual_id, level_cancel_cb(NULL));
             observe_operation(admitted_operation, DENEB_MANUAL_CANCELLED);
             active_timer(NULL);
             ++before;
+        } else {
+            /* Expiry of this point must not turn a tap on Next into Home. */
+            observed.manual_state = DENEB_MANUAL_CANCELLED;
+            ADVANCE_WHEN(attempt == 7, observed.manual_id, 1);
+            EXPECT_MOTION(attempt == 4 ? level_next_cb(NULL) : level_update(),
+                          !strcmp(level_status_text(), attempt == 7 ? "level.failed" : "level.cancelled"));
         }
         const uint64_t expected_cancel = attempt < 2 ? start : attempt == 5 ? start + 1 : 0;
         EXPECT_RESULT(level_sends, before, cancel_requested == expected_cancel);
@@ -299,8 +294,7 @@ static void start_move(material_tap_t move, uint64_t operation, int first_save)
     unsigned before = material_actions;
     if (first_save) {
         /* No unload without a record, even on a second tap. A retry can proceed. */
-        DRIVE_VALUE(record_rc, first_save, move.tap(NULL));
-        move.tap(NULL);
+        DRIVE_VALUE(record_rc, first_save, RUN_STEPS(2, move.tap(NULL)));
         assert(material_actions == before && !workflow_state.moving && !workflow_move_unconfirmed);
         assert(!hand_steps && !strcmp(shown_status, "settings.save_failed"));
         record_rc = 0;
@@ -724,8 +718,7 @@ static void expect_jog_macro(lv_event_cb_t tap, const char *file, int reply, con
     expected_macro = file;
     macro_rc = reply;
     if (reply > 0) {
-        shown_format[0] = '\0';
-        EXPECT_MOTION(tap(NULL), !strcmp(shown_format, message));
+        DRIVE_VALUE(shown_format[0], '\0', EXPECT_MOTION(tap(NULL), !strcmp(shown_format, message)));
     } else
         expect_response(tap, message);
     assert(!expected_macro);
@@ -738,8 +731,7 @@ static void test_jog_rejection_feedback(void)
 
     observed.manual_state = DENEB_MANUAL_COMPLETE;
     EXPECT_RESPONSE_WITH(observed.plate_id, 42, home_xy_btn_cb, "level.plate");
-    sent_gcode[0] = '\0';
-    EXPECT_AFTER(expect_response(home_z_btn_cb, "level.plate"), !sent_gcode[0]);
+    DRIVE_VALUE(sent_gcode[0], '\0', EXPECT_AFTER(expect_response(home_z_btn_cb, "level.plate"), !sent_gcode[0]));
     expect_response(bed_up_btn_cb, "level.plate");
     observed.plate_id = 0;
     expect_jog_macro(home_xy_btn_cb, "home_and_center_head.gcode", -1, "jog.unconfirmed");
@@ -778,9 +770,8 @@ int main(void)
     test_material_load_end(false, true);
     CHECK_FD_CASES(test_material_paused, test_material_paused_suggestion, test_material_leave_paused,
                    test_material_pause_ended, test_material_ack_requires_token);
-    test_material_stop_race(STOP_RETRY);
-    test_material_stop_race(LEAVE_AFTER_COMPLETE);
-    test_material_stop_race(LEAVE_BEFORE_COMPLETE);
+    for (int route = STOP_RETRY; route <= LEAVE_BEFORE_COMPLETE; ++route)
+        test_material_stop_race(route);
     for (int complete = 0; complete <= 1; ++complete)
         for (int leave = 0; leave <= 1; ++leave)
             test_material_status_outage(30 + 2 * complete + leave, complete, leave);

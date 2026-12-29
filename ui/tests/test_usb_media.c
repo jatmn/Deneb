@@ -991,8 +991,7 @@ static void check_material_archives(unsigned fds)
 static void run_material_import(const char *dir, void (*check)(unsigned), bool catalog)
 {
     check(open_import_tree());
-    import_tree = false;
-    assert(!close(usb_file) && !chdir(".."));
+    DRIVE_VALUE(import_tree, false, assert(!close(usb_file) && !chdir("..")));
     assert(!system(fixture_text(160, "rm -rf -- '%s'%s", dir + 2, catalog ? " catalog" : "")));
 }
 

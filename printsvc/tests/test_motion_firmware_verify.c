@@ -1358,16 +1358,13 @@ int main(int argc, char **argv)
     run_socket(cached, PEER_UNUSED, cache_failure, 14);
     AFTER_OK(deneb_motion_firmware_hash_file(image_path, hash), write_image(cache_path, hash, strlen(hash)));
     cached.cache = cache_path;
-    cached.receipt = CACHE_READ_ONLY;
-    run_socket(cached, PEER_UNUSED, cache_failure, 14);
+    DRIVE_VALUE(cached.receipt, CACHE_READ_ONLY, run_socket(cached, PEER_UNUSED, cache_failure, 14));
     cached.cache = NULL;
-    cached.receipt = CACHE_PIPE;
-    run_socket(cached, PEER_UNUSED, cache_failure, 14);
+    DRIVE_VALUE(cached.receipt, CACHE_PIPE, run_socket(cached, PEER_UNUSED, cache_failure, 14));
 
     /* Wrong signature aborts before flash mutation and leaves existing receipt intact. */
     cached.cache = cache_path;
-    cached.receipt = CACHE_FILE;
-    expect_receipt(image_path, cache_path, hash, DENEB_MOTION_FW_CACHE_MATCH);
+    DRIVE_VALUE(cached.receipt, CACHE_FILE, expect_receipt(image_path, cache_path, hash, DENEB_MOTION_FW_CACHE_MATCH));
     run_socket(cached, PEER_WRONG_MODEL, wrong_signature, 5);
     expect_receipt(image_path, cache_path, hash, DENEB_MOTION_FW_CACHE_MATCH);
 

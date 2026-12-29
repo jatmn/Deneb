@@ -29,7 +29,7 @@ static void wait_readback(int expected, bool warning)
     bool jobs = showing("settings.job_warnings");
     lv_obj_t *off = active_button(jobs ? "job_warnings.warn" : "diagnostics.off");
     lv_obj_t *on = active_button(jobs ? "job_warnings.reject" : "diagnostics.on");
-    STEP_WHILE(1000, lv_obj_is_disabled(on), tick_after_worker(1000, 101));
+    STEP_WHILE(1000, lv_obj_is_disabled(on), tick_after_worker(1000, 1, 101));
     CHECK_THEN(!lv_obj_is_disabled(on) && !lv_obj_is_disabled(off), lv_obj_update_layout(on));
     panel_bounds(off, UI_HEADER_H);
     EXPECT_AFTER(panel_bounds(on, UI_HEADER_H), lv_obj_is_checked(off) == (expected == 0));
@@ -123,7 +123,7 @@ int main(int argc, char **argv)
     EXPECT_AND_POP(open_and_check("settings.startup_sound", 0), access(STARTUP, F_OK));
     EXPECT_SCREEN(open_and_check("settings.touch_sound", 0), !writes && access(RECORD, F_OK));
 
-    EXPECT_SCREEN_WITH(hold, WORK_REQUESTED, tap_key("diagnostics.on"), lv_obj_is_disabled(active_button("diagnostics.off")));
+    EXPECT_SCREEN_WITH(hold, WORK_REQUESTED, tap_key("diagnostics.on"), key_disabled("diagnostics.off"));
     EXPECT_AFTER(STEP_WHILE(1000, hold != WORK_PAUSED, usleep(1000)), hold == WORK_PAUSED && writes == 1);
     send_click(active_button("diagnostics.off"));
     screen_mgr_pop();

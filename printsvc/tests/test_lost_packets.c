@@ -463,7 +463,8 @@ static void test_shutdown_gives_up(void)
     static const char *const never[] = {"M401", "M104 S0", "M140 S0", "M105", NULL};
     for (size_t i = 0; i < 2 * sizeof(never) / sizeof(never[0]); ++i) {
         FAKE_SESSION(DRIVE_VALUE(step, 50, reach_line(0)));
-        SNAPSHOT_BEFORE(before, f.packets, f.bad = never[i / 2]);
+        unsigned before = f.packets;
+        f.bad = never[i / 2];
         damage_packets(f.bad ? 1000000 : 0, i % 2 ? 5 : 0, i % 2 ? 0x04 : 0);
         svc.status.state = DENEB_PRINT_STATE_ERROR;
         long long began = fake_now_ms, last_one = 0;

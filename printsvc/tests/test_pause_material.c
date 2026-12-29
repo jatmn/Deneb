@@ -374,7 +374,8 @@ static void test_cancelled(void)
     for (int i = OPENING; i <= MOMENTS; ++i) {
         moment_t moment = i == MOMENTS ? WAITING : (moment_t)i;
         reach(moment);
-        SNAPSHOT_BEFORE(fed, f.fed, f.cut = 100);
+        double fed = f.fed;
+        f.cut = 100;
         if (moment != WAITING) {
             EXPECT_UNSENT(action("set", 0), "busy");
             no_resume("material change in progress", DENEB_COMMAND_CHANGING);
@@ -522,8 +523,7 @@ static void test_gap(void)
         f.each = 40; /* the answers come one after the other */
         double fed = f.fed;
         CHECK_THEN(!action("load", 230), f.down_until = fake_now_ms + gaps[i].seconds * 1000);
-        broken = gaps[i].cold;
-        ADVANCE_WHILE(fake_now_ms, fake_now_ms < f.down_until, turn(50));
+        DRIVE_VALUE(broken, gaps[i].cold, ADVANCE_WHILE(fake_now_ms, fake_now_ms < f.down_until, turn(50)));
         SAMPLE_WHEN(broken, f.current[0], 200);
         assert(f.fed == fed && svc.status.manual_state == DENEB_MANUAL_RUNNING);
         if (gaps[i].ends) {

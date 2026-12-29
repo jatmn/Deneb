@@ -37,7 +37,7 @@ INTERCEPT_CALL(ssize_t, getrandom, (void *buffer, size_t size, unsigned flags), 
 
 static void tick(void)
 {
-    tick_after_worker(1000, 251);
+    tick_after_worker(1000, 1, 251);
 }
 
 /* The code on the display, visible or not. An empty string if none is left. */
@@ -62,9 +62,8 @@ static bool find_code(lv_obj_t *parent, char code[17])
 static lv_obj_t *button(const char *key)
 {
     lv_obj_t *label = require_visible(locale_get(key));
-    FIXTURE_RESULT(lv_obj_t *btn, lv_obj_get_parent(label), btn && lv_obj_check_type(btn, &lv_button_class));
-    EXPECT_AFTER(lv_obj_update_layout(btn), lv_obj_get_width(label) <= lv_obj_get_content_width(btn));
-    return btn;
+    lv_obj_t *btn = laid_out(button_parent(label));
+    return FIXTURE_REPLY(lv_obj_get_width(label) <= lv_obj_get_content_width(btn), btn);
 }
 
 FIXTURE_ACTION(void tap(const char *key), key, tap_enabled(button(key)))

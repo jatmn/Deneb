@@ -148,8 +148,7 @@ static void read_calls(void)
     free(calls);
     FIXTURE_OUTPUT(struct stat log, !stat("uci-calls", &log) && (uintmax_t)log.st_size <= SIZE_MAX - 2);
     calls = fixture_alloc((size_t)log.st_size + 2);
-    calls[0] = '\n';
-    read_fixture_text("uci-calls", calls + 1, (size_t)log.st_size + 1);
+    DRIVE_VALUE(calls[0], '\n', read_fixture_text("uci-calls", calls + 1, (size_t)log.st_size + 1));
     assert(strlen(calls + 1) == (size_t)log.st_size && !strstr(calls, WRONG_ETH "."));
     for (const char *line = calls + 1; *line;) {
         size_t n = strcspn(line, "\n");

@@ -563,8 +563,7 @@ static void check_thumbnails(void)
     EXPECT_AFTER(fixture(1), !rename("sample.gcode", "sample.ufp"));
     EXPECT_SAMPLES(no_thumbnail, 1, staged[0], 0, accepted(job) && svc.job_active && svc.status.time_total == 42);
     EXPECT_FLAG(staged[0] && fixture_missing(staged), true, fixture_missing(active));
-    no_thumbnail = 0;
-    AFTER_OK(unlink("sample.ufp"), reset_job_fixture(&svc));
+    DRIVE_VALUE(no_thumbnail, 0, AFTER_OK(unlink("sample.ufp"), reset_job_fixture(&svc)));
 }
 
 static void check_plate(void)

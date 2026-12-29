@@ -172,8 +172,7 @@ static void check_diagnostics(void)
     assert(!mkdir(DENEB_SD_LOG_DIR, 0700));
     put(DENEB_SD_LOG_DIR "/" DENEB_SD_LOG_NAME, DENEB_SD_LOG_HEADER "ts=\"t1\" event=log_open component=deneb-printsvc\n");
     live = (printer_state_t){ .connected = true, .flow_sent = 41 };
-    acquisitions = 0;
-    resp.admin_action = ADMIN_BUSY;
+    SAMPLE_PAIR(acquisitions, 0, resp.admin_action, ADMIN_BUSY);
     EXPECT_AFTER(api_admin_diagnostics_get(&req, &resp), resp.status_code == 503 && resp.admin_action == ADMIN_BUSY);
     free(resp.body);
     api_http_response_init(&resp);

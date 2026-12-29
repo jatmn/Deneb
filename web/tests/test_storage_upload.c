@@ -382,8 +382,7 @@ static void check_interrupted(enum crash step, bool existing)
     if (existing) put(JOB, OLD_JOB);
     FIXTURE_CHILD(api) {
         api_print_upload_t upload;
-        crash = step;
-        receive(&upload, "replacement", 0);
+        DRIVE_VALUE(crash, step, receive(&upload, "replacement", 0));
         crash_at(STAGED);
         if (api_upload_spool_publish(&upload) || api_upload_spool_rollback(&upload)) _exit(1);
         crash_at(ROLLED_BACK);

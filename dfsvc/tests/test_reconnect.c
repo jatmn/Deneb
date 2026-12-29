@@ -31,8 +31,7 @@ static int test_fclose(FILE *fp)
     g_status_close_count++;
     if (!g_fail_next_status_close)
         return rc;
-    g_fail_next_status_close = false;
-    AFTER_OK(truncate(g_test_status_file, 0), errno = ENOSPC);
+    DRIVE_VALUE(g_fail_next_status_close, false, AFTER_OK(truncate(g_test_status_file, 0), errno = ENOSPC));
     return EOF;
 }
 

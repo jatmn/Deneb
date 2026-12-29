@@ -381,15 +381,23 @@ FIXTURE_SEQUENCE(void pass(uint32_t ms), ms,
     lv_tick_inc(ms),
     lv_anim_refr_now())
 
+/* The page title may equal a button's text, so look only at buttons. */
+FIXTURE_PROBE(lv_obj_t *find_button(lv_obj_t *object, const char *text),
+    find_widget(object, &lv_button_class, text, true))
+
+FIXTURE_PROBE(lv_obj_t *button(const char *key), find_button(lv_screen_active(), locale_get(key)))
+
 /* Buttons that lead to a print are grey for the first second of their page. */
-FIXTURE_ACTION(void wait_for_page(const char *text), text,
+static lv_obj_t *tap_target(const char *text, bool button_only)
+{
+    assert(text);
     if (!strcmp(text, locale_get("print.start")) || !strcmp(text, locale_get("print.import")) ||
         !strcmp(text, locale_get("print_conflict.continue")))
-        pass(1000))
+        pass(1000);
+    return button_only ? find_button(lv_screen_active(), text) : visible_button(text);
+}
 
-FIXTURE_SEQUENCE(void click(const char *text), text,
-    wait_for_page(text),
-    send_click(visible_button(text)))
+FIXTURE_ACTION(void click(const char *text), text, send_click(tap_target(text, false)))
 
 FIXTURE_ACTION(void click_key(const char *key), key, click(locale_get(key)))
 
@@ -398,23 +406,13 @@ FIXTURE_ACTION(void click_key(const char *key), key, click(locale_get(key)))
 #define EXPECT_REVIEW(field, value, key, effect) \
     INPUT_STEP(observed.field, value, EXPECT_BUTTON(key, effect))
 
-/* The page title may equal a button's text, so look only at buttons. */
-FIXTURE_PROBE(lv_obj_t *find_button(lv_obj_t *object, const char *text),
-    find_widget(object, &lv_button_class, text, true))
-
-FIXTURE_PROBE(lv_obj_t *button(const char *key), find_button(lv_screen_active(), locale_get(key)))
-
 static void review_file_row(bool deleting, const char *name)
 {
-    wait_for_page(name);
-    lv_obj_t *row = deleting ? find_button(lv_screen_active(), name) : visible_button(name);
-    EXPECT_CLICK(row, label_reads(preview_label, name));
+    EXPECT_CLICK(tap_target(name, deleting), label_reads(preview_label, name));
     click_key("print.review");
 }
 
-FIXTURE_SEQUENCE(void press(const char *key), key,
-    wait_for_page(locale_get(key)),
-    tap_enabled(button(key)))
+FIXTURE_ACTION(void press(const char *key), key, tap_enabled(tap_target(locale_get(key), true)))
 
 /* The button is grey for the rest of a double tap that opened its page. */
 static void second_tap(const char *key)
@@ -450,11 +448,9 @@ static void write_job(const char *name, const char *guid, const char *nozzle, co
     free(b.data);
 }
 
-static void wait_for_files(void)
-{
-    STEP_WHILE(5000, device_running || device_queued, poll_screen_worker(screen_print.refresh));
-    assert(!device_running && !device_queued);
-}
+FIXTURE_SEQUENCE(void wait_for_files(void), screen_print.refresh,
+    STEP_WHILE(5000, device_running || device_queued, poll_screen_worker(screen_print.refresh)),
+    assert(!device_running && !device_queued))
 
 static void select_during_pause(void)
 {
@@ -603,7 +599,6 @@ static void wait_for_estimate(void)
     lv_obj_update_layout(lv_screen_active());
 }
 
-/* Check one comparison row: its title, the installed and the file value. */
 /* The mismatch page leads to Material. The file stays selected, and its next
  * review reads the material that was set there. */
 static void change_material_first(const char *file, const char *before, const char *after)
@@ -920,7 +915,7 @@ static void check_import(void)
     copy_and_expect("print.start");
     EXPECT_SCREEN(press("print.delete"), shown("gear.gcode") && shows_key("print.delete_confirm"));
     press("print.delete");
-    STEP_WHILE(5000, strcmp(screen_mgr_current_name(), "menu.print"), run_timers());
+    STEP_WHILE(5000, !showing("menu.print"), run_timers());
     assert(shown("Deleted: gear.gcode") && shown("gear.ufp") && access(path, F_OK));
     assert(!access("usb/Parts/gear.ufp", F_OK) && sent_jobs == before);
 
@@ -1097,18 +1092,16 @@ static void expect_refusal(const char *reason)
 
 static void expect_deleted(const char *name)
 {
-    char message[128];
-    STEP_WHILE(5000, strcmp(screen_mgr_current_name(), "menu.print"), run_timers());
+    STEP_WHILE(5000, !showing("menu.print"), run_timers());
     wait_for_files();
-    fixture_format(message, locale_get("print.deleted_fmt"), name);
-    assert(shown(message) && !shown(name) && !*selected_path);
+    assert(shown(fixture_text(128, locale_get("print.deleted_fmt"), name)) && !shown(name) && !*selected_path);
 }
 
 static void ask_to_delete_last(char *last, size_t size)
 {
     click_and_wait_for_files(LV_SYMBOL_REFRESH);
-    FIXTURE_RESULT(lv_obj_t *number, visible_label("Page 1"), number && more_files);
-    send_click(child_at(lv_obj_get_parent(number), 2));
+    lv_obj_t *number = require_visible("Page 1");
+    CHECK_THEN(more_files, send_click(child_at(lv_obj_get_parent(number), 2)));
     EXPECT_SCREEN(wait_for_files(), file_offset == MAX_FILES && file_count == 1);
     ask_to_delete(checked_text(last, size, "%s", file_entries[0].name));
 }
@@ -1371,7 +1364,7 @@ static void check_pages(const char *dir)
     start_file("mismatch.gcode");
     conflict_row(locale_get("status.nozzle"), "0.4 mm", "0.8 mm", NULL);
     EXPECT_SCREEN(screen_mgr_rebuild_stack(), showing("print_conflict.title"));
-    EXPECT_FLAG(shows_key("print.changed"), true, lv_obj_is_disabled(active_button("print_conflict.continue")));
+    EXPECT_FLAG(shows_key("print.changed"), true, key_disabled("print_conflict.continue"));
     EXPECT_BUTTON("print_conflict.cancel", shows_key("print.changed") && !shows_key("print.start"));
     EXPECT_SCREEN(click(LV_SYMBOL_LEFT), showing("menu.print") && sent_jobs == 3);
 

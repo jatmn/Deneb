@@ -679,8 +679,7 @@ static void test_worst_case_status_event(struct status_stream *s)
     assert(backend_zmq_add_job_material(json, cap - 1, core) == core && !strcmp(json, "{\"x\":1}"));
     assert(backend_zmq_add_job_material(json, cap, core) == cap - 1);
     expect_string(json, "job_material", sizeof(state.job_material), state.job_material);
-    state.pcb_id_valid = true;
-    history_revision = UINT_MAX;
+    SAMPLE_PAIR(state.pcb_id_valid, true, history_revision, UINT_MAX);
     /* Pad the route URL until the route fields fill their 255-byte buffer. */
     backend_route.status_url = url;
     backend_route.command_url = "";

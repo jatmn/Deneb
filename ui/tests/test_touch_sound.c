@@ -135,7 +135,8 @@ static void check(touch_sound_t gesture, int period, int duty)
 static void check_late_wake(int64_t delay, int64_t rise, int pulses)
 {
     const int64_t start = 999999990, period = 370370, on = period / 10;
-    SNAPSHOT_BEFORE(released, closed, SAMPLE_PAIR(edges, waits = 0, lag, delay));
+    const int released = closed;
+    SAMPLE_PAIR(edges, waits = 0, lag, delay);
     SAMPLE_PAIR(lag_wait, 2, logging, true);
     DRIVE_VALUE(now, start, play(SOUND_SLIDER));
     SAMPLE_PAIR(logging, false, lag_wait, 0);

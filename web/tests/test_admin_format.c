@@ -60,8 +60,7 @@ int main(void)
 {
     char confirm[33], other[33];
     char *root = fixture_workdir("./admin-format");
-    next_token = 7;
-    state.connected = true;
+    SAMPLE_PAIR(next_token, 7, state.connected, true);
 
     /* Plain HTTP and an unpaired printer are refused before anything runs. */
     assert(send(false, "POST", "prepare") == 403 && !offers);

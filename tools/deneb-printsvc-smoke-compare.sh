@@ -78,10 +78,10 @@ if [ "$#" -gt 0 ]; then
             exit 1
         fi
         {
-            printf '# summary_file=%s\n' "$file"
-            cat "$file"
-            printf '\n'
-        } >> "$TMP_NATIVE_EVIDENCE"
+            printf '# summary_file=%s\n' "$file" &&
+                cat < "$file" &&
+                printf '\n'
+        } >> "$TMP_NATIVE_EVIDENCE" || exit 1
     done
     NATIVE="$TMP_NATIVE_EVIDENCE"
     NATIVE_DISPLAY="$NATIVE_RESOURCE +$# evidence"
@@ -103,6 +103,20 @@ read_summary() {
             failed = 1
             exit 1
         }
+        # The recorder quotes the final command. Arguments inside those quotes
+        # are not samples. Reject duplicate counters and ambiguous trailing fields.
+        function driver_rss(line,    fields, n, i, value) {
+            sub(/[[:space:]]command="[^"]*"[[:space:]]*$/, "", line)
+            if (line ~ /(^|[[:space:]])command=("|.*[[:space:]]vmrss_kb=)/) return 0
+            n = split(line, fields)
+            for (i = 1; i <= n; i++) {
+                if (fields[i] !~ /^vmrss_kb=/) continue
+                if (value) return 0
+                value = substr(fields[i], length("vmrss_kb=") + 1)
+                if (value !~ /^[0-9]+$/ || value + 0 <= 0) return 0
+            }
+            return value + 0
+        }
         function scalar(key,    i, value) {
             for (i = 1; i <= NF; i++) {
                 if (index($i, key "=") != 1) continue
@@ -118,7 +132,7 @@ read_summary() {
             return v
         }
         { sub(/\r$/, "") }
-        / phase=firmware-proof / && !proof {
+        / phase=firmware-proof / {
             if ($0 !~ / phase=firmware-proof (.* )?rc=0 .*firmware=[A-Za-z0-9_.:-]+/) invalid("firmware-proof metadata")
             if ($0 !~ / phase=firmware-proof .*machine_type=[A-Za-z0-9_.:-]+/) invalid("firmware-proof machine type")
             positive = "([1-9][0-9]*([.][0-9]+)?|0[.][1-9][0-9]*)"
@@ -128,10 +142,12 @@ read_summary() {
             valid = scalar("pcb_id_valid")
             if (valid !~ /^(true|false|unknown)$/ || pcb !~ /^([0-9]+|unknown)$/ ||
                 (valid == "true" && pcb == "unknown") ||
-                /[[:space:]]pcb_id=.*[[:space:]]pcb_id=/ || /[[:space:]]pcb_id_valid=.*[[:space:]]pcb_id_valid=/)
+                /(^|[[:space:]])pcb_id=.*[[:space:]]pcb_id=/ || /(^|[[:space:]])pcb_id_valid=.*[[:space:]]pcb_id_valid=/)
                 invalid("firmware-proof PCB metadata")
-            identity = scalar("firmware") OFS scalar("machine_type") OFS pcb OFS valid
-            proof = identity OFS temperature("bed_current") OFS temperature("nozzle_current")
+            current = scalar("firmware") OFS scalar("machine_type") OFS pcb OFS valid
+            if (proof && current != identity) invalid("conflicting firmware-proof identity")
+            identity = current
+            if (!proof) proof = identity OFS temperature("bed_current") OFS temperature("nozzle_current")
         }
         / phase=boot-sync-ready / && !boot++ { elapsed = scalar("elapsed_seconds") }
         / phase=job-throughput / && !job++ { throughput = scalar("bytes_per_second") }
@@ -140,16 +156,9 @@ read_summary() {
             if (!(sample in mem) && / mem_used_kb=/) mem[sample] = scalar("mem_used_kb")
             if (!(sample in cpu) && / cpu_total_jiffies=/) cpu[sample] = scalar("cpu_total_jiffies")
             if ($0 !~ / pid=/ || $0 !~ driver) next
-            # A missing or unreadable process must never lower the total.
-            found = 0
-            for (i = 1; i <= NF && $i !~ /^command=/; i++) {
-                if ($i !~ /^vmrss_kb=/) continue
-                value = substr($i, length("vmrss_kb=") + 1)
-                if (value !~ /^[0-9]+$/ || value + 0 <= 0) invalid("driver RSS")
-                rss[sample] += value
-                found = 1
-            }
-            if (!found) invalid("missing driver RSS")
+            value = driver_rss($0)
+            if (!value) invalid("driver RSS")
+            rss[sample] += value
         }
         END {
             if (failed) exit 1

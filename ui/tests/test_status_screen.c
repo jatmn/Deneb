@@ -56,11 +56,7 @@ FIXTURE_ACTION(void assert_no_job_details(void),
 
 static unsigned flush_delay, slow_pages, slow_renders;
 
-static lv_obj_t *slow_create(void)
-{
-    lv_tick_inc(250);
-    return empty_page();
-}
+FIXTURE_READING(lv_obj_t *slow_create(void), lv_tick_inc(250), empty_page())
 
 /* The screen manager's warnings go to the log socket, not syslog(). */
 ssize_t __wrap_sendto(int fd STUB_UNUSED, const void *buf, size_t len, int flags,
@@ -110,18 +106,16 @@ FIXTURE_SEQUENCE(void show_language(lv_display_t *display, size_t i),
     AFTER_OK(locale_set(languages[i].code), screen_mgr_rebuild_stack()),
     tick(display))
 
-/* Keep the refresh and the public labels from the same frame together. */
-static void check_frame_labels(const char *state, const char *file)
+/* With no refresh the checks sample the frame produced by the last action. */
+static void expect_status(lv_display_t *refresh, const char *state, const char *file)
 {
+    if (refresh)
+        tick(refresh);
     if (state)
         assert_label(state_label, state);
     if (file)
         assert_label(file_label, file);
 }
-
-FIXTURE_SEQUENCE(void expect_status(lv_display_t *display, const char *state, const char *file), display,
-    tick(display),
-    check_frame_labels(state, file))
 
 static void expect_readings(lv_display_t *display, const char *state, const char *file,
                             const char *nozzle, const char *bed)
@@ -247,9 +241,8 @@ CHECKED_RESPONSE(int, backend_ack_file_refusal, (uint64_t id),
     id == UINT64_MAX && id == observed.file_refusal_id, acknowledgements++, ack_result)
 
 /* The text card of the refusal page: the reason, then the hint. */
-FIXTURE_READING(lv_obj_t *refusal_line(lv_obj_t *ack, int line),
-    lv_obj_t *card = child_at(lv_obj_get_parent(ack), 0),
-    row_item(card, 0, line))
+FIXTURE_PROBE(lv_obj_t *refusal_line(lv_obj_t *ack, int line),
+    row_item(child_at(lv_obj_get_parent(ack), 0), 0, line))
 
 FIXTURE_ACTION(void fault_kind(const char *key, const char *category), key && category,
     SAMPLE_TEXT(observed, error_key, key, error_category, category))
@@ -572,7 +565,7 @@ int main(void)
     assert(!unlink(DENEB_ACTIVITY_PATH));
     EXPECT_SCREEN(tick(display), lv_obj_is_hidden(remote_badge));
 #endif
-    check_frame_labels(WAIT_KEY, "status.no_file");
+    expect_status(NULL, WAIT_KEY, "status.no_file");
     assert_label(progress_label, "0%");
 #ifdef DENEB_STATUS_ONLY
     assert(!pause_resume_btn && !stop_btn);
@@ -690,7 +683,7 @@ int main(void)
     DRIVE_VALUE(observed.connected, false, tick(display));
     assert_no_job_details();
 #ifndef DENEB_STATUS_ONLY
-    check_frame_labels("status.lost", "status.unknown_job");
+    expect_status(NULL, "status.lost", "status.unknown_job");
     EXPECT_FLAG(lv_obj_is_hidden(cloud_badge), true, lv_obj_is_hidden(warning_btn));
     SAMPLE_FIELDS(observed, connected, true, is_printing, false);
     DRIVE_VALUE(observed.progress, 0, expect_status(display, "status.idle", "status.unknown_job"));
@@ -766,7 +759,7 @@ int main(void)
     AFTER_DELAY(observed.last_update_ms, 1, EXPECT_SCREEN(tick(display), !lv_obj_is_disabled(stop_btn)));
     /* The answer was given. Another try does not ask again. */
     EXPECT_CLICK_WITH(stop_btn, reply, BACKEND_STOP_QUEUE_UNCLEARED, stops == 2 && lv_obj_is_disabled(stop_btn));
-    check_frame_labels("print.stopping", "print.queue_uncleared");
+    expect_status(NULL, "print.stopping", "print.queue_uncleared");
 #endif
     DRIVE_TEXT(observed.current_req, "Abort", expect_status(display, "status.cooling", NULL));
     assert_no_job_details();
@@ -818,8 +811,7 @@ int main(void)
     observed = (printer_state_t){0};
     SAMPLE_PAIR(stopping, false, stops, 0);
     AFTER_OK(locale_set("nl"), screen_mgr_rebuild_stack());
-    assert_label(state_label, locale_get(WAIT_KEY));
-    assert_label(file_label, "Geen bestand geladen");
+    expect_status(NULL, locale_get(WAIT_KEY), "Geen bestand geladen");
     EXPECT_TICK_LABEL(display, state_label, locale_get(WAIT_KEY));
     DRIVE_VALUE(observed.connected, true, expect_status(display, "Inactief", "Geen bestand geladen"));
     assert_steady(display);

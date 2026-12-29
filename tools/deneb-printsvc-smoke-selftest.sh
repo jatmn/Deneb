@@ -368,6 +368,12 @@ for rss in '' vmrss_kb=0; do
 done
 reject_summary "$STOCK_SUMMARY" invalid_pcb_flag sed 's/pcb_id=4 pcb_id_valid=true/pcb_id=5 pcb_id_valid=tru/'
 
+reject_summary "$STOCK_SUMMARY" duplicate_pcb_flag sed '/ phase=firmware-proof /s/^/pcb_id_valid=false /'
+reject_summary "$STOCK_SUMMARY" conflicting_pcb sed '/ phase=firmware-proof /{p;s/pcb_id=4/pcb_id=5/;}'
+reject_summary "$STOCK_SUMMARY" duplicate_rss sed 's/vmrss_kb=12000/vmrss_kb=6000 vmrss_kb=6000/'
+reject_summary "$NATIVE_SUMMARY" trailing_rss sed '/vmrss_kb=3000 /s/$/ vmrss_kb=30000/'
+expect_failure compare_unreadable_evidence sh "$COMPARE" "$STOCK_SUMMARY" "$NATIVE_SUMMARY" "$TMP_DIR"
+
 # A malformed driver sample must not be counted as zero and pass the reduction gate.
 bad_rss="$TMP_DIR/bad-driver-rss.summary"
 sed 's/vmrss_kb=3000 /vmrss_kb=bad /' "$NATIVE_SUMMARY" >"$bad_rss"

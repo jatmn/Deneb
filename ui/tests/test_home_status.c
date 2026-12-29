@@ -78,7 +78,8 @@ int main(void)
     assert(left.y1 >= 52 && left.y2 < 76);
 
     /* Installed catalog captures stay synthetic on initial draw and reveal. */
-    SNAPSHOT_BEFORE(before, lookups, report = open(DF_STATUS_FILE, O_WRONLY | O_CREAT, 0600));
+    unsigned before = lookups;
+    report = open(DF_STATUS_FILE, O_WRONLY | O_CREAT, 0600);
     EXPECT_FLAG(report >= 0 && dprintf(report, "state=connected\n") > 0, true, !flock(report, LOCK_EX | LOCK_NB));
     screen_mgr_replace(&screen_home_example);
     EXPECT_AFTER(expect_link(false), label_reads(printer, "Studio west"));

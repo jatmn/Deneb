@@ -193,8 +193,8 @@ function check_all() {
     require(" snapshot=final", "final snapshot present")
     if (requires("--stock")) {
         require(" phase=stock-driver-process .*deneb_printsvc=0 .*print_service_py=1 .*rc=0", "stock driver process owns marlindriver route")
-        require("sample=initial pid=[0-9]+ .*command=\"?.*print_service[.]py", "initial stock print_service.py RSS sample present")
-        require("sample=final pid=[0-9]+ .*command=\"?.*print_service[.]py", "final stock print_service.py RSS sample present")
+        report(present("sample=initial pid=[0-9]+ .*command=\"?.*print_service[.]py") && !bad_rss["initial"], "initial stock print_service.py RSS sample present")
+        report(present("sample=final pid=[0-9]+ .*command=\"?.*print_service[.]py") && !bad_rss["final"], "final stock print_service.py RSS sample present")
         reject("sample=[^ ]+ .*command=\"?.*/usr/bin/deneb-printsvc", "stock summary has no native deneb-printsvc process samples")
     } else {
         require(" phase=route-initial .*rc=0 .*body=.*native_only_route:true", "initial native-only route query passed")
@@ -283,7 +283,8 @@ function check_all() {
         require(" phase=firmware-proof (.* )?rc=0( |$)", "firmware-proof API queries passed")
         require(" phase=firmware-proof .*firmware=[A-Za-z0-9_.:-]+", "firmware field captured")
         require(" phase=firmware-proof .*machine_type=[A-Za-z0-9_.:-]+", "machine type field captured")
-        require(" phase=firmware-proof .*pcb_id=([0-9]+|unknown) .*pcb_id_valid=(true|false|unknown)", "PCB metadata field captured")
+        report(present(" phase=firmware-proof .*pcb_id=([0-9]+|unknown) .*pcb_id_valid=(true|false|unknown)") && !bad_pcb,
+               "PCB metadata field captured")
         require(" phase=firmware-proof .*bed_current=" positive " .*bed_target=" nonnegative, "bed ambient/current temperature captured")
         require(" phase=firmware-proof .*nozzle_current=" positive " .*nozzle_target=" nonnegative, "nozzle ambient/current temperature captured")
         require(" phase=firmware-proof .*topcap_present=(true|false|unknown) .*topcap_current=([0-9]+([.][0-9]+)?|unknown)", "topcap telemetry field captured")
@@ -295,8 +296,8 @@ function check_all() {
         require("sample=initial pid=[0-9]+ .*vmrss_kb=", "initial process RSS sample present")
         require("sample=final pid=[0-9]+ .*vmrss_kb=", "final process RSS sample present")
         if (requires("--native")) {
-            require("sample=initial pid=[0-9]+ .*vmrss_kb=[1-9][0-9]* .*command=\"?.*deneb-printsvc", "initial native driver RSS sample present")
-            require("sample=final pid=[0-9]+ .*vmrss_kb=[1-9][0-9]* .*command=\"?.*deneb-printsvc", "final native driver RSS sample present")
+            report(present("sample=initial pid=[0-9]+ .*vmrss_kb=[1-9][0-9]* .*command=\"?.*deneb-printsvc") && !bad_rss["initial"], "initial native driver RSS sample present")
+            report(present("sample=final pid=[0-9]+ .*vmrss_kb=[1-9][0-9]* .*command=\"?.*deneb-printsvc") && !bad_rss["final"], "final native driver RSS sample present")
         }
         require(" phase=job-throughput .*bytes=[1-9][0-9]* .*elapsed_seconds=[1-9][0-9]* .*bytes_per_second=[1-9][0-9]* .*rc=0", "resource mode includes print throughput")
     }
@@ -349,15 +350,19 @@ function check_all() {
         }
     }
 }
-# Reject a partial driver sample even when another process supplied RSS.
-function check_driver(    i, value, found) {
-    for (i = 1; i <= NF && $i !~ /^command=/; i++) {
-        if ($i !~ /^vmrss_kb=/) continue
-        value = substr($i, length("vmrss_kb=") + 1)
+# The recorder quotes the final command. Arguments inside those quotes
+# are not samples. Reject duplicate counters and ambiguous trailing fields.
+function driver_rss(line,    fields, n, i, value) {
+    sub(/[[:space:]]command="[^"]*"[[:space:]]*$/, "", line)
+    if (line ~ /(^|[[:space:]])command=("|.*[[:space:]]vmrss_kb=)/) return 0
+    n = split(line, fields)
+    for (i = 1; i <= n; i++) {
+        if (fields[i] !~ /^vmrss_kb=/) continue
+        if (value) return 0
+        value = substr(fields[i], length("vmrss_kb=") + 1)
         if (value !~ /^[0-9]+$/ || value + 0 <= 0) return 0
-        found = 1
     }
-    return found
+    return value + 0
 }
 BEGIN {
     n = split(options, args)
@@ -372,13 +377,24 @@ BEGIN {
 }
 { sub(/\r$/, "") }
 resources_requested && /(^| )sample=(initial|final) / && / pid=/ && $0 ~ driver {
-    if (!check_driver()) bad_rss = 1
+    if (!driver_rss($0)) bad_rss[$0 ~ /(^| )sample=initial / ? "initial" : "final"] = 1
 }
 (stock || requires("--firmware-proof")) && / phase=firmware-proof / {
-    if (!/ pcb_id=([0-9]+|unknown)( |$)/ || !/ pcb_id_valid=(true|false|unknown)( |$)/ ||
-        (/ pcb_id=unknown / && / pcb_id_valid=true( |$)/) ||
-        /[[:space:]]pcb_id=.*[[:space:]]pcb_id=/ || /[[:space:]]pcb_id_valid=.*[[:space:]]pcb_id_valid=/)
-        bad_pcb = 1
+    pcb = valid = ""
+    for (i = 1; i <= NF; i++) {
+        if ($i ~ /^pcb_id=/) {
+            if (pcb) bad_pcb = 1
+            pcb = $i
+        }
+        if ($i ~ /^pcb_id_valid=/) {
+            if (valid) bad_pcb = 1
+            valid = $i
+        }
+    }
+    if (pcb !~ /^pcb_id=([0-9]+|unknown)$/ || valid !~ /^pcb_id_valid=(true|false|unknown)$/ ||
+        (pcb == "pcb_id=unknown" && valid == "pcb_id_valid=true") ||
+        (board && board != (pcb OFS valid))) bad_pcb = 1
+    board = pcb OFS valid
 }
 {
     for (pattern in pending) {
@@ -391,8 +407,7 @@ resources_requested && /(^| )sample=(initial|final) / && / pid=/ && $0 ~ driver 
 END {
     reporting = 1
     check_all()
-    if (bad_rss) report(0, "driver RSS missing or not positive")
-    if (bad_pcb) report(0, "invalid firmware-proof PCB metadata")
+    if (bad_pcb && !requires("--firmware-proof")) report(0, "invalid firmware-proof PCB metadata")
     if (failures) {
         fflush()
         print failures " verification failure(s)" > "/dev/stderr"

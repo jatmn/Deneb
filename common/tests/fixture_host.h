@@ -85,22 +85,20 @@ FIXTURE_MEASUREMENT(inline double fixture_sample(void),
     }
 
 /* Record callbacks only after their argument and state checks have passed. */
-#define STUB_CALLBACK(name, parameters, check, record) \
-    CHECK_STUB_TYPE(void, name, parameters); \
-    void name parameters { \
-        CHECK_FIXTURE((check), #name, #check); \
+#define GUARDED_STUB(type, name, parameters, guard, record, finish) \
+    CHECK_STUB_TYPE(type, name, parameters); \
+    type name parameters { \
+        guard; \
         record; \
+        finish; \
     }
+#define STUB_CALLBACK(name, parameters, check, record) \
+    GUARDED_STUB(void, name, parameters, CHECK_FIXTURE((check), #name, #check), record, return)
 
 /* As with STUB_CALLBACK, reject an unexpected call before recording
  * anything. The reply can depend on the updated fixture state. */
 #define CHECKED_RESPONSE(type, name, parameters, check, record, reply) \
-    CHECK_STUB_TYPE(type, name, parameters); \
-    type name parameters { \
-        CHECK_FIXTURE((check), #name, #check); \
-        record; \
-        return (reply); \
-    }
+    GUARDED_STUB(type, name, parameters, CHECK_FIXTURE((check), #name, #check), record, return (reply))
 
 /* The amount and destination can have different signedness. */
 #define ADVANCE_THEN(field, amount, event) do { \
@@ -110,12 +108,18 @@ FIXTURE_MEASUREMENT(inline double fixture_sample(void),
     event; \
 } while (0)
 
+/* A conditional fixture step evaluates its guard once, before either action. */
+#define STEP_WHEN(condition, ...) do { \
+    if (condition) { \
+        __VA_ARGS__; \
+    } \
+} while (0)
+#define PAIR_WHEN(condition, first, ...) STEP_WHEN(condition, first; __VA_ARGS__)
+
 /* Keep the overflow check on conditional packet counts and clock steps.
  * Only evaluate the destination and delta on the matching event. */
-#define ADVANCE_WHEN(condition, field, amount) do { \
-    if (condition) \
-        ADVANCE_THEN(field, amount, (void)0); \
-} while (0)
+#define ADVANCE_WHEN(condition, field, amount) \
+    STEP_WHEN(condition, ADVANCE_THEN(field, amount, (void)0))
 
 /* Keep the event count exact even when the stored counter is narrow.
  * For single-writer fixtures only. Leave rollover scenarios explicit. */
@@ -131,11 +135,9 @@ FIXTURE_MEASUREMENT(inline double fixture_sample(void),
 /* Model resource exhaustion without creating a worker. POSIX thread
  * creation reports the error directly, without going through errno. */
 #define FAIL_WORKER_START_WHEN(condition) \
-    WRAP_HOST_CALL(int, pthread_create, pthread_t *thread, const pthread_attr_t *attr, \
-                   void *(*start)(void *), void *arg) \
-    { \
-        return (condition) ? EAGAIN : __real_pthread_create(thread, attr, start, arg); \
-    }
+    WRAP_RESPONSE(int, pthread_create, (pthread_t *thread, const pthread_attr_t *attr, \
+                                       void *(*start)(void *), void *arg), \
+                  (condition) ? EAGAIN : __real_pthread_create(thread, attr, start, arg))
 
 /* A simulated clock read returns zero, with the subsecond part in ns. */
 static inline int reply_clock_ms(struct timespec *out, int64_t ms)
@@ -158,27 +160,19 @@ static inline int reply_clock_ms(struct timespec *out, int64_t ms)
 
 /* Only evaluate diagnostic arguments on failure. Include the caller even
  * when the same malformed input could be accepted in several scenarios. */
-#define FAIL_FIXTURE_IF(fault, format, ...) do { \
-    if (fault) { \
-        fprintf(stderr, "%s:%d: %s: " format, __FILE__, __LINE__, __func__, __VA_ARGS__); \
-        abort(); \
-    } \
-} while (0)
+#define FAIL_FIXTURE_IF(fault, format, ...) \
+    PAIR_WHEN(fault, \
+        fprintf(stderr, "%s:%d: %s: " format, __FILE__, __LINE__, __func__, __VA_ARGS__), \
+        abort())
 
 /* Catalog and preview checks collect errors so that a single bad file
  * reports each independent mismatch. Keep formatting lazy on success. */
-#define COUNT_FAULT_IF(count, failed, ...) do { \
-    if (failed) { \
-        fprintf(stderr, __VA_ARGS__); \
-        ++(count); \
-    } \
-} while (0)
+#define COUNT_FAULT_IF(count, failed, ...) \
+    PAIR_WHEN(failed, fprintf(stderr, __VA_ARGS__), ++(count))
 
 /* Include the selected branch in failures without evaluating it again. */
-#define EXPECT_WHEN(condition, check) do { \
-    if (condition) \
-        assert((check) && "when " #condition); \
-} while (0)
+#define EXPECT_WHEN(condition, check) \
+    STEP_WHEN(condition, assert((check) && "when " #condition))
 
 /* Include the actual branch in failures. Only evaluate the selected
  * check, which may consume a resource or inspect errno from the probe. */
@@ -268,10 +262,7 @@ static inline int reply_clock_ms(struct timespec *out, int64_t ms)
 
 /* Let the peer release the gate. A checked wait tests the intermediate
  * state or deadline before each sleep, including the first. */
-#define SLEEP_WHILE(pending, usec) do { \
-    while (pending) \
-        usleep(usec); \
-} while (0)
+#define SLEEP_WHILE(pending, usec) CHECK_DURING_WAIT(pending, usec, true)
 #define CHECK_DURING_WAIT(pending, usec, check) do { \
     while (pending) { \
         assert((check) && "while " #pending); \
@@ -315,19 +306,13 @@ static inline int reply_clock_ms(struct timespec *out, int64_t ms)
 
 /* A conditional simulated input has to fit its destination just as an
  * unconditional one does. Read the sample only on the selected path. */
-#define SAMPLE_WHEN(condition, field, value) do { \
-    if (condition) \
-        CHECK_SAMPLE(field, value, "case " #condition); \
-} while (0)
+#define SAMPLE_WHEN(condition, field, value) \
+    STEP_WHEN(condition, CHECK_SAMPLE(field, value, "case " #condition))
 
 /* One-shot injections clear the trigger before invoking the callback.
  * Keep the original branch name in diagnostics even after that change. */
-#define DRIVE_WHEN(condition, field, value, event) do { \
-    if (condition) { \
-        CHECK_SAMPLE(field, value, "when " #condition ", before " #event); \
-        event; \
-    } \
-} while (0)
+#define DRIVE_WHEN(condition, field, value, event) \
+    PAIR_WHEN(condition, CHECK_SAMPLE(field, value, "when " #condition ", before " #event), event)
 
 #define DRIVE_VALUE(field, value, event) do { \
     CHECK_SAMPLE(field, value, #event); \
@@ -436,24 +421,19 @@ static inline int reply_clock_ms(struct timespec *out, int64_t ms)
 #define EXPECT_POSITIVE(call, effect) EXPECT_RETURN((call), >, 0, (effect))
 #define EXPECT_NONZERO(call, effect) EXPECT_RETURN((call), !=, 0, (effect))
 
-#define CHECK_RETURN(call, op, expected) CHECK_RETURN_OF(call, op, expected, #call)
-#define CHECK_RETURN_OF(call, op, expected, name) do { \
+/* Inspect the effect only after the call succeeds. A failed comparison
+ * and a missing effect both need the original call and its actual result. */
+#define CHECK_RETURN(call, op, expected) CHECK_RETURN_OF(call, op, expected, #call, NULL)
+#define EXPECT_RETURN(call, op, expected, effect) \
+    CHECK_RETURN_OF(call, op, expected, #call, ((effect) ? NULL : #effect))
+#define CHECK_RETURN_OF(call, op, expected, name, missing_effect) do { \
     const long long fixture_result = (call); \
     const long long fixture_expected = (expected); \
-    if (!(fixture_result op fixture_expected)) \
+    const char *missing_ = fixture_result op fixture_expected ? (missing_effect) : #op " " #expected; \
+    if (missing_) \
         fprintf(stderr, "%s:%d: %s: %s returned %lld, expected %s\n", \
-                __FILE__, __LINE__, __func__, name, fixture_result, #op " " #expected); \
-    assert(fixture_result op fixture_expected); \
-} while (0)
-
-#define EXPECT_RETURN(call, op, expected, effect) do { \
-    const long long observed_return_ = (call); \
-    CHECK_RETURN_OF(observed_return_, op, expected, #call); \
-    const bool fixture_effect = !!(effect); \
-    if (!fixture_effect) \
-        fprintf(stderr, "%s:%d: %s: %s returned %lld, expected %s\n", \
-                __FILE__, __LINE__, __func__, #call, observed_return_, #effect); \
-    assert(fixture_effect); \
+                __FILE__, __LINE__, __func__, name, fixture_result, missing_); \
+    assert(!missing_); \
 } while (0)
 
 /* Report the observed flag when a related field disagrees. */
@@ -500,18 +480,10 @@ static inline int reply_clock_ms(struct timespec *out, int64_t ms)
 
 /* Report which conditional step failed, even for repeated setup or
  * cleanup actions. Keep the condition, check and action single-shot. */
-#define REQUIRE_BEFORE_IF(condition, check, step) do { \
-    if (condition) { \
-        CHECK_FIXTURE((check), "when " #condition ", before " #step, #check); \
-        step; \
-    } \
-} while (0)
-#define EXPECT_AFTER_IF(condition, action, effect) do { \
-    if (condition) { \
-        action; \
-        CHECK_FIXTURE((effect), "when " #condition ", after " #action, #effect); \
-    } \
-} while (0)
+#define REQUIRE_BEFORE_IF(condition, check, step) \
+    PAIR_WHEN(condition, CHECK_FIXTURE((check), "when " #condition ", before " #step, #check), step)
+#define EXPECT_AFTER_IF(condition, action, effect) \
+    PAIR_WHEN(condition, action, CHECK_FIXTURE((effect), "when " #condition ", after " #action, #effect))
 
 /* Preserve the return value for failures in setup and command admission. */
 #define AFTER_OK(call, step) do { \
@@ -581,14 +553,12 @@ FIXTURE_READING(inline bool fixture_at(const struct stat *opened, const char *pa
 
 /* A failed lookup must stop the test before a metadata check can read
  * the record. Keep calls here at the use site for tests overriding stat. */
-#define EXPECT_PATH_INFO(path, info, check) do { \
+#define EXPECT_METADATA(lookup, source, info, check) do { \
     struct stat info; \
-    EXPECT_RESULT(stat((path), &(info)), 0, check); \
+    EXPECT_RESULT(lookup((source), &(info)), 0, check); \
 } while (0)
-#define EXPECT_FD_INFO(fd, info, check) do { \
-    struct stat info; \
-    EXPECT_RESULT(fstat((fd), &(info)), 0, check); \
-} while (0)
+#define EXPECT_PATH_INFO(path, info, check) EXPECT_METADATA(stat, path, info, check)
+#define EXPECT_FD_INFO(fd, info, check) EXPECT_METADATA(fstat, fd, info, check)
 
 /* A truncated path, command or expected reply would exercise the wrong case. */
 static inline char * __attribute__((format(printf, 3, 4)))
@@ -688,8 +658,7 @@ static inline void prepend_tools(const char *dir, const char *path)
 /* Paths are stable names, resolved in order. A return to the parent
  * changes where subsequent entries are removed. Stop at the first error. */
 #define CLEAN_PATHS(...) do { \
-    const struct { int (*act)(const char *); const char *path; } paths_[] = {__VA_ARGS__}; \
-    for (size_t i_ = 0; i_ < sizeof(paths_) / sizeof(*paths_); ++i_) { \
+    FOR_FIXTURE_ROWS(i_, paths_, (const struct { int (*act)(const char *); const char *path; }), __VA_ARGS__) { \
         FAIL_FIXTURE_IF(paths_[i_].act(paths_[i_].path) != 0, \
                         "cleanup step %zu (%s) failed: %s\n", i_, paths_[i_].path, strerror(errno)); \
     } \
@@ -741,19 +710,13 @@ FIXTURE_READING(inline int fail_syscall(int error),
 
 /* The match can count calls or inspect a descriptor. Resolve it once,
  * before evaluating the error for the chosen device. */
-#define FAIL_SYSCALL_WHEN(match, error) do { \
-    if (match) \
-        return fail_syscall(error); \
-} while (0)
+#define FAIL_SYSCALL_WHEN(match, error) \
+    STEP_WHEN(match, return fail_syscall(error))
 
 /* A one-shot fault stays armed through unrelated calls. Consume it before
  * setting errno, and never inspect the match while the fault is disarmed. */
-#define FAIL_ONCE_WHEN(armed, match, error) do { \
-    if ((armed) && (match)) { \
-        (armed) = false; \
-        return fail_syscall(error); \
-    } \
-} while (0)
+#define FAIL_ONCE_WHEN(armed, match, error) \
+    PAIR_WHEN((armed) && (match), (armed) = false, return fail_syscall(error))
 
 /* Keep the flags, permissions and choice of open function at the call site. */
 #define checked_fd(operation) fixture_descriptor((operation), #operation, __FILE__, __LINE__)

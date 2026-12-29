@@ -425,7 +425,8 @@ async function run() {
     context.Deneb.api.get = get;
 
     const file = {name: 'fixture.txt', size: 10, arrayBuffer: async () => Buffer.from('test model')};
-    function checkStopped(message, sent) {
+    function checkStopped(message, sent, event) {
+        if (event) event();
         assert.equal(transfers.length, sent);
         expectFields(client, {transfer: null, lastResult: message});
         assert.equal(field('upload-result').textContent, message);
@@ -518,9 +519,7 @@ async function run() {
         const signal = expectSettled(await started, () => field('upload-cancel').disabled, false);
         assert.equal(field('upload-result').textContent, 'web.upload.preparing');
         assert.equal(field('upload-bytes').textContent, '');
-        if (timeout) advance(30000);
-        else client.cancel();
-        checkStopped('web.upload.not_sent', 0);
+        checkStopped('web.upload.not_sent', 0, () => timeout ? advance(30000) : client.cancel());
         assert.ok(signal.aborted);
         await finish(pendingUpload, reservation.resolve, {key: 'f'.repeat(32)});
         expectNotSent();
@@ -542,8 +541,7 @@ async function run() {
     assert.equal(said.length - announced, 0);
     // A cancel during the transfer says so. The printer deletes the partial
     // body, but one that arrived just before the cancel may still start.
-    client.cancel();
-    checkStopped('web.upload.cancelled', 1);
+    checkStopped('web.upload.cancelled', 1, () => client.cancel());
     assert.equal(field('upload-bytes').textContent, '');
     transfers[0].reply(201, {uuid: 'late'});
     file.name = 'fixture.gcode';
@@ -551,8 +549,7 @@ async function run() {
     transfers[1].upload.onload();
     expectNow(() => client.cancel(), () => field('upload-cancel').disabled && client.transfer);
     assert.equal(field('upload-result').textContent, 'web.upload.waiting');
-    transfers[1].reply(507);
-    checkStopped('web.upload.space', 2);
+    checkStopped('web.upload.space', 2, () => transfers[1].reply(507));
     expectSettled(await client.upload(), () => uploadKey(2), first);
     assert.ok(!transfers[2].timeout);
     for (let i = 1; i <= 6; i++) {
@@ -571,8 +568,7 @@ async function run() {
     assert.notEqual(uploadKey(4), first);
     advance(29000);
     transfers[4].upload.onprogress({lengthComputable: false, loaded: 0});
-    advance(1000);
-    checkStopped('web.upload.unknown', 5);
+    checkStopped('web.upload.unknown', 5, () => advance(1000));
     // The printer refused the declared size before publishing this upload.
     expectSettled(await client.upload(), () => uploadKey(5), uploadKey(4));
     expectNow(() => transfers[5].reply(422), () => field('upload-result').textContent, 'web.files.bounds_outside');

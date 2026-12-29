@@ -385,8 +385,7 @@ int main(void)
     test_touch_fd = pfd[0];
     for (int i = 0; i < 5; ++i) {
         CHECK_THEN(write(pfd[1], "t", 1) == 1, reset_fixture(5000, 6000, LV_NO_TIMER_READY, 0));
-        first_frame_ms = i == 3 ? 5000 : 0;
-        SAMPLE_FIELDS(panel, connected, i != 0, has_error, i == 1);
+        DRIVE_VALUE(first_frame_ms, i == 3 ? 5000 : 0, SAMPLE_FIELDS(panel, connected, i != 0, has_error, i == 1));
         DRIVE_PAIR(notice_waiting, i == 2, startup_sound, true, EXPECT_LOOP(chimes == (i == 4)));
     }
     assert(!startup_sound);

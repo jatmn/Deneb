@@ -32,11 +32,8 @@ static bool notify_release;
 /* Observe completion without changing the daemon's detached thread or
  * its bounded shutdown. Only one writer may be started at a time. */
 static void *(*writer_entry)(void *);
-static void *watch_writer(void *arg)
-{
-    void *result = writer_entry(arg);
-    return FIXTURE_REPLY(!sem_post(&writer_done), result);
-}
+FIXTURE_READING(void *watch_writer(void *arg), void *result = writer_entry(arg),
+    FIXTURE_REPLY(!sem_post(&writer_done), result))
 
 INTERCEPT_CALL(int, pthread_create, (pthread_t *id, const pthread_attr_t *attr,
                void *(*entry)(void *), void *arg),
@@ -120,8 +117,7 @@ INTERCEPT_CALL(int, renameat2, (int from, const char *old, int to, const char *n
                (from, old, to, name, flags),
     assert(from == to && flags == RENAME_NOREPLACE);
     if (occupy_backup && !strcmp(name, DENEB_SD_LOG_NAME DENEB_DIAG_PREVIOUS_SUFFIX)) {
-        occupy_backup = false;
-        put_text(PREVIOUS, "wx", "private\n");
+        DRIVE_VALUE(occupy_backup, false, put_text(PREVIOUS, "wx", "private\n"));
     }
     FAIL_SYSCALL_WHEN(fail_move && !--fail_move, EIO))
 
@@ -238,8 +234,7 @@ static void session_tests(void)
      * probe readback. A failed directory sync must leave the live file. */
     int dir = hold_exclusive(open(LOGS, O_RDONLY | O_DIRECTORY));
     deneb_diag_event_t event = { .text = "event=log_open component=deneb-printsvc\n" };
-    event.length = strlen(event.text);
-    SAMPLE_PAIR(syncs, 0, fail_sync, 2);
+    DRIVE_VALUE(event.length, strlen(event.text), SAMPLE_PAIR(syncs, 0, fail_sync, 2));
     EXPECT_RESULT(deneb_diagnostics_write_sd_record(dir, &event, false), DENEB_SD_LOG_UNCONFIRMED, syncs == 2);
     assert(contains(CURRENT, "event=log_open"));
     EXPECT_AFTER(fail_sync = syncs = 0, !deneb_diagnostics_write_sd_record(dir, &event, false) && !syncs);
@@ -333,12 +328,11 @@ int deneb_printsvc_ipc_run(deneb_print_service_t *svc, const volatile sig_atomic
     return FIXTURE_REPLY(!raise(SIGTERM) && *stop && deneb_sd_log_running(), 0);
 }
 
-static void check_blocked_start(char **argv)
-{
-    unsigned before = status_runs, opens = motion_opens;
+FIXTURE_SEQUENCE(void check_blocked_start(char **argv), argv && argv[0],
+    unsigned before = status_runs,
+    unsigned opens = motion_opens;
     assert(service_main(1, argv) == -1 && !deneb_sd_log_running());
-    assert(motion_opens == opens && status_runs == before + 1 && receipt_checks == status_runs);
-}
+    assert(motion_opens == opens && status_runs == before + 1 && receipt_checks == status_runs))
 
 static void service_shutdown(void)
 {
@@ -435,7 +429,8 @@ static void queue_recovery(void)
     EXPECT_AFTER(fail_queue = true, deneb_diagnostics_log_open(NULL) < 0);
     deneb_diagnostics_log_close();
     fail_queue = false;
-    SNAPSHOT_BEFORE(before_retry, starts, test_time += 120);
+    unsigned before_retry = starts;
+    test_time += 120;
     EXPECT_AFTER(deneb_diagnostics_log_status(&status, 0), !deneb_sd_log_running() && starts == before_retry);
     test_time = 0;
 }
@@ -466,7 +461,8 @@ static void receiver_recovery(void)
 
 static void change_approval(bool first_use)
 {
-    SNAPSHOT_BEFORE(before, acquired, EXPECT_WHEN(first_use, !unlink("approval")));
+    int before = acquired;
+    EXPECT_WHEN(first_use, !unlink("approval"));
     DRIVE_VALUE(notify_release, true, EXPECT_RESULT(pthread_mutex_lock(&gate), 0, !deneb_diagnostics_log_open(NULL)));
     deneb_diag_event_t old = {.text = "previous job\n", .length = 13};
     deneb_sd_log_enqueue(&old);
@@ -481,7 +477,8 @@ static void stalled_shutdown(void)
 {
     /* The writer cannot finish log_open until after close returns. It
      * still owns its queue and must drain it before a new writer starts. */
-    SNAPSHOT_BEFORE(before, acquired, EXPECT_RESULT(pthread_mutex_lock(&gate), 0, !deneb_diagnostics_log_open(NULL)));
+    int before = acquired;
+    EXPECT_RESULT(pthread_mutex_lock(&gate), 0, !deneb_diagnostics_log_open(NULL));
     /* Count the requested sleep budget while the writer is pinned. */
     EXPECT_AFTER(WITH_OVERRIDE(measure_drain, true, false, deneb_diagnostics_log_close()), drain_ns == 200000000);
     EXPECT_RESULT(deneb_sd_log_running(), 0, deneb_diagnostics_log_open(NULL) == -1);
@@ -492,15 +489,11 @@ static void stalled_shutdown(void)
     CHECK_AND_UNLINK(CURRENT, contains(CURRENT, "event=log_close"));
 }
 
-static bool attempt(void)
-{
-    deneb_status_t status = {0};
-    EXPECT_AFTER(strcpy(status.req, "idle"), deneb_diagnostics_log_open(NULL) == 0);
-    deneb_diagnostics_log_status(&status, 1);
+FIXTURE_MEASUREMENT(bool attempt(void), deneb_status_t status = {.req = "idle"},
+    AFTER_OK(deneb_diagnostics_log_open(NULL), deneb_diagnostics_log_status(&status, 1));
     finish_writer();
-    struct stat st;
-    return !lstat(CURRENT, &st) && S_ISREG(st.st_mode) && contains(CURRENT, "event=status");
-}
+    struct stat st,
+    !lstat(CURRENT, &st) && S_ISREG(st.st_mode) && contains(CURRENT, "event=status"))
 
 /* From the service's own records on the card to the summary that leaves
  * the printer. */

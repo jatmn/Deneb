@@ -251,8 +251,7 @@ static void controller_run(void)
             answer('r', sequence);
             continue;
         }
-        c.expected = (uint8_t)((sequence + 1) % 255);
-        execute(line, report, sizeof(report));
+        DRIVE_VALUE(c.expected, (uint8_t)((sequence + 1) % 255), execute(line, report, sizeof(report)));
         /* An ACK already checks the link when the command has no report. */
         if (*report || c.received == c.lose_reply)
             controller_report(c.fd, report);
@@ -738,7 +737,8 @@ static void check_fault(int job_lines)
     assert(svc.status.state == DENEB_PRINT_STATE_ERROR);
     if (c.fd >= 0) {
         /* The stop goes out even if the open command never got a reply. */
-        SNAPSHOT_BEFORE(moves, c.move_count, c.lose_reply = c.lose_command = 0);
+        int moves = c.move_count;
+        c.lose_reply = c.lose_command = 0;
         EXPECT_AFTER(RUN_STEPS(20, step(NORMAL)), c.shutdown == 3 && c.move_count == moves);
         assert(c.stop_count == 1 && c.nozzle_target == 0 && c.bed_target == 0);
     }

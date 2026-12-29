@@ -122,7 +122,8 @@ static void stalled_writer(deneb_print_history_entry_t *job)
 
 static void replacement_retry(deneb_print_history_entry_t job)
 {
-    SNAPSHOT_BEFORE(before, writes, present = false);
+    int before = writes;
+    present = false;
     int original = queue_job(&job);
     EXPECT_AFTER(wait_writer(), !history_queue_approval_dropped());
     replace_receipt();
