@@ -21,7 +21,8 @@ static void connect_while_connected(void)
         assert(!fclose(fp));
     }
     if (!connect_phase && !strcmp(state, "state=connected\n")) {
-        EXPECT_AFTER(create_pair_request(), !unlink(DF_STATUS_FILE));
+        create_pair_request();
+        assert(!unlink(DF_STATUS_FILE));
         publish_request(connector_pub, "deneb/df-bridge/1", CONNECT_SERVICE "@execute|D1");
         connect_phase = 1;
     } else if (connect_phase == 1 && reported) {

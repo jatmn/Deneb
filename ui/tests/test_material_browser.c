@@ -316,6 +316,7 @@ static void test_full_catalog(void)
     for (;;) {
         FIXTURE_RESULT(material_page_t colors, browser_page(&b), colors.count && colors.count <= MATERIAL_PAGE_SIZE);
         for (unsigned i = 0; i < colors.count; ++i) {
+            assert(colors.rows[i] < b.count);
             const deneb_material_record_t *record = &b.entries[colors.rows[i]];
             const char *guid = fixture_text(64, "%08x-0000-0000-0000-000000000001", seen++);
             assert(!strcmp(record->guid, guid));
@@ -334,9 +335,9 @@ static void test_catalog_guid_limit(void)
     FILL_RECORD(guid, 'a', 64, '\0');
     AFTER_OK(mkdir("profiles", 0700), catalog_row(guid, 2, "Too long"));
     catalog_row(guid + 1, 1, "Fits");
-    char *response, expected[100];
+    char *response;
     FIXTURE_OUTPUT(size_t size, !deneb_material_catalog_build_response(NULL, 0, "profiles", &response, &size));
-    fixture_format(expected, "[{\"guid\":\"%s\",\"version\":1}]", guid + 1);
+    const char *expected = fixture_text(100, "[{\"guid\":\"%s\",\"version\":1}]", guid + 1);
     CHECK_THEN(size == strlen(expected) && !strcmp(response, expected), free(response));
     catalog_row(guid, 0, NULL);
     EXPECT_AFTER(catalog_row(guid + 1, 0, NULL), !rmdir("profiles"));
@@ -358,31 +359,39 @@ static void expect_material_save(const char *guid, const char *nozzle, bool comm
     EXPECT_AFTER(EXPECT_FILE_TEXT("uci.log", 256, expected), !unlink("uci.log"));
 }
 
+/* The save faults capture the staging directory. The picker supplies a prior selection. */
+static const char material_uci[] =
+    "#!/bin/sh\nset -eu\n"
+    "test \"$1\" = -q\n"
+    "if [ \"$2\" = show ]; then\n"
+    "    test \"$#:$3\" = 3:deneb.system\n"
+    "    if [ -e stall-show ]; then exec /bin/sleep 20; fi\n"
+    "    test ! -e unreadable; echo \"$3=system\"\n"
+    "    if [ -e long-show ]; then head -c 100000 /dev/zero || :; fi\n"
+    "    [ ! -f selected ] || echo \"$3.material_guid='$(/bin/cat selected)'\"\n"
+    "    [ ! -s held ] || echo \"$3.nozzle_material_guid='$(/bin/cat held)'\"\n"
+    "    exit 0\n"
+    "fi\n"
+    "[ \"$#\" = 5 ] && [ -d \"$3\" ] || exit 2\n"
+    "printf '%s %s %s\\n' \"$2\" \"$4\" \"$5\" >> uci.log\n"
+    "case \"$2:$4\" in\n"
+    "  -P:set)\n"
+    "    case \"$5\" in *.material_guid=*) test ! -e \"$3/deneb\" ;; esac\n"
+    "    [ -e selected ] || echo \"$3\" > last_dir\n"
+    "    echo \"$5\" >> \"$3/deneb\"\n"
+    "    if [ -e stall-set ]; then exec /bin/sleep 20; fi ;;\n"
+    "  -p:commit) test \"$5\" = deneb\n"
+    "    test -s \"$3/deneb\"\n"
+    "    if [ -f lose-card ]; then : > card-lost; fi\n"
+    "    if [ -e stall-commit ]; then exec /bin/sleep 20; fi ;;\n"
+    "  *) exit 2 ;;\n"
+    "esac\n"
+    "test ! -f \"fail-$4\"\n";
+
 static void test_material_save(const material_browser_t *b, const deneb_material_record_t *entry)
 {
     deneb_material_guid_t selected = DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID;
-    install_uci(
-          "#!/bin/sh\nset -eu\n"
-          "if [ \"$2\" = show ]; then\n"
-          "    if [ -e stall-show ]; then exec /bin/sleep 20; fi\n"
-          "    test ! -e unreadable; echo \"$3=system\"\n"
-          "    if [ -e long-show ]; then head -c 100000 /dev/zero || :; fi\n"
-          "    exit 0\n"
-          "fi\n"
-          "[ \"$#\" = 5 ] && [ \"$1\" = -q ] && [ -d \"$3\" ] || exit 2\n"
-          "printf '%s %s %s\\n' \"$2\" \"$4\" \"$5\" >> uci.log\n"
-          "case \"$2:$4\" in\n"
-          "  -P:set)\n"
-          "    case \"$5\" in *.material_guid=*) test ! -e \"$3/deneb\" ;; esac\n"
-          "    echo \"$3\" > last_dir\n"
-          "    echo \"$5\" >> \"$3/deneb\"\n"
-          "    if [ -e stall-set ]; then exec /bin/sleep 20; fi ;;\n"
-          "  -p:commit) test -s \"$3/deneb\"\n"
-          "    if [ -f lose-card ]; then : > card-lost; fi\n"
-          "    if [ -e stall-commit ]; then exec /bin/sleep 20; fi ;;\n"
-          "  *) exit 2 ;;\n"
-          "esac\n"
-          "test ! -f \"fail-$4\"\n");
+    install_uci(material_uci);
     EXPECT_AFTER(use_path(true), !strcmp(browser_save_error_key(MATERIAL_UNAVAILABLE), "storage.unavailable"));
     assert(!strcmp(browser_save_error_key(MATERIAL_STALE), "material.changed"));
     assert(!strcmp(browser_save_error_key(-1), "settings.save_failed"));
@@ -454,7 +463,8 @@ static void label_row(unsigned n, const char *brand, const char *type, const cha
 /* Every row at the current level, across all pages. A row is never blank,
  * a page never exceeds its bound and rows keep the catalog order. */
 enum { MAX_ROWS = 64 };
-static unsigned list_rows(material_browser_t *b, const char **text, unsigned *index)
+typedef struct { const char *text; unsigned index; } listed_row_t;
+static unsigned list_rows(material_browser_t *b, listed_row_t rows[MAX_ROWS])
 {
     unsigned n = 0;
     material_page_t page;
@@ -463,9 +473,10 @@ static unsigned list_rows(material_browser_t *b, const char **text, unsigned *in
         EXPECT_AFTER(page = browser_page(b), page.count <= MATERIAL_PAGE_SIZE);
         assert(page.count == MATERIAL_PAGE_SIZE || b->page[b->depth] + 1 >= page.pages);
         for (unsigned i = 0; i < page.count; ++i) {
-            const char *row = browser_row(b, page.rows[i]);
-            CHECK_THEN(n < MAX_ROWS && row && *row && (!n || page.rows[i] > index[n - 1]), index[n] = page.rows[i]);
-            text[n++] = row;
+            unsigned index = page.rows[i];
+            assert(n < MAX_ROWS && index < b->count && (!n || index > rows[n - 1].index));
+            rows[n] = (listed_row_t){browser_row(b, index), index};
+            CHECK_THEN(rows[n].text && *rows[n].text, ++n);
         }
     } while (++b->page[b->depth] < page.pages);
     DRIVE_VALUE(b->page[b->depth], 0, return n);
@@ -474,16 +485,15 @@ static unsigned list_rows(material_browser_t *b, const char **text, unsigned *in
 /* Open a brand or type row; return the index of a color row. */
 static unsigned open_row(material_browser_t *b, const char *name, unsigned occurrence)
 {
-    const char *text[MAX_ROWS];
-    unsigned index[MAX_ROWS];
-    unsigned n = list_rows(b, text, index);
+    listed_row_t rows[MAX_ROWS];
+    unsigned n = list_rows(b, rows);
     for (unsigned i = 0; i < n; ++i) {
-        if (strcmp(text[i], name) || occurrence--)
+        if (strcmp(rows[i].text, name) || occurrence--)
             continue;
         if (b->depth == 2)
-            return index[i];
-        b->filter[b->depth++] = index[i];
-        DRIVE_VALUE(b->page[b->depth], 0, return index[i]);
+            return rows[i].index;
+        b->filter[b->depth++] = rows[i].index;
+        DRIVE_VALUE(b->page[b->depth], 0, return rows[i].index);
     }
     assert(!"row not found");
     return 0;
@@ -494,13 +504,12 @@ static void expect_rows(material_browser_t *b, const char *parent, unsigned coun
 {
     if (parent)
         open_row(b, parent, 0);
-    const char *text[MAX_ROWS];
-    unsigned index[MAX_ROWS];
-    unsigned n = list_rows(b, text, index);
+    listed_row_t rows[MAX_ROWS];
+    unsigned n = list_rows(b, rows);
     FAIL_FIXTURE_IF(n != count, "level %u: %u rows, expected %u\n", b->depth, n, count);
     for (unsigned i = 0; i < n; ++i)
-        FAIL_FIXTURE_IF(strcmp(text[i], expected[i]), "level %u row %u: %s, expected %s\n",
-                        b->depth, i, text[i], expected[i]);
+        FAIL_FIXTURE_IF(strcmp(rows[i].text, expected[i]), "level %u row %u: %s, expected %s\n",
+                        b->depth, i, rows[i].text, expected[i]);
 }
 
 static void up_to_brands(material_browser_t *b)
@@ -559,19 +568,7 @@ static void test_grouping_and_order(void)
     expect_rows(&b, "acme", 1, (const char *const[]){"PLA"});
 
     /* Save the second identical Blue through the existing selection path. */
-    install_uci(
-          "#!/bin/sh\nset -eu\n"
-          "if [ \"$2\" = show ]; then\n"
-          "  echo \"$3=system\"\n"
-          "  echo \"$3.material_guid='$(/bin/cat selected)'\"\n"
-          "  [ ! -s held ] || echo \"$3.nozzle_material_guid='$(/bin/cat held)'\"\n"
-          "  exit\nfi\n"
-          "printf '%s %s %s\\n' \"$2\" \"$4\" \"$5\" >> uci.log\n"
-          "case \"$2:$4\" in\n"
-          "  -P:set) echo \"$5\" >> \"$3/deneb\" ;;\n"
-          "  -p:commit) test -s \"$3/deneb\" ;;\n"
-          "  *) exit 2 ;;\n"
-          "esac\n");
+    install_uci(material_uci);
     deneb_material_guid_t selected = DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID;
     use_path(true);
     save_choice(&b, second, selected, false, DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID);
@@ -603,9 +600,8 @@ static void test_grouping_and_order(void)
 
 static void check_identity_record(const char *guid)
 {
-    char data[128];
-    read_fixture_text(fixture_text(100, "profiles/%s.json", guid), data, sizeof(data) - 1);
-    assert(!strcmp(data, fixture_text(128, "{\"guid\":\"%s\",\"version\":1}", guid)) && !leases);
+    EXPECT_FILE_TEXT(fixture_text(100, "profiles/%s.json", guid), 127, fixture_text(128, "{\"guid\":\"%s\",\"version\":1}", guid));
+    assert(!leases);
 }
 
 static void write_incomplete(unsigned number, char suffix, const char *name)
@@ -667,9 +663,8 @@ static void test_many_profiles(void)
     FIXTURE_RESULT(material_page_t page, browser_page(&b), page.pages == 3 && page.count == MATERIAL_PAGE_SIZE);
     EXPECT_INPUT(b.page[0], 2, page = browser_page(&b), page.count == 42 - 2 * MATERIAL_PAGE_SIZE);
     assert(!strcmp(browser_row(&b, page.rows[page.count - 1]), "Ultimaker"));
-    const char *text[MAX_ROWS];
-    FIXTURE_OUTPUT(unsigned index[MAX_ROWS], list_rows(&b, text, index) == 42);
-    EXPECT_RANGE(unsigned, i, 0, 40, !strcmp(text[i], fixture_text(16, "Brand%02u", i)));
+    FIXTURE_OUTPUT(listed_row_t rows[MAX_ROWS], list_rows(&b, rows) == 42);
+    EXPECT_RANGE(unsigned, i, 0, 40, !strcmp(rows[i].text, fixture_text(16, "Brand%02u", i)));
     expect_rows(&b, "Brand07", 2, (const char *const[]){"ABS", "PLA"});
     expect_rows(&b, "ABS", 2, (const char *const[]){"Color0", "Color1"});
     browser_clear(&b);
@@ -680,7 +675,7 @@ static void test_many_profiles(void)
     EXPECT_INPUT(catalog_peak, 0, browser_load(&b), b.limited && !b.low_memory && !b.unavailable && !leases);
     assert(b.count == deneb_print_profile_material_choice_count() + DENEB_MATERIAL_CARD_LIMIT);
     assert(catalog_peak == b.count * sizeof(*b.entries));
-    CHECK_THEN(list_rows(&b, text, index) <= 43, browser_clear(&b));
+    CHECK_THEN(list_rows(&b, rows) <= 43, browser_clear(&b));
     clear_profiles();
 }
 

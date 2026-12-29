@@ -5,8 +5,6 @@
  * works. */
 #define FAKE_EMPTY_QUEUE
 #include "fake_connect.h"
-#include "manual_request.h"
-#include "material_workflow.h"
 
 #include <setjmp.h>
 

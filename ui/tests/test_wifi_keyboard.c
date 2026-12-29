@@ -1,7 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-#include "../../common/tests/fixture_host.h"
-#include "wifi_keyboard.h"
 #include "lvgl_fixture.h"
+#include "wifi_keyboard.h"
 
 static void *editor;
 static lv_obj_t *field;

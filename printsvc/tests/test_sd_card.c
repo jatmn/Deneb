@@ -217,18 +217,15 @@ static int fixture_stat(int fd, struct stat *st)
 {
     int result = fstat(fd, st);
     struct stat data;
-    if (!result && fake_disk && S_ISREG(st->st_mode) &&
-        !stat(SD_DEVICE, &data) && st->st_ino == data.st_ino) {
+    if (!result && fake_disk && S_ISREG(st->st_mode) && fixture_at(st, SD_DEVICE)) {
         SAMPLE_FIELDS(*st, st_mode, S_IFBLK | 0600, st_rdev, makedev(179, 0));
         disk_fd = fd;
     }
-    if (!result && mounted && S_ISDIR(st->st_mode) &&
-        !stat(SD_DATA, &data) && st->st_ino == data.st_ino)
-        st->st_dev = mounted;
+    SAMPLE_WHEN(!result && mounted && S_ISDIR(st->st_mode) && fixture_at(st, SD_DATA), st->st_dev, mounted);
     const char *devices[] = {NULL, SD_DEVICE "p1", SD_DEVICE "p2"};
     const char *folders[] = {"", "/deneb-uploads", "/deneb-logs"};
     for (unsigned i = 1; !result && i <= 2; ++i) {
-        if (S_ISREG(st->st_mode) && !stat(devices[i], &data) && st->st_ino == data.st_ino) {
+        if (S_ISREG(st->st_mode) && fixture_at(st, devices[i])) {
             SAMPLE_FIELDS(*st, st_mode, S_IFBLK | 0600, st_rdev, makedev(179, wrong_device ? 9 : i));
         }
         if (S_ISDIR(st->st_mode) && !access(devices[i], F_OK)) {
@@ -294,17 +291,15 @@ static int fixture_SYS_move_mount(int from, const char *src, int to, const char 
     struct stat st, target;
     assert(!fstat(from, &st) && !fstat(to, &target));
     unsigned part = 0;
-    for (unsigned i = 1; i <= 2; ++i) {
-        struct stat volume;
-        SAMPLE_WHEN(!stat(volume_path[i], &volume) && st.st_ino == volume.st_ino, part, i);
-    }
+    for (unsigned i = 1; i <= 2; ++i)
+        SAMPLE_WHEN(fixture_at(&st, volume_path[i]), part, i);
     assert(part);
     if (mounted) {
         assert(mounted == makedev(179, 2) && part == 1 && !logs);
-        assert(!stat(SD_DATA "/deneb-logs", &st) && st.st_ino == target.st_ino);
+        assert(fixture_at(&target, SD_DATA "/deneb-logs"));
         CHECK_THEN(!rename(volume_path[1], SD_DATA "/deneb-logs"), logs = makedev(179, 1));
     } else {
-        assert(!stat(SD_DATA, &st) && st.st_ino == target.st_ino);
+        assert(fixture_at(&target, SD_DATA));
         AFTER_OK(rename(volume_path[part], SD_DATA), mounted = makedev(179, part));
     }
     return 0;
@@ -326,8 +321,7 @@ static int fixture_SYS_umount2(const char *path, int flags)
 static int fixture_current(int fd, const char *name, struct stat *st, int flags)
 {
     int result = fstatat(fd, name, st, flags);
-    struct stat root;
-    SAMPLE_WHEN(!result && mounted && !stat(SD_DATA, &root) && root.st_ino == st->st_ino, st->st_dev, mounted);
+    SAMPLE_WHEN(!result && mounted && fixture_at(st, SD_DATA), st->st_dev, mounted);
     return result;
 }
 
@@ -1154,9 +1148,8 @@ static uint64_t data_mount = 100;
 
 static int fixture_SYS_open_tree(int fd, const char *path, unsigned flags)
 {
-    struct stat st, target;
     assert(!*path && flags == (OPEN_TREE_CLONE | OPEN_TREE_CLOEXEC | AT_EMPTY_PATH));
-    assert(!fstat(fd, &st) && !stat(SD_DATA "/deneb-logs", &target) && st.st_ino == target.st_ino);
+    EXPECT_FD_INFO(fd, st, fixture_at(&st, SD_DATA "/deneb-logs"));
     return detach_case == NO_CLONE ? -1 : fcntl(fd, F_DUPFD_CLOEXEC, 0);
 }
 

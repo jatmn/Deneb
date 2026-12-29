@@ -1,12 +1,9 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 /* Manual moves over the serial link: from a known place, inside the machine. */
-#include "../../common/tests/fixture_file.h"
 #include "fake_connect.h"
 #include "buildplate_level.h"
 #include "gcode_command.h"
-#include "gcode_control.h"
 #include "macro_registry.h"
-#include "manual_request.h"
 
 #include <dirent.h>
 

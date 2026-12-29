@@ -97,9 +97,7 @@ static bool close_call(const char *line, const float from[], const float to[], b
     double doubt = (0.001 + 4e-6 * radius) * fmax(1, radius / hypot(x, y));
     double whole = hypot(length < 0 ? length + 2 * M_PI * radius : length, rise);
     *lines = !(fabs(length) > doubt && fabs(whole - round(whole)) > doubt + 0.001);
-    if (!(radius > 0))
-        return rise > 0.0004 && rise < 0.003;
-    return rise < 0.003 && length > -doubt && length < 0.001 + doubt;
+    return rise < 0.003 && (radius > 0 ? length > -doubt && length < 0.001 + doubt : rise > 0.0004);
 }
 
 static void model_move(const char *line)

@@ -40,7 +40,9 @@ static void test_file_refusal(void)
 {
     const char *id = "18446744073709551615";
     state = (printer_state_t){.connected = true, .file_refusal_id = UINT64_MAX};
-    EXPECT_TRANSITION(acknowledge(id) == 409, state.has_error = true, acknowledge("18446744073709551616") == 400);
+    assert(acknowledge(id) == 409);
+    state.has_error = true;
+    assert(acknowledge("18446744073709551616") == 400);
     assert(acknowledge("0") == 400 && acknowledge("01") == 400);
     assert(acknowledge(" 1") == 400 && acknowledge("9\n") == 400);
     assert(acknowledge("18446744073709551614") == 409);

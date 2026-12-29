@@ -112,8 +112,7 @@ static void test_preview_lifetime(void *pub)
     const char idle[] = "10001<{\"denebActive\":false}";
     FIXTURE_RESULT(struct cura_preview *image, calloc(1, sizeof(*image)), image);
     SAMPLE_TEXT(*image, uuid, uuid, path, "spool/model.gcode");
-    strcpy(image->source, "Cura");
-    DRIVE_VALUE(image->tracker, 7, publish_preview(image));
+    DRIVE_TEXT(image->source, "Cura", DRIVE_VALUE(image->tracker, 7, publish_preview(image)));
     put_format(DENEB_PENDING_JOB_PATH, "w",
                "[{\"deneb_tracker\":7,\"uuid\":\"%s\",\"path\":\"%s\"}]", uuid, image->path);
     expect_preview(uuid, true);
@@ -376,7 +375,8 @@ static void test_jobs_after_error(void *pub)
         EXPECT_WHEN(faults[i].current, strstr(body, "\"state\":\"error\""));
         free(body);
     }
-    EXPECT_AFTER(publish_manual_until(pub, DENEB_MANUAL_NONE), !unlink(DENEB_PRINT_HISTORY_PATH));
+    publish_manual_until(pub, DENEB_MANUAL_NONE);
+    assert(!unlink(DENEB_PRINT_HISTORY_PATH));
 }
 
 /* Stop can wait for the controller. The job keeps its name until it ends,
@@ -503,7 +503,8 @@ static void test_plate_removal(void *pub)
         "\"denebActive\":false,\"plateId\":\"123456789\","
         "\"plateJobUuid\":\"22222222-2222-4333-8aaa-bbbbbbbbbbbb\"}", DENEB_MANUAL_COMPLETE);
     EXPECT_RESULT(backend_zmq_get_cleanup_job(&job), 0, !strcmp(backend_zmq_get_client_status_label(), "printing"));
-    EXPECT_AFTER(publish_manual_until(pub, DENEB_MANUAL_NONE), !unlink(DENEB_PRINT_HISTORY_PATH));
+    publish_manual_until(pub, DENEB_MANUAL_NONE);
+    assert(!unlink(DENEB_PRINT_HISTORY_PATH));
 }
 
 static void expect_missing_flags(const char *json, bool nozzle, bool bed)

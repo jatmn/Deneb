@@ -8,19 +8,13 @@
 #define DENEB_TESTS_FAKE_CONNECT_H
 
 #include "../../common/tests/fixture_file.h"
-#include "crc.h"
 #include "service_fixture.h"
-#include "print_profile.h"
 
 #include <ctype.h>
 #include <math.h>
-#include <sys/socket.h>
 
 enum { FAKE_X, FAKE_Y, FAKE_Z, FAKE_E, FAKE_NOZZLE = 0, FAKE_BED };
 
-/* Accept the full payload. Only the terminator is outside the packet. */
-enum { FAKE_MAX_PAYLOAD = 96 };
-typedef char fake_command_t[FAKE_MAX_PAYLOAD + 1];
 typedef fake_command_t fake_log_t[1024];
 
 typedef struct {

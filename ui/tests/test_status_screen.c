@@ -1,8 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-#include "../../common/tests/fixture_host.h"
+#include "log_fixture.h"
 #include "../src/screens/screen_status.c"
 #include "command_format.h"
-#include "log_fixture.h"
 #include "lvgl_fixture.h"
 #ifndef DENEB_STATUS_ONLY
 #include "../src/screens/screen_error.c"
@@ -43,12 +42,11 @@ deneb_print_context_flags_t backend_get_print_display_context(char *out, size_t 
 int backend_has_stoppable_print_context(void) { return heating || backend_has_active_print_context(); }
 int backend_has_abort_print_context(void) { return stopping || deneb_print_req_is_abort(observed.current_req); }
 int backend_is_stop_print_inflight(void) { return stopping; }
-int backend_pause_print(void) { pauses++; return reply; }
-int backend_resume_print(void) { resumes++; return reply; }
+COUNTED_RESPONSE(int, backend_pause_print, (void), pauses, reply)
+COUNTED_RESPONSE(int, backend_resume_print, (void), resumes, reply)
 int backend_stop_print(void)
 {
-    stops++;
-    stopping = reply >= 0 && reply != DENEB_COMMAND_NOTHING_STOPPED;
+    COUNT_EVENT(stops, stopping = reply >= 0 && reply != DENEB_COMMAND_NOTHING_STOPPED);
     return reply;
 }
 
@@ -63,7 +61,7 @@ static unsigned flush_delay, slow_pages, slow_renders;
 static lv_obj_t *slow_create(void)
 {
     lv_tick_inc(250);
-    return lv_obj_create(lv_screen_active());
+    return empty_page();
 }
 
 /* The screen manager's warnings go to the log socket, not syslog(). */
@@ -157,9 +155,7 @@ static lv_obj_t *stop_action(const char *text)
 
 static void answer(const char *text)
 {
-    assert(asking());
-    FIXTURE_RESULT(lv_obj_t *button, stop_action(text), button && !lv_obj_is_disabled(button));
-    send_click(button);
+    CHECK_THEN(asking(), tap_enabled(stop_action(text)));
 }
 
 static void tap_with_reply(lv_obj_t *button, int result)
@@ -578,8 +574,7 @@ static void check_fault_updates(lv_display_t *display)
         {"", "", "", "status.error", "error.other"},
     ) {
         fault_kind(reports[i].key, reports[i].category);
-        strcpy(observed.error_detail, reports[i].detail);
-        EXPECT_TICK_LABEL(display, er_code_label, reports[i].heading);
+        DRIVE_TEXT(observed.error_detail, reports[i].detail, EXPECT_TICK_LABEL(display, er_code_label, reports[i].heading));
         assert(!lv_obj_get_scroll_y(lv_obj_get_parent(er_desc_label)));
         assert_label(er_desc_label, reports[i].detail);
         assert_label(er_action_label, reports[i].advice);

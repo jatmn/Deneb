@@ -55,13 +55,8 @@ static int setup_complete;
 int api_auth_is_setup_complete(void) { return setup_complete; }
 void api_admin_execute(http_response_t *resp) { (void)resp; assert(0); }
 void api_admin_abandon(http_response_t *resp) { (void)resp; assert(0); }
-bool api_admin_prepare_reprint(const char *selection, api_print_upload_t *upload,
-                               http_response_t *resp)
-{
-    (void)selection; (void)upload; (void)resp;
-    assert(0);
-    return false;
-}
+STUB_RESPONSE(bool, api_admin_prepare_reprint, (const char *selection STUB_UNUSED,
+    api_print_upload_t *upload STUB_UNUSED, http_response_t *resp STUB_UNUSED), FIXTURE_REPLY(false, false))
 #endif
 
 static deneb_sd_state_t storage = DENEB_SD_MISSING;

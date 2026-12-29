@@ -3,7 +3,6 @@
 #include "service_fixture.h"
 #include "service_context.h"
 
-#include <sys/socket.h>
 
 static deneb_print_service_t svc;
 static int wire[2];

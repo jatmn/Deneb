@@ -56,10 +56,8 @@ static const struct {
 };
 static size_t sent;
 
-FILE *__wrap_popen(const char *command, const char *mode)
+WRAP_HOST_CALL(FILE *, popen, const char *command STUB_UNUSED, const char *mode STUB_UNUSED)
 {
-    (void)command;
-    (void)mode;
     COUNT_EVENT(name_reads, return NULL);
 }
 

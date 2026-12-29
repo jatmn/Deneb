@@ -1,9 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 /* Heaters that somebody set by hand and then forgot, over the serial link. */
 #include "fake_connect.h"
-#include "gcode_control.h"
-#include "manual_request.h"
-#include "material_workflow.h"
 
 enum { MINUTE = 60000, STEP = 1000 };
 

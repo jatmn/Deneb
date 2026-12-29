@@ -7,10 +7,8 @@
 #include "service_fixture.h"
 #include "motion_policy.h"
 #include "position_tracker.h"
-#include "print_profile.h"
 
 #include <math.h>
-#include <sys/socket.h>
 
 enum { X, Y, Z, E };
 #define UUID "11111111-2222-4333-8444-555555555555"
@@ -23,7 +21,7 @@ static float nozzle_ratio = 1; /* of the set nozzle size to 0.4 mm */
 float __wrap_deneb_print_profile_nozzle_ratio(void) { return nozzle_ratio; }
 
 typedef struct {
-    char command[96];
+    fake_command_t command;
     float from[4], to[4]; /* millimetres on the machine, E as fed filament */
     float feedrate;
 } trace_t;
@@ -43,7 +41,7 @@ static struct {
     int job_lines;
     bool paused; /* set by the test while no job line may arrive */
     int received; /* commands since the pause began */
-    char moves[32][96];
+    fake_command_t moves[32];
     int move_count, stop_count;
     char log[8192]; /* all commands outside a pause, but not the status polls */
     int shutdown; /* how much of the shutdown after a fault has arrived */
@@ -114,7 +112,9 @@ static void move(const char *line)
         memcpy(t->to, to, sizeof(to));
         DRIVE_VALUE(t->feedrate, c.feedrate, return);
     }
-    CHECK_THEN(c.move_count < 32, snprintf(c.moves[c.move_count++], sizeof(c.moves[0]), "%s", line));
+    assert(c.move_count < 32);
+    fixture_format(c.moves[c.move_count], "%s", line);
+    c.move_count++;
     SAMPLE_WHEN((from[X] != to[X] || from[Y] != to[Y]) && to[Z] < c.lowest_travel, c.lowest_travel, to[Z]);
     assert(from[Z] == to[Z] || (from[X] == to[X] && from[Y] == to[Y]));
     assert(c.filament <= c.most_filament + 0.001f);

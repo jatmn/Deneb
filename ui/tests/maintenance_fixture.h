@@ -2,9 +2,8 @@
 #ifndef DENEB_TEST_MAINTENANCE_FIXTURE_H
 #define DENEB_TEST_MAINTENANCE_FIXTURE_H
 
-#include "../../common/tests/fixture_host.h"
-#include "backend_comm.h"
 #include "lvgl_fixture.h"
+#include "backend_comm.h"
 #include "ui_theme.h"
 
 /* Each maintenance executable gets its own backend. */

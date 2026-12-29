@@ -15,7 +15,8 @@ static void check_history(void)
     assert(rows[0].group == LAN_PRINTER && rows[0].denied && !strcmp(rows[0].method, "POST"));
     assert(rows[1].group == LAN_CLUSTER && !rows[1].denied && !strcmp(rows[1].method, "DELETE"));
     assert(rows[2].group == LAN_JOB && !rows[2].denied && !strcmp(rows[2].method, "PUT"));
-    EXPECT_FLAG(rows[3].group == LAN_SETTINGS && rows[3].denied, true, rows[4].group == LAN_PRINTER && !rows[4].denied);
+    assert(rows[3].group == LAN_SETTINGS && rows[3].denied);
+    assert(rows[4].group == LAN_PRINTER && !rows[4].denied);
 
     FIXTURE_RESULT(int fd, open(DENEB_ACTIVITY_PATH, O_WRONLY), fd >= 0 && !ftruncate(fd, DENEB_EVENT_SIZE));
     const struct { const char *text; unsigned count; } cases[] = {

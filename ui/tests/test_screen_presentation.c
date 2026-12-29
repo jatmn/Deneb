@@ -58,7 +58,7 @@ deneb_sd_state_t deneb_sd_accept_replacement(uint64_t token)
     DRIVE_VALUE(card, DENEB_SD_READY, return card);
 }
 
-const printer_state_t *backend_get_state(void) { state_reads++; return &observed; }
+COUNTED_RESPONSE(const printer_state_t *, backend_get_state, (void), state_reads, &observed)
 int backend_has_active_print_context(void) { return observed.is_printing || observed.is_paused; }
 int backend_has_abort_print_context(void) { return 0; }
 int backend_is_ready(void) { return 1; }
@@ -76,10 +76,8 @@ STUB_RESPONSE(int, backend_send_reviewed_job, (const char *path STUB_UNUSED, con
 static char heater_lines[64];
 static int heater_result;
 static uint64_t cooldown_id;
-int backend_send_gcode(const char *gcode)
-{
-    DRIVE_TEXT(heater_lines, gcode, return heater_result);
-}
+CHECKED_RESPONSE(int, backend_send_gcode, (const char *gcode), gcode && *gcode,
+    fixture_format(heater_lines, "%s", gcode), heater_result)
 
 CHECKED_RESPONSE(int, backend_send_gcodes, (const char *const *gcodes, size_t count), count == 3,
     fixture_format(heater_lines, "%s|%s|%s", gcodes[0], gcodes[1], gcodes[2]), heater_result)
@@ -204,23 +202,19 @@ int deneb_settings_save_planned(deneb_settings_plan_t plan, void *context, char 
 }
 
 static char confirmed_guid[40];
-void deneb_settings_confirm_material(const char *guid)
-{
-    fixture_format(confirmed_guid, "%s", guid);
-}
+STUB_CALLBACK(deneb_settings_confirm_material, (const char *guid), guid && *guid,
+    fixture_format(confirmed_guid, "%s", guid))
 
 /* Nothing here taps Import. */
 usb_import_result_t usb_import_materials(usb_material_import_t *result) { (void)result; abort(); }
 int deneb_sd_acquire(deneb_sd_lease_t *lease) { (void)lease; abort(); }
 
-/* What the next steps have to send, in that order */
+/* Only one move may be pending when the panel asks for a new request ID. */
 typedef struct { const char *action; int target, previous; } material_move_t;
-static material_move_t expected_moves[4];
-static unsigned expected_count;
+static material_move_t pending_move;
 static void expect_move(const char *action, int target, int previous)
 {
-    assert(expected_count < 4);
-    expected_moves[expected_count++] = (material_move_t){action, target, previous};
+    CHECK_THEN(!pending_move.action, pending_move = ((material_move_t){action, target, previous}));
 }
 
 static const char pla_guid[] = DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID;
@@ -251,8 +245,8 @@ int __wrap_deneb_print_profile_material_print_temp(const char *guid)
     return result;
 }
 
-static unsigned material_requests;
-STUB_RESPONSE(uint64_t, backend_new_manual_request, (void), (UINT64_C(1) << 63) + ++material_requests)
+static unsigned material_requests, material_sends;
+COUNTED_RESPONSE(uint64_t, backend_new_manual_request, (void), material_requests, (UINT64_C(1) << 63) + material_requests)
 int backend_send_command(const char *verb, const char *payload)
 {
     static const material_move_t moves[] = {
@@ -263,32 +257,25 @@ int backend_send_command(const char *verb, const char *payload)
         {"set", 250, 0}, {"load", 250, 250}, {"set", 250, 0}, {"load", 250, 250},
         {"set", 210, 0}, {"load", 210, 210}, {"finish", 210, 210}
     };
-    unsigned i = material_requests - 1;
+    unsigned i = material_sends;
     uint64_t request = (UINT64_C(1) << 63) + material_requests;
-    assert(!strcmp(verb, "MACRO"));
-    material_move_t move = i < sizeof(moves) / sizeof(*moves) ? moves[i] : (material_move_t){0};
-    if (!move.action || expected_count) {
-        assert(expected_count);
-        assert(!move.action || (!strcmp(move.action, expected_moves[0].action) &&
-                                move.target == expected_moves[0].target && move.previous == expected_moves[0].previous));
-        move = expected_moves[0];
-        memmove(expected_moves, expected_moves + 1, --expected_count * sizeof(*expected_moves));
-    }
-    assert(!strcmp(payload, fixture_text(144, "{\"macro\":\"deneb_material\",\"action\":\"%s\",\"target\":%d,"
+    COUNT_EVENT(material_sends, assert(material_sends == material_requests && !strcmp(verb, "MACRO")));
+    material_move_t move = i < sizeof(moves) / sizeof(*moves) ? moves[i] : pending_move;
+    assert(move.action);
+    EXPECT_WHEN(pending_move.action && i < sizeof(moves) / sizeof(*moves), !strcmp(move.action, pending_move.action) &&
+                move.target == pending_move.target && move.previous == pending_move.previous);
+    pending_move.action = NULL;
+    EXPECT_TEXT_EQ(payload, fixture_text(144, "{\"macro\":\"deneb_material\",\"action\":\"%s\",\"target\":%d,"
         "\"previous\":%d,\"request\":\"%" PRIu64 "\"}",
-        move.action, move.target, move.previous, request)));
+        move.action, move.target, move.previous, request));
     if (move.target && strcmp(move.action, "finish")) {
         SAMPLE_FIELDS(observed, manual_id, request, manual_state, DENEB_MANUAL_RUNNING);
     }
     return i == 2 ? DENEB_COMMAND_UNCONFIRMED : 0;
 }
 
-int backend_cancel_manual(uint64_t operation)
-{
-    CHECK_THEN(operation == observed.manual_id, cancel_requests++);
-    observed.manual_state = DENEB_MANUAL_CANCELLING;
-    return 0;
-}
+CHECKED_RESPONSE(int, backend_cancel_manual, (uint64_t operation), operation == observed.manual_id,
+    COUNT_EVENT(cancel_requests, observed.manual_state = DENEB_MANUAL_CANCELLING), 0)
 
 int __wrap_system(const char *command)
 {
@@ -308,7 +295,7 @@ static const screen_ops_t root_screen = {
 static lv_obj_t *reading;
 static lv_obj_t *reading_create(void)
 {
-    lv_obj_t *page = lv_obj_create(lv_screen_active());
+    lv_obj_t *page = empty_page();
     reading = lv_label_create(page);
     return page;
 }
@@ -1306,21 +1293,9 @@ static void change_material(char action, int target)
             assert(action == 'T' || !*nozzle_guid);
         }
     }
-    EXPECT_SCREEN(click(LV_SYMBOL_LEFT), !expected_count);
+    EXPECT_SCREEN(click(LV_SYMBOL_LEFT), !pending_move.action);
 }
 
-/* What the nozzle holds follows only from what a person has said: a selection
- * leaves the material before it in there, Done and "Already in the nozzle"
- * end that. Whatever the order, the next change is hot enough for each
- * material that can still be in there.
- *   a g l  select ABS (250), PETG (245) or PLA (210) for the next load
- *   A G L  the same with "Already in the nozzle"
- *   D      load, with Done while the feeder moves, and once more if nothing
- *          else was selected before
- *   t T    load for the full time, with Done after it or without
- *   X      Stop during the load
- *   U      only unload
- * Each number is what the page has to suggest after the step. */
 /* Resume waits for somebody to say what a change has loaded. It opens the
  * question that was left without an answer, as often as it takes. */
 static void check_resume_question(void)
@@ -1379,7 +1354,7 @@ static void leave_hot(void)
     assert(lv_slider_get_value(material_slider()) == 230);
     EXPECT_SCREEN(look_up_again(), lv_slider_get_value(material_slider()) == 230);
     expect_move("set", 0, 230);
-    EXPECT_SCREEN(click(LV_SYMBOL_LEFT), !expected_count && screen_mgr_depth() == 1);
+    EXPECT_SCREEN(click(LV_SYMBOL_LEFT), !pending_move.action && screen_mgr_depth() == 1);
 }
 
 /* Nothing else could end a change that a restart of the touchscreen has left. */
@@ -1446,6 +1421,18 @@ static void check_change_taken_over(void)
     observed = before;
 }
 
+/* What the nozzle holds follows only from what a person has said: a selection
+ * leaves the material before it in there, Done and "Already in the nozzle"
+ * end that. Whatever the order, the next change is hot enough for each
+ * material that can still be in there.
+ *   a g l  select ABS (250), PETG (245) or PLA (210) for the next load
+ *   A G L  the same with "Already in the nozzle"
+ *   D      load, with Done while the feeder moves, and once more if nothing
+ *          else was selected before
+ *   t T    load for the full time, with Done after it or without
+ *   X      Stop during the load
+ *   U      only unload
+ * Each number is what the page has to suggest after the step. */
 static void check_material_orders(void)
 {
     static const struct {
@@ -1479,16 +1466,16 @@ static void check_material_orders(void)
     for (unsigned i = 0; i < 2 * sizeof(orders) / sizeof(*orders); ++i) {
         const char *steps = orders[i / 2].steps;
         bool leave = i % 2;
+        assert(*steps && strlen(steps) <= sizeof(orders[0].suggested) / sizeof(int));
         settings_hold(pla_guid, "");
         screen_mgr_push(&screen_material);
         for (int n = 0; steps[n]; ++n) {
             char step = steps[n], type = step | 0x20;
-            if (type == 'a' || type == 'g' || type == 'l') {
-                bool in_nozzle = step != type;
+            if (strchr("agl", type)) {
                 /* The first step says what the printer starts with. */
-                select_material(types[(unsigned char)type], in_nozzle || !n);
+                select_material(types[(unsigned char)type], step != type || !n);
             } else {
-                change_material(step, orders[i / 2].suggested[n - 1]);
+                CHECK_THEN(n && strchr("DtTXU", step), change_material(step, orders[i / 2].suggested[n - 1]));
             }
             observed.manual_state = DENEB_MANUAL_NONE;
             if (leave) {
@@ -1536,7 +1523,7 @@ static void check_change_before_start(void)
     EXPECT_FLAG(print_conflict_has_pending(), false, active_label("material.ready_to_move"));
     expect_move("set", 0, 250);
     click(LV_SYMBOL_LEFT); /* also ends the heating */
-    CHECK_THEN(!expected_count && !print_conflict_has_pending(), observed.nozzle_temp_set = 0);
+    CHECK_THEN(!pending_move.action && !print_conflict_has_pending(), observed.nozzle_temp_set = 0);
     EXPECT_SCREEN(INPUT_STEP(observed.current_req[0], 0, click(LV_SYMBOL_LEFT)), print_conflict_has_pending());
     /* Nothing was loaded, so the question is the same. */
     EXPECT_SCREEN(open_conflict("Material", "Unknown", "Generic PLA"), active_label("print_conflict.check_loaded"));
@@ -1600,7 +1587,7 @@ static void check_unload_without_save(void)
         }
     }
     EXPECT_AFTER(INPUT_STEP(nozzle_save_result, 0, unload(210, true)), material_requests == sent + 2);
-    EXPECT_SCREEN(click(LV_SYMBOL_LEFT), !expected_count && screen_mgr_depth() == 1);
+    EXPECT_SCREEN(click(LV_SYMBOL_LEFT), !pending_move.action && screen_mgr_depth() == 1);
 }
 
 int main(int argc, char **argv)
@@ -1806,6 +1793,7 @@ int main(int argc, char **argv)
     check_diagnostics_usb_export();
     check_stale_mount();
     check_print_mount_on_close();
+    assert(!pending_move.action && material_sends == material_requests);
     close_panel(display);
     return 0;
 }

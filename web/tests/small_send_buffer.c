@@ -204,13 +204,11 @@ WRAP_HOST_CALL(int, backend_zmq_send_command, const char *cmd, const char *args)
 /* Exercise both sides of the access record's publication boundary. */
 WRAP_HOST_CALL(int, fsync, int fd)
 {
-    struct stat target, actual;
+    struct stat actual;
     if (!fstat(fd, &actual)) {
         int directory = S_ISDIR(actual.st_mode);
-        if (!stat(directory ? "." : ".web-auth.conf.tmp", &target) &&
-            actual.st_ino == target.st_ino && actual.st_dev == target.st_dev &&
-            !unlink(directory ? "fail-auth-directory-sync" : "fail-auth-file-sync"))
-            return fail_syscall(EIO);
+        FAIL_SYSCALL_WHEN(fixture_at(&actual, directory ? "." : ".web-auth.conf.tmp") &&
+                          !unlink(directory ? "fail-auth-directory-sync" : "fail-auth-file-sync"), EIO);
     }
     return __real_fsync(fd);
 }

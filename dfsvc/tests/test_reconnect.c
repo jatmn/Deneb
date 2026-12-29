@@ -12,10 +12,8 @@ static volatile sig_atomic_t *g_stop_ptr = NULL;
 static int test_fclose(FILE *fp)
 {
 #ifdef DENEB_IMAGE_STORAGE
-    struct stat closing, report;
-    bool status_report = g_test_status_file[0] && !fstat(fileno(fp), &closing) &&
-                         !stat(g_test_status_file, &report) &&
-                         closing.st_dev == report.st_dev && closing.st_ino == report.st_ino;
+    struct stat closing;
+    bool status_report = g_test_status_file[0] && !fstat(fileno(fp), &closing) && fixture_at(&closing, g_test_status_file);
 #endif
     int rc = fclose(fp);
 #ifdef DENEB_IMAGE_STORAGE

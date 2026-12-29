@@ -2,8 +2,14 @@
 #ifndef DENEB_TEST_SERVICE_FIXTURE_H
 #define DENEB_TEST_SERVICE_FIXTURE_H
 
+#include <sys/socket.h>
 #include "command_format.h"
 #include "crc.h"
+#include "manual_request.h"
+#include "material_workflow.h"
+#include "gcode_control.h"
+#include "job_control.h"
+#include "print_profile.h"
 #include "service.h"
 #include "status_state.h"
 #include "ipc_zmq.h"
@@ -17,6 +23,10 @@
 #define FIXTURE_PENDING_JOB(name, path) \
     deneb_pending_job_t name; \
     deneb_pending_job_init(&(name), (path))
+
+/* Accept the full payload. Only the terminator is outside the packet. */
+enum { FAKE_MAX_PAYLOAD = 96 };
+typedef char fake_command_t[FAKE_MAX_PAYLOAD + 1];
 
 /* A numbered controller reply has five payload bytes and two CRC digits.
  * The flow parser sees a bare packet, the serial peer terminates the line. */
@@ -37,6 +47,13 @@ static inline void format_sync_line(char code, uint8_t seq, uint8_t space, char 
 static inline void attach_controller(deneb_print_service_t *svc, int fd)
 {
     SAMPLE_FIELDS(*svc, serial.fd, fd, serial_ready, 1);
+}
+
+/* Release only the service endpoint. The test still owns its peer. */
+static inline void detach_controller(deneb_print_service_t *svc)
+{
+    deneb_serial_close(&svc->serial);
+    CHECK_THEN(svc->serial.fd == -1, svc->serial_ready = 0);
 }
 
 static inline void init_with_controller(deneb_print_service_t *svc, int fd)

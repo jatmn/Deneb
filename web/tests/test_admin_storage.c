@@ -98,11 +98,11 @@ static void check_files(void)
     assert(!rename(DENEB_PRINT_JOB_SPOOL_NAME, "moved"));
     EXPECT_RESULT(symlink("moved", DENEB_PRINT_JOB_SPOOL_NAME), 0, !api_upload_spool_reprint_current(&saved));
     EXPECT_RESULT(unlink(DENEB_PRINT_JOB_SPOOL_NAME), 0, !rename("moved", DENEB_PRINT_JOB_SPOOL_NAME));
-    strcpy(saved.storage.dest_path, DENEB_PRINT_JOB_SPOOL_DIR "/other.gcode");
+    fixture_format(saved.storage.dest_path, DENEB_PRINT_JOB_SPOOL_DIR "/other.gcode");
     assert(!api_upload_spool_reprint_current(&saved));
-    strcpy(saved.storage.dest_path, DENEB_PRINT_JOB_SPOOL_DIR "/part.gcode");
-    EXPECT_AFTER(strcpy(saved.storage.filename, "./part.gcode"), !api_upload_spool_reprint_current(&saved));
-    EXPECT_AFTER(strcpy(saved.storage.filename, "part.gcode"), api_upload_spool_reprint_current(&saved));
+    SAMPLE_TEXT(saved.storage, dest_path, DENEB_PRINT_JOB_SPOOL_DIR "/part.gcode", filename, "./part.gcode");
+    assert(!api_upload_spool_reprint_current(&saved));
+    EXPECT_AFTER(fixture_format(saved.storage.filename, "part.gcode"), api_upload_spool_reprint_current(&saved));
     int writer = open(DENEB_PRINT_JOB_SPOOL_NAME, O_RDONLY | O_DIRECTORY);
     CHECK_THEN(writer >= 0 && flock(writer, LOCK_EX | LOCK_NB), inspect(resp.file_request, 503));
     EXPECT_AFTER(api_print_job_release_upload(&saved), !flock(writer, LOCK_EX | LOCK_NB) && !close(writer));

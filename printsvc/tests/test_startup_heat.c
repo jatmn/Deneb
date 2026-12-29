@@ -3,7 +3,6 @@
  * before it, and may still run a long move. Both end first, no other command
  * is sent, and nothing that heats or moves is accepted until the controller has
  * confirmed that the heaters are off. */
-#include "command_format.h"
 #define FAKE_EMPTY_QUEUE
 #include "fake_connect.h"
 

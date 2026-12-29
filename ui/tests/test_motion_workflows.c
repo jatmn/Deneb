@@ -2,10 +2,9 @@
 #include "../../common/tests/fixture_host.h"
 #include "../src/screens/screen_level.c"
 /* The lookup of the selected material is done at once here. */
-static int run_lookup(pthread_t *thread, const void *attributes, void *(*start)(void *), void *arg)
+static int run_lookup(pthread_t *thread STUB_UNUSED, const void *attributes STUB_UNUSED,
+                      void *(*start)(void *), void *arg)
 {
-    (void)thread;
-    (void)attributes;
     start(arg);
     return 0;
 }
@@ -43,20 +42,16 @@ OUTPUT_RESPONSE(uint64_t, backend_new_manual_request, (void), current_request,
 int backend_send_command(const char *verb, const char *payload)
 {
     assert(!strcmp(verb, "MACRO"));
-    char expected[144];
     if (level_macro_timer) {
-        level_sends++;
-        level_sent_step = level_workflow.current_step;
-        level_sent_previous = level_sent_step == DENEB_BUILDPLATE_LEVEL_STEP_1 ?
-                              0 : observed.manual_id;
+        COUNT_EVENT(level_sends, level_sent_step = level_workflow.current_step);
+        level_sent_previous = level_sent_step == DENEB_BUILDPLATE_LEVEL_STEP_1 ? 0 : observed.manual_id;
         if (level_sent_previous)
-            fixture_format(expected, "{\"macro\":\"buildplate_level_step2.gcode\",\"previous\":\"%" PRIu64
-                                     "\",\"request\":\"%" PRIu64 "\"}", level_sent_previous, current_request);
+            EXPECT_TEXT_EQ(payload, fixture_text(144, "{\"macro\":\"buildplate_level_step2.gcode\",\"previous\":\"%" PRIu64
+                "\",\"request\":\"%" PRIu64 "\"}", level_sent_previous, current_request));
         else
-            fixture_format(expected,
-                "{\"macro\":\"buildplate_level_step1.gcode\",\"request\":\"%" PRIu64 "\"}",
-                current_request);
-        return FIXTURE_REPLY(!strcmp(expected, payload), macro_rc);
+            EXPECT_TEXT_EQ(payload, fixture_text(144, "{\"macro\":\"buildplate_level_step1.gcode\",\"request\":\"%"
+                PRIu64 "\"}", current_request));
+        return macro_rc;
     }
     ++material_actions;
     /* A print has to ask what is loaded before the filament changes. A short
@@ -65,20 +60,17 @@ int backend_send_command(const char *verb, const char *payload)
     EXPECT_WHEN(!strcmp(expected_material, "feed") || !strcmp(expected_material, "retract"), !change_recorded);
     int heat = !strcmp(expected_material, "heat");
     int cool = !strcmp(expected_material, "cool");
-    EXPECT_AFTER(fixture_format(expected, "{\"macro\":\"deneb_material\",\"action\":\"%s\",\"target\":%d,"
-                                "\"previous\":%d,\"request\":\"%" PRIu64 "\"}",
-                                heat || cool ? "set" : expected_material, cool ? 0 : 190, heat ? 0 : 190,
-                                current_request), !strcmp(expected, payload));
+    EXPECT_TEXT_EQ(payload, fixture_text(144, "{\"macro\":\"deneb_material\",\"action\":\"%s\",\"target\":%d,"
+        "\"previous\":%d,\"request\":\"%" PRIu64 "\"}",
+        heat || cool ? "set" : expected_material, cool ? 0 : 190, heat ? 0 : 190,
+        current_request));
     if (cool)
         strcpy(sent_gcode, "M104 S0");
     return material_rc;
 }
 static char loaded_guid[] = "selected", old_guid[8];
-int deneb_print_profile_read_materials(deneb_print_profile_materials_t *out)
-{
-    SAMPLE_TEXT(*out, selected, loaded_guid, older, old_guid);
-    return 0;
-}
+CHECKED_RESPONSE(int, deneb_print_profile_read_materials, (deneb_print_profile_materials_t *out), out,
+    SAMPLE_TEXT(*out, selected, loaded_guid, older, old_guid), 0)
 static int old_temp; /* 0 if the settings do not know it */
 STUB_RESPONSE(int, deneb_print_profile_material_print_temp, (const char *guid),
     strcmp(guid, loaded_guid) ? old_temp : 205)
@@ -667,26 +659,27 @@ static void start_running_unload(uint64_t operation)
 
 static void test_material_ack_requires_token(void)
 {
-    const char *actions[] = {"load", "unload", "feed", "retract"};
-    FOR_FIXTURE_ROWS(i, callbacks, (lv_event_cb_t), workflow_load_cb, workflow_unload_cb,
-                                 workflow_load_cb, workflow_unload_cb) {
+    FOR_FIXTURE_ROWS(i, moves, (const struct {
+        const char *action; lv_event_cb_t tap; deneb_material_workflow_op_t steps;
+    }),
+        {"load", workflow_load_cb, DENEB_MATERIAL_WORKFLOW_OP_LOAD},
+        {"unload", workflow_unload_cb, DENEB_MATERIAL_WORKFLOW_OP_UNLOAD},
+        {"feed", workflow_load_cb, DENEB_MATERIAL_WORKFLOW_OP_NONE},
+        {"retract", workflow_unload_cb, DENEB_MATERIAL_WORKFLOW_OP_NONE}) {
         material_start(true);
-        single_step = i >= 2;
-        deneb_material_workflow_op_t steps =
-            i == 0 ? DENEB_MATERIAL_WORKFLOW_OP_LOAD :
-            i == 1 ? DENEB_MATERIAL_WORKFLOW_OP_UNLOAD : DENEB_MATERIAL_WORKFLOW_OP_NONE;
-        hand_steps = steps; /* already read */
-        change_recorded = steps != DENEB_MATERIAL_WORKFLOW_OP_NONE;
-        expected_material = actions[i];
+        hand_steps = moves[i].steps; /* already read */
+        single_step = hand_steps == DENEB_MATERIAL_WORKFLOW_OP_NONE;
+        change_recorded = !single_step;
+        expected_material = moves[i].action;
         observed.manual_id = 50;
         admitted_operation = 0; /* no reply token */
         abort_rc = 0;
-        material_rc = i ? DENEB_COMMAND_UNCONFIRMED : 0;
+        material_rc = moves[i].steps == DENEB_MATERIAL_WORKFLOW_OP_LOAD ? 0 : DENEB_COMMAND_UNCONFIRMED;
         unsigned before = material_actions;
-        callbacks[i](NULL);
+        moves[i].tap(NULL);
         FIXTURE_RESULT(uint64_t request, current_request, workflow_state.moving && workflow_operation_id == request);
-        if (i) { /* a second tap on Load ends the load early */
-            EXPECT_AFTER(callbacks[i](NULL), material_actions == before + 1);
+        if (moves[i].steps != DENEB_MATERIAL_WORKFLOW_OP_LOAD) { /* a second tap on Load ends the load early */
+            EXPECT_AFTER(moves[i].tap(NULL), material_actions == before + 1);
         }
         CHECK_THEN(observed.manual_id != request, EXPECT_MOTION(workflow_stop_cb(NULL), cancel_requested == request));
         EXPECT_AFTER(report_operation(request, DENEB_MANUAL_CANCELLED), !workflow_state.moving && !workflow_state.target_sent);
@@ -694,11 +687,11 @@ static void test_material_ack_requires_token(void)
         DRIVE_VALUE(abort_rc, -1, deneb_material_workflow_set_target(&workflow_state, 190, 1));
         admitted_operation = 8 + i;
         observed.manual_state = DENEB_MANUAL_COMPLETE;
-        DRIVE_VALUE(hand_steps, steps, callbacks[i](NULL));
+        DRIVE_VALUE(hand_steps, moves[i].steps, moves[i].tap(NULL));
         /* The ACK arrives ahead of the publication for the new operation. */
         report_operation(admitted_operation, DENEB_MANUAL_RUNNING);
         assert(workflow_state.moving && workflow_operation_id == admitted_operation);
-        if (i == 1) {
+        if (moves[i].steps == DENEB_MATERIAL_WORKFLOW_OP_UNLOAD) {
             observed.manual_id++;
             EXPECT_MOTION(workflow_stop_cb(NULL), cancel_requested == admitted_operation);
             AFTER_OK(strcmp(shown_status, "material.stop_unconfirmed"), observed.manual_id = admitted_operation);

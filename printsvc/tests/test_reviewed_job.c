@@ -2,7 +2,6 @@
 #define _GNU_SOURCE
 #include "admin_settings.h"
 #include "service_fixture.h"
-#include "job_control.h"
 #include "job_lifecycle.h"
 #include "job_streamer.h"
 #include "plate.h"
@@ -596,8 +595,7 @@ static void check_thumbnails(void)
     assert(!pthread_mutex_lock(&lock));
     EXPECT_AFTER(WAIT_WHILE_LOCKED(lock, gate, !extracts), svc.job_check && !access(staged, F_OK));
     EXPECT_ACCEPTED(&svc, "ABORT<{}", reply, !svc.job_active && fixture_missing(active));
-    char cancelled[sizeof(staged)];
-    strcpy(cancelled, staged);
+    FIXTURE_LINE(cancelled, sizeof(staged), "%s", staged);
     EXPECT_AFTER(block_decode = 0, !pthread_mutex_unlock(&lock));
 
     EXPECT_AFTER(restart(job), !close(stalled[0]) && !close(stalled[1]));

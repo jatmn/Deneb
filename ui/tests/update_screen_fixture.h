@@ -2,7 +2,6 @@
 #ifndef DENEB_TEST_UPDATE_SCREEN_FIXTURE_H
 #define DENEB_TEST_UPDATE_SCREEN_FIXTURE_H
 
-#include "../../common/tests/fixture_host.h"
 #include "binary_fixture.h"
 #include "maintenance_fixture.h"
 

@@ -80,8 +80,8 @@ STUB_RESPONSE(int, deneb_sd_acquire_action, (deneb_sd_lease_t *lease, bool enrol
 int deneb_sd_pin_approval(void) { return open("receipt", O_RDONLY); }
 bool deneb_sd_approval_current(int pin)
 {
-    struct stat pinned, named;
-    return !fstat(pin, &pinned) && !stat("receipt", &named) && pinned.st_ino == named.st_ino;
+    struct stat pinned;
+    return !fstat(pin, &pinned) && fixture_at(&pinned, "receipt");
 }
 STUB_RESPONSE(bool, deneb_sd_lease_current, (const deneb_sd_lease_t *lease), ready && lease->volume >= 0)
 void deneb_sd_release(deneb_sd_lease_t *lease)
@@ -131,14 +131,13 @@ static void put_chunk(fixture_buffer_t *b, const char *type, const unsigned char
 static fixture_buffer_t make_png(uint32_t w, uint32_t h, unsigned char r, unsigned char g, unsigned char bl)
 {
     fixture_buffer_t raw = {0}, z = {0}, png = {0};
-    for (uint32_t y = 0; y < h; y++) {
-        unsigned char filter = 0, px[3] = { r, g, bl };
-        append_bytes(&raw, &filter, 1);
-        for (uint32_t x = 0; x < w; x++)
-            append_bytes(&raw, px, 3);
-    }
-    unsigned char head[2] = { 0x78, 0x01 };
-    append_bytes(&z, head, 2);
+    unsigned char row[1 + 3 * 300] = {0}; /* largest fixture: 300 pixels */
+    assert(w && w <= (sizeof(row) - 1) / 3);
+    for (uint32_t x = 0; x < w; ++x)
+        memcpy(row + 1 + 3 * x, (unsigned char[]){r, g, bl}, 3);
+    for (uint32_t y = 0; y < h; ++y)
+        append_bytes(&raw, row, 1 + 3 * w);
+    append_bytes(&z, (unsigned char[]){0x78, 0x01}, 2);
     uint32_t a = 1, s = 0;
     for (size_t i = 0; i < raw.size; i++) {
         a = (a + raw.data[i]) % 65521U;
@@ -387,7 +386,7 @@ static void check_reader(void)
 static unsigned count_images(lv_obj_t *object)
 {
     unsigned n = !lv_obj_is_hidden(object) && lv_obj_check_type(object, &lv_image_class);
-    for (uint32_t i = 0; i < lv_obj_get_child_count(object); i++)
+    for (uint32_t i = 0, count = lv_obj_get_child_count(object); i < count; i++)
         n += count_images(lv_obj_get_child(object, i));
     return n;
 }
@@ -447,8 +446,7 @@ static lv_obj_t *button(const char *key)
 static void press(const char *key)
 {
     wait_for_page(locale_get(key));
-    FIXTURE_RESULT(lv_obj_t *target, button(key), target && !lv_obj_is_disabled(target));
-    send_click(target);
+    tap_enabled(button(key));
 }
 
 /* The button is grey for the rest of a double tap that opened its page. */
@@ -823,7 +821,8 @@ static void check_usb_names(void)
     assert(!mkdir("usb/Lenses", 0700) && !mkdir("usb/Lenses/move_buildplate_up.ufp", 0700));
     put("usb/Lenses/Macro Lens Cap.ufp", "archive");
     put("usb/Lenses/Macro Lens Cap.gcode", "G1 X1\n");
-    AFTER_OK(mkdir("usb/Lenses/Hidden folder", 0700), put("usb/Lenses/hidden.gcode", "G1 X1\n"));
+    assert(!mkdir("usb/Lenses/Hidden folder", 0700));
+    put("usb/Lenses/hidden.gcode", "G1 X1\n");
     hidden_folder = inode("usb/Lenses/Hidden folder");
     hidden_file = inode("usb/Lenses/hidden.gcode");
     RUN_TABLE(i, macros, put(fixture_text(64, "usb/Lenses/%s", macros[i]), "G1 X1\n"));
@@ -1009,7 +1008,8 @@ static void check_plain_copy(void)
 {
     unsigned before = sent_jobs;
     const char *path = DENEB_PRINT_JOB_SPOOL_DIR "/Macro Lens Cap.gcode";
-    CHECK_THEN(!mkdir("local", 0700) && !mkdir("usb/Parts", 0700), put("receipt", "approved"));
+    assert(!mkdir("local", 0700) && !mkdir("usb/Parts", 0700));
+    put("receipt", "approved");
     FIXTURE_RESULT(FILE *file, fopen("usb/Parts/Macro Lens Cap.gcode", "w"), file && fputs("G1 X1\n", file) >= 0);
     EXPECT_RANGE(int, i, 0, 24000, fputs("G1 X2\n", file) >= 0);
     AFTER_OK(fclose(file), open_print_files("Parts"));
@@ -1052,13 +1052,15 @@ static void check_saved_jobs(void)
 {
     unsigned before = sent_jobs;
     const char *path = DENEB_PRINT_JOB_SPOOL_DIR "/Macro Lens Cap.gcode";
-    CHECK_THEN(!mkdir("local", 0700) && !mkdir(DENEB_PRINT_JOB_SPOOL_DIR, 0700), put("receipt", "accepted"));
+    assert(!mkdir("local", 0700) && !mkdir(DENEB_PRINT_JOB_SPOOL_DIR, 0700));
+    put("receipt", "accepted");
     put(path, "G1 X1\n");
     put(DENEB_PRINT_JOB_SPOOL_DIR "/.temp.gcode", "G1 X1\n");
     put(DENEB_PRINT_JOB_SPOOL_DIR "/file.ufp", "archive");
     assert(!symlink("Macro Lens Cap.gcode", DENEB_PRINT_JOB_SPOOL_DIR "/link.gcode"));
     /* An older build could save a name that no list shows. Say so. */
-    AFTER_OK(rename(path, "held"), put(LEGACY, "G1 X1\n"));
+    assert(!rename(path, "held"));
+    put(LEGACY, "G1 X1\n");
 
     open_print_files(NULL);
     click("match.gcode");
@@ -1198,7 +1200,8 @@ static void replace_before_delete(const char *name, const char *path, const char
 static void check_delete(void)
 {
     unsigned before = sent_jobs, checks = idle_checks;
-    CHECK_THEN(!mkdir("local", 0700) && !mkdir(DENEB_PRINT_JOB_SPOOL_DIR, 0700), put("receipt", "accepted"));
+    assert(!mkdir("local", 0700) && !mkdir(DENEB_PRINT_JOB_SPOOL_DIR, 0700));
+    put("receipt", "accepted");
     put(KEEP, "G1 X1\n;TIME:60\n");
     put(BRACKET, "G1 X1\n");
 
@@ -1332,7 +1335,8 @@ static void check_pages(const char *dir)
                "'-q -P '*' set " DENEB_PROFILE_NOZZLE_MATERIAL_KEY "=') : > staged ;;\n"
                "'-q -p '*' commit " DENEB_PROFILE_CONFIG "') mv staged older ;;\n"
                "*) exit 1 ;;\nesac\n");
-    AFTER_OK(chmod("uci", 0700), put("material", pla));
+    assert(!chmod("uci", 0700));
+    put("material", pla);
     put("nozzle", "0.4\n");
     put("older", "");
     assert(!mkdir("usb", 0700));

@@ -100,8 +100,7 @@ static void check_fixture(const char *pem, const char *openssl, uint8_t digest[3
 {
     CHECK_THEN(from_text(pem, digest) == TLS_FINGERPRINT_OK, tls_fingerprint_format(digest, text));
     /* The display differs from OpenSSL's text only at the line breaks. */
-    char joined[TLS_FINGERPRINT_TEXT_SIZE];
-    strcpy(joined, text);
+    FIXTURE_LINE(joined, TLS_FINGERPRINT_TEXT_SIZE, "%s", text);
     for (char *p = joined; *p; p++)
         SAMPLE_WHEN(*p == '\n', *p, ':');
     assert(strcmp(joined, openssl) == 0);

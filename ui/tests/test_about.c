@@ -21,19 +21,15 @@ WRAP_HOST_CALL(ssize_t, read, int fd, void *data, size_t length)
 }
 
 /* Keep the real shared identity selection and normalization in the test. */
-FILE *__wrap_popen(const char *command, const char *mode)
+WRAP_HOST_CALL(FILE *, popen, const char *command, const char *mode)
 {
     assert(!strcmp(mode, "r"));
     FILE *f = fixture_scratch();
-    const char *value;
     command_status = 0;
-    if (strstr(command, "ultimaker.option.host_guid"))
-        value = host_guid;
-    else if (strstr(command, "deneb.system.guid"))
-        value = deneb_guid;
-    else {
-        CHECK_THEN(strstr(command, "/address"), value = address);
-    }
+    const char *value = !strcmp(command, "LC_ALL=C exec uci get ultimaker.option.host_guid 2>&1") ? host_guid :
+                        !strcmp(command, "LC_ALL=C exec uci get deneb.system.guid 2>&1") ? deneb_guid :
+                        FIXTURE_REPLY(!strcmp(command, "cat /sys/class/net/eth0/address 2>/dev/null || "
+                                                       "cat /sys/class/net/apcli0/address 2>/dev/null"), address);
     if (value)
         assert(fprintf(f, "%s\n", value) > 0);
     else if (strstr(command, "uci ")) {

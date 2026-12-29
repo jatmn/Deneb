@@ -2,12 +2,11 @@
 /* The Web pairing code on the touchscreen, from the Access and storage button
  * to the check that the Web API makes. Only the boot clock is simulated. The code
  * is saved in a temporary directory. */
-#include "../../common/tests/fixture_host.h"
+#include "lvgl_fixture.h"
 #include "admin_settings.h"
 #include "sd_card.h"
 #include "ui_theme.h"
 #include "web_pairing.h"
-#include "lvgl_fixture.h"
 
 #include <sys/random.h>
 

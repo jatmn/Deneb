@@ -83,9 +83,8 @@ static inline bool label_reads(lv_obj_t *label, const char *text)
 
 static inline void assert_label(lv_obj_t *label, const char *text)
 {
-    if (strcmp(lv_label_get_text(label), text))
-        fprintf(stderr, "Expected %s, got %s\n", text, lv_label_get_text(label));
-    assert(strcmp(lv_label_get_text(label), text) == 0);
+    const char *actual = lv_label_get_text(label);
+    FAIL_FIXTURE_IF(strcmp(actual, text), "Expected %s, got %s\n", text, actual);
 }
 
 static inline void finish_frame(lv_display_t *display, const lv_area_t *area, uint8_t *pixels)
@@ -130,14 +129,13 @@ static inline lv_obj_t *find_widget(lv_obj_t *object, const lv_obj_class_t *type
     if (visible_only && lv_obj_is_hidden(object))
         return NULL;
     if (lv_obj_check_type(object, type)) {
-        if (type == &lv_label_class) {
-            if (!strcmp(lv_label_get_text(object), text))
-                return object;
-        } else if (!text || find_widget(object, &lv_label_class, text, visible_only)) {
+        /* A subtree without the label cannot contain a matching button either. */
+        if (type != &lv_label_class)
+            return (!text || find_widget(object, &lv_label_class, text, visible_only)) ? object : NULL;
+        if (label_reads(object, text))
             return object;
-        }
     }
-    for (uint32_t i = 0; i < lv_obj_get_child_count(object); i++) {
+    for (uint32_t i = 0, n = lv_obj_get_child_count(object); i < n; i++) {
         lv_obj_t *found = find_widget(lv_obj_get_child(object, i), type, text, visible_only);
         if (found)
             return found;
@@ -245,7 +243,7 @@ static inline void send_click(lv_obj_t *target)
 
 static inline void tap_enabled(lv_obj_t *button)
 {
-    CHECK_THEN(!lv_obj_is_disabled(button), send_click(button));
+    CHECK_THEN(button && !lv_obj_is_disabled(button), send_click(button));
 }
 
 static inline void tap_key(const char *key)

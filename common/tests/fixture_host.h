@@ -242,11 +242,10 @@ static inline int reply_clock_ms(struct timespec *out, int64_t ms)
              ((value = *fixture_cursor), true); \
          ++fixture_cursor)
 
-/* Name the failing input, including NULL, when several strings exercise
- * the same predicate. Only report fixture literals, never a reply buffer. */
+/* Identify even NULL and non-printing cases without logging the input. */
 #define EXPECT_EACH_TEXT(item, check, ...) do { \
     FOR_EACH_TEXT(item, __VA_ARGS__) \
-        FAIL_FIXTURE_IF(!(check), "%s on %s: %s\n", #check, #item, (item) ? (item) : "(null)"); \
+        FAIL_FIXTURE_IF(!(check), "%s on %s[%td]\n", #check, #item, fixture_cursor - fixture_inputs); \
 } while (0)
 
 /* Host callbacks keep the full interface even when the stub needs only part. */
@@ -464,6 +463,14 @@ static inline bool fixture_missing(const char *path)
 static inline void expect_presence(const char *path, bool present)
 {
     EXPECT_BRANCH(present, !access(path, F_OK), fixture_missing(path));
+}
+
+/* Compare the host device as well as the inode, before applying a
+ * simulated mount number. A missing or inaccessible path is no match. */
+static inline bool fixture_at(const struct stat *opened, const char *path)
+{
+    struct stat named;
+    return !stat(path, &named) && named.st_dev == opened->st_dev && named.st_ino == opened->st_ino;
 }
 
 /* A failed lookup must stop the test before a metadata check can read

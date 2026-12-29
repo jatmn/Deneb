@@ -81,7 +81,8 @@ static FILE *mock_info(const char *path, const char *mode)
     if (!strcmp(path, "/proc/self/mountinfo"))
         data = mount_table;
     else {
-        FIXTURE_OUTPUT(char letter, sscanf(path, "/sys/block/sd%c/diskseq", &letter) == 1 && strstr(path, "/diskseq"));
+        int end = 0;
+        FIXTURE_OUTPUT(char letter, sscanf(path, "/sys/block/sd%c/diskseq%n", &letter, &end) == 1 && !path[end]);
         if (letter != disk) {
             return FIXTURE_REPLY(letter == second_disk, fmemopen("7\n", 2, "r"));
         }
@@ -104,22 +105,22 @@ static FILE *mock_info(const char *path, const char *mode)
 }
 static char *mock_path(const char *path, char *out)
 {
-    FIXTURE_OUTPUT(int number, sscanf(path, "/sys/dev/block/8:%d", &number) == 1 && number % 16 == 1);
+    int end = 0;
+    FIXTURE_OUTPUT(int number, sscanf(path, "/sys/dev/block/8:%3d%n", &number, &end) == 1 && !path[end] && number % 16 == 1);
     FIXTURE_RESULT(char letter, 'a' + number / 16, letter == disk || letter == second_disk);
     return FIXTURE_REPLY(snprintf(out, PATH_MAX, "%s/block/sd%c/sd%c1", sys_path, letter, letter) < PATH_MAX, out);
 }
 static bool no_partition;
 static int mock_stat(const char *path, struct stat *st)
 {
-    char letter, end;
-    assert(sscanf(path, "/dev/sd%c1%c", &letter, &end) == 1 && letter >= 'a' && letter <= 'p');
+    int end = 0;
+    FIXTURE_OUTPUT(char letter, sscanf(path, "/dev/sd%c1%n", &letter, &end) == 1 && !path[end] && letter >= 'a' && letter <= 'p');
     SAMPLE_WHEN(identity_fixture, second_disk, access("earlier", F_OK) ? 0 : 'a');
     FAIL_SYSCALL_WHEN(no_partition || (letter != disk && letter != second_disk), ENOENT);
     *st = (struct stat){.st_mode=S_IFBLK, .st_rdev=makedev(8, first_partition(letter))};
     return 0;
 }
-static int source_set, readonly;
-static bool utf8_set, mask_set, swap_disk, fail_create;
+static bool readonly, swap_disk, fail_create;
 /* Export and print-mount fixtures. */
 static bool writable, publishing, swap_at_sync, fail_move;
 static int volume_fd = -1;
@@ -167,37 +168,38 @@ static long mock_syscall(long call, ...)
     va_list args;
     va_start(args, call);
     int rc = 0;
+    /* The read-only mount has one extra option. Both flows must finish
+     * creating the filesystem on the descriptor returned by fsopen. */
+    static int fs = -1;
+    static char source[48];
+    static size_t next;
+    static const struct { int op; const char *key, *value; } config[] = {
+        {FSCONFIG_SET_FLAG, "ro", NULL},
+        {FSCONFIG_SET_STRING, "source", source},
+        {FSCONFIG_SET_STRING, "utf8", "1"},
+        {FSCONFIG_SET_STRING, "umask", "077"},
+        {FSCONFIG_CMD_CREATE, NULL, NULL},
+    };
     if (call == SYS_fsopen) {
         EXPECT_STRING(va_arg(args, const char *), "vfat", va_arg(args, int) == FSOPEN_CLOEXEC);
-        source_set = readonly = 0;
-        utf8_set = mask_set = false;
         EXPECT_AFTER(source_fd = partition_fd, source_fd >= 0 && fcntl(source_fd, F_GETFD) >= 0);
-        rc = open("/dev/null", O_RDONLY);
+        fixture_format(source, "/proc/self/fd/%d", source_fd);
+        readonly = !writable;
+        next = writable ? 1 : 0;
+        rc = fs = checked_fd(open("/dev/null", O_RDONLY));
     } else if (call == SYS_fsconfig) {
-        assert(va_arg(args, int) >= 0);
-        int op = va_arg(args, int);
-        if (op == FSCONFIG_CMD_CREATE) {
-            CHECK_THEN(source_set && readonly == !writable && utf8_set && mask_set, SAMPLE_WHEN(fail_create, rc, -1));
-        } else {
-            const char *key = va_arg(args, const char *);
-            if (op == FSCONFIG_SET_FLAG) {
-                CHECK_THEN(!readonly && !strcmp(key, "ro"), readonly = 1);
-            } else if (!strcmp(key, "source")) {
-                assert(op == FSCONFIG_SET_STRING && !source_set);
-                assert(!strcmp(va_arg(args, const char *), fixture_text(48, "/proc/self/fd/%d", source_fd)));
-                source_set = 1;
-            } else if (!strcmp(key, "utf8")) {
-                EXPECT_FLAG(op == FSCONFIG_SET_STRING && !utf8_set, true, !strcmp(va_arg(args, const char *), "1"));
-                utf8_set = true;
-            } else {
-                assert(op == FSCONFIG_SET_STRING && !strcmp(key, "umask") && !mask_set);
-                CHECK_THEN(!strcmp(va_arg(args, const char *), "077"), mask_set = true);
-            }
-        }
+        assert(readonly == !writable && next < sizeof(config) / sizeof(*config));
+        EXPECT_RESULT(va_arg(args, int), fs, fcntl(fs, F_GETFD) >= 0);
+        assert(va_arg(args, int) == config[next].op);
+        const char *key = va_arg(args, const char *);
+        const char *value = va_arg(args, const char *);
+        EXPECT_BRANCH(config[next].key, key && !strcmp(key, config[next].key), !key);
+        EXPECT_BRANCH(config[next].value, value && !strcmp(value, config[next].value), !value);
+        CHECK_THEN(!va_arg(args, int), SAMPLE_WHEN(config[next].op == FSCONFIG_CMD_CREATE && fail_create, rc, -1));
+        ++next;
     } else if (call == SYS_fsmount) {
-        assert(source_set && readonly == !writable && utf8_set && mask_set &&
-               fcntl(source_fd, F_GETFD) >= 0);
-        assert(va_arg(args, int) >= 0 && va_arg(args, int) == FSMOUNT_CLOEXEC);
+        assert(readonly == !writable && next == sizeof(config) / sizeof(*config) && !fail_create && fcntl(source_fd, F_GETFD) >= 0);
+        EXPECT_RESULT(va_arg(args, int), fs, fcntl(fs, F_GETFD) >= 0 && va_arg(args, int) == FSMOUNT_CLOEXEC);
         /* Never executable, set-ID or device files. Only the export writes. */
         assert(va_arg(args, int) == ((writable ? 0 : MOUNT_ATTR_RDONLY) | MOUNT_ATTR_NODEV |
                                      MOUNT_ATTR_NOSUID | MOUNT_ATTR_NOEXEC));
@@ -319,11 +321,10 @@ static void set_replacement(bool replaced)
 /* Make the helper take this long over every reply, or stop that. */
 static void set_reply_delay(unsigned delay_ms)
 {
-    if (!delay_ms) {
+    if (delay_ms) {
+        FIXTURE_RESULT(FILE *slow, fixture_stream("reply-delay", "wx"), fprintf(slow, "%u\n", delay_ms) > 0 && !fclose(slow));
+    } else
         assert(!unlink("reply-delay"));
-        return;
-    }
-    FIXTURE_RESULT(FILE *slow, fopen("reply-delay", "wx"), slow && fprintf(slow, "%u\n", delay_ms) > 0 && !fclose(slow));
 }
 
 /* A helper that takes this long over every reply still answers a screen
@@ -1040,12 +1041,10 @@ static void check_material_archives(void)
     static unsigned char bytes[8192];
     zip("damaged.umm", "same.xml.fdm_material");
     int fd = open("damaged.umm", O_RDWR | O_CLOEXEC);
-    ssize_t held = read(fd, bytes, sizeof(bytes));
-    ssize_t entry = 0;
-    while (entry < held - 46 && memcmp(bytes + entry, "PK\1\2", 4))
-        ++entry;
-    bytes[entry + 16] ^= 1;
-    assert(entry < held - 46 && pwrite(fd, bytes + entry + 16, 1, entry + 16) == 1 && !close(fd));
+    FIXTURE_RESULT(ssize_t held, read(fd, bytes, sizeof(bytes)), held > 46);
+    FIXTURE_RESULT(unsigned char *entry, memmem(bytes, held, "PK\1\2", 4), entry && entry - bytes < held - 46);
+    entry[16] ^= 1;
+    FINISH_HANDLE(fd, pwrite(fd, entry + 16, 1, entry - bytes + 16) == 1);
     EXPECT_AFTER(scan_materials(&reply), reply.count == 3 && reply.refused == 5);
     expect_unmounted(fds, true);
 
@@ -1056,8 +1055,8 @@ static void check_material_archives(void)
     check_archive_members(fd, 5, -1, true);
     check_archive_members(fd, 6, 0, true);
     assert(st.st_size < (off_t)sizeof(bytes) && pread(fd, bytes, sizeof(bytes), 0) == st.st_size);
-    off_t last = st.st_size;
-    while (last-- && memcmp(bytes + last, "PK\1\2", 4))
+    off_t last = st.st_size - 3;
+    while (last-- > 0 && memcmp(bytes + last, "PK\1\2", 4))
         ;
     CHECK_THEN(last > 0 && pwrite(fd, "XX", 2, last) == 2, check_archive_members(fd, 7, -1, false));
     assert(!close(fd));

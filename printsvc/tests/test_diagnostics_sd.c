@@ -8,7 +8,6 @@
 #include "../../common/tests/fixture_file.h"
 #include "../../common/tests/fixture_fd.h"
 #include <semaphore.h>
-#include <sys/socket.h>
 
 #define LOGS "card/deneb-logs"
 #define CURRENT LOGS "/" DENEB_SD_LOG_NAME
@@ -62,9 +61,8 @@ WRAP_RESPONSE(int, deneb_sd_pin_approval, (void), open("approval", O_RDONLY | O_
 
 bool __wrap_deneb_sd_approval_current(int pin)
 {
-    struct stat held, now;
-    assert(acquired == released + 1 && !fstat(pin, &held));
-    return !stat("approval", &now) && held.st_ino == now.st_ino;
+    FIXTURE_OUTPUT(struct stat held, acquired == released + 1 && !fstat(pin, &held));
+    return fixture_at(&held, "approval");
 }
 #endif
 

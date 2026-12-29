@@ -4,9 +4,8 @@
  * real maintenance lock lives in a private temporary directory. The owner
  * itself, with its single-use token and re-acceptance, is covered by the
  * storage fixture in printsvc/tests/test_sd_card.c. */
-#include "../../common/tests/fixture_host.h"
-#include "../src/screens/screen_sd_format.c"
 #include "maintenance_fixture.h"
+#include "../src/screens/screen_sd_format.c"
 #include "background_action.h"
 
 #define LOCK "format.lock"

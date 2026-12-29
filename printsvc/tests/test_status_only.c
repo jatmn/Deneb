@@ -4,7 +4,6 @@
 #include "motion_sender.h"
 
 #include <math.h>
-#include <sys/socket.h>
 
 /* A normal poll may update the link without publishing a new status. */
 #define EXPECT_MONITOR(monitor, service, at, published, effect) \

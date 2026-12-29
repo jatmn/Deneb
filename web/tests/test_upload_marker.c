@@ -42,13 +42,10 @@ static ssize_t card_read(int fd, void *buf, size_t size)
 
 static void show_card(struct stat *st)
 {
-    struct stat known;
-    if (!stat("./dev/mmcblk0", &known) && known.st_ino == st->st_ino) {
+    if (fixture_at(st, "./dev/mmcblk0")) {
         SAMPLE_FIELDS(*st, st_mode, S_IFBLK | 0600, st_rdev, makedev(179, 0));
     }
-    if ((!stat("card", &known) && known.st_ino == st->st_ino) ||
-        (!stat(DENEB_PRINT_JOB_SPOOL_DIR, &known) && known.st_ino == st->st_ino))
-        st->st_dev = makedev(179, 1);
+    SAMPLE_WHEN(fixture_at(st, "card") || fixture_at(st, DENEB_PRINT_JOB_SPOOL_DIR), st->st_dev, makedev(179, 1));
 }
 
 static int card_fstat(int fd, struct stat *st)
@@ -136,18 +133,11 @@ int backend_zmq_init(void) { return 0; }
 void backend_zmq_deinit(void) {}
 int backend_zmq_get_fd(void) { return -1; }
 const printer_state_t *backend_zmq_get_state(void) { assert(0); return NULL; }
-const char *backend_zmq_get_status_event(size_t *len, uint64_t *revision)
-{
-    (void)len; (void)revision;
-    return NULL;
-}
+STUB_RESPONSE(const char *, backend_zmq_get_status_event, (size_t *len STUB_UNUSED, uint64_t *revision STUB_UNUSED), NULL)
 int api_auth_take_session_reset(void) { return 0; }
 int web_pair_create(char *code) { (void)code; return -1; }
-int deneb_df_bridge_run(const char *action, int timeout, char *result, size_t size)
-{
-    (void)action; (void)timeout; (void)result; (void)size;
-    return -1;
-}
+STUB_RESPONSE(int, deneb_df_bridge_run, (const char *action STUB_UNUSED, int timeout STUB_UNUSED,
+    char *result STUB_UNUSED, size_t size STUB_UNUSED), -1)
 void __wrap_api_http_init(void) {}
 void __wrap_api_http_route(const http_request_t *req, http_response_t *resp)
 {

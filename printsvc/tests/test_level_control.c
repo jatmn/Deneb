@@ -1,10 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #include "buildplate_level.h"
-#include "command_format.h"
-#include "manual_request.h"
-#include "gcode_control.h"
 #include "service_fixture.h"
-#include "job_control.h"
 #include "macro_registry.h"
 
 /* Read the tracked macro files, send only into a private pipe. */

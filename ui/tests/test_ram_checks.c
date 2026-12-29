@@ -1,10 +1,9 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-#include "../../common/tests/fixture_host.h"
+#include "lvgl_fixture.h"
 #include "../src/screens/screen_ram_checks.c"
 /* Included for the built-in table: every check.* line is measured below. */
 #include "../src/locale.c"
 #include "../src/drivers/touch_driver.c"
-#include "lvgl_fixture.h"
 
 static printer_state_t observed = {.connected = true, .flow_ack = 10,
                                    .nozzle_temp_cur = 24, .bed_temp_cur = 23};

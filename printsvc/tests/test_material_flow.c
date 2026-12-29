@@ -1,17 +1,10 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-#include "command_format.h"
-#include "manual_request.h"
 #include "../../common/tests/fixture_file.h"
-#include "gcode_control.h"
 #include "service_fixture.h"
-#include "job_control.h"
-#include "material_workflow.h"
-#include "print_profile.h"
 #include "service_context.h"
 
 #include <dirent.h>
 #include <math.h>
-#include <sys/socket.h>
 
 static deneb_print_service_t svc;
 static int wire[2];
@@ -426,8 +419,7 @@ int main(int argc, char **argv)
         }
     }
     EXPECT_AFTER(set_nozzle(tools, "0.4"), !action("unload", 210, 210));
-    char retry[sizeof(last_frame)];
-    strcpy(retry, last_frame);
+    FIXTURE_LINE(retry, sizeof(last_frame), "%s", last_frame);
     EXPECT_STRING(svc.gcode_queue[3], "G1 E-360 F300", !strcmp(svc.gcode_queue[4], "M400"));
     CHECK_THEN(action("set", 0, 210) < 0 && action("load", 210, 210) < 0, hold());
     svc.material_drain_ms = 1; /* the planned time is over */

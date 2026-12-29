@@ -127,11 +127,10 @@ STUB_RESPONSE(bool, usb_media_on_mount, (int fd), on_usb_mount(fd, "wrong-file")
 int usb_media_hidden(int fd)
 {
     static const char *const hidden[] = {"usb/System Volume Information", "usb/hidden.gcode"};
-    struct stat opened, named;
-    assert(!fstat(fd, &opened) && (fcntl(fd, F_GETFL) & O_ACCMODE) == O_RDONLY);
-    FAIL_SYSCALL_WHEN(!stat("usb/unreadable.gcode", &named) && named.st_ino == opened.st_ino, EIO);
+    FIXTURE_OUTPUT(struct stat opened, !fstat(fd, &opened) && (fcntl(fd, F_GETFL) & O_ACCMODE) == O_RDONLY);
+    FAIL_SYSCALL_WHEN(fixture_at(&opened, "usb/unreadable.gcode"), EIO);
     for (size_t i = 0; i < sizeof(hidden) / sizeof(*hidden) && access("not-hidden", F_OK); ++i)
-        if (!stat(hidden[i], &named) && named.st_ino == opened.st_ino)
+        if (fixture_at(&opened, hidden[i]))
             return 1;
     return 0;
 }

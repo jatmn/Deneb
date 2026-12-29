@@ -1,7 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-#include "../../common/tests/fixture_host.h"
-#include "digital_factory_transfer.h"
 #include "lvgl_fixture.h"
+#include "digital_factory_transfer.h"
 #include "ui_theme.h"
 
 static lv_obj_t *page(void) { return ui_create_screen(4, 4, false); }

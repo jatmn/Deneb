@@ -1,10 +1,9 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-#include "../../common/tests/fixture_host.h"
+#include "lvgl_fixture.h"
 #include "admin_settings.h"
 #include "background_action.h"
 #include "drivers/fb_driver.h"
 #include "wifi_setup.h"
-#include "lvgl_fixture.h"
 #include <arpa/inet.h>
 #include "settings_fixture.h"
 #include <ifaddrs.h>

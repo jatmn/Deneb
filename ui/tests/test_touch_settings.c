@@ -1,9 +1,8 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-#include "../../common/tests/fixture_host.h"
+#include "lvgl_fixture.h"
 #include "admin_settings.h"
 #include "background_action.h"
 #include "ui_theme.h"
-#include "lvgl_fixture.h"
 #include "settings_fixture.h"
 
 extern const screen_ops_t screen_settings;

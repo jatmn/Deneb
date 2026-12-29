@@ -1,7 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-#include "../../common/tests/fixture_host.h"
-#include "../src/screens/screen_home.c"
 #include "lvgl_fixture.h"
+#include "../src/screens/screen_home.c"
 #include "background_action.h"
 #include "printer_identity.h"
 #include "../src/screens/screen_image_reset.h"
