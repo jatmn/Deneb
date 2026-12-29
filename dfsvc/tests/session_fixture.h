@@ -160,7 +160,8 @@ static void run_sessions(const char *port, unsigned count)
     EXPECT_RANGE(size_t, i, 0, 3, !fclose(fixture_stream(saved[i], "w")));
     assert(!symlink("uci", "hostname") && !symlink("uci", "ip") && !symlink("uci", "awk"));
     DRIVE_TEXT(status_path, "status", EXPECT_AFTER(create_pair_request(), pair_request_is_fresh()));
-    SAMPLE_INPUTS(session_ms, 1000, sessions_left, count);
+    session_ms = 1000;
+    sessions_left = count;
     char *args[] = {"deneb-dfsvc", NULL};
     assert(!deneb_connector_main(1, args));
     assert(!sessions_left && access("replaced", F_OK) && !pair_request_is_fresh());

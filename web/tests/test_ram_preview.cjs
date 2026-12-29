@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 'use strict';
 const assert = require('node:assert/strict');
-const {expectSettled} = require('./load_scripts.cjs');
 const fs = require('node:fs');
 const http = require('node:http');
 const {fixtureRoot, countDescriptors, expectFields, previewCertificate,
@@ -83,7 +82,8 @@ async function dashboard(owner, lighttpd, openssl) {
         first.setTimeout(3000, () => first.destroy(new Error('TLS handshake deadline exceeded')));
         let proxyBase;
         try {
-            expectSettled(await once(first, 'secureConnect'), () => first.getProtocol(), 'TLSv1.3');
+            await once(first, 'secureConnect');
+            assert.equal(first.getProtocol(), 'TLSv1.3');
             proxyBase = countDescriptors(proxy.pid) - 1;
         } finally {
             first.destroy();
@@ -105,7 +105,8 @@ async function dashboard(owner, lighttpd, openssl) {
                 createConnection: () => tls.connect({host: '127.0.0.1', port, servername: 'deneb.local', ca: cert})
             }), 'response');
             reply.resume();
-            expectSettled(await once(reply, 'end'), () => reply.statusCode, 200);
+            await once(reply, 'end');
+            assert.equal(reply.statusCode, 200);
             assert.equal(reply.headers['content-type'], 'text/plain; charset=utf-8');
             assert.equal(reply.headers['x-content-type-options'], 'nosniff');
             return;

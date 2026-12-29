@@ -70,7 +70,8 @@ static void test_event_wait(void)
                                  .upload_path = UPLOAD_FD_PREFIX "17" };
     uploads[0].request = &request;
     EXPECT_AFTER(uploads[0].last_progress_ms = now - UPLOAD_IDLE_TIMEOUT_MS + 350, next_wait_ms(now, 1) == 350);
-    EXPECT_INPUT(sse_client_count, 1, sse_last_push_ms = now - 50, next_wait_ms(now, 1) == SSE_PUSH_INTERVAL_MS - 50);
+    sse_client_count = 1;
+    EXPECT_AFTER(sse_last_push_ms = now - 50, next_wait_ms(now, 1) == SSE_PUSH_INTERVAL_MS - 50);
     EXPECT_AFTER(sse_client_count = 0, next_wait_ms(now + 350, 1) == 0);
 
     EXPECT_AFTER(uploads[0].preparation_order = 1, next_wait_ms(now, -1) == -1);
@@ -83,7 +84,8 @@ static void test_event_wait(void)
     assert(pthread_join(preparation.thread, NULL) == 0 && preparation.prepared);
 
     EXPECT_AFTER(signal_handler(SIGTERM), !running && epoll_wait(epoll_fd, &ready, 1, 0) == 1 && ready.data.fd == fd);
-    AFTER_OK(close(atomic_exchange(&wake_fd, -1)), running = true);
+    assert(close(atomic_exchange(&wake_fd, -1)) == 0);
+    running = true;
     preparation.upload = NULL;
     uploads[0] = (upload_t){0};
     printer_state = (printer_state_t){0};
@@ -129,7 +131,8 @@ const char *backend_zmq_get_status_event(size_t *len, uint64_t *revision)
 {
     snapshot_requests++;
     if (!status_event[0]) return NULL;
-    SAMPLE_INPUTS(*len, strlen(status_event), *revision, status_revision);
+    *len = strlen(status_event);
+    *revision = status_revision;
     return status_event;
 }
 
@@ -199,7 +202,8 @@ int main(void)
     sse_register_client(slow[0], status_revision);
     char fill[4096] = {0};
     while (write(slow[0], fill, sizeof(fill)) > 0) {}
-    CHECK_THEN(errno == EAGAIN || errno == EWOULDBLOCK, ++status_revision);
+    assert(errno == EAGAIN || errno == EWOULDBLOCK);
+    ++status_revision;
     EXPECT_AFTER(sse_push_status(now + SSE_PUSH_INTERVAL_MS), sse_client_count == 0);
     CHECK_THEN(fcntl(slow[0], F_GETFD) == -1 && errno == EBADF, close(slow[1]));
 

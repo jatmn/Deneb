@@ -85,7 +85,8 @@ int main(void)
     EXPECT_AFTER(sample(cold, true), ready());
     EXPECT_AFTER(queue = DENEB_PENDING_JOB_UNTRACKED, !ready());
     EXPECT_AFTER(queue = DENEB_PENDING_JOB_TRACKED, !ready());
-    EXPECT_INPUT(queue, DENEB_PENDING_JOB_ABSENT, svc.status.manual_state = DENEB_MANUAL_RUNNING, !ready());
+    queue = DENEB_PENDING_JOB_ABSENT;
+    EXPECT_AFTER(svc.status.manual_state = DENEB_MANUAL_RUNNING, !ready());
     EXPECT_AFTER(svc.status.manual_state = DENEB_MANUAL_CANCELLING, !ready());
     svc.status.manual_state = DENEB_MANUAL_COMPLETE;
 #define BLOCKED(field, value) do { svc.field = value; assert(!ready()); svc.field = 0; } while (0)
@@ -107,7 +108,8 @@ int main(void)
      * usable again by the next request. */
     assert(ready());
     EXPECT_AFTER(close(wire[1]), !ready());
-    AFTER_OK(close(wire[0]), assert(!socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0, wire)));
+    assert(!close(wire[0]));
+    assert(!socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0, wire));
     EXPECT_AFTER(svc.serial.fd = wire[0], !ready());
     /* A numbered reply to a probe from before a read error is too old. */
     start_probe();

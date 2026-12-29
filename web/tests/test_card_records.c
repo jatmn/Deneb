@@ -99,7 +99,8 @@ bool deneb_sd_lease_current(const deneb_sd_lease_t *lease)
     if (action == OTHER_WRITER) {
         /* This point is after the parent's read, before its publication. */
         FIXTURE_CHILD(child) {
-            AFTER_OK(close(lease->volume), readers = 0);
+            assert(!close(lease->volume));
+            readers = 0;
             deneb_print_history_entry_t other = {.name = "other.gcode"};
             _exit(deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, &other) < 0 ? 0 : 1);
         }
@@ -121,7 +122,8 @@ bool deneb_sd_lease_current(const deneb_sd_lease_t *lease)
     }
     if (swap_directory) {
         assert(!rename("card/" DENEB_MATERIAL_CATALOG_NAME, "old"));
-        AFTER_OK(mkdir("card/" DENEB_MATERIAL_CATALOG_NAME, 0700), swap_directory = false);
+        assert(!mkdir("card/" DENEB_MATERIAL_CATALOG_NAME, 0700));
+        swap_directory = false;
     }
     return !removed;
 }
@@ -142,7 +144,8 @@ static void leased_history_tests(const deneb_print_history_entry_t *entry)
     /* A replacement after approval must not receive this job. */
     assert(!rename("card", "original") && !mkdir("card", 0700));
     EXPECT_NEGATIVE(deneb_print_history_append_leased(&lease, entry), fixture_missing(HISTORY));
-    CHECK_THEN(fixture_missing("original/" DENEB_HISTORY_NAME), assert(!rmdir("card") && !rename("original", "card")));
+    assert(fixture_missing("original/" DENEB_HISTORY_NAME));
+    assert(!rmdir("card") && !rename("original", "card"));
 
     /* Only the original lease is available. Its lock lasts until release. */
     EXPECT_RESULT(deneb_print_history_append_leased(&lease, entry), 0, acquisitions == acquired);
@@ -159,8 +162,10 @@ static void scratch_failure_tests(const deneb_print_history_entry_t *entry)
         fail_at_creation = creation;
         for (size_t i = 0; i < sizeof(replacements) / sizeof(replacements[0]); ++i) {
             scratch_replacement = replacements[i];
-            SAMPLE_INPUTS(fail_stage_stat, true, saw_lookup_error, false);
-            CHECK_THEN(deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, entry) < 0, failed_stage = -1);
+            fail_stage_stat = true;
+            saw_lookup_error = false;
+            assert(deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, entry) < 0);
+            failed_stage = -1;
             EXPECT_FLAG(saw_lookup_error, fail_stage_lookup, !fail_stage_stat && fixture_missing(HISTORY));
             if (scratch_replacement) {
                 EXPECT_AFTER(check_file(changed_path, scratch_replacement), !unlink(changed_path));
@@ -254,7 +259,8 @@ static void history_tests(const deneb_print_history_entry_t *entry)
     stat_error = true;
     assert(deneb_print_history_read_default_array_or_empty(out, sizeof(out)) == DENEB_HISTORY_UNAVAILABLE);
     assert(strstr(out, entry->name));
-    CHECK_THEN(deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, entry) < 0, stat_error = false);
+    assert(deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, entry) < 0);
+    stat_error = false;
     /* Simulate repeated interrupted writes without assuming ownership of
      * any file the operator already has on the card. */
     history_slots(STAGE, ".tmp", true);
@@ -481,7 +487,8 @@ static void profile_publication_tests(void)
         {0, 0, false}, {4, 2, false}, {5, 1, true}
     ) {
         int count = 0;
-        SAMPLE_INPUTS(fail_sync, attempts[i].fail_at, ready, fail_sync != 0);
+        fail_sync = attempts[i].fail_at;
+        ready = fail_sync != 0;
         int rc = deneb_material_catalog_import_tree("usb", DENEB_MATERIAL_CATALOG_DIR, 1, &count);
         assert(attempts[i].uncertain ? rc == DENEB_MATERIAL_UNCONFIRMED : rc < 0);
         assert(count == attempts[i].imported && !readers && !fail_sync);
@@ -518,7 +525,8 @@ static void profile_version_tests(void)
 int main(void)
 {
     char tmp[] = "/tmp/deneb-records-XXXXXX", out[1024];
-    CHECK_THEN(mkdtemp(tmp) && !chdir(tmp), assert(!mkdir("card", 0700) && !mkdir("flash", 0700)));
+    assert(mkdtemp(tmp) && !chdir(tmp));
+    assert(!mkdir("card", 0700) && !mkdir("flash", 0700));
     deneb_print_history_entry_t entry = {.name = "first.gcode", .state = "finished",
         .started_at = 1, .finished_at = 61};
     assert(deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, &entry));

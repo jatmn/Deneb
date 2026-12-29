@@ -195,7 +195,8 @@ static long mock_syscall(long call, ...)
                 utf8_set = true;
             } else {
                 assert(op == FSCONFIG_SET_STRING && !strcmp(key, "umask") && !mask_set);
-                CHECK_THEN(!strcmp(va_arg(args, const char *), "077"), mask_set = true);
+                assert(!strcmp(va_arg(args, const char *), "077"));
+                mask_set = true;
             }
         }
     } else if (call == SYS_fsmount) {
@@ -224,7 +225,8 @@ static long mock_syscall(long call, ...)
         FIXTURE_RESULT(int fd, va_arg(args, int), publishing && readonly && fd == volume_fd && on_usb(fd));
         assert(!*va_arg(args, const char *) && va_arg(args, int) == AT_FDCWD);
         EXPECT_STRING(va_arg(args, const char *), "/mnt/sda1", va_arg(args, unsigned) == MOVE_MOUNT_F_EMPTY_PATH);
-        COUNT_EVENT(moves, rc = fail_move ? -1 : 0);
+        moves++;
+        rc = fail_move ? -1 : 0;
     } else {
         assert(0 && "A scanner never attaches, flushes or unmounts a filesystem");
     }
@@ -535,7 +537,8 @@ static void fresh_child(const char *table)
     scan_mount = scan_disk = 0;
     mount_table = table;
     sequence_text = "100\n";
-    SAMPLE_INPUTS(sequence, 100, volume_fd, -1);
+    sequence = 100;
+    volume_fd = -1;
     syncs = moves = 0;
     swap_disk = swap_at_sync = fail_create = fail_move = false;
 }
@@ -544,7 +547,8 @@ static void fresh_child(const char *table)
 static void fail_mount(int i)
 {
     fresh_child(i == 3 ? MOUNTED : ROOT);
-    SAMPLE_INPUTS(swap_disk, i == 0, fail_create, i == 1);
+    swap_disk = i == 0;
+    fail_create = i == 1;
     if (i == 2)
         sequence_text = NULL;
 }
@@ -571,7 +575,8 @@ static void check_export(void)
     char *dir = fixture_dir("./export");
     char *name = fixture_text(64, "%s/" DENEB_DIAGNOSTICS_FILENAME, dir);
     alternate_mount = -1;
-    SAMPLE_INPUTS(usb_file, checked_fd(open(dir, O_RDONLY | O_DIRECTORY)), writable, true);
+    usb_file = checked_fd(open(dir, O_RDONLY | O_DIRECTORY));
+    writable = true;
     unsigned fds = open_fds();
 
     /* Writable, flushed while mounted, unmounted before the result. */
@@ -600,14 +605,16 @@ static void check_export(void)
     /* Only the redacted summary shape is written. It is never mounted. */
     static char longest[DENEB_DIAGNOSTICS_SUMMARY_SIZE + 1];
     memset(longest, 'a', sizeof(longest) - 1);
-    AFTER_COPY(longest, 0, "{\"schema\":2,", 12, longest[sizeof(longest) - 2] = '\n');
+    memcpy(longest, "{\"schema\":2,", 12);
+    longest[sizeof(longest) - 2] = '\n';
     FOR_EACH_TEXT(bad_input, "", "{}", "{\"schema\":2,", "{\"ip\":\"192.0.2.1\"}\n", "/x\n",
                              "{\"schema\":2,\"file\":\"/home/3D/part\"}\n", "{\"schema\":2,\"text\":\"\\\"\"}\n",
                              "{\"schema\":2,\"text\":\"\xc3\xa9\"}\n", longest) {
         EXPECT_AFTER(fresh_child(ROOT), usb_media_write(bad_input) == DENEB_EXPORT_FAILED && volume_fd == -1);
     }
     /* The largest one that the formatter can return is written. */
-    SAMPLE_INPUTS(longest[sizeof(longest) - 3], '\n', longest[sizeof(longest) - 2], '\0');
+    longest[sizeof(longest) - 3] = '\n';
+    longest[sizeof(longest) - 2] = '\0';
     EXPECT_AFTER(fresh_child(ROOT), usb_media_write(longest) == DENEB_EXPORT_SAVED && !unlink(name));
     expect_released();
 
@@ -618,7 +625,8 @@ static void check_export(void)
     CHECK_AND_UNLINK(DENEB_DIAGNOSTICS_FILENAME, usb_media_export(summary) == DENEB_EXPORT_EXISTS && !export_pending);
     CHECK_AND_UNLINK(DENEB_DIAGNOSTICS_FILENAME, usb_media_export(longest) == DENEB_EXPORT_SAVED && !export_pending);
     assert(usb_media_export("{}") == DENEB_EXPORT_FAILED && !export_pending);
-    CHECK_THEN(!chdir("..") && !close(usb_file) && !rmdir(dir), writable = false);
+    assert(!chdir("..") && !close(usb_file) && !rmdir(dir));
+    writable = false;
 }
 
 static void check_publish(void)
@@ -638,7 +646,8 @@ static void check_publish(void)
         EXPECT_AFTER(fail_mount(i), publish_mount() && !moves);
         assert(i ? volume_fd == -1 : (expect_released(), true));
     }
-    CHECK_THEN(open_fds() == fds, publishing = false);
+    assert(open_fds() == fds);
+    publishing = false;
 
     /* With no device, an empty mount point permits local jobs. A stale
      * mount at the same path must never count as an empty mount point. */
@@ -667,7 +676,8 @@ static void check_publish(void)
         second_disk = 0;
     }
     fresh_child(ROOT);
-    SAMPLE_INPUTS(disk, 'a', publishing, false);
+    disk = 'a';
+    publishing = false;
 
     /* Detaching never waits for the drive and always replaces the old name. */
     EXPECT_INPUT(detaches, 0, usb_media_unpublish(), detaches == 1);
@@ -681,7 +691,8 @@ static void check_publish(void)
     char *dir = fixture_workdir("./publish");
     assert(!close(open("stale-mount", O_CREAT | O_EXCL | O_WRONLY, 0600)));
     EXPECT_RESULT(usb_media_publish(&cancel, &receipt), 0, detaches == 3 && !publish_pending && open_fds() == fds);
-    CHECK_THEN(!unlink("stale-mount") && !chdir("..") && !rmdir(dir), assert(!close(usb_file)));
+    assert(!unlink("stale-mount") && !chdir("..") && !rmdir(dir));
+    assert(!close(usb_file));
 }
 
 /* Imports: a temporary directory stands in for the drive's root. */
@@ -784,7 +795,8 @@ static void check_text_import(void)
 
     /* Exactly the limit, then one byte more. */
     char big[USB_IMPORT_TEXT_MAX + 1];
-    AFTER_FILL(big, 0, '#', sizeof(big), put("limit.txt", big, USB_IMPORT_TEXT_MAX));
+    memset(big, '#', sizeof(big));
+    put("limit.txt", big, USB_IMPORT_TEXT_MAX);
     put("large.txt", big, sizeof(big));
     expect_text_import("limit.txt", &reply, USB_IMPORT_OK, USB_IMPORT_TEXT_MAX, fds);
     expect_text_import("large.txt", &reply, USB_IMPORT_INVALID, 0, fds);
@@ -841,7 +853,8 @@ static void check_text_import(void)
     FOR_EACH_TEXT(file_entry, "wifi.txt", "eth.txt", "limit.txt", "large.txt", "../secret",
                               "outside.txt", "inside.txt", "fifo.txt")
         assert(!unlink(file_entry));
-    CHECK_THEN(!rmdir("folder.txt") && !close(usb_file) && !chdir("..") && !rmdir(dir), import_tree = false);
+    assert(!rmdir("folder.txt") && !close(usb_file) && !chdir("..") && !rmdir(dir));
+    import_tree = false;
 }
 
 #define GUID_A "506c9f0d-e3aa-4bd4-b2d2-23e2425b1aa9"
@@ -942,7 +955,8 @@ static void check_material_import(void)
     EXPECT_AFTER(strcpy(record.color, "Red"), !deneb_material_catalog_store_record(&record, "../catalog"));
 
     /* The catalog limit, through one reply of the full size. */
-    CHECK_THEN(!system("rm -rf -- a.xml.fdm_material sub d1 .hidden.xml notes.txt"), assert(!mkdir("many", 0700)));
+    assert(!system("rm -rf -- a.xml.fdm_material sub d1 .hidden.xml notes.txt"));
+    assert(!mkdir("many", 0700));
     for (int i = 0; i <= USB_IMPORT_MATERIAL_LIMIT; ++i) {
         char name[48], guid[40];
         snprintf(name, sizeof(name), "many/%03d.xml", i);
@@ -956,7 +970,8 @@ static void check_material_import(void)
     EXPECT_AFTER(scan_materials(&reply), reply.refused >= 1);
     expect_unmounted(fds, true);
     import_tree = false;
-    CHECK_THEN(!close(usb_file) && !chdir(".."), assert(!system(fixture_text(160, "rm -rf -- '%s' catalog", dir + 2))));
+    assert(!close(usb_file) && !chdir(".."));
+    assert(!system(fixture_text(160, "rm -rf -- '%s' catalog", dir + 2)));
 }
 
 #define GUID_NEW "50361850-7d30-404d-943e-a3166dc11be2"
@@ -1065,13 +1080,15 @@ static void check_material_archives(void)
     assert(!close(fd));
 
     import_tree = false;
-    CHECK_THEN(!close(usb_file) && !chdir(".."), assert(!system(fixture_text(160, "rm -rf -- '%s'", dir + 2))));
+    assert(!close(usb_file) && !chdir(".."));
+    assert(!system(fixture_text(160, "rm -rf -- '%s'", dir + 2)));
 }
 
 int main(int argc, char **argv)
 {
     if (argc == 2 && !strcmp(argv[1], "--usb-identity")) {
-        SAMPLE_INPUTS(identity_fixture, true, disk, 'b');
+        identity_fixture = true;
+        disk = 'b';
         /* A cold start: the program is not ready to answer yet. */
         SLEEP_WHILE(!access("cold-start", F_OK), 1000);
         return usb_identity_child();
@@ -1084,7 +1101,8 @@ int main(int argc, char **argv)
     usb_file = checked_fd(open(".", O_RDONLY | O_DIRECTORY));
     if ((argc == 3 && !strcmp(argv[1], "--usb-export")) ||
         (argc == 2 && !strcmp(argv[1], "--usb-publish"))) {
-        SAMPLE_INPUTS(writable, argc == 3, publishing, !writable);
+        writable = argc == 3;
+        publishing = !writable;
         if (publishing && !access("stale-mount", F_OK))
             mount_table = MOUNTED;
         return writable ? usb_export_child(argv[2]) : usb_publish_child();

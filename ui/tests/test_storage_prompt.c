@@ -82,13 +82,15 @@ static void check_file_sources(void)
     EXPECT_AFTER(fail_read = true, !strcmp(scan_device_files(true), "update.incomplete") && !file_count && !fail_read);
     for (int count = 0; count <= 1; ++count) {
         EXPECT_WHEN(count, !close(open("usb/keep.gcode", O_WRONLY | O_CREAT | O_EXCL, 0600)));
-        AFTER_OK(close(open("usb/gone.gcode", O_WRONLY | O_CREAT | O_EXCL, 0600)), remove_candidate = true);
+        assert(!close(open("usb/gone.gcode", O_WRONLY | O_CREAT | O_EXCL, 0600)));
+        remove_candidate = true;
         const char *notice = scan_device_files(true);
         EXPECT_FLAG(notice && !strcmp(notice, "update.incomplete") && !remove_candidate, true, file_count == count);
         EXPECT_WHEN(count, !strcmp(file_entries[0].name, "keep.gcode") && !unlink("usb/keep.gcode"));
     }
     /* A stale regular-file hint on an earlier page must not count as a job. */
-    AFTER_OK(close(open("usb/gone.gcode", O_WRONLY | O_CREAT | O_EXCL, 0600)), remove_candidate = true);
+    assert(!close(open("usb/gone.gcode", O_WRONLY | O_CREAT | O_EXCL, 0600)));
+    remove_candidate = true;
     EXPECT_OVERRIDE(file_offset, MAX_FILES, 0,
         !strcmp(scan_device_files(false), "update.incomplete") && !remove_candidate && !file_count);
     const char *jobs = "usb/job%d.gcode";
@@ -97,13 +99,15 @@ static void check_file_sources(void)
     numbered_files(jobs, MAX_FILES, MAX_FILES + 1, 0666, "", 0);
     CHECK_THEN(!scan_device_files(true) && file_count == MAX_FILES && more_files, check_slow_page());
     print_file_entry_t first[MAX_FILES];
-    AFTER_COPY(first, 0, file_entries, sizeof(first), file_offset = MAX_FILES);
+    memcpy(first, file_entries, sizeof(first));
+    file_offset = MAX_FILES;
     const int types[] = {DT_UNKNOWN, DT_REG};
     for (int i = 0; i < 2; ++i) {
         job_type = types[i];
         EXPECT_AFTER(metadata_reads = 0, !scan_device_files(false) && metadata_reads == MAX_FILES + 1);
     }
-    CHECK_THEN(file_count == 1 && !more_files, job_type = -1);
+    assert(file_count == 1 && !more_files);
+    job_type = -1;
     EXPECT_RANGE(int, i, 0, MAX_FILES, strcmp(first[i].name, file_entries[0].name));
     EXPECT_RANGE(int, i, 0, file_count, !strncmp(file_entries[i].path, "usb/job", 7));
     numbered_files(jobs, 0, MAX_FILES + 1, 0, NULL, 0);
@@ -118,13 +122,15 @@ static void check_file_sources(void)
     file_offset = MAX_FILES;
     assert(!scan_device_files(false) && file_count == MAX_FILES && more_files && local_files);
     EXPECT_AFTER(file_offset += MAX_FILES, !scan_device_files(false) && file_count == 1 && !more_files && local_files);
-    CHECK_THEN(!strncmp(file_entries[0].path, "local/", 6), file_offset = 0);
+    assert(!strncmp(file_entries[0].path, "local/", 6));
+    file_offset = 0;
     assert(!scan_device_files(true) && file_count == 1 && !strcmp(file_entries[0].name, "new.gcode"));
     assert(!unlink("usb/new.gcode") && !rmdir("usb"));
     numbered_files(jobs, 0, MAX_FILES * 2, 0, NULL, 0);
     fail_read = true;
     assert(!strcmp(scan_device_files(true), "print.local_incomplete") && !file_count && !fail_read);
-    CHECK_THEN(!unlink("local/saved.gcode") && !rmdir("local"), assert(!fchdir(cwd) && !close(cwd) && !rmdir(tmp)));
+    assert(!unlink("local/saved.gcode") && !rmdir("local"));
+    assert(!fchdir(cwd) && !close(cwd) && !rmdir(tmp));
     discard_device_page();
 }
 

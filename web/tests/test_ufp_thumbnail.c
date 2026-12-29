@@ -20,7 +20,8 @@ static void put_entry(FILE *file, const char *name)
 {
     unsigned char header[46] = {'P', 'K', 1, 2};
     header[20] = header[24] = 1; /* One stored byte */
-    SAMPLE_INPUTS(header[28], (unsigned char)strlen(name), header[29], (unsigned char)(strlen(name) >> 8));
+    header[28] = (unsigned char)strlen(name);
+    header[29] = (unsigned char)(strlen(name) >> 8);
     assert(fwrite(header, sizeof(header), 1, file) == 1 && fputs(name, file) >= 0);
 }
 

@@ -69,7 +69,8 @@ static void model_line(const float to[], bool arc)
         SAMPLE_FIELDS(m, most_fed, m.fed, printed, fmax(m.printed, top));
     }
     m.vague = !fresh && (m.vague || m.near[E]);
-    AFTER_COPY(m.planned, 0, to, sizeof(m.planned), memset(m.near, 0, sizeof(m.near)));
+    memcpy(m.planned, to, sizeof(m.planned));
+    memset(m.near, 0, sizeof(m.near));
 }
 
 static bool moves_relative(int axis)
@@ -140,7 +141,8 @@ static void model_move(const char *line)
     bool unsettled[4];
     memcpy(unsettled, m.near, sizeof(unsettled));
     float end[4], before[4];
-    AFTER_COPY(end, 0, m.at, sizeof(end), memcpy(before, m.planned, sizeof(before)));
+    memcpy(end, m.at, sizeof(end));
+    memcpy(before, m.planned, sizeof(before));
     for (unsigned n = 1; n < count; n++) {
         arc_line(m.at, to, count, end);
         model_line(end, true);
@@ -160,7 +162,8 @@ static void model_accept(void)
     for (int i = X; i <= Z; i++)
         if (m.planned[i] != m.at[i] || m.near[i])
             m.sound[i] = false;
-    AFTER_COPY(m.planned, 0, m.at, sizeof(m.planned), memset(m.near, 0, sizeof(m.near)));
+    memcpy(m.planned, m.at, sizeof(m.planned));
+    memset(m.near, 0, sizeof(m.near));
 }
 
 static void model_home(const char *line)
@@ -210,7 +213,8 @@ static void model_release(const char *line)
         m.loose[i] |= all || strchr(line, "XYZ"[i]);
         m.sound[i] = false; /* the tracker takes any of them for all */
     }
-    AFTER_FILL(m.given, 0, 0, sizeof(m.given), m.most_fed = m.may_fed = m.fed); /* somebody may have pushed filament in by hand */
+    memset(m.given, 0, sizeof(m.given));
+    m.most_fed = m.may_fed = m.fed; /* somebody may have pushed filament in by hand */
 }
 
 /* Nothing moves, and no position changes before the next G28. */
@@ -303,7 +307,8 @@ static bool run(const char *line)
     /* Above the volume, all heights mean the same: no room to clear. */
     assert(fmin(t.highest, TOP) <= m.counted + 0.001 ||
            complain("counts a height without filament"));
-    COUNT_EVENT(seen.commands, seen.trusted += trusted);
+    seen.commands++;
+    seen.trusted += trusted;
     seen.back += trusted && !before && lines > 8;
     seen.clear += trusted && TOP - t.highest >= 3;
     DRIVE_VALUE(before, trusted, return trusted);

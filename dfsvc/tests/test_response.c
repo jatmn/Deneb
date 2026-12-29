@@ -271,7 +271,8 @@ static int fixture_ssl_write(mbedtls_ssl_context *ssl STUB_UNUSED, const unsigne
 
 static psa_status_t fixture_generate_random(uint8_t *out, size_t len)
 {
-    CHECK_THEN(len == 4, ++masks);
+    assert(len == 4);
+    ++masks;
     for (size_t i = 0; i < len; i++)
         out[i] = (uint8_t)(17 * masks + 41 * i);
     return PSA_SUCCESS;
@@ -316,7 +317,8 @@ static void test_transfer(void)
         DENEB_DF_TRANSFER_NONE, DENEB_DF_TRANSFER_FAILED,
         DENEB_DF_TRANSFER_UNCONFIRMED, DENEB_DF_TRANSFER_NONE
     ) {
-        AFTER_OK(setenv("FAIL_DOWNLOAD", i == 1 ? "1" : "", 1), capture_size = 0);
+        assert(!setenv("FAIL_DOWNLOAD", i == 1 ? "1" : "", 1));
+        capture_size = 0;
         handle_print_request(&ws, "{\"job_id\":\"fixture\",\"job_name\":\"private.gcode\","
             "\"job_instance_uuid\":\"" JOB_UUID "\",\"download_url\":\"https://fixture.invalid/private\"}");
         FIXTURE_MESSAGE(reply, 128, n, "{\"payload\":{\"job_id\":\"fixture\","
@@ -349,7 +351,8 @@ static void test_masked_frames(void)
         size_t length = lengths[i];
         for (size_t j = 0; j < length; j++)
             text[j] = (char)('a' + j % 26);
-        EXPECT_INPUT(text[length], '\0', capture_size = largest_write = 0, ws_send_text(&ws, text) == 0);
+        text[length] = '\0';
+        EXPECT_AFTER(capture_size = largest_write = 0, ws_send_text(&ws, text) == 0);
         size_t mask_offset = length < 126 ? 2 : 4;
         assert(captured[0] == 0x81 && (captured[1] & 0x80));
         assert((captured[1] & 0x7f) == (length < 126 ? length : 126));
@@ -361,7 +364,8 @@ static void test_masked_frames(void)
                    (uint8_t)text[j]);
     }
 
-    EXPECT_INPUT(text[65535], 'x', capture_size = 0, ws_send_text(&ws, text) == -1 && !capture_size && masks == 5);
+    text[65535] = 'x';
+    EXPECT_AFTER(capture_size = 0, ws_send_text(&ws, text) == -1 && !capture_size && masks == 5);
     text[8191] = '\0';
     EXPECT_AFTER(fail_after = 1555, ws_send_text(&ws, text) == -1 && capture_size == fail_after && masks == 6);
 }
@@ -372,7 +376,8 @@ static const char *check_action_status(bool success)
     size_t len = captured[1] & 0x7f;
     size_t mask = 2;
     if (len == 126) {
-        SAMPLE_INPUTS(len, (size_t)captured[2] * 256 + captured[3], mask, 4);
+        len = (size_t)captured[2] * 256 + captured[3];
+        mask = 4;
     }
     FIXTURE_OUTPUT(static char response[256], len < sizeof(response) && capture_size == len + mask + 4);
     for (size_t j = 0; j < len; ++j)
@@ -472,7 +477,8 @@ int __wrap_sethostname(const char *name, size_t len)
     assert(len == strlen(name) && len < sizeof(running_name));
     if (fail_hostname)
         return -1;
-    AFTER_COPY(running_name, 0, name, len + 1, return 0);
+    memcpy(running_name, name, len + 1);
+    return 0;
 }
 
 static void test_printer_rename(void)
@@ -505,8 +511,10 @@ static void test_printer_rename(void)
     for (int i = 0; i < 3; ++i) {
         for (int j = 0; j < 3; ++j)
             put(packages[j], "old\n");
-        AFTER_OK(setenv("FAIL_COMMIT", i == 1 ? "system" : "", 1), fail_hostname = i == 2);
-        DRIVE_TEXT(running_name, "Before", capture_size = 0);
+        assert(!setenv("FAIL_COMMIT", i == 1 ? "system" : "", 1));
+        fail_hostname = i == 2;
+        strcpy(running_name, "Before");
+        capture_size = 0;
         handle_printer_action_request(NULL, &ws, request);
         EXPECT_AFTER(check_action_status(i == 0), !strcmp(running_name, i == 0 ? EXPECTED_NAME : "Before"));
         for (int j = 0; j < 3; ++j) {
@@ -518,7 +526,8 @@ static void test_printer_rename(void)
         char calls[512] = "";
         FILE *log = fopen("calls", "a+");
         assert(log && fread(calls, 1, sizeof(calls), log) == strlen(expected[i]));
-        CHECK_THEN(!strcmp(calls, expected[i]), assert(!fclose(log) && !unlink("calls")));
+        assert(!strcmp(calls, expected[i]));
+        assert(!fclose(log) && !unlink("calls"));
     }
     assert(!setenv("PATH", "/nonexistent", 1) && !unlink("uci") && !rmdir("config"));
 }
@@ -558,7 +567,8 @@ int main(void)
 {
     const char *tmp = getenv("TMPDIR");
     FIXTURE_LINE(dir, 256, "%s/deneb-df-response.XXXXXX", tmp ? tmp : "/tmp");
-    CHECK_THEN(mkdtemp(dir) && chdir(dir) == 0, assert(setenv("PATH", "/nonexistent", 1) == 0)); /* Use built-in UCI/IP fallbacks. */
+    assert(mkdtemp(dir) && chdir(dir) == 0);
+    assert(setenv("PATH", "/nonexistent", 1) == 0); /* Use built-in UCI/IP fallbacks. */
     test_job_filename();
     test_local_http();
     test_coalesced_reply(false);

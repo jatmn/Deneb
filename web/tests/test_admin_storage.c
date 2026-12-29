@@ -17,7 +17,8 @@ int api_auth_is_setup_complete(void) { return 1; }
 
 int deneb_sd_acquire_action(deneb_sd_lease_t *lease, bool enroll)
 {
-    CHECK_THEN(!enroll, ++acquisitions);
+    assert(!enroll);
+    ++acquisitions;
     if (lease_result) return lease_result;
     CHECK_THEN(volume < 0, volume = checked_fd(open(".", O_RDONLY | O_DIRECTORY | O_CLOEXEC)));
     lease->volume = volume;
@@ -117,7 +118,8 @@ static void check_files(void)
     FIXTURE_RESULT(int job, open(".", O_DIRECTORY | O_RDONLY), job >= 0 && !flock(job, LOCK_SH));
     for (int attempt = 0; attempt < 3; ++attempt) {
         if (attempt == 1) {
-            AFTER_OK(close(job), approved = false);
+            assert(!close(job));
+            approved = false;
         } else if (attempt == 2) {
             approved = true;
             EXPECT_RESULT(rename("receipt", "old"), 0, !close(open("receipt", O_CREAT | O_WRONLY, 0600)));
@@ -143,7 +145,8 @@ static void check_files(void)
 #define LEFTOVER DENEB_PRINT_JOB_SPOOL_NAME "/.upload-abc123"
 int __wrap_fstatvfs(int fd, struct statvfs *fs)
 {
-    CHECK_THEN(volume >= 0 && fd == volume, ++readings);
+    assert(volume >= 0 && fd == volume);
+    ++readings;
     if (stat_error) return -1;
     /* An interrupted upload uses the last free blocks. */
     unsigned available = access(LEFTOVER "/job", F_OK) ? free_blocks : 0;
@@ -181,7 +184,8 @@ static void check_diagnostics(void)
     assert(log && fputs(DENEB_SD_LOG_HEADER "ts=\"t1\" event=log_open component=deneb-printsvc\n", log) >= 0);
     assert(!fclose(log));
     live = (printer_state_t){ .connected = true, .flow_sent = 41 };
-    SAMPLE_INPUTS(acquisitions, 0, resp.admin_action, ADMIN_BUSY);
+    acquisitions = 0;
+    resp.admin_action = ADMIN_BUSY;
     EXPECT_AFTER(api_admin_diagnostics_get(&req, &resp), resp.status_code == 503 && resp.admin_action == ADMIN_BUSY);
     free(resp.body);
     api_http_response_init(&resp);
@@ -211,7 +215,8 @@ int main(void)
     int upload = hold_exclusive(open(DENEB_PRINT_JOB_SPOOL_NAME, O_RDONLY | O_DIRECTORY));
     EXPECT_AFTER(check_storage(258, "{\"free_bytes\":0}"), !access(LEFTOVER "/job", F_OK) && !close(upload));
     check_storage(258, "{\"free_bytes\":8192}");
-    CHECK_THEN(access(LEFTOVER, F_OK) && !rmdir(DENEB_PRINT_JOB_SPOOL_NAME), assert(!chdir("..") && !rmdir(root)));
+    assert(access(LEFTOVER, F_OK) && !rmdir(DENEB_PRINT_JOB_SPOOL_NAME));
+    assert(!chdir("..") && !rmdir(root));
     WITH_OVERRIDE(stat_error, true, false, check_storage(258, NULL));
     FOR_FIXTURE_ROWS(i, refusals, (const int),
         DENEB_SD_LEASE_ABSENT, DENEB_SD_LEASE_UNAVAILABLE, DENEB_SD_LEASE_READ_ONLY)

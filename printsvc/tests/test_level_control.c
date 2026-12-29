@@ -102,7 +102,8 @@ static void test_manual_travel(int fd)
     /* The controller would home for the letters in a comment. */
     EXPECT_RESULT(send_ipc_frame(&svc, "GCODE<[\"M104 S180 ;G28\"]"), 0,
         !strcmp(svc.flow.slots[0].command, "M104 S180"));
-    CHECK_THEN(svc.status.head_t_set == 180, assert(deneb_flow_handle_response(&svc.flow, "ok", NULL) == 1));
+    assert(svc.status.head_t_set == 180);
+    assert(deneb_flow_handle_response(&svc.flow, "ok", NULL) == 1);
     assert(!send_ipc_frame(&svc, "GCODE<[\"M104 S0\",\"M140 S0\",\"M106 S0\"]"));
     EXPECT_AFTER(drain(&svc), !svc.status.head_t_set && svc.plate_restore_failed);
     EXPECT_AFTER(svc.plate_restore_failed = false, !send_ipc_frame(&svc, travel[0]));

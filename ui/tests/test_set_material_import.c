@@ -34,7 +34,8 @@ static const char *lost_after; /* The card is lost once this file is saved. */
 usb_import_result_t usb_import_materials(usb_material_import_t *result)
 {
     EXPECT_RESULT(pthread_equal(pthread_self(), ui_thread), 0, !pthread_mutex_lock(&lock));
-    COUNT_EVENT(reads, reading = true);
+    reads++;
+    reading = true;
     AFTER_OK(pthread_cond_broadcast(&changed), WAIT_WHILE_LOCKED(lock, changed, !released));
     *result = next_reply;
     reading = released = false;
@@ -243,7 +244,8 @@ int main(void)
      * before it is gone. */
     DRIVE_VALUE(in_nozzle, true, send_click(blue));
     EXPECT_AFTER(review_action(true), !strcmp(shown(), locale_get("settings.save_failed")) && !unlink("fail"));
-    CHECK_THEN(!recorded_old_material(), assert(!unlink("attempted") && access("selected", F_OK)));
+    assert(!recorded_old_material());
+    assert(!unlink("attempted") && access("selected", F_OK));
     /* Without it this is the next material, and the old one is still in there. */
     DRIVE_VALUE(in_nozzle, false, send_click(blue));
     EXPECT_AFTER(review_action(true), recorded_old_material());

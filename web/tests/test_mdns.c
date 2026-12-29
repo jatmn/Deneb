@@ -87,7 +87,8 @@ int __wrap_getifaddrs(struct ifaddrs **result)
 {
     static struct sockaddr_in eth, wifi;
     static struct ifaddrs interfaces[2];
-    COUNT_EVENT(address_reads, *result = NULL);
+    address_reads++;
+    *result = NULL;
     if (now < 1000 || (now >= 26000 && now < 27000) || (now >= 92000 && now < 145000))
         return 0;
     eth.sin_family = wifi.sin_family = AF_INET;
@@ -166,7 +167,8 @@ int __wrap_select(int nfds, fd_set *readfds, fd_set *writefds,
     assert(deadline > now && deadline - now <= (joined ? 5000 : 1000));
     if (query_index < sizeof(query_times) / sizeof(query_times[0]) &&
         query_times[query_index] <= deadline) {
-        CHECK_THEN(readfds && FD_ISSET(FIXTURE_SOCKET, readfds), now = query_times[query_index]);
+        assert(readfds && FD_ISSET(FIXTURE_SOCKET, readfds));
+        now = query_times[query_index];
         DRIVE_VALUE(pending_query, true, return 1);
     }
     now = deadline;
@@ -236,7 +238,8 @@ ssize_t __wrap_sendto(int fd, const void *data, size_t size, int flags,
     assert(memmem(bytes, size, "\x12machine=deneb_um2c", 19));
     assert(memmem(bytes, size, "\x16" "firmware_version=4.0.0", 23));
     if (now % 1000 == 0) {
-        AFTER_COPY(announced.data, 0, data, size, announced.len = size);
+        memcpy(announced.data, data, size);
+        announced.len = size;
     } else {
         assert(size == announced.len && memcmp(data, announced.data, size) == 0);
     }

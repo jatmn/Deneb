@@ -4,7 +4,7 @@
 const assert = require('node:assert/strict');
 const { spawnSync } = require('node:child_process');
 const { X509Certificate, createPrivateKey, createHash, randomBytes } = require('node:crypto');
-const {countDescriptors, expectFields, expectJson, expectReplies, expectStatus, privateResult,
+const {countDescriptors, expectFields, expectJson, expectReplies, expectStatus,
     consumeText, writeFixture, inject, signalExit, withFileSync} = require('./service_fixture.cjs');
 const { once } = require('node:events');
 const fs = require('node:fs');
@@ -91,6 +91,12 @@ function bundledClient(client, port, identity, other, index) {
 // Run in order. A later operation can change the response to an earlier one.
 function expectEach(status, ...operations) {
     return expectReplies(status, perform => perform(), operations, String);
+}
+
+function privateResult(reply, status, message) {
+    expectStatus(reply, status, message);
+    assert.match(reply.headers['cache-control'], /no-store/);
+    return JSON.parse(reply.data);
 }
 
 function expectOutcome(reply, status, outcome, message) {
@@ -588,7 +594,8 @@ touch changed
     await readProfile({nozzle_mm: '0.4', brand: 'Generic', material: 'PLA', color: 'Generic'});
     const chosen = 'aa55aa55-12ab-43cd-9999-123412340000';
     const entry = path.join(catalog, chosen + '.json');
-    await inject(root, 'profile-saved', () => readProfile(null));
+    fs.writeFileSync(path.join(root, 'profile-saved'), '');
+    await readProfile(null);
     fs.writeFileSync(entry, JSON.stringify({guid: chosen, version: 1}));
     await readProfile(null);
     fs.writeFileSync(entry, JSON.stringify({guid: chosen, version: 2,
@@ -714,7 +721,8 @@ touch changed
         assert.match(expectJson(await submit(key, model, name), 400, name).message, /^Rename the file/);
     }
     assert.deepEqual(fs.readdirSync(path.join(root, 'spool')), []);
-    expectStatus(await inject(root, 'fail-metadata-read', () => submit(key, model, 'x'.repeat(121) + '.gcode')), 503);
+    fs.writeFileSync(path.join(root, 'fail-metadata-read'), '');
+    assert.equal((await submit(key, model, 'x'.repeat(121) + '.gcode')).status, 503);
     const withQueueLock = action => withLock(pendingPath + '.lock', '-xn', action);
     await withQueueLock(async () => expectStatus(await submit(key, model), 503));
     const accepted = expectStatus(await submit(key, model), 201, r => r.data);
@@ -1425,7 +1433,8 @@ touch changed
     await restartApi();
     assert.equal(await checkCura(), 'authorized');
     const restored = await accessSession(next);
-    assertNotSaved(await inject(root, 'fail-auth-directory-sync', () => request(true, setup, 'POST', body, restored)), 'unknown');
+    fs.writeFileSync(path.join(root, 'fail-auth-directory-sync'), '');
+    assertNotSaved(await request(true, setup, 'POST', body, restored), 'unknown');
     assert.equal((await request(true, jobs, 'GET', '', restored)).status, 401);
     assert.equal(await checkCura(), 'unauthorized');
     await accessSession(body);

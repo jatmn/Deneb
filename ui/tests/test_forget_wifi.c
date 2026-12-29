@@ -60,12 +60,14 @@ int __wrap_getifaddrs(struct ifaddrs **all)
         { .ifa_next = &list[4], .ifa_name = "eth0", .ifa_addr = (struct sockaddr *)&address[2] },
         { .ifa_name = "eth0", .ifa_addr = (struct sockaddr *)&address[3] },
     };
-    SAMPLE_INPUTS(address[0].sin_addr.s_addr, htonl(INADDR_LOOPBACK), address[1].sin_addr.s_addr, htonl(0xc6336407)); /* 198.51.100.7 */
+    address[0].sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    address[1].sin_addr.s_addr = htonl(0xc6336407); /* 198.51.100.7 */
     address[3].sin_addr.s_addr = htonl(0xc6336408);
     list[1].ifa_addr = *unseen ? (struct sockaddr *)&address[4] : NULL;
     assert(!*unseen || inet_pton(AF_INET, unseen, &address[4].sin_addr) == 1);
     list[1].ifa_next = *wire ? &list[2] : NULL;
-    CHECK_THEN(!*wire || inet_pton(AF_INET, wire, &address[2].sin_addr) == 1, *all = list);
+    assert(!*wire || inet_pton(AF_INET, wire, &address[2].sin_addr) == 1);
+    *all = list;
     return 0;
 }
 void __wrap_freeifaddrs(struct ifaddrs *all) { assert(all); }
@@ -275,7 +277,8 @@ int main(int argc, char **argv)
 {
     assert(argc == 2);
     char *root = fixture_workdir("./forget-wifi");
-    CHECK_THEN(!mkdir("tmp", 0700) && !mkdir("etc", 0700) && !mkdir("etc/config", 0700), assert(!mkdir("sbin", 0700)));
+    assert(!mkdir("tmp", 0700) && !mkdir("etc", 0700) && !mkdir("etc/config", 0700));
+    assert(!mkdir("sbin", 0700));
     EXPECT_AFTER(put("sbin/wifi", "#!/bin/sh\n[ \"$1\" = reload ] && touch reloaded\n"), !chmod("sbin/wifi", 0700));
     const char *saved = "Test ' station";
     EXPECT_RESULT(deneb_wifi_forget("Old network"), -1, deneb_wifi_client(saved, NULL, false) == -1);
@@ -293,7 +296,8 @@ int main(int argc, char **argv)
     }
     radio_off = station_off = "1";
     start_framebuffer();
-    AFTER_OK(locale_init("en"), ui_thread = pthread_self());
+    assert(!locale_init("en"));
+    ui_thread = pthread_self();
     open_test_screen(&screen_network);
     check_time_sync_examples();
     test_setup_wifi(argv[1]);

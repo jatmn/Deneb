@@ -35,7 +35,8 @@ static void replace_receipt(void)
 
 int deneb_sd_pin_approval(void)
 {
-    COUNT_EVENT(pins, last_pin = checked_fd(dup(fileno(receipt))));
+    pins++;
+    last_pin = checked_fd(dup(fileno(receipt)));
     return last_pin;
 }
 bool deneb_sd_approval_current(int pin)
@@ -66,7 +67,8 @@ int deneb_print_history_append_leased(const deneb_sd_lease_t *lease,
                                       const deneb_print_history_entry_t *entry)
 {
     assert(held == lease && approved_volume >= 0 && lease->volume == approved_volume);
-    CHECK_THEN(fcntl(approved_volume, F_GETFD) >= 0, atomic_store(&appending, true));
+    assert(fcntl(approved_volume, F_GETFD) >= 0);
+    atomic_store(&appending, true);
     EXPECT_RESULT(pthread_mutex_lock(&card_gate), 0, !pthread_mutex_unlock(&card_gate));
     atomic_store(&appending, false);
     assert(!strcmp(entry->name, "fixture") && !strcmp(entry->state, "completed"));
@@ -109,7 +111,8 @@ static void stalled_writer(deneb_print_history_entry_t *job)
 {
     /* A synchronous append, a second writer, or waiting on the writer
      * during shutdown would deadlock this test or trip the lease checks. */
-    AFTER_OK(pthread_mutex_lock(&card_gate), result = DENEB_HISTORY_UNCERTAIN);
+    assert(!pthread_mutex_lock(&card_gate));
+    result = DENEB_HISTORY_UNCERTAIN;
     int before = writes;
     int pin = queue_job(job);
     EXPECT_AFTER(WAIT_HISTORY(atomic_load(&appending)), history_queue_flushing() && history_queue_pending() == 1);
@@ -194,7 +197,8 @@ int main(void)
     history_queue_finish(&job);
     EXPECT_AFTER(wait_writer(), writes == 3 && fcntl(last_pin, F_GETFD) < 0);
     CHECK_THEN(history_queue_unconfirmed() && history_queue_approval_dropped() == 1, history_queue_finish(&job)); /* No receipt pinned at job start. */
-    CHECK_THEN(history_queue_approval_dropped() == 2 && !history_queue_pending(), present = false);
+    assert(history_queue_approval_dropped() == 2 && !history_queue_pending());
+    present = false;
     queue_job(&job);
     history_queue_close();
     EXPECT_AFTER(wait_writer(), !history_queue_pending() && !history_queue_unconfirmed());
@@ -210,7 +214,8 @@ int main(void)
         EXPECT_WHEN(i >= 16, fcntl(oldest[i - 16], F_GETFD) < 0);
         assert(history_queue_overflow_dropped() == (i < 16 ? 0u : (unsigned)i - 15));
     }
-    CHECK_THEN(history_queue_pending() == 16 && writes == 3, present = true);
+    assert(history_queue_pending() == 16 && writes == 3);
+    present = true;
     result = 0;
     for (int i = 0; i < 16; ++i) {
         history_queue_retry(40 + i * 5);

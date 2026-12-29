@@ -208,7 +208,8 @@ static void check_busy(void)
 
     open_offer();
     EXPECT_CLICK_WITH(dialog.confirm, print_starts_at_lock, true, status_is("format.unavailable") && !formats);
-    CHECK_THEN(!deneb_background_action_running(LOCK), print_starts_at_lock = printing = false);
+    assert(!deneb_background_action_running(LOCK));
+    print_starts_at_lock = printing = false;
     close_prompt_screen();
 
     open_offer();

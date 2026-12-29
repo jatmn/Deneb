@@ -257,13 +257,6 @@ static inline int reply_clock_ms(struct timespec *out, int64_t ms)
     event; \
 } while (0)
 
-/* A scripted response can use separate controls, such as a read budget
- * and an interrupt count. Identify both values if either one changes. */
-#define SAMPLE_INPUTS(a, first, b, second) do { \
-    CHECK_SAMPLE(a, first, #a " and " #b); \
-    CHECK_SAMPLE(b, second, #a " and " #b); \
-} while (0)
-
 /* Install two related readings on the same report, in order. Retain the
  * field names and check the representation of each reading separately. */
 #define SAMPLE_FIELDS(report, a, first, b, second) do { \
@@ -461,23 +454,6 @@ checked_text(char *out, size_t size, const char *format, ...)
     va_end(args);
     return FIXTURE_REPLY(length >= 0 && (size_t)length < size, out);
 }
-
-/* A malformed packet can be intentional. Writing past the end of the
- * fixture that holds it is always a test failure. Offsets are in bytes. */
-#define WRITE_FIXTURE_BYTES(write_op, array, offset, source, count, event) do { \
-    REQUIRE_FIXTURE_ARRAY(array); \
-    const size_t start_ = (offset); \
-    const size_t length_ = (count); \
-    FAIL_FIXTURE_IF(start_ > sizeof(array) || length_ > sizeof(array) - start_, \
-                    "%s: %zu bytes at %zu exceed %zu before %s\n", \
-                    #array, length_, start_, sizeof(array), #event); \
-    write_op((unsigned char *)(array) + start_, (source), length_); \
-    event; \
-} while (0)
-#define AFTER_COPY(array, offset, data, size, event) \
-    WRITE_FIXTURE_BYTES(memcpy, array, offset, data, size, event)
-#define AFTER_FILL(array, offset, byte, size, event) \
-    WRITE_FIXTURE_BYTES(memset, array, offset, byte, size, event)
 
 /* Reserve a final byte for a terminator or delimiter before writing it. */
 #define FIXTURE_RECORD(write_op, array, source, count, last) do { \

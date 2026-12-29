@@ -50,7 +50,8 @@ int deneb_sd_format_lock(void)
 
 deneb_sd_state_t deneb_sd_format(uint64_t token, int lock)
 {
-    CHECK_THEN(token == next_offer, ++formats);
+    assert(token == next_offer);
+    ++formats;
     /* The caller's descriptor holds the lock: no job or upload starts. */
     int probe = deneb_background_action_share(LOCK);
     if (probe < 0 && lock >= 0 && !flock(lock, LOCK_EX | LOCK_NB))
@@ -102,13 +103,15 @@ static void prepare(char confirm[33])
 int main(void)
 {
     char root[] = "./admin-format-XXXXXX", confirm[33], other[33];
-    CHECK_THEN(mkdtemp(root) && !chdir(root), state.connected = true);
+    assert(mkdtemp(root) && !chdir(root));
+    state.connected = true;
 
     /* Plain HTTP and an unpaired printer are refused before anything runs. */
     assert(send(false, "POST", "prepare") == 403 && !offers);
     EXPECT_AFTER(prepare(confirm), send(false, "PUT", confirm) == 403 && !formats);
     EXPECT_AFTER(setup_complete = false, send(true, "POST", "prepare") == 403);
-    CHECK_THEN(send(true, "PUT", confirm) == 403 && !formats, setup_complete = true);
+    assert(send(true, "PUT", confirm) == 403 && !formats);
+    setup_complete = true;
 
     /* No confirmation, a malformed or wrong one, or a reused one. */
     EXPECT_AFTER(prepare(confirm), send(true, "PUT", "") == 400 && send(true, "PUT", "yes") == 400);
@@ -133,11 +136,13 @@ int main(void)
     EXPECT_OVERRIDE(printing, true, false, send(true, "PUT", confirm) == 409 && outcome("rejected") && !formats);
     prepare(confirm);
     EXPECT_AFTER(aborting = true, send(true, "PUT", confirm) == 409 && !formats);
-    CHECK_THEN(send(true, "POST", "prepare") == 409, aborting = false);
+    assert(send(true, "POST", "prepare") == 409);
+    aborting = false;
     EXPECT_OVERRIDE(state.connected, false, true, send(true, "POST", "prepare") == 409);
     supported = false;
     FIXTURE_RESULT(int before, offers, send(true, "POST", "prepare") == 409 && offers == before);
-    EXPECT_INPUT(supported, true, next_offer = 0, send(true, "POST", "prepare") == 409); /* no eligible card */
+    supported = true;
+    EXPECT_AFTER(next_offer = 0, send(true, "POST", "prepare") == 409); /* no eligible card */
     DRIVE_VALUE(next_offer, 7, prepare(confirm));
     int upload = deneb_background_action_share(LOCK);
     assert(upload >= 0 && send(true, "PUT", confirm) == 409 && outcome("rejected") && !formats);
@@ -147,7 +152,8 @@ int main(void)
      * released and nothing runs. */
     prepare(confirm);
     EXPECT_AFTER(print_at_lock = true, send(true, "PUT", confirm) == 409 && outcome("rejected") && !formats);
-    CHECK_THEN(!deneb_background_action_running(LOCK), print_at_lock = printing = false);
+    assert(!deneb_background_action_running(LOCK));
+    print_at_lock = printing = false;
 
     /* Manual work passed admission after the last idle publication. A
      * busy service or a lost reply must spend the token without erasing. */
@@ -163,7 +169,8 @@ int main(void)
     {
         http_request_t req = {.image_https = true, .content_type = "text/plain", .method = "PUT"};
         http_response_t resp = {.status_code = 200};
-        DRIVE_TEXT(req.body, confirm, DRIVE_VALUE(req.body_len, 32, api_admin_format_put(&req, &resp)));
+        fixture_format(req.body, "%s", confirm);
+        DRIVE_VALUE(req.body_len, 32, api_admin_format_put(&req, &resp));
         assert(resp.admin_action == ADMIN_FORMAT && deneb_background_action_running(LOCK));
         api_admin_abandon(&resp);
         assert(!deneb_background_action_running(LOCK) && format.lock < 0 && !format.confirmed);

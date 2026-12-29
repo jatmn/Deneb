@@ -9,7 +9,8 @@ int main(void)
     char key[UPLOAD_KEY_LEN + 1], other[UPLOAD_KEY_LEN + 1];
     upload_receipt_t claim = {.fd = -1}, duplicate = {.fd = -1};
     EXPECT_RESULT(upload_reserve(dir, key), 0, upload_key_valid(key));
-    AFTER_COPY(other, 0, key, sizeof(other), EXPECT_AFTER(other[0] = 'A', upload_claim(dir, other, &claim) == 400));
+    memcpy(other, key, sizeof(other));
+    EXPECT_AFTER(other[0] = 'A', upload_claim(dir, other, &claim) == 400);
     EXPECT_AFTER(other[0] = 'g', upload_claim(dir, other, &claim) == 400);
     assert(upload_claim(dir, "", &claim) == 400);
     EXPECT_RESULT(upload_claim(dir, key, &claim), 0, upload_claim(dir, key, &duplicate) == 503);

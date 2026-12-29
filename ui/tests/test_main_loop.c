@@ -181,7 +181,8 @@ static unsigned stop_checks;
 bool stop_screen_close_if_over(void)
 {
     assert(!strcmp(page, "stop.title") && !fault_checks);
-    COUNT_EVENT(stop_checks, page = NULL);
+    stop_checks++;
+    page = NULL;
     return true;
 }
 
@@ -263,8 +264,10 @@ void backend_poll(void)
         }
         now_ms += 50;
         SAMPLE_FIELDS(panel, connected, true, is_printing, b == 'b');
-        DRIVE_TEXT(panel.current_req, b == 's' ? DENEB_PRINT_REQ_STARTING : "", panel.print_interrupted = b == 'i');
-        SAMPLE_INPUTS(notice_waiting, panel.print_interrupted, conflict_waiting, b == 'c');
+        strcpy(panel.current_req, b == 's' ? DENEB_PRINT_REQ_STARTING : "");
+        panel.print_interrupted = b == 'i';
+        notice_waiting = panel.print_interrupted;
+        conflict_waiting = b == 'c';
         return;
     }
     CHECK_THEN(status_polls == 0 || now_ms - last_status_ms >= 50, last_status_ms = now_ms);
@@ -295,7 +298,8 @@ void screen_mgr_push(const screen_ops_t *ops)
         COUNT_EVENT(notice_prompts, return);
     }
     assert(ops == &screen_print_conflict && conflict_prompts == 0);
-    COUNT_EVENT(conflict_prompts, prompt_time_ms = now_ms);
+    conflict_prompts++;
+    prompt_time_ms = now_ms;
 }
 
 static void reset_fixture(uint64_t start, uint32_t duration,
@@ -304,12 +308,14 @@ static void reset_fixture(uint64_t start, uint32_t duration,
     running = 1;
     start_ms = now_ms = start;
     stop_ms = start + duration;
-    SAMPLE_INPUTS(lvgl_delay_ms, delay, first_poll_cost_ms, poll_cost);
+    lvgl_delay_ms = delay;
+    first_poll_cost_ms = poll_cost;
     first_frame_ms = 0;
     status_polls = conflict_checks = conflict_prompts = sleeps = iterations = 0;
     notice_checks = notice_prompts = 0;
     fault_checks = plate_checks = 0;
-    SAMPLE_INPUTS(notice_waiting, false, prompt_evaluated, false);
+    notice_waiting = false;
+    prompt_evaluated = false;
 }
 
 #define EXPECT_LOOP(effect) do { \
@@ -360,7 +366,8 @@ int main(void)
         {1, DENEB_SD_READY, 1, 0}, {0, DENEB_SD_READY, 0, 0}
     ) {
         reset_fixture(4000, 1008, LV_NO_TIMER_READY, 5);
-        SAMPLE_INPUTS(card_retries, cards[i].left, card, cards[i].answer);
+        card_retries = cards[i].left;
+        card = cards[i].answer;
         card_attempts = 0;
         EXPECT_LOOP(conflict_checks == 2 && card_attempts == cards[i].attempts);
         assert(card_retries == cards[i].after);
@@ -369,10 +376,12 @@ int main(void)
     /* The panel keeps running while a card is slow to mount, and starts no
      * other attempt until that one ends. It does not exit before that. */
     reset_fixture(4000, 1008, LV_NO_TIMER_READY, 5);
-    SAMPLE_INPUTS(card_retries, 5, card, DENEB_SD_UNKNOWN);
+    card_retries = 5;
+    card = DENEB_SD_UNKNOWN;
     card_attempts = 0;
     DRIVE_VALUE(card_slow, true, EXPECT_LOOP(status_polls == 21 && conflict_checks == 2));
-    CHECK_THEN(!card_worker && card_attempts == 1 && card_retries == 4, card_slow = false);
+    assert(!card_worker && card_attempts == 1 && card_retries == 4);
+    card_slow = false;
     reset_fixture(4000, 50, LV_NO_TIMER_READY, 0);
     EXPECT_LOOP(card_attempts == 2 && card_retries == 3);
     card_retries = 0;
@@ -407,7 +416,8 @@ int main(void)
     FIXTURE_PIPE(pfd);
     /* Only a working status screen with a prompt service reply may chime.
      * The touch event ends each run, even if the backend never connects. */
-    SAMPLE_INPUTS(panel.connected, true, startup_sound, true);
+    panel.connected = true;
+    startup_sound = true;
     reset_fixture(5000, 50, LV_NO_TIMER_READY, 0);
     EXPECT_LOOP(!startup_sound && !chimes); /* No touch device. */
     test_touch_fd = pfd[0];
@@ -418,9 +428,11 @@ int main(void)
         notice_waiting = i == 2;
         DRIVE_VALUE(startup_sound, true, EXPECT_LOOP(chimes == (i == 4)));
     }
-    CHECK_THEN(!startup_sound, assert(write(pfd[1], "t", 1) == 1));
+    assert(!startup_sound);
+    assert(write(pfd[1], "t", 1) == 1);
     reset_fixture(5000, 5000, LV_NO_TIMER_READY, 0);
-    SAMPLE_INPUTS(test_touch_fd, pfd[0], test_zmq_fd, -1);
+    test_touch_fd = pfd[0];
+    test_zmq_fd = -1;
     touch_services = 0;
     EXPECT_LOOP(touch_services == 1 && sleeps == 0);
     test_touch_fd = -1;
@@ -438,13 +450,15 @@ int main(void)
     FOR_FIXTURE_ROWS(i, reports, (const char *), "iz", "cz", "brz", "rz", "ssrz", "siz") {
         reset_fixture(6000, 1000, LV_NO_TIMER_READY, 0);
         panel.connected = false;
-        SAMPLE_INPUTS(startup_sound, true, chimes, 0);
+        startup_sound = true;
+        chimes = 0;
         FIXTURE_RESULT(size_t size, strlen(reports[i]), write(pfd[1], reports[i], size) == (ssize_t)size);
         EXPECT_LOOP(!startup_sound && chimes == (i == 3 || i == 4) && status_polls == size + 1);
         assert(!panel.is_printing && backend_print_start_allowed());
         assert(notice_prompts == (i == 0 || i == 5) && conflict_prompts == (i == 1));
     }
-    SAMPLE_INPUTS(test_zmq_fd, -1, test_touch_fd, -1); /* Its number may be reused for the log. */
+    test_zmq_fd = -1;
+    test_touch_fd = -1; /* Its number may be reused for the log. */
 
     close_fixture_pair(pfd);
 
@@ -494,6 +508,7 @@ int main(void)
     EXPECT_SLOW_POLL(start + 8 * 60000, samples == 9 && logged("RSS grew 2048 KiB to 10240 KiB"));
     assert(logged("slow status 250 ms") && logged(NULL));
 
-    AFTER_OK(close(log_fd), assert(!unlink("log") && !fchdir(cwd) && !rmdir(dir) && !close(cwd)));
+    assert(!close(log_fd));
+    assert(!unlink("log") && !fchdir(cwd) && !rmdir(dir) && !close(cwd));
     return 0;
 }

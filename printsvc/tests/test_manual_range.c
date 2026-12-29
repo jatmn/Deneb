@@ -176,10 +176,12 @@ static void job(const char *lines)
     for (int i = 0; i < 2000 && svc.status.state != DENEB_PRINT_STATE_COMPLETE; ++i) {
         fake_turn(&f, &svc, 20);
         if (!strcmp(f.log[f.count - 1], "G0 X105 Y0 F9000")) {
-            CHECK_THEN(at_position(105, 0, 207) && !f.swept, parked = true);
+            assert(at_position(105, 0, 207) && !f.swept);
+            parked = true;
         }
     }
-    CHECK_THEN(svc.status.state == DENEB_PRINT_STATE_COMPLETE && parked, assert(!remove("range.gcode")));
+    assert(svc.status.state == DENEB_PRINT_STATE_COMPLETE && parked);
+    assert(!remove("range.gcode"));
     f.swept = 0; /* at the end the head goes home above the print */
 }
 
@@ -305,7 +307,8 @@ static void test_position_lost(void)
 
     /* A job ends with the motors released. */
     job("G28\nG1 X10 Y10 Z5 F6000\n");
-    SAMPLE_INPUTS(from, f.count, svc.status.plate_id, 42); /* the finished part is still on the plate */
+    from = f.count;
+    svc.status.plate_id = 42; /* the finished part is still on the plate */
     EXPECT_FLAG(jog('Z', -1) == REFUSED && jog('X', 1) == REFUSED, true, f.count == from);
     EXPECT_AFTER(svc.status.plate_id = 0, jog('Z', -1) == HOMES);
     HOMED(from, "G28 Z");
@@ -382,9 +385,11 @@ static void test_macros_after_mode(void)
             for (; from < f.count; ++from)
                 moves |= deneb_manual_position_needed(f.log[from]);
             assert(!moves || (!f.relative && !svc.manual_position.relative));
-            AFTER_COPY(place[relative], 0, f.at, sizeof(place[0]), fake_stop(&f, &svc));
+            memcpy(place[relative], f.at, sizeof(place[0]));
+            fake_stop(&f, &svc);
         }
-        CHECK_THEN(!memcmp(place[0], place[1], sizeof(place[0])), moving += moves);
+        assert(!memcmp(place[0], place[1], sizeof(place[0])));
+        moving += moves;
     }
     assert(!closedir(dir) && moving >= 10);
 }

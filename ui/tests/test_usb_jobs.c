@@ -125,7 +125,8 @@ static void check_list(void)
         request(LIST, bad_input, 4);
     request(SAVE, "no-id\ngear.gcode", 4);
     char too_long[132] = "0\n";
-    AFTER_FILL(too_long, 2, 'a', 128, DRIVE_VALUE(too_long[130], 0, request(LIST, too_long, 4)));
+    memset(too_long + 2, 'a', 128);
+    DRIVE_VALUE(too_long[130], 0, request(LIST, too_long, 4));
     put("usb/wifi.json", "secret");
     put("usb/notes.txt", "private");
     put("usb/.private.gcode", "private");
@@ -326,7 +327,8 @@ int main(void)
     AFTER_OK(mkdir("usb", 0700), request(LIST, "0\n", 3));
     put("receipt", "approved");
     request(LIST, "0\n", 3);
-    CHECK_THEN(!mkdir("local", 0700) && !mkdir("usb/Parts", 0700) && !mkdir("usb/Parts/青", 0700), busy = true); request(LIST, "0\n", 3); busy = false;
+    assert(!mkdir("local", 0700) && !mkdir("usb/Parts", 0700) && !mkdir("usb/Parts/青", 0700));
+    busy = true; request(LIST, "0\n", 3); busy = false;
     check_list();
     check_save();
     check_root();

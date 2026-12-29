@@ -220,7 +220,8 @@ static void fake_run(fake_connect_t *f, const char *line, char *report, size_t s
         f->moves = 0;
         if (f->stopped)
             memcpy(f->pos, f->steps, sizeof(f->steps));
-        AFTER_COPY(f->goal, 0, f->pos, sizeof(f->goal), fake_arrive(f));
+        memcpy(f->goal, f->pos, sizeof(f->goal));
+        fake_arrive(f);
     } else if (letter == 'M' && (code == 18 || code == 84)) {
         for (int i = FAKE_X; i <= FAKE_Z; ++i)
             if (!strpbrk(line + 1, "XYZE") || strchr(line + 1, "XYZ"[i]))
@@ -315,7 +316,8 @@ static void fake_take(fake_connect_t *f, const char *line)
     char report[128];
     unsigned number = f->next;
     f->next = (f->next + 1) % 255;
-    COUNT_EVENT(f->taken, f->heard_ms = fake_now_ms);
+    f->taken++;
+    f->heard_ms = fake_now_ms;
     if (strcmp(line, "M105") && strcmp(line, "M114") && strcmp(line, "M115")) {
         assert(f->count < sizeof(f->log) / sizeof(f->log[0]));
         snprintf(f->log[f->count++], sizeof(f->log[0]), "%.63s", line);
@@ -399,7 +401,8 @@ static void fake_carry(fake_connect_t *f)
             }
             size_t kept = fake_now_ms < f->down_until ? 0 : lost ? start - 2 : all;
             assert(f->len + kept <= sizeof(f->in));
-            AFTER_COPY(f->in, f->len, f->wire, kept, f->len += kept);
+            memcpy(f->in + f->len, f->wire, kept);
+            f->len += kept;
             f->wired -= all;
             memmove(f->wire, f->wire + all, f->wired);
         }
@@ -473,9 +476,12 @@ static void fake_restart(fake_connect_t *f)
     while (read(f->fd, f->wire, sizeof(f->wire)) > 0) {
     }
     f->wired = 0;
-    AFTER_FILL(f->pos, 0, 0, sizeof(f->pos), memset(f->goal, 0, sizeof(f->goal)));
-    AFTER_FILL(f->steps, 0, 0, sizeof(f->steps), memset(f->offset, 0, sizeof(f->offset)));
-    AFTER_FILL(f->homed, 0, 0, sizeof(f->homed), f->relative = f->relative_e = f->stopped = f->moving = false);
+    memset(f->pos, 0, sizeof(f->pos));
+    memset(f->goal, 0, sizeof(f->goal));
+    memset(f->steps, 0, sizeof(f->steps));
+    memset(f->offset, 0, sizeof(f->offset));
+    memset(f->homed, 0, sizeof(f->homed));
+    f->relative = f->relative_e = f->stopped = f->moving = false;
     f->heard_ms = fake_now_ms;
     f->len = f->got = f->next = f->moves = 0;
     f->busy_until = 0;

@@ -97,7 +97,8 @@ static void check_usb(void)
     assert(count_candidates() == 0);
     EXPECT_RESULT(mkdir("usb", 0700), 0, count_candidates() == 0);
     char image[100] = "test";
-    AFTER_COPY(image, sizeof(image) - 72, "DENEB002", 8, write_fixture("usb/omega2.bin", image, sizeof(image)));
+    memcpy(image + sizeof(image) - 72, "DENEB002", 8);
+    write_fixture("usb/omega2.bin", image, sizeof(image));
     image[sizeof(image) - 72] = '?';
     EXPECT_AFTER(write_fixture("usb/old.deneb", image, sizeof(image)), !symlink("omega2.bin", "usb/link.deneb"));
     assert(!mkfifo("usb/pipe.deneb", 0600));
@@ -137,7 +138,8 @@ static void check_usb(void)
         EXPECT_LABEL(count, locale_get("update.incomplete"), !lv_obj_is_disabled(scan));
         EXPECT_SCREEN(scan_and_wait(scan, 1000, ALLOW_INTERRUPTED), strstr(lv_label_get_text(count), "USB install files  0"));
     }
-    CHECK_THEN(!unlink("other/unrelated") && !rmdir("other"), assert(!rmdir("usb") && !rename("detached", "usb")));
+    assert(!unlink("other/unrelated") && !rmdir("other"));
+    assert(!rmdir("usb") && !rename("detached", "usb"));
     assert(!unlink("usb/omega2.bin"));
     CHECK_THEN(!unlink("usb/old.deneb") && !unlink("usb/link.deneb") && !unlink("usb/pipe.deneb"), screen_mgr_pop());
     EXPECT_AFTER(numbered_files("usb/%d", 0, 128, 0600, "", 0), count_candidates() == 0);
@@ -163,7 +165,8 @@ static void check_usb_kinds(void)
 {
     assert(!mkdir("usb", 0700));
     char deneb[100] = "test";
-    AFTER_COPY(deneb, sizeof(deneb) - 72, "DENEB002", 8, write_fixture("usb/update.deneb", deneb, sizeof(deneb)));
+    memcpy(deneb + sizeof(deneb) - 72, "DENEB002", 8);
+    write_fixture("usb/update.deneb", deneb, sizeof(deneb));
     store_sparse("usb/huge.bin", 0x1f30000 + 1, "x", 1, "DENEB002", 8, 0x1f30000 + 1 - 72);
     static const unsigned char gzip[] = {0x1f, 0x8b, 0x08};
     /* This target swaps in a synthetic UltiMaker identity: the size and
@@ -180,7 +183,8 @@ static void check_usb_kinds(void)
     /* An old package under the new update name. */
     legacy_package("usb/Deneb.deneb");
     char notes[120];
-    AFTER_FILL(notes, 0, 'n', sizeof(notes), write_fixture("usb/notes.txt", notes, sizeof(notes)));
+    memset(notes, 'n', sizeof(notes));
+    write_fixture("usb/notes.txt", notes, sizeof(notes));
 
     screen_mgr_push(&screen_update);
     lv_obj_t *found = label, *scan = scan_button;
@@ -246,7 +250,8 @@ static uint64_t idle_card(void)
 
 static bool simulate(enum reset_step step, uint64_t card)
 {
-    CHECK_THEN(card && card == generation, assert(deneb_background_action_share(DENEB_SETUP_LOCK) < 0));
+    assert(card && card == generation);
+    assert(deneb_background_action_share(DENEB_SETUP_LOCK) < 0);
     assert(deneb_background_action_exclusive(DENEB_SETUP_LOCK) < 0);
     assert(step == next_step++);
     if ((int)step == fail_at)
@@ -410,5 +415,6 @@ void test_image_maintenance(void)
         assert(fixture_missing(names[i]));
     int owner = open("card/owner", O_RDONLY);
     FIXTURE_OUTPUT(char data[4], owner >= 0 && read(owner, data, 4) == 4 && !memcmp(data, "user", 4) && !close(owner));
-    CHECK_THEN(!unlink("card/owner") && !rmdir("card") && !unlink(DENEB_RESET_INPUT), executor = NULL);
+    assert(!unlink("card/owner") && !rmdir("card") && !unlink(DENEB_RESET_INPUT));
+    executor = NULL;
 }

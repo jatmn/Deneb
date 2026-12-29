@@ -31,7 +31,8 @@ void deneb_printer_identity_hostname(char *out, size_t size)
 
 void deneb_printer_identity_friendly_name(char *out, size_t size)
 {
-    COUNT_EVENT(lookups, snprintf(out, size, "%s", friendly ? friendly : hostname));
+    lookups++;
+    snprintf(out, size, "%s", friendly ? friendly : hostname);
 }
 
 static void frame(void)

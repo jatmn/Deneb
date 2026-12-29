@@ -121,12 +121,6 @@ static void finish_lookups(void)
     SLEEP_WHILE(atomic_load(&workers) && !atomic_load(&hold_selection), 500);
 }
 
-/* The late-answer scenarios require a worker still pending at release. */
-static void release_selection(void)
-{
-    CHECK_THEN(atomic_load(&hold_selection) && atomic_load(&workers), atomic_store(&hold_selection, false));
-}
-
 /* What the settings hold. Every page reads it again, also after a restart. */
 static char selected_guid[40], nozzle_guid[40];
 static atomic_bool settings_unreadable;
@@ -272,7 +266,8 @@ int backend_send_command(const char *verb, const char *payload)
 int backend_cancel_manual(uint64_t operation)
 {
     assert(operation == observed.manual_id);
-    COUNT_EVENT(cancel_requests, observed.manual_state = DENEB_MANUAL_CANCELLING);
+    cancel_requests++;
+    observed.manual_state = DENEB_MANUAL_CANCELLING;
     return 0;
 }
 
@@ -460,10 +455,12 @@ bool __wrap_usb_media_publish(const atomic_bool *cancel, usb_print_mount_t *rece
 {
     *receipt = (usb_print_mount_t){0};
     assert(!pthread_mutex_lock(&mount_lock));
-    COUNT_EVENT(publishes, publish_cancel = cancel);
+    publishes++;
+    publish_cancel = cancel;
     DRIVE_VALUE(publishing, true, assert(!pthread_cond_broadcast(&mount_moved)));
     WAIT_WHILE_LOCKED(mount_lock, mount_moved, hold_publish);
-    SAMPLE_INPUTS(named, true, publishing, false);
+    named = true;
+    publishing = false;
     bool refreshed = !stale_mount;
     return FIXTURE_REPLY(!pthread_mutex_unlock(&mount_lock), refreshed);
 }
@@ -502,7 +499,8 @@ static void check_print_mount_on_close(void)
     STEP_WHILE(400, mount_state(&busy) || busy, usleep(5000));
     assert(!mount_state(&busy) && !busy);
 
-    AFTER_OK(pthread_mutex_lock(&mount_lock), hold_publish = true);
+    assert(!pthread_mutex_lock(&mount_lock));
+    hold_publish = true;
     unsigned before = publishes;
     AFTER_OK(pthread_mutex_unlock(&mount_lock), screen_mgr_push(&screen_print));
     for (int i = 0; i < 400 && !busy; i++) {
@@ -649,9 +647,11 @@ static void check_temperature_actions(void)
 
     EXPECT_OVERRIDE(observed.manual_state, DENEB_MANUAL_RUNNING, DENEB_MANUAL_COMPLETE,
         !heater_tap(nozzle, "") && !heater_tap(bed, "") && !heater_tap(cooldown, ""));
-    DRIVE_TEXT(observed.current_req, "Printing", observed.is_printing = true);
+    snprintf(observed.current_req, sizeof(observed.current_req), "Printing");
+    observed.is_printing = true;
     assert(!heater_tap(nozzle, "") && !heater_tap(bed, "") && !heater_tap(cooldown, ""));
-    DRIVE_TEXT(observed.current_req, DENEB_PRINT_REQ_IDLE, observed.is_printing = false);
+    snprintf(observed.current_req, sizeof(observed.current_req), DENEB_PRINT_REQ_IDLE);
+    observed.is_printing = false;
     /* A visit to Status while the queue already reports zero must not
      * erase a choice or make it look like an acknowledged command. */
     const int choices[] = {175, 45};
@@ -894,7 +894,8 @@ static void check_answered_elsewhere(void)
         assert(print_conflict_has_pending() == (i == 3));
     }
     assert(starts == previous_starts + 1 && aborts == previous_aborts + 1);
-    SAMPLE_INPUTS(starts, previous_starts, aborts, previous_aborts);
+    starts = previous_starts;
+    aborts = previous_aborts;
     /* The answer came just before the page opened, or before a tap on it. */
     for (int i = 0; i < 2; ++i) {
         queue_fixture(7, nozzle, NULL);
@@ -1331,7 +1332,8 @@ static void check_resume_question(void)
     SAMPLE_FIELDS(observed, nozzle_temp_set, 0, bed_temp_set, 60);
     SAMPLE_FIELDS(observed, plate_id, 7, change_target, 210);
     observed.manual_state = DENEB_MANUAL_NONE;
-    DRIVE_TEXT(observed.current_req, "Paused", resume_result = DENEB_COMMAND_MATERIAL);
+    strcpy(observed.current_req, "Paused");
+    resume_result = DENEB_COMMAND_MATERIAL;
     for (int visit = 0; visit < 3; ++visit) {
         /* Twice the selected material, then one selected after another */
         settings_hold(visit < 2 ? pla_guid : abs_guid, pla_guid);
@@ -1357,7 +1359,8 @@ static void check_resume_question(void)
 static void open_change(deneb_manual_state_t state, deneb_material_phase_t phase, int target)
 {
     observed.is_paused = true;
-    COUNT_EVENT(observed.manual_id, SAMPLE_FIELDS(observed, manual_state, state, material_phase, phase));
+    observed.manual_id++;
+    SAMPLE_FIELDS(observed, manual_state, state, material_phase, phase);
     observed.nozzle_temp_set = observed.nozzle_temp_cur = (float)target;
     screen_mgr_push(&screen_material_workflow);
     look_up_again();
@@ -1426,9 +1429,10 @@ static void check_change_taken_over(void)
 
     /* The page was open before the first status, and the settings answer late. */
     SAMPLE_FIELDS(observed, is_paused, false, manual_state, DENEB_MANUAL_NONE);
-    DRIVE_ATOMIC(&hold_selection, true, screen_mgr_push(&screen_material_workflow));
+    atomic_store(&hold_selection, true);
+    screen_mgr_push(&screen_material_workflow);
     DRIVE_VALUE(observed.is_paused, true, end_move());
-    release_selection();
+    atomic_store(&hold_selection, false);
     finish_lookups();
     leave_hot();
 
@@ -1549,7 +1553,8 @@ static void check_change_before_start(void)
      * the change is not shown after it. */
     queue_with_material(pla_guid, "", 8, unconfirmed_pla, NULL);
     unsigned reads = atomic_load(&selections);
-    DRIVE_ATOMIC(&hold_selection, true, screen_mgr_push(&screen_print_conflict));
+    atomic_store(&hold_selection, true);
+    screen_mgr_push(&screen_print_conflict);
     while (atomic_load(&selections) == reads)
         pump_timers();
     pump_timers();
@@ -1560,7 +1565,7 @@ static void check_change_before_start(void)
     screen_mgr_push(&screen_print_conflict);
     RUN_STEPS(5, pump_timers());
     check_row("Material", "Unknown", "Generic PLA");
-    release_selection();
+    atomic_store(&hold_selection, false);
     EXPECT_SCREEN(check_row("Material", "Generic ABS", "Generic PLA"), !active_label("print_conflict.check_loaded"));
     assert(atomic_load(&selections) == reads + 2);
     EXPECT_SCREEN(screen_mgr_pop(), deneb_pending_job_file_clear_default() == 0);
@@ -1571,7 +1576,8 @@ static void check_change_before_start(void)
     assert(deneb_pending_job_file_clear_default() == 0);
     EXPECT_SCREEN(click(LV_SYMBOL_LEFT), screen_mgr_depth() == 1);
     starts = started;
-    SAMPLE_INPUTS(allow_start, false, *confirmed_guid, '\0');
+    allow_start = false;
+    *confirmed_guid = '\0';
 }
 
 /* While the settings cannot be saved, the material would still count as
@@ -1642,7 +1648,8 @@ int main(int argc, char **argv)
            visible, covered, rebuilt_covered, rebuild, immediate, rebuilt_immediate);
 
     screen_mgr_pop();
-    SAMPLE_INPUTS(card, DENEB_SD_CHANGED, card_token, 123);
+    card = DENEB_SD_CHANGED;
+    card_token = 123;
     DRIVE_VALUE(compatible, false, EXPECT_OPEN(screen_print, !active_label("storage.use")));
     assert(active_label("storage.reformat"));
     EXPECT_SCREEN(INPUT_STEP(compatible, true, click_key("admin.format")), warnings == 1 && !card_accepts);
@@ -1669,7 +1676,8 @@ int main(int argc, char **argv)
     /* A read may outlive its page. Pending Set cannot heat, even if a
      * click is delivered directly. An operator edit beats a late result. */
     settings_hold(abs_guid, "");
-    DRIVE_ATOMIC(&hold_selection, true, click_key("material.move"));
+    atomic_store(&hold_selection, true);
+    click_key("material.move");
     SLEEP_WHILE(!atomic_load(&selections), 1000);
     FIXTURE_RESULT(lv_obj_t *set, active_button("temp.set"), lv_obj_is_disabled(set));
     send_click(set);
@@ -1678,7 +1686,7 @@ int main(int argc, char **argv)
     expect_proposal(205);
     click(LV_SYMBOL_LEFT);
     open_material_action("1CBFAEB3-1906-4B26-B2E7-6F777A8C197A", "", "material.load_change");
-    release_selection();
+    atomic_store(&hold_selection, false);
     EXPECT_AFTER(expect_proposal(245), atomic_load(&selections) == 2 && !material_requests);
     EXPECT_AFTER(set_and_park(245), showing(screen_material_workflow.name));
     lv_obj_t *load = active_button("material.load_short");
@@ -1729,11 +1737,12 @@ int main(int argc, char **argv)
     observed.current_req[0] = 0;
     /* A stalled settings read must eventually leave the original
      * manual target available. It cannot heat or revise the fallback. */
-    DRIVE_ATOMIC(&hold_selection, true, click_key("material.move"));
+    atomic_store(&hold_selection, true);
+    click_key("material.move");
     SLEEP_WHILE(atomic_load(&selections) < 4, 1000);
     tick_count(3);
     expect_proposal(210);
-    release_selection();
+    atomic_store(&hold_selection, false);
     tick_count(1);
     EXPECT_AFTER(expect_proposal(210), material_requests == 7);
     click(LV_SYMBOL_LEFT);

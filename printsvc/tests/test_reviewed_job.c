@@ -60,7 +60,8 @@ WRAP_HOST_CALL(int, deneb_print_job_file_extract_ufp_thumbnail_fd, int source, i
     if (no_thumbnail)
         return __real_deneb_print_job_file_extract_ufp_thumbnail_fd(source, output);
     assert(write(output, "pixels", 6) == 6);
-    AFTER_OK(pthread_mutex_lock(&lock), ++extracts);
+    assert(!pthread_mutex_lock(&lock));
+    ++extracts;
     assert(!pthread_cond_signal(&gate));
     int block = block_decode;
     assert(!pthread_mutex_unlock(&lock));
@@ -85,7 +86,8 @@ WRAP_HOST_CALL(ssize_t, pread, int fd, void *buf, size_t n, off_t pos)
         return FIXTURE_REPLY(!pthread_mutex_unlock(&lock), fail_syscall(EIO));
     }
     if (block_read && n != 4096) {
-        EXPECT_INPUT(block_read, 0, entered = 1, !pthread_cond_signal(&gate));
+        block_read = 0;
+        EXPECT_AFTER(entered = 1, !pthread_cond_signal(&gate));
         assert(!pthread_mutex_unlock(&lock));
         /* No writer supplies data. Stop must interrupt this read. */
         ssize_t result;
@@ -99,7 +101,8 @@ WRAP_HOST_CALL(ssize_t, pread, int fd, void *buf, size_t n, off_t pos)
     if (change_review && !pos && n > 4096 && got >= 8) {
         /* Only alter the parser's read, leaving the preview and metadata
          * intact. The changed bytes are still syntactically valid. */
-        SAMPLE_INPUTS(((char *)buf)[7], '3', change_review, 0);
+        ((char *)buf)[7] = '3';
+        change_review = 0;
     }
     return got;
 }
@@ -253,7 +256,8 @@ static void check_file_refusal(const char *job)
 
     EXPECT_AFTER(svc.status.fault = true, !observe().file_refusal_id);
     EXPECT_AFTER(acknowledge(id, DENEB_COMMAND_STALE), svc.status.fault);
-    EXPECT_INPUT(svc.status.fault, false, svc.status.head_t_set = 175, !observe().file_refusal_id);
+    svc.status.fault = false;
+    EXPECT_AFTER(svc.status.head_t_set = 175, !observe().file_refusal_id);
     EXPECT_AFTER(acknowledge(id, DENEB_COMMAND_STALE), svc.status.head_t_set == 175);
     svc.status.head_t_set = 0;
     EXPECT_AFTER(svc.status.manual_state = DENEB_MANUAL_RUNNING, !observe().file_refusal_id);
@@ -436,7 +440,8 @@ static void check_queued_upload(void)
     deneb_pending_job_t other = upload;
     DRIVE_TEXT(other.path, "other.gcode", dispatch_upload(&other, start.attempt, "invalid or expired queue start"));
     DRIVE_VALUE(fail_start, 1, dispatch_upload(&upload, start.attempt, "cannot start print file check"));
-    CHECK_THEN(published_start_allowed(&svc.status), fail_start = 0);
+    assert(published_start_allowed(&svc.status));
+    fail_start = 0;
     dispatch_upload(&upload, start.attempt, "invalid or expired queue start");
     EXPECT_AFTER(deneb_pending_job_file_release_claim(fd, &start), !close(fd));
     EXPECT_AFTER(deneb_print_service_poll_job(&svc), deneb_pending_job_file_has_conflict_default());
@@ -471,7 +476,8 @@ static void check_queued_upload(void)
     /* Even the same clock sample, UUID, filename and tracker are insufficient. */
     EXPECT_AFTER(hold_deadline = 1, !deneb_pending_job_publish_start(&upload, &fd, &attempt));
     EXPECT_RESULT(submit_upload(&upload, attempt), 0, finish_check() < 0 && !close(fd));
-    CHECK_THEN(!deneb_pending_job_publish_start(&upload, &fd, &attempt) && !close(fd), hold_deadline = 0);
+    assert(!deneb_pending_job_publish_start(&upload, &fd, &attempt) && !close(fd));
+    hold_deadline = 0;
     assert(svc.upload.attempt.high != attempt.high || svc.upload.attempt.low != attempt.low);
     EXPECT_AFTER(deneb_print_service_poll_job(&svc), !deneb_pending_job_file_load_pending_default(&current));
     assert(current.tracker == upload.tracker && !strcmp(current.uuid, upload.uuid));
@@ -533,7 +539,8 @@ static void check_interrupted_upload(void)
     deneb_start_attempt_t attempt;
     int fd;
     deneb_pending_job_init(&upload, "sample.gcode");
-    DRIVE_TEXT(upload.uuid, "5b0c2f5e-7c1d-4c64-9d7a-0a8c1e6f2b31", upload.tracker = 100);
+    strcpy(upload.uuid, "5b0c2f5e-7c1d-4c64-9d7a-0a8c1e6f2b31");
+    upload.tracker = 100;
     long_fixture("G1 X3\n");
     restart_service();
     for (int kind = 0; kind < CASES; ++kind) {
@@ -597,7 +604,8 @@ static void check_thumbnails(void)
     EXPECT_AFTER(WAIT_WHILE_LOCKED(lock, gate, !extracts), svc.job_check && !access(staged, F_OK));
     EXPECT_ACCEPTED(&svc, "ABORT<{}", reply, !svc.job_active && fixture_missing(active));
     char cancelled[sizeof(staged)];
-    DRIVE_TEXT(cancelled, staged, EXPECT_AFTER(block_decode = 0, !pthread_mutex_unlock(&lock)));
+    strcpy(cancelled, staged);
+    EXPECT_AFTER(block_decode = 0, !pthread_mutex_unlock(&lock));
 
     restart(job);
     assert(!close(stalled[0]) && !close(stalled[1]));
@@ -613,7 +621,8 @@ static void check_thumbnails(void)
 
     /* A small file without an image still starts and leaves no stage. */
     EXPECT_AFTER(fixture(1), !rename("sample.gcode", "sample.ufp"));
-    EXPECT_INPUT(no_thumbnail, 1, staged[0] = 0, accepted(job) && svc.job_active && svc.status.time_total == 42);
+    no_thumbnail = 1;
+    EXPECT_AFTER(staged[0] = 0, accepted(job) && svc.job_active && svc.status.time_total == 42);
     EXPECT_FLAG(staged[0] && fixture_missing(staged), true, fixture_missing(active));
     no_thumbnail = 0;
     AFTER_OK(unlink("sample.ufp"), reset_service());
@@ -692,7 +701,8 @@ static void check_policy_retry(int deferred)
     FIXTURE_RESULT(uint64_t previous, observe().file_refusal_id, previous);
     deneb_status_t blocked = svc.status;
     EXPECT_AFTER(blocked.fault = 1, !published_start_allowed(&blocked));
-    EXPECT_INPUT(blocked, svc.status, blocked.state = DENEB_PRINT_STATE_ERROR, !published_start_allowed(&blocked));
+    blocked = svc.status;
+    EXPECT_AFTER(blocked.state = DENEB_PRINT_STATE_ERROR, !published_start_allowed(&blocked));
     blocked = svc.status;
     blocked.error = deneb_error_make(DENEB_ERROR_COMMAND, svc.status.error.detail);
     assert(!published_start_allowed(&blocked));
@@ -835,7 +845,8 @@ static void check_admission(void)
     /* Keep the cancelled reader in cleanup until a real Continue has
      * been refused, released its claim and survived the idle poll. */
     FIXTURE_PENDING_JOB(queued, "sample.gcode");
-    DRIVE_TEXT(queued.uuid, "86ab818f-15e4-42e8-9dc7-16e18d2c2880", queued.tracker = 123);
+    strcpy(queued.uuid, "86ab818f-15e4-42e8-9dc7-16e18d2c2880");
+    queued.tracker = 123;
     deneb_pending_job_file_t current;
     deneb_pending_job_action_plan_t plan;
     int fd = claim_continue(&queued, &current, &plan);
@@ -871,7 +882,8 @@ static void check_admission(void)
     int changed = open("sample.gcode", O_WRONLY);
     FINISH_HANDLE(changed, changed >= 0 && pwrite(changed, "9", 1, original.st_size - 2) == 1);
     EXPECT_RESULT(deneb_gcode_stream_next(&svc.job_stream, line, sizeof(line)), 1, !strcmp(line, "G1 X1"));
-    CHECK_THEN(deneb_gcode_stream_next(&svc.job_stream, line, sizeof(line)) < 0, mask_times = 0);
+    assert(deneb_gcode_stream_next(&svc.job_stream, line, sizeof(line)) < 0);
+    mask_times = 0;
     reset_service();
 
     EXPECT_AFTER(long_fixture("G100 ;private comment\r\n  M117 G11 M401\n;G10 M290\nG280\nM73 P5\n"
@@ -951,7 +963,8 @@ static void check_snapshot(void)
     review_sample(frame);
     FOR_FIXTURE_ROWS(i, errors, (const int), EACCES, EAGAIN)
         INPUT_STEP(lease_error, errors[i], refuse(frame));
-    SAMPLE_INPUTS(lease_error, EOPNOTSUPP, change_review, 1); /* Alter the copy without changing the source stat. */
+    lease_error = EOPNOTSUPP;
+    change_review = 1; /* Alter the copy without changing the source stat. */
     EXPECT_AFTER(refuse(job), !change_review && svc.status.error.code == DENEB_ERROR_STORAGE);
     assert(accepted(frame) && svc.job_active && svc.job_stream.sealed);
     assert(pwrite(svc.job_stream.fd, "!", 1, 0) == -1 && errno == EPERM);
@@ -966,7 +979,8 @@ static void check_snapshot(void)
     expect_refusal(frame, "reviewed print file changed");
     assert(!truncate("sample.gcode", 2 * 1024 * 1024 + 1));
     EXPECT_AFTER(refuse(job), strstr(svc.status.error.detail, "require file lease support"));
-    CHECK_THEN(!svc.flow.sent_count, lease_error = 0);
+    assert(!svc.flow.sent_count);
+    lease_error = 0;
 }
 
 #ifdef DENEB_IMAGE_STORAGE
@@ -987,7 +1001,8 @@ static void check_saved_job(void)
     char name[128], path[256], published[256];
     assert(snprintf(name, sizeof(name), "Macro Lens %0110d.gcode", 1) == 127);
     /* A new upload may accept a first card, a saved start never does. */
-    CHECK_THEN(storage_enroll, snprintf(path, sizeof(path), DENEB_PRINT_JOB_SPOOL_NAME "/%s", name));
+    assert(storage_enroll);
+    snprintf(path, sizeof(path), DENEB_PRINT_JOB_SPOOL_NAME "/%s", name);
     assert(!deneb_print_job_file_spool_path(name, published, sizeof(published)));
     AFTER_OK(mkdir(DENEB_PRINT_JOB_SPOOL_NAME, 0700), fixture(1));
     assert(!rename("sample.gcode", path));
@@ -1006,7 +1021,8 @@ static void check_saved_job(void)
     refuse(frame);
     assert(!close(copy));
     /* Dispatched first, the start wins and the copy sees a busy printer. */
-    AFTER_OK(IPC_REPLY(&svc, frame, reply), copy = deneb_pending_job_file_lock_empty_default());
+    assert(!IPC_REPLY(&svc, frame, reply));
+    copy = deneb_pending_job_file_lock_empty_default();
     assert(copy >= 0 && IPC_REPLY(&svc, "CHECK_IDLE<{}", reply) < 0);
     assert(!close(copy) && !unlink(DENEB_PENDING_JOB_PATH ".lock"));
     assert(!finish_check() && svc.job_active && !strcmp(svc.status.source, "SD"));

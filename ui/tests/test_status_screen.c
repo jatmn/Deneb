@@ -46,7 +46,8 @@ int backend_pause_print(void) { pauses++; return reply; }
 int backend_resume_print(void) { resumes++; return reply; }
 int backend_stop_print(void)
 {
-    COUNT_EVENT(stops, stopping = reply >= 0 && reply != DENEB_COMMAND_NOTHING_STOPPED);
+    stops++;
+    stopping = reply >= 0 && reply != DENEB_COMMAND_NOTHING_STOPPED;
     return reply;
 }
 
@@ -190,7 +191,8 @@ static void check_pause_buttons(lv_display_t *display)
             lv_area_t text = widget_bounds(lv_obj_get_child(buttons[b], 0));
             assert(lv_obj_is_visible(buttons[b]) && button.x1 > end && button.x2 < 320);
             assert(text.x1 >= button.x1 + 6 && text.x2 <= button.x2 - 6);
-            CHECK_THEN(!lv_obj_is_disabled(buttons[b]), end = button.x2);
+            assert(!lv_obj_is_disabled(buttons[b]));
+            end = button.x2;
         }
     }
     unsigned before = resumes;
@@ -663,7 +665,8 @@ int main(void)
     observed.has_error = true;
     strcpy(observed.error_key, "controller_unavailable");
     expect_readings(display, "status.offline", NULL, "-- / --", "-- / --");
-    DRIVE_TEXT(observed.error_key, "thermal_fault", observed.bed_temp_cur = 19.2f);
+    strcpy(observed.error_key, "thermal_fault");
+    observed.bed_temp_cur = 19.2f;
     expect_readings(display, "status.error", "preview.last_temps", "21 / 0 \u00b0C", "19 / 0 \u00b0C");
     assert_steady(display);
     SAMPLE_FIELDS(observed, has_error, false, error_key[0], 0);
@@ -700,7 +703,8 @@ int main(void)
     assert_label(time_left_label, "1:01:05");
 
 #ifndef DENEB_STATUS_ONLY
-    CHECK_THEN(lv_obj_is_hidden(cloud_badge), strcpy(observed.cloud_job_id, "fixture"));
+    assert(lv_obj_is_hidden(cloud_badge));
+    strcpy(observed.cloud_job_id, "fixture");
     EXPECT_SCREEN(tick(display), !lv_obj_is_hidden(cloud_badge));
     assert(lv_obj_is_hidden(warning_btn));
     strcpy(observed.job_warning, "M204 on line 12: acceleration kept after the job; "
@@ -791,9 +795,11 @@ int main(void)
     EXPECT_CLICK(pause_resume_btn, pauses == 3 && !lv_obj_is_disabled(stop_btn));
     observed.last_update_ms += DENEB_STATUS_STALE_MS;
     expect_status(display, NULL, "print.pause - print.unconfirmed");
-    CHECK_THEN(!lv_obj_is_disabled(pause_resume_btn), strcpy(observed.current_req, "Pausing"));
+    assert(!lv_obj_is_disabled(pause_resume_btn));
+    strcpy(observed.current_req, "Pausing");
     expect_status(display, "status.pausing", NULL);
-    CHECK_THEN(lv_obj_is_disabled(pause_resume_btn), strcpy(observed.current_req, "Paused"));
+    assert(lv_obj_is_disabled(pause_resume_btn));
+    strcpy(observed.current_req, "Paused");
     observed.is_printing = false;
     observed.is_paused = true;
     observed.nozzle_temp_set = 0;
@@ -888,7 +894,8 @@ int main(void)
     check_pause_buttons(display);
 #endif
     observed = (printer_state_t){0};
-    SAMPLE_INPUTS(stopping, false, stops, 0);
+    stopping = false;
+    stops = 0;
     AFTER_OK(locale_set("nl"), screen_mgr_rebuild_stack());
     assert_label(state_label, locale_get(WAIT_KEY));
     assert_label(file_label, "Geen bestand geladen");

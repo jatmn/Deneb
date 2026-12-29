@@ -38,7 +38,8 @@ ssize_t __wrap_sendto(int fd STUB_UNUSED, const void *buf, size_t len, int flags
     assert(!memcmp((const char *)buf + 20, tag, strlen(tag)));
     COPY_RECORD(line, (const char *)buf + header, len - (size_t)header, '\0');
     assert(sscanf(line, "slow command %u ms%n", &elapsed, &end) == 1 && elapsed >= 250);
-    CHECK_THEN(end > 0 && !line[end], slow_commands++);
+    assert(end > 0 && !line[end]);
+    slow_commands++;
     return (ssize_t)len;
 }
 #endif
@@ -109,7 +110,8 @@ static void test_preview_lifetime(void *pub)
     const char idle[] = "10001<{\"denebActive\":false}";
     FIXTURE_RESULT(struct cura_preview *image, calloc(1, sizeof(*image)), image);
     SAMPLE_TEXT(*image, uuid, uuid, path, "spool/model.gcode");
-    DRIVE_TEXT(image->source, "Cura", DRIVE_VALUE(image->tracker, 7, publish_preview(image)));
+    strcpy(image->source, "Cura");
+    DRIVE_VALUE(image->tracker, 7, publish_preview(image));
     put_format(DENEB_PENDING_JOB_PATH, "w",
                "[{\"deneb_tracker\":7,\"uuid\":\"%s\",\"path\":\"%s\"}]", uuid, image->path);
     expect_preview(uuid, true);
@@ -754,7 +756,8 @@ static void test_worst_case_status_event(void)
     assert(backend_zmq_add_job_material(json, cap - 1, core) == core && !strcmp(json, "{\"x\":1}"));
     assert(backend_zmq_add_job_material(json, cap, core) == cap - 1);
     expect_string(json, "job_material", sizeof(state.job_material), state.job_material);
-    SAMPLE_INPUTS(state.pcb_id_valid, true, history_revision, UINT_MAX);
+    state.pcb_id_valid = true;
+    history_revision = UINT_MAX;
     /* Pad the route URL until the route fields fill their 255-byte buffer. */
     backend_route.status_url = url;
     backend_route.command_url = "";
@@ -796,7 +799,8 @@ static void test_worst_case_status_event(void)
     backend_zmq_get_printer_status_response(&response);
     response.profile.material_guid = DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID;
     assert(deneb_printer_status_response_format_um_root(&response, rest, sizeof(rest)) > 0);
-    CHECK_THEN(strstr(rest, "\"job_run\":\"18446744073709551615\","), state = saved);
+    assert(strstr(rest, "\"job_run\":\"18446744073709551615\","));
+    state = saved;
     backend_route = saved_route;
 }
 
@@ -983,7 +987,8 @@ static void test_cluster_faults(void *pub)
         assert(!strncmp(fault->message, reports[i].er, 5) && !strstr(fault->message, "private"));
         assert(deneb_print_is_job_uuid(fault->uuid) && strcmp(fault->uuid, previous));
         assert(*fault->timestamp && !fault->timestamp[strspn(fault->timestamp, "0123456789")]);
-        AFTER_COPY(previous, 0, fault->uuid, sizeof(previous), publish_until(pub, frame, DENEB_MANUAL_NONE));
+        memcpy(previous, fault->uuid, sizeof(previous));
+        publish_until(pub, frame, DENEB_MANUAL_NONE);
         assert(!strcmp(backend_zmq_get_cluster_fault()->uuid, previous));
     }
     /* No intervening cluster GET is needed to observe a recovery. */

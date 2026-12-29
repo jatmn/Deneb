@@ -88,7 +88,8 @@ void usb_media_lookup_end(void) {}
 
 unsigned long long usb_media_root(const char *drive, char *path, size_t size)
 {
-    CHECK_THEN(!strcmp(drive, "4294967301") && size >= sizeof("usb"), memcpy(path, "usb", sizeof("usb")));
+    assert(!strcmp(drive, "4294967301") && size >= sizeof("usb"));
+    memcpy(path, "usb", sizeof("usb"));
     if (!access("replace-copy", F_OK)) {
         AFTER_OK(rename(DENEB_INSTALL_FILE, "install/previous"), write_text(DENEB_INSTALL_FILE, "replacement"));
     }
@@ -229,7 +230,8 @@ static void check_versions(void)
     write_text("release", "1.2.0\n");
     assert(!unlink("version") && !symlink("release", "version"));
     assert(!install_file_read_version("version", version));
-    CHECK_THEN(!unlink("version") && !mkdir("version", 0700), assert(!install_file_read_version("version", version)));
+    assert(!unlink("version") && !mkdir("version", 0700));
+    assert(!install_file_read_version("version", version));
     EXPECT_RESULT(rmdir("version"), 0, !install_file_read_version("version", version));
     AFTER_OK(unlink("release"), write_text("version", "1.2.0\n"));
 }

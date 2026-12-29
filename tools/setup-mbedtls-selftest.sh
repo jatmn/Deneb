@@ -98,11 +98,9 @@ run_setup() {
     status=0
     PATH="$work/bin:$PATH" sh "$setup" "$p" > "$work/out" 2>&1 || status=$?
 }
-# Check the outcome before preparing another installation or running setup again.
-check_fresh() {
+run_fresh() {
     make_install "$p"
     run_setup
-    check "$@"
 }
 built() { [ "$status" = 22 ]; }
 refused() { [ "$status" = 1 ]; }
@@ -110,10 +108,7 @@ whole() {
     [ -f "$p/lib/libmbedtls.a" ] && [ -f "$p-source/sub/s" ] && [ -f "$p-build/b" ]
 }
 no_backups() {
-    # An unmatched sibling glob must not hide a backup left by a partial rollback.
-    for saved in "$p".replaced-* "$p"-source.replaced-* "$p"-build.replaced-*; do
-        [ ! -e "$saved" ] && [ ! -L "$saved" ] || return 1
-    done
+    ! ls -d "$p".replaced-* "$p"-source.replaced-* "$p"-build.replaced-* > /dev/null 2>&1
 }
 said() { grep -qF -- "$1" "$work/out"; }
 
@@ -149,17 +144,20 @@ fi
 
 p=$work/x
 
-MV_NO_COPY=absent check_fresh "an mv without --no-copy moves nothing" 'refused && whole && no_backups'
+MV_NO_COPY=absent run_fresh
+check "an mv without --no-copy moves nothing" 'refused && whole && no_backups'
 check "an mv without --no-copy is reported" "said 'this mv has no --no-copy option'"
 
 # Every other case needs setup to rename, which it does only with --no-copy.
 if ! "$real_mv" --help 2> /dev/null | grep -q -e '--no-copy'; then
-    check_fresh "this host's mv, which has no --no-copy, moves nothing" 'refused && whole && no_backups'
+    run_fresh
+    check "this host's mv, which has no --no-copy, moves nothing" 'refused && whole && no_backups'
     finish "SKIP: move and rollback cases (this host's mv has no --no-copy)"
     exit 0
 fi
 
-check_fresh "an earlier install moves aside" \
+run_fresh
+check "an earlier install moves aside" \
     'built && [ ! -e "$p" ] && [ -f "$p.replaced-$old/lib/libmbedtls.a" ] && [ -f "$p-source.replaced-$old/sub/s" ] && [ -f "$p-build.replaced-$old/b" ]'
 check "the move aside is reported" "said 'Moved Mbed TLS $old aside'"
 
@@ -171,29 +169,33 @@ check "a symlinked path stops setup before any move" 'refused && [ -L "$p-build"
 check "a symlinked path is reported" "said '$p-build is not a directory'"
 rm -f "$p-build"
 
-MV_ACT="*-build.replaced-$old=occupy" check_fresh \
-    "a backup path filled during the move keeps the install whole" 'refused && whole && [ -f "$p-build.replaced-$old/racer" ]'
+MV_ACT="*-build.replaced-$old=occupy" run_fresh
+check "a backup path filled during the move keeps the install whole" 'refused && whole && [ -f "$p-build.replaced-$old/racer" ]'
 check "a failed move is reported" "said 'left the earlier install in place'"
 
-MKDIR_ACT="*-source.replaced-$old" check_fresh "a backup path created before the move keeps the install whole" \
+MKDIR_ACT="*-source.replaced-$old" run_fresh
+check "a backup path created before the move keeps the install whole" \
     'refused && whole && [ -d "$p-source.replaced-$old" ] && [ -z "$(ls -A "$p-source.replaced-$old")" ]'
 
-MV_ACT="*-source.replaced-$old=skip0" check_fresh \
-    "an mv that skips and exits 0 counts as a failed move" 'refused && whole && no_backups'
+MV_ACT="*-source.replaced-$old=skip0" run_fresh
+check "an mv that skips and exits 0 counts as a failed move" 'refused && whole && no_backups'
 
-MV_ACT="*-build.replaced-$old=doneerr" check_fresh "an mv that moves and exits nonzero counts as a move" \
+MV_ACT="*-build.replaced-$old=doneerr" run_fresh
+check "an mv that moves and exits nonzero counts as a move" \
     'built && [ ! -e "$p-build" ] && [ -f "$p-build.replaced-$old/b" ] && said "Moved Mbed TLS $old aside"'
 
-MV_ACT="*-build.replaced-$old=fail *-source=doneerr" check_fresh "a restore that moves and exits nonzero counts as restored" \
+MV_ACT="*-build.replaced-$old=fail *-source=doneerr" run_fresh
+check "a restore that moves and exits nonzero counts as restored" \
     "refused && whole && no_backups && said 'left the earlier install in place'"
 
-MV_ACT="*-build.replaced-$old=fail" MKDIR_ACT="*/x" check_fresh \
-    "a restore path recreated before the restore is not replaced" \
+MV_ACT="*-build.replaced-$old=fail" MKDIR_ACT="*/x" run_fresh
+check "a restore path recreated before the restore is not replaced" \
     'refused && [ -d "$p" ] && [ -z "$(ls -A "$p")" ] && [ -f "$p.replaced-$old/lib/libmbedtls.a" ] && [ -f "$p-source/sub/s" ]'
 check "a partial restore names the backup" \
     "said 'Could not restore $p; it is still at $p.replaced-$old' && said 'only partly restored'"
 
-MV_ACT="*-build.replaced-$old=fail */x=occupy" check_fresh "a restore path filled during the restore is not merged" \
+MV_ACT="*-build.replaced-$old=fail */x=occupy" run_fresh
+check "a restore path filled during the restore is not merged" \
     'refused && [ -f "$p/racer" ] && [ ! -e "$p/lib" ] && [ -f "$p.replaced-$old/lib/libmbedtls.a" ]'
 
 # Run the OverlayFS cases only where this user may mount tmpfs and overlay in

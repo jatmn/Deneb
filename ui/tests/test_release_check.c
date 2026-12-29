@@ -98,8 +98,10 @@ static void hostile_replies(void)
     /* Overlong replies just under and at the buffer size. */
     char edge[64];
     memset(edge, '1', sizeof(edge));
-    AFTER_COPY(edge, 35, "\n200", 4, refused(edge, 39));
-    AFTER_COPY(edge, 36, "\n200", 4, refused(edge, 40));
+    memcpy(edge + 35, "\n200", 4);
+    refused(edge, 39);
+    memcpy(edge + 36, "\n200", 4);
+    refused(edge, 40);
 }
 
 static void expect_comparison(const char *version, const char *installed, deneb_release_result_t expected)

@@ -31,7 +31,8 @@ static void read_point(lv_indev_t *device STUB_UNUSED, lv_indev_data_t *data)
 static void flush(lv_display_t *display, const lv_area_t *area, uint8_t *pixels)
 {
     if (!area->x1 && !area->y1) {
-        COUNT_EVENT(frames, memcpy(&pixel, pixels, sizeof(pixel)));
+        frames++;
+        memcpy(&pixel, pixels, sizeof(pixel));
     }
     lv_display_flush_ready(display);
 }
@@ -82,13 +83,15 @@ int main(void)
                     &status.nozzle_temp_missing, &status.bed_temp_missing) {
         assert(advance(60000) == first);
         EXPECT_AFTER(*busy[i] = true, advance(250) == 0xffff);
-        CHECK_THEN(advance(180000) == 0xffff, *busy[i] = false);
+        assert(advance(180000) == 0xffff);
+        *busy[i] = false;
     }
     assert(advance(60000) == first);
     EXPECT_OVERRIDE(status.connected, false, true, advance(250) == 0xffff);
     EXPECT_OVERRIDE(status.nozzle_temp_set, 190, 0, advance(180000) == 0xffff);
     EXPECT_AFTER(status.bed_temp_cur = 60, advance(180000) == 0xffff);
-    EXPECT_INPUT(status.bed_temp_cur, 23, page = "app.name", advance(60000) == first);
+    status.bed_temp_cur = 23;
+    EXPECT_AFTER(page = "app.name", advance(60000) == first);
     EXPECT_AFTER(page = "notice.title", advance(250) == 0xffff);
     strcpy(status.current_req, "Prepare");
     EXPECT_AFTER(page = "menu.status", advance(180000) == 0xffff && taps == 1);
@@ -96,7 +99,8 @@ int main(void)
     /* A finished job retains Complete even after both heaters cool. */
     strcpy(status.current_req, DENEB_PRINT_REQ_COMPLETE);
     for (unsigned home = 0; home < 2; ++home) {
-        EXPECT_INPUT(page, home ? "app.name" : "menu.status", status.nozzle_temp_cur = 50, advance(180000) == 0xffff);
+        page = home ? "app.name" : "menu.status";
+        EXPECT_AFTER(status.nozzle_temp_cur = 50, advance(180000) == 0xffff);
         EXPECT_AFTER(status.nozzle_temp_cur = 23, advance(59750) == 0xffff);
         assert(advance(250) == first);
         assert(advance(60000) == second);

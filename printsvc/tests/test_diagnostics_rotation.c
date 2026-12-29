@@ -39,7 +39,8 @@ WRAP_HOST_CALL(ssize_t, pwrite, int fd, const void *buf, size_t count, off_t off
 
 int __wrap_clock_gettime(clockid_t clock_id, struct timespec *time)
 {
-    CHECK_THEN(clock_id == CLOCK_MONOTONIC, time->tv_sec = fixture_seconds);
+    assert(clock_id == CLOCK_MONOTONIC);
+    time->tv_sec = fixture_seconds;
     DRIVE_VALUE(time->tv_nsec, 0, return 0);
 }
 
@@ -258,7 +259,8 @@ static void test_clip_failure(void)
 static void test_oversize_in_place(void)
 {
     char line[1000];
-    AFTER_FILL(line, 0, 'x', sizeof(line), line[sizeof(line) - 1] = '\n');
+    memset(line, 'x', sizeof(line));
+    line[sizeof(line) - 1] = '\n';
     FILE *legacy = fixture_stream(PRIMARY, "w");
     EXPECT_RANGE(unsigned int, i, 0, 1200, fwrite(line, 1, sizeof(line), legacy) == sizeof(line));
     memcpy(line, "most recent complete fault", sizeof("most recent complete fault") - 1);
@@ -282,7 +284,8 @@ static struct rlimit limit_writes(rlim_t size)
 
 static void test_write_failure(void)
 {
-    CHECK_THEN(signal(SIGXFSZ, SIG_IGN) != SIG_ERR, assert(deneb_diagnostics_log_open(NULL) == 0));
+    assert(signal(SIGXFSZ, SIG_IGN) != SIG_ERR);
+    assert(deneb_diagnostics_log_open(NULL) == 0);
     for (unsigned int i = 1; i <= 8; i++)
         emit_fault(i, "primary fault retained under write failure");
 

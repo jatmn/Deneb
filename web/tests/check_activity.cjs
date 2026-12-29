@@ -3,14 +3,16 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const {expectStatus, privateResult, withFileSync} = require('./service_fixture.cjs');
+const {expectStatus, withFileSync} = require('./service_fixture.cjs');
 
 // Exercise the installed route with the fixture's Web password enabled.
 module.exports = async function checkActivity(root, request, web, session) {
     const url = '/api/v1/deneb/admin/activity';
     const file = path.join(root, 'deneb-remote.activity');
     async function read() {
-        const body = privateResult(await request(true, url, 'GET', '', session), 200);
+        const reply = expectStatus(await request(true, url, 'GET', '', session), 200);
+        assert.match(reply.headers['cache-control'], /no-store/);
+        const body = JSON.parse(reply.data);
         assert.deepEqual(Object.keys(body), ['events']);
         return body.events.map(({age_seconds, ...event}) => {
             assert.ok(Number.isSafeInteger(age_seconds) && age_seconds >= 0);

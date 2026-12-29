@@ -105,7 +105,8 @@ static void check_connect_timeout(void)
                "test ! -e lock.unconfirmed || exit 3\n"
                "echo state=reconnecting >status\n"
                "echo 'status=error reason=timeout'\nexit 1\n");
-    AFTER_OK(chmod("bridge", 0700), run_worker = true);
+    assert(!chmod("bridge", 0700));
+    run_worker = true;
     for (int i = 0; i < 2; ++i) {
         EXPECT_CLICK(connect_button, !bridge_is_busy());
         lv_obj_delete(df_screen);

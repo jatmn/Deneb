@@ -76,7 +76,8 @@ WRAP_HOST_CALL(int, getifaddrs, struct ifaddrs **result)
         count++;
     }
     require_fixture(feof(file) && count);
-    AFTER_OK(fclose(file), *result = &interfaces[0].entry);
+    assert(!fclose(file));
+    *result = &interfaces[0].entry;
     return 0;
 }
 
@@ -258,7 +259,8 @@ WRAP_HOST_CALL(const char *, backend_zmq_get_status_event, size_t *len, uint64_t
                          ",\"fixture\":\"%01100d\"}\n\n", next, 0);
         if (n < 0 || (size_t)n >= sizeof(event))
             return NULL;
-        SAMPLE_INPUTS(event_len, (size_t)n, cached_revision, next);
+        event_len = (size_t)n;
+        cached_revision = next;
     }
     *len = event_len;
     *revision = cached_revision;

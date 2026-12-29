@@ -151,10 +151,12 @@ static void check_late_wake(int64_t delay, int64_t rise, int pulses)
     const int64_t start = 999999990, period = 370370, on = period / 10;
     const int released = closed;
     edges = waits = 0;
-    SAMPLE_INPUTS(lag, delay, lag_wait, 2);
+    lag = delay;
+    lag_wait = 2;
     logging = true;
     DRIVE_VALUE(now, start, play(SOUND_SLIDER));
-    SAMPLE_INPUTS(logging, false, lag_wait, 0);
+    logging = false;
+    lag_wait = 0;
     assert(edges == 2 * pulses && !high && closed == released + 1 && releases == closed);
     assert(now - start <= 80000000 && edge_at[0] == start && edge_at[2] == start + rise);
     for (int i = 0; i < edges; i += 2) {
@@ -193,7 +195,8 @@ static void check_startup(void)
         }
     }
     measuring = false;
-    SAMPLE_INPUTS(startup, 1, highs, 0);
+    startup = 1;
+    highs = 0;
     WITH_OVERRIDE(interrupted, true, false,
         EXPECT_AFTER(play(SOUND_STARTUP), highs == 1 && !high && releases == closed && closed == 4));
     boards = chips = claims = highs = releases = closed = setting = 0;
@@ -228,7 +231,8 @@ int main(void)
     EXPECT_TAP_WITH(late, true, false, highs == 1 && !high && closed == 4);
     EXPECT_INPUT(interrupted, true, play(SOUND_TAP), !high && closed == 5);
 
-    SAMPLE_INPUTS(interrupted, false, highs, 0);
+    interrupted = false;
+    highs = 0;
     DRIVE_VALUE(pause_worker, true, assert(!sem_init(&entered, 0, 0) && !sem_init(&resume, 0, 0)));
     EXPECT_AFTER(touch_sound_start(), running && closed == 5);
     EXPECT_AFTER(touch_sound_submit(SOUND_TAP), !sem_wait(&entered));
@@ -236,7 +240,8 @@ int main(void)
     sem_post(&resume);
     EXPECT_AFTER(touch_sound_stop(), !running && closed == 6 && second - first == 416667);
     /* Stop during the first pulse. The line must go low and be released. */
-    SAMPLE_INPUTS(pause_worker, false, pause_on_high, true);
+    pause_worker = false;
+    pause_on_high = true;
     highs = 0;
     touch_sound_start();
     EXPECT_AFTER(touch_sound_submit(SOUND_STARTUP), !sem_wait(&entered));

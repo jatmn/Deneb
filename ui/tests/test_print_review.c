@@ -112,7 +112,8 @@ int backend_send_reviewed_job(const char *path, const char *token)
     /* The print service takes the queue lock when it admits a saved start. */
     FIXTURE_RESULT(int queue, deneb_pending_job_file_lock(DENEB_PENDING_JOB_PATH), queue >= 0 && !close(queue));
     snprintf(sent_path, sizeof(sent_path), "%s", path);
-    DRIVE_TEXT(sent_token, token, COUNT_EVENT(sent_jobs, return send_result));
+    snprintf(sent_token, sizeof(sent_token), "%s", token);
+    COUNT_EVENT(sent_jobs, return send_result);
 }
 
 /* ---- Fixture builders ------------------------------------------------ */
@@ -518,7 +519,8 @@ static void select_during_pause(void)
 
 static void open_file(const char *name)
 {
-    DRIVE_TEXT(selected_name, name, snprintf(selected_path, sizeof(selected_path), "usb/%s", name));
+    snprintf(selected_name, sizeof(selected_name), "%s", name);
+    snprintf(selected_path, sizeof(selected_path), "usb/%s", name);
     EXPECT_SCREEN(click_key("print.review"), showing("print.review"));
 }
 
@@ -1067,7 +1069,8 @@ static void check_plain_copy(void)
     assert(!unlink(path));
     EXPECT_AFTER(copy_and_expect("print.start"), sent_jobs == before && shown("deneb-uploads/Macro Lens Cap.gcode"));
     assert(!shows_key("print.import") && !shows_key("print.keep_usb"));
-    CHECK_THEN(!unlink("usb/Parts/Macro Lens Cap.gcode") && !rmdir("usb/Parts"), atomic_store(&removed, true));
+    assert(!unlink("usb/Parts/Macro Lens Cap.gcode") && !rmdir("usb/Parts"));
+    atomic_store(&removed, true);
     file = fopen(path, "r");
     FIXTURE_OUTPUT(char line[16], file && fgets(line, sizeof(line), file) && !strcmp(line, "G1 X1\n"));
     EXPECT_RANGE(int, i, 0, 24000, fgets(line, sizeof(line), file) && !strcmp(line, "G1 X2\n"));
@@ -1312,7 +1315,8 @@ static void check_delete(void)
     EXPECT_CLICK(button("print.delete"), showing("print.delete"));
     atomic_store(&hold_sync, false);
     EXPECT_AFTER(expect_deleted("Bracket.gcode"), access(BRACKET, F_OK) && !access(KEEP, F_OK) && shown("Keep.gcode"));
-    CHECK_THEN(file_count == 1 && open_fds() == files, queue = deneb_pending_job_file_lock_empty_default());
+    assert(file_count == 1 && open_fds() == files);
+    queue = deneb_pending_job_file_lock_empty_default();
     EXPECT_AFTER(other = card_lock(LOCK_EX), queue >= 0 && !close(queue) && other >= 0 && !close(other));
 
     /* The only job of the second page. Stay there while it exists, and show

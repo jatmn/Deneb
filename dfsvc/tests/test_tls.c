@@ -240,7 +240,8 @@ static void serve_websocket(test_tls_server_t *server)
                 "\x01\x08{\"type\":" "\x8a\x00" "\x80\x16\"connection_response\"}" "\x8a\x00\x8a\x00";
             uint8_t traffic[2 * PONGS + sizeof(confirm) - 1];
             for (size_t i = 0; i < 2 * PONGS; i += 2) {
-                SAMPLE_INPUTS(traffic[i], 0x8a, traffic[i + 1], 0);
+                traffic[i] = 0x8a;
+                traffic[i + 1] = 0;
             }
             memcpy(traffic + 2 * PONGS, confirm, sizeof(confirm) - 1);
             assert(mbedtls_ssl_write(&ssl, traffic, sizeof(traffic)) == (int)sizeof(traffic));
@@ -251,7 +252,8 @@ static void serve_websocket(test_tls_server_t *server)
                 /* One TLS record with a late response still buffered when the
                  * operator disconnects. Keep the socket quiet until close. */
                 uint8_t frames[] = "\x81\x02" "00" "\x81\x00" "{\"type\":\"connection_response\"}";
-                SAMPLE_INPUTS(frames[2], '0' + server->cycle / 10, frames[3], '0' + server->cycle % 10);
+                frames[2] = '0' + server->cycle / 10;
+                frames[3] = '0' + server->cycle % 10;
                 frames[5] = sizeof(frames) - 1 - 6;
                 assert(mbedtls_ssl_write(&ssl, frames, sizeof(frames) - 1) == (int)sizeof(frames) - 1);
                 expect_client_control(&ssl, 0x8);
@@ -361,7 +363,8 @@ static void check_confirmation(ws_client_t *client, unsigned budget_ms)
         write_status_file(DF_STATE_DISCONNECTED, "");
         assert(!unlink(DF_STATUS_FILE));
     }
-    SAMPLE_INPUTS(session_ms, 0, client->read_deadline_ms, deadline);
+    session_ms = 0;
+    client->read_deadline_ms = deadline;
     assert(!zmq_close(pub) && !zmq_ctx_term(ctx));
 }
 
@@ -370,7 +373,8 @@ static void assert_idle_retries(ws_client_t *client, char *message, size_t cap)
     retry_client = client;
     FOR_FIXTURE_ROWS(i, retries, (static const int), MBEDTLS_ERR_SSL_WANT_READ, MBEDTLS_ERR_SSL_WANT_WRITE,
                                   MBEDTLS_ERR_SSL_RECEIVED_NEW_SESSION_TICKET) {
-        SAMPLE_INPUTS(retry_reads, 0, first_retry, retries[i]);
+        retry_reads = 0;
+        first_retry = retries[i];
         EXPECT_RESULT(ws_read_text(client, message, cap), WS_READ_IDLE, retry_reads == 2);
     }
     first_retry = 0;
@@ -426,7 +430,8 @@ static void assert_release_command(const test_tls_server_t *server, const char *
     close(channel[1]);
     char *args[] = {"deneb-dfsvc", "--check-release", NULL};
     int result = release_command(2, args);
-    CHECK_THEN(!release_port, release_ca = NULL);
+    assert(!release_port);
+    release_ca = NULL;
     CHECK_THEN(dup2(saved, STDOUT_FILENO) == STDOUT_FILENO, close(saved));
     char output[64];
     ssize_t count = read(channel[0], output, sizeof(output));
@@ -472,10 +477,12 @@ static void assert_connection(test_tls_server_t *server, const char *host,
         goto finished;
     }
     ws_client_t client;
-    SAMPLE_INPUTS(count_upgrade_reads, true, upgrade_reads, 0);
+    count_upgrade_reads = true;
+    upgrade_reads = 0;
     reject_upgrade = server->reject_upgrade;
     int rc = ws_connect(&client, &url, ca_directory);
-    SAMPLE_INPUTS(reject_upgrade, false, count_upgrade_reads, false);
+    reject_upgrade = false;
+    count_upgrade_reads = false;
     bool connected = client.connected;
     bool expect_connected = server->expect_success && !server->reject_upgrade && !server->unavailable;
     assert((rc == 0) == expect_connected && connected == expect_connected);
@@ -605,10 +612,12 @@ static void test_release_framing(void)
     size_t fill = RELEASE_HEADER_LIMIT - strlen(head) - 4;
     for (size_t extra = 0; extra < 2; ++extra) {
         size_t size = 0;
-        AFTER_COPY(big, 0, head, strlen(head), size += strlen(head));
+        memcpy(big, head, strlen(head));
+        size += strlen(head);
         memset(big + size, 'a', fill + extra);
         size += fill + extra;
-        AFTER_COPY(big, size, tail, strlen(tail), size += strlen(tail));
+        memcpy(big + size, tail, strlen(tail));
+        size += strlen(tail);
         FIXTURE_RESULT(int result, release_fixture(big, size, output), extra ? result < 0 : result == 9);
     }
 }

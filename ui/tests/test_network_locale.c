@@ -44,7 +44,8 @@ static void hold_worker(void)
 net_usb_config_result_t __wrap_net_find_usb_config(const char *filename,
                                                   char *path, int size)
 {
-    CHECK_THEN(pthread_equal(pthread_self(), ui_thread), snprintf(path, size, "%s", filename));
+    assert(pthread_equal(pthread_self(), ui_thread));
+    snprintf(path, size, "%s", filename);
     return NET_USB_CONFIG_FOUND;
 }
 
@@ -149,7 +150,8 @@ void lv_label_set_text(lv_obj_t *obj, const char *text)
     if (obj == hostname_label) {
         DRIVE_TEXT(shown_hostname, text, return);
     }
-    CHECK_THEN(obj == status_label, snprintf(shown, sizeof(shown), "%s", text));
+    assert(obj == status_label);
+    snprintf(shown, sizeof(shown), "%s", text);
 }
 
 /* Only an open page reads its labels again. */
@@ -205,7 +207,8 @@ static void expect_rename(const char *name, const char *dhcp_option)
 static void start(void (*event)(lv_event_t *))
 {
     assert(!pthread_mutex_lock(&worker_lock));
-    SAMPLE_INPUTS(worker_waiting, false, worker_released, false);
+    worker_waiting = false;
+    worker_released = false;
     assert(!pthread_mutex_unlock(&worker_lock));
 
     EXPECT_AFTER(event(NULL), active_callback && network_busy());
@@ -258,7 +261,8 @@ static void check_parsers(void)
            !strcmp(wifi.country, "US"));
     assert(parse_wifi("ssid=Three\npassword=x\nencryption=wpa3\n", &wifi) == WIFI_OK &&
            !strcmp(wifi.encryption, "sae"));
-    AFTER_COPY(text, 0, "ssid=x\npsk=", 11, memset(text + 11, 'A', 64));
+    memcpy(text, "ssid=x\npsk=", 11);
+    memset(text + 11, 'A', 64);
     EXPECT_AFTER(strcpy(text + 75, "\n"), parse_wifi(text, &wifi) == WIFI_OK && strlen(wifi.password) == 64);
     assert(parse_wifi("ssid=Old\npassword=abcde\nencryption=wep\n", &wifi) == WIFI_OK);
     assert(parse_wifi("ssid=12345678901234567890123456789012\n", &wifi) == WIFI_OK);
@@ -299,7 +303,8 @@ static void check_parsers(void)
 
     /* A line of 255 bytes fits. One more byte is refused, never split
      * into a second setting. */
-    AFTER_FILL(text, 0, '#', 255, EXPECT_AFTER(strcpy(text + 255, "\nssid=x\n"), parse_wifi(text, &wifi) == WIFI_OK));
+    memset(text, '#', 255);
+    EXPECT_AFTER(strcpy(text + 255, "\nssid=x\n"), parse_wifi(text, &wifi) == WIFI_OK);
     memset(text, '#', 250);
     EXPECT_AFTER(strcpy(text + 250, "ssid=y\nssid=x\n"), parse_wifi(text, &wifi) == WIFI_ERR_PARSE);
     memset(text, 'x', 73);
@@ -617,7 +622,9 @@ int main(void)
 
     assert(unlink("fixture.json") == 0 && unlink("eth.txt") == 0 && unlink("wifi.txt") == 0);
     EXPECT_RANGE(size_t, i, 0, 4, !unlink(saved[i]) && !unlink(staged[i]));
-    CHECK_THEN(!rmdir("config") && !rmdir("staged"), assert(unlink("uci") == 0 && unlink("uci-calls") == 0));
-    CHECK_THEN(fchdir(original_directory) == 0 && close(original_directory) == 0, assert(rmdir(directory) == 0));
+    assert(!rmdir("config") && !rmdir("staged"));
+    assert(unlink("uci") == 0 && unlink("uci-calls") == 0);
+    assert(fchdir(original_directory) == 0 && close(original_directory) == 0);
+    assert(rmdir(directory) == 0);
     return 0;
 }

@@ -61,7 +61,8 @@ static void check_failed_wait(int error)
     EXPECT_RESULT(usb_child_wait(pid, &pending, NULL), 0, !wait_error && pending == pid);
     FIXTURE_OUTPUT(siginfo_t info = {0}, !waitid(P_PID, pid, &info, WEXITED | WNOWAIT));
     assert(info.si_pid == pid && info.si_code == CLD_KILLED && info.si_status == SIGKILL);
-    CHECK_THEN(!usb_child_finished(&pending) && pending == pid, atomic_store(&delay_reap, false));
+    assert(!usb_child_finished(&pending) && pending == pid);
+    atomic_store(&delay_reap, false);
     /* A second failed wait must still reap the exited child. */
     EXPECT_AFTER(wait_error = error, usb_child_finished(&pending) && !pending && !wait_error);
     assert(__real_waitpid(pid, NULL, WNOHANG) < 0 && errno == ECHILD);
@@ -362,7 +363,8 @@ static void check_material_pages(void)
                    "\"brand\":\"Sample%02u\",\"type\":\"PETG\",\"color\":\"Blue%02u\"}",
                    i, i < 16 ? i : 16, i == 32 ? 31 : i);
     }
-    SAMPLE_INPUTS(catalog_present, true, fail_growth, true);
+    catalog_present = true;
+    fail_growth = true;
     EXPECT_CLICK(reload, !fail_growth && has_text(list, "Generic") && has_text(list, locale_get("material.memory")));
     assert(!page_message("material.limit") && !has_text(list, locale_get("storage.unavailable")));
     /* Start with the first of the identically named colors selected. */
@@ -426,7 +428,8 @@ static void check_certificate_card(const char *title)
     put("tls/server.pem", "-----BEGIN CERTIFICATE-----\nnot base64\n-----END CERTIFICATE-----\n");
     screen_mgr_pop();
     EXPECT_SCREEN(select_row(9, 2, "settings.network"), has_pair(root(), title, locale_get("network.web_cert_invalid")));
-    CHECK_THEN(!page_text(tls_fixture_display), assert(!unlink("tls/server.pem") && !rmdir("tls")));
+    assert(!page_text(tls_fixture_display));
+    assert(!unlink("tls/server.pem") && !rmdir("tls"));
 }
 
 static void locked(int row, const char *key)
@@ -598,7 +601,8 @@ static void check_usb_review(void)
     lv_obj_t *refresh = lv_obj_get_child(page_child(0), -1);
     EXPECT_CLICK(refresh, !page_text("test.gcode"));
     add_entry("hold-scan");
-    AFTER_OK(sem_init(&scan_reaped, 0, 0), atomic_store(&freeze_deadline, true));
+    assert(!sem_init(&scan_reaped, 0, 0));
+    atomic_store(&freeze_deadline, true);
     DRIVE_VALUE(usb_present, true, screen_print.refresh());
     WAIT_FOR_READER(access("reading", F_OK), ENOENT);
     EXPECT_REFRESH(LATE, scanning && !discard_scan && !atomic_load(&scan.cancel));
@@ -640,7 +644,8 @@ static void check_usb_review(void)
     assert(retired_reader == first_reader && scan.pending == second_reader);
     DRIVE_ATOMIC(&stalled_pid, second_reader, RELEASE_READER(!page_text("test.gcode")));
     assert(retired_reader == second_reader && !scan.pending && !retry_listing);
-    CHECK_THEN(__real_waitpid(first_reader, NULL, WNOHANG) < 0 && errno == ECHILD, atomic_store(&stalled_pid, 0));
+    assert(__real_waitpid(first_reader, NULL, WNOHANG) < 0 && errno == ECHILD);
+    atomic_store(&stalled_pid, 0);
     POLL_SCREEN(5000, &screen_print, retired_reader);
     assert(__real_waitpid(second_reader, NULL, WNOHANG) < 0 && errno == ECHILD);
     assert(page_text("test.gcode"));
@@ -677,7 +682,8 @@ static void check_usb_review(void)
     assert(lv_obj_get_child_count(overflow) == 34 && has_text(overflow, "Page 1"));
     EXPECT_FLAG(has_text(overflow, locale_get("update.incomplete")), false, file_count == MAX_FILES && more_files);
     print_file_entry_t first[MAX_FILES];
-    AFTER_COPY(first, 0, file_entries, sizeof(first), EXPECT_CLICK(file_buttons[0], selected_idx == 0));
+    memcpy(first, file_entries, sizeof(first));
+    EXPECT_CLICK(file_buttons[0], selected_idx == 0);
     FIXTURE_RESULT(lv_obj_t *pager, lv_obj_get_child(overflow, -1), lv_obj_is_disabled(lv_obj_get_child(pager, 0)));
     /* Even if Next itself meets a failed lookup, retain the page without
      * reading a directory until a fresh identity matches the disk. The
@@ -769,7 +775,8 @@ static void check_usb_review(void)
     DRIVE_ATOMIC(&freeze_deadline, true, send_click(review));
     EXPECT_AFTER(WAIT_FOR_READER(access("reading-file", F_OK), ENOENT), page_message("update.scanning"));
     DRIVE_ATOMIC(&freeze_deadline, false, EXPECT_SCAN(refresh, showing("menu.print") && page_text("test.gcode")));
-    CHECK_THEN(!unlink("hold-file") && !unlink("reading-file"), assert(!sem_destroy(&scan_reaped)));
+    assert(!unlink("hold-file") && !unlink("reading-file"));
+    assert(!sem_destroy(&scan_reaped));
     send_click(lv_obj_get_child(list, 0));
     EXPECT_SCREEN(scan_with_held_reader(review),
                   scan.pending && !retry_review && page_text("USB timed out. Tap Review print."));
@@ -815,7 +822,8 @@ static void check_usb_review(void)
         EXPECT_SCREEN_WITH(second_drive, 999, screen_print.refresh(),
                            scanning && !discard_scan && kept_drive == mount_id);
         EXPECT_USB_TAP(late ? LATE : USB_LOOKUP_READY, refresh, scanning && discard_scan && !kept_drive);
-        CHECK_THEN(!unlink("hold-scan") && !unlink("reading"), identity = USB_LOOKUP_READY);
+        assert(!unlink("hold-scan") && !unlink("reading"));
+        identity = USB_LOOKUP_READY;
         EXPECT_SCREEN(finish_scan(), listed_drive == second_drive && has_text(list, "test.gcode"));
         /* The first drive appears again once this one has gone. */
         DRIVE_VALUE(second_drive, 0, screen_print.refresh());
@@ -884,7 +892,8 @@ static void check_usb_review(void)
     FOR_FIXTURE_ROWS(i, lookup, (usb_lookup_t), USB_LOOKUP_READY, LATE)
         EXPECT_SCREEN(INPUT_STEP(identity, lookup[i], screen_review.refresh()),
                       showing("print.review"));
-    SAMPLE_INPUTS(identity, LOST, ended, lookups_ended);
+    identity = LOST;
+    ended = lookups_ended;
     screen_review.refresh();
     /* The review returns to its own list, which keeps polling. */
     EXPECT_FLAG(lookups_ended == ended, true, showing("menu.print") && !page_text("test.gcode"));
@@ -998,12 +1007,14 @@ static void check_thumbnail_exit(void)
     memcpy(scan.name, "job.ufp", sizeof("job.ufp"));
     assert(!sem_init(&published, 0, 0) && !sem_init(&resume_worker, 0, 0));
     assert(send(pair[0], &data, sizeof(data), 0) == sizeof(data));
-    CHECK_THEN(send(pair[0], pixels, sizeof(pixels), 0) == sizeof(pixels), scanning = pause_publication = true);
+    assert(send(pair[0], pixels, sizeof(pixels), 0) == sizeof(pixels));
+    scanning = pause_publication = true;
     atomic_store(&scan.cancel, false);
     FIXTURE_OUTPUT(pthread_t worker, !pthread_create(&worker, NULL, receive_thumbnail, &pair[1]));
     EXPECT_AFTER(WAIT_FOR_READER(sem_trywait(&published), EAGAIN), atomic_load(&scan.pixels) && !atomic_load(&scan.cancel));
     EXPECT_AFTER(print_destroy(), !atomic_load(&scan.pixels) && atomic_load(&scan.cancel));
-    CHECK_THEN(!sem_post(&resume_worker) && !pthread_join(worker, NULL), assert(!atomic_load(&scan.pixels)));
+    assert(!sem_post(&resume_worker) && !pthread_join(worker, NULL));
+    assert(!atomic_load(&scan.pixels));
     scanning = pause_publication = false;
     assert(!sem_destroy(&published) && !sem_destroy(&resume_worker));
 
@@ -1018,7 +1029,8 @@ static void check_thumbnail_exit(void)
         EXPECT_FLAG(read_result(pair[1]), true, (atomic_load(&scan.pixels) != NULL) == (pass == 0));
         if (pass != 1)
             print_destroy();
-        CHECK_THEN(!atomic_load(&scan.pixels), scanning = false);
+        assert(!atomic_load(&scan.pixels));
+        scanning = false;
     }
     assert(!close(pair[0]) && !close(pair[1]));
 }
@@ -1105,7 +1117,8 @@ static void check_update_info(void)
 
     /* Back must cancel the update reader even if readdir is blocked. */
     usb_present = true;
-    AFTER_OK(sem_init(&scan_reaped, 0, 0), atomic_store(&freeze_deadline, true));
+    assert(!sem_init(&scan_reaped, 0, 0));
+    atomic_store(&freeze_deadline, true);
     hold_directory_scan(scan);
     screen_mgr_pop();
     WAIT_FOR_READER(sem_trywait(&scan_reaped), EAGAIN);
@@ -1187,7 +1200,8 @@ int main(int argc, char **argv)
     if ((argc == 5 || argc == 6) && !strcmp(argv[1], "--scan-usb")) {
         /* Check the real spawn environment before substituting the fixture. */
         assert(getenv("PATH") && !strcmp(getenv("PATH"), "/sbin:/usr/sbin:/bin:/usr/bin"));
-        AFTER_OK(setenv("PATH", ".", 1), usb_present = true);
+        assert(!setenv("PATH", ".", 1));
+        usb_present = true;
         mount_id = (unsigned)strtoul(argv[2], NULL, 10);
         return usb_scan_child(argv[2], argv[3], argv[4], argv[5]);
     }
@@ -1197,7 +1211,8 @@ int main(int argc, char **argv)
         FIXTURE_RESULT(size_t length, strlen(names[i]), valid_filename_encoding(names[i], length));
         EXPECT_RANGE(size_t, cut, 2, length, !valid_filename_encoding(names[i], cut));
     }
-    CHECK_THEN(argc == 2, locale_dir = open(argv[1], O_RDONLY | O_DIRECTORY | O_CLOEXEC));
+    assert(argc == 2);
+    locale_dir = open(argv[1], O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     FIXTURE_OUTPUT(char tmp[] = "./preview-XXXXXX", mkdtemp(tmp) && !chdir(tmp) && !mkdir(DENEB_SETUP_DIR, 0700));
     EXPECT_AFTER(work_dir = open(".", O_RDONLY | O_DIRECTORY | O_CLOEXEC), locale_dir >= 0 && work_dir >= 0);
     init_graphics();

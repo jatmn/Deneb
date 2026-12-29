@@ -42,7 +42,8 @@ WRAP_HOST_CALL(ssize_t, read, int fd, void *buf, size_t count)
 WRAP_HOST_CALL(int, close, int fd)
 {
     if (watch && fd == read_fd) {
-        SAMPLE_INPUTS(closed_seen, true, closed_wiped, true);
+        closed_seen = true;
+        closed_wiped = true;
         for (size_t i = 0; i < watched_len; i++)
             if (watched_buf[i])
                 closed_wiped = false;
@@ -54,8 +55,10 @@ static void watch_reads(size_t budget, int error, int interruptions)
 {
     watch = true;
     closed_seen = closed_wiped = false;
-    SAMPLE_INPUTS(read_fd, -1, read_error, error);
-    SAMPLE_INPUTS(eintr_reads, interruptions, read_budget, budget);
+    read_fd = -1;
+    read_error = error;
+    eintr_reads = interruptions;
+    read_budget = budget;
     watched_len = 0;
     watched_buf = NULL;
 }
@@ -135,7 +138,8 @@ static void test_fixture(void)
 
     /* Lowercase and uppercase nibbles at both ends. */
     uint8_t edge[32];
-    AFTER_FILL(edge, 0, 0, sizeof(edge), edge[0] = 0x0a);
+    memset(edge, 0, sizeof(edge));
+    edge[0] = 0x0a;
     EXPECT_INPUT(edge[31], 0xf0, tls_fingerprint_format(edge, text), strlen(text) == TLS_FINGERPRINT_TEXT_SIZE - 1);
     assert(!strncmp(text, "0A:00", 5) && !strcmp(text + strlen(text) - 5, "00:F0"));
     assert(text[23] == '\n' && text[47] == '\n' && text[71] == '\n' && text[22] != ':');
@@ -171,13 +175,17 @@ static void test_synthetic_sequences(void)
         /* Lengths 130 and 259 have no minimal encoding and are skipped. */
         size_t header;
         if (len - 2 < 0x80) {
-            SAMPLE_INPUTS(header, 2, der[1], (uint8_t)(len - 2));
+            header = 2;
+            der[1] = (uint8_t)(len - 2);
         } else if (len - 3 >= 0x80 && len - 3 < 0x100) {
             header = 3;
-            SAMPLE_INPUTS(der[1], 0x81, der[2], (uint8_t)(len - 3));
+            der[1] = 0x81;
+            der[2] = (uint8_t)(len - 3);
         } else if (len >= 4 + 0x100) {
-            SAMPLE_INPUTS(header, 4, der[1], 0x82);
-            SAMPLE_INPUTS(der[2], (uint8_t)((len - 4) >> 8), der[3], (uint8_t)(len - 4));
+            header = 4;
+            der[1] = 0x82;
+            der[2] = (uint8_t)((len - 4) >> 8);
+            der[3] = (uint8_t)(len - 4);
         } else {
             continue;
         }
@@ -216,7 +224,8 @@ static void test_synthetic_sequences(void)
 
     /* Valid base64 and DER wrapped at another width, as MIME's 76. */
     der[1] = 0x82;
-    SAMPLE_INPUTS(der[2], 0x01, der[3], 0x28);
+    der[2] = 0x01;
+    der[3] = 0x28;
     FOR_FIXTURE_ROWS(i, widths, (static const struct { size_t width; tls_fingerprint_result_t result; }),
         {64, TLS_FINGERPRINT_OK}, {65, TLS_FINGERPRINT_INVALID},
         {76, TLS_FINGERPRINT_INVALID}, {63, TLS_FINGERPRINT_INVALID},
@@ -309,7 +318,8 @@ static void test_read(void)
     assert(closed_seen && closed_wiped && watched_len == sizeof(tls_fixture) - 1);
     /* A read error after part of the file. */
     EXPECT_AFTER(watch_reads(100, EIO, 0), tls_fingerprint_read("tls", "server.pem", digest) == TLS_FINGERPRINT_INVALID);
-    CHECK_THEN(closed_seen && closed_wiped && watched_len == 100, watch = false);
+    assert(closed_seen && closed_wiped && watched_len == 100);
+    watch = false;
 
     assert(tls_fingerprint_read("tls", "", digest) == TLS_FINGERPRINT_INVALID);
     assert(tls_fingerprint_read("tls", "../tls/server.pem", digest) == TLS_FINGERPRINT_INVALID);
@@ -329,7 +339,8 @@ static void test_read(void)
     /* Empty, at the size limit and one byte over it. */
     CHECK_PEM("empty.pem", "", 0, digest, TLS_FINGERPRINT_INVALID);
     static char big[TLS_FINGERPRINT_MAX_FILE + 1];
-    AFTER_FILL(big, 0, 'x', sizeof(big), memcpy(big, tls_fixture, sizeof(tls_fixture) - 1));
+    memset(big, 'x', sizeof(big));
+    memcpy(big, tls_fixture, sizeof(tls_fixture) - 1);
     CHECK_PEM("limit.pem", big, TLS_FINGERPRINT_MAX_FILE, digest, TLS_FINGERPRINT_OK);
     CHECK_PEM("over.pem", big, sizeof(big), digest, TLS_FINGERPRINT_INVALID);
 
@@ -345,7 +356,8 @@ static void test_read(void)
                               "tls/fifo.pem", "plain", "tls/empty.pem", "tls/limit.pem",
                               "tls/over.pem", "tls/bad.pem")
         assert(unlink(file_entry) == 0);
-    CHECK_THEN(rmdir("tls/dir.pem") == 0 && rmdir("tls") == 0, assert(chdir("..") == 0 && rmdir(dir) == 0));
+    assert(rmdir("tls/dir.pem") == 0 && rmdir("tls") == 0);
+    assert(chdir("..") == 0 && rmdir(dir) == 0);
 }
 
 int main(void)

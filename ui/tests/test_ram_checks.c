@@ -300,8 +300,10 @@ int main(int argc, char **argv)
 {
     /* Before any language is loaded a key is shown as it is, as on the other screens. */
     const char unloaded[] = "check.reports";
-    CHECK_THEN(locale_get(unloaded) == unloaded, assert(argc == 2 && !chdir(argv[1]) && !locale_init("en")));
-    EXPECT_INPUT(light, tmpfile(), button = tmpfile(), light && button && pipe(events) == 0);
+    assert(locale_get(unloaded) == unloaded);
+    assert(argc == 2 && !chdir(argv[1]) && !locale_init("en"));
+    light = tmpfile();
+    EXPECT_AFTER(button = tmpfile(), light && button && pipe(events) == 0);
     AFTER_OK(fcntl(events[0], F_SETFL, O_NONBLOCK), pin(light, true));
     start_framebuffer();
     pass(15);

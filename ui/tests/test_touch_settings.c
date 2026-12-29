@@ -151,7 +151,8 @@ int main(int argc, char **argv)
 
     int lock = checked_fd(deneb_background_action_exclusive("tmp/deneb-maintenance.lock"));
     choose_and_check("diagnostics.off", 1, true);
-    AFTER_OK(close(lock), external_change = true);
+    assert(!close(lock));
+    external_change = true;
     EXPECT_SCREEN(choose_and_check("diagnostics.off", 1, true), __real_deneb_touch_sound_set(false));
     reopen_page(0);
     put(RECORD, "invalid");

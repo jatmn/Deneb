@@ -104,12 +104,14 @@ static void move(const char *line)
     }
     if (lines)
         plan_line(next);
-    AFTER_COPY(c.logical, 0, next, sizeof(next), EXPECT_AFTER(machine(to), !c.released));
+    memcpy(c.logical, next, sizeof(next));
+    EXPECT_AFTER(machine(to), !c.released);
     assert(to[X] >= 0 && to[X] <= 223 && to[Y] >= 0 && to[Y] <= 220 && to[Z] >= 0 && to[Z] <= 205);
     if (!c.paused) {
         assert(c.job_lines < LINES);
         trace_t *t = &c.job[c.job_lines++];
-        DRIVE_TEXT(t->command, line, memcpy(t->from, from, sizeof(from)));
+        snprintf(t->command, sizeof(t->command), "%s", line);
+        memcpy(t->from, from, sizeof(from));
         memcpy(t->to, to, sizeof(to));
         DRIVE_VALUE(t->feedrate, c.feedrate, return);
     }
@@ -377,7 +379,8 @@ static void resume_job(void)
 /* A job line can arrive in the same turn that motion returns to printing. */
 static void transition(int turn, bool allow_fault)
 {
-    CHECK_THEN(turn < 20000, now_ms += 50);
+    assert(turn < 20000);
+    now_ms += 50;
     c.nozzle = toward(c.nozzle, c.nozzle_target > 0 ? c.nozzle_target : 20, 10, 2);
     (void)deneb_print_service_poll_motion(&svc);
     assert(allow_fault || svc.status.state != DENEB_PRINT_STATE_ERROR);
@@ -412,7 +415,8 @@ static void print_reference(const char *job)
 {
     start(job);
     print_rest();
-    AFTER_COPY(reference, 0, c.job, sizeof(reference), memcpy(reference_log, c.log, sizeof(reference_log)));
+    memcpy(reference, c.job, sizeof(reference));
+    memcpy(reference_log, c.log, sizeof(reference_log));
     reference_lines = c.job_lines;
     end();
 }
@@ -774,7 +778,8 @@ static void test_home_offset(void)
         }
         if (jobs[i].manual)
             send_manual(jobs[i].manual);
-        SAMPLE_INPUTS(c.job_lines, 0, *c.log, 0);
+        c.job_lines = 0;
+        *c.log = 0;
         send_job("", job);
         c.lose_line = jobs[i].lost;
         EXPECT_INPUT(svc.job_prepare_index, (size_t)jobs[i].without, print_lines(3), !c.lose_line);

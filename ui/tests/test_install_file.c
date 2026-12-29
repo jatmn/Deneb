@@ -88,7 +88,8 @@ static enum install_file_kind identify_from(const char *name, off_t fail_at)
 {
     int fd = open(name, O_RDONLY | O_CLOEXEC);
     FIXTURE_OUTPUT(struct stat st, fd >= 0 && !fstat(fd, &st));
-    SAMPLE_INPUTS(fail_fd, fail_at < 0 ? -1 : fd, fail_from, fail_at);
+    fail_fd = fail_at < 0 ? -1 : fd;
+    fail_from = fail_at;
     enum install_file_kind kind = install_file_identify(fd, (uint64_t)st.st_size);
     DRIVE_VALUE(fail_fd, -1, return FIXTURE_REPLY(!close(fd), kind));
 }
@@ -133,7 +134,8 @@ static void tar_member(const char *name, char type, size_t size, bool gnu, bool 
     snprintf((char *)header + 124, 12, "%011zo", size);
     snprintf((char *)header + 136, 12, "%011o", 0);
     header[156] = (unsigned char)type;
-    AFTER_COPY(header, 257, gnu ? "ustar  " : "ustar\00000", 8, tar_checksum(header, corrupt));
+    memcpy(header + 257, gnu ? "ustar  " : "ustar\00000", 8);
+    tar_checksum(header, corrupt);
     append_bytes(&blob, header, sizeof(header));
     unsigned char block[512] = {0};
     for (size_t left = size; left; left -= left < 512 ? left : 512)
@@ -188,7 +190,8 @@ static void check_deneb(void)
     blob.data[blob.size - 1] ^= 1;
     store("bad-length.deneb");
     EXPECT_AFTER(verify_calls = 0, classify_named("bad-length.deneb", &trusted, NULL) == INSTALL_FILE_DENEB_BAD_SIGNATURE);
-    CHECK_THEN(verify_calls == 1, blob.data[blob.size - 1] ^= 1);
+    assert(verify_calls == 1);
+    blob.data[blob.size - 1] ^= 1;
     store_and_expect("bad-length.deneb", INSTALL_FILE_DENEB_UNVERIFIED, INSTALL_FILE_WRONG_BOARD_OR_LAYOUT);
 
     /* Both the verdict without a report and the reason printed by the host checkers. */
@@ -513,7 +516,8 @@ static void check_usign(void)
     }
     store("signed.bin");
     uint8_t signature[64];
-    AFTER_FILL(signature, 0, 'r', 32, memset(signature + 32, 1, 32));
+    memset(signature, 'r', 32);
+    memset(signature + 32, 1, 32);
     FIXTURE_OUTPUT(bool error, usign_run("0", signature, &error) && !error);
     size_t length;
     char *text = slurp("usign-args", NULL);

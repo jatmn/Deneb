@@ -45,7 +45,8 @@ static int test_fclose(FILE *fp)
 static int test_zmq_poll(zmq_pollitem_t *items, int nitems, long timeout)
 {
     if (g_stop_on_long_poll) {
-        COUNT_EVENT(g_long_poll_calls, g_last_poll_timeout = timeout);
+        g_long_poll_calls++;
+        g_last_poll_timeout = timeout;
         if (g_stop_ptr)
             *g_stop_ptr = 1;
         return 0;
@@ -151,8 +152,10 @@ int main(void)
     {
         g_stop = 0;
         g_stop_ptr = &g_stop;
-        SAMPLE_INPUTS(g_long_poll_calls, 0, g_last_poll_timeout, -1);
-        SAMPLE_INPUTS(g_stop_on_long_poll, true, start, monotonic_ms());
+        g_long_poll_calls = 0;
+        g_last_poll_timeout = -1;
+        g_stop_on_long_poll = true;
+        start = monotonic_ms();
         wait_for_retry(input, input, 30, &want_connect, &connect_requested);
         int64_t elapsed = monotonic_ms() - start;
         g_stop_on_long_poll = false;
@@ -171,7 +174,8 @@ int main(void)
     idle_ws.net.fd = sv[0];
 
     /* With neither WS data nor ZMQ commands, wait must actually block until timeout. */
-    SAMPLE_INPUTS(start, monotonic_ms(), connect_requested, false);
+    start = monotonic_ms();
+    connect_requested = false;
     EXPECT_RESULT(ws_wait_readable_or_command(&idle_ws, input, input, 150,
             &want_connect, &connect_requested), 0, monotonic_ms() - start >= 100);
 
@@ -184,7 +188,8 @@ int main(void)
             .target = DISCONNECT_SERVICE "@execute|D1",
             .delay_ms = 80,
         };
-        AFTER_OK(pthread_create(&pub_tid, NULL, delayed_publish_thread, &pub_ctx), start = monotonic_ms());
+        assert(pthread_create(&pub_tid, NULL, delayed_publish_thread, &pub_ctx) == 0);
+        start = monotonic_ms();
         assert(ws_wait_readable_or_command(&idle_ws, input, input, 5000,
                                            &want_connect, &connect_requested) == 0);
         int64_t elapsed = monotonic_ms() - start;

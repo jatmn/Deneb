@@ -248,16 +248,19 @@ static void test_packets(size_t work, unsigned packets)
  * again. What gets lost meanwhile is still found when it ends. */
 static void test_long_commands(void)
 {
-    SAMPLE_INPUTS(step, 50, trouble.takes, 25000);
+    step = 50;
+    trouble.takes = 25000;
     RUN_TABLE(work, works, test_packets(work, learn(work)));
     /* For 20 minutes its receive buffer cannot even hold the requests. Only a
      * print waits that long. */
-    SAMPLE_INPUTS(step, 250, trouble.takes, 1200000);
+    step = 250;
+    trouble.takes = 1200000;
     trouble.packet = trouble.copies = 0;
     trouble.work = works[0].name;
     run_work(0);
     fake_stop(&f, &svc);
-    SAMPLE_INPUTS(trouble.takes, 0, step, 10);
+    trouble.takes = 0;
+    step = 10;
 }
 
 /* The controller has taken a part of the work, the whole shutdown, and no more. If
@@ -456,7 +459,8 @@ static void test_fault(void)
         for (early = 0; early < 4; ++early)
             check_fault(reach_start);
     }
-    SAMPLE_INPUTS(first, 230, step, 10);
+    first = 230;
+    step = 10;
 }
 
 /* The controller is busy when the fault comes. It gets the shutdown a few times,
@@ -654,7 +658,8 @@ static void test_silence(size_t work)
             if (end) {
                 CHECK(!gaps[i].goes_on);
                 CHECK(gone <= (fake_waits(waited) ? 3600000 : 290000) + 1000);
-                COUNT_EVENT(ends, modes += !strcmp(waited, "G90") || !strcmp(waited, "M82"));
+                ends++;
+                modes += !strcmp(waited, "G90") || !strcmp(waited, "M82");
                 while (fake_now_ms < cut_ms + 700000)
                     turn();
                 CHECK(!f.target[FAKE_NOZZLE] && !f.target[FAKE_BED]);
@@ -697,7 +702,8 @@ static void test_start_without_answers(void)
         CHECK(f.stopped == !refusals && (refusals || f.taken <= 1));
         fake_stop(&f, &svc);
     }
-    SAMPLE_INPUTS(first, 230, step, 10);
+    first = 230;
+    step = 10;
 }
 
 static void check_print_after_recovery(void)
@@ -759,7 +765,8 @@ static void test_silence_when_idle(void)
  * room again, and that gets lost. */
 static void fill(void)
 {
-    SAMPLE_INPUTS(f.moves, 15, full_until, fake_now_ms + 2000);
+    f.moves = 15;
+    full_until = fake_now_ms + 2000;
 }
 
 static void test_full_planner(size_t work)

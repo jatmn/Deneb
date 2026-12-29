@@ -101,7 +101,8 @@ static lv_obj_t *place(lv_obj_t *obj, int x, int y, int w, int h)
 int main(void)
 {
     FIXTURE_OUTPUT(int pipe_fds[2], pipe2(pipe_fds, O_CLOEXEC | O_NONBLOCK) == 0);
-    SAMPLE_INPUTS(device_read, pipe_fds[0], device_write, pipe_fds[1]);
+    device_read = pipe_fds[0];
+    device_write = pipe_fds[1];
 
     lv_init();
     lv_display_t *display = lv_display_create(WIDTH, HEIGHT);

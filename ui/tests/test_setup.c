@@ -50,7 +50,8 @@ static char light_command[2][32];
 int backend_send_gcode(const char *gcode)
 {
     assert(light_calls < 2 && gcode && strlen(gcode) < sizeof(light_command[0]));
-    AFTER_COPY(light_command[light_calls], 0, gcode, strlen(gcode) + 1, ++light_calls);
+    memcpy(light_command[light_calls], gcode, strlen(gcode) + 1);
+    ++light_calls;
     if (light_calls == lost_light_call)
         return DENEB_COMMAND_UNCONFIRMED;
     return light_calls == reject_light_call ? -1 : 0;
@@ -472,7 +473,8 @@ static void test_light_recovery(void)
     /* A real commit whose exit status was lost must not be rolled back. */
     page = open_light();
     lv_slider_set_value(page.slider, 47, LV_ANIM_OFF);
-    SAMPLE_INPUTS(light_calls, 0, lose_status, 4); /* section, enabled, brightness, commit */
+    light_calls = 0;
+    lose_status = 4; /* section, enabled, brightness, commit */
     EXPECT_CLICK(page.off, !lose_status && light_calls == 1 && !strcmp(light_command[0], "M142 w0"));
     check_light_warning(page, "Save unconfirmed. Choose On or Off.");
     assert(lv_slider_get_value(page.slider) == 63);
@@ -649,7 +651,8 @@ static void test_invalid_marker(void)
     EXPECT_RESULT(link(path, "second-name"), 0, !setup_complete() && !save_setup());
     CHECK_AND_UNLINK("second-name", !stat(path, &st) && st.st_size == 1 && st.st_nlink == 2);
     EXPECT_RESULT(chmod(path, 0666), 0, !setup_complete() && !save_setup());
-    CHECK_THEN(!stat(path, &st) && st.st_size == 1, assert(!chmod(path, 0600)));
+    assert(!stat(path, &st) && st.st_size == 1);
+    assert(!chmod(path, 0600));
 
     /* A malformed marker triggers setup. Finish must repair it so the next
      * startup can skip the wizard. Reading alone must leave it untouched. */
@@ -679,7 +682,8 @@ int main(int argc, char **argv)
         return FIXTURE_REPLY(deneb_settings_save_group(petg) == (argv[1][8] ? 0 : -1), 0);
     }
     if (argc > 1) {
-        CHECK_THEN(argc == 2, restart_mode = argv[1]);
+        assert(argc == 2);
+        restart_mode = argv[1];
         char *args[] = {"deneb-ui", NULL}; /* procd respawns without --lang. */
         alarm(3);
         return FIXTURE_REPLY(!deneb_main(1, args) && !restart_mode, 0);
