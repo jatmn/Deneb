@@ -64,13 +64,11 @@ static int session_poll(zmq_pollitem_t *items, int count, long timeout)
     return 0;
 }
 
-static void send_message(mbedtls_ssl_context *ssl, const char *text)
-{
-    uint8_t frame[127] = {0x81};
+FIXTURE_SEQUENCE(void send_message(mbedtls_ssl_context *ssl, const char *text), ssl && text,
+    uint8_t frame[127] = {0x81},
     FIXTURE_RESULT(size_t n, strlen(text), n <= 125);
     DRIVE_VALUE(frame[1], n, memcpy(frame + 2, text, n));
-    send_record(ssl, frame, n + 2);
-}
+    send_record(ssl, frame, n + 2))
 
 static void expect_message(mbedtls_ssl_context *ssl, const char *type, const char *field)
 {
@@ -84,17 +82,16 @@ static void expect_message(mbedtls_ssl_context *ssl, const char *type, const cha
     EXPECT_AFTER(text[n] = 0, strstr((char *)text, type) && strstr((char *)text, field));
 }
 
-static void printer_reply(int listener, const char *path, const char *body)
-{
-    int fd = checked_fd(accept(listener, NULL, NULL));
+FIXTURE_SEQUENCE(void printer_reply(int listener, const char *path, const char *body),
+    listener >= 0 && path && body,
+    int fd = checked_fd(accept(listener, NULL, NULL)),
     FILE *stream = fdopen(fd, "r+");
     FIXTURE_OUTPUT(char line[256], stream && fgets(line, sizeof(line), stream) && strstr(line, path));
     do {
         assert(fgets(line, sizeof(line), stream));
     } while (strcmp(line, "\r\n"));
     EXPECT_POSITIVE(dprintf(fd, "HTTP/1.1 200 OK\r\nContent-Length: %zu\r\n\r\n%s",
-                   strlen(body), body), !fclose(stream));
-}
+                   strlen(body), body), !fclose(stream)))
 
 static void serve_session(mbedtls_ssl_context *ssl, unsigned left)
 {

@@ -153,15 +153,13 @@ FIXTURE_SEQUENCE(void finish_first_point(uint64_t operation), operation,
     CHECK_THEN(!level_sent_previous, observe_operation(admitted_operation, DENEB_MANUAL_COMPLETE));
     EXPECT_MOTION(active_timer(NULL), level_workflow.step_count == 1))
 
-static void test_level_plate(void)
-{
-    observed.plate_id = 71;
+FIXTURE_SEQUENCE(void test_level_plate(void), !active_timer && !level_sends,
+    observed.plate_id = 71,
     EXPECT_AFTER(level_next_cb(NULL), !level_sends && !active_timer && !strcmp(level_status_text(), "level.plate"));
     EXPECT_MOTION(INPUT_STEP(observed.plate_id, 0, finish_first_point(90)), level_sends == 1);
     observed.plate_id = 72;
     EXPECT_MOTION(level_next_cb(NULL), level_sends == 1 && !level_previous_id && !level_workflow.step_count);
-    CHECK_THEN(!strcmp(level_status_text(), "level.plate"), observed.plate_id = 0);
-}
+    CHECK_THEN(!strcmp(level_status_text(), "level.plate"), observed.plate_id = 0))
 
 /* Every point must name its own wheel, and none may be named before the
  * nozzle stands there. */
@@ -398,12 +396,10 @@ static void test_material_heat(void)
 }
 
 /* A fresh sample one second after the head reaches the front. */
-static void publish_hot_nozzle(void)
-{
-    SAMPLE_FIELDS(observed, nozzle_temp_set, 190, nozzle_temp_cur, 190);
+FIXTURE_SEQUENCE(void publish_hot_nozzle(void), workflow_status_label,
+    SAMPLE_FIELDS(observed, nozzle_temp_set, 190, nozzle_temp_cur, 190),
     ADVANCE_THEN(tick, 1000, observed.material_sample_ms = lv_tick_get());
-    EXPECT_MOTION(workflow_update(), workflow_state.target_sent && !workflow_state.moving);
-}
+    EXPECT_MOTION(workflow_update(), workflow_state.target_sent && !workflow_state.moving))
 
 /* The service turned the unused nozzle off. The page must not wait for its
  * old target, and an ID that was there before Set says nothing about it. */
@@ -496,24 +492,20 @@ static void pause_print(void)
     SAMPLE_PAIR(material_actions, 0, cancel_requested, 0);
 }
 
-static void end_pause(void)
-{
-    observed.is_paused = observed.native_active = false;
+FIXTURE_SEQUENCE(void end_pause(void), observed.plate_id == 7,
+    observed.is_paused = observed.native_active = false,
     DRIVE_VALUE(observed.plate_id, 0, SAMPLE_FIELDS(observed, bed_temp_set, 0, change_target, 0));
     observed.manual_state = DENEB_MANUAL_NONE;
-    workflow_slider = NULL;
-}
+    workflow_slider = NULL)
 
 /* Set, until the service reports the end of the way to the front. */
-static void heat_in_pause(uint64_t operation)
-{
-    EXPECT_MOTION(request_heat(operation), workflow_state.moving);
+FIXTURE_SEQUENCE(void heat_in_pause(uint64_t operation), operation && observed.is_paused,
+    EXPECT_MOTION(request_heat(operation), workflow_state.moving),
     observe_operation(operation, DENEB_MANUAL_RUNNING);
     EXPECT_MOTION(INPUT_STEP(observed.material_phase, DENEB_MATERIAL_PHASE_PARK, workflow_update()),
                   !strcmp(shown_status, "material.parking"));
     SAMPLE_FIELDS(observed, material_phase, DENEB_MATERIAL_PHASE_NONE, manual_state, DENEB_MANUAL_COMPLETE);
-    EXPECT_AFTER(publish_hot_nozzle(), !strcmp(shown_status, "material.ready_to_move"));
-}
+    EXPECT_AFTER(publish_hot_nozzle(), !strcmp(shown_status, "material.ready_to_move")))
 
 static void test_material_paused(void)
 {
@@ -607,14 +599,12 @@ static void test_material_pause_ended(void)
     end_pause();
 }
 
-static void start_running_unload(uint64_t operation)
-{
-    material_start(true);
+FIXTURE_SEQUENCE(void start_running_unload(uint64_t operation), operation,
+    material_start(true),
     start_move(unload_filament, operation, 0); /* a load ends with the nozzle off */
     EXPECT_MOTION(report_operation(admitted_operation, DENEB_MANUAL_RUNNING), workflow_state.moving);
     expected_material = "cool";
-    sent_gcode[0] = '\0';
-}
+    sent_gcode[0] = '\0')
 
 static void test_material_ack_requires_token(void)
 {
@@ -700,16 +690,15 @@ static void test_material_status_outage(uint64_t operation, bool complete, bool 
 }
 
 /* A tap may send exactly one named macro and must write its own feedback. */
-static void expect_jog_macro(lv_event_cb_t tap, const char *file, int reply, const char *message)
-{
-    expected_macro = file;
+FIXTURE_SEQUENCE(void expect_jog_macro(lv_event_cb_t tap, const char *file, int reply, const char *message),
+    tap && file,
+    expected_macro = file,
     macro_rc = reply;
     if (reply > 0) {
         DRIVE_VALUE(shown_format[0], '\0', EXPECT_MOTION(tap(NULL), !strcmp(shown_format, message)));
     } else
         expect_response(tap, message);
-    assert(!expected_macro);
-}
+    assert(!expected_macro))
 
 static void test_jog_rejection_feedback(void)
 {

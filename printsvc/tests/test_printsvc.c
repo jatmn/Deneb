@@ -547,14 +547,12 @@ static void test_gcode_control_policy(void)
     EXPECT_SERVICE(&svc, deneb_gcode_control_poll(&svc) < 0, svc.status.error.code == DENEB_ERROR_SERIAL);
 }
 
-static void acknowledge_pause_drain(deneb_print_service_t *svc)
-{
-    EXPECT_SERVICE(svc, deneb_pause_resume_control_poll(svc) == 0, !svc->pause_position_probe_sent);
+FIXTURE_SEQUENCE(void acknowledge_pause_drain(deneb_print_service_t *svc), svc && svc->pause_position_probe_pending,
+    EXPECT_SERVICE(svc, deneb_pause_resume_control_poll(svc) == 0, !svc->pause_position_probe_sent),
     EXPECT_FLAG(deneb_flow_has_pending_barrier(&svc->flow), true, deneb_flow_handle_response(&svc->flow, "ok", NULL) == 1);
     EXPECT_SERVICE(svc, deneb_pause_resume_control_poll(svc) == 0, !svc->pause_position_probe_sent);
     EXPECT_RESULT(deneb_flow_inflight(&svc->flow), 1, deneb_flow_handle_response(&svc->flow, "ok", NULL) == 1);
-    EXPECT_SERVICE(svc, deneb_pause_resume_control_poll(svc) == 0, svc->pause_position_probe_sent);
-}
+    EXPECT_SERVICE(svc, deneb_pause_resume_control_poll(svc) == 0, svc->pause_position_probe_sent))
 
 FIXTURE_SEQUENCE(void confirm_pause_in_place(deneb_print_service_t *svc), svc,
     acknowledge_pause_drain(svc),
@@ -720,9 +718,8 @@ static void test_print_control_contract(void)
     assert(!deneb_print_control_phase_stop_allowed(DENEB_PRINT_PHASE_COMPLETE));
 }
 
-static void expect_pause_resume(deneb_status_t status, bool repeat)
-{
-    EXPECT_RESULT(deneb_pause_resume_pause(&status), 1, status.state == DENEB_PRINT_STATE_PAUSED);
+FIXTURE_SEQUENCE(void expect_pause_resume(deneb_status_t status, bool repeat), status.job_run,
+    EXPECT_RESULT(deneb_pause_resume_pause(&status), 1, status.state == DENEB_PRINT_STATE_PAUSED),
     assert(!strcmp(status.req, DENEB_PRINT_REQ_PAUSED));
     EXPECT_WHEN(repeat, deneb_pause_resume_pause(&status) == 0);
     EXPECT_RESULT(deneb_pause_resume_resume(&status), 1, status.state == DENEB_PRINT_STATE_PREPARING);
@@ -730,8 +727,7 @@ static void expect_pause_resume(deneb_status_t status, bool repeat)
 
     /* A stale PREPARE after Resume cannot authorize Pause in a terminal state. */
     EXPECT_AFTER(status.state = DENEB_PRINT_STATE_COMPLETE, deneb_pause_resume_pause(&status) < 0);
-    EXPECT_AFTER(status.state = DENEB_PRINT_STATE_ERROR, deneb_pause_resume_pause(&status) < 0);
-}
+    EXPECT_AFTER(status.state = DENEB_PRINT_STATE_ERROR, deneb_pause_resume_pause(&status) < 0))
 
 static void test_job_lifecycle_policy(void)
 {
@@ -804,14 +800,11 @@ static void expect_sent(const deneb_flow_control_t *flow, unsigned order, size_t
 FIXTURE_READING(int poll_job_after_drain(deneb_print_service_t *svc),
     deneb_flow_clear_inflight(&svc->flow), deneb_print_service_poll_job(svc))
 
-static void drive_service_job_prepare(deneb_print_service_t *svc)
-{
-    assert(svc != NULL);
+FIXTURE_SEQUENCE(void drive_service_job_prepare(deneb_print_service_t *svc), svc,
     /* Cold job or preheat already confirmed. */
     STEP_WHILE(128, svc->job_prepare_stage,
-        CHECK_THEN(!svc->heater_wait.active, assert(poll_job_after_drain(svc) >= 0)));
-    CHECK_THEN(svc->job_prepare_stage == 0, deneb_flow_clear_inflight(&svc->flow));
-}
+        CHECK_THEN(!svc->heater_wait.active, assert(poll_job_after_drain(svc) >= 0))),
+    CHECK_THEN(svc->job_prepare_stage == 0, deneb_flow_clear_inflight(&svc->flow)))
 
 /* An upload name can have all 127 bytes. Its folder must not cut it. */
 FIXTURE_ACTION(void create_job_file(char *path, const char *gcode), path && gcode,
@@ -994,11 +987,10 @@ FIXTURE_MEASUREMENT(int open_test_stream(deneb_print_service_t *svc, const char 
     deneb_heater_wait_init(&svc->heater_wait),
     deneb_gcode_stream_open(&svc->job_stream, path))
 
-static void start_test_stream(deneb_print_service_t *svc, const char *path,
-                              const char *uuid, bool serial)
-{
+FIXTURE_SEQUENCE(void start_test_stream(deneb_print_service_t *svc, const char *path,
+        const char *uuid, bool serial), svc && path && uuid,
     deneb_job_lifecycle_start(&svc->status, path, DENEB_PRINT_USB_JOB_SOURCE,
-                              uuid, "", 0.0f, 0.0f);
+                              uuid, "", 0.0f, 0.0f),
     SAMPLE_FIELDS(*svc, job_active, 1, abort_requested, 0);
     SAMPLE_FIELDS(*svc, finish_cleanup_pending, 0, serial_ready, serial);
     if (serial) {
@@ -1006,8 +998,7 @@ static void start_test_stream(deneb_print_service_t *svc, const char *path,
     } else {
         SAMPLE_FIELDS(*svc, job_prepare_stage, 0, job_prepare_index, 0);
         svc->job_startup_index = 0;
-    }
-}
+    })
 
 FIXTURE_SEQUENCE(void start_timed_stream(deneb_print_service_t *svc, const char *path, const char *uuid),
     svc && path && uuid,
@@ -2350,17 +2341,15 @@ static void test_status_payload_pending_file_opens(void)
     EXPECT_AFTER(f.retained[0] = '\0', strcmp(resolve_name(&f, NULL), "previous.gcode") == 0);
 }
 
-static void expect_heater_plan(float *actual, char (*output)[96], deneb_gcode_heater_t heater,
-                               const char *json, float target, const char *command)
-{
-    int rc = deneb_gcode_plan_temperature_target_from_json(heater, json, actual, TEXT_BUFFER(*output));
+FIXTURE_SEQUENCE(void expect_heater_plan(float *actual, char (*output)[96], deneb_gcode_heater_t heater,
+                               const char *json, float target, const char *command), output && json,
+    int rc = deneb_gcode_plan_temperature_target_from_json(heater, json, actual, TEXT_BUFFER(*output)),
     if (command) {
         FAIL_FIXTURE_IF(rc || !actual || *actual != target, "%s should set %g degrees\n", json, target);
         FAIL_FIXTURE_IF(strcmp(*output, command), "%s should produce %s\n", json, command);
     } else {
         FAIL_FIXTURE_IF(!rc, "heater %d unexpectedly accepted %s\n", (int)heater, json);
-    }
-}
+    })
 
 static void test_gcode_command_helpers(void)
 {
@@ -3862,14 +3851,12 @@ FIXTURE_READING(int load_header_fixture(const char *path, deneb_print_job_file_m
     write_text_fixture(path, header), read_header(path, meta))
 
 /* Position a key and its value independently across read and scan boundaries. */
-static int load_padded_header(const char *path, deneb_print_job_file_metadata_t *meta,
-                              size_t padding, const char *key, int spaces, const char *value)
-{
-    FILE *f = fixture_stream(path, "wb");
+FIXTURE_MEASUREMENT(int load_padded_header(const char *path, deneb_print_job_file_metadata_t *meta,
+        size_t padding, const char *key, int spaces, const char *value),
+    FILE *f = fixture_stream(path, "wb"),
     pad_fixture(f, ';', padding);
-    FINISH_HANDLE(f, fprintf(f, "%s%*s%s", key, spaces, "", value) >= 0);
-    return read_header(path, meta);
-}
+    FINISH_HANDLE(f, fprintf(f, "%s%*s%s", key, spaces, "", value) >= 0),
+    read_header(path, meta))
 
 FIXTURE_SEQUENCE(void expect_volume_result(const char *path, const char *failure), path && *path,
     char error[256] = "",
@@ -4383,16 +4370,14 @@ static void test_ipc_frame_policy(void)
  * owning service closes at the end of the scenario. */
 static const char stream_path[] = "./stream.gcode";
 
-static void begin_stream(deneb_print_service_t *svc, job_request_t *job,
-                         const char *gcode, bool preheat)
-{
-    EXPECT_AFTER(write_text_fixture(stream_path, gcode), start_service_job(svc, job, stream_path, preheat) == 0);
+FIXTURE_SEQUENCE(void begin_stream(deneb_print_service_t *svc, job_request_t *job,
+                         const char *gcode, bool preheat), svc && job && gcode,
+    EXPECT_AFTER(write_text_fixture(stream_path, gcode), start_service_job(svc, job, stream_path, preheat) == 0),
     if (!preheat) {
         EXPECT_AFTER(drive_service_job_prepare(svc), deneb_print_service_poll_job(svc) == 1);
         assert(svc->status.state == DENEB_PRINT_STATE_PRINTING && svc->job_active);
         assert(deneb_flow_inflight(&svc->flow) == 1);
-    }
-}
+    })
 
 FIXTURE_ACTION(void end_stream(deneb_print_service_t *svc), svc,
     EXPECT_AFTER(deneb_print_service_close(svc), !unlink(stream_path)))
@@ -4888,6 +4873,12 @@ FIXTURE_SEQUENCE(void poll_faulted(deneb_print_service_t *svc), svc,
     EXPECT_NEGATIVE(deneb_print_service_poll_motion(svc), deneb_print_service_poll_job(svc) < 0),
     assert(STOPPED_ON_ERROR(*svc)))
 
+FIXTURE_SEQUENCE(void report_faulted(deneb_print_service_t *svc, int peer, const char *text),
+    svc && peer >= 0 && text && *text, write_exact(peer, text, strlen(text)), poll_faulted(svc))
+
+FIXTURE_SEQUENCE(void acknowledge_faulted(deneb_print_service_t *svc, int peer, uint8_t seq, const char *report),
+    svc && peer >= 0, controller_acknowledge(peer, seq, report), poll_faulted(svc))
+
 FIXTURE_ACTION(void advance_faulted(deneb_print_service_t *svc, long long ms), svc && ms >= 0,
     AFTER_DELAY(test_monotonic_ms, ms, poll_faulted(svc)))
 
@@ -4903,11 +4894,10 @@ static uint8_t faulted_request(deneb_print_service_t *svc, int peer)
     return seq;
 }
 
-static void expect_faulted_readings(const deneb_print_service_t *svc, bool missing,
+FIXTURE_SEQUENCE(void expect_faulted_readings(const deneb_print_service_t *svc, bool missing,
                                     float nozzle, float nozzle_target,
-                                    float bed, float bed_target)
-{
-    deneb_backend_status_state_t screen = {0};
+                                    float bed, float bed_target), svc && svc->status.fault,
+    deneb_backend_status_state_t screen = {0},
     char json[1536], retained[128] = "";
     STATUS_PAYLOAD(&svc->status, json);
     EXPECT_SNAPSHOT(screen, json, retained, 0, screen.has_error && !strcmp(screen.error_key, "thermal_fault"));
@@ -4915,8 +4905,7 @@ static void expect_faulted_readings(const deneb_print_service_t *svc, bool missi
     assert(screen.nozzle_temp_missing == missing && screen.bed_temp_missing == missing);
     EXPECT_TEMPERATURES(screen.nozzle_temp_cur, nozzle, screen.nozzle_temp_set, nozzle_target);
     EXPECT_TEMPERATURES(screen.bed_temp_cur, bed, screen.bed_temp_set, bed_target);
-    assert(screen.topcap_present == !missing);
-}
+    assert(screen.topcap_present == !missing))
 
 /* A hot print fails. Leave the shutdown unanswered in the fixture's wire. */
 FIXTURE_MEASUREMENT(int start_faulted_fixture(deneb_print_service_t *svc, uint8_t shutdown[3]),
@@ -4927,16 +4916,14 @@ FIXTURE_MEASUREMENT(int start_faulted_fixture(deneb_print_service_t *svc, uint8_
     /* Movement that the controller has not taken yet. */
     assert(send_outstanding(svc, peer, "G1 X9") == DENEB_FLOW_INITIAL_SEQUENCE);
     const char fault[] = "T0:221.0/260.0@255f0/0 B40.0/40.0@9t1/25\nError:HEATER_ERROR:0\n";
-    write_exact(peer, fault, sizeof(fault) - 1);
-    poll_faulted(svc);
+    report_faulted(svc, peer, fault);
     RUN_TABLE(i, shutdown_commands, shutdown[i] = expect_controller_command(peer, shutdown_commands[i])),
     FIXTURE_REPLY(controller_quiet(peer), peer))
 
 FIXTURE_SEQUENCE(void check_cooling(deneb_print_service_t *svc, int peer, uint8_t seq,
         float nozzle, float bed), svc && peer >= 0,
     FIXTURE_LINE(report, 96, "T0:%.1f/0.0@0f0/0 B%.1f/0.0@0t1/25\n", nozzle, bed),
-    controller_acknowledge(peer, seq, report);
-    poll_faulted(svc);
+    acknowledge_faulted(svc, peer, seq, report);
     expect_faulted_readings(svc, false, nozzle, 0, bed, 0))
 
 static void test_faulted_temperatures_stay_live(void)
@@ -4967,16 +4954,14 @@ static void test_faulted_temperatures_stay_live(void)
     fixture_format(complaint,
         "\nProtoError:Payload size is too big for packet with sequence number: %u\n%s\n",
         seq, reject);
-    write_exact(peer, complaint, strlen(complaint));
-    EXPECT_AFTER(poll_faulted(&svc), controller_quiet(peer));
+    EXPECT_AFTER(report_faulted(&svc, peer, complaint), controller_quiet(peer));
     assert(faulted_request(&svc, peer) == seq);
 
     /* A controller that restarted counts from zero again. */
     format_sync_packet('r', 0, 15, reject);
     fixture_format(complaint, "Marlin started\n\nProtoError:Sequence number is "
                               "unexpected (received, expected): %u,0\n%s\n", seq, reject);
-    write_exact(peer, complaint, strlen(complaint));
-    poll_faulted(&svc);
+    report_faulted(&svc, peer, complaint);
     expect_faulted_readings(&svc, false, 24, 0, 23, 0);
     CHECK_THEN(faulted_request(&svc, peer) == 0, check_cooling(&svc, peer, 0, 23.5f, 22.5f));
 
@@ -4991,8 +4976,7 @@ static void test_faulted_temperatures_stay_live(void)
     CHECK_THEN(deneb_flow_inflight(&svc.flow) == 1, expect_faulted_readings(&svc, true, 0, 0, 0, 0));
 
     /* One sensor alone never brings the other one back. */
-    write_exact(peer, "T0:22.0/0.0\n", 12);
-    EXPECT_AFTER(poll_faulted(&svc), svc.status.head_report_count && !svc.status.bed_report_count);
+    EXPECT_AFTER(report_faulted(&svc, peer, "T0:22.0/0.0\n"), svc.status.head_report_count && !svc.status.bed_report_count);
     check_cooling(&svc, peer, seq, 22, 21);
 
     /* A write that fails is the last one. It may block for a second. */
@@ -5024,8 +5008,7 @@ static void test_fault_after_silence_hides_old_readings(void)
         assert(svc.status.bed_report_count && svc.status.bed_t_cur == (fault ? 40 : 41));
 
         if (fault < 2) {
-            write_exact(peer, "Error:HEATER_ERROR:0\n", 21);
-            poll_faulted(&svc);
+            report_faulted(&svc, peer, "Error:HEATER_ERROR:0\n");
         } else {
             /* It cannot send the next command. */
             replace_fixture_fd(open("/dev/null", O_RDONLY | O_CLOEXEC), svc.serial.fd);
@@ -5063,8 +5046,8 @@ static void test_unconfirmed_shutdown_stays_quiet(void)
             }
             if (tries == DENEB_FLOW_RESEND_ATTEMPT_LIMIT)
                 break; /* that was the last one */
-            AFTER_DELAY(test_monotonic_ms, wait - 1, EXPECT_AFTER(poll_faulted(&svc), controller_quiet(peer)));
-            AFTER_DELAY(test_monotonic_ms, 1, poll_faulted(&svc));
+            EXPECT_AFTER(advance_faulted(&svc, wait - 1), controller_quiet(peer));
+            advance_faulted(&svc, 1);
             EXPECT_WHEN(answered == -2, read(peer, lost, 2) == 2 && !memcmp(lost, "\xff\xff", 2));
             expect_numbered_shutdown(peer, answered == -2 ? shutdown[0] : number);
         }
@@ -5078,8 +5061,7 @@ static void test_unconfirmed_shutdown_stays_quiet(void)
                 expect_faulted_readings(&svc, true, 0, 0, 0, 0);
         }
         /* A late answer to the whole shutdown brings the readings back. */
-        controller_acknowledge(peer, shutdown[2], NULL);
-        poll_faulted(&svc);
+        acknowledge_faulted(&svc, peer, shutdown[2], NULL);
         check_cooling(&svc, peer, faulted_request(&svc, peer), 60, 30);
         (void)faulted_request(&svc, peer);
     }
@@ -5113,8 +5095,7 @@ static void test_shutdown_needs_a_report(void)
         uint8_t request = expect_controller_command(peer, "M105");
         EXPECT_AFTER(advance_faulted(&svc, 249), controller_quiet(peer));
         if (answer == OWN_ANSWER_LOST) {
-            test_monotonic_ms++;
-            EXPECT_AFTER(poll_faulted(&svc), read(peer, text, 2) == 2 && !memcmp(text, "\xff\xff", 2));
+            EXPECT_AFTER(advance_faulted(&svc, 1), read(peer, text, 2) == 2 && !memcmp(text, "\xff\xff", 2));
             assert(expect_controller_command(peer, "M105") == request);
             controller_refuse(peer, request, request + 1u);
         } else {
@@ -5123,14 +5104,12 @@ static void test_shutdown_needs_a_report(void)
         poll_faulted(&svc);
         advance_faulted(&svc, 30);
         expect_numbered_shutdown(peer, (uint8_t)(request + 1));
-        controller_acknowledge(peer, (uint8_t)(request + 3), NULL);
-        poll_faulted(&svc);
+        acknowledge_faulted(&svc, peer, (uint8_t)(request + 3), NULL);
         for (int i = 0; i < 2; ++i) {
             advance_faulted(&svc, 1000);
             assert(expect_controller_command(peer, "M105") == (uint8_t)(request + 4 + i));
-            controller_acknowledge(peer, (uint8_t)(request + 4 + i),
-                                   "T0:210.0/0.0@0f0/0 B40.0/0.0@0t1/25\n");
-            EXPECT_AFTER(poll_faulted(&svc), controller_quiet(peer));
+            EXPECT_AFTER(acknowledge_faulted(&svc, peer, (uint8_t)(request + 4 + i),
+                "T0:210.0/0.0@0f0/0 B40.0/0.0@0t1/25\n"), controller_quiet(peer));
         }
     }
 }
@@ -5142,8 +5121,7 @@ static void test_startup_fault_reports_temperatures(void)
     test_monotonic_ms = 1000;
     CONTROLLER_LINK(svc, peer, close_link, start_controller(&svc, IDLE_LINK));
     svc.startup_status_probe_pending = svc.firmware_probe_pending = 1;
-    write_exact(peer, "Error:HEATER_ERROR:0\n", 21);
-    poll_faulted(&svc);
+    report_faulted(&svc, peer, "Error:HEATER_ERROR:0\n");
     RUN_TABLE(i, shutdown_commands,
         controller_acknowledge(peer, expect_controller_command(peer, shutdown_commands[i]), NULL));
     poll_faulted(&svc);
@@ -5204,17 +5182,15 @@ static deneb_backend_status_state_t published_state(deneb_print_service_t *svc)
     return state;
 }
 
-static void expect_pause_refused(deneb_print_service_t *svc)
-{
-    char reply[256];
+FIXTURE_SEQUENCE(void expect_pause_refused(deneb_print_service_t *svc), svc,
+    char reply[256],
     deneb_heater_wait_t wait = svc->heater_wait;
     unsigned long sent = svc->flow.sent_count;
     deneb_print_state_t before = svc->status.state;
     assert(published_state(svc).pause_unavailable);
     EXPECT_NEGATIVE(PAUSE_JOB(svc, reply), reply_result(reply) == DENEB_COMMAND_PREPARING);
     assert(svc->status.state == before && !svc->pause_position_probe_pending);
-    assert(!memcmp(&wait, &svc->heater_wait, sizeof(wait)) && svc->flow.sent_count == sent);
-}
+    assert(!memcmp(&wait, &svc->heater_wait, sizeof(wait)) && svc->flow.sent_count == sent))
 
 /* A file that moves, or waits for the plate, before it names a nozzle target
  * could be paused there, but never resumed. Pause waits for the target. */

@@ -21,10 +21,9 @@ static unsigned row;
     } \
 } while (0)
 
-static void read_table(const char *name, const char *header, unsigned rows,
-                       void (*check)(char **))
-{
-    char line[512];
+FIXTURE_SEQUENCE(void read_table(const char *name, const char *header, unsigned rows,
+                       void (*check)(char **)), name && header && rows && rows < UINT_MAX && check,
+    char line[512],
     fixture = name;
     row = 1;
     FILE *f = fopen(name, "r");
@@ -42,8 +41,7 @@ static void read_table(const char *name, const char *header, unsigned rows,
         check(field);
     }
     CHECK(!ferror(f) && row == rows + 1);
-    CHECK(fclose(f) == 0);
-}
+    CHECK(fclose(f) == 0))
 
 /* A response only advances its own flow. Keep the packet and result
  * with the next observation, including the old capacity after a duplicate. */
@@ -235,9 +233,8 @@ static void check_flow(void)
     CHECK(deneb_flow_prepare_check(&flow, b, sizeof(b), &m) == 0 && memcmp(a, b, n));
 }
 
-static int valid_prime_command(const char *line)
-{
-    const char *p = line + strspn(line, " \t");
+FIXTURE_MEASUREMENT(int valid_prime_command(const char *line),
+    const char *p = line + strspn(line, " \t"),
     if (*p == 'N' || *p == 'n') {
         p++;
         p += strspn(p, " \t");
@@ -253,9 +250,8 @@ static int valid_prime_command(const char *line)
     p += strspn(p, " \t");
     if (!isdigit((unsigned char)*p))
         return 0;
-    unsigned long code = strtoul(p, NULL, 10);
-    return code == 0 || code == 1 || code == 90 || code == 91 || code == 92;
-}
+    unsigned long code = strtoul(p, NULL, 10),
+    code == 0 || code == 1 || code == 90 || code == 91 || code == 92)
 
 static void check_host_commands(void)
 {

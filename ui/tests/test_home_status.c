@@ -27,11 +27,9 @@ STUB_CALLBACK(deneb_printer_identity_hostname, (char *out, size_t size), !size |
 STUB_CALLBACK(deneb_printer_identity_friendly_name, (char *out, size_t size), !size || out,
     COUNT_EVENT(lookups, snprintf(out, size, "%s", friendly ? friendly : hostname)))
 
-static void frame(void)
-{
-    advance_ui(510);
-    fb_driver_present();
-}
+FIXTURE_SEQUENCE(void frame(void), lv_display_get_default(),
+    advance_ui(510),
+    fb_driver_present())
 
 FIXTURE_SEQUENCE(void expect_link(bool online), cloud,
     frame(),

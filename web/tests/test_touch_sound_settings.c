@@ -10,10 +10,7 @@ static int fail_sync;
 static bool hide_in_write, hid_in_write, hide_at_lock;
 INTERCEPT_CALL(int, fsync, (int fd), (fd),
     // The panel tries to hide the pages while a save holds the lock.
-    if (hide_in_write) {
-        hide_in_write = false;
-        hid_in_write = deneb_web_pages_set(false);
-    }
+    DRIVE_WHEN(hide_in_write, hide_in_write, false, hid_in_write = deneb_web_pages_set(false));
     FAIL_SYSCALL_WHEN(fail_sync && !--fail_sync, EIO))
 
 // The panel hides the pages after any earlier visibility check, just
@@ -31,10 +28,10 @@ int main(void)
 
     // Neither a busy admin nor exclusive maintenance may change the setting.
     const char *locks[] = {"tmp/deneb-admin.lock", "tmp/deneb-maintenance.lock"};
-    for (int i = 0; i < 2; i++) {
+    RUN_TABLE(i, locks, {
         int held = deneb_background_action_exclusive(locks[i]);
         EXPECT_FLAG(held >= 0 && !deneb_touch_sound_set(false), true, deneb_touch_sound_enabled() == 1 && !close(held));
-    }
+    });
 
     // A failed file sync preserves the old value. A failed directory sync
     // reports uncertainty even though the atomic rename is already visible.
@@ -59,18 +56,17 @@ int main(void)
     // it is refused and creates nothing.
     EXPECT_RESULT(mkdir("www", 0700), 0, deneb_web_touch_sound_set(true) == 1 && fixture_missing(PREF));
     // A busy lock does not hide that refusal from the browser.
-    for (size_t i = 0; i < sizeof(locks) / sizeof(*locks); ++i) {
-        int busy = deneb_background_action_exclusive(locks[i]);
-        assert(busy >= 0 && deneb_web_touch_sound_set(true) == 1);
-        assert(deneb_web_set_reject_job_warnings(true) == 1 && !close(busy));
-    }
+    RUN_TABLE(i, locks, {
+        int busy = checked_fd(deneb_background_action_exclusive(locks[i]));
+        assert(deneb_web_touch_sound_set(true) == 1);
+        FINISH_HANDLE(busy, deneb_web_set_reject_job_warnings(true) == 1);
+    });
     assert(fixture_missing(PREF));
     assert(!symlink("../usr/share/deneb/www", "www/deneb"));
     assert(deneb_web_touch_sound_set(true) == 0 && deneb_touch_sound_enabled() == 1);
     // A busy lock leaves the save unconfirmed, which is not a refusal.
-    int held = deneb_background_action_exclusive(locks[0]);
-    assert(held >= 0 && deneb_web_touch_sound_set(false) == -1 && !close(held));
-    assert(deneb_touch_sound_enabled() == 1);
+    int held = checked_fd(deneb_background_action_exclusive(locks[0]));
+    EXPECT_RESULT(deneb_web_touch_sound_set(false), -1, !close(held) && deneb_touch_sound_enabled() == 1);
 
     // The Web save takes the lock first: it completes, and the panel cannot
     // hide the pages until it ends.

@@ -55,13 +55,11 @@ STUB_RESPONSE(bool, deneb_sd_lease_current, (const deneb_sd_lease_t *lease),
 
 STUB_CALLBACK(deneb_sd_release, (deneb_sd_lease_t *lease), leases && !close(lease->volume), --leases)
 
-static void release_reply(void)
-{
-    CHECK_THEN(!pthread_mutex_lock(&lock), DRIVE_VALUE(released, true, assert(!pthread_cond_broadcast(&changed))));
+FIXTURE_SEQUENCE(void release_reply(void), import_worker_running,
+    CHECK_THEN(!pthread_mutex_lock(&lock), DRIVE_VALUE(released, true, assert(!pthread_cond_broadcast(&changed)))),
     EXPECT_AFTER(WAIT_WHILE_LOCKED(lock, changed, released), !pthread_mutex_unlock(&lock));
     /* The reply is out, but the worker may not have moved the state yet. */
-    CHECK_THEN(import_worker_running && !pthread_join(import_worker, NULL), import_worker_running = false);
-}
+    CHECK_THEN(import_worker_running && !pthread_join(import_worker, NULL), import_worker_running = false))
 
 FIXTURE_PROBE(const char *shown(void), lv_label_get_text(status_label))
 
@@ -71,44 +69,36 @@ FIXTURE_SEQUENCE(void start_import(const usb_material_import_t *reply), reply,
     WITH_FIXTURE_LOCK(lock, WAIT_WHILE_LOCKED(lock, changed, !reading)))
 
 /* Tap Import, let the child answer, and run the save timer once. */
-static void import_once(const usb_material_import_t *reply)
-{
-    start_import(reply);
+FIXTURE_SEQUENCE(void import_once(const usb_material_import_t *reply), reply && !import_timer,
+    start_import(reply),
     EXPECT_AFTER(save_usb_materials(import_timer), import_timer && atomic_load(&import_state) == IMPORT_READING);
     EXPECT_AFTER(release_reply(), atomic_load(&import_state) == IMPORT_READ);
     EXPECT_AFTER(save_usb_materials(import_timer), !import_timer && atomic_load(&import_state) == IMPORT_IDLE && !leases);
-    EXPECT_RANGE(size_t, i, 0, sizeof(import_reply), !((const unsigned char *)&import_reply)[i]);
-}
+    EXPECT_RANGE(size_t, i, 0, sizeof(import_reply), !((const unsigned char *)&import_reply)[i]))
 
 /* Each USB sample has its own stable ID, including the one after a lost card. */
-static deneb_material_record_t sample(unsigned number, const char *brand, int version)
-{
-    deneb_material_record_t r = {.version = version, .type = "PETG", .color = "Blue"};
+FIXTURE_MEASUREMENT(deneb_material_record_t sample(unsigned number, const char *brand, int version),
+    deneb_material_record_t r = ((deneb_material_record_t){.version = version, .type = "PETG", .color = "Blue"}),
     fixture_format(r.guid, "10000000-0000-0000-0000-%012u", number);
-    fixture_format(r.brand, "%s", brand);
-    return r;
-}
+    fixture_format(r.brand, "%s", brand),
+    r)
 
 FIXTURE_PROBE(bool saved(unsigned number),
     !access(fixture_text(96, "profiles/10000000-0000-0000-0000-%012u.json", number), F_OK))
 
 /* The answer is off on every new page: a selection names the next material. */
 static bool in_nozzle;
-static void review_action(bool confirm)
-{
-    assert(showing("confirm.title"));
-    WITH_WIDGET(page, front_page(), card, 1);
+FIXTURE_SEQUENCE(void review_action(bool confirm), showing("confirm.title") && in_nozzle_switch,
+    WITH_WIDGET(page, front_page(), card, 1),
     assert(label_reads(caption_of(card), "Sample\nPETG\n2. Blue"));
     WIDGET_PAIR(page, cancel, -2, save, -1);
     lv_obj_t *row = lv_obj_get_parent(in_nozzle_switch);
     assert(lv_obj_get_y2(card) < lv_obj_get_y(row) && lv_obj_get_y2(row) < lv_obj_get_y(cancel));
     assert(lv_obj_get_x2(cancel) < lv_obj_get_x(save));
     EXPECT_LABEL(caption_of(row), locale_get("material.in_nozzle"), !lv_obj_is_checked(in_nozzle_switch));
-    if (in_nozzle)
-        lv_obj_add_state(in_nozzle_switch, LV_STATE_CHECKED);
+    STEP_WHEN(in_nozzle, lv_obj_add_state(in_nozzle_switch, LV_STATE_CHECKED));
     assert(lv_obj_is_visible(save) && lv_obj_is_visible(cancel));
-    EXPECT_CLICK(confirm ? save : cancel, showing("material.set") && !leases);
-}
+    EXPECT_CLICK(confirm ? save : cancel, showing("material.set") && !leases))
 
 FIXTURE_READING(bool recorded_old_material(void),
     FIXTURE_OUTPUT(char lines[256], *read_fixture_text("attempted", lines, sizeof(lines) - 1)),

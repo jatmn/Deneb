@@ -48,9 +48,8 @@ static void fail(const char *file, int line, const char *what)
     abort();
 }
 
-static void turn(void)
-{
-    fake_heat(&f);
+FIXTURE_SEQUENCE(void turn(void), step > 0 && fake_link_open(),
+    fake_heat(&f),
     if (trouble.when && ++turns == trouble.when)
         trouble.happens();
     if (full_until && fake_now_ms >= full_until)
@@ -65,16 +64,12 @@ static void turn(void)
         fixture_format(waited, "%s", oldest ? oldest->command : "");
     fake_turn(fake_now_ms + 1000 < until ? 250 : step);
     ADVANCE_WHEN(fake_now_ms < f.down_until, unheard, f.packets - packets);
-    SAMPLE_WHEN(deneb_flow_inflight(&svc.flow) > most, most, deneb_flow_inflight(&svc.flow));
-}
+    SAMPLE_WHEN(deneb_flow_inflight(&svc.flow) > most, most, deneb_flow_inflight(&svc.flow)))
 
 /* A muted reply or a timed interruption can end the work. */
 static void stop_at_fault(void)
 {
-    if (svc.status.state == DENEB_PRINT_STATE_ERROR) {
-        CHECK(trouble.mute || trouble.happens);
-        longjmp(ended, 1);
-    }
+    PAIR_WHEN(svc.status.state == DENEB_PRINT_STATE_ERROR, CHECK(trouble.mute || trouble.happens), longjmp(ended, 1));
 }
 
 FIXTURE_SEQUENCE(void request(const char *frame), fake_link_open() && frame,
@@ -180,8 +175,7 @@ static size_t check_work(size_t work)
 static const size_t flushed[] = {127, 0, 9};
 
 /* Lose or damage every packet. During long commands, lose every third one. */
-static void test_packets(size_t work, unsigned packets)
-{
+FIXTURE_ACTION(void test_packets(size_t work, unsigned packets), work < WORKS && packets,
     for (trouble.packet = 1; trouble.packet <= packets; trouble.packet += trouble.takes ? 3 : 1) {
         SAMPLE_FIELDS(trouble, bits, 0, copies, 1 + trouble.packet % 2);
         size_t size = check_work(work);
@@ -195,8 +189,7 @@ static void test_packets(size_t work, unsigned packets)
         }
     }
     trouble.packet = trouble.copies = trouble.bits = 0;
-    SAMPLE_FIELDS(trouble, byte, 0, flushed, 127);
-}
+    SAMPLE_FIELDS(trouble, byte, 0, flushed, 127))
 
 /* A long command is no loss: the controller gets a few requests, but nothing
  * again. What gets lost meanwhile is still found when it ends. */
@@ -340,8 +333,7 @@ static void test_fault_in_long_command(void)
 
 /* The controller reports a fault. One command after the other from then on is
  * lost, or damaged in each of its bytes, and so may be the next copies of it. */
-static void check_fault(void (*reach)(int), int phase)
-{
+FIXTURE_ACTION(void check_fault(void (*reach)(int), int phase), reach && phase >= 0,
     FOR_FIXTURE_ROWS(i, commands, (static const char *const), "M401", "M104 S0", "M140 S0", "M105") {
         size_t size = 1;
         for (size_t hit = 0; hit <= size; ++hit) {
@@ -360,8 +352,7 @@ static void check_fault(void (*reach)(int), int phase)
         }
     }
     trouble.byte = trouble.bits = trouble.copies = 0;
-    trouble.flushed = 127;
-}
+    trouble.flushed = 127)
 
 /* What the print has sent before the fault: all of it has arrived, or the last
  * line is lost or damaged. */
@@ -535,9 +526,8 @@ FIXTURE_SEQUENCE(void end_interruptions(void), trouble.happens && !fake_link_ope
  * shortly before that, and nothing heats any more. Only a command that waits for
  * moves can take longer, so its limit is an hour. The service asks all the time, but
  * ever more seldom, and the requests leave places for other packets. */
-static void test_silence(size_t work)
-{
-    trouble.happens = cut;
+FIXTURE_SEQUENCE(void test_silence(size_t work), work < WORKS,
+    trouble.happens = cut,
     FOR_FIXTURE_ROWS(i, gaps, (static const struct { long long gap; size_t works; bool goes_on, one_way; }),
         {5000, WORKS, true, false}, {100000, 1, true, false}, {299000, 1, false, false},
         {400000, WORKS, false, false}, {3600000, WORKS, false, false},
@@ -569,8 +559,7 @@ static void test_silence(size_t work)
         CHECK(gaps[i].goes_on ? !ends : ends > 5 && (work || modes));
     }
     trouble.one_way = false;
-    end_interruptions();
-}
+    end_interruptions())
 
 /* No answer arrives after a start, or only refusals. The controller does not take a
  * copy of the first request, so its five minutes still end. A refusal tells the
@@ -646,15 +635,13 @@ static void test_silence_when_idle(void)
 FIXTURE_ACTION(void fill(void), fake_link_open(),
     SAMPLE_PAIR(f.moves, 15, full_until, fake_now_ms + 2000))
 
-static void test_full_planner(size_t work)
-{
-    trouble.happens = fill;
+FIXTURE_SEQUENCE(void test_full_planner(size_t work), work < WORKS && !trouble.happens,
+    trouble.happens = fill,
     do {
         FAKE_SESSION(COUNT_EVENT(trouble.when, CHECK(run_work(work) >= 0)));
         CHECK(same_work());
     } while (turns >= trouble.when);
-    end_interruptions();
-}
+    end_interruptions())
 
 /* The controller does not take the first request after a start of the service or
  * its own, or it does not answer. No work may begin that would wait for it. */

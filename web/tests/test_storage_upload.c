@@ -83,29 +83,23 @@ void __wrap_api_http_route(const http_request_t *req, http_response_t *resp)
 WRAP_RESPONSE(upload_result_t, api_print_job_commit_upload,
     (api_print_upload_t *upload STUB_UNUSED, http_response_t *resp STUB_UNUSED), FIXTURE_REPLY(0, 0))
 
-WRAP_HOST_CALL(void, api_print_job_release_upload, const api_print_upload_t *upload)
-{
-    CHECK_THEN(deneb_background_action_running("lock"), __real_api_print_job_release_upload(upload));
-}
+INTERCEPT_CALL(void, api_print_job_release_upload, (const api_print_upload_t *upload), (upload),
+    CHECK_FIXTURE(deneb_background_action_running("lock"), "before upload release", "background lock held"))
 
-static void expect_status(int fd, const char *status)
-{
-    /* Collection has already written the complete status line. */
-    FIXTURE_MESSAGE(line, 1024, n, "HTTP/1.1 %s\r\n", status);
+/* Collection has already written the complete status line. */
+FIXTURE_SEQUENCE(void expect_status(int fd, const char *status), fd >= 0 && status,
+    FIXTURE_MESSAGE(line, 1024, n, "HTTP/1.1 %s\r\n", status),
     FIXTURE_OUTPUT(char buf[sizeof(line)], recv(fd, buf, n, MSG_WAITALL | MSG_DONTWAIT) == n && !memcmp(buf, line, n));
-    EXPECT_RESULT(close(fd), 0, !deneb_background_action_running("lock"));
-}
+    EXPECT_RESULT(close(fd), 0, !deneb_background_action_running("lock")))
 
-static void start(int pair[2])
-{
+FIXTURE_SEQUENCE(void start(int pair[2]), pair,
     const char request[] = "POST /api/v1/print_job HTTP/1.1\r\n"
         "Content-Type: multipart/form-data; boundary=fixture\r\n"
-        "Content-Length: 32\r\n\r\npartial";
+        "Content-Length: 32\r\n\r\npartial",
     EXPECT_RESULT(socketpair(AF_UNIX, SOCK_STREAM, 0, pair), 0, wait_for_http(pair[0]));
     EXPECT_TRANSITION(write(pair[1], request, 7) == 7, handle_client(pair[0]), find_http(pair[0]) && !find_upload(pair[0]));
     assert(write(pair[1], request + 7, sizeof(request) - 8) == sizeof(request) - 8);
-    EXPECT_AFTER(handle_client(pair[0]), !find_http(pair[0]));
-}
+    EXPECT_AFTER(handle_client(pair[0]), !find_http(pair[0])))
 
 static void stage(int pair[2])
 {
@@ -157,14 +151,13 @@ WRAP_RESPONSE(deneb_ufp_model_result_t, deneb_print_job_file_extract_ufp_model_g
     FIXTURE_REPLY(!atomic_load(cancelled) && bytes == 4097, (++extracts, DENEB_UFP_MODEL_EXTRACT_FAILED)))
 
 /* Both the UFP space check and crash recovery use the worker's staging path. */
-static void receive(api_print_upload_t *upload, const char *path, int expected_error)
-{
-    *upload = (api_print_upload_t){ .volume_fd = storage_fd, .spool_fd = -1 };
+FIXTURE_SEQUENCE(void receive(api_print_upload_t *upload, const char *path, int expected_error),
+    upload && path && storage_fd >= 0,
+    *upload = ((api_print_upload_t){ .volume_fd = storage_fd, .spool_fd = -1 }),
     atomic_bool cancelled = false;
     FIXTURE_INIT(http_response_t, resp, api_http_response_init);
     int rc = api_print_job_prepare_upload("body", path, upload, &resp, &cancelled);
-    CHECK_THEN(expected_error ? rc < 0 && resp.status_code == expected_error : rc == 0, free(resp.body));
-}
+    CHECK_THEN(expected_error ? rc < 0 && resp.status_code == expected_error : rc == 0, free(resp.body)))
 
 static void check_ufp_space(unsigned blocks, bool enough)
 {

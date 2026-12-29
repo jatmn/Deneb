@@ -34,13 +34,12 @@ void api_print_job_release_upload(const api_print_upload_t *upload STUB_UNUSED)
 STUB_RESPONSE(int, api_http_serialize_headers, (const http_response_t *resp, char *dest, size_t size),
     FIXTURE_REPLY(resp->status_code == 200, snprintf(dest, size, "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n")))
 
-static void queued_result(int client, bool prepared)
-{
-    uploads[0] = (upload_t){ .client_fd = client, .temp_fd = -1,
+FIXTURE_SEQUENCE(void queued_result(int client, bool prepared), !preparation.upload,
+    upload_t *slot = &uploads[0],
+    *slot = (upload_t){ .client_fd = client, .temp_fd = -1,
                              .request = calloc(1, sizeof(upload_request_t)) };
-    CHECK_THEN(uploads[0].request, preparation.upload = &uploads[0]);
-    preparation.prepared = prepared;
-}
+    CHECK_THEN(slot->request, preparation.upload = slot);
+    preparation.prepared = prepared)
 
 static void test_upload_status_pending(void)
 {
@@ -119,8 +118,7 @@ static void test_http_wait(void)
 
 const char *backend_zmq_get_status_event(size_t *len, uint64_t *revision)
 {
-    snapshot_requests++;
-    if (!status_event[0]) return NULL;
+    COUNT_EVENT(snapshot_requests, STEP_WHEN(!status_event[0], return NULL));
     SAMPLE_PAIR(*len, strlen(status_event), *revision, status_revision);
     return status_event;
 }

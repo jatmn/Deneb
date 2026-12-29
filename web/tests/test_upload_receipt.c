@@ -20,8 +20,7 @@ int main(void)
     EXPECT_FLAG(upload_reserve(dir, other) == 0 && strcmp(key, other), true, upload_claim(dir, other, &claim) == 0);
     CLOSE_FIXTURE_FDS(claim.fd); /* process exited before publishing an outcome */
     assert(upload_claim(dir, other, &duplicate) == 409);
-    for (int i = 2; i <= UPLOAD_RECEIPTS; ++i)
-        assert(upload_reserve(dir, other) == 0);
+    EXPECT_RANGE(int, i, 2, UPLOAD_RECEIPTS + 1, upload_reserve(dir, other) == 0);
     EXPECT_RESULT(upload_claim(dir, key, &duplicate), 409, upload_claim(dir, other, &claim) == 0);
     EXPECT_RESULT(upload_finish(&claim, UPLOAD_RETRYABLE), 0, upload_claim(dir, other, &duplicate) == 0);
     EXPECT_RESULT(upload_finish(&duplicate, UPLOAD_UNCONFIRMED), 0, upload_claim(dir, other, &claim) == 409);

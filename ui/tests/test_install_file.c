@@ -61,23 +61,20 @@ FIXTURE_SEQUENCE(void signed_update(const char *fw_board, const char *board, con
     board && os && controller, payload(fw_board),
     envelope_with(metadata_for(board, os, controller), NULL))
 
-static void signed_printer_update(void)
-{
-    signed_update(printer_profile, printer_board, "1.10.0", "2022.4.4");
-}
+FIXTURE_ACTION(void signed_printer_update(void), blob.size <= blob.cap,
+    signed_update(printer_profile, printer_board, "1.10.0", "2022.4.4"))
 
 FIXTURE_READING(int write_file(const char *name, const unsigned char *bytes, size_t length),
     int fd = checked_fd(open(name, O_RDWR | O_CREAT | O_TRUNC | O_CLOEXEC, 0600)),
     FIXTURE_REPLY(length <= SSIZE_MAX && write(fd, bytes, length) == (ssize_t)length, fd))
 
-static enum install_file_kind identify_from(const char *name, off_t fail_at)
-{
-    int fd = open(name, O_RDONLY | O_CLOEXEC);
-    FIXTURE_OUTPUT(struct stat st, fd >= 0 && !fstat(fd, &st));
+FIXTURE_MEASUREMENT(enum install_file_kind identify_from(const char *name, off_t fail_at),
+    int fd = checked_fd(open(name, O_RDONLY | O_CLOEXEC)),
+    FIXTURE_OUTPUT(struct stat st, !fstat(fd, &st));
     SAMPLE_PAIR(fail_fd, fail_at < 0 ? -1 : fd, fail_from, fail_at);
     enum install_file_kind kind = install_file_identify(fd, (uint64_t)st.st_size);
-    DRIVE_VALUE(fail_fd, -1, return FIXTURE_REPLY(!close(fd), kind));
-}
+    CHECK_SAMPLE(fail_fd, -1, "disable read failure"),
+    FIXTURE_REPLY(!close(fd), kind))
 
 FIXTURE_MEASUREMENT(enum install_file_kind classify_named(const char *name, const struct install_file_verifier *verifier,
                                                           struct install_file_report *report),
@@ -85,20 +82,24 @@ FIXTURE_MEASUREMENT(enum install_file_kind classify_named(const char *name, cons
     enum install_file_kind kind = install_file_classify(fd, verifier, report),
     FIXTURE_REPLY(!close(fd), kind))
 
-static void expect(const char *name, enum install_file_kind identified, enum install_file_kind final)
-{
-    enum install_file_kind kind = identify_from(name, -1);
+FIXTURE_SEQUENCE(void expect(const char *name, enum install_file_kind identified, enum install_file_kind final), name,
+    enum install_file_kind kind = identify_from(name, -1),
     FAIL_FIXTURE_IF(kind != identified, "%s: identified %s, expected %s\n", name,
                     install_file_kind_name(kind), install_file_kind_name(identified));
     kind = classify_named(name, &trusted, NULL);
     FAIL_FIXTURE_IF(kind != final, "%s: classified %s, expected %s\n", name,
-                    install_file_kind_name(kind), install_file_kind_name(final));
-}
+                    install_file_kind_name(kind), install_file_kind_name(final)))
 
 FIXTURE_ACTION(void store(const char *name), name, assert(!close(write_file(name, blob.data, blob.size))))
 
-FIXTURE_SEQUENCE(void store_and_expect(const char *name, enum install_file_kind identified, enum install_file_kind final),
-    blob.size <= blob.cap, store(name), expect(name, identified, final))
+FIXTURE_ACTION(void expect_both(const char *name, enum install_file_kind kind), name,
+    expect(name, kind, kind))
+
+FIXTURE_SEQUENCE(void store_plain(const char *name, enum install_file_kind kind), blob.size <= blob.cap,
+    store(name), expect_both(name, kind))
+
+FIXTURE_SEQUENCE(void store_signed(const char *name, enum install_file_kind final), blob.size <= blob.cap,
+    store(name), expect(name, INSTALL_FILE_DENEB_UNVERIFIED, final))
 
 static void tar_member(const char *name, char type, size_t size, bool gnu, bool corrupt)
 {
@@ -115,13 +116,11 @@ static void tar_member(const char *name, char type, size_t size, bool gnu, bool 
         append_bytes(&blob, block, sizeof(block));
 }
 
-static void store_package(const char *name, enum install_file_kind kind, size_t truncate_to)
-{
-    static const unsigned char zero[1024];
+FIXTURE_SEQUENCE(void store_package(const char *name, enum install_file_kind kind, size_t truncate_to), name && blob.size,
+    static const unsigned char zero[1024],
     append_bytes(&blob, zero, sizeof(zero));
     REQUIRE_BEFORE_IF(truncate_to, truncate_to < blob.size, blob.size = truncate_to);
-    store_and_expect(name, kind, kind);
-}
+    store_plain(name, kind))
 
 static void check_crc(void)
 {
@@ -135,9 +134,9 @@ FIXTURE_READING(const char *classify_reason(const char *name, struct install_fil
 static void check_deneb(void)
 {
     signed_printer_update();
-    store_and_expect("update.deneb", INSTALL_FILE_DENEB_UNVERIFIED, INSTALL_FILE_DENEB_SIGNED_VALID);
+    store_signed("update.deneb", INSTALL_FILE_DENEB_SIGNED_VALID);
     /* A correct file with an unrelated name. */
-    store_and_expect("holiday-photos.jpg", INSTALL_FILE_DENEB_UNVERIFIED, INSTALL_FILE_DENEB_SIGNED_VALID);
+    store_signed("holiday-photos.jpg", INSTALL_FILE_DENEB_SIGNED_VALID);
     assert(classify_named("update.deneb", NULL, NULL) == INSTALL_FILE_DENEB_BAD_SIGNATURE);
     assert(classify_named("update.deneb", &other_key, NULL) == INSTALL_FILE_DENEB_BAD_SIGNATURE);
 
@@ -163,7 +162,7 @@ static void check_deneb(void)
     store("bad-length.deneb");
     EXPECT_AFTER(verify_calls = 0, classify_named("bad-length.deneb", &trusted, NULL) == INSTALL_FILE_DENEB_BAD_SIGNATURE);
     CHECK_THEN(verify_calls == 1, blob.data[blob.size - 1] ^= 1);
-    store_and_expect("bad-length.deneb", INSTALL_FILE_DENEB_UNVERIFIED, INSTALL_FILE_WRONG_BOARD_OR_LAYOUT);
+    store_signed("bad-length.deneb", INSTALL_FILE_WRONG_BOARD_OR_LAYOUT);
 
     /* Both the verdict without a report and the reason printed by the host checkers. */
     struct install_file_report report;
@@ -175,7 +174,7 @@ static void check_deneb(void)
         {printer_profile, printer_board, "1.10.0", "2022.4.5", "controller package version"},
     ) {
         signed_update(wrong[i].fw, wrong[i].board, wrong[i].os, wrong[i].controller);
-        store_and_expect("wrong.deneb", INSTALL_FILE_DENEB_UNVERIFIED, INSTALL_FILE_WRONG_BOARD_OR_LAYOUT);
+        store_signed("wrong.deneb", INSTALL_FILE_WRONG_BOARD_OR_LAYOUT);
         assert(strstr(classify_reason("wrong.deneb", &report), wrong[i].reason));
     }
 
@@ -198,21 +197,21 @@ static void check_deneb(void)
         if (damage[i].fwtool)
             store_be32(blob.data + blob.size - 12, crc32_ieee(blob.data, blob.size - 16) ^ 0xffffffffU);
         envelope_with(metadata_for(printer_board, "1.10.0", "2022.4.4"), NULL);
-        store_and_expect("layout.deneb", INSTALL_FILE_DENEB_UNVERIFIED, INSTALL_FILE_WRONG_BOARD_OR_LAYOUT);
+        store_signed("layout.deneb", INSTALL_FILE_WRONG_BOARD_OR_LAYOUT);
     }
 
     /* Truncated: the envelope is gone and so is the fwtool trailer. */
     signed_printer_update();
     blob.size -= 10;
-    store_and_expect("truncated.deneb", INSTALL_FILE_UNKNOWN, INSTALL_FILE_UNKNOWN);
-    DRIVE_VALUE(blob.size, 79, store_and_expect("short.deneb", INSTALL_FILE_UNKNOWN, INSTALL_FILE_UNKNOWN));
+    store_plain("truncated.deneb", INSTALL_FILE_UNKNOWN);
+    DRIVE_VALUE(blob.size, 79, store_plain("short.deneb", INSTALL_FILE_UNKNOWN));
 
     /* Oversized: larger than the firmware partition. Only the trailer is read. */
     signed_printer_update();
     store_sparse("oversized.deneb", FIRMWARE_LIMIT + 1, blob.data, 64, blob.data + blob.size - 80, 80,
                  FIRMWARE_LIMIT + 1 - 80);
     verify_calls = 0;
-    expect("oversized.deneb", INSTALL_FILE_WRONG_BOARD_OR_LAYOUT, INSTALL_FILE_WRONG_BOARD_OR_LAYOUT);
+    expect_both("oversized.deneb", INSTALL_FILE_WRONG_BOARD_OR_LAYOUT);
     assert(!verify_calls);
 }
 
@@ -250,14 +249,12 @@ static void check_report(void)
     assert(install_file_metadata("1.0.0", "2022.4.4", record, 10));
 }
 
-static const char *profile_reason(const char *json)
-{
-    payload_profile(json, 0);
+FIXTURE_MEASUREMENT(const char *profile_reason(const char *json),
+    payload_profile(json, 0),
     store("profile.bin");
     int fd = checked_fd(open("profile.bin", O_RDONLY | O_CLOEXEC));
-    const char *reason = install_file_check_layout(fd, blob.size, NULL);
-    return FIXTURE_REPLY(!close(fd), reason);
-}
+    const char *reason = install_file_check_layout(fd, blob.size, NULL),
+    FIXTURE_REPLY(!close(fd), reason))
 
 /* The fwtool record is read as JSON: whitespace inside strings, escaped
  * quotes and backslashes, member order and extra members are all valid. */
@@ -303,17 +300,17 @@ static void check_profile(void)
 static void check_openwrt(void)
 {
     payload(printer_profile);
-    store_and_expect("raw.bin", INSTALL_FILE_RAW_OPENWRT, INSTALL_FILE_RAW_OPENWRT);
+    store_plain("raw.bin", INSTALL_FILE_RAW_OPENWRT);
     /* A wrong file with the expected update name. */
     payload("onion_omega2p");
-    store_and_expect("Deneb.deneb", INSTALL_FILE_RAW_OPENWRT, INSTALL_FILE_RAW_OPENWRT);
+    store_plain("Deneb.deneb", INSTALL_FILE_RAW_OPENWRT);
     blob.data[35] ^= 1;
-    store_and_expect("damaged-header.bin", INSTALL_FILE_UNKNOWN, INSTALL_FILE_UNKNOWN);
+    store_plain("damaged-header.bin", INSTALL_FILE_UNKNOWN);
     payload("onion_omega2p");
-    ADVANCE_THEN(blob.size, -1, store_and_expect("truncated.bin", INSTALL_FILE_UNKNOWN, INSTALL_FILE_UNKNOWN));
+    ADVANCE_THEN(blob.size, -1, store_plain("truncated.bin", INSTALL_FILE_UNKNOWN));
     payload("onion_omega2p");
     store_sparse("oversized.bin", FIRMWARE_LIMIT + 1, blob.data, 64, blob.data + blob.size - 16, 16, FIRMWARE_LIMIT + 1 - 16);
-    expect("oversized.bin", INSTALL_FILE_WRONG_BOARD_OR_LAYOUT, INSTALL_FILE_WRONG_BOARD_OR_LAYOUT);
+    expect_both("oversized.bin", INSTALL_FILE_WRONG_BOARD_OR_LAYOUT);
 }
 
 static void check_stock(void)
@@ -331,30 +328,30 @@ static void check_stock(void)
     assert(identify_from("omega2.bin", 0) == INSTALL_FILE_READ_ERROR);
     assert(!strcmp(install_file_kind_name(INSTALL_FILE_READ_ERROR), "read-error"));
 #ifdef SYNTHETIC_STOCK
-    expect("UM2C_00100503.img", INSTALL_FILE_STOCK_ULTIMAKER, INSTALL_FILE_STOCK_ULTIMAKER);
-    expect("omega2.bin", INSTALL_FILE_STOCK_ULTIMAKER, INSTALL_FILE_STOCK_ULTIMAKER);
+    expect_both("UM2C_00100503.img", INSTALL_FILE_STOCK_ULTIMAKER);
+    expect_both("omega2.bin", INSTALL_FILE_STOCK_ULTIMAKER);
     /* A renamed copy is still recognized. */
     store_sparse("firmware.dat", STOCK_ARCHIVE_SIZE, gzip, sizeof(gzip), NULL, 0, 0);
-    expect("firmware.dat", INSTALL_FILE_STOCK_ULTIMAKER, INSTALL_FILE_STOCK_ULTIMAKER);
+    expect_both("firmware.dat", INSTALL_FILE_STOCK_ULTIMAKER);
     /* One changed byte: same size and magic, a different digest. Neither
      * pass calls it UltiMaker firmware. */
     store_sparse("UM2C_00100503.img", STOCK_ARCHIVE_SIZE, gzip, sizeof(gzip), "x", 1, 100);
-    expect("UM2C_00100503.img", INSTALL_FILE_UNKNOWN, INSTALL_FILE_UNKNOWN);
+    expect_both("UM2C_00100503.img", INSTALL_FILE_UNKNOWN);
     store_sparse("omega2.bin", STOCK_PAYLOAD_SIZE, uimage, sizeof(uimage), "x", 1, STOCK_PAYLOAD_SIZE - 1);
-    expect("omega2.bin", INSTALL_FILE_UNKNOWN, INSTALL_FILE_UNKNOWN);
+    expect_both("omega2.bin", INSTALL_FILE_UNKNOWN);
     struct install_file_report report;
     assert(strstr(classify_reason("firmware.dat", &report), "UltiMaker firmware identified"));
 #else
     /* Real size and magic, wrong content: the full digest decides, so
      * these zero-filled files are not UltiMaker firmware. */
-    expect("UM2C_00100503.img", INSTALL_FILE_UNKNOWN, INSTALL_FILE_UNKNOWN);
-    expect("omega2.bin", INSTALL_FILE_UNKNOWN, INSTALL_FILE_UNKNOWN);
+    expect_both("UM2C_00100503.img", INSTALL_FILE_UNKNOWN);
+    expect_both("omega2.bin", INSTALL_FILE_UNKNOWN);
 #endif
     /* Off by one byte, or another gzip file, is not stock. */
     store_sparse("UM2C_short.img", STOCK_ARCHIVE_SIZE - 1, gzip, sizeof(gzip), NULL, 0, 0);
-    expect("UM2C_short.img", INSTALL_FILE_UNKNOWN, INSTALL_FILE_UNKNOWN);
+    expect_both("UM2C_short.img", INSTALL_FILE_UNKNOWN);
     store_sparse("other.img", 4097, gzip, sizeof(gzip), NULL, 0, 0);
-    expect("other.img", INSTALL_FILE_UNKNOWN, INSTALL_FILE_UNKNOWN);
+    expect_both("other.img", INSTALL_FILE_UNKNOWN);
     /* At any other size an unreadable file is only unknown. */
     assert(identify_from("other.img", 0) == INSTALL_FILE_UNKNOWN);
 }
@@ -367,7 +364,7 @@ static void check_packages(void)
     tar_member("deneb-ui", '0', 1500, true, false);
     tar_member("update.sh", '0', 20, true, false);
     store_package("Deneb_Update_1.0.deneb", INSTALL_FILE_LEGACY_DENEB_PACKAGE, 0);
-    store_and_expect("renamed.bin", INSTALL_FILE_LEGACY_DENEB_PACKAGE, INSTALL_FILE_LEGACY_DENEB_PACKAGE);
+    store_plain("renamed.bin", INSTALL_FILE_LEGACY_DENEB_PACKAGE);
     /* Stock-menu first-install archive: ustar with update.sh first. */
     reset();
     tar_member("update.sh", '0', 20, false, false);
@@ -414,13 +411,11 @@ FIXTURE_READING(bool verify_then_grow(void *context, int fd, uint64_t length, co
     bool ok = verify_fake(context, fd, length, signature),
     FIXTURE_REPLY(pwrite(grow_fd, "x", 1, (off_t)length + 64) == 1, ok))
 
-static void check_change(void)
-{
-    signed_printer_update();
+FIXTURE_SEQUENCE(void check_change(void), grow_fd == -1,
+    signed_printer_update(),
     grow_fd = write_file("changing.deneb", blob.data, blob.size);
     const struct install_file_verifier changing = {verify_then_grow, (void *)key};
-    EXPECT_RESULT(classify_named("changing.deneb", &changing, NULL), INSTALL_FILE_UNKNOWN, !close(grow_fd));
-}
+    EXPECT_RESULT(classify_named("changing.deneb", &changing, NULL), INSTALL_FILE_UNKNOWN, !close(grow_fd)))
 
 FIXTURE_ACTION(void write_text(const char *name, const char *text), name && text,
     assert(!close(write_file(name, (const unsigned char *)text, strlen(text)))))

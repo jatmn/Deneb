@@ -63,8 +63,7 @@ static void test_capacity(void)
      * the table is full. */
     FIXTURE_RESULT(FILE *file, fixture_stream("capacity.json", "w"), fputc('{', file) == '{');
     EXPECT_RANGE(int, i, 0, LATE, fprintf(file, "\"%s\": \"T%d\",\n", en_defaults[i].key, i) > 0);
-    for (int i = 0; i <= EXTRA_SLOTS; i++)
-        assert(fprintf(file, "\"capacity.extra_%d\": \"X%d\",\n", i, i) > 0);
+    EXPECT_RANGE(int, i, 0, EXTRA_SLOTS + 1, fprintf(file, "\"capacity.extra_%d\": \"X%d\",\n", i, i) > 0);
     assert(fprintf(file, "\"%s\": \"Late\",\n", en_defaults[LATE].key) > 0);
     EXPECT_POSITIVE(fprintf(file, "\"%s\": \"Again\"}", en_defaults[0].key), ftell(file) < MAX_FILE_SIZE);
     assert(fclose(file) == 0);
@@ -301,8 +300,8 @@ int main(int argc, char **argv)
     }
 
     char formatted[128];
-    assert(locale_format_s(formatted, sizeof(formatted), "print.selected_fmt", "A.gcode") == 0);
-    assert(strcmp(formatted, "已选择\nA.gcode\n\n开始前请检查材料/喷嘴。") == 0);
+    EXPECT_TEXT_RESULT(formatted, 0, "已选择\nA.gcode\n\n开始前请检查材料/喷嘴。",
+                       locale_format_s(formatted, sizeof(formatted), "print.selected_fmt", "A.gcode"));
     EXPECT_RESULT(locale_set("missing"), 0, strcmp(locale_get(key), "Home") == 0);
     EXPECT_AFTER(locale_deinit(), locale_get(key) == key);
 }

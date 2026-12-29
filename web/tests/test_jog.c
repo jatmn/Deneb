@@ -9,9 +9,7 @@ int backend_zmq_send_command(const char *verb, const char *payload)
 {
     FIXTURE_RESULT(bool ack, !strcmp(verb, "ACK_FILE_REJECT"), ack || !strcmp(verb, "MACRO"));
     CHECK_THEN(strlen(payload) < sizeof(frame), strcpy(frame, payload));
-    calls++;
-    if (ack) return refusal_reply;
-    return lost ? -1 : 0;
+    COUNT_EVENT(calls, return ack ? refusal_reply : (lost ? -1 : 0));
 }
 
 /* The settings worker may be busy. These requests do not need it. */

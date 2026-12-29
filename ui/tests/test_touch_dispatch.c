@@ -33,10 +33,10 @@ WRAP_RESPONSE(int, open64, (const char *path, int flags, ...), __wrap_open(path,
 
 FIXTURE_ACTION(void count(lv_event_t *event), event, ++*(unsigned *)lv_event_get_user_data(event))
 
-static void emit(struct input_event *events, size_t *n, int type, int code, int value)
-{
-    events[(*n)++] = (struct input_event){.type = type, .code = code, .value = value};
-}
+enum { REPORT_CAPACITY = 8 };
+FIXTURE_ACTION(void emit(struct input_event *events, size_t *n, int type, int code, int value),
+    events && n && *n < REPORT_CAPACITY,
+    events[(*n)++] = ((struct input_event){.type = type, .code = code, .value = value}))
 
 /* Write one evdev report in the panel's multitouch layout, then service it as
  * the main loop does when the descriptor is readable. */
@@ -45,7 +45,7 @@ static void report(lv_point_t point, bool down, bool first)
     int raw_x = point.y + TOUCH_MIN_Y, raw_y = point.x, x, y;
     EXPECT_AFTER(touch_map_point(raw_x, raw_y, &x, &y), x == point.x && y == point.y);
 
-    struct input_event events[8];
+    struct input_event events[REPORT_CAPACITY];
     size_t n = 0;
     if (down) {
         if (first) emit(events, &n, EV_ABS, ABS_MT_TRACKING_ID, 1);

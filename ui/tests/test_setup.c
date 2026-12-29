@@ -20,7 +20,6 @@ void test_image_maintenance(void);
 static unsigned flush_count;
 static deneb_sd_state_t media = DENEB_SD_MISSING;
 
-deneb_sd_state_t deneb_sd_prepare(void) { return media; }
 static uint64_t inserted;
 static unsigned confirmations;
 static bool supported;
@@ -33,14 +32,7 @@ STUB_RESPONSE(bool, deneb_sd_replacement_matches, (uint64_t replacement, uint64_
 int deneb_sd_format_lock(void) { assert(0); return -1; }
 STUB_RESPONSE(deneb_sd_state_t, deneb_sd_format, (uint64_t token STUB_UNUSED, int lock STUB_UNUSED),
     FIXTURE_REPLY(0, DENEB_SD_UNKNOWN))
-uint64_t deneb_sd_offer_replacement(void) { return inserted; }
-deneb_sd_state_t deneb_sd_accept_replacement(uint64_t token)
-{
-    ++confirmations;
-    if (!token || token != inserted)
-        return DENEB_SD_UNKNOWN;
-    DRIVE_VALUE(media, DENEB_SD_READY, return media);
-}
+REPLACEMENT_CARD(media, inserted, confirmations, true)
 
 static unsigned light_calls;
 static unsigned reject_light_call;
@@ -214,10 +206,7 @@ static void test_confirmation_race(void)
     assert(!unlink(DENEB_PROFILE_MATERIAL_KEY) && !unlink(DENEB_PROFILE_NOZZLE_MATERIAL_KEY));
 }
 
-static lv_obj_t *blank(void)
-{
-    return ui_create_screen(0, 0, false);
-}
+FIXTURE_PROBE(lv_obj_t *blank(void), ui_create_screen(0, 0, false))
 
 const screen_ops_t screen_home = {.name = "home", .create = blank};
 const screen_ops_t screen_status = {.name = "status", .create = blank, .show_back = true};
@@ -291,11 +280,9 @@ FIXTURE_SEQUENCE(void click(int index, const char *text), text,
 FIXTURE_ACTION(void check_message(const char *text), text,
     FIXTURE_RESULT(lv_obj_t *body, caption_of(row_item(setup_page(), 1, 0)), strstr(lv_label_get_text(body), text)))
 
-static void test_boot(void)
-{
-    EXPECT_TRANSITION(!setup_complete(), screen_mgr_init(), deneb_setup_begin() && deneb_setup_active());
-    assert(flush_count > 0 && screen_mgr_depth() == 1);
-}
+FIXTURE_SEQUENCE(void test_boot(void), lv_display_get_default(),
+    EXPECT_TRANSITION(!setup_complete(), screen_mgr_init(), deneb_setup_begin() && deneb_setup_active()),
+    assert(flush_count > 0 && screen_mgr_depth() == 1))
 
 static void check_setup_reformat(bool swap)
 {
@@ -329,16 +316,14 @@ FIXTURE_MEASUREMENT(light_page_t open_light(void),
         .label = row_item(page, 2, 0),
     }))
 
-static void choose_light(bool success)
-{
-    light_page_t page = open_light();
+FIXTURE_SEQUENCE(void choose_light(bool success), lv_display_get_default(),
+    light_page_t page = open_light(),
     DRIVE_VALUE(light_calls, 0, move_slider(page.slider, 63));
     EXPECT_CLICK(page.on, light_calls == (success ? 1u : 2u));
     assert(!strcmp(light_command[0], "M142 w161")); /* 63% of 255, rounded */
     EXPECT_WHEN(!success, !strcmp(light_command[1], "M142 w255")); /* on until it is saved off */
     assert(lv_slider_get_value(page.slider) == (success ? 63 : DENEB_FRAME_LIGHT_DEFAULT_BRIGHTNESS));
-    CHECK_AND_POP(label_reads(page.label, success ? "Saved: on at 63%" : "Save failed"));
-}
+    CHECK_AND_POP(label_reads(page.label, success ? "Saved: on at 63%" : "Save failed")))
 
 FIXTURE_ACTION(void check_light_warning(light_page_t page, const char *text), page.on && page.off && page.label,
     FOR_FIXTURE_ROWS(i, buttons, (lv_obj_t *), page.on, page.off)
@@ -348,17 +333,16 @@ FIXTURE_ACTION(void check_light_warning(light_page_t page, const char *text), pa
 FIXTURE_ACTION(void advance_light_startup(void), lv_display_get_default(),
     RUN_STEPS(7, advance_ui(1000)))
 
-static void check_restored_settings(const char *nozzle_size, const char *command,
-                                    int brightness, const char *status)
-{
-    EXPECT_FLAG(!deneb_setup_active() && screen_mgr_depth() == 2, true, showing("status"));
+FIXTURE_SEQUENCE(void check_restored_settings(const char *nozzle_size, const char *command,
+                                    int brightness, const char *status),
+    nozzle_size && command && status,
+    EXPECT_FLAG(!deneb_setup_active() && screen_mgr_depth() == 2, true, showing("status")),
     EXPECT_TRANSITION(!light_calls, advance_light_startup(), light_calls == 1 && !strcmp(light_command[0], command));
 
     screen_mgr_push(&screen_nozzle_size);
     CHECK_AND_POP(label_reads(row_item(front_page(), -1, 0), nozzle_size));
     FIXTURE_RESULT(light_page_t light, open_light(), lv_slider_get_value(light.slider) == brightness);
-    CHECK_AND_POP(label_reads(light.label, status));
-}
+    CHECK_AND_POP(label_reads(light.label, status)))
 
 /* Inspect the first screen before any user action. The child has no copy of
  * the parent's locale, navigation stack or last confirmed light setting. */
@@ -438,16 +422,14 @@ static void test_light_recovery(void)
 FIXTURE_ACTION(void fail_retry(mode_t type), !fail_sync && (type == S_IFREG || type == S_IFDIR),
     EXPECT_SCREEN_WITH(fail_sync, type, click(-1, "Try again"), !fail_sync && !setup_complete() && deneb_setup_active()))
 
-static void review_nozzle(lv_obj_t *button, bool confirm, const char *expected)
-{
-    EXPECT_CLICK(button, showing("confirm.title"));
+FIXTURE_SEQUENCE(void review_nozzle(lv_obj_t *button, bool confirm, const char *expected), button && expected,
+    EXPECT_CLICK(button, showing("confirm.title")),
     lv_obj_t *page = front_page();
     lv_obj_t *details = row_item(page, 1, 0);
     EXPECT_LABEL(details, "0.6 mm", fixture_missing("deneb.system.nozzle_size"));
     EXPECT_CLICK(child_at(page, confirm ? -1 : -2), showing("settings.nozzle_size"));
     assert(label_reads(row_item(front_page(), -1, 0), expected));
-    EXPECT_WHEN(strcmp(expected, "0.6 mm"), fixture_missing("deneb.system.nozzle_size"));
-}
+    EXPECT_WHEN(strcmp(expected, "0.6 mm"), fixture_missing("deneb.system.nozzle_size")))
 
 FIXTURE_SEQUENCE(void check_storage_message(deneb_sd_state_t card, const char *message), message,
     DRIVE_VALUE(media, card, click(-1, "Next")),
@@ -571,14 +553,12 @@ static void test_setup(void)
     assert(!unlink(DENEB_SETUP_DIR "/" SETUP_MARKER));
 }
 
-static void test_continue_once(void)
-{
-    CHECK_THEN(deneb_setup_begin(), RUN_STEPS(2, click(-1, "Next")));
+FIXTURE_SEQUENCE(void test_continue_once(void), !deneb_setup_active(),
+    CHECK_THEN(deneb_setup_begin(), RUN_STEPS(2, click(-1, "Next"))),
     AFTER_OK(chmod(DENEB_SETUP_DIR, 0777), click(-1, "Finish"));
     click(-2, "Continue once");
     EXPECT_RESULT(chmod(DENEB_SETUP_DIR, 0700), 0, !deneb_setup_active() && !setup_complete() && !deneb_setup_ready());
-    CHECK_THEN(showing("status"), fresh_process("--defaults"));
-}
+    CHECK_THEN(showing("status"), fresh_process("--defaults")))
 
 static void test_invalid_marker(void)
 {

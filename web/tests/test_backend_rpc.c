@@ -88,10 +88,8 @@ FIXTURE_SEQUENCE(void expect_preview(const char *uuid, bool available), uuid,
     FIXTURE_OUTPUT(http_response_t response = {0}, api_print_job_cura_preview(uuid, &response) == available),
     assert(response.body_len == (available ? BMP_HEADER + PIXEL_BYTES : 0)))
 
-static void expire_status(void)
-{
-    EXPECT_AFTER(state.last_update_ms -= DENEB_STATUS_STALE_MS, !backend_zmq_poll() && !state.connected);
-}
+FIXTURE_ACTION(void expire_status(void), state.connected,
+    EXPECT_AFTER(state.last_update_ms -= DENEB_STATUS_STALE_MS, !backend_zmq_poll() && !state.connected))
 
 FIXTURE_SEQUENCE(void check_preview_after(void *pub, const char *status, const char *uuid, bool available),
     pub && status && uuid,
@@ -152,9 +150,9 @@ static void test_status_continues_after_batch(void)
     close_status_pair(pub);
 }
 
-static void publish_until(void *pub, const char *frame, deneb_manual_state_t manual_state)
-{
-    int n = (int)strlen(frame);
+FIXTURE_SEQUENCE(void publish_until(void *pub, const char *frame, deneb_manual_state_t manual_state),
+    pub && frame,
+    int n = (int)strlen(frame),
     uint32_t previous_update = state.last_update_ms;
     for (int i = 0; i < 400; ++i) {
         CHECK_THEN(zmq_send(pub, frame, (size_t)n, 0) == n, backend_zmq_poll());
@@ -164,8 +162,7 @@ static void publish_until(void *pub, const char *frame, deneb_manual_state_t man
         struct timespec pause = {0, 5000000};
         nanosleep(&pause, NULL);
     }
-    assert(!"status publication was not observed");
-}
+    assert(!"status publication was not observed"))
 
 #define MANUAL_STATUS "10001<{\"manualId\":\"9\","
 
@@ -191,19 +188,17 @@ FIXTURE_MEASUREMENT(const char *event_payload(const char *event, size_t len),
     EXPECT_FLAG(len == strlen(event), true, !strcmp(event + len - 3, "}\n\n")),
     FIXTURE_REPLY(!strncmp(event, "data: {", strlen("data: {")), event + strlen("data: ")))
 
-static const char *checked_event(uint64_t *previous, bool require_new, const char *scenario)
-{
+FIXTURE_MEASUREMENT(const char *checked_event(uint64_t *previous, bool require_new, const char *scenario),
     size_t len;
     uint64_t revision;
-    const char *event = backend_zmq_get_status_event(&len, &revision);
+    const char *event = backend_zmq_get_status_event(&len, &revision),
     if (require_new && (!event || revision <= *previous))
         fprintf(stderr, "%s: expected a new status after revision %llu\n", scenario,
                 (unsigned long long)*previous);
     assert(event && (!require_new || revision > *previous));
     const char *payload = event_payload(event, len);
-    SAMPLE_WHEN(previous, *previous, revision);
-    return payload;
-}
+    SAMPLE_WHEN(previous, *previous, revision),
+    payload)
 
 #define next_event(previous, scenario) checked_event(previous, true, scenario)
 
@@ -234,9 +229,8 @@ FIXTURE_MEASUREMENT(const char *read_views(struct status_stream *s, enum reader_
     s->length = render_root(&s->snapshot, s->rest),
     event ? event : next_event(&s->revision, scenario))
 
-static void check_light(struct status_stream *s, const char *fields, int expected)
-{
-    publish_complete(s->pub, "", fields);
+FIXTURE_SEQUENCE(void check_light(struct status_stream *s, const char *fields, int expected), s && s->pub,
+    publish_complete(s->pub, "", fields),
     FOR_EACH_TEXT(view, s->rest, read_views(s, REST_FIRST, __func__)) {
         int connected, target;
         EXPECT_RESULT(deneb_json_get_bool_value(view, "connected", &connected), 0, connected == (fields != NULL));
@@ -251,8 +245,7 @@ static void check_light(struct status_stream *s, const char *fields, int expecte
         assert(deneb_json_get_float(led.body, "brightness", -1) == expected);
     }
     free(led.body);
-    free(level.body);
-}
+    free(level.body))
 
 /* Keep the parser limit of each consumer, including the short UI fields. */
 FIXTURE_SEQUENCE(void expect_string(const char *json, const char *key, size_t limit, const char *expected),
@@ -263,18 +256,18 @@ FIXTURE_SEQUENCE(void expect_string(const char *json, const char *key, size_t li
                     "Unexpected %s in %s\n", key, json))
 
 #define ACTIVE_MATERIAL "\"denebActive\":true,\"jobMaterial\":"
-static void check_material(struct status_stream *s, const char *fields, const char *expected, bool require_new)
-{
-    publish_complete(s->pub, "\"Ttot\":244,\"Tleft\":111", fields);
+FIXTURE_SEQUENCE(void check_material(struct status_stream *s, const char *fields,
+        const char *expected, bool require_new),
+    s && s->pub,
+    publish_complete(s->pub, "\"Ttot\":244,\"Tleft\":111", fields),
     /* A material-only change must invalidate the cached event. */
     const char *event = read_views(s, require_new || !state.connected ? SSE_FIRST : ALLOW_CACHED_SSE, __func__);
-    size_t full = backend_zmq_add_job_material(s->rest, sizeof(s->rest), s->length);
-    assert(full == strlen(s->rest) && s->rest[full - 1] == '}');
+    FIXTURE_RESULT(size_t full, backend_zmq_add_job_material(s->rest, sizeof(s->rest), s->length),
+        full && full == strlen(s->rest) && s->rest[full - 1] == '}');
     FOR_EACH_TEXT(view, s->rest, event) {
         expect_string(view, "job_material", 40, expected);
         EXPECT_WHEN(expected, strstr(view, "\"time_total\":244,\"time_left\":111"));
-    }
-}
+    })
 
 FIXTURE_ACTION(void publish_manual_until(void *pub, deneb_manual_state_t manual_state), pub,
     publish_until(pub, fixture_text(128, MANUAL_STATUS "\"manualState\":%d}",
@@ -480,23 +473,20 @@ static void expect_part_routes(bool nozzle, bool bed)
 /* Only availability changes. The numeric placeholders stay zero. */
 static const char zero_temps[] = "\"received_faults\":[1],\"headTcur\":0,\"bedTcur\":0";
 
-static void check_readings(struct status_stream *s, const char *fields, bool nozzle, bool bed)
-{
-    publish_complete(s->pub, zero_temps, fields);
+FIXTURE_SEQUENCE(void check_readings(struct status_stream *s, const char *fields, bool nozzle, bool bed),
+    s && s->pub, publish_complete(s->pub, zero_temps, fields),
     READ_STATUS_SNAPSHOT(response);
     response.profile.nozzle_id = "0.4";
     render_root(&response, s->rest);
     EXPECT_FRAGMENTS(s->rest, "\"bed\":{\"temperature\":{\"current\":0.0,",
         "\"hotend\":{\"id\":\"0.4\",\"serial\":\"\",\"temperature\":{\"current\":0.0,");
-    expect_missing_flags(next_event(&s->revision, __func__), nozzle, bed);
-    expect_missing_flags(s->rest, nozzle, bed);
-    expect_part_routes(nozzle, bed);
-}
+    FOR_EACH_TEXT(view, next_event(&s->revision, __func__), s->rest)
+        expect_missing_flags(view, nozzle, bed);
+    expect_part_routes(nozzle, bed))
 
 /* A delayed check can finish while every other field stays unchanged. */
-static void check_warning(struct status_stream *s, const char *fields, const char *expected)
-{
-    publish_complete(s->pub, "\"req\":\"PREPARE\"", fields);
+FIXTURE_SEQUENCE(void check_warning(struct status_stream *s, const char *fields, const char *expected), s && s->pub,
+    publish_complete(s->pub, "\"req\":\"PREPARE\"", fields),
     const char *event = read_views(s, SSE_FIRST, __func__);
     EXPECT_WHEN(expected, !strcmp(state.job_warning, expected));
     FOR_EACH_TEXT(view, event, s->rest)
@@ -505,8 +495,7 @@ static void check_warning(struct status_stream *s, const char *fields, const cha
     if (expected) {
         int tight = deneb_printer_status_response_format_um_root(&s->snapshot, s->rest, s->length);
         assert(tight > 0 && s->rest[tight - 1] == '}' && !strstr(s->rest, "job_warning"));
-    }
-}
+    })
 
 static void test_device_status(struct status_stream *s)
 {
@@ -705,10 +694,11 @@ static void test_worst_case_status_event(struct status_stream *s)
     history_revision = 0;
     EXPECT_FLAG(strstr(event, "\"print_interrupted\":true,"), true, !strstr(event, "\"diagnostics\""));
     state.has_error = true;
-    printer_state_t previous = state;
-    EXPECT_AFTER(fill_quotes(TEXT_BUFFER(state.error_detail)), status_fields_changed(&previous));
-    EXPECT_INPUT(previous, state, fill_quotes(TEXT_BUFFER(state.error_key)), status_fields_changed(&previous));
-    EXPECT_INPUT(previous, state, fill_quotes(TEXT_BUFFER(state.error_category)), status_fields_changed(&previous));
+    FOR_FIXTURE_ROWS(i, fields, (const struct { char *text; size_t size; }),
+        {TEXT_BUFFER(state.error_detail)}, {TEXT_BUFFER(state.error_key)}, {TEXT_BUFFER(state.error_category)}) {
+        printer_state_t previous = state;
+        EXPECT_AFTER(fill_quotes(fields[i].text, fields[i].size), status_fields_changed(&previous));
+    }
     CHECK_THEN(!status_fields_changed(&state), event = event_payload(raw, serialize_status_event(raw)));
     expect_string(event, "error_detail", sizeof(state.error_detail), state.error_detail);
     assert(strstr(event, "\"error_advice\":\"other\"},"));
@@ -738,19 +728,17 @@ static void test_file_refusal(struct status_stream *s)
 
 /* Identity reaches SSE and REST only as reported by M115: missing, partial,
  * populated, then empty again when a later status reports no identity. */
-static void check_identity(struct status_stream *s, const char *firmware, const char *machine, int board,
-                           bool valid, const char *pcb, const char *identity_state)
-{
+FIXTURE_SEQUENCE(void check_identity(struct status_stream *s, const char *firmware, const char *machine, int board,
+        bool valid, const char *pcb, const char *identity_state), s && s->pub && firmware && machine,
     FIXTURE_LINE(identity, 128, "\"firmware\":\"%s\",\"machineType\":\"%s\",\"pcbId\":%d,\"pcbIdValid\":%s",
-        firmware, machine, board, valid ? "true" : "false");
+        firmware, machine, board, valid ? "true" : "false"),
     publish_complete(s->pub, identity, "");
     const char *event = read_views(s, SSE_FIRST, __func__);
     FIXTURE_LINE(expected, 64, "\"controller_identity\":\"%s\",", identity_state);
     FOR_EACH_TEXT(view, event, s->rest) {
         expect_string(view, "firmware", 64, firmware);
         EXPECT_AFTER(expect_string(view, "machine_type", 64, machine), strstr(view, pcb) && strstr(view, expected));
-    }
-}
+    })
 
 /* A preflight refusal is still a diagnostic, but not an active print. Changing
  * only the retry decision must invalidate the cached event as well. */
@@ -787,9 +775,9 @@ static void test_start_admission(struct status_stream *s)
         EXPECT_AFTER(publish_until(s->pub, frame, DENEB_MANUAL_NONE), backend_zmq_print_start_allowed() == allowed);
         const char *event = read_views(s, REST_FIRST, __func__);
         const char *flag = allowed ? "\"plate_waiting\":false" : "\"plate_waiting\":true";
-        assert(strstr(event, flag) && strstr(s->rest, flag));
-        assert(!strstr(event, PLATE_ID) && !strstr(s->rest, PLATE_ID));
-        assert(!strstr(event, "plateId") && !strstr(s->rest, "plateId"));
+        EXPECT_EACH_TEXT(view, strstr(view, flag), event, s->rest);
+        FOR_EACH_TEXT(hidden, PLATE_ID, "plateId")
+            EXPECT_EACH_TEXT(view, !strstr(view, hidden), event, s->rest);
     }
 }
 
@@ -866,10 +854,10 @@ static void test_cluster_faults(void *pub)
     EXPECT_AFTER(publish_manual_until(pub, DENEB_MANUAL_NONE), !backend_zmq_get_cluster_fault());
     EXPECT_AFTER(publish_until(pub, frame, DENEB_MANUAL_NONE), strcmp(backend_zmq_get_cluster_fault()->uuid, previous));
     EXPECT_AFTER(expire_status(), !backend_zmq_get_cluster_fault());
-    fixture_format(frame, pattern, "command_fault", "BED_MAXTEMP_ERROR");
-    EXPECT_AFTER(publish_until(pub, frame, DENEB_MANUAL_NONE), !backend_zmq_get_cluster_fault());
-    fixture_format(frame, pattern, "thermal_fault", "BED_MAXTEMP_ERROR_EXTRA");
-    EXPECT_AFTER(publish_until(pub, frame, DENEB_MANUAL_NONE), !backend_zmq_get_cluster_fault());
+    FOR_FIXTURE_ROWS(i, ignored, (const struct { const char *key, *detail; }),
+        {"command_fault", "BED_MAXTEMP_ERROR"}, {"thermal_fault", "BED_MAXTEMP_ERROR_EXTRA"})
+        EXPECT_AFTER(publish_until(pub, fixture_format(frame, pattern, ignored[i].key, ignored[i].detail),
+                                   DENEB_MANUAL_NONE), !backend_zmq_get_cluster_fault());
 }
 
 /* SSE and polled status must show the same manual ownership the motion gate
@@ -955,14 +943,11 @@ static const struct command_reply tracked[] = {
 };
 #endif
 
-static void *command_peer(const char *url)
-{
-    backend_route.command_url = url;
-    void *peer = zmq_socket(zmq_ctx, ZMQ_REP);
-    int timeout = 2000;
-    EXPECT_FLAG(peer && zmq_bind(peer, url) == 0, true, !zmq_setsockopt(peer, ZMQ_RCVTIMEO, &timeout, sizeof(timeout)));
-    return peer;
-}
+FIXTURE_MEASUREMENT(void *command_peer(const char *url),
+    backend_route.command_url = url,
+    FIXTURE_RESULT(void *peer, zmq_socket(zmq_ctx, ZMQ_REP), peer && !zmq_bind(peer, url));
+    FIXTURE_RESULT(int timeout, 2000, !zmq_setsockopt(peer, ZMQ_RCVTIMEO, &timeout, sizeof(timeout))),
+    peer)
 
 FIXTURE_SEQUENCE(void expect_frame(void *peer, const char *expected), peer && expected,
     char request[512],
@@ -1033,11 +1018,9 @@ static const struct {
 FIXTURE_ACTION(void close_rpc_socket(void), rpc_sock && !zmq_close(rpc_sock),
     rpc_sock = NULL)
 
-static void *serve_moves(void *peer)
-{
-    RUN_TABLE(i, moves, reply_to(peer, moves[i].frame, moves[i].reply));
-    return NULL;
-}
+FIXTURE_SEQUENCE(void *serve_moves(void *peer), peer,
+    RUN_TABLE(i, moves, reply_to(peer, moves[i].frame, moves[i].reply)),
+    return NULL)
 
 /* The API tells what the print service made of a move. */
 static void test_move_replies(void)
@@ -1075,9 +1058,7 @@ static void test_pending_recovery(void)
     state = (printer_state_t){.connected = true};
 #ifndef TEST_WEB_BACKEND
     assert(backend_print_start_allowed());
-    state.plate_id = 17;
-    assert(!backend_print_start_allowed());
-    state.plate_id = 0;
+    EXPECT_OVERRIDE(state.plate_id, 17, 0, !backend_print_start_allowed());
     assert(backend_print_start_allowed());
 #endif
     void *peer = command_peer("inproc://deneb-lost-continue");
@@ -1158,8 +1139,7 @@ int main(void)
     assert(!startup.connected && !startup.manual_action_allowed && !strcmp(startup.status_label, "offline"));
     const char *event = checked_event(NULL, false, __func__);
     assert(strstr(event, "\"connected\":false") && strstr(event, "\"status\":\"offline\""));
-    assert(zmq_close(publisher) == 0);
-    assert(zmq_close(responder) == 0);
+    EXPECT_RESULT(zmq_close(publisher), 0, zmq_close(responder) == 0);
     backend_zmq_deinit();
 #endif
     char *dir = fixture_workdir("/tmp/deneb-rpc");
@@ -1167,8 +1147,7 @@ int main(void)
     void *server = command_peer("inproc://deneb-rpc-regression");
     FIXTURE_OUTPUT(pthread_t thread, pthread_create(&thread, NULL, serve, server) == 0);
 #ifdef TEST_WEB_BACKEND
-    reset_rpc_socket();
-    assert(rpc_sock);
+    EXPECT_AFTER(reset_rpc_socket(), rpc_sock);
     EXPECT_TABLE(i, cases, cases[i].expected == (cases[i].expected == DENEB_COMMAND_STALE ?
         backend_zmq_stop_print(UPLOAD_UUID) : backend_zmq_send_frame(probe, strlen(probe))));
     /* Keep reporting an active print throughout the cooldown. The immediate
@@ -1180,8 +1159,7 @@ int main(void)
     assert(backend_zmq_stop_print(state.uuid) == 0);
     assert(backend_zmq_stop_print(NULL) == 0);
     stop_guard.last_stop_ms -= STOP_INFLIGHT_MS;
-    assert(backend_zmq_stop_print(state.uuid) == DENEB_COMMAND_STALE);
-    assert(!stop_guard.in_flight);
+    EXPECT_RESULT(backend_zmq_stop_print(state.uuid), DENEB_COMMAND_STALE, !stop_guard.in_flight);
     /* If nothing was stopped, the next Stop asks the service again. */
     assert(backend_zmq_stop_print(state.uuid) == DENEB_COMMAND_NOTHING_STOPPED);
     assert(backend_zmq_stop_print(state.uuid) == 0);
@@ -1219,8 +1197,7 @@ int main(void)
     assert(backend_zmq_send_macro("home") == DENEB_COMMAND_UNCONFIRMED);
     close_rpc_socket();
 #else
-    assert(backend_send_macro("home") == DENEB_COMMAND_UNCONFIRMED);
-    assert(rpc_socket == NULL);
+    EXPECT_RESULT(backend_send_macro("home"), DENEB_COMMAND_UNCONFIRMED, rpc_socket == NULL);
     assert(slow_commands == 1);
 #endif
     FIXTURE_CLOCK(end, CLOCK_MONOTONIC);

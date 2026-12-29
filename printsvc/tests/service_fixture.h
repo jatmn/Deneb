@@ -44,23 +44,18 @@ typedef char fake_command_t[FAKE_MAX_PAYLOAD + 1];
 
 /* A numbered controller reply has five payload bytes and two CRC digits.
  * The flow parser sees a bare packet, the serial peer terminates the line. */
-static inline void format_sync_packet(char code, uint8_t seq, uint8_t space, char out[static 8])
-{
-    assert(snprintf(out, 8, "%c%02X%02X", code, seq, space) == 5);
-    assert(snprintf(out + 5, 3, "%02X", deneb_crc8((const uint8_t *)out, 5)) == 2);
-}
+FIXTURE_SEQUENCE(inline void format_sync_packet(char code, uint8_t seq, uint8_t space, char out[static 8]), out && code,
+    assert(snprintf(out, 8, "%c%02X%02X", code, seq, space) == 5),
+    assert(snprintf(out + 5, 3, "%02X", deneb_crc8((const uint8_t *)out, 5)) == 2))
 
-static inline void format_sync_line(char code, uint8_t seq, uint8_t space, char out[static 9])
-{
-    format_sync_packet(code, seq, space, out);
-    memcpy(out + 7, "\n", 2);
-}
+FIXTURE_SEQUENCE(inline void format_sync_line(char code, uint8_t seq, uint8_t space, char out[static 9]), out && code,
+    format_sync_packet(code, seq, space, out),
+    memcpy(out + 7, "\n", 2))
 
-static inline int open_controller_peer(int *service_fd)
-{
-    FIXTURE_SOCKET_PAIR(wire, SOCK_STREAM | SOCK_NONBLOCK);
-    DRIVE_VALUE(*service_fd, wire[0], return wire[1]);
-}
+FIXTURE_MEASUREMENT(inline int open_controller_peer(int *service_fd),
+    FIXTURE_SOCKET_PAIR(wire, SOCK_STREAM | SOCK_NONBLOCK),
+    CHECK_SAMPLE(*service_fd, wire[0], "controller peer"),
+    wire[1])
 
 /* One nonblocking read. A short fragment belongs to the caller, only
  * an empty receive queue is silence. EOF means the link was lost. */
@@ -96,11 +91,8 @@ FIXTURE_SEQUENCE(inline void init_with_controller(deneb_print_service_t *svc, in
 
 FIXTURE_PROBE(inline int reply_result(const char *reply), deneb_command_reply_result(reply, strlen(reply)))
 
-static inline int send_ipc_frame(deneb_print_service_t *svc, const char *frame)
-{
-    char reply[256];
-    return IPC_REPLY(svc, frame, reply);
-}
+FIXTURE_READING(inline int send_ipc_frame(deneb_print_service_t *svc, const char *frame),
+    char reply[256], IPC_REPLY(svc, frame, reply))
 
 static inline void acknowledge_inflight(deneb_flow_control_t *flow, uint8_t *resend)
 {

@@ -19,8 +19,7 @@ static const char axes[] = "XYZ";
 WRAP_RESPONSE(int, deneb_macro_resolve, (const char *name, char *path, size_t size),
     snprintf(path, size, "%s/%s", DENEB_MACRO_SOURCE, name) < (int)size ? 0 : -1)
 
-static void run(int turns)
-{
+FIXTURE_ACTION(void run(int turns), turns >= 0 && fake_link_open(),
     while (turns-- > 0) {
         EXPECT_AFTER(fake_turn(20), !f.swept);
         for (int i = 0; i < 3; ++i) {
@@ -31,8 +30,7 @@ static void run(int turns)
                 continue;
             assert(f.at[i] >= -0.001 && f.at[i] <= end[i] + 0.001);
         }
-    }
-}
+    })
 
 /* The controller calls any place 0/0/0 when it starts. */
 FIXTURE_SEQUENCE(void power_on(void), !fake_link_open(),
@@ -374,21 +372,17 @@ static const double home[] = {0, 220, 207};
 FIXTURE_ACTION(void place_home(place_t *w, int axis), w && axis >= 0 && axis < 3,
     SAMPLE_FIELDS(*w, at[axis], home[axis], known[axis], true))
 
-static void place_after(place_t *w, const char *line)
-{
-    bool named[3];
+FIXTURE_SEQUENCE(void place_after(place_t *w, const char *line), w && line && *line,
+    bool named[3],
     RUN_TABLE(i, named, named[i] = strchr(line, axes[i]));
     if (!strcmp(line, "G90") || !strcmp(line, "G91")) {
         w->relative = line[2] == '1';
     } else if (!strncmp(line, "G28", 3)) {
         if (!w->known[2] || w->at[2] < end[2])
             place_home(w, 2);
-        for (int i = 0; i < 3; ++i)
-            if (named[i] || !line[3])
-                place_home(w, i);
+        RUN_SLICE(int, i, named, 0, 3, STEP_WHEN(named[i] || !line[3], place_home(w, i)));
     } else if (!strncmp(line, "M84", 3) || !strncmp(line, "M18", 3)) {
-        for (int i = 0; i < 3; ++i)
-            SAMPLE_WHEN(named[i] || !line[3], w->known[i], false);
+        RUN_SLICE(int, i, named, 0, 3, SAMPLE_WHEN(named[i] || !line[3], w->known[i], false));
     } else if (line[0] == 'G' && (named[0] || named[1] || named[2])) {
         bool head = (named[0] && !w->known[0]) || (named[1] && !w->known[1]);
         if (!w->known[2] || head)
@@ -397,11 +391,10 @@ static void place_after(place_t *w, const char *line)
             double value;
             if (named[i] && !w->known[i])
                 place_home(w, i);
-            if (fake_word(line, axes[i], &value))
-                w->at[i] = fmin(fmax(w->relative ? w->at[i] + value : value, 0), end[i]);
+            SAMPLE_WHEN(fake_word(line, axes[i], &value), w->at[i],
+                        fmin(fmax(w->relative ? w->at[i] + value : value, 0), end[i]));
         }
-    }
-}
+    })
 
 /* Any requests at all: the rules, the service and the controller agree on the
  * mode, the known axes and the place, and nothing leaves the machine (run). */

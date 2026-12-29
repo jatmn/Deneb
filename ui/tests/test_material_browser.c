@@ -28,14 +28,12 @@ STUB_VOLUME_LEASE(deneb_sd_acquire_ready,
     RETURN_ERROR_IF(!card_ready, DENEB_SD_LEASE_ABSENT),
     checked_fd(open(".", O_RDONLY | O_DIRECTORY)), COUNT_EVENT(leases, return 0))
 
-bool deneb_sd_lease_current(const deneb_sd_lease_t *lease)
-{
-    assert(leases && lease->volume >= 0);
-    if (lose_at && !--lose_at) card_current = false;
+CHECKED_RESPONSE(bool, deneb_sd_lease_current, (const deneb_sd_lease_t *lease),
+    lease && leases && lease->volume >= 0,
+    SAMPLE_WHEN(lose_at && !--lose_at, card_current, false);
     bool ok = card_current && access("card-lost", F_OK) != 0;
-    if (change_on_close) card_current = false;
-    return ok;
-}
+    SAMPLE_WHEN(change_on_close, card_current, false),
+    ok)
 
 STUB_CALLBACK(deneb_sd_release, (deneb_sd_lease_t *lease), lease && leases && !close(lease->volume),
     INPUT_STEP(leases, leases - 1, lease->volume = -1))
@@ -55,10 +53,9 @@ FIXTURE_MEASUREMENT(unsigned find_brand(const material_browser_t *b, const char 
 FIXTURE_PROBE(int store_xml(deneb_material_record_t *saved),
     deneb_material_catalog_store_file("fixture.xml", "profiles", TEXT_BUFFER(saved->guid), &saved->version))
 
-static void add_material(const char *color)
-{
+FIXTURE_SEQUENCE(void add_material(const char *color), color,
     put_format("fixture.xml", "w", "<GUID>%s</GUID><version>1</version><name><brand>Sample</brand>"
-               "<material>PLA</material><color>%s</color></name>", id, color);
+               "<material>PLA</material><color>%s</color></name>", id, color),
     deneb_material_record_t saved;
     if (!card_ready) {
         assert(store_xml(&saved) < 0);
@@ -67,8 +64,7 @@ static void add_material(const char *color)
         assert(store_xml(&saved) < 0);
         CHECK_THEN(!leases && !rmdir("profiles"), card_current = true);
     }
-    EXPECT_RESULT(store_xml(&saved), 0, !leases && !strcmp(saved.guid, id) && saved.version == 1);
-}
+    EXPECT_RESULT(store_xml(&saved), 0, !leases && !strcmp(saved.guid, id) && saved.version == 1))
 
 FIXTURE_ACTION(void catalog_row(const char *guid, int version, const char *brand), guid && (brand ? version > 0 : version == 0),
     if (brand)
@@ -76,13 +72,11 @@ FIXTURE_ACTION(void catalog_row(const char *guid, int version, const char *brand
     else
         assert(!unlink(fixture_text(100, "profiles/%s.json", guid))))
 
-static void clear_profiles(void)
-{
-    FIXTURE_RESULT(DIR *dir, opendir("profiles"), dir);
+FIXTURE_SEQUENCE(void clear_profiles(void), !leases,
+    FIXTURE_RESULT(DIR *dir, opendir("profiles"), dir),
     for (const char *name; (name = next_fixture_name(dir));)
         EXPECT_WHEN(name[0] != '.', !unlinkat(dirfd(dir), name, 0));
-    assert(!closedir(dir) && !rmdir("profiles"));
-}
+    assert(!closedir(dir) && !rmdir("profiles")))
 
 #define EXPECT_FRESH_BROWSER(browser, check) \
     material_browser_t browser = {0}; \
@@ -159,9 +153,8 @@ static void test_print_temperature(void)
 /* Cura can send a newer version of a built-in material, and USB can bring any.
  * Change Material and Set Material have to use the same temperature then. */
 static const char black[] = "3ee70a86-77d8-4b87-8005-e4a1bc57d2ce";
-static void expect_builtin_order(const material_browser_t *b)
-{
-    assert(b->count == deneb_print_profile_material_choice_count());
+FIXTURE_SEQUENCE(void expect_builtin_order(const material_browser_t *b), b,
+    assert(b->count == deneb_print_profile_material_choice_count()),
     for (unsigned i = 0; i < b->count; ++i) {
         const deneb_material_record_t *entry = &b->entries[i];
         const deneb_print_profile_material_choice_t *choice = deneb_print_profile_builtin_from_guid(entry->guid);
@@ -169,18 +162,15 @@ static void expect_builtin_order(const material_browser_t *b)
         assert(choice && !strcmp(entry->brand, choice->brand) && !strcmp(entry->type, choice->type) &&
                !strcmp(entry->color, choice->color));
         assert(!strcmp(choice->guid, black) || entry->print_temp_c == choice->print_temp_c);
-    }
-}
+    })
 
-static void expect_builtin_temp(int expected)
-{
-    material_browser_t b = {0};
+FIXTURE_SEQUENCE(void expect_builtin_temp(int expected), !leases,
+    material_browser_t b = {0},
     browser_load(&b);
     int change = deneb_print_profile_material_print_temp(black), set = browser_print_temp(&b, black);
     FAIL_FIXTURE_IF(change != expected || set != expected, "%d and %d, expected %d\n", change, set, expected);
     CHECK_THEN(!leases, expect_builtin_order(&b));
-    browser_clear(&b);
-}
+    browser_clear(&b))
 
 static void test_newer_builtin(void)
 {
@@ -356,6 +346,10 @@ static const char material_uci[] =
     "esac\n"
     "test ! -f \"fail-$4\"\n";
 
+FIXTURE_ACTION(void check_save(const material_browser_t *browser, const deneb_material_record_t *entry,
+                               deneb_material_guid_t selected, int result), browser && entry && selected,
+    EXPECT_RESULT(browser_save(browser, entry, selected, false), result, !leases))
+
 static void test_material_save(const material_browser_t *b, const deneb_material_record_t *entry)
 {
     deneb_material_guid_t selected = DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID;
@@ -364,14 +358,14 @@ static void test_material_save(const material_browser_t *b, const deneb_material
     assert(!strcmp(browser_save_error_key(MATERIAL_STALE), "material.changed"));
     assert(!strcmp(browser_save_error_key(-1), "settings.save_failed"));
     assert(!strcmp(browser_save_error_key(DENEB_SAVE_UNCONFIRMED), "settings.save_unconfirmed"));
-    EXPECT_AFTER(card_ready = false, browser_save(b, entry, selected, false) == MATERIAL_UNAVAILABLE && !leases);
-    card_ready = maintenance = true;
-    CHECK_THEN(browser_save(b, entry, selected, false) == MATERIAL_UNAVAILABLE && !leases, maintenance = false);
+    DRIVE_VALUE(card_ready, false, check_save(b, entry, selected, MATERIAL_UNAVAILABLE));
+    DRIVE_PAIR(maintenance, true, card_ready, true, check_save(b, entry, selected, MATERIAL_UNAVAILABLE));
+    maintenance = false;
     fail_after_profile = true;
-    assert(browser_save(b, entry, selected, false) == MATERIAL_UNAVAILABLE && !leases && !fail_next_read);
+    EXPECT_AFTER(check_save(b, entry, selected, MATERIAL_UNAVAILABLE), !fail_next_read);
     int writer = hold_exclusive(open("profiles", O_DIRECTORY | O_RDONLY));
-    assert(browser_save(b, entry, selected, false) == MATERIAL_UNAVAILABLE && !leases && !close(writer));
-    EXPECT_AFTER(change_on_close = true, browser_save(b, entry, selected, false) == MATERIAL_UNAVAILABLE && !leases);
+    EXPECT_AFTER(check_save(b, entry, selected, MATERIAL_UNAVAILABLE), !close(writer));
+    DRIVE_VALUE(change_on_close, true, check_save(b, entry, selected, MATERIAL_UNAVAILABLE));
     CHECK_THEN(fixture_missing("uci.log"), change_on_close = false);
     EXPECT_AFTER(card_current = true, !strcmp(selected, DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID));
     /* What the nozzle holds is not known without the settings. */
@@ -380,15 +374,14 @@ static void test_material_save(const material_browser_t *b, const deneb_material
         /* The alarm spans the stalled read and the reply larger than a pipe. */
         if (!strcmp(fault, "stall-show"))
             alarm(5);
-        CHECK_AND_UNLINK(fault, browser_save(b, entry, selected, false) == -1 && !leases);
+        EXPECT_AFTER(check_save(b, entry, selected, -1), !unlink(fault));
     }
     alarm(0);
     /* The page still shows another selection than the stored one. */
     fixture_format(selected, "%s", deneb_print_profile_material_choice(3)->guid);
-    EXPECT_FLAG(browser_save(b, entry, selected, false) == MATERIAL_STALE && !leases, true, fixture_missing("uci.log"));
+    EXPECT_AFTER(check_save(b, entry, selected, MATERIAL_STALE), fixture_missing("uci.log"));
     DRIVE_TEXT(selected, DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID, create_flag("lose-card"));
-    assert(browser_save(b, entry, selected, false) == MATERIAL_SAVED_CARD_LOST && !leases);
-    assert(!strcmp(selected, entry->guid));
+    EXPECT_AFTER(check_save(b, entry, selected, MATERIAL_SAVED_CARD_LOST), !strcmp(selected, entry->guid));
     assert(!unlink("lose-card") && !unlink("card-lost") && !unlink("last_dir") && !unlink("uci.log"));
     fixture_format(selected, "%s", DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID);
     FOR_FIXTURE_ROWS(i, writes, (static const struct { const char *fault; int result; bool commit; }),
@@ -415,8 +408,10 @@ static void test_material_save(const material_browser_t *b, const deneb_material
     char assignment[128];
     assert(deneb_print_profile_material_assignment(invalid.guid, assignment, sizeof(assignment)) < 0);
     assert(browser_save(b, &invalid, selected, false) == -1);
-    EXPECT_AFTER(catalog_row(id, 0, NULL), browser_save(b, entry, selected, false) == MATERIAL_STALE && !leases);
-    EXPECT_AFTER(add_material("Red"), browser_save(b, entry, selected, false) == MATERIAL_STALE && !leases);
+    catalog_row(id, 0, NULL);
+    check_save(b, entry, selected, MATERIAL_STALE);
+    add_material("Red");
+    check_save(b, entry, selected, MATERIAL_STALE);
     CHECK_AND_UNLINK("uci", fixture_missing("uci.log"));
     use_path(false);
 }
@@ -554,11 +549,9 @@ static void test_grouping_and_order(void)
     clear_profiles();
 }
 
-static void check_identity_record(const char *guid)
-{
-    EXPECT_FILE_TEXT(fixture_text(100, "profiles/%s.json", guid), 127, fixture_text(128, "{\"guid\":\"%s\",\"version\":1}", guid));
-    assert(!leases);
-}
+FIXTURE_SEQUENCE(void check_identity_record(const char *guid), guid,
+    EXPECT_FILE_TEXT(fixture_text(100, "profiles/%s.json", guid), 127, fixture_text(128, "{\"guid\":\"%s\",\"version\":1}", guid)),
+    assert(!leases))
 
 FIXTURE_ACTION(void write_incomplete(unsigned number, char suffix, const char *name), name,
     put_format("fixture.xml", "w", "<GUID>%08x-0000-0000-0000-00000000000%c</GUID><version>1</version>"

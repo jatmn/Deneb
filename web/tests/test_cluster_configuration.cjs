@@ -51,6 +51,11 @@ async function checkPendingActions(socketPath, tmp) {
         return action(...args);
     }
     const assertAbsent = (name) => assert.throws(() => fs.readFileSync(name), {code: 'ENOENT'});
+    function expectCleared(commands) {
+        assertAbsent(file);
+        assert.equal(fs.statSync(file + '.lock').size, 0);
+        assert.deepEqual(accepted(), commands);
+    }
     const replaceQueue = (contents) => {
         const next = file + '.new';
         fs.writeFileSync(next, contents, {flag: 'wx'});
@@ -71,8 +76,7 @@ async function checkPendingActions(socketPath, tmp) {
     replaceQueue('[{"deneb_tracker":');
     assert.equal((await action('cancel', 503)).message, 'Missing queue tracker');
     assert.ok(!fs.existsSync(path.join(tmp, 'accepted-commands')));
-    const empty = await queue(1, () => action('continue', 503), {changes: []});
-    assert.equal(empty.message, 'Failed to continue print');
+    expectFields(await queue(1, () => action('continue', 503), {changes: []}), {message: 'Failed to continue print'});
 
     const original = queue(1, snapshot);
     const occupied = mark('occupied-plate');
@@ -115,12 +119,11 @@ async function checkPendingActions(socketPath, tmp) {
         assert.deepEqual(await action('continue'), unknown);
         assert.equal(pending().status, 'wait_user_action');
     }
-    expectSequence(await blockedCleanup('continue'), () => accepted(), ['JOB']);
+    expectSequence(await blockedCleanup('continue'), accepted, ['JOB']);
     assert.deepEqual(await queue(2, override), {message: 'OK'});
     assert.ok(pending().configuration_changes_handled);
     // Cancel an independent job that has never received Continue.
-    queue(3);
-    mark(refused);
+    queue(3, () => mark(refused));
     await blockedCleanup('cancel');
     assert.deepEqual(await action('cancel'), unknown);
     assert.deepEqual(accepted(), ['JOB', 'JOB']);
@@ -129,8 +132,7 @@ async function checkPendingActions(socketPath, tmp) {
     assert.deepEqual(accepted(), ['JOB', 'JOB', 'JOB']);
 
     async function blockedStop(tracker, verb, message) {
-        queue(tracker);
-        mark('block-stop-cleanup');
+        queue(tracker, () => mark('block-stop-cleanup'));
         const reply = await state(verb);
         assert.match(reply.message, message);
         if (verb === 'abort') expectFields(reply, {accepted: true, queue_cleared: false});
@@ -152,9 +154,7 @@ async function checkPendingActions(socketPath, tmp) {
     assert.equal(pending().status, 'wait_user_action');
     assert.deepEqual(await action('continue'), unknown);
     assert.deepEqual(await action('cancel'), {message: 'OK'});
-    assertAbsent(file);
-    assert.equal(fs.statSync(file + '.lock').size, 0);
-    assert.deepEqual(accepted(), ['JOB', 'JOB', 'JOB', 'ABORT', 'ABORT', 'JOB']);
+    expectCleared(['JOB', 'JOB', 'JOB', 'ABORT', 'ABORT', 'JOB']);
 
     // The service can be busy even while Cura's snapshot still says idle.
     assert.deepEqual(await lostStart(8), unknown);
@@ -175,12 +175,10 @@ async function checkPendingActions(socketPath, tmp) {
     // The Web snapshot is idle, but the service may already be preparing
     // the job. A busy service or lost confirmation must preserve the claim.
     for (const [flag, status] of [[busy, 409], [idleLost, 503]]) {
-        expectSequence(await preservesClaim(flag, () => remove(guid, status)), () => accepted(), beforeClear);
+        expectSequence(await preservesClaim(flag, () => remove(guid, status)), accepted, beforeClear);
     }
     assert.equal(await remove(guid, 204), '');
-    assertAbsent(file);
-    assert.equal(fs.statSync(file + '.lock').size, 0);
-    assert.deepEqual(accepted(), beforeClear);
+    expectCleared(beforeClear);
 
     // A damaged queue must not turn a queue choice into an active Resume.
     const paused = writeFixture(tmp, 'paused-job', '');
@@ -641,8 +639,7 @@ exit 1
         // Both narrow caches must retry transient errors, but a confirmed
         // missing option has a stable fallback. Count real UCI invocations.
         async function checkCache(option, {value, missing, read, cold, warm, fallback, touches}) {
-            const file = option.split('.')[0];
-            const write = contents => store('config/' + file, contents);
+            const file = path.join(tmp, 'config', option.split('.')[0]);
             async function cached(expected) {
                 const count = calls().length;
                 for (let i = 0; i < 3; i++) assert.equal(await read(), expected, option);
@@ -654,18 +651,15 @@ exit 1
                 assert.equal(await read(), warm, option + ' on retry');
                 assert.ok(calls().length > count, option + ' must retry immediately');
             }
-            write(value);
+            fs.writeFileSync(file, value);
             store('uci-calls', '');
-            store('fail-once', option + ' io\n');
-            await retry(cold);
+            await primeRequest(path.join(tmp, 'fail-once'), option + ' io\n', () => retry(cold));
             await cached(warm);
             for (const [mode, comment] of touches) {
                 store('fail-once', option + ' ' + mode + '\n');
-                write(value + '# ' + comment + '\n');
-                await retry(warm);
+                await primeRequest(file, value + '# ' + comment + '\n', () => retry(warm));
             }
-            write(missing);
-            assert.equal(await read(), fallback);
+            assert.equal(await primeRequest(file, missing, read), fallback);
             await cached(fallback);
         }
         for (const file of ['override/ultimaker', 'delta/ultimaker']) fs.unlinkSync(path.join(tmp, file));

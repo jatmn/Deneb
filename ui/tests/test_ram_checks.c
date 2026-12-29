@@ -50,11 +50,9 @@ FIXTURE_SEQUENCE(void tick(void), lv_display_get_default(),
 FIXTURE_ACTION(void acknowledge_link(void), view.timer,
     COUNT_EVENT(observed.flow_ack, tick()))
 
-static void report(int type, int code, int value)
-{
-    struct input_event e = {.type = type, .code = code, .value = value};
-    assert(write(events[1], &e, sizeof(e)) == sizeof(e));
-}
+FIXTURE_SEQUENCE(void report(int type, int code, int value), events[1] >= 0,
+    struct input_event e = ((struct input_event){.type = type, .code = code, .value = value}),
+    CHECK_RETURN(write(events[1], &e, sizeof(e)), ==, sizeof(e)))
 
 FIXTURE_SEQUENCE(void report_position(int x, int y), events[1] >= 0,
     report(EV_ABS, ABS_X, x),

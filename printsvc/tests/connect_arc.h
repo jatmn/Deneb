@@ -66,11 +66,9 @@ static void plan_path(float from[4], const float to[4], unsigned lines, bool arc
     if (lines > 1) {
         float end[4], step[4];
         memcpy(end, from, sizeof(end));
-        for (int i = 0; i < 4; ++i)
-            step[i] = (to[i] - from[i]) / lines;
+        RUN_SLICE(int, i, step, 0, 4, step[i] = (to[i] - from[i]) / lines);
         for (unsigned n = 1; n < lines; ++n) {
-            for (int i = 0; i < 4; ++i)
-                end[i] += step[i];
+            RUN_SLICE(int, i, end, 0, 4, end[i] += step[i]);
             plan(end, true, n == 1 ? to : NULL);
         }
     }

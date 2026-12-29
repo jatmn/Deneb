@@ -47,9 +47,9 @@ FIXTURE_ACTION(void hold(long long ms, int state), ms > 0 && ms % STEP == 0 && m
     RUN_STEPS(ms / STEP, EXPECT_AFTER(fake_turn(STEP), (int)svc.status.state == state)))
 
 /* The normal Stop, then Idle with the reason. */
-static void expect_reason(const char *key, const char *category, const char *detail)
-{
-    const char *result = "";
+FIXTURE_SEQUENCE(void expect_reason(const char *key, const char *category, const char *detail),
+    key && category && detail,
+    const char *result = "",
     for (int i = 0; i < 20 && svc.status.state != DENEB_PRINT_STATE_IDLE; ++i) {
         fake_turn(STEP);
         const char *label = report();
@@ -69,8 +69,7 @@ static void expect_reason(const char *key, const char *category, const char *det
     assert(!*report());
     assert(!seen.has_error && deneb_status_state_print_start_allowed(&seen) &&
            deneb_status_state_heater_allowed(&seen));
-    stop();
-}
+    stop())
 
 FIXTURE_ACTION(void expect_cold_heater(int heater), heater == FAKE_BED || heater == FAKE_NOZZLE,
     if (heater == FAKE_BED)

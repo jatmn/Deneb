@@ -1,41 +1,25 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #include "buildplate_level.h"
-#include "service_fixture.h"
+#include "manual_fixture.h"
 #include "macro_registry.h"
 
 /* Read the tracked macro files, send only into a private pipe. */
 WRAP_RESPONSE(int, deneb_macro_resolve, (const char *name, char *path, size_t size),
     deneb_macro_resolve_from_dir(name, ".", path, size))
 
-static char last_frame[160];
-
-static int send_request(deneb_print_service_t *svc, unsigned index, uint64_t previous,
-                        uint64_t request)
-{
-    FIXTURE_OUTPUT(char payload[128], !deneb_buildplate_level_payload(index, previous, request, TEXT_BUFFER(payload)));
-    assert(deneb_command_format_raw(DENEB_COMMAND_VERB_MACRO, payload, TEXT_BUFFER(last_frame)) > 0);
-    int result = send_ipc_frame(svc, last_frame);
-    EXPECT_WHEN(!result, svc->status.manual_id == request);
-    return result;
-}
+FIXTURE_MEASUREMENT(int send_request(deneb_print_service_t *svc, unsigned index, uint64_t previous,
+                        uint64_t request),
+    FIXTURE_OUTPUT(char payload[128], !deneb_buildplate_level_payload(index, previous, request, TEXT_BUFFER(payload))),
+    int result = submit_macro(svc, payload);
+    EXPECT_WHEN(!result, svc->status.manual_id == request),
+    result)
 
 FIXTURE_PROBE(int step(deneb_print_service_t *svc, unsigned index, uint64_t previous),
     send_request(svc, index, previous, deneb_manual_request_now()))
 
-static void cancel(deneb_print_service_t *svc)
-{
+FIXTURE_ACTION(void cancel(deneb_print_service_t *svc), svc,
     assert(!send_ipc_frame(svc, fixture_text(128, "CANCEL_MANUAL<{\"operation\":\"%" PRIu64 "\"}",
-        svc->status.manual_id)));
-}
-
-static void drain(deneb_print_service_t *svc)
-{
-    for (int i = 0; i < 16 && svc->gcode_queue_active; ++i) {
-        CHECK_THEN(deneb_gcode_control_poll(svc) >= 0, acknowledge_inflight(&svc->flow, NULL));
-        svc->flow.moves_made = svc->move_check.waiting; /* so its report says */
-    }
-    assert(svc->status.manual_state == DENEB_MANUAL_COMPLETE);
-}
+        svc->status.manual_id))))
 
 /* The tracked macros have three paths. Check every queued command, including
  * clearance before crossing a clip, approach speed and release after M400. */
@@ -59,7 +43,7 @@ static void run_level_step(deneb_print_service_t *svc, unsigned index, uint64_t 
                         "level step %u, queue[%zu] expected %s\n", index + 1, i, paths[index][j]);
     /* The service adds a final drain after the macro's own stop. */
     EXPECT_STRING(svc->gcode_queue[i++], "M400", i == svc->gcode_queue_count);
-    drain(svc);
+    drain_manual(svc, false);
 }
 
 static void test_manual_travel(int fd)
@@ -90,9 +74,9 @@ static void test_manual_travel(int fd)
         !strcmp(svc.flow.slots[0].command, "M104 S180"));
     EXPECT_RESULT(svc.status.head_t_set, 180, deneb_flow_handle_response(&svc.flow, "ok", NULL) == 1);
     assert(!send_ipc_frame(&svc, "GCODE<[\"M104 S0\",\"M140 S0\",\"M106 S0\"]"));
-    EXPECT_AFTER(drain(&svc), !svc.status.head_t_set && svc.plate_restore_failed);
+    EXPECT_AFTER(drain_manual(&svc, false), !svc.status.head_t_set && svc.plate_restore_failed);
     EXPECT_AFTER(svc.plate_restore_failed = false, !send_ipc_frame(&svc, travel[0]));
-    drain(&svc);
+    drain_manual(&svc, false);
 }
 
 int main(void)
@@ -161,7 +145,7 @@ int main(void)
     EXPECT_RESULT(send_ipc_frame(&svc, "GCODE<[\"G90\"]"), 0, !(svc.status.manual_id & DENEB_MANUAL_REQUEST_BIT));
     char reply[128];
     EXPECT_NEGATIVE(deneb_job_control_cancel_manual(&svc, first, TEXT_BUFFER(reply)), svc.gcode_queue_active);
-    EXPECT_AFTER(drain(&svc), step(&svc, 1, first) < 0);
+    EXPECT_AFTER(drain_manual(&svc, false), step(&svc, 1, first) < 0);
     assert(step(&svc, 1, svc.status.manual_id) < 0);
 
     run_level_step(&svc, 0, 0, false);

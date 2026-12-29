@@ -78,15 +78,13 @@ FIXTURE_SEQUENCE(void reopen_page(int expected), screen_mgr_depth() > 1,
     EXPECT_SCREEN(screen_mgr_pop(), showing("menu.settings"));
     open_and_check(key, expected))
 
-static void check_record(int expected)
-{
-    int fd = open(WARNINGS, O_RDONLY | O_NOFOLLOW);
+FIXTURE_SEQUENCE(void check_record(int expected), expected == 0 || expected == 1,
+    int fd = open(WARNINGS, O_RDONLY | O_NOFOLLOW),
     char text[3];
     FIXTURE_OUTPUT(struct stat st, fd >= 0 && !fstat(fd, &st));
     assert(S_ISREG(st.st_mode) && st.st_nlink == 1 && st.st_uid == geteuid() && (st.st_mode & 0777) == 0600);
     assert(read(fd, text, sizeof(text)) == 2 && text[0] == '0' + expected && text[1] == '\n');
-    assert(!close(fd) && access("etc/deneb/.reject-job-warnings.tmp", F_OK));
-}
+    assert(!close(fd) && access("etc/deneb/.reject-job-warnings.tmp", F_OK)))
 
 FIXTURE_SEQUENCE(void check_blocked_choice(const char *lock, const char *choice, int unchanged), lock && choice,
     int held = checked_fd(deneb_background_action_exclusive(lock)),

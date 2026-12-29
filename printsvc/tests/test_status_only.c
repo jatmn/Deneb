@@ -23,9 +23,8 @@ int __wrap_deneb_serial_open(deneb_serial_transport_t *serial, const char *devic
     return serial->fd < 0 ? -1 : 0;
 }
 
-static void expect_offline(deneb_print_service_t *svc)
-{
-    char frame[1536];
+FIXTURE_SEQUENCE(void expect_offline(deneb_print_service_t *svc), svc,
+    char frame[1536],
     EXPECT_FRAME(&svc->status, frame, strstr(frame, "\"denebErrorKey\":\"controller_unavailable\""));
     EXPECT_FLAG(strstr(frame, "Controller unavailable"), true, !svc->status.fault);
 
@@ -34,18 +33,17 @@ static void expect_offline(deneb_print_service_t *svc)
     deneb_backend_status_state_t screen = {0};
     char retained[128] = "";
     EXPECT_AFTER(APPLY_SNAPSHOT(screen, frame + 6, retained, 0), screen.connected && screen.has_error);
-    assert(screen.nozzle_temp_missing && screen.bed_temp_missing);
-}
+    assert(screen.nozzle_temp_missing && screen.bed_temp_missing))
 
-static void expect_fault_snapshot(const deneb_status_t *status, bool head_missing, bool bed_missing)
-{
-    char json[1536], retained[256] = "";
+FIXTURE_SEQUENCE(void expect_fault_snapshot(const deneb_status_t *status, bool head_missing, bool bed_missing),
+    status,
+    char json[1536],
+    char retained[256] = "";
     deneb_backend_status_state_t screen = {0};
     STATUS_PAYLOAD(status, json);
     EXPECT_SNAPSHOT(screen, json, retained, 0, screen.has_error && !strcmp(screen.error_key, "thermal_fault"));
     assert(screen.nozzle_temp_missing == head_missing && screen.bed_temp_missing == bed_missing);
-    assert(screen.nozzle_temp_cur == status->head_t_cur && screen.bed_temp_cur == status->bed_t_cur);
-}
+    assert(screen.nozzle_temp_cur == status->head_t_cur && screen.bed_temp_cur == status->bed_t_cur))
 
 static void test_reconnect(void)
 {

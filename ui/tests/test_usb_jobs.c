@@ -92,27 +92,23 @@ static void request(char *cmd, const char *arg, int code)
     DRIVE_VALUE(reply[n], 0, FINISH_HANDLE(channel[0], !read(channel[0], reply, 1)));
 }
 
-static const char *listed_id(const char *escaped_name)
-{
-    const char *prefix = fixture_text(192, "{\"files\":[{\"name\":\"%s\",\"bytes\":", escaped_name);
+FIXTURE_MEASUREMENT(const char *listed_id(const char *escaped_name),
+    const char *prefix = fixture_text(192, "{\"files\":[{\"name\":\"%s\",\"bytes\":", escaped_name),
     assert(!strncmp(reply, prefix, strlen(prefix)));
     FIXTURE_RESULT(const char *id, strstr(reply, "\"id\":\""), id);
-    id += 6;
-    return FIXTURE_REPLY(strspn(id, "0123456789abcdef") == 64 && id[64] == '"', id);
-}
+    id += 6,
+    FIXTURE_REPLY(strspn(id, "0123456789abcdef") == 64 && id[64] == '"', id))
 
 FIXTURE_SEQUENCE(void select_job(char arg[194], const char *name), arg && name,
     request(LIST, "0\nParts/青", 0),
     checked_text(arg, 194, "%.64s\nParts/青/%s", listed_id(name), name))
 
-static void expect_full_page(const char *field, bool more)
-{
-    request(LIST, "0\n", 0);
+FIXTURE_SEQUENCE(void expect_full_page(const char *field, bool more), field && *field,
+    request(LIST, "0\n", 0),
     int count = 0;
     for (char *p = reply; (p = strstr(p, field)); ++p)
         ++count;
-    EXPECT_RESULT(count, 8, strstr(reply, more ? "],\"more\":true}" : "],\"more\":false}"));
-}
+    EXPECT_RESULT(count, 8, strstr(reply, more ? "],\"more\":true}" : "],\"more\":false}")))
 
 static void check_list(void)
 {

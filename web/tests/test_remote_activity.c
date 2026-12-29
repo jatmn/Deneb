@@ -19,14 +19,13 @@ static void check_history(void)
     assert(rows[4].group == LAN_PRINTER && !rows[4].denied);
 
     FIXTURE_RESULT(int fd, open(DENEB_ACTIVITY_PATH, O_WRONLY), fd >= 0 && !ftruncate(fd, DENEB_EVENT_SIZE));
-    const struct { const char *text; unsigned count; } cases[] = {
+    FOR_FIXTURE_ROWS(i, cases, (const struct { const char *text; unsigned count; }),
         {"0 routedsettings post", 0}, {"0 routed job untrusted", 0},
         {"0 routed job put extra", 0}, {"999999999999999999 routed job put", 0},
         {"0 routed job put", 1}
-    };
-    for (unsigned i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
-        char line[DENEB_EVENT_SIZE + 1];
-        assert(snprintf(line, sizeof(line), "%-63s\n", cases[i].text) == DENEB_EVENT_SIZE);
+    ) {
+        FIXTURE_MESSAGE(line, DENEB_EVENT_SIZE + 1, size, "%-63s\n", cases[i].text);
+        assert(size == DENEB_EVENT_SIZE);
         EXPECT_RESULT(pwrite(fd, line, DENEB_EVENT_SIZE, 0), DENEB_EVENT_SIZE, deneb_remote_history(rows) == cases[i].count);
     }
     FIXTURE_CLOCK(now, CLOCK_MONOTONIC);
@@ -57,14 +56,13 @@ int main(void)
     int fd = open(DENEB_ACTIVITY_PATH, O_RDWR);
     assert(fd >= 0 && read(fd, line, DENEB_EVENT_SIZE) == DENEB_EVENT_SIZE);
     assert(strstr(line, " denied cluster delete "));
-    assert(pwrite(fd, "999999999999999999 ", 19, 0) == 19 && !close(fd));
-    assert(!deneb_remote_recent());
+    EXPECT_RESULT(pwrite(fd, "999999999999999999 ", 19, 0), 19, !close(fd) && !deneb_remote_recent());
     assert(!rename(DENEB_ACTIVITY_PATH, "old") && !symlink("../old", DENEB_ACTIVITY_PATH));
     deneb_remote_attempt("/api/v1/print_job", "PUT", false);
     assert(!stat("old", &st) && st.st_size == DENEB_EVENT_SIZE);
     char after[DENEB_EVENT_SIZE];
-    fd = open("old", O_RDONLY | O_NOFOLLOW);
-    assert(fd >= 0 && read(fd, after, sizeof(after)) == sizeof(after) && !close(fd));
+    fd = checked_fd(open("old", O_RDONLY | O_NOFOLLOW));
+    FINISH_HANDLE(fd, read(fd, after, sizeof(after)) == sizeof(after));
     EXPECT_RESULT(memcmp(after, "999999999999999999 ", 19), 0, !memcmp(after + 19, line + 19, sizeof(after) - 19));
     CLEAN_PATHS({unlink, DENEB_ACTIVITY_PATH}, {unlink, "old"}, {rmdir, "tmp"}, {chdir, "/"}, {rmdir, root});
 }

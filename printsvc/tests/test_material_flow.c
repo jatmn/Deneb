@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #include "../../common/tests/fixture_fd.h"
 #include "../../common/tests/fixture_file.h"
-#include "service_fixture.h"
+#include "manual_fixture.h"
 #include "service_context.h"
 
 #include <math.h>
@@ -9,29 +9,21 @@
 static deneb_print_service_t svc;
 static int wire[2];
 
-static char last_frame[160];
+#define ack() acknowledge_move(&svc)
+#define drain() drain_manual(&svc, true)
 
-static int action(const char *action, int target, int previous)
-{
-    char payload[128];
+FIXTURE_MEASUREMENT(int action(const char *action, int target, int previous),
+    char payload[128],
     uint64_t request = deneb_manual_request_now();
     assert(!deneb_material_payload(TEXT_BUFFER(payload), action, target, previous, request));
-    assert(deneb_command_format_raw(DENEB_COMMAND_VERB_MACRO, payload, TEXT_BUFFER(last_frame)) > 0);
-    int result = send_ipc_frame(&svc, last_frame);
+    int result = submit_macro(&svc, payload);
     /* Switching off and ending a load early are no operations of their own. */
-    EXPECT_WHEN(!result && target && strcmp(action, "finish"), svc.status.manual_id == request);
-    return result;
-}
+    EXPECT_WHEN(!result && target && strcmp(action, "finish"), svc.status.manual_id == request),
+    result)
 
 FIXTURE_SEQUENCE(void sample(const char *line), line && *line,
     FIXTURE_OUTPUT(deneb_motion_runtime_t runtime, !deneb_service_context_motion_runtime(&svc, &runtime)),
     EXPECT_AFTER(controller_report(wire[1], line), deneb_motion_runtime_poll(&runtime) > 0))
-
-static void ack(void)
-{
-    acknowledge_inflight(&svc.flow, NULL);
-    svc.flow.moves_made = svc.move_check.waiting; /* so its report says */
-}
 
 FIXTURE_SEQUENCE(void measured(const char *line), line && *line,
     EXPECT_AFTER(svc.last_status_probe_ms = 0, deneb_print_service_poll_motion(&svc) >= 0),
@@ -92,16 +84,6 @@ FIXTURE_SEQUENCE(void hold(void), svc.gcode_queue_active,
     /* The controller still answers, so the shown temperature stays live. */
     assert(deneb_print_service_poll_motion(&svc) >= 0); /* the queue had its turn */
     EXPECT_AFTER(measured("T0:211/210\n"), svc.status.head_t_cur == 211 && svc.status.material_sample_ms))
-
-static void drain(void)
-{
-    for (int i = 0; i < 16 && svc.gcode_queue_active; ++i) {
-        assert(deneb_gcode_control_poll(&svc) >= 0);
-        EXPECT_WHEN(deneb_flow_inflight(&svc.flow), svc.status.manual_state == DENEB_MANUAL_RUNNING);
-        ack();
-    }
-    assert(!svc.gcode_queue_active && svc.status.manual_state == DENEB_MANUAL_COMPLETE);
-}
 
 /* The settings with this nozzle, and with a material that may still be in it.
  * They answer only a read with a time limit. */

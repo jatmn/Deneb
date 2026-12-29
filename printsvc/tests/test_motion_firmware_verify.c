@@ -193,9 +193,10 @@ FIXTURE_PROBE(uint32_t word_address(const uint8_t *body),
 
 /* Reuse the checked framing fields, sequence and opcode. Keep status
  * after the data on reads, including the stock loader's stale byte. */
-static void reply(controller_t *peer, peer_case_t fault, uint8_t status, const uint8_t *page)
-{
-    uint8_t *frame = peer->frame, *body = frame + 5;
+FIXTURE_SEQUENCE(void reply(controller_t *peer, peer_case_t fault, uint8_t status, const uint8_t *page),
+    peer && peer->fd >= 0 && peer->frame[1] == peer->sequence,
+    uint8_t *frame = peer->frame,
+    uint8_t *body = frame + 5;
     size_t len = 2;
     body[1] = status;
     if (body[0] == 0x01) {
@@ -222,8 +223,7 @@ static void reply(controller_t *peer, peer_case_t fault, uint8_t status, const u
     SAMPLE_PAIR(frame[2], (uint8_t)(len >> 8), frame[3], (uint8_t)len);
     frame[len + 5] = checksum(frame, len + 5);
     SAMPLE_WHEN(fault == PEER_CHECKSUM, frame[len + 5], frame[len + 5] ^ 1);
-    write_exact(peer->fd, frame, fault == PEER_TRUNCATED ? 6 : 6 + len);
-}
+    write_exact(peer->fd, frame, fault == PEER_TRUNCATED ? 6 : 6 + len))
 
 FIXTURE_SEQUENCE(void expect_command(controller_t *peer, uint8_t op, peer_case_t fault, uint8_t status),
     peer && peer->fd >= 0,
@@ -234,21 +234,18 @@ FIXTURE_ACTION(void expect_load_address(controller_t *peer, uint32_t word, uint8
     peer && peer->fd >= 0 && word_address(expect_request(peer, 0x06)) == word,
     reply(peer, PEER_MATCH, status, NULL))
 
-static void expect_page(controller_t *peer, uint32_t word, const uint8_t *page, size_t count,
-                        bool slow_reply, uint8_t status)
-{
-    CHECK_THEN(count == 256 && word % 128 == 0 && word < 0x1f000, expect_load_address(peer, word, 0));
+FIXTURE_SEQUENCE(void expect_page(controller_t *peer, uint32_t word, const uint8_t *page, size_t count,
+                        bool slow_reply, uint8_t status), page && count == 256 && word % 128 == 0 && word < 0x1f000,
+    expect_load_address(peer, word, 0),
     expect_request(peer, 0x14);
     if (slow_reply) {
         /* AVR068 allows five seconds for flash, longer than other replies. */
         const struct timespec delay = { .tv_sec = 1, .tv_nsec = 500000000 };
         assert(nanosleep(&delay, NULL) == 0);
     }
-    reply(peer, PEER_MATCH, status, page);
-}
+    reply(peer, PEER_MATCH, status, page))
 
-static void expect_identity(controller_t *peer, peer_case_t fault)
-{
+FIXTURE_ACTION(void expect_identity(controller_t *peer, peer_case_t fault), peer && peer->fd >= 0 && !peer->identity,
     for (uint8_t index = 0; index < sizeof(chip); ++index) {
         FIXTURE_RESULT(const uint8_t *body, expect_request(peer, 0x1b), body && body[4] == index);
         EXPECT_WHEN(fault == PEER_DISCONNECT, shutdown(peer->fd, SHUT_WR) == 0);
@@ -258,27 +255,22 @@ static void expect_identity(controller_t *peer, peer_case_t fault)
         EXPECT_WHEN(fault == PEER_TRUNCATED, shutdown(peer->fd, SHUT_WR) == 0);
         if (fault == PEER_TRUNCATED || fault == PEER_CHECKSUM || body[2] != chip[index])
             return;
-    }
-}
+    })
 
-static void expect_receipt(const char *image, const char *path, char hash[65],
-                           deneb_motion_fw_result_t expected)
-{
-    deneb_motion_fw_result_t result = deneb_motion_firmware_check_cache(image, path, hash);
+FIXTURE_SEQUENCE(void expect_receipt(const char *image, const char *path, char hash[65],
+                           deneb_motion_fw_result_t expected), image && path && hash,
+    deneb_motion_fw_result_t result = deneb_motion_firmware_check_cache(image, path, hash),
     if (result != expected)
         fprintf(stderr, "%s: expected receipt status %d, got %d\n", path, expected, result);
-    assert(result == expected);
-}
+    assert(result == expected))
 
-static void assert_receipt_invalidated(const char *image_path, const char *cache_path)
-{
+FIXTURE_ACTION(void assert_receipt_invalidated(const char *image_path, const char *cache_path), image_path,
     if (!cache_path)
         return;
     char hash[65];
     expect_receipt(image_path, cache_path, hash, DENEB_MOTION_FW_PROGRAM_REQUIRED);
     struct stat st;
-    EXPECT_BRANCH(stat(cache_path, &st) == 0, st.st_size == 0, errno == ENOENT);
-}
+    EXPECT_BRANCH(stat(cache_path, &st) == 0, st.st_size == 0, errno == ENOENT))
 
 static uint8_t flash[0x3e000];
 
@@ -424,9 +416,8 @@ static void simulate_repair(controller_t *peer, int reset_fd)
 
 /* A sparse check ignores bytes outside records. The compact image has
  * one entirely missing page. */
-static void expect_sparse(controller_t *peer, peer_case_t fault)
-{
-    expect_identity(peer, fault);
+FIXTURE_SEQUENCE(void expect_sparse(controller_t *peer, peer_case_t fault), peer && peer->sequence == 0,
+    expect_identity(peer, fault),
     if (fault != PEER_MATCH && fault != PEER_MISMATCH)
         return;
     const uint8_t last = fault == PEER_MISMATCH ? 0x7a : 0x79;
@@ -439,8 +430,7 @@ static void expect_sparse(controller_t *peer, peer_case_t fault)
     ) {
         assert(peer->sequence + 1 == pages[i].sequence);
         expect_page(peer, pages[i].word, pages[i].data, sizeof(pages[i].data), i == 0 && fault == PEER_MATCH, 0);
-    }
-}
+    })
 
 FIXTURE_ACTION(void expect_readback(controller_t *peer, uint32_t pages), peer && pages && pages <= sizeof(flash) / 256,
     for (uint32_t page = 0; page < pages; ++page)
@@ -623,10 +613,9 @@ static void simulate_bootloader(int fd, int reset_read_fd, const verifier_t *tes
     expect_command(peer, 0x11, PEER_MATCH, 0);
 }
 
-static void collect_child(pid_t child, int output_fd, const char *expected, int exit_code,
-                          bool exact_match)
-{
-    char diagnostic[512];
+FIXTURE_SEQUENCE(void collect_child(pid_t child, int output_fd, const char *expected, int exit_code,
+                          bool exact_match), child > 0 && output_fd >= 0 && expected,
+    char diagnostic[512],
     size_t got = 0;
     while (got < sizeof(diagnostic) - 1) {
         ssize_t n = TEMP_FAILURE_RETRY(read(output_fd, diagnostic + got, sizeof(diagnostic) - 1 - got));
@@ -642,8 +631,7 @@ static void collect_child(pid_t child, int output_fd, const char *expected, int 
     bool ok = exact_match ? got == strlen(expected) && !memcmp(diagnostic, expected, got)
                           : strstr(diagnostic, expected) != NULL;
     FAIL_FIXTURE_IF(!ok || code != exit_code,
-                    "Wanted exit %d and %sGot exit %d and %s", exit_code, expected, code, diagnostic);
-}
+                    "Wanted exit %d and %sGot exit %d and %s", exit_code, expected, code, diagnostic))
 
 enum { image_input = 3, reset_input = 4, cache_input = 5 };
 
@@ -672,11 +660,9 @@ static void connect_verifier(int serial, int output, const char *image_path)
 
 /* Keep the executable, options and terminator together at each launch.
  * execv leaves both the argument list and its strings unchanged. */
-static void exec_verifier(const char *const *argv)
-{
-    execv(argv[0], (char *const *)argv);
-    _exit(127);
-}
+FIXTURE_SEQUENCE(void exec_verifier(const char *const *argv), argv && argv[0],
+    execv(argv[0], (char *const *)argv),
+    _exit(127))
 
 FIXTURE_SEQUENCE(void expect_eof_and_close(int fd), fd >= 0,
     char extra = 0,
@@ -686,9 +672,8 @@ FIXTURE_READING(size_t queued_bytes(int fd),
     FIXTURE_OUTPUT(int count, ioctl(fd, FIONREAD, &count) == 0 && count >= 0), (size_t)count)
 
 /* Leave exactly one byte free so assertion succeeds but release must wait. */
-static uint8_t *prefill_reset_pipe(int reset_pipe[2], uint8_t value, size_t *filled)
-{
-    enum { slot = 4096 };
+FIXTURE_MEASUREMENT(uint8_t *prefill_reset_pipe(int reset_pipe[2], uint8_t value, size_t *filled),
+    enum { slot = 4096 },
     FIXTURE_RESULT(int capacity, fcntl(reset_pipe[1], F_GETPIPE_SZ), capacity >= slot);
     uint8_t *fill = fixture_alloc((size_t)capacity);
     memset(fill, value, (size_t)capacity);
@@ -697,9 +682,8 @@ static uint8_t *prefill_reset_pipe(int reset_pipe[2], uint8_t value, size_t *fil
     /* Free one full page slot and fill 4095 bytes of it, leaving 1 byte free. */
     read_exact(reset_pipe[0], fill, slot);
     assert(write(reset_pipe[1], fill, slot - 1) == slot - 1);
-    *filled = (size_t)capacity - 1;
-    return fill;
-}
+    *filled = (size_t)capacity - 1,
+    fill)
 
 typedef struct {
     int peer[2];
@@ -710,16 +694,14 @@ typedef struct {
     const char *slave_name;
 } verifier_fds_t;
 
-static verifier_fds_t open_socket_fds(enum reset_source reset_mode)
-{
-    verifier_fds_t fds = {.reset_mode = reset_mode};
+FIXTURE_MEASUREMENT(verifier_fds_t open_socket_fds(enum reset_source reset_mode),
+    verifier_fds_t fds = {.reset_mode = reset_mode},
     EXPECT_RESULT(socketpair(AF_UNIX, SOCK_STREAM, 0, fds.peer), 0, pipe(fds.output) == 0);
     if (reset_mode == RESET_LINE)
         open_reset_line(fds.reset);
     else EXPECT_WHEN(reset_mode != NO_RESET, pipe(fds.reset) == 0);
-    /* Moving the image onto fd 3 must not consume either end of the reset line. */
-    return FIXTURE_REPLY(reset_mode == NO_RESET || (fds.reset[0] > image_input && fds.reset[1] > image_input), fds);
-}
+    /* Moving the image onto fd 3 must not consume either end of the reset line. */,
+    FIXTURE_REPLY(reset_mode == NO_RESET || (fds.reset[0] > image_input && fds.reset[1] > image_input), fds))
 
 FIXTURE_ACTION(void select_fault(const char *name, const char *value), name,
     EXPECT_BRANCH(value, setenv(name, value, 1) == 0, !unsetenv(name)))
@@ -780,9 +762,9 @@ static pid_t start_verifier(verifier_fds_t *fds, const verifier_t *test, peer_ca
 }
 
 /* PEER_UNUSED requires EOF even before the first request. */
-static void run_socket(verifier_t test, peer_case_t fault, const char *expected, int code)
-{
-    verifier_fds_t fds = open_socket_fds(test.reset);
+FIXTURE_SEQUENCE(void run_socket(verifier_t test, peer_case_t fault, const char *expected, int code),
+    test.args[0] && expected,
+    verifier_fds_t fds = open_socket_fds(test.reset),
     pid_t child = start_verifier(&fds, &test, fault, NULL);
     if (test.reset == RESET_LINE)
         assert(close(fds.reset[1]) == 0);
@@ -795,8 +777,7 @@ static void run_socket(verifier_t test, peer_case_t fault, const char *expected,
         expect_eof_and_close(fds.reset[0]);
     else EXPECT_WHEN(test.reset == RESET_READ_ONLY, close(fds.reset[1]) == 0);
     EXPECT_WHEN(test.receipt == CACHE_PIPE, close(fds.receipt[0]) == 0);
-    collect_child(child, fds.output[0], expected, code, !test.substring);
-}
+    collect_child(child, fds.output[0], expected, code, !test.substring))
 
 static verifier_fds_t open_test_pty(enum reset_source reset, bool shared)
 {
@@ -821,20 +802,18 @@ static verifier_fds_t open_test_pty(enum reset_source reset, bool shared)
                             .reset = {-1, -1}, .reset_mode = reset};
 }
 
-static void check_pty_restore(int slave, bool session, peer_case_t fault)
-{
-    FIXTURE_OUTPUT(struct termios2 tio, ioctl(slave, TCGETS2, &tio) == 0);
+FIXTURE_SEQUENCE(void check_pty_restore(int slave, bool session, peer_case_t fault), slave >= 0,
+    FIXTURE_OUTPUT(struct termios2 tio, ioctl(slave, TCGETS2, &tio) == 0),
     EXPECT_BRANCH(fault == UART_FAILURE,
         tio.c_ispeed == 250000 && tio.c_ospeed == 250000,
         tio.c_ispeed == 9600 && tio.c_ospeed == 19200 && (tio.c_lflag & ECHOK));
     /* Every session configured the port, so none may leave it echoing. */
-    FINISH_HANDLE(slave, !session || !(tio.c_lflag & (ECHO | ECHONL)));
-}
+    FINISH_HANDLE(slave, !session || !(tio.c_lflag & (ECHO | ECHONL))))
 
-static void run_pty_case(const verifier_t *peer, const char *fail_dir_fsync,
-                         peer_case_t fault, const char *expected, int exit_code)
-{
-    verifier_fds_t fds = open_test_pty(peer->reset, false);
+FIXTURE_SEQUENCE(void run_pty_case(const verifier_t *peer, const char *fail_dir_fsync,
+                         peer_case_t fault, const char *expected, int exit_code),
+    peer && peer->args[0] && (expected || fault == OUTPUT_CLOSED),
+    verifier_fds_t fds = open_test_pty(peer->reset, false),
     int master = fds.peer[0];
 
     deneb_serial_transport_t held_serial;
@@ -852,9 +831,7 @@ static void run_pty_case(const verifier_t *peer, const char *fail_dir_fsync,
                           fault != PEER_UNUSED && fault != FOREIGN_DIR;
     if (expect_session) {
         simulate_bootloader(master, fds.reset[0], peer, fault);
-        if (fault == PEER_DISCONNECT) {
-            AFTER_OK(close(master), master = -1);
-        }
+        REQUIRE_BEFORE_IF(fault == PEER_DISCONNECT, !close(master), master = -1);
     }
 
     if (fault == OUTPUT_CLOSED) {
@@ -874,12 +851,10 @@ static void run_pty_case(const verifier_t *peer, const char *fail_dir_fsync,
         deneb_serial_close(&held_serial);
     if (master >= 0) {
         struct pollfd pfd = { .fd = master, .events = POLLIN };
-        if (poll(&pfd, 1, 0) > 0 && (pfd.revents & POLLIN)) {
-            FIXTURE_RESULT(char leftover, 0, read(master, &leftover, 1) <= 0);
-        }
+        STEP_WHEN(poll(&pfd, 1, 0) > 0 && (pfd.revents & POLLIN),
+            FIXTURE_RESULT(char leftover, 0, read(master, &leftover, 1) <= 0));
         assert(close(master) == 0);
-    }
-}
+    })
 
 FIXTURE_ACTION(void expect_busy_pty(verifier_t peer), !peer.busy,
     DRIVE_VALUE(peer.busy, true, run_pty_case(&peer, NULL, PEER_UNUSED, "Controller serial device is busy\n", 11)))
@@ -1036,17 +1011,16 @@ static void installed_receipt_tests(const char *binary, const char *hex, const c
     assert(rmdir(dir) == 0);
 }
 
-static void run_repair(const verifier_t *peer, const char *fsync_fault,
-                       repair_faults_t fault, const char *expected, int exit_code)
-{
-    repair.fault = fault;
+FIXTURE_SEQUENCE(void run_repair(const verifier_t *peer, const char *fsync_fault,
+                       repair_faults_t fault, const char *expected, int exit_code),
+    peer && repair.carried && repair.mark,
+    repair.fault = fault,
     repair.resets = repair.programs = repair.reads = repair.leaves = 0;
     SAMPLE_FIELDS(repair, held, false, longest_hold, 0);
     run_pty_case(peer, fsync_fault, PEER_MATCH, expected, exit_code);
     /* Firmware that failed the check never runs: the controller stays in
      * reset. One that passed is started, and was the only one. */
-    EXPECT_WHEN(exit_code != POWER_CUT, repair.held == (repair.resets > 0 && repair.leaves == 0));
-}
+    EXPECT_WHEN(exit_code != POWER_CUT, repair.held == (repair.resets > 0 && repair.leaves == 0)))
 
 static const char *const marks[] = {
     "receipt-dir/.motion-controller-write.1", "receipt-dir/.motion-controller-write.2",

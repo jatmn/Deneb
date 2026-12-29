@@ -110,16 +110,14 @@ FIXTURE_ACTION(void fake_halt(fake_connect_t *f), f,
 
 /* From then on it moves nothing and does not say so. Only the position follows the
  * commands. G28 does not find the end of an axis, and leaves it at 0. */
-static void fake_ignore(fake_connect_t *f, const char *line, long code)
-{
-    double value;
+FIXTURE_SEQUENCE(void fake_ignore(fake_connect_t *f, const char *line, long code), f && f->stopped && line && *line,
+    double value,
     for (int i = FAKE_X; i <= FAKE_E; ++i) {
         if (code == 28 && i < FAKE_E && (!strpbrk(line, "XYZ") || strchr(line, "XYZ"[i])))
             f->pos[i] = f->steps[i] = 0;
         else if (code <= 1 && fake_word(line, "XYZE"[i], &value))
             f->pos[i] = value + (f->relative || (i == FAKE_E && f->relative_e) ? f->pos[i] : 0);
-    }
-}
+    })
 
 static void fake_run(fake_connect_t *f, const char *line, char *report, size_t size)
 {
@@ -196,8 +194,7 @@ static void fake_run(fake_connect_t *f, const char *line, char *report, size_t s
     } else if (letter == 'M' && (code == 82 || code == 83)) {
         f->relative_e = code == 83;
     } else if (letter == 'M' && code == 206) {
-        for (int i = FAKE_X; i <= FAKE_Z; ++i)
-            (void)fake_word(line, "XYZ"[i], &f->offset[i]);
+        RUN_SLICE(int, i, f->offset, FAKE_X, FAKE_Z + 1, (void)fake_word(line, "XYZ"[i], &f->offset[i]));
     } else if (letter == 'M' && (code == 104 || code == 140)) {
         /* There is one nozzle. */
         if (code == 140 || !fake_word(line, 'T', &value) || value < 1)
@@ -238,34 +235,28 @@ static void fake_run(fake_connect_t *f, const char *line, char *report, size_t s
     }
 }
 
-static bool fake_loses(const fake_connect_t *f, unsigned *count, const char *line)
-{
-    if (!*count || (f->bad && strcmp(line, f->bad)))
-        return false;
-    --*count;
-    return true;
-}
+FIXTURE_MEASUREMENT(bool fake_loses(const fake_connect_t *f, unsigned *count, const char *line),
+    bool lost = *count && (!f->bad || !strcmp(line, f->bad)),
+    ADVANCE_WHEN(lost, *count, -1),
+    lost)
 
-static void fake_write(fake_connect_t *f, const char *text)
-{
+FIXTURE_ACTION(void fake_write(fake_connect_t *f, const char *text), f && text && f->fd >= 0,
     if (fake_now_ms < f->down_until || fake_now_ms < f->quiet_until)
         return;
     if (f->late) {
         CHECK_THEN(f->on_way < sizeof(f->way) / sizeof(f->way[0]), f->way[f->on_way].due = fake_now_ms + f->late);
         DRIVE_TEXT(f->way[f->on_way++].text, text, return);
     }
-    controller_report(f->fd, text);
-}
+    controller_report(f->fd, text))
 
-static void fake_answer(fake_connect_t *f, const char *report, char code, unsigned number)
-{
-    char reply[8], line[160];
+FIXTURE_SEQUENCE(void fake_answer(fake_connect_t *f, const char *report, char code, unsigned number),
+    f && report && number <= 255 && f->moves <= 15,
+    char reply[8],
+    char line[160];
     fixture_format(reply, "%c%02X%02X", code, number,
                           15 - (f->moves ? f->moves : f->moving));
     unsigned check = deneb_crc8((const unsigned char *)reply, 5);
-    if (code == 'r' && f->bent) {
-        ADVANCE_THEN(f->bent, -1, check ^= 1);
-    }
+    STEP_WHEN(code == 'r' && f->bent, ADVANCE_THEN(f->bent, -1, check ^= 1));
     fixture_format(line, "%s\n%s%02X\n", report, reply, check);
     if (code == 'o' && f->mute && f->taken == f->mute) {
         char *ack = line + strlen(report);
@@ -277,30 +268,25 @@ static void fake_answer(fake_connect_t *f, const char *report, char code, unsign
     if (f->busy_until)
         memcpy(f->held, line, sizeof(line));
     else
-        fake_write(f, line);
-}
+        fake_write(f, line))
 
 /* It refuses a packet as soon as it can, and with it all that has arrived. */
-static void fake_refuse(fake_connect_t *f, const char *reason, unsigned a, unsigned b)
-{
-    char report[128];
+FIXTURE_SEQUENCE(void fake_refuse(fake_connect_t *f, const char *reason, unsigned a, unsigned b),
+    f && reason && f->read <= f->len,
+    char report[128],
     fixture_format(report, "\nProtoError:%s%u%s\n", reason, a, b < 256 ? fixture_text(5, ",%u", b) : "");
-    if (f->garbled) {
-        ADVANCE_THEN(f->garbled, -1, *strchr(report, ':') = '?');
-    }
+    STEP_WHEN(f->garbled, ADVANCE_THEN(f->garbled, -1, *strchr(report, ':') = '?'));
     f->got = 0;
     f->read += f->flushed < f->len - f->read ? f->flushed : f->len - f->read;
-    fake_answer(f, report, 'r', f->next);
-}
+    fake_answer(f, report, 'r', f->next))
 
 /* These are only done when all moves before them are. */
 FIXTURE_PROBE(bool fake_waits(const char *line),
     !strncmp(line, "G28", 3) || !strncmp(line, "G92", 3) || !strcmp(line, "M400") ||
     !strcmp(line, "M84"))
 
-static void fake_take(fake_connect_t *f, const char *line)
-{
-    char report[128];
+FIXTURE_SEQUENCE(void fake_take(fake_connect_t *f, const char *line), f && line && *line && f->next < 255,
+    char report[128],
     unsigned number = f->next;
     f->next = (f->next + 1) % 255;
     COUNT_EVENT(f->taken, f->heard_ms = fake_now_ms);
@@ -309,20 +295,15 @@ static void fake_take(fake_connect_t *f, const char *line)
     if (!strncmp(line, "M203", 4))
         (void)fake_word(line, 'E', &f->feeder_limit);
     bool slow = fake_waits(line);
-    if (slow && f->moving)
-        fake_arrive(f);
+    STEP_WHEN(slow && f->moving, fake_arrive(f));
     fake_run(f, line, TEXT_BUFFER(report));
-    if (slow && !f->stopped)
-        fake_arrive(f);
+    STEP_WHEN(slow && !f->stopped, fake_arrive(f));
     SAMPLE_WHEN(slow ? f->takes : f->each, f->busy_until, fake_now_ms + (slow ? f->takes : f->each));
     *f->held = '\0';
-    if (!fake_loses(f, &f->unheard, line))
-        fake_answer(f, report, 'o', number);
-}
+    STEP_WHEN(!fake_loses(f, &f->unheard, line), fake_answer(f, report, 'o', number)))
 
-static void fake_byte(fake_connect_t *f, unsigned char byte)
-{
-    size_t size = f->got > 3 ? f->packet[3] : 0;
+FIXTURE_SEQUENCE(void fake_byte(fake_connect_t *f, unsigned char byte), f && f->got < sizeof(f->packet),
+    size_t size = f->got > 3 ? f->packet[3] : 0,
     if (f->got < 2) {
         f->got = byte == 0xff ? f->got + 1 : 0;
         return;
@@ -355,13 +336,11 @@ static void fake_byte(fake_connect_t *f, unsigned char byte)
         return;
     }
     SAMPLE_FIELDS(*f, packet[size + 4], '\0', got, 0);
-    fake_take(f, (const char *)f->packet + 4);
-}
+    fake_take(f, (const char *)f->packet + 4))
 
 /* Carry the packets of the service to it, except for what gets lost. */
-static void fake_carry(fake_connect_t *f)
-{
-    size_t n;
+FIXTURE_SEQUENCE(void fake_carry(fake_connect_t *f), f && f->fd >= 0 && f->wired < sizeof(f->wire),
+    size_t n,
     while ((n = controller_read(f->fd, f->wire + f->wired, sizeof(f->wire) - f->wired))) {
         f->wired += n;
         for (;;) {
@@ -389,27 +368,22 @@ static void fake_carry(fake_connect_t *f)
             f->wired -= all;
             memmove(f->wire, f->wire + all, f->wired);
         }
-    }
-}
+    })
 
 /* Like the published firmware: with a hot nozzle or plate and no command for five
  * minutes it switches both heaters off and moves nothing any more. It reports that
  * only once, and still acknowledges every command. */
-static void fake_watch(fake_connect_t *f)
-{
+FIXTURE_ACTION(void fake_watch(fake_connect_t *f), f && f->fd >= 0,
     if (f->stopped || fake_now_ms - f->heard_ms < 300000 ||
         (f->current[FAKE_NOZZLE] <= 50 && f->current[FAKE_BED] <= 50))
         return;
     fake_halt(f);
-    fake_write(f, "\nError:SERIAL_INPUT_TIMEOUT: No commands received over time. Safety shutdown\n");
-}
+    fake_write(f, "\nError:SERIAL_INPUT_TIMEOUT: No commands received over time. Safety shutdown\n"))
 
 /* It reads and acts on one packet after the other. While a command keeps it
  * busy, its receive buffer takes 127 bytes and drops the rest. */
-static void fake_serve(fake_connect_t *f)
-{
-    if (f->moving && fake_now_ms >= f->arrives)
-        fake_arrive(f);
+FIXTURE_SEQUENCE(void fake_serve(fake_connect_t *f), f && f->read <= f->len && f->len <= sizeof(f->in),
+    STEP_WHEN(f->moving && fake_now_ms >= f->arrives, fake_arrive(f)),
     while (f->on_way && fake_now_ms >= f->way[0].due) {
         CHECK_THEN(*f->way[0].text, controller_report(f->fd, f->way[0].text));
         memmove(f->way, f->way + 1, --f->on_way * sizeof(f->way[0]));
@@ -418,9 +392,7 @@ static void fake_serve(fake_connect_t *f)
     for (;;) {
         if (f->busy_until && fake_now_ms < f->busy_until)
             break;
-        if (f->busy_until) {
-            DRIVE_PAIR(f->busy_until, 0, f->heard_ms, fake_now_ms, fake_write(f, f->held));
-        }
+        DRIVE_WHEN(f->busy_until, f->busy_until, 0, DRIVE_VALUE(f->heard_ms, fake_now_ms, fake_write(f, f->held)));
         if (f->read == f->len)
             break;
         fake_byte(f, f->in[f->read++]);
@@ -428,15 +400,12 @@ static void fake_serve(fake_connect_t *f)
     f->len -= f->read;
     memmove(f->in, f->in + f->read, f->len);
     DRIVE_VALUE(f->read, 0, SAMPLE_WHEN(f->busy_until && f->len > 127, f->len, 127));
-    if (!f->busy_until)
-        fake_watch(f);
-}
+    STEP_WHEN(!f->busy_until, fake_watch(f)))
 
 /* It starts again, which it reports, and calls the place where it stands 0. What
  * was on its way is gone, and the numbers begin again. */
-static void fake_restart(fake_connect_t *f)
-{
-    static const char started[] = "echo:Marlin started\n";
+FIXTURE_SEQUENCE(void fake_restart(fake_connect_t *f), f && f->fd >= 0,
+    static const char started[] = "echo:Marlin started\n",
     while (controller_read(f->fd, f->wire, sizeof(f->wire))) {
     }
     DRIVE_VALUE(f->wired, 0, memset(f->pos, 0, sizeof(f->pos)));
@@ -448,8 +417,7 @@ static void fake_restart(fake_connect_t *f)
     f->heard_ms = fake_now_ms;
     f->len = f->got = f->next = f->moves = 0;
     f->busy_until = 0;
-    DRIVE_VALUE(f->target[FAKE_NOZZLE], f->target[FAKE_BED] = 0, fake_write(f, started));
-}
+    DRIVE_VALUE(f->target[FAKE_NOZZLE], f->target[FAKE_BED] = 0, fake_write(f, started)))
 
 /* Heaters that work: the readings reach their targets at once. */
 FIXTURE_ACTION(void fake_heat(fake_connect_t *f), f,
@@ -468,14 +436,12 @@ FIXTURE_ACTION(void fake_send_ok(deneb_print_service_t *svc, const char *frame),
     assert(!send_ipc_frame(svc, frame)))
 
 /* Use the same payload and transition code that the touchscreen reads. */
-static void fake_observe(const deneb_print_service_t *svc, deneb_backend_status_state_t *state,
-                         deneb_status_transition_t *change)
-{
-    deneb_backend_status_state_t before = *state;
+FIXTURE_SEQUENCE(void fake_observe(const deneb_print_service_t *svc, deneb_backend_status_state_t *state,
+                         deneb_status_transition_t *change), svc && state,
+    deneb_backend_status_state_t before = *state,
     FIXTURE_OUTPUT(char frame[2048], STATUS_PAYLOAD(&svc->status, frame) > 0);
     assert(!deneb_status_state_apply_json(state, &before, frame, NULL, 0, NULL, 1));
-    EXPECT_WHEN(change, !deneb_status_state_transition_from_pair(change, &before, state));
-}
+    EXPECT_WHEN(change, !deneb_status_state_transition_from_pair(change, &before, state)))
 
 /* What UCI reports about material left in the nozzle. Empty means the
  * selected material counts as loaded. */
@@ -495,16 +461,19 @@ FIXTURE_READING(inline const char *fake_last(void),
     assert(f.count && f.count <= sizeof(f.log) / sizeof(*f.log)),
     f.log[f.count - 1])
 
-static void fake_start(void)
-{
-    assert(f.fd == -1);
+FIXTURE_SEQUENCE(void fake_start(void), f.fd == -1,
+    int fd,
     f = (fake_connect_t){.current = {24, 24}, .feed = 1500, .feeder_limit = 45,
                          .flushed = 127, .heard_ms = fake_now_ms};
     deneb_print_service_init(&svc);
-    int fd;
     f.fd = open_controller_peer(&fd);
-    attach_controller(&svc, fd);
-}
+    attach_controller(&svc, fd))
+
+/* Keep the material command format and its payload bound in one place. */
+FIXTURE_READING(inline const char *material_frame(char frame[static 176], const char *action, int target, int previous),
+    FIXTURE_OUTPUT(char payload[160], !deneb_material_payload(TEXT_BUFFER(payload), action, target, previous,
+                                                            deneb_manual_request_now())),
+    checked_text(frame, 176, "MACRO<%s", payload))
 
 FIXTURE_PROBE(bool fake_link_open(void), f.fd >= 0 && f.fd != svc.serial.fd)
 
@@ -559,8 +528,7 @@ FIXTURE_SEQUENCE(void print_to_move(void), fake_link_open(),
 static void pause_at_move(bool stop_before_park)
 {
     print_to_move();
-    if (stop_before_park)
-        fake_halt(&f);
+    STEP_WHEN(stop_before_park, fake_halt(&f));
     request("PAUSE<{}");
     UNTIL(svc.status.state == DENEB_PRINT_STATE_PAUSED);
 }

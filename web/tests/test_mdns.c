@@ -187,9 +187,8 @@ ssize_t __wrap_recvfrom(int fd, void *data, size_t size, int flags,
 }
 
 /* All four records must have this lifetime. */
-static void check_ttl(const uint8_t *data, size_t size, uint32_t ttl)
-{
-    size_t at = 12;
+FIXTURE_SEQUENCE(void check_ttl(const uint8_t *data, size_t size, uint32_t ttl), data && size >= 12,
+    size_t at = 12,
     for (int record = 0; record < 4; record++) {
         while (data[at])
             at += data[at] + 1u;
@@ -198,8 +197,7 @@ static void check_ttl(const uint8_t *data, size_t size, uint32_t ttl)
                 (uint32_t)data[at + 2] << 8 | data[at + 3]) == ttl);
         at += 6u + ((size_t)data[at + 4] << 8 | data[at + 5]);
     }
-    assert(at == size);
-}
+    assert(at == size))
 
 ssize_t __wrap_sendto(int fd, const void *data, size_t size, int flags,
                       const struct sockaddr *dst, socklen_t dstlen)

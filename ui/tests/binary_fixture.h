@@ -44,10 +44,9 @@ FIXTURE_ACTION(inline void add_entry(const char *path), path,
 
 /* Fill [first, limit) with identical jobs or update candidates. Use the
  * same pattern with mode 0 to remove the files this test owns. */
-static inline void numbered_files(const char *pattern, int first, int limit,
-                                  mode_t mode, const void *bytes, size_t size)
-{
-    char path[160];
+FIXTURE_SEQUENCE(inline void numbered_files(const char *pattern, int first, int limit,
+        mode_t mode, const void *bytes, size_t size), pattern && first <= limit && (bytes || !size),
+    char path[160],
     for (int i = first; i < limit; ++i) {
         fixture_length(path, pattern, i);
         if (mode) {
@@ -55,42 +54,37 @@ static inline void numbered_files(const char *pattern, int first, int limit,
         } else {
             assert(!unlink(path));
         }
-    }
-}
+    })
 
 FIXTURE_READING(inline bool on_usb_mount(int fd, const char *mismatch),
     EXPECT_FD_INFO(fd, st, S_ISREG(st.st_mode)), access(mismatch, F_OK) != 0)
 
 /* A small header and an optional second write model even oversized USB files. */
-static inline void store_sparse(const char *name, uint64_t size, const void *head, size_t head_length,
-                                const void *tail, size_t tail_length, uint64_t tail_offset)
-{
-    assert(head_length <= size && tail_offset <= size && tail_length <= size - tail_offset);
+FIXTURE_SEQUENCE(inline void store_sparse(const char *name, uint64_t size, const void *head, size_t head_length,
+                                const void *tail, size_t tail_length, uint64_t tail_offset),
+    name && (head || !head_length) && (tail || !tail_length),
+    assert(head_length <= size && tail_offset <= size && tail_length <= size - tail_offset),
     int fd = open(name, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0600);
     EXPECT_GIVEN(fd >= 0 && write(fd, head, head_length) == (ssize_t)head_length, !ftruncate(fd, (off_t)size));
     EXPECT_WHEN(tail, pwrite(fd, tail, tail_length, (off_t)tail_offset) == (ssize_t)tail_length);
-    assert(!close(fd));
-}
+    assert(!close(fd)))
 
 /* Both the one-script UI archive and the classifier's multi-member tar
  * use these fields. Never let a name or size spill into the next field. */
-static inline void tar_fields(unsigned char header[512], const char *name, char type, size_t size, bool gnu)
-{
-    CHECK_THEN(strlen(name) <= 100, memcpy(header, name, strlen(name)));
+FIXTURE_SEQUENCE(inline void tar_fields(unsigned char header[512], const char *name, char type, size_t size, bool gnu),
+    header && name,
+    CHECK_THEN(strlen(name) <= 100, memcpy(header, name, strlen(name))),
     checked_text((char *)header + 100, 8, "%07o", 0644);
     checked_text((char *)header + 124, 12, "%011zo", size);
     header[156] = (unsigned char)type;
-    memcpy(header + 257, gnu ? "ustar  " : "ustar\00000", 8);
-}
+    memcpy(header + 257, gnu ? "ustar  " : "ustar\00000", 8))
 
-static inline void tar_checksum(unsigned char *header, unsigned error)
-{
-    memset(header + 148, ' ', 8);
+FIXTURE_SEQUENCE(inline void tar_checksum(unsigned char *header, unsigned error), header,
+    memset(header + 148, ' ', 8),
     unsigned sum = 0;
     for (size_t i = 0; i < 512; ++i)
         sum += header[i];
-    checked_text((char *)header + 148, 8, "%06o", sum + error);
-}
+    checked_text((char *)header + 148, 8, "%06o", sum + error))
 
 /* Independent bitwise CRC-32, so the classifier's table is checked too. */
 FIXTURE_MEASUREMENT(inline uint32_t crc32_ieee(const unsigned char *p, size_t length),

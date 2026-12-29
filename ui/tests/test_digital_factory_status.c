@@ -11,10 +11,7 @@ static int manual_commands;
 static int launch_result;
 static bool run_worker;
 
-static uint32_t read_tick(void)
-{
-    return tick;
-}
+FIXTURE_PROBE(uint32_t read_tick(void), tick)
 
 WRAP_HOST_CALL(int, system, const char *command)
 {
@@ -46,13 +43,11 @@ WRAP_HOST_CALL(int, system, const char *command)
 }
 
 /* This executable doubles as the local uci process in the fixture directory. */
-static int fake_uci(int argc, char **argv)
-{
-    assert(argc == 4 && strcmp(argv[0], "uci") == 0);
+FIXTURE_MEASUREMENT(int fake_uci(int argc, char **argv),
+    assert(argc == 4 && strcmp(argv[0], "uci") == 0),
     assert(strcmp(argv[1], "-q") == 0 && strcmp(argv[2], "get") == 0);
-    CHECK_THEN(strcmp(argv[3], "ultimaker.option.cluster_id") == 0, put_text("uci-calls", "a", "."));
-    return access("binding", F_OK) == 0 ? 0 : 1;
-}
+    CHECK_THEN(strcmp(argv[3], "ultimaker.option.cluster_id") == 0, put_text("uci-calls", "a", ".")),
+    access("binding", F_OK) == 0 ? 0 : 1)
 
 /* Like the connector, hold a lock on the connected report until the next
  * report replaces it or the connector exits. */

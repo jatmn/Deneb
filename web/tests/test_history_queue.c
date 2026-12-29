@@ -27,11 +27,8 @@ static void wait_writer(void)
 }
 
 /* Replacing the receipt leaves old pins open on the previous inode. */
-static void replace_receipt(void)
-{
-    EXPECT_WHEN(receipt, !fclose(receipt));
-    receipt = fixture_scratch();
-}
+FIXTURE_ACTION(void replace_receipt(void), !receipt || !fclose(receipt),
+    receipt = fixture_scratch())
 
 CHECKED_RESPONSE(int, deneb_sd_pin_approval, (void), receipt,
     COUNT_EVENT(pins, last_pin = checked_fd(dup(fileno(receipt)))), last_pin)

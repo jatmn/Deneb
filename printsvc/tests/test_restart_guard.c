@@ -10,13 +10,11 @@ static deneb_pending_job_file_state_t queue;
 
 WRAP_RESPONSE(deneb_pending_job_file_state_t, deneb_pending_job_file_state_default, (void), queue)
 
-static int send_frame(const char *frame, const char *expected)
-{
-    char reply[256];
+FIXTURE_MEASUREMENT(int send_frame(const char *frame, const char *expected),
+    char reply[256],
     int result = IPC_REPLY(&svc, frame, reply);
-    EXPECT_WHEN(expected, strstr(reply, expected));
-    return result;
-}
+    EXPECT_WHEN(expected, strstr(reply, expected)),
+    result)
 
 FIXTURE_MEASUREMENT(bool ready(void),
     unsigned before = svc.flow.sent_count,
@@ -29,17 +27,15 @@ static void start_probe(void)
     assert(svc.status.material_probe_ms > 0);
 }
 
-static void reply_to_probe(const char *line, bool numbered)
-{
-    char packet[12] = "ok\n";
+FIXTURE_SEQUENCE(void reply_to_probe(const char *line, bool numbered), line && wire[1] >= 0,
+    char packet[12] = "ok\n",
     if (numbered)
         format_sync_line('o', svc.status.material_probe_sequence, 0x20, packet);
     controller_report(wire[1], line);
     controller_report(wire[1], packet);
     FIXTURE_OUTPUT(deneb_motion_runtime_t runtime, !deneb_service_context_motion_runtime(&svc, &runtime));
     EXPECT_POSITIVE(deneb_motion_runtime_poll(&runtime), !ready()); /* The position probe is still outstanding. */
-    acknowledge_inflight(&svc.flow, NULL);
-}
+    acknowledge_inflight(&svc.flow, NULL))
 
 FIXTURE_SEQUENCE(void sample(const char *line, bool numbered), line,
     start_probe(),
@@ -81,7 +77,7 @@ int main(void)
     EXPECT_AFTER(svc.status.manual_state = DENEB_MANUAL_RUNNING, !ready());
     EXPECT_AFTER(svc.status.manual_state = DENEB_MANUAL_CANCELLING, !ready());
     svc.status.manual_state = DENEB_MANUAL_COMPLETE;
-#define BLOCKED(field, value) do { svc.field = value; assert(!ready()); svc.field = 0; } while (0)
+#define BLOCKED(field, value) EXPECT_OVERRIDE(svc.field, value, 0, !ready())
     BLOCKED(job_active, 1);
     BLOCKED(status.state, DENEB_PRINT_STATE_PAUSED);
     BLOCKED(status.state, DENEB_PRINT_STATE_PRINTING);

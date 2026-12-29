@@ -17,9 +17,8 @@ static bool broken;   /* the nozzle no longer heats */
 static size_t first;  /* command of this job in the log */
 
 /* The nozzle needs some time to heat and longer to cool. */
-static void turn(long long ms)
-{
-    SNAPSHOT_BEFORE(fed, f.fed, fake_turn(ms));
+FIXTURE_SEQUENCE(void turn(long long ms), ms >= 0 && fake_now_ms <= LLONG_MAX - ms,
+    SNAPSHOT_BEFORE(fed, f.fed, fake_turn(ms)),
     double aim = f.target[0] > 0 ? f.target[0] : 24, step = f.target[0] > 0 ? ms * 0.1 : ms * 0.002;
     if (!broken)
         f.current[0] = f.current[0] < aim ? fmin(f.current[0] + step, aim) : fmax(f.current[0] - step, aim);
@@ -27,11 +26,8 @@ static void turn(long long ms)
     /* Filament moves only in front of the lowered plate. */
     EXPECT_WHEN(changing && f.fed != fed, f.at[FAKE_X] == 105 && f.at[FAKE_Y] == 0 && f.at[FAKE_Z] == 205);
     /* The record of the print follows these, and stays as long as they do. */
-    if (changing && svc.job_active && !svc.status.fault &&
-        svc.status.state != DENEB_PRINT_STATE_ABORTING)
-        assert(deneb_status_has_active_print(&svc.status) && !strcmp(svc.status.uuid, UUID) &&
-               !strcmp(svc.status.file, path));
-}
+    EXPECT_WHEN(changing && svc.job_active && !svc.status.fault && svc.status.state != DENEB_PRINT_STATE_ABORTING,
+        deneb_status_has_active_print(&svc.status) && !strcmp(svc.status.uuid, UUID) && !strcmp(svc.status.file, path)))
 
 #define RUN_UNTIL(condition, ms) \
     POLL_UNTIL(9000, condition, turn(ms), \
@@ -153,11 +149,9 @@ static held_t before; /* as Pause left it */
 FIXTURE_PROBE(held_t held(void),
     ((held_t){f.pos[FAKE_E], f.flow, f.feeder_limit, tip - f.fed, f.relative, f.relative_e}))
 
-static void same(held_t a, held_t b)
-{
-    EXPECT_FLAG(fabs(a.e - b.e) < 0.001 && a.flow == b.flow && a.limit == b.limit, true, fabs(a.back - b.back) < 0.001);
-    assert(a.relative == b.relative && a.relative_e == b.relative_e);
-}
+FIXTURE_SEQUENCE(void same(held_t a, held_t b), isfinite(a.limit) && isfinite(b.limit),
+    EXPECT_FLAG(fabs(a.e - b.e) < 0.001 && a.flow == b.flow && a.limit == b.limit, true, fabs(a.back - b.back) < 0.001),
+    assert(a.relative == b.relative && a.relative_e == b.relative_e))
 
 /* The job has printed, so the filament had filled the nozzle before the pause. */
 FIXTURE_SEQUENCE(void park_after(const char *line), line && *line,
@@ -171,8 +165,7 @@ FIXTURE_READING(bool reported(const char *field),
 
 typedef enum { NO_CHANGE, RUN_OUT, WHOLE, EARLY, TWICE, ONLY_HEAT } change_t;
 
-static void change(change_t kind)
-{
+FIXTURE_ACTION(void change(change_t kind), kind >= NO_CHANGE && kind <= ONLY_HEAT,
     if (kind == NO_CHANGE)
         return;
     for (int i = 0; i < (kind == TWICE ? 2 : 1); ++i) {
@@ -203,8 +196,7 @@ static void change(change_t kind)
         EXPECT_AFTER(RUN_UNTIL(idle_change(), 500), svc.status.manual_state == DENEB_MANUAL_COMPLETE);
     }
     EXPECT_AFTER(check_ended(), f.at[FAKE_X] == 105 && f.at[FAKE_Y] == 0 && f.at[FAKE_Z] == 205);
-    same(held(), before);
-}
+    same(held(), before))
 
 #define MORE(e) "G1 X90 Y20 E" e "1\nG0 X77\nG1 X80 Y30 E" e "2\nG1 X90 Y40 E" e "3\n"
 #define JOB HEAT "M82\nG0 X90 Y90 Z0.2 F9000\nG1 X100 E5 F1500\nG1 X110 E10\n" MORE("1")
@@ -212,9 +204,8 @@ static void change(change_t kind)
 #define WAIT_COMPLETE() RUN_UNTIL(svc.status.state == DENEB_PRINT_STATE_COMPLETE && !svc.finish_cleanup_pending, 50)
 
 /* Compare every command after Resume to the same print with no change. */
-static void finish_and_compare(bool reference)
-{
-    static fake_log_t rest;
+FIXTURE_SEQUENCE(void finish_and_compare(bool reference), fake_link_open(),
+    static fake_log_t rest,
     static size_t count;
     SNAPSHOT_BEFORE(from, f.count, resume());
     pause_after("G0 X77");
@@ -227,8 +218,7 @@ static void finish_and_compare(bool reference)
     } else {
         CHECK_THEN(f.count - from == count, EXPECT_RANGE(size_t, i, 0, count, !strcmp(f.log[from + i], rest[i])));
     }
-    end();
-}
+    end())
 
 static void test_same_print(void)
 {
@@ -414,17 +404,15 @@ static void test_next_job(void)
 }
 
 /* The job is lost, the nozzle is told to cool, and nothing feeds any more. */
-static void check_fault(const char *detail)
-{
-    RUN_UNTIL(svc.status.state == DENEB_PRINT_STATE_ERROR, 50);
+FIXTURE_SEQUENCE(void check_fault(const char *detail), fake_link_open(),
+    RUN_UNTIL(svc.status.state == DENEB_PRINT_STATE_ERROR, 50),
     FAIL_FIXTURE_IF(detail && strcmp(svc.status.error.detail, detail),
                     "expected \"%s\": %s\n", detail, svc.status.error.detail);
     SNAPSHOT_BEFORE(fed, f.fed, EXPECT_AFTER(RUN_STEPS(20, turn(100)), f.fed == fed && !f.target[0]));
     EXPECT_FLAG(!svc.job_active && !svc.gcode_queue_active, true,
         svc.status.manual_state != DENEB_MANUAL_RUNNING && svc.status.manual_state != DENEB_MANUAL_CANCELLING);
     no_resume("no active print", -1);
-    end_refused("busy or faulted");
-}
+    end_refused("busy or faulted"))
 
 /* A restart, a missing port and a silent controller all interrupt the change. */
 static void test_link_lost(void)

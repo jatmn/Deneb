@@ -285,9 +285,8 @@ done:
     mbedtls_ssl_ticket_free(&tickets);
 }
 
-static void assert_buffered_frames(ws_client_t *client)
-{
-    assert(upgrade_reads <= 4);
+FIXTURE_SEQUENCE(void assert_buffered_frames(ws_client_t *client), client,
+    assert(upgrade_reads <= 4),
     /* Only request another pong after draining the buffered frames. */
     FOR_FIXTURE_ROWS(i, frames, (const struct { bool ping; const char *text; }),
         {false, NULL}, {false, "ok"}, {true, NULL}, {false, "one"}, {false, "two"}, {true, NULL}) {
@@ -303,8 +302,7 @@ static void assert_buffered_frames(ws_client_t *client)
                       !expected || memchr(message, 0, sizeof(message)));
         if (expected)
             EXPECT_TEXT_EQ(message, expected);
-    }
-}
+    })
 
 static void check_confirmation(ws_client_t *client, unsigned budget_ms)
 {
@@ -344,16 +342,14 @@ static void check_confirmation(ws_client_t *client, unsigned budget_ms)
     assert(!zmq_close(pub) && !zmq_ctx_term(ctx));
 }
 
-static void assert_idle_retries(ws_client_t *client, char *message, size_t cap)
-{
-    retry_client = client;
+FIXTURE_SEQUENCE(void assert_idle_retries(ws_client_t *client, char *message, size_t cap), client && message && cap,
+    retry_client = client,
     FOR_FIXTURE_ROWS(i, retries, (static const int), MBEDTLS_ERR_SSL_WANT_READ, MBEDTLS_ERR_SSL_WANT_WRITE,
                                   MBEDTLS_ERR_SSL_RECEIVED_NEW_SESSION_TICKET) {
         SAMPLE_PAIR(retry_reads, 0, first_retry, retries[i]);
         EXPECT_RESULT(ws_read_text(client, message, cap), WS_READ_IDLE, retry_reads == 2);
     }
-    first_retry = 0;
-}
+    first_retry = 0)
 
 static void disconnect_with_buffered_response(ws_client_t *client)
 {

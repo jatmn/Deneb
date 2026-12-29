@@ -167,12 +167,9 @@ static void start_late_hold(int fd)
     SLEEP_WHILE(deneb_sd_acquire_ready(&late_hold), 1000);
 }
 
-static ssize_t fixture_read(int fd, void *buf, size_t size)
-{
-    if (hold_at_sequence && size == sizeof(field_t))
-        start_late_hold(fd);
-    if (fd == disk_fd && size == 8)
-        atomic_fetch_add(marker_reads, 1);
+FIXTURE_MEASUREMENT(ssize_t fixture_read(int fd, void *buf, size_t size),
+    STEP_WHEN(hold_at_sequence && size == sizeof(field_t), start_late_hold(fd)),
+    STEP_WHEN(fd == disk_fd && size == 8, atomic_fetch_add(marker_reads, 1));
     if (fd == disk_fd && size == 8 && atomic_load(marker_gate)) {
         atomic_store(marker_gate, getpid());
         alarm(4);
@@ -185,13 +182,11 @@ static ssize_t fixture_read(int fd, void *buf, size_t size)
     if (fd == disk_fd && stalled_read >= 0)
         return read(stalled_read, buf, size);
     if (fd == disk_fd && stall == SCAN && size == 16384) {
-        if (++io_test->reads == 1)
-            stall_device();
+        STEP_WHEN(++io_test->reads == 1, stall_device());
         memset(buf, 0, size);
         return size;
-    }
-    return read(fd, buf, size);
-}
+    },
+    read(fd, buf, size))
 
 FIXTURE_SEQUENCE(void identity(const char *path, char digit), path,
     char text[34],
@@ -234,12 +229,10 @@ FIXTURE_MEASUREMENT(int fixture_SYS_fsopen(const char *type, unsigned flags),
     RETURN_ERROR_IF(fat_only && !fat, -1),
     open(".", O_DIRECTORY | O_RDONLY))
 
-static int fixture_SYS_fsconfig(int fd, int cmd, const char *key, const char *value, int aux)
-{
-    assert(fd >= 0 && aux == 0);
-    if (cmd == FSCONFIG_CMD_CREATE) {
-        return FIXTURE_REPLY(!key && !value && masked == fat && dirs_masked == fat, 0);
-    }
+FIXTURE_MEASUREMENT(int fixture_SYS_fsconfig(int fd, int cmd, const char *key, const char *value, int aux),
+    assert(fd >= 0 && aux == 0),
+    STEP_WHEN(cmd == FSCONFIG_CMD_CREATE,
+        return FIXTURE_REPLY(!key && !value && masked == fat && dirs_masked == fat, 0));
     bool file_mask = FIXTURE_REPLY(cmd == FSCONFIG_SET_STRING, !strcmp(key, "fmask"));
     if (file_mask || !strcmp(key, "dmask")) {
         bool *seen = file_mask ? &masked : &dirs_masked;
@@ -251,8 +244,8 @@ static int fixture_SYS_fsconfig(int fd, int cmd, const char *key, const char *va
     struct stat st;
     EXPECT_RESULT(sscanf(value, "/proc/self/fd/%d", &block), 1, !fixture_stat(block, &st) && S_ISBLK(st.st_mode));
     EXPECT_AFTER(candidate = minor(st.st_rdev), candidate == 1 || candidate == 2);
-    COUNT_EVENT(tried[candidate - 1], return 0);
-}
+    COUNT_EVENT(tried[candidate - 1], (void)0),
+    0)
 
 FIXTURE_MEASUREMENT(int fixture_SYS_fsmount(int fd, unsigned flags, unsigned attr),
     assert(fd >= 0 && flags == FSMOUNT_CLOEXEC),
@@ -262,35 +255,30 @@ FIXTURE_MEASUREMENT(int fixture_SYS_fsmount(int fd, unsigned flags, unsigned att
         identity(CID, 'c'),
     open(volume_path[candidate], O_DIRECTORY | O_PATH))
 
-static int fixture_SYS_move_mount(int from, const char *src, int to, const char *dst, unsigned flags)
-{
-    assert(from >= 0 && to >= 0 && !*src && !*dst);
+FIXTURE_MEASUREMENT(int fixture_SYS_move_mount(int from, const char *src, int to, const char *dst, unsigned flags),
+    assert(from >= 0 && to >= 0 && src && dst && !*src && !*dst),
     assert(flags == (MOVE_MOUNT_F_EMPTY_PATH | MOVE_MOUNT_T_EMPTY_PATH));
-    struct stat st, target;
+    struct stat st;
+    struct stat target;
     unsigned part = FIXTURE_REPLY(!fstat(from, &st) && !fstat(to, &target), 0);
-    for (unsigned i = 1; i <= 2; ++i)
-        SAMPLE_WHEN(fixture_at(&st, volume_path[i]), part, i);
+    RUN_SLICE(unsigned, i, volume_path, 1, 3, SAMPLE_WHEN(fixture_at(&st, volume_path[i]), part, i));
     assert(part);
     EXPECT_WHEN(mounted, mounted == makedev(179, 2) && part == 1 && !logs);
     const char *path = mounted ? SD_DATA "/deneb-logs" : SD_DATA;
     dev_t *device = mounted ? &logs : &mounted;
     assert(fixture_at(&target, path));
-    AFTER_OK(rename(volume_path[part], path), *device = makedev(179, part));
-    return 0;
-}
+    AFTER_OK(rename(volume_path[part], path), *device = makedev(179, part)),
+    0)
 
-static int fixture_SYS_umount2(const char *path, int flags)
-{
-    struct stat pinned, current;
+FIXTURE_MEASUREMENT(int fixture_SYS_umount2(const char *path, int flags),
+    struct stat pinned,
+    struct stat current;
     EXPECT_FLAG(flags == MNT_DETACH && mounted, true, !stat(path, &pinned) && !stat(SD_DATA, &current));
     assert(pinned.st_ino == current.st_ino && pinned.st_dev == current.st_dev);
-    if (logs) {
-        EXPECT_RESULT(rename(SD_DATA "/deneb-logs", volume_path[1]), 0, !mkdir(SD_DATA "/deneb-logs", 0700));
-        logs = 0;
-    }
-    CHECK_THEN(!rename(SD_DATA, volume_path[minor(mounted) % 8]) && !mkdir(SD_DATA, 0700), mounted = 0);
-    return 0;
-}
+    REQUIRE_BEFORE_IF(logs, !rename(SD_DATA "/deneb-logs", volume_path[1]) && !mkdir(SD_DATA "/deneb-logs", 0700),
+                      logs = 0);
+    CHECK_THEN(!rename(SD_DATA, volume_path[minor(mounted) % 8]) && !mkdir(SD_DATA, 0700), mounted = 0),
+    0)
 
 FIXTURE_MEASUREMENT(int fixture_current(int fd, const char *name, struct stat *st, int flags),
     int result = fstatat(fd, name, st, flags),
@@ -565,10 +553,10 @@ FIXTURE_MEASUREMENT(int accept_small(deneb_print_service_t *svc, const deneb_com
     },
     rc)
 
-static void stop_during_read(deneb_print_service_t *svc, const deneb_command_t *cmd,
-                             size_t read_size)
-{
-    char reply[128], ready;
+FIXTURE_SEQUENCE(void stop_during_read(deneb_print_service_t *svc, const deneb_command_t *cmd,
+                             size_t read_size), svc && cmd && read_size,
+    char reply[128],
+    char ready;
     CHECK_THEN(!pipe(admission_pipe) && !pipe(read_ready), atomic_store(&stall_size, read_size));
     CHECK_DURING_WAIT(deneb_job_control_accept(svc, cmd, TEXT_BUFFER(reply)), 1000,
                       strstr(reply, "previous file check still stopping"));
@@ -577,8 +565,7 @@ static void stop_during_read(deneb_print_service_t *svc, const deneb_command_t *
     /* No data or EOF arrives before cancellation releases the card. */
     SLEEP_WHILE(deneb_background_action_running(SD_LOCK), 1000);
     CLOSE_FIXTURE_FDS(admission_pipe[0], admission_pipe[1], read_ready[0], read_ready[1]);
-    assert(!svc->flow.sent_count);
-}
+    assert(!svc->flow.sent_count))
 
 static void check_job(void)
 {
@@ -1071,9 +1058,8 @@ FIXTURE_MEASUREMENT(int fixture_SYS_open_tree(int fd, const char *path, unsigned
     EXPECT_FD_INFO(fd, st, fixture_at(&st, SD_DATA "/deneb-logs")),
     detach_case == NO_CLONE ? -1 : fcntl(fd, F_DUPFD_CLOEXEC, 0))
 
-static int fixture_SYS_statx(int fd, const char *path, int flags, unsigned mask, void *result)
-{
-    assert(!*path && flags == AT_EMPTY_PATH && mask == STATX_MNT_ID_UNIQUE);
+FIXTURE_MEASUREMENT(int fixture_SYS_statx(int fd, const char *path, int flags, unsigned mask, void *result),
+    assert(path && !*path && result && flags == AT_EMPTY_PATH && mask == STATX_MNT_ID_UNIQUE),
     FIXTURE_OUTPUT(struct stat data, !fixture_stat(fd, &data) && data.st_dev == mounted);
     uint64_t mount_id = data_mount;
     if (detach_case == NEW_LOG_MOUNT && unmounts == 2) {
@@ -1081,9 +1067,8 @@ static int fixture_SYS_statx(int fd, const char *path, int flags, unsigned mask,
         FIXTURE_OUTPUT(struct stat folder, !stat(SD_DATA "/deneb-logs", &folder));
         ADVANCE_WHEN(data.st_ino == folder.st_ino, mount_id, 1);
     }
-    *(format_statx_t *)result = (format_statx_t){.stx_mask = mask, .stx_mnt_id = mount_id};
-    return 0;
-}
+    *(format_statx_t *)result = ((format_statx_t){.stx_mask = mask, .stx_mnt_id = mount_id}),
+    0)
 
 FIXTURE_MEASUREMENT(int fixture_unmount(const char *path, int flags),
     assert(holds_lock(detach_lock) && flags == UMOUNT_NOFOLLOW),

@@ -432,8 +432,7 @@ async function run() {
         assert.equal(field('upload-result').textContent, message);
     }
     function expectNotSent(sent = 0, message = 'web.upload.not_sent') {
-        checkStopped(message, sent);
-        assert.equal(field('upload-file').files[0], file);
+        expectNow(() => checkStopped(message, sent), () => field('upload-file').files[0], file);
     }
     field('upload-file').files = [file];
     expectSettled(await client.upload(), () => client.lastResult, 'web.upload.invalid');
@@ -562,8 +561,7 @@ async function run() {
     expectSettled(await client.upload(), () => uploadKey(3), first);
     assert.equal(reserved, 1);
     expectNow(() => transfers[3].reply(201, {replayed: true, accepted: true}), () => receipts.size, 0);
-    checkStopped('web.upload.accepted', 4);
-    assert.equal(timers.size, 0);
+    expectNow(() => checkStopped('web.upload.accepted', 4), () => timers.size, 0);
     await client.upload();
     assert.notEqual(uploadKey(4), first);
     advance(29000);
@@ -749,8 +747,8 @@ async function run() {
     for (queue of [{}, {current: {}, pending: []}, {current: null, pending: [{}]}])
         await account.onclick();
     queue = {current: null, pending: []};
-    await checkAccount(account, 'stored', item.name, prompt, slot, issued, 'f'.repeat(32));
-    assert.equal(questions.length, prompt + 2);
+    expectSettled(await checkAccount(account, 'stored', item.name, prompt, slot, issued, 'f'.repeat(32)),
+        () => questions.length, prompt + 2);
     assert.equal(prints.length, 5);
     context.Deneb.api.get = getJobs;
     outcome = undefined;

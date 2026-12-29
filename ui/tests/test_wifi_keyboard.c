@@ -30,14 +30,12 @@ FIXTURE_SEQUENCE(void done(const char *text, void *user), !editor && user == exp
     EXPECT_BRANCH(expected[0], text && !strcmp(text, expected), !text),
     callbacks++)
 
-static lv_obj_t *open_editor(lv_obj_t *parent, bool password)
-{
-    FIXTURE_RESULT(lv_obj_t *panel, wifi_keyboard_open(parent, "Wi-Fi", password, done, expected), panel && !editor);
+FIXTURE_MEASUREMENT(lv_obj_t *open_editor(lv_obj_t *parent, bool password),
+    FIXTURE_RESULT(lv_obj_t *panel, wifi_keyboard_open(parent, "Wi-Fi", password, done, expected), panel && !editor),
     editor = lv_obj_get_user_data(panel);
     field = child_at(panel, -1);
-    masked = password;
-    return FIXTURE_REPLY(editor && !*lv_label_get_text(field), panel);
-}
+    masked = password,
+    FIXTURE_REPLY(editor && !*lv_label_get_text(field), panel))
 
 FIXTURE_READING(lv_obj_t *find(lv_obj_t *panel, const char *text),
     lv_obj_t *key = find_widget(panel, &lv_button_class, text, false),

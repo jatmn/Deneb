@@ -100,14 +100,12 @@ static void check_followed(void)
  * actual keys, including spaces, a quote and a shift on each keyboard. */
 FIXTURE_ACTION(void tap(const char *text), text, tap_enabled(button_parent(require_label(lv_layer_top(), text))))
 
-static void enter_name(void)
-{
-    EXPECT_SCREEN(tap_key("network.setup_wifi"), find_label(lv_layer_top(), "SSID"));
+FIXTURE_SEQUENCE(void enter_name(void), lv_display_get_default(),
+    EXPECT_SCREEN(tap_key("network.setup_wifi"), find_label(lv_layer_top(), "SSID")),
     FOR_EACH_TEXT(key, LV_SYMBOL_UP, "T", LV_SYMBOL_UP, "e", "s", "t", "",
                        "#+=", "'", "ABC", "", "s", "t", "a", "t", "i", "o", "n")
         tap(key);
-    EXPECT_AFTER(tap(LV_SYMBOL_OK), find_label(lv_layer_top(), locale_get("network.password")));
-}
+    EXPECT_AFTER(tap(LV_SYMBOL_OK), find_label(lv_layer_top(), locale_get("network.password"))))
 
 static void review_wifi(void)
 {

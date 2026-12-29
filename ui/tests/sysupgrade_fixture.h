@@ -7,15 +7,13 @@
 
 /* The verifier and the installer must receive exactly the intended bytes.
  * Check the stored size and ask for one extra byte to catch a growing file. */
-static bool same_bytes(const char *name, const void *bytes, size_t length)
-{
-    int fd = checked_fd(open(name, O_RDONLY | O_CLOEXEC));
+FIXTURE_MEASUREMENT(bool same_bytes(const char *name, const void *bytes, size_t length),
+    int fd = checked_fd(open(name, O_RDONLY | O_CLOEXEC)),
     EXPECT_FD_INFO(fd, st, st.st_size >= 0 && (uintmax_t)st.st_size == length && length < SSIZE_MAX);
     unsigned char *copy = fixture_alloc(length + 1);
     bool same = read(fd, copy, length + 1) == (ssize_t)length && !memcmp(copy, bytes, length);
-    free(copy);
-    return FIXTURE_REPLY(!close(fd), same);
-}
+    free(copy),
+    FIXTURE_REPLY(!close(fd), same))
 
 /* The sysupgrade profile uses an underscore. Signed metadata uses a comma. */
 static const char printer_profile[] = "ultimaker_um2-connect";
@@ -24,11 +22,9 @@ static const char printer_profile[] = "ultimaker_um2-connect";
  * that stops answering partway through a file. */
 static int fail_fd = -1;
 static off_t fail_from;
-static ssize_t test_pread(int fd, void *buffer, size_t length, off_t offset)
-{
-    FAIL_SYSCALL_WHEN(fd == fail_fd && offset + (off_t)length > fail_from, EIO);
-    return pread(fd, buffer, length, offset);
-}
+FIXTURE_READING(ssize_t test_pread(int fd, void *buffer, size_t length, off_t offset),
+    FAIL_SYSCALL_WHEN(fd == fail_fd && offset + (off_t)length > fail_from, EIO),
+    pread(fd, buffer, length, offset))
 
 /* A private buffer in each test executable, also used to damage individual
  * fields after building an otherwise valid image. */

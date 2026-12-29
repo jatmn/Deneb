@@ -72,15 +72,13 @@ static void check_release_button(void)
 
 /* The version, the result and the notice share one card, above the buttons.
  * They need no scrolling. */
-static void check_update_text(void)
-{
-    lv_obj_t *page = layout_page(), *text = child_at(page, 0);
+FIXTURE_SEQUENCE(void check_update_text(void), label && notice,
+    WITH_WIDGET(page, layout_page(), text, 0),
     EXPECT_AFTER(lv_obj_update_layout(page), lv_obj_get_child_count(page) == 2 && !lv_obj_get_scroll_bottom(text));
     assert(lv_obj_get_y2(text) < lv_obj_get_y(child_at(page, 1)));
     EXPECT_AFTER(text = child_at(text, 0), strstr(lv_label_get_text(child_at(text, 0)), "Version"));
     assert(child_at(text, 1) == label && child_at(text, 2) == notice);
-    assert(lv_obj_get_y2(label) < lv_obj_get_y(notice));
-}
+    assert(lv_obj_get_y2(label) < lv_obj_get_y(notice)))
 
 static void check_usb(void)
 {
@@ -322,14 +320,12 @@ static void check_reset_locked(const char *message)
     assert(deneb_background_action_exclusive(DENEB_SETUP_LOCK) < 0 && errno == EWOULDBLOCK);
 }
 
-static void simulate_power_cycle(void)
-{
-    EXPECT_AFTER(screen_mgr_pop(), deneb_background_action_share(DENEB_SETUP_LOCK) < 0 && errno == EWOULDBLOCK);
+FIXTURE_SEQUENCE(void simulate_power_cycle(void), dialog.lock >= 0,
+    EXPECT_AFTER(screen_mgr_pop(), deneb_background_action_share(DENEB_SETUP_LOCK) < 0 && errno == EWOULDBLOCK),
     AFTER_OK(close(dialog.lock), dialog.lock = -1);
     /* Losing the process is insufficient. Only a fresh /tmp admits work. */
     assert(deneb_background_action_share(DENEB_SETUP_LOCK) < 0 && errno == EBUSY);
-    EXPECT_RESULT(unlink(DENEB_SETUP_LOCK), 0, !deneb_background_action_running(DENEB_SETUP_LOCK));
-}
+    EXPECT_RESULT(unlink(DENEB_SETUP_LOCK), 0, !deneb_background_action_running(DENEB_SETUP_LOCK)))
 
 static void check_interrupted_reset(int step)
 {
@@ -347,8 +343,7 @@ static void check_interrupted_reset(int step)
     assert(ssh == (step <= SSH_OFF) && controller == (step > PRINTER_DEFAULTS));
     EXPECT_FLAG(defaults, (step > LINUX_DEFAULTS), default_password == (step > SSH_DEFAULT_PASSWORD));
     assert(web_enabled == (step > WEB_DEFAULTS));
-    for (int i = PRINT_FILES; i <= DENEB_LOGS; ++i)
-        expect_presence(names[i], i >= step);
+    RUN_SLICE(int, i, names, PRINT_FILES, DENEB_LOGS + 1, expect_presence(names[i], i >= step));
     expect_presence(DENEB_SETUP_DIR "/setup-v1.complete", step <= REQUIRE_SETUP);
     simulate_power_cycle();
 
@@ -372,8 +367,7 @@ void test_image_maintenance(void)
     write_fixture(DENEB_SETUP_DIR "/setup-v1.complete", "", 0);
     check_refusals();
     AFTER_OK(mkdir("card", 0700), write_fixture("card/owner", "user", 4));
-    for (int i = PRINT_FILES; i <= DENEB_LOGS; i++)
-        write_fixture(names[i], "test", 4);
+    RUN_SLICE(int, i, names, PRINT_FILES, DENEB_LOGS + 1, write_fixture(names[i], "test", 4));
 
     for (int step = SSH_OFF; step <= RESTART; ++step)
         check_interrupted_reset(step);
@@ -383,8 +377,7 @@ void test_image_maintenance(void)
     send_click(dialog.confirm);
     check_reset_locked("reset.restarting");
     EXPECT_AFTER(simulate_power_cycle(), next_step == RESTART + 1);
-    for (int i = PRINT_FILES; i <= DENEB_LOGS; i++)
-        assert(fixture_missing(names[i]));
+    RUN_SLICE(int, i, names, PRINT_FILES, DENEB_LOGS + 1, assert(fixture_missing(names[i])));
     int owner = open("card/owner", O_RDONLY);
     FIXTURE_OUTPUT(char data[4], owner >= 0 && read(owner, data, 4) == 4 && !memcmp(data, "user", 4) && !close(owner));
     CHECK_THEN(!unlink("card/owner") && !rmdir("card") && !unlink(DENEB_RESET_INPUT), executor = NULL);

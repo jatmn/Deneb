@@ -168,11 +168,11 @@ static void history_tests(const deneb_print_history_entry_t *entry)
     assert(deneb_print_history_read_default_array_or_empty(NULL, 3) == DENEB_HISTORY_INVALID_BUFFER);
     for (size_t n = 0; n < sizeof("[]"); ++n) {
         memset(out, 'x', sizeof(out));
-        assert(deneb_print_history_read_default_array_or_empty(out, n) == DENEB_HISTORY_INVALID_BUFFER);
-        assert(out[n] == 'x' && (!n || !out[0]));
+        EXPECT_RESULT(deneb_print_history_read_default_array_or_empty(out, n), DENEB_HISTORY_INVALID_BUFFER,
+            out[n] == 'x' && (!n || !out[0]));
     }
-    assert(!deneb_print_history_read_default_array_or_empty(out, sizeof("[]")));
-    assert(!strcmp(out, "[]") && out[sizeof("[]")] == 'x');
+    EXPECT_RESULT(deneb_print_history_read_default_array_or_empty(out, sizeof("[]")), 0,
+        !strcmp(out, "[]") && out[sizeof("[]")] == 'x');
     /* The process stopped after quarantining the old file. Neither
      * that file nor the unpublished replacement may be consumed. */
     assert(!READ_HISTORY(out));
@@ -243,14 +243,12 @@ OBSERVE_IO(int, fsync, (int fd), (fd), rc,
     FAIL_SYSCALL_WHEN(fail_sync && !--fail_sync, EIO),
     SAMPLE_WHEN(!rc && fail_stage_stat && !fail_at_creation, failed_stage, fd))
 
-static int store_upload(int version)
-{
+FIXTURE_MEASUREMENT(int store_upload(int version),
     char guid[64];
-    int saved = 0;
-    int rc = deneb_material_catalog_store_uploaded_file("upload", TEXT_BUFFER(guid), &saved);
-    assert(fixture_missing("upload") && !readers);
-    return FIXTURE_REPLY(rc < 0 || (saved == version && !strcmp(guid, GUID)), rc);
-}
+    int saved = 0,
+    FIXTURE_RESULT(int rc, deneb_material_catalog_store_uploaded_file("upload", TEXT_BUFFER(guid), &saved),
+        fixture_missing("upload") && !readers),
+    FIXTURE_REPLY(rc < 0 || (saved == version && !strcmp(guid, GUID)), rc))
 
 FIXTURE_READING(int save_profile(int version),
     put_format("upload", "wx", "<GUID>" GUID "</GUID><version>%d</version>", version),
@@ -258,18 +256,15 @@ FIXTURE_READING(int save_profile(int version),
 
 /* Cura leaves out what the printer names here, so it has to be exactly what
  * the touchscreen can select. */
-static void check_builtin_list(const char *body)
-{
-    size_t length = 1;
-    assert(*body == '[');
+FIXTURE_SEQUENCE(void check_builtin_list(const char *body), body && *body == '[',
+    size_t length = 1,
     for (size_t i = 0; i < DENEB_PRINT_PROFILE_BUILTIN_COUNT; ++i) {
         const deneb_print_profile_material_choice_t *choice = deneb_print_profile_material_choice(i);
         FIXTURE_MESSAGE(record, 128, n, "%s{\"guid\":\"%s\",\"version\":%d}",
                         i ? "," : "", choice->guid, choice->version);
         CHECK_THEN(!strncmp(body + length, record, n), length += n);
     }
-    assert(!strcmp(body + length, "]"));
-}
+    assert(!strcmp(body + length, "]")))
 
 static void catalog_response_tests(void)
 {
@@ -309,14 +304,13 @@ static void profile_label_tests(void)
 #define NAMES ",\"brand\":\"Sample\",\"type\":\"ABS\",\"color\":\"Blue\""
 #define LABELS_AT(celsius) NAMES ",\"print_temp\":" #celsius
 
-static void save_settings(const char *properties, const char *settings, const char *expected)
-{
+FIXTURE_SEQUENCE(void save_settings(const char *properties, const char *settings, const char *expected),
+    properties && settings && expected,
     EXPECT_AFTER(put_format("upload", "wx", "<?xml version='1.0'?><fdmmaterial><metadata><name><brand>Sample</brand>"
                                "<material>ABS</material><color>Blue</color></name><GUID>" GUID "</GUID>"
                                "<version>2</version></metadata><properties>%s</properties>"
-                               "<settings>%s</settings></fdmmaterial>", properties, settings), !store_upload(2));
-    check_file(RECORD, fixture_text(256, "{\"guid\":\"" GUID "\",\"version\":2%s}", expected));
-}
+                               "<settings>%s</settings></fdmmaterial>", properties, settings), !store_upload(2)),
+    check_file(RECORD, fixture_text(256, "{\"guid\":\"" GUID "\",\"version\":2%s}", expected)))
 
 #define TEMP(value) "<setting key=\"print temperature\">" value "</setting>"
 #define FOR_PRINTER(settings) "<machine>" \

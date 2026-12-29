@@ -18,12 +18,9 @@ int deneb_ssh_running(void) { return 0; }
 bool deneb_ssh_set(bool enabled) { (void)enabled; return true; }
 int deneb_web_pages_enabled(void) { return pages; }
 static atomic_bool switch_fails;
-bool deneb_web_pages_set(bool enabled)
-{
-    if (switch_fails)
-        return false;
-    DRIVE_VALUE(pages, enabled, return true);
-}
+GUARDED_STUB(bool, deneb_web_pages_set, (bool enabled),
+    STEP_WHEN(switch_fails, return false),
+    CHECK_SAMPLE(pages, enabled, "web pages"), return true)
 STUB_RESPONSE(deneb_sd_state_t, deneb_sd_inspect, (deneb_sd_info_t *info STUB_UNUSED, bool enroll STUB_UNUSED),
     DENEB_SD_MISSING)
 bool deneb_sd_format_plan(deneb_sd_layout_t *layout) { (void)layout; return false; }
@@ -35,10 +32,8 @@ static atomic_int hold;
 INTERCEPT_CALL(ssize_t, getrandom, (void *buffer, size_t size, unsigned flags), (buffer, size, flags),
     pause_if_requested(&hold))
 
-static void tick(void)
-{
-    tick_after_worker(1000, 1, 251);
-}
+FIXTURE_ACTION(void tick(void), lv_display_get_default(),
+    tick_after_worker(1000, 1, 251))
 
 /* The code on the display, visible or not. An empty string if none is left. */
 static bool find_code(lv_obj_t *parent, char code[17])
@@ -67,9 +62,8 @@ FIXTURE_MEASUREMENT(lv_obj_t *button(const char *key),
 FIXTURE_ACTION(void tap(const char *key), key, tap_enabled(button(key)))
 
 /* Nothing on the page may be cut off or cover the line below it. */
-static void check_layout(void)
-{
-    WITH_WIDGET(page, front_page(), card, 0);
+FIXTURE_SEQUENCE(void check_layout(void), lv_display_get_default(),
+    WITH_WIDGET(page, front_page(), card, 0),
     EXPECT_AFTER(lv_obj_update_layout(page), lv_obj_get_scroll_bottom(page) <= 0 && lv_obj_get_scroll_bottom(card) <= 0);
     int32_t below = UI_HEADER_H;
     for (int i = 0; i < (int)lv_obj_get_child_count(card); i++) {
@@ -78,8 +72,7 @@ static void check_layout(void)
             continue;
         below = panel_bounds(label, below).y2 + 1;
     }
-    panel_bounds(button("pair.new"), below);
-}
+    panel_bounds(button("pair.new"), below))
 
 enum code_request { OPEN_PAIRING, NEW_CODE };
 
@@ -97,25 +90,21 @@ static void request_code(enum code_request request, char code[17])
 }
 
 /* The button waits for the switch and then follows its result. */
-static void switch_pages(const char *shown, bool works)
-{
-    char *text = fixture_text(64, "%s    %s", locale_get("admin.web_ui"), locale_get(shown));
+FIXTURE_SEQUENCE(void switch_pages(const char *shown, bool works), shown,
+    char *text = fixture_text(64, "%s    %s", locale_get("admin.web_ui"), locale_get(shown)),
     lv_obj_t *web = visible_button(text);
     EXPECT_CLICK_WITH(web, switch_fails, !works, lv_obj_is_disabled(button("admin.pair")));
     STEP_WHILE(2000, lv_obj_is_disabled(web), tick());
-    EXPECT_FLAG(lv_obj_is_disabled(web), false, lv_obj_is_disabled(button("admin.pair")) == !pages);
-}
+    EXPECT_FLAG(lv_obj_is_disabled(web), false, lv_obj_is_disabled(button("admin.pair")) == !pages))
 
 FIXTURE_READING(bool valid_for(const char *time),
     FIXTURE_OUTPUT(char text[96], !locale_format_s(text, sizeof(text), "pair.valid_fmt", time)),
     visible_label(text) != NULL)
 
-static void check_ended(void)
-{
-    char code[17];
+FIXTURE_SEQUENCE(void check_ended(void), showing("admin.pair"),
+    char code[17],
     EXPECT_SCREEN(tick(), !find_code(lv_screen_active(), code));
-    CHECK_THEN(shows_key("pair.ended") && !shows_key("pair.hint"), check_layout());
-}
+    CHECK_THEN(shows_key("pair.ended") && !shows_key("pair.hint"), check_layout()))
 
 static lv_obj_t *cover_create(void) { return ui_create_screen(0, 0, false); }
 static const screen_ops_t cover = {.name = "notice.title", .create = cover_create};

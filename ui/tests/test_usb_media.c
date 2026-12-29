@@ -285,16 +285,12 @@ static pid_t pause_lookup(void)
 }
 
 /* The answer to a late request has arrived, or its helper has gone. */
-static void await_reply(short events)
-{
-    struct pollfd reply = {.fd = identity_fd, .events = POLLIN};
-    assert(poll(&reply, 1, 5000) == 1 && (reply.revents & events));
-}
+FIXTURE_ACTION(void await_reply(short events), identity_fd >= 0 && events,
+    FIXTURE_OUTPUT(struct pollfd reply = ((struct pollfd){.fd = identity_fd, .events = POLLIN}),
+                   poll(&reply, 1, 5000) == 1 && (reply.revents & events)))
 
-static void set_replacement(bool replaced)
-{
-    EXPECT_BRANCH(replaced, !close(open("replacement", O_CREAT | O_EXCL | O_WRONLY, 0600)), !unlink("replacement"));
-}
+FIXTURE_ACTION(void set_replacement(bool replaced), identity_pid > 0,
+    EXPECT_BRANCH(replaced, !close(open("replacement", O_CREAT | O_EXCL | O_WRONLY, 0600)), !unlink("replacement")))
 
 /* Make the helper take this long over every reply. */
 FIXTURE_SEQUENCE(void set_reply_delay(unsigned delay_ms), delay_ms,
@@ -333,21 +329,24 @@ FIXTURE_ACTION(void resume_identity_reader(pid_t pid), pid > 0,
 FIXTURE_ACTION(void expect_same_reader(pid_t pid, unsigned long long expected), pid > 0,
     EXPECT_AFTER(expect_identity(expected), identity_pid == pid))
 
+/* Pending identity checks must clear a previously valid disk number. */
+FIXTURE_ACTION(void expect_pending(unsigned long long *current), current,
+    DRIVE_VALUE(*current, 100, EXPECT_RESULT(usb_media_lookup(current), USB_LOOKUP_PENDING, !*current)))
+
 FIXTURE_SEQUENCE(void await_delayed_reply(unsigned long long *current), current,
     set_reply_delay(30),
-    EXPECT_AFTER(*current = 100, usb_media_lookup(current) == USB_LOOKUP_PENDING && !*current);
+    expect_pending(current);
     await_reply(POLLIN))
 
 /* A screen change or a fresh tap can race a reply from the old stick. */
-static void restart_before_reply(pid_t pid, unsigned long long *current, void (*restart)(void))
-{
-    pause_lookup();
+FIXTURE_SEQUENCE(void restart_before_reply(pid_t pid, unsigned long long *current, void (*restart)(void)),
+    pid > 0 && current && restart,
+    pause_lookup(),
     set_replacement(true);
     restart();
-    EXPECT_AFTER(*current = 100, usb_media_lookup(current) == USB_LOOKUP_PENDING && !*current);
+    expect_pending(current);
     resume_identity_reader(pid);
-    expect_same_reader(pid, 101);
-}
+    expect_same_reader(pid, 101))
 
 static void check_identity_timeout(void)
 {
@@ -363,7 +362,7 @@ static void check_identity_timeout(void)
     pid_t pid = identity_pid;
     for (int i = 0; i < 30; ++i) {
         usleep(10000);
-        EXPECT_AFTER(current = 100, usb_media_lookup(&current) == USB_LOOKUP_PENDING && !current);
+        expect_pending(&current);
         assert(identity_pid == pid && !retired_identity && identity_fd >= 0);
     }
     assert(!waitpid(pid, NULL, WNOHANG) && !unlink("cold-start"));
@@ -507,14 +506,12 @@ static void fresh_child(enum drive_fault change)
 
 /* Replacing the disk during mount creates a descriptor that must be
  * released. Earlier failures must never acquire one. */
-static void expect_released(unsigned fds, bool mounted)
-{
+FIXTURE_SEQUENCE(void expect_released(unsigned fds, bool mounted), fds > 0,
     if (mounted)
-        EXPECT_AFTER(errno = 0, volume_fd >= 0 && fcntl(volume_fd, F_GETFD) == -1 && errno == EBADF);
+        EXPECT_AFTER(errno = 0, volume_fd >= 0 && fcntl(volume_fd, F_GETFD) == -1 && errno == EBADF),
     else
         assert(volume_fd == -1);
-    assert(open_fds() == fds);
-}
+    assert(open_fds() == fds))
 
 FIXTURE_ACTION(void expect_unmounted(unsigned fds, bool mounted), fds > 0,
     EXPECT_AFTER(expect_released(fds, mounted), !scan_mount && !scan_disk && import_volume == -1))

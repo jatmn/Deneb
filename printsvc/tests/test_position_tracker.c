@@ -45,9 +45,9 @@ static struct {
 FIXTURE_PROBE(int pick(int n), (int)(fixture_sample() * n))
 
 /* plan_buffer_line(): makes up for whatever a skipped arc left out. */
-static void model_line(const float to[], bool arc, const float *first_target)
-{
-    double from = m.real[Z], fed = ((double)to[E] - m.planned[E]) * m.flow / 100;
+FIXTURE_SEQUENCE(void model_line(const float to[], bool arc, const float *first_target), to && (!first_target || arc),
+    double from = m.real[Z],
+    double fed = ((double)to[E] - m.planned[E]) * m.flow / 100;
     bool path = arc;
     for (int i = X; i <= Z; i++) {
         path |= to[i] != m.planned[i] || m.near[i];
@@ -69,8 +69,7 @@ static void model_line(const float to[], bool arc, const float *first_target)
     if (first_target)
         seen.hidden += to[E] > m.planned[E] + 0.1f && to[E] > first_target[E] + 0.1f;
     memcpy(m.planned, to, sizeof(m.planned));
-    memset(m.near, 0, sizeof(m.near));
-}
+    memset(m.near, 0, sizeof(m.near)))
 
 FIXTURE_PROBE(bool moves_relative(int axis), m.relative || (axis == E && m.relative_e))
 
@@ -91,9 +90,9 @@ static bool close_call(const char *line, const float from[], const float to[], b
     return rise < 0.003 && (radius > 0 ? length > -doubt && length < 0.001 + doubt : rise > 0.0004);
 }
 
-static void model_move(const char *line)
-{
-    bool known = true, close_lines = false;
+FIXTURE_SEQUENCE(void model_move(const char *line), line && *line,
+    bool known = true,
+    bool close_lines = false;
     bool left_out = m.at[E] != m.planned[E] || m.near[E];
     connect_move_t move = read_move(line, m.at, m.relative, m.relative_e);
     const float *to = move.to;
@@ -122,14 +121,12 @@ static void model_move(const char *line)
     plan_path(m.at, to, move.lines, move.arc, model_line);
     m.vague |= unsure;
     if (near)
-        memcpy(m.near, unsettled, sizeof(unsettled));
-}
+        memcpy(m.near, unsettled, sizeof(unsettled)))
 
 /* plan_set_position(): the reported position becomes the planner's own. */
 static void model_accept(void)
 {
-    for (int i = X; i <= Z; i++)
-        SAMPLE_WHEN(m.planned[i] != m.at[i] || m.near[i], m.sound[i], false);
+    RUN_SLICE(int, i, m.sound, X, Z + 1, SAMPLE_WHEN(m.planned[i] != m.at[i] || m.near[i], m.sound[i], false));
     memcpy(m.planned, m.at, sizeof(m.planned));
     memset(m.near, 0, sizeof(m.near));
 }
@@ -193,9 +190,8 @@ FIXTURE_SEQUENCE(void model_flow(const char *line), line && *line == 'M',
     m.told_flow |= strchr(line, 'S') != NULL;
     m.flow = (int)value)
 
-static void model_run(const char *line)
-{
-    int code = atoi(line + 1);
+FIXTURE_SEQUENCE(void model_run(const char *line), line && *line,
+    int code = atoi(line + 1),
     if (*line == 'G' && code <= 3)
         model_move(line);
     else if (*line == 'G' && (code == 90 || code == 91))
@@ -211,24 +207,20 @@ static void model_run(const char *line)
                 commands[i].apply(line);
                 break;
             }
-    }
-}
+    })
 
 static char program[640][96];
 static int lines;
 
-static bool complain(const char *what)
-{
-    fprintf(stderr, "%s\n", what);
-    for (int i = 0; i < lines; i++)
-        fprintf(stderr, "  %s\n", program[i]);
+FIXTURE_MEASUREMENT(bool complain(const char *what),
+    fprintf(stderr, "%s\n", what),
+    RUN_SLICE(int, i, program, 0, lines, fprintf(stderr, "  %s\n", program[i]));
     fprintf(stderr, "  reported %g %g %g %g, starts at %g %g %g %g, really %g %g %g\n",
             m.at[X], m.at[Y], m.at[Z], m.at[E], m.planned[X], m.planned[Y], m.planned[Z],
             m.planned[E], m.real[X], m.real[Y], m.real[Z]);
     fprintf(stderr, "  printed up to %g, may count %g, tracker %g\n", m.printed, m.counted,
-            t.highest);
-    return false;
-}
+            t.highest),
+    false)
 
 /* Run one line through both and compare them in both directions. */
 static bool run(const char *line)
@@ -289,11 +281,10 @@ FIXTURE_SEQUENCE(void prepare_tracker(const char *offset, bool height), !strncmp
     t = (deneb_position_tracker_t){0},
     deneb_position_tracker_start_job(&t);
     size_t count = sizeof(prepare) / sizeof(*prepare) - (height ? 0 : 1);
-    for (size_t p = 0; p < count; p++) {
+    RUN_SLICE(size_t, p, prepare, 0, count, {
         const char *line = p == 1 ? offset : prepare[p];
-        if (line)
-            deneb_position_tracker_sent(&t, line);
-    })
+        STEP_WHEN(line, deneb_position_tracker_sent(&t, line));
+    }))
 
 /* A place on the bed, or how far it is from here. */
 static const double high[] = {223, 220, 205};
@@ -303,10 +294,9 @@ FIXTURE_READING(double place(int axis),
 
 #define PICK_LINE(lines) lines[pick(sizeof(lines) / sizeof(*(lines)))]
 
-static void move_axes(int code, unsigned axes, bool fine)
-{
+FIXTURE_SEQUENCE(void move_axes(int code, unsigned axes, bool fine), code >= 0 && code <= 3 && axes < 16,
+    FIXTURE_MESSAGE(line, 96, used, "G%d", code),
     static const char *const centers[] = {"", " R10", " I10", " J-10", " I3 J4", " I0 J0"};
-    FIXTURE_MESSAGE(line, 96, used, "G%d", code);
     static const double feed[] = {-6.5, -2, 0, 0.5, 1, 2, 6.5};
     for (int i = X; i <= E; i++) {
         double value = i == E ? feed[pick(7)] + (m.relative || m.relative_e ? 0 : m.at[E]) :
@@ -320,8 +310,7 @@ static void move_axes(int code, unsigned axes, bool fine)
     }
     if (code >= 2)
         checked_text(line + used, sizeof(line) - used, "%s", PICK_LINE(centers));
-    run(line);
-}
+    run(line))
 
 static void random_command(void)
 {
@@ -453,9 +442,7 @@ static void test_random_programs(void)
     memset(&seen, 0, sizeof(seen));
     for (int n = 0; n < 50000; n++) {
         begin(pick(2));
-        for (size_t p = 0; p < sizeof(prepare) / sizeof(*prepare); p++)
-            if (n % 4 || pick(4))
-                run(prepare[p]);
+        RUN_TABLE(p, prepare, STEP_WHEN(n % 4 || pick(4), run(prepare[p])));
         for (int i = 0; i < 40; i++) {
             if (!pick(80)) {
                 run_prime((size_t)pick(4));
@@ -477,22 +464,20 @@ static void test_random_programs(void)
 
 /* Whether Pause trusts the position after an arc from X105 Y100 Z1, and after
  * one more command and a move. Never where the published formula skips it. */
-static void check_arc(const char *line, bool runs, const char *then, bool recovers)
-{
-    char arc[64]; /* always with filament, to tell a full circle from nothing */
+FIXTURE_SEQUENCE(void check_arc(const char *line, bool runs, const char *then, bool recovers), line && *line,
+    /* Always with filament, to tell a full circle from nothing. */
+    char arc[64],
     static const float from[] = {105, 100, 1, 0};
     float to[4];
     fixture_format(arc, "%s%s", line, strchr(line, 'E') ? "" : " E1");
     prepare_tracker(prepare[1], true);
     deneb_position_tracker_sent(&t, "G0 X105 Y100");
     deneb_position_tracker_sent(&t, arc);
-    for (int i = X; i <= E; i++)
-        to[i] = word_or(arc, "XYZE"[i], from[i]);
+    RUN_SLICE(int, i, to, X, E + 1, to[i] = word_or(arc, "XYZE"[i], from[i]));
     EXPECT_FLAG(!runs || arc_lines(arc, from, to), true, deneb_position_tracker_trusted(&t) == runs);
     if (then)
         deneb_position_tracker_sent(&t, then);
-    EXPECT_AFTER(deneb_position_tracker_sent(&t, "G0 X100 Y100 Z2"), deneb_position_tracker_trusted(&t) == recovers);
-}
+    EXPECT_AFTER(deneb_position_tracker_sent(&t, "G0 X100 Y100 Z2"), deneb_position_tracker_trusted(&t) == recovers))
 
 /* Every way in which the controller comes to the length of an arc. */
 static void test_arcs(void)

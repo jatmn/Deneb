@@ -352,7 +352,8 @@ function waitForStatus(clients, reason, ready) {
     }));
 }
 
-async function assertResponsive(port, clients, advanceStatus, phase) {
+async function assertResponsive(port, clients, advanceStatus, phase, reason, ready) {
+    if (reason !== undefined) await withinDeadline(reason, ready);
     const before = clients.map((client) => client.events);
     const expected = advanceStatus();
     const freshEvents = waitForStatus(clients, 'Four fresh SSE updates exceeded the deadline ' + phase,
@@ -446,7 +447,8 @@ async function testProxy({root, temp, spool, pendingJob, storedJob, apiSocket, s
 
         const streams = token => Array.from({ length: SSE_CLIENTS }, () => liveStatus(port, token));
         let clients = streams();
-        const responsive = phase => assertResponsive(port, clients, advanceStatus, phase);
+        const responsive = (phase, reason, ready = uploadedBodyExists) =>
+            assertResponsive(port, clients, advanceStatus, phase, reason, ready);
         await waitForStatus(clients, 'Four SSE streams did not deliver initial status and ping through lighttpd',
             client => client.events === 1 && client.lastEvent === 'data: {"status":"idle","connected":true}' && client.ping);
         const active = [api.pid, proxy.pid].map(countDescriptors);
@@ -476,8 +478,7 @@ async function testProxy({root, temp, spool, pendingJob, storedJob, apiSocket, s
         const part = filename => multipartUpload(archive, filename);
         const upload = (name, options) => startUpload(port, part(name), options);
         const interrupted = upload('interrupted.ufp');
-        await withinDeadline('Partial multipart data did not reach the API', uploadedBodyExists);
-        await responsive('during incomplete upload');
+        await responsive('during incomplete upload', 'Partial multipart data did not reach the API');
         expectUpload(await upload('over-budget.ufp', {declaredLength: 50 * 1024 * 1024}).finish(), 500, 'Upload failed');
         interrupted.cancel();
 
@@ -537,8 +538,7 @@ async function testProxy({root, temp, spool, pendingJob, storedJob, apiSocket, s
 
         const completed = part('completed.ufp');
         const complete = startUpload(port, completed);
-        await withinDeadline('Second partial upload did not reach the API', uploadedBodyExists);
-        await responsive('during the subsequent upload');
+        await responsive('during the subsequent upload', 'Second partial upload did not reach the API');
         armExtraction();
         const completing = complete.finish();
         await blockedExtractor();
@@ -606,8 +606,7 @@ async function testProxy({root, temp, spool, pendingJob, storedJob, apiSocket, s
         const login = startSocketPost(apiSocket, '/api/v1/deneb/auth',
             'application/json; boundary=' + boundary,
             Buffer.from(loginBody.slice(0, 5)), Buffer.from(loginBody.slice(5)));
-        await withinDeadline('JSON login did not enter the spooled POST path', uploadedBodyExists);
-        await responsive('during the spooled JSON login');
+        await responsive('during the spooled JSON login', 'JSON login did not enter the spooled POST path');
         function sessionToken(reply) {
             expectStatusLine(reply, /^HTTP\/1\.1 200 OK\r\n/);
             const { token } = JSON.parse(reply.slice(reply.indexOf('\r\n\r\n') + 4));
@@ -625,9 +624,8 @@ async function testProxy({root, temp, spool, pendingJob, storedJob, apiSocket, s
             authorizedUpload(['Bearer invalid', bearer]),
             ...Array.from({ length: 6 }, () => authorizedUpload([bearer]))
         ];
-        await withinDeadline('Eight partial uploads did not reach the API', () =>
-            receiveBodies(api.pid).length === 8);
-        await responsive('with eight pending multipart uploads');
+        await responsive('with eight pending multipart uploads', 'Eight partial uploads did not reach the API',
+            () => receiveBodies(api.pid).length === 8);
         expectQueued(await uploads[0].finish());
         const rejected = expectStatusLine(await uploads[1].finish(), /^HTTP\/1\.1 401 Unauthorized\r\n/);
         for (const upload of uploads.slice(2)) upload.cancel();
@@ -678,9 +676,8 @@ async function testProxy({root, temp, spool, pendingJob, storedJob, apiSocket, s
         const stalled = await pausedLocale(apiSocket, 0);
         const idle = stagedRequest(apiSocket);
         const unfinished = stagedRequest(apiSocket, 'GET ' + STATUS_PATH + ' HTTP/1.1\r\n');
-        await withinDeadline('Stalled reader and two waiting requests did not connect', () =>
-            countDescriptors(api.pid) === active[0] + 3);
-        await responsive('with blocked API peers');
+        await responsive('with blocked API peers', 'Stalled reader and two waiting requests did not connect',
+            () => countDescriptors(api.pid) === active[0] + 3);
         await withinDeadline('HTTP wait deadlines did not release all three API sockets', () =>
             countDescriptors(api.pid) === active[0], 5000);
         assert.deepEqual(await Promise.all([idle.result, unfinished.result]), ['', '']);

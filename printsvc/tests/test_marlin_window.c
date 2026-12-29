@@ -18,17 +18,15 @@ FIXTURE_SEQUENCE(void expect(deneb_marlin_window_t *w, deneb_probe_t probe, cons
     expect(&(window), probe, expected); \
 } while (0)
 
-static deneb_marlin_window_t full_window(void)
-{
-    deneb_marlin_window_t w = deneb_marlin_window_begin(1);
+FIXTURE_MEASUREMENT(deneb_marlin_window_t full_window(void),
+    deneb_marlin_window_t w = deneb_marlin_window_begin(1),
     expect(&w, DENEB_PROBE_M115, "N1 M115*39\n");
     EXPECT_AFTER_REPLIES(w, DENEB_PROBE_M114, "", "FIRMWARE_NAME:Marlin", "echo:busy: processing",
                          "ok", "ok P15 B3", "ok N1 P4", "ok N2 P15 B3");
     EXPECT_AFTER_REPLIES(w, DENEB_PROBE_M114, "N2 M114*37\n", "ok N1 P15 B3\n");
     expect(&w, DENEB_PROBE_M115, "N3 M115*37\n");
-    EXPECT_AFTER(expect(&w, DENEB_PROBE_M114, ""), w.count == 2);
-    return w;
-}
+    EXPECT_AFTER(expect(&w, DENEB_PROBE_M114, ""), w.count == 2),
+    w)
 
 static void backpressure(void)
 {

@@ -55,6 +55,10 @@ function expectTranslation(result, field, app, key) {
     assert.equal(field.textContent, app.i18n.t(key), key);
     return result;
 }
+function openWithStatus(page, status) {
+    ui.currentPage = page;
+    ui.updateStatus(status);
+}
 function checkStatus(status, ...check) {
     expectNow(() => ui.updateStatus(status), ...check);
 }
@@ -310,8 +314,7 @@ for (const [name, source] of catalogs) {
     const draft = fields['motion-step-input'] = {value: '51', getAttribute: () => null};
     context.document.activeElement = draft;
     context.Deneb.motion = {currentStep: () => 10};
-    ui.currentPage = 'control';
-    ui.updateStatus(idle);
+    openWithStatus('control', idle);
     checkStatus({...idle, manual_action_allowed: false}, () => draft.value, '51');
     assert.equal(distance.textContent, '10');
     assert.equal(button['aria-pressed'], 'true');
@@ -470,8 +473,7 @@ function renderHistory(data) {
     return fields['jobs-history'];
 }
 function checkHistory(data, count, messages) {
-    const rows = renderHistory(data).childNodes;
-    assert.equal(rows.length, count);
+    const rows = expectFields(renderHistory(data).childNodes, {length: count});
     for (const [index, key] of Object.entries(messages))
         assert.equal(rows[index].getAttribute('data-i18n'), 'web.jobs.' + key);
 }
@@ -649,8 +651,7 @@ async function checkRecovery(app) {
     const cancelledResult = fields['cancel-result'] = element();
     fields['cancel-notice'] = {hidden: true};
     addFields(['cancel-dismiss', 'abort-print-btn']);
-    ui.currentPage = 'control';
-    ui.updateStatus({...idle, plate_waiting: true});
+    openWithStatus('control', {...idle, plate_waiting: true});
     expectList(() => app.jog('X', 1), () => commands, [], 'dispatch must recheck removal even if a button was enabled');
     ui.updateStatus(stale);
     app.setNozzle();
@@ -751,8 +752,7 @@ async function checkRecovery(app) {
         await app.cmd('resume');
         ui.currentPage = 'settings';
         for (const frame of frames) app.liveStatus(frame);
-        ui.currentPage = 'control';
-        ui.updateStatus(ui.lastStatus);
+        openWithStatus('control', ui.lastStatus);
         return feedback.textContent;
     };
     assert.equal(await away(stale, run), app.i18n.t('web.control.resume_unknown'), 'reconnect to the same run');
@@ -781,8 +781,8 @@ async function checkRecovery(app) {
         stops.push({method, path, action, signal});
         return signal;
     }, 'deadline');
-    const aborting = app.cmdAbort();
-    assert.ok(fields['abort-print-btn'].disabled && fields['pause-print-btn'].disabled);
+    const aborting = expectNow(() => app.cmdAbort(),
+        () => fields['abort-print-btn'].disabled && fields['pause-print-btn'].disabled);
     ui.currentPage = 'status';
     checkStatus(running, () => fields['abort-print-btn'].disabled);
     app.cmdAbort();
@@ -805,8 +805,8 @@ async function checkRecovery(app) {
     app.api.request = async () => ({message: 'OK'});
     await app.cmdAbort();
     expire();
-    ui.updateStatus({...starting, native_stop_allowed: true});
-    assert.equal(cancelledResult.textContent, app.i18n.t('web.control.cancel_accepted'));
+    expectTranslation(ui.updateStatus({...starting, native_stop_allowed: true}), cancelledResult, app,
+        'web.control.cancel_accepted');
     assert.equal(fields['abort-print-btn'].disabled, false);
     ui.currentPage = 'control';
     Object.assign(context, nativeTimers);
@@ -995,8 +995,7 @@ async function checkRecovery(app) {
     }
     ui.setTrustedStaticHtml = render;
 
-    ui.currentPage = 'jobs';
-    ui.updateStatus(running);
+    openWithStatus('jobs', running);
     app.api.get = delayedRequest();
     app.loadJobs();
     ui.updateStatus(stale);
@@ -1471,8 +1470,8 @@ async function sdFormat(app, enable) {
 
     answer = true;
     requests.length = 0;
-    await app.formatCard();
-    assert.deepEqual(requests.map(r => r[0]), ['/deneb/admin/format', 'confirm', '/deneb/admin/format']);
+    expectSequence(await app.formatCard(), () => requests.map(r => r[0]),
+        ['/deneb/admin/format', 'confirm', '/deneb/admin/format']);
     assert.equal(requests[2][1], reply.confirm);
     assert.equal(result.textContent, app.i18n.t('web.sd.done'));
     assert.equal(button.disabled, false);
@@ -1679,8 +1678,7 @@ async function language() {
     app.api = {put: async () => ({accepted: true})};
     app.loadJobs = () => { ui.conflictChoices = {}; };
     context.confirm = () => true;
-    ui.currentPage = 'jobs';
-    ui.updateStatus(idle);
+    openWithStatus('jobs', idle);
     i18n.strings = {};
     ui.updateJobsPage({pending: [conflict], conflict_id: 'c'.repeat(64),
         history: [{state: 'error'}, {name: 'part.gcode', state: 'queued', finished_at: ended}]});
@@ -1907,8 +1905,7 @@ runChecks(async function jobsLogin() {
     password.value = 'test';
     app.signIn();
     elapsed = 14200;
-    tick();
-    assert.match(wait.textContent, /\b1\b/);
+    expectMatch(tick(), () => wait.textContent, /\b1\b/);
     assert.deepEqual(notices, ['web.login.paused'], 'ticks stay out of the live region');
     elapsed = 15000;
     expectNow(() => tick(), () => submit.disabled, false);
@@ -1997,8 +1994,8 @@ runChecks(async function jobsLogin() {
             return answer(200, {auth_enabled: enabled});
         };
         const count = errors.length;
-        await app.setup(true);
-        assert.deepEqual(requests, [['POST', '/api/v1/deneb/setup'], ['GET', '/api/v1/deneb/config']]);
+        expectSequence(await app.setup(true), () => requests,
+            [['POST', '/api/v1/deneb/setup'], ['GET', '/api/v1/deneb/config']]);
         assert.equal(location.hash, destination);
         assert.deepEqual(errors.slice(count), ['Save unconfirmed']);
         assert.equal(elements['pair-code'].value, '');
@@ -2047,7 +2044,7 @@ runChecks(async function passwordMessages() {
     const app = loadScripts(client, 'i18n', 'api', 'ui', 'app');
     const next = {id: 'next', focus() { client.document.activeElement = next; }};
     const press = control => { app.ui.newError = false; app.ui.clearError(control); };
-    const clear = () => { press(next); assert.deepEqual(shown(), []); };
+    const clear = () => expectList(() => press(next), shown, []);
     const accepted = () => answer(200, {token: 'fixture', expires: Date.now() / 1000 + 600});
     const text = (lang, key) => catalog(lang)[key];
     // The page templates own the elements and their live regions.
