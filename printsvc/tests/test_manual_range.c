@@ -270,8 +270,7 @@ static void test_position_lost(void)
     CHECK_HOMING(command("GCODE<[\"M84 Z\"]") == 0 && jog('X', 1) == HOMES && jog('Y', -1) == 0, "G28 Z");
     assert(command("GCODE<[\"M18 X\"]") == 0 && jog('Z', -1) == 0 && jog('X', 1) == HOMES);
     /* This releases the feeder alone. */
-    from = f.count;
-    assert(macro("M84 E\n") == 0 && macro("M18 E0\n") == 0);
+    DRIVE_VALUE(from, f.count, assert(macro("M84 E\n") == 0 && macro("M18 E0\n") == 0));
     assert(jog('X', 1) == 0 && jog('Z', -1) == 0);
     NOT_HOMED(from);
     /* A command that this service does not know. */
@@ -297,8 +296,7 @@ static void test_position_lost(void)
     CHECK_HOMING(jog('Z', -1) == HOMES, "G28 Z");
 
     /* A controller that started again refuses the next number. */
-    from = f.count;
-    assert(jog('Z', -1) == 0);
+    DRIVE_VALUE(from, f.count, assert(jog('Z', -1) == 0));
     DRIVE_VALUE(f.next, 99, run(500));
     NOT_HOMED(from);
     EXPECT_RESULT(jog('Z', -1), HOMES, jog('Z', -1) == 0);
@@ -307,8 +305,7 @@ static void test_position_lost(void)
 
     /* A job ends with the motors released. */
     job("G28\nG1 X10 Y10 Z5 F6000\n");
-    from = f.count;
-    svc.status.plate_id = 42; /* the finished part is still on the plate */
+    SAMPLE_INPUTS(from, f.count, svc.status.plate_id, 42); /* the finished part is still on the plate */
     EXPECT_FLAG(jog('Z', -1) == REFUSED && jog('X', 1) == REFUSED, true, f.count == from);
     EXPECT_AFTER(svc.status.plate_id = 0, jog('Z', -1) == HOMES);
     HOMED(from, "G28 Z");
@@ -472,8 +469,7 @@ static void test_random_requests(void)
         } else if (chance < 0.2) {
             /* As a print or a Stop leaves the controller. */
             deneb_gcode_control_position_lost(&svc);
-            f.relative = fixture_sample() < 0.5;
-            f.offset[2] = fixture_sample() * 20 - 10;
+            SAMPLE_FIELDS(f, relative, fixture_sample() < 0.5, offset[2], fixture_sample() * 20 - 10);
         }
         if (chance < 0.2)
             want = (place_t){0};
@@ -579,8 +575,7 @@ static uint64_t level(unsigned step, uint64_t previous)
     char frame[192] = "MACRO<";
     assert(!deneb_buildplate_level_payload(step, previous, deneb_manual_request_now(),
                                            frame + 6, sizeof(frame) - 6));
-    fake_now_ms++;
-    return command(frame) == 0 ? svc.status.manual_id : 0;
+    AFTER_DELAY(fake_now_ms, 1, return command(frame) == 0 ? svc.status.manual_id : 0);
 }
 
 /* The wizard homes by itself, and its first step only. */

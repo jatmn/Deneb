@@ -127,8 +127,7 @@ static unsigned syncs, moves, detaches;
 static int mock_umount2(const char *target, int flags)
 {
     assert(!strcmp(target, "/mnt/sda1") && flags == (MNT_DETACH | UMOUNT_NOFOLLOW));
-    ++detaches;
-    return 0;
+    COUNT_EVENT(detaches, return 0);
 }
 static int mock_open(const char *path, int flags)
 {
@@ -161,13 +160,11 @@ static int mock_ioctl(int fd, unsigned long request, void *out)
 {
     if (request == FAT_IOCTL_GET_ATTRIBUTES) {
         FAIL_SYSCALL_WHEN(fail_attributes || !on_usb(fd), fail_attributes ? EIO : ENOTTY);
-        *(__u32 *)out = fat_attributes;
-        return 0;
+        DRIVE_VALUE(*(__u32 *)out, fat_attributes, return 0);
     }
     assert(request == BLKGETDISKSEQ);
     FAIL_SYSCALL_WHEN(fd != partition_fd || !same_object(fd, partition_file), ENOTTY);
-    *(unsigned long long *)out = sequence;
-    return 0;
+    DRIVE_VALUE(*(unsigned long long *)out, sequence, return 0);
 }
 static long mock_syscall(long call, ...)
 {
@@ -230,8 +227,7 @@ static long mock_syscall(long call, ...)
         FIXTURE_RESULT(int fd, va_arg(args, int), publishing && readonly && fd == volume_fd && on_usb(fd));
         assert(!*va_arg(args, const char *) && va_arg(args, int) == AT_FDCWD);
         EXPECT_STRING(va_arg(args, const char *), "/mnt/sda1", va_arg(args, unsigned) == MOVE_MOUNT_F_EMPTY_PATH);
-        ++moves;
-        rc = fail_move ? -1 : 0;
+        COUNT_EVENT(moves, rc = fail_move ? -1 : 0);
     } else {
         assert(0 && "A scanner never attaches, flushes or unmounts a filesystem");
     }
@@ -503,8 +499,7 @@ static void check_identity_timeout(void)
     }
     /* Freeing either slot must allow a new lookup while the other stays held. */
     EXPECT_INPUT(held_pid, 0, expect_identity(100), retired_identity == second_pid && identity_pid != second_pid);
-    second_pid = 0;
-    assert(!close(open("absent", O_CREAT | O_EXCL | O_WRONLY, 0600)));
+    DRIVE_VALUE(second_pid, 0, assert(!close(open("absent", O_CREAT | O_EXCL | O_WRONLY, 0600))));
     EXPECT_AFTER(expect_identity(0), !retired_identity && !unlink("absent"));
 
     /* A second drive under an earlier letter is no change for a screen that
@@ -546,8 +541,7 @@ static void fresh_child(const char *table)
     scan_mount = scan_disk = 0;
     mount_table = table;
     sequence_text = "100\n";
-    sequence = 100;
-    volume_fd = -1;
+    SAMPLE_INPUTS(sequence, 100, volume_fd, -1);
     syncs = moves = 0;
     swap_disk = swap_at_sync = fail_create = fail_move = false;
 }
@@ -583,8 +577,7 @@ static void check_export(void)
     char *dir = fixture_dir("./export");
     char *name = fixture_text(64, "%s/" DENEB_DIAGNOSTICS_FILENAME, dir);
     alternate_mount = -1;
-    usb_file = checked_fd(open(dir, O_RDONLY | O_DIRECTORY));
-    writable = true;
+    SAMPLE_INPUTS(usb_file, checked_fd(open(dir, O_RDONLY | O_DIRECTORY)), writable, true);
     unsigned fds = open_fds();
 
     /* Writable, flushed while mounted, unmounted before the result. */
@@ -621,8 +614,7 @@ static void check_export(void)
         EXPECT_AFTER(fresh_child(ROOT), usb_media_write(bad_input) == DENEB_EXPORT_FAILED && volume_fd == -1);
     }
     /* The largest one that the formatter can return is written. */
-    longest[sizeof(longest) - 3] = '\n';
-    longest[sizeof(longest) - 2] = '\0';
+    SAMPLE_INPUTS(longest[sizeof(longest) - 3], '\n', longest[sizeof(longest) - 2], '\0');
     EXPECT_AFTER(fresh_child(ROOT), usb_media_write(longest) == DENEB_EXPORT_SAVED && !unlink(name));
     expect_released();
 
@@ -684,8 +676,7 @@ static void check_publish(void)
         second_disk = 0;
     }
     fresh_child(ROOT);
-    disk = 'a';
-    publishing = false;
+    SAMPLE_INPUTS(disk, 'a', publishing, false);
 
     /* Detaching never waits for the drive and always replaces the old name. */
     EXPECT_INPUT(detaches, 0, usb_media_unpublish(), detaches == 1);
@@ -781,8 +772,7 @@ static void check_import_failures(unsigned fds, struct text_reply *text,
 static unsigned open_import_tree(void)
 {
     usb_file = checked_fd(open(".", O_RDONLY | O_DIRECTORY));
-    import_tree = true;
-    return open_fds();
+    DRIVE_VALUE(import_tree, true, return open_fds());
 }
 
 static void check_text_import(void)
@@ -1092,8 +1082,7 @@ static void check_material_archives(void)
 int main(int argc, char **argv)
 {
     if (argc == 2 && !strcmp(argv[1], "--usb-identity")) {
-        identity_fixture = true;
-        disk = 'b';
+        SAMPLE_INPUTS(identity_fixture, true, disk, 'b');
         /* A cold start: the program is not ready to answer yet. */
         SLEEP_WHILE(!access("cold-start", F_OK), 1000);
         return usb_identity_child();
@@ -1106,16 +1095,14 @@ int main(int argc, char **argv)
     usb_file = checked_fd(open(".", O_RDONLY | O_DIRECTORY));
     if ((argc == 3 && !strcmp(argv[1], "--usb-export")) ||
         (argc == 2 && !strcmp(argv[1], "--usb-publish"))) {
-        writable = argc == 3;
-        publishing = !writable;
+        SAMPLE_INPUTS(writable, argc == 3, publishing, !writable);
         if (publishing && !access("stale-mount", F_OK))
             mount_table = MOUNTED;
         return writable ? usb_export_child(argv[2]) : usb_publish_child();
     }
     if ((argc == 3 && !strcmp(argv[1], "--usb-read")) ||
         (argc == 2 && !strcmp(argv[1], "--usb-materials"))) {
-        import_tree = true;
-        return argc == 3 ? usb_text_child(argv[2]) : usb_materials_child();
+        DRIVE_VALUE(import_tree, true, return argc == 3 ? usb_text_child(argv[2]) : usb_materials_child());
     }
     assert(argc == 1);
     char path[128];

@@ -13,8 +13,7 @@ static size_t catalog_peak, fail_size;
 WRAP_HOST_CALL(void *, realloc, void *old, size_t bytes)
 {
     if (bytes == fail_size && fail_size) {
-        fail_size = 0;
-        return NULL;
+        DRIVE_VALUE(fail_size, 0, return NULL);
     }
     SAMPLE_WHEN(bytes > catalog_peak, catalog_peak, bytes);
     return __real_realloc(old, bytes);
@@ -45,8 +44,7 @@ int deneb_sd_acquire_ready(deneb_sd_lease_t *lease)
     if (!card_ready)
         return DENEB_SD_LEASE_ABSENT;
     lease->volume = checked_fd(open(".", O_RDONLY | O_DIRECTORY));
-    ++leases;
-    return 0;
+    COUNT_EVENT(leases, return 0);
 }
 
 bool deneb_sd_lease_current(const deneb_sd_lease_t *lease)
@@ -404,8 +402,7 @@ static void test_material_save(const material_browser_t *b, const deneb_material
     EXPECT_AFTER(card_ready = false, browser_save(b, entry, selected, false) == MATERIAL_UNAVAILABLE && !leases);
     card_ready = maintenance = true;
     assert(browser_save(b, entry, selected, false) == MATERIAL_UNAVAILABLE && !leases);
-    maintenance = false;
-    fail_after_profile = true;
+    SAMPLE_INPUTS(maintenance, false, fail_after_profile, true);
     assert(browser_save(b, entry, selected, false) == MATERIAL_UNAVAILABLE && !leases && !fail_next_read);
     int writer = hold_exclusive(open("profiles", O_DIRECTORY | O_RDONLY));
     assert(browser_save(b, entry, selected, false) == MATERIAL_UNAVAILABLE && !leases && !close(writer));
@@ -496,8 +493,7 @@ static unsigned list_rows(material_browser_t *b, const char **text, unsigned *in
             text[n++] = row;
         }
     } while (++b->page[b->depth] < page.pages);
-    b->page[b->depth] = 0;
-    return n;
+    DRIVE_VALUE(b->page[b->depth], 0, return n);
 }
 
 /* Open a brand or type row; return the index of a color row. */
@@ -512,8 +508,7 @@ static unsigned open_row(material_browser_t *b, const char *name, unsigned occur
         if (b->depth == 2)
             return index[i];
         b->filter[b->depth++] = index[i];
-        b->page[b->depth] = 0;
-        return index[i];
+        DRIVE_VALUE(b->page[b->depth], 0, return index[i]);
     }
     assert(!"row not found");
     return 0;

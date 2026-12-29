@@ -45,8 +45,7 @@ WRAP_HOST_CALL(int, system, const char *command)
     assert(strstr(command, "/usr/bin/deneb-api digital-factory disconnect "));
     char report[64];
     EXPECT_AFTER(read_status(report, sizeof(report)), !strcmp(report, "state=disconnecting"));
-    manual_commands++;
-    return launch_result;
+    COUNT_EVENT(manual_commands, return launch_result);
 }
 
 /* This executable doubles as the local uci process in the fixture directory. */

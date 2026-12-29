@@ -12,8 +12,7 @@ WRAP_HOST_CALL(void *, lv_malloc, size_t size)
 {
     if (fail_mask_allocation) {
         assert(size == WIDTH);
-        fail_mask_allocation = false;
-        return NULL;
+        DRIVE_VALUE(fail_mask_allocation, false, return NULL);
     }
     return __real_lv_malloc(size);
 }
@@ -32,8 +31,7 @@ int main(void)
     };
     lv_draw_task_t task = {.clip_area = area, .target_layer = &layer};
     FIXTURE_INIT(lv_draw_border_dsc_t, border, lv_draw_border_dsc_init);
-    border.radius = 8;
-    border.width = 2;
+    SAMPLE_FIELDS(border, radius, 8, width, 2);
     border.opa = LV_OPA_COVER;
     border.side = LV_BORDER_SIDE_FULL;
     border.color = lv_color_white();

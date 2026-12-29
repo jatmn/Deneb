@@ -112,8 +112,7 @@ static void check_files(void)
     approved = true;
     DRIVE_VALUE(during_read, SPOOL_REPLACED, inspect(resp.file_request, 409));
     EXPECT_RESULT(rmdir(DENEB_PRINT_JOB_SPOOL_NAME), 0, !rename("old-spool", DENEB_PRINT_JOB_SPOOL_NAME));
-    during_read = NORMAL;
-    assert(!access(path, F_OK));
+    DRIVE_VALUE(during_read, NORMAL, assert(!access(path, F_OK)));
     resp.admin_action = ADMIN_REMOVE;
     FIXTURE_RESULT(int job, open(".", O_DIRECTORY | O_RDONLY), job >= 0 && !flock(job, LOCK_SH));
     for (int attempt = 0; attempt < 3; ++attempt) {
@@ -182,8 +181,7 @@ static void check_diagnostics(void)
     assert(log && fputs(DENEB_SD_LOG_HEADER "ts=\"t1\" event=log_open component=deneb-printsvc\n", log) >= 0);
     assert(!fclose(log));
     live = (printer_state_t){ .connected = true, .flow_sent = 41 };
-    acquisitions = 0;
-    resp.admin_action = ADMIN_BUSY;
+    SAMPLE_INPUTS(acquisitions, 0, resp.admin_action, ADMIN_BUSY);
     EXPECT_AFTER(api_admin_diagnostics_get(&req, &resp), resp.status_code == 503 && resp.admin_action == ADMIN_BUSY);
     free(resp.body);
     api_http_response_init(&resp);

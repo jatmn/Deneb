@@ -97,8 +97,7 @@ static void request(char *cmd, const char *arg, int code)
         WIFEXITED(status) && WEXITSTATUS(status) == code);
     ssize_t n = read(channel[0], reply, sizeof(reply));
     assert(n >= 0 && n < (ssize_t)sizeof(reply) && (n == 0) == (code != 0));
-    reply[n] = 0;
-    assert(!read(channel[0], reply, 1) && !close(channel[0]));
+    DRIVE_VALUE(reply[n], 0, assert(!read(channel[0], reply, 1) && !close(channel[0])));
 }
 
 static void select_job(char arg[194], const char *name)
@@ -229,8 +228,7 @@ static void check_save(void)
     unreadable = inode("usb/Parts/青/gear.GCODE");
     request(LIST, "0\nParts/青", 4);
     request(SAVE, arg, 4);
-    unreadable = 0;
-    assert(fixture_missing(saved));
+    DRIVE_VALUE(unreadable, 0, assert(fixture_missing(saved)));
     char original = arg[0];
     WITH_OVERRIDE(arg[0], 'A', original, request(SAVE, arg, 4));
     char *other = fixture_text(194, "%.64s\ngear.GCODE", arg);

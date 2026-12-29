@@ -21,18 +21,15 @@ static unsigned opens;
 int __wrap_deneb_serial_open(deneb_serial_transport_t *serial, const char *device STUB_UNUSED,
                              unsigned int baud STUB_UNUSED)
 {
-    opens++;
-    memset(serial, 0, sizeof(*serial));
-    serial->fd = next_fd;
-    next_fd = -1;
+    COUNT_EVENT(opens, memset(serial, 0, sizeof(*serial)));
+    SAMPLE_INPUTS(serial->fd, next_fd, next_fd, -1);
     return serial->fd < 0 ? -1 : 0;
 }
 
 static int prepare_link(void)
 {
     FIXTURE_SOCKET_PAIR(wire, SOCK_STREAM | SOCK_NONBLOCK);
-    next_fd = wire[0];
-    return wire[1];
+    DRIVE_VALUE(next_fd, wire[0], return wire[1]);
 }
 
 static void report(int fd, const char *line)

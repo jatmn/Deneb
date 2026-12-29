@@ -19,8 +19,7 @@ WRAP_HOST_CALL(int, fstatat, int dir, const char *path, struct stat *st, int fla
     if (fail_stage_lookup && (fail_at_creation || failed_stage >= 0) &&
         !strcmp(path, "." DENEB_HISTORY_NAME ".0000000000000000.tmp") &&
         !__real_fstatat(dir, path, st, flags)) {
-        saw_lookup_error = true;
-        return fail_syscall(EIO);
+        DRIVE_VALUE(saw_lookup_error, true, return fail_syscall(EIO));
     }
     if ((dir >= 0 && dir == failed_stage && !*path) ||
         (stat_error && !strcmp(path, "." DENEB_HISTORY_NAME ".0000000000000000.tmp")))
@@ -60,8 +59,7 @@ int __wrap_fstat(int fd, struct stat *st)
             EXPECT_AFTER(find_one(STAGE "*.tmp"), !unlink(changed_path));
             put_text(changed_path, "wx", scratch_replacement);
         }
-        fail_stage_stat = false;
-        return fail_syscall(EIO);
+        DRIVE_VALUE(fail_stage_stat, false, return fail_syscall(EIO));
     }
     return __real_fstat(fd, st);
 }
@@ -78,8 +76,7 @@ int deneb_sd_acquire_ready(deneb_sd_lease_t *lease)
     if (!ready)
         return -1;
     lease->volume = checked_fd(open("card", O_RDONLY | O_DIRECTORY));
-    ++readers;
-    return 0;
+    COUNT_EVENT(readers, return 0);
 }
 
 void deneb_sd_release(deneb_sd_lease_t *lease)
@@ -120,8 +117,7 @@ bool deneb_sd_lease_current(const deneb_sd_lease_t *lease)
         }
         put_text(changed_path, "wx", "occupied");
     } else if (action == LOSE_AFTER_RENAME) {
-        removed = true;
-        return true;
+        DRIVE_VALUE(removed, true, return true);
     }
     if (swap_directory) {
         assert(!rename("card/" DENEB_MATERIAL_CATALOG_NAME, "old"));

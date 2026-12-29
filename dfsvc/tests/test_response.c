@@ -23,8 +23,7 @@ int deneb_sd_acquire_ready(deneb_sd_lease_t *lease)
 {
     if (!approved)
         return -1;
-    lease->volume = open(".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-    return lease->volume < 0 ? -1 : 0;
+    DRIVE_VALUE(lease->volume, open(".", O_RDONLY | O_DIRECTORY | O_CLOEXEC), return lease->volume < 0 ? -1 : 0);
 }
 STUB_RESPONSE(bool, deneb_sd_lease_current, (const deneb_sd_lease_t *lease), approved && lease->volume >= 0)
 STUB_CALLBACK(deneb_sd_release, (deneb_sd_lease_t *lease), !close(lease->volume), lease->volume = -1)
@@ -375,8 +374,7 @@ static const char *check_action_status(bool success)
     size_t len = captured[1] & 0x7f;
     size_t mask = 2;
     if (len == 126) {
-        len = (size_t)captured[2] * 256 + captured[3];
-        mask = 4;
+        SAMPLE_INPUTS(len, (size_t)captured[2] * 256 + captured[3], mask, 4);
     }
     FIXTURE_OUTPUT(static char response[256], len < sizeof(response) && capture_size == len + mask + 4);
     for (size_t j = 0; j < len; ++j)

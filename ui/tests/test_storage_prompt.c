@@ -19,8 +19,7 @@ WRAP_HOST_CALL(int, fstatat, int fd, const char *name, struct stat *st, int flag
         long long deadline = now_ms() + 5000;
         DRIVE_ATOMIC(&entered, true, CHECK_DURING_WAIT(atomic_load(&pause_read), 1000, now_ms() < deadline));
     }
-    ++metadata_reads;
-    return __real_fstatat(fd, name, st, flags);
+    COUNT_EVENT(metadata_reads, return __real_fstatat(fd, name, st, flags));
 }
 
 WRAP_HOST_CALL(struct dirent *, readdir, DIR *dir)
@@ -33,8 +32,7 @@ WRAP_HOST_CALL(struct dirent *, readdir, DIR *dir)
     struct dirent *entry = __real_readdir(dir);
     SAMPLE_WHEN(entry && job_type >= 0 && !strncmp(entry->d_name, "job", 3), entry->d_type, job_type);
     if (entry && remove_candidate && !strcmp(entry->d_name, "gone.gcode")) {
-        entry->d_type = DT_REG;
-        assert(!unlinkat(dirfd(dir), entry->d_name, 0));
+        DRIVE_VALUE(entry->d_type, DT_REG, assert(!unlinkat(dirfd(dir), entry->d_name, 0)));
         remove_candidate = false;
     }
     return entry;

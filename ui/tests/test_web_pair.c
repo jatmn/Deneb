@@ -23,8 +23,7 @@ bool deneb_web_pages_set(bool enabled)
 {
     if (switch_fails)
         return false;
-    pages = enabled;
-    return true;
+    DRIVE_VALUE(pages, enabled, return true);
 }
 STUB_RESPONSE(deneb_sd_state_t, deneb_sd_inspect, (deneb_sd_info_t *info STUB_UNUSED, bool enroll STUB_UNUSED),
     DENEB_SD_MISSING)
@@ -64,8 +63,7 @@ static bool find_code(lv_obj_t *parent, char code[17])
     for (int i = 0; i < (int)lv_obj_get_child_count(parent); i++)
         if (find_code(lv_obj_get_child(parent, i), code))
             return true;
-    code[0] = '\0';
-    return false;
+    DRIVE_VALUE(code[0], '\0', return false);
 }
 
 static lv_obj_t *button(const char *key)

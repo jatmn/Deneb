@@ -31,8 +31,7 @@ static void read_point(lv_indev_t *device STUB_UNUSED, lv_indev_data_t *data)
 static void flush(lv_display_t *display, const lv_area_t *area, uint8_t *pixels)
 {
     if (!area->x1 && !area->y1) {
-        frames++;
-        memcpy(&pixel, pixels, sizeof(pixel));
+        COUNT_EVENT(frames, memcpy(&pixel, pixels, sizeof(pixel)));
     }
     lv_display_flush_ready(display);
 }

@@ -35,8 +35,7 @@ static bool fail_ntp_restart;
 static void hold_worker(void)
 {
     EXPECT_RESULT(pthread_equal(pthread_self(), ui_thread), 0, !pthread_mutex_lock(&worker_lock));
-    worker_waiting = true;
-    assert(!pthread_cond_signal(&worker_cond));
+    DRIVE_VALUE(worker_waiting, true, assert(!pthread_cond_signal(&worker_cond)));
     WAIT_WHILE_LOCKED(worker_lock, worker_cond, !worker_released);
     assert(!pthread_mutex_unlock(&worker_lock));
 }
@@ -55,8 +54,7 @@ net_usb_config_result_t __wrap_net_read_usb_config(const char *filename, char *t
 {
     CHECK_THEN(!pthread_equal(pthread_self(), ui_thread), hold_worker());
     if (worker_usb_result != NET_USB_CONFIG_FOUND) {
-        *length = 0;
-        return worker_usb_result;
+        DRIVE_VALUE(*length, 0, return worker_usb_result);
     }
 #ifdef NET_USB_IMPORT_CHILD
     /* The installed reader runs in a child: see deneb-usb-tests. */

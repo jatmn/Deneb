@@ -12,8 +12,7 @@ WRAP_HOST_CALL(int, fsync, int fd)
 {
     // The panel tries to hide the pages while a save holds the lock.
     if (hide_in_write) {
-        hide_in_write = false;
-        hid_in_write = deneb_web_pages_set(false);
+        SAMPLE_INPUTS(hide_in_write, false, hid_in_write, deneb_web_pages_set(false));
     }
     FAIL_SYSCALL_WHEN(fail_sync && !--fail_sync, EIO);
     return __real_fsync(fd);

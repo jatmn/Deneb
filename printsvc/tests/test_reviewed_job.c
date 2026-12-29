@@ -99,8 +99,7 @@ WRAP_HOST_CALL(ssize_t, pread, int fd, void *buf, size_t n, off_t pos)
     if (change_review && !pos && n > 4096 && got >= 8) {
         /* Only alter the parser's read, leaving the preview and metadata
          * intact. The changed bytes are still syntactically valid. */
-        ((char *)buf)[7] = '3';
-        change_review = 0;
+        SAMPLE_INPUTS(((char *)buf)[7], '3', change_review, 0);
     }
     return got;
 }
@@ -539,8 +538,7 @@ static void check_interrupted_upload(void)
     long_fixture("G1 X3\n");
     restart_service();
     for (int kind = 0; kind < CASES; ++kind) {
-        ++upload.tracker;
-        start_upload(&upload);
+        COUNT_EVENT(upload.tracker, start_upload(&upload));
         EXPECT_AFTER(settle_record(1000, 1700000000), svc.record.tracking && !access(DENEB_PRINT_RECORD_ACTIVE, F_OK));
         EXPECT_AFTER(restart_service(), deneb_pending_job_file_has_pending_default());
         other = upload;
@@ -957,8 +955,7 @@ static void check_snapshot(void)
     review_sample(frame);
     FOR_FIXTURE_ROWS(i, errors, (const int), EACCES, EAGAIN)
         INPUT_STEP(lease_error, errors[i], refuse(frame));
-    lease_error = EOPNOTSUPP;
-    change_review = 1; /* Alter the copy without changing the source stat. */
+    SAMPLE_INPUTS(lease_error, EOPNOTSUPP, change_review, 1); /* Alter the copy without changing the source stat. */
     EXPECT_AFTER(refuse(job), !change_review && svc.status.error.code == DENEB_ERROR_STORAGE);
     assert(accepted(frame) && svc.job_active && svc.job_stream.sealed);
     assert(pwrite(svc.job_stream.fd, "!", 1, 0) == -1 && errno == EPERM);

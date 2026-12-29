@@ -365,8 +365,7 @@ static void simulate_repair(int fd, int reset_fd)
             CHECK_THEN(level == '0' && repair.held, repair.held = false);
             if (clock_ms(CLOCK_MONOTONIC) - held_since > repair.longest_hold)
                 repair.longest_hold = clock_ms(CLOCK_MONOTONIC) - held_since;
-            ++repair.resets;
-            SAMPLE_INPUTS(address, UINT32_MAX, written, false);
+            COUNT_EVENT(repair.resets, SAMPLE_INPUTS(address, UINT32_MAX, written, false));
             identity = 0;
             continue;
         }
@@ -721,8 +720,7 @@ static void collect_child(pid_t child, int output_fd, const char *expected, int 
             break;
         got += (size_t)n;
     }
-    diagnostic[got] = '\0';
-    assert(close(output_fd) == 0);
+    DRIVE_VALUE(diagnostic[got], '\0', assert(close(output_fd) == 0));
 
     FIXTURE_RESULT(int status, 0, waitpid(child, &status, 0) == child);
     int code = WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);

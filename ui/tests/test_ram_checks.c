@@ -21,8 +21,7 @@ WRAP_HOST_CALL(int, open, const char *path, int flags, ...)
     if (flags & O_DIRECTORY) return __real_open(path, flags);
     if (!strcmp(path, "/dev/input/event0")) {
         assert(flags == (O_RDONLY | O_CLOEXEC | O_NONBLOCK));
-        event_reader = dup(events[0]);
-        return event_reader;
+        DRIVE_VALUE(event_reader, dup(events[0]), return event_reader);
     }
     assert(flags == (O_RDONLY | O_CLOEXEC));
     if (!strcmp(path, "/sys/class/gpio/deneb-reset/value")) return dup(fileno(button));
@@ -58,8 +57,7 @@ static void tick(void)
 
 static void acknowledge_link(void)
 {
-    observed.flow_ack++;
-    tick();
+    COUNT_EVENT(observed.flow_ack, tick());
 }
 
 static void report(int type, int code, int value)

@@ -94,8 +94,7 @@ static const char *sent_lines(void)
     if (n < 0) n = 0;
     for (ssize_t i = 0; i < n; i++)
         if (!buf[i]) buf[i] = ' ';
-    buf[n] = 0;
-    return buf;
+    DRIVE_VALUE(buf[n], 0, return buf);
 }
 
 /* M400 holds the controller until the move ends, and Stop behind it. */
@@ -294,8 +293,7 @@ static void check_occupied_plate(void)
     heat();
     sent_lines();
     for (int failed = 0; failed < 2; failed++) {
-        svc.status.plate_id = failed ? 0 : 27;
-        svc.plate_restore_failed = failed;
+        SAMPLE_FIELDS(svc, status.plate_id, failed ? 0 : 27, plate_restore_failed, failed);
         for (int parked = 1; parked >= 0; parked--) {
             if (!parked)
                 deneb_gcode_control_position_lost(&svc);

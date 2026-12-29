@@ -80,8 +80,7 @@ int __wrap_deneb_sd_acquire_action(deneb_sd_lease_t *lease, bool enroll)
     if (!ready)
         return -1;
     lease->volume = checked_fd(open("card", O_RDONLY | O_DIRECTORY | O_CLOEXEC));
-    ++acquired;
-    return 0;
+    COUNT_EVENT(acquired, return 0);
 }
 
 bool __wrap_deneb_sd_lease_current(const deneb_sd_lease_t *lease)
@@ -178,8 +177,7 @@ COUNTED_RESPONSE(deneb_sd_state_t, deneb_sd_prepare, (void), prepares, permit ? 
 deneb_sd_state_t deneb_sd_inspect(deneb_sd_info_t *info, bool scan)
 {
     CHECK_THEN(!scan, info->partitions = 2);
-    info->data_partition = ready ? 1 : 0;
-    return ready ? DENEB_SD_READY : DENEB_SD_NO_VOLUME;
+    DRIVE_VALUE(info->data_partition, ready ? 1 : 0, return ready ? DENEB_SD_READY : DENEB_SD_NO_VOLUME);
 }
 
 WRAP_HOST_CALL(int, fsync, int fd)
@@ -339,8 +337,7 @@ WRAP_HOST_CALL(ssize_t, sendmsg, int fd, const struct msghdr *msg, int flags)
 
 WRAP_HOST_CALL(int, socketpair, int domain, int type, int protocol, int *fds)
 {
-    ++starts;
-    return fail_queue ? -1 : __real_socketpair(domain, type, protocol, fds);
+    COUNT_EVENT(starts, return fail_queue ? -1 : __real_socketpair(domain, type, protocol, fds));
 }
 
 static unsigned receipt_checks, motion_opens, status_runs;
@@ -361,8 +358,7 @@ WRAP_HOST_CALL(deneb_motion_fw_result_t, deneb_motion_firmware_check_cache,
 int __wrap_deneb_print_service_open_motion(deneb_print_service_t *svc)
 {
     EXPECT_SERVICE(svc, !blocked_reason && !svc->status.fault && !svc->serial_ready, svc->status.plate_id);
-    ++motion_opens;
-    return 0;
+    COUNT_EVENT(motion_opens, return 0);
 }
 
 int deneb_printsvc_ipc_run(deneb_print_service_t *svc, const volatile sig_atomic_t *stop)
@@ -507,8 +503,7 @@ static void receiver_recovery(void)
 {
     unsigned descriptors = open_fds(), before = starts;
     deneb_status_t status = {0};
-    test_time = 300;
-    fail_receive = 2; /* Lose the status after receiving log_open. */
+    SAMPLE_INPUTS(test_time, 300, fail_receive, 2); /* Lose the status after receiving log_open. */
     assert(!deneb_diagnostics_log_open(NULL));
     test_time = 355; /* An unchanged status would normally be suppressed until 415. */
     deneb_diagnostics_log_status(&status, 0);
@@ -614,8 +609,7 @@ static void exported_summary(void)
     ready = false;
     json = deneb_diagnostics_report(&shown, "v1", &count);
     CHECK_THEN(json && strstr(json, "\"last_fault\":null,\n\"log\":null}\n"), free(json));
-    ready = true;
-    assert(!unlink(CURRENT));
+    DRIVE_VALUE(ready, true, assert(!unlink(CURRENT)));
 }
 
 static void session_tests(void)
@@ -816,8 +810,7 @@ int main(void)
     EXPECT_RANGE(size_t, i, 0, 2, !stat(slots[i], &pinned[i]));
     /* Fail staging, each rename, and each sync through publication. */
     for (unsigned step = 0; step <= 6; ++step) {
-        fail_write = step == 0;
-        fail_move = step <= 3 ? step : 0;
+        SAMPLE_INPUTS(fail_write, step == 0, fail_move, step <= 3 ? step : 0);
         syncs = 0;
         EXPECT_OVERRIDE(fail_sync, step > 3 ? step - 3 : 0, 0, !attempt() && !fail_move && syncs >= fail_sync);
         fail_write = false;

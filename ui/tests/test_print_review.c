@@ -100,12 +100,10 @@ static bool service_busy;
 int backend_send_command(const char *cmd, const char *args)
 {
     if (strcmp(cmd, DENEB_COMMAND_VERB_CHECK_IDLE) || strcmp(args, "{}")) {
-        forbidden++;
-        return -1;
+        COUNT_EVENT(forbidden, return -1);
     }
     assert(deneb_pending_job_file_lock_empty_default() < 0);
-    idle_checks++;
-    return service_busy ? -1 : 0;
+    COUNT_EVENT(idle_checks, return service_busy ? -1 : 0);
 }
 static int send_result;
 int backend_send_reviewed_job(const char *path, const char *token)
@@ -115,8 +113,7 @@ int backend_send_reviewed_job(const char *path, const char *token)
     FIXTURE_RESULT(int queue, deneb_pending_job_file_lock(DENEB_PENDING_JOB_PATH), queue >= 0 && !close(queue));
     snprintf(sent_path, sizeof(sent_path), "%s", path);
     snprintf(sent_token, sizeof(sent_token), "%s", token);
-    sent_jobs++;
-    return send_result;
+    COUNT_EVENT(sent_jobs, return send_result);
 }
 
 /* ---- Fixture builders ------------------------------------------------ */
@@ -381,8 +378,7 @@ static void check_reader(void)
         }
         unsigned char *pixels = read_preview(&m);
         if (pixels) {
-            decoded++;
-            free(pixels);
+            COUNT_EVENT(decoded, free(pixels));
         }
         free(m.data);
     }
@@ -633,8 +629,7 @@ static void check_ended_start(void)
     int depth = screen_mgr_depth();
     for (int paused = 0; paused < 2; ++paused) {
         start_file("match.gcode");
-        observed.is_printing = !paused;
-        observed.is_paused = paused;
+        SAMPLE_FIELDS(observed, is_printing, !paused, is_paused, paused);
         EXPECT_SCREEN_OVERRIDE(observed.connected, false, true, refresh_page(), names_start());
         EXPECT_AFTER(refresh_page(), showing("menu.status") && screen_mgr_depth() == depth);
         assert(!started.timer);

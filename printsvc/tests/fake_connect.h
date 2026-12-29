@@ -96,8 +96,7 @@ static bool fake_word(const char *line, char letter, double *value)
     const char *p = strchr(line + 1, letter);
     if (!p)
         return false;
-    *value = fake_number(p + 1);
-    return true;
+    DRIVE_VALUE(*value, fake_number(p + 1), return true);
 }
 
 static void fake_arrive(fake_connect_t *f)
@@ -166,8 +165,7 @@ static void fake_run(fake_connect_t *f, const char *line, char *report, size_t s
             }
             if (i < FAKE_E) {
                 f->at[i] += value - f->pos[i];
-                f->least[i] = fmin(f->least[i], f->at[i]);
-                f->most[i] = fmax(f->most[i], f->at[i]);
+                SAMPLE_FIELDS(*f, least[i], fmin(f->least[i], f->at[i]), most[i], fmax(f->most[i], f->at[i]));
             }
             f->pos[i] = value;
         }
@@ -175,8 +173,7 @@ static void fake_run(fake_connect_t *f, const char *line, char *report, size_t s
         double way = hypot(hypot(f->pos[0] - from[0], f->pos[1] - from[1]), f->pos[2] - from[2]);
         f->seconds += (way > 0 ? way : fabs(f->pos[3] - from[3])) * 60 / f->feed;
         if (way > 0) {
-            f->arrives = (f->moving ? f->arrives : fake_now_ms) + f->travel;
-            f->moving = true;
+            SAMPLE_FIELDS(*f, arrives, (f->moving ? f->arrives : fake_now_ms) + f->travel, moving, true);
             memcpy(f->goal, f->pos, sizeof(f->goal));
         }
     } else if (letter == 'G' && (code == 2 || code == 3) && !strpbrk(line, "IJ")) {
@@ -321,8 +318,7 @@ static void fake_take(fake_connect_t *f, const char *line)
     char report[128];
     unsigned number = f->next;
     f->next = (f->next + 1) % 255;
-    f->taken++;
-    f->heard_ms = fake_now_ms;
+    COUNT_EVENT(f->taken, f->heard_ms = fake_now_ms);
     if (strcmp(line, "M105") && strcmp(line, "M114") && strcmp(line, "M115")) {
         assert(f->count < sizeof(f->log) / sizeof(f->log[0]));
         snprintf(f->log[f->count++], sizeof(f->log[0]), "%.63s", line);
@@ -373,8 +369,7 @@ static void fake_byte(fake_connect_t *f, unsigned char byte)
         fake_refuse(f, "Checksum mismatch for packet with sequence number: ", f->next, 256);
         return;
     }
-    f->packet[size + 4] = '\0';
-    f->got = 0;
+    SAMPLE_FIELDS(*f, packet[size + 4], '\0', got, 0);
     fake_take(f, (const char *)f->packet + 4);
 }
 

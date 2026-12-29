@@ -139,8 +139,7 @@ void touch_driver_service_events(void)
     char b;
     if (test_touch_fd >= 0)
         (void)read(test_touch_fd, &b, 1);
-    touch_services++;
-    signal_handler(SIGTERM);
+    COUNT_EVENT(touch_services, signal_handler(SIGTERM));
 }
 int backend_get_status_fd(void) { return test_zmq_fd; }
 bool backend_status_readable(void) { return false; }
@@ -182,8 +181,7 @@ static unsigned stop_checks;
 bool stop_screen_close_if_over(void)
 {
     assert(!strcmp(page, "stop.title") && !fault_checks);
-    stop_checks++;
-    page = NULL;
+    COUNT_EVENT(stop_checks, page = NULL);
     return true;
 }
 
@@ -234,8 +232,7 @@ int test_usleep(useconds_t usec)
         worker(NULL);
         return 0;
     }
-    sleeps++;
-    EXPECT_AFTER(now_ms += usec / 1000, now_ms <= stop_ms);
+    COUNT_EVENT(sleeps, EXPECT_AFTER(now_ms += usec / 1000, now_ms <= stop_ms));
     if (now_ms == stop_ms)
         signal_handler(SIGTERM);
     return 0;
@@ -247,8 +244,7 @@ uint32_t lv_timer_handler(void)
     if (iterations == 1) now_ms += first_frame_ms;
     if (conflict_prompts && !prompt_evaluated) {
         assert(now_ms == prompt_time_ms);
-        prompt_evaluated = true;
-        return 3;
+        DRIVE_VALUE(prompt_evaluated, true, return 3);
     }
     if (first_poll_cost_ms > 50 && status_polls == 1) {
         EXPECT_FLAG(now_ms - start_ms == first_poll_cost_ms, true, sleeps == 0);
@@ -298,12 +294,10 @@ void screen_mgr_push(const screen_ops_t *ops)
 {
     if (ops == &screen_notice) {
         assert(notice_waiting && notice_prompts == 0 && conflict_prompts == 0);
-        notice_prompts++;
-        return;
+        COUNT_EVENT(notice_prompts, return);
     }
     assert(ops == &screen_print_conflict && conflict_prompts == 0);
-    conflict_prompts++;
-    prompt_time_ms = now_ms;
+    COUNT_EVENT(conflict_prompts, prompt_time_ms = now_ms);
 }
 
 static void reset_fixture(uint64_t start, uint32_t duration,
@@ -416,8 +410,7 @@ int main(void)
     FIXTURE_PIPE(pfd);
     /* Only a working status screen with a prompt service reply may chime.
      * The touch event ends each run, even if the backend never connects. */
-    panel.connected = true;
-    startup_sound = true;
+    SAMPLE_INPUTS(panel.connected, true, startup_sound, true);
     reset_fixture(5000, 50, LV_NO_TIMER_READY, 0);
     EXPECT_LOOP(!startup_sound && !chimes); /* No touch device. */
     test_touch_fd = pfd[0];

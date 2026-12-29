@@ -654,8 +654,7 @@ static void test_silence(size_t work)
             if (end) {
                 CHECK(!gaps[i].goes_on);
                 CHECK(gone <= (fake_waits(waited) ? 3600000 : 290000) + 1000);
-                ends++;
-                modes += !strcmp(waited, "G90") || !strcmp(waited, "M82");
+                COUNT_EVENT(ends, modes += !strcmp(waited, "G90") || !strcmp(waited, "M82"));
                 while (fake_now_ms < cut_ms + 700000)
                     turn();
                 CHECK(!f.target[FAKE_NOZZLE] && !f.target[FAKE_BED]);
@@ -689,8 +688,7 @@ static void test_start_without_answers(void)
     for (size_t i = 0; i < 2 * sizeof(numbers) / sizeof(numbers[0]); ++i) {
         bool refusals = i % 2;
         DRIVE_VALUE(first, numbers[i / 2], begin());
-        f.unheard = refusals ? 1000000 : 0;
-        f.quiet_until = refusals ? 0 : fake_now_ms + 36000000;
+        SAMPLE_FIELDS(f, unheard, refusals ? 1000000 : 0, quiet_until, refusals ? 0 : fake_now_ms + 36000000);
         long long began = fake_now_ms;
         while (f.target[FAKE_NOZZLE] || f.target[FAKE_BED]) {
             CHECK(fake_now_ms <= began + (refusals ? 2000 : 302000));
@@ -721,8 +719,7 @@ static void test_damaged_refusal_of_copy(void)
             first = 0;
             begin();
         }
-        f.busy_until = fake_now_ms + (idle ? 150000 : 400);
-        f.bent = 1;
+        SAMPLE_FIELDS(f, busy_until, fake_now_ms + (idle ? 150000 : 400), bent, 1);
         while (f.busy_until || f.bent)
             turn();
         turn();
@@ -762,16 +759,14 @@ static void test_silence_when_idle(void)
  * room again, and that gets lost. */
 static void fill(void)
 {
-    f.moves = 15;
-    full_until = fake_now_ms + 2000;
+    SAMPLE_INPUTS(f.moves, 15, full_until, fake_now_ms + 2000);
 }
 
 static void test_full_planner(size_t work)
 {
     trouble.happens = fill;
     do {
-        trouble.when++;
-        CHECK(!ends_early(work));
+        COUNT_EVENT(trouble.when, CHECK(!ends_early(work)));
         check_command_log();
         fake_stop(&f, &svc);
     } while (turns >= trouble.when);

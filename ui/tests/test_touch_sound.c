@@ -35,16 +35,13 @@ static int fake_open(const char *path, int flags, ...)
     if (!strcmp(path, "/tmp/deneb-startup-sound")) {
         assert(flags == (O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW));
         if (claimed) return -1;
-        claimed = true;
-        return 5;
+        DRIVE_VALUE(claimed, true, return 5);
     }
     if (!strcmp(path, "/proc/device-tree/compatible")) {
-        ++boards;
-        return 1;
+        COUNT_EVENT(boards, return 1);
     }
     assert(!strncmp(path, "/dev/gpiochip", 13) && (flags & O_NOFOLLOW));
-    ++chips;
-    return !strcmp(path, "/dev/gpiochip1") ? 3 : 2;
+    COUNT_EVENT(chips, return !strcmp(path, "/dev/gpiochip1") ? 3 : 2);
 }
 
 static ssize_t fake_read(int fd, void *buf, size_t n)
@@ -76,14 +73,12 @@ static int fake_ioctl(int fd, unsigned long op, void *data)
         assert(req->config.flags == GPIO_V2_LINE_FLAG_OUTPUT && !req->config.num_attrs);
         ++claims;
         if (busy) return -1;
-        req->fd = 4;
-        return 0;
+        DRIVE_VALUE(req->fd, 4, return 0);
     }
     assert(fd == 4);
     if (op == GPIO_V2_LINE_SET_CONFIG_IOCTL) {
         assert(!high && ((struct gpio_v2_line_config *)data)->flags == GPIO_V2_LINE_FLAG_INPUT);
-        ++releases;
-        return 0;
+        COUNT_EVENT(releases, return 0);
     }
     assert(op == GPIO_V2_LINE_SET_VALUES_IOCTL);
     FIXTURE_RESULT(struct gpio_v2_line_values *v, data, v->mask == 1 && v->bits <= 1);
@@ -113,8 +108,7 @@ static int fake_ioctl(int fd, unsigned long op, void *data)
             EXPECT_AFTER(sem_post(&entered), !sem_wait(&resume));
         }
     } else if (highs == 1 && high) pulse = now - first;
-    high = v->bits;
-    return 0;
+    DRIVE_VALUE(high, v->bits, return 0);
 }
 
 static int fake_clock(clockid_t clock, struct timespec *ts)
@@ -237,10 +231,8 @@ int main(void)
     EXPECT_TAP_WITH(late, true, false, highs == 1 && !high && closed == 4);
     EXPECT_INPUT(interrupted, true, play(SOUND_TAP), !high && closed == 5);
 
-    interrupted = false;
-    highs = 0;
-    pause_worker = true;
-    assert(!sem_init(&entered, 0, 0) && !sem_init(&resume, 0, 0));
+    SAMPLE_INPUTS(interrupted, false, highs, 0);
+    DRIVE_VALUE(pause_worker, true, assert(!sem_init(&entered, 0, 0) && !sem_init(&resume, 0, 0)));
     EXPECT_AFTER(touch_sound_start(), running && closed == 5);
     EXPECT_AFTER(touch_sound_submit(SOUND_TAP), !sem_wait(&entered));
     for (int i = 0; i < 100; ++i) touch_sound_submit(SOUND_SWIPE);

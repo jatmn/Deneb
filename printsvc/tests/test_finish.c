@@ -51,8 +51,7 @@ static void check_job(fake_connect_t *f, deneb_print_service_t *svc, const finis
     for (size_t n = 0; n <= i; ++n)
         fake_run(&head, f->log[n], none, sizeof(none));
     double x = head.at[0], y = head.at[1];
-    head.seconds = 0;
-    assert(head.at[2] == 10);
+    DRIVE_VALUE(head.seconds, 0, assert(head.at[2] == 10));
     /* The queued moves of the print end while the nozzle is still hot. Then
      * both heaters go off before anything else moves. */
     assert(!strcmp(f->log[i + 1], "M104 S0") && !strcmp(f->log[i + 2], "M140 S0"));

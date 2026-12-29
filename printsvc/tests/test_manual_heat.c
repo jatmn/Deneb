@@ -191,8 +191,7 @@ static void test_commands(void)
             rc = strchr(line, '\t') ? -1 : IPC_REPLY(&svc, frame, reply);
         } else {
             put_format(path, "w", "%s\n", line);
-            rc = deneb_gcode_control_run_file(&svc, path, reply, sizeof(reply));
-            assert(!unlink(path));
+            DRIVE_VALUE(rc, deneb_gcode_control_run_file(&svc, path, reply, sizeof(reply)), assert(!unlink(path)));
         }
         run(2 * MINUTE);
         bool on = f.target[0] || f.target[1];

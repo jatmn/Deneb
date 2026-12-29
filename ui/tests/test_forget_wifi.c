@@ -33,8 +33,7 @@ WRAP_HOST_CALL(int, deneb_wifi_client, const char *ssid, const char *password, b
 int __wrap_system(const char *cmd) { (void)cmd; abort(); }
 void __wrap_net_read_command(char *buf, size_t size, const char *cmd)
 {
-    uci_reads++;
-    assert(!strstr(cmd, "sta.key"));
+    COUNT_EVENT(uci_reads, assert(!strstr(cmd, "sta.key")));
     const char *value = "";
     if (strstr(cmd, "sta.ssid") && access("committed-mode", F_OK)) value = shown_ssid;
     if (strstr(cmd, "radio0.disabled")) value = radio_off;
@@ -61,8 +60,7 @@ int __wrap_getifaddrs(struct ifaddrs **all)
         { .ifa_next = &list[4], .ifa_name = "eth0", .ifa_addr = (struct sockaddr *)&address[2] },
         { .ifa_name = "eth0", .ifa_addr = (struct sockaddr *)&address[3] },
     };
-    address[0].sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    address[1].sin_addr.s_addr = htonl(0xc6336407); /* 198.51.100.7 */
+    SAMPLE_INPUTS(address[0].sin_addr.s_addr, htonl(INADDR_LOOPBACK), address[1].sin_addr.s_addr, htonl(0xc6336407)); /* 198.51.100.7 */
     address[3].sin_addr.s_addr = htonl(0xc6336408);
     list[1].ifa_addr = *unseen ? (struct sockaddr *)&address[4] : NULL;
     assert(!*unseen || inet_pton(AF_INET, unseen, &address[4].sin_addr) == 1);

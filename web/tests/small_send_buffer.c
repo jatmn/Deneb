@@ -258,8 +258,7 @@ WRAP_HOST_CALL(const char *, backend_zmq_get_status_event, size_t *len, uint64_t
                          ",\"fixture\":\"%01100d\"}\n\n", next, 0);
         if (n < 0 || (size_t)n >= sizeof(event))
             return NULL;
-        event_len = (size_t)n;
-        cached_revision = next;
+        SAMPLE_INPUTS(event_len, (size_t)n, cached_revision, next);
     }
     *len = event_len;
     *revision = cached_revision;

@@ -105,8 +105,7 @@ int usb_media_import_root(void)
     assert(held_root == -1);
     if (web_media)
         return web_media;
-    held_root = checked_fd(open("usb", O_RDONLY | O_DIRECTORY | O_CLOEXEC));
-    return held_root;
+    DRIVE_VALUE(held_root, checked_fd(open("usb", O_RDONLY | O_DIRECTORY | O_CLOEXEC)), return held_root);
 }
 
 STUB_CALLBACK(usb_media_import_done, (int root), root == held_root && !close(root), held_root = -1)

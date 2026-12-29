@@ -97,8 +97,7 @@ static inline char *fixture_base64(const unsigned char *p, size_t n)
         *o++ = i + 1 < n ? alphabet[v >> 6 & 63] : '=';
         *o++ = i + 2 < n ? alphabet[v & 63] : '=';
     }
-    *o = '\0';
-    return out;
+    DRIVE_VALUE(*o, '\0', return out);
 }
 
 #endif

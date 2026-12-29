@@ -64,8 +64,7 @@ static void test_event_wait(void)
 {
     FIXTURE_RESULT(const uint64_t now, (uint64_t)UINT32_MAX + 1, next_wait_ms(now, -1) == -1);
 
-    printer_state.connected = true;
-    printer_state.last_update_ms = (uint32_t)(now - 100);
+    SAMPLE_FIELDS(printer_state, connected, true, last_update_ms, (uint32_t)(now - 100));
     assert(next_wait_ms(now, 1) == DENEB_STATUS_STALE_MS - 100);
     upload_request_t request = { .multipart_boundary = "status-fixture",
                                  .upload_path = UPLOAD_FD_PREFIX "17" };
@@ -131,8 +130,7 @@ const char *backend_zmq_get_status_event(size_t *len, uint64_t *revision)
 {
     snapshot_requests++;
     if (!status_event[0]) return NULL;
-    *len = strlen(status_event);
-    *revision = status_revision;
+    SAMPLE_INPUTS(*len, strlen(status_event), *revision, status_revision);
     return status_event;
 }
 

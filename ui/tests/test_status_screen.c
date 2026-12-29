@@ -46,8 +46,7 @@ int backend_pause_print(void) { pauses++; return reply; }
 int backend_resume_print(void) { resumes++; return reply; }
 int backend_stop_print(void)
 {
-    stops++;
-    stopping = reply >= 0 && reply != DENEB_COMMAND_NOTHING_STOPPED;
+    COUNT_EVENT(stops, stopping = reply >= 0 && reply != DENEB_COMMAND_NOTHING_STOPPED);
     return reply;
 }
 
@@ -88,8 +87,7 @@ ssize_t __wrap_sendto(int fd STUB_UNUSED, const void *buf, size_t len, int flags
 
 static void flush_frame(lv_display_t *display, const lv_area_t *area STUB_UNUSED, uint8_t *pixels STUB_UNUSED)
 {
-    flushes++;
-    lv_tick_inc(flush_delay);
+    COUNT_EVENT(flushes, lv_tick_inc(flush_delay));
     flush_delay = 0;
     lv_display_flush_ready(display);
 }
@@ -343,8 +341,7 @@ static void check_refusal(lv_display_t *display)
     EXPECT_AND_POP(tick(display), lv_obj_is_disabled(ack) && acknowledgements == 1);
     ack = acknowledge_refusal(DENEB_COMMAND_STALE);
     assert_label(refusal_line(ack, 1), "refusal.failed");
-    observed.last_update_ms++;
-    screen_mgr_pop();
+    AFTER_DELAY(observed.last_update_ms, 1, screen_mgr_pop());
     ack = acknowledge_refusal(0);
     EXPECT_TICK_LABEL(display, refusal_line(ack, 1), "refusal.wait");
     assert(observed.has_error && acknowledgements == 3);

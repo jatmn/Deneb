@@ -66,8 +66,7 @@ static void model_line(const float to[], bool arc)
                   fabs(m.fed - m.most_fed - 0.001 * m.flow / 100) < 0.0002;
     SAMPLE_WHEN(fresh || some || m.vague || m.near[E], m.may_fed, fmax(m.may_fed, m.fed));
     if (fresh) {
-        m.most_fed = m.fed;
-        m.printed = fmax(m.printed, top);
+        SAMPLE_FIELDS(m, most_fed, m.fed, printed, fmax(m.printed, top));
     }
     m.vague = !fresh && (m.vague || m.near[E]);
     memcpy(m.planned, to, sizeof(m.planned));
@@ -238,8 +237,7 @@ static void model_flow(const char *line)
     float value = (float)m.flow;
     (void)word(line, 'S', &value);
     if (!m.told_flow || (int)value != m.flow) {
-        m.vague = true;
-        m.may_fed = fmax(m.may_fed, m.fed);
+        SAMPLE_FIELDS(m, vague, true, may_fed, fmax(m.may_fed, m.fed));
     }
     m.told_flow |= strchr(line, 'S') != NULL;
     m.flow = (int)value;
@@ -310,12 +308,10 @@ static bool run(const char *line)
     /* Above the volume, all heights mean the same: no room to clear. */
     assert(fmin(t.highest, TOP) <= m.counted + 0.001 ||
            complain("counts a height without filament"));
-    seen.commands++;
-    seen.trusted += trusted;
+    COUNT_EVENT(seen.commands, seen.trusted += trusted);
     seen.back += trusted && !before && lines > 8;
     seen.clear += trusted && TOP - t.highest >= 3;
-    before = trusted;
-    return trusted;
+    DRIVE_VALUE(before, trusted, return trusted);
 }
 
 static const char *const offsets[] = {

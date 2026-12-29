@@ -81,11 +81,9 @@ static enum install_file_kind identify_from(const char *name, off_t fail_at)
 {
     int fd = open(name, O_RDONLY | O_CLOEXEC);
     FIXTURE_OUTPUT(struct stat st, fd >= 0 && !fstat(fd, &st));
-    fail_fd = fail_at < 0 ? -1 : fd;
-    fail_from = fail_at;
+    SAMPLE_INPUTS(fail_fd, fail_at < 0 ? -1 : fd, fail_from, fail_at);
     enum install_file_kind kind = install_file_identify(fd, (uint64_t)st.st_size);
-    fail_fd = -1;
-    return FIXTURE_REPLY(!close(fd), kind);
+    DRIVE_VALUE(fail_fd, -1, return FIXTURE_REPLY(!close(fd), kind));
 }
 
 static enum install_file_kind classify_named(const char *name, const struct install_file_verifier *verifier,
@@ -488,8 +486,7 @@ static bool usign_run(const char *status, const uint8_t signature[64], bool *err
     int fd = checked_fd(open("signed.bin", O_RDONLY | O_CLOEXEC));
     bool ok = install_file_usign_verify(&usign, fd, 100000, signature);
     assert(!close(fd));
-    *error = usign.error;
-    return ok;
+    DRIVE_VALUE(*error, usign.error, return ok);
 }
 
 static void check_usign(void)

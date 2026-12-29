@@ -40,8 +40,7 @@ deneb_sd_state_t deneb_sd_accept_replacement(uint64_t token)
     ++confirmations;
     if (!token || token != inserted)
         return DENEB_SD_UNKNOWN;
-    media = DENEB_SD_READY;
-    return media;
+    DRIVE_VALUE(media, DENEB_SD_READY, return media);
 }
 
 static unsigned light_calls;
@@ -92,11 +91,9 @@ WRAP_HOST_CALL(int, fsync, int fd)
         _exit(0); /* Lose the UI process before it can roll back the marker. */
     if (fail_sync && (st.st_mode & S_IFMT) == fail_sync) {
         if (skip_first_sync) {
-            skip_first_sync = false;
-            return __real_fsync(fd);
+            DRIVE_VALUE(skip_first_sync, false, return __real_fsync(fd));
         }
-        fail_sync = 0;
-        return fail_syscall(EIO);
+        DRIVE_VALUE(fail_sync, 0, return fail_syscall(EIO));
     }
     return __real_fsync(fd);
 }
@@ -268,8 +265,7 @@ void fb_driver_deinit(void) {}
 static void flush(lv_display_t *display, const lv_area_t *area, uint8_t *pixels)
 {
     assert(area && pixels);
-    ++flush_count;
-    lv_display_flush_ready(display);
+    COUNT_EVENT(flush_count, lv_display_flush_ready(display));
 }
 
 int fb_driver_init(void)
@@ -471,8 +467,7 @@ static void test_light_recovery(void)
     light_calls = 0;
     EXPECT_CLICK_WITH(page.off, reject_light_call, 2, light_calls == 2 && !strcmp(light_command[0], "M142 w0"));
     CHECK_THEN(!strcmp(light_command[1], "M142 w161"), check_light_warning(page, "Light unknown. Choose On or Off."));
-    reject_light_call = 0;
-    assert(!unlink("fail-commit"));
+    DRIVE_VALUE(reject_light_call, 0, assert(!unlink("fail-commit")));
     EXPECT_CLICK_WITH(page.on, light_calls, 0, light_calls == 1 && !strcmp(light_command[0], "M142 w161"));
     CHECK_AND_POP(label_reads(page.label, "Saved: on at 63%"));
 
@@ -559,8 +554,7 @@ static void test_setup(void)
     check_setup_reformat(false);
     click(-2, "Back");
     DRIVE_VALUE(supported, false, click(-1, "Next"));
-    inserted++;
-    click(-3, "Use as is");
+    COUNT_EVENT(inserted, click(-3, "Use as is"));
     EXPECT_AFTER(check_message("Card not accepted"), confirmations == 1 && !setup_complete());
     click(-2, "Back");
     click(-1, "Next");

@@ -742,8 +742,7 @@ static void test_service_restart(void)
         bool feeding = moment == UNLOADING || moment == LOADING;
         double fed = f.fed;
         EXPECT_INPUT(f.cut, feeding ? 100 : 0, RUN_UNTIL(!svc.startup_heat_off, 50), fabs(f.fed - fed) == f.cut); /* the rest of the move is dropped */
-        f.cut = 0;
-        fed = f.fed;
+        SAMPLE_INPUTS(f.cut, 0, fed, f.fed);
         assert(!f.target[0] && !f.target[1] && fake_find(&f, from, "M401") < f.count);
         assert(!svc.job_active && !svc.status.fault && svc.status.plate_id);
         EXPECT_UNSENT(submit("RESUME<{}"), "no active print");

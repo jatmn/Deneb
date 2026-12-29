@@ -321,8 +321,7 @@ static void check_refusals(void)
     screen_mgr_push(&screen_factory_reset);
     WITH_OVERRIDE(busy, true, false, attempt_refused());
     screen_mgr_push(&screen_factory_reset);
-    ++generation;
-    attempt_refused();
+    COUNT_EVENT(generation, attempt_refused());
     screen_mgr_push(&screen_factory_reset);
     lv_tick_inc(30000);
     attempt_refused();

@@ -60,8 +60,7 @@ FILE *__wrap_popen(const char *command, const char *mode)
 {
     (void)command;
     (void)mode;
-    name_reads++;
-    return NULL;
+    COUNT_EVENT(name_reads, return NULL);
 }
 
 FILE *__wrap_fopen(const char *path, const char *mode)
@@ -88,8 +87,7 @@ int __wrap_getifaddrs(struct ifaddrs **result)
 {
     static struct sockaddr_in eth, wifi;
     static struct ifaddrs interfaces[2];
-    address_reads++;
-    *result = NULL;
+    COUNT_EVENT(address_reads, *result = NULL);
     if (now < 1000 || (now >= 26000 && now < 27000) || (now >= 92000 && now < 145000))
         return 0;
     eth.sin_family = wifi.sin_family = AF_INET;
@@ -169,8 +167,7 @@ int __wrap_select(int nfds, fd_set *readfds, fd_set *writefds,
     if (query_index < sizeof(query_times) / sizeof(query_times[0]) &&
         query_times[query_index] <= deadline) {
         CHECK_THEN(readfds && FD_ISSET(FIXTURE_SOCKET, readfds), now = query_times[query_index]);
-        pending_query = true;
-        return 1;
+        DRIVE_VALUE(pending_query, true, return 1);
     }
     now = deadline;
     if (now >= 149000)
@@ -198,8 +195,7 @@ ssize_t __wrap_recvfrom(int fd, void *data, size_t size, int flags,
         size = sizeof(cura_query);
     }
     pending_query = false;
-    query_index++;
-    return (ssize_t)size;
+    COUNT_EVENT(query_index, return (ssize_t)size);
 }
 
 /* All four records must have this lifetime. */
@@ -245,8 +241,7 @@ ssize_t __wrap_sendto(int fd, const void *data, size_t size, int flags,
     } else {
         assert(size == announced.len && memcmp(data, announced.data, size) == 0);
     }
-    sent++;
-    return (ssize_t)size;
+    COUNT_EVENT(sent, return (ssize_t)size);
 }
 
 int main(void)

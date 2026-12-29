@@ -35,8 +35,7 @@ static void replace_receipt(void)
 
 int deneb_sd_pin_approval(void)
 {
-    ++pins;
-    last_pin = checked_fd(dup(fileno(receipt)));
+    COUNT_EVENT(pins, last_pin = checked_fd(dup(fileno(receipt))));
     return last_pin;
 }
 bool deneb_sd_approval_current(int pin)
@@ -44,8 +43,7 @@ bool deneb_sd_approval_current(int pin)
     struct stat pinned, current;
     assert(held && !fstat(pin, &pinned) && !fstat(fileno(receipt), &current));
     if (pinned.st_dev == current.st_dev && pinned.st_ino == current.st_ino) {
-        approved_volume = held->volume;
-        return true;
+        DRIVE_VALUE(approved_volume, held->volume, return true);
     }
     /* Allow shutdown to race a failed approval check deterministically. */
     EXPECT_RESULT(pthread_mutex_lock(&card_gate), 0, !pthread_mutex_unlock(&card_gate));
@@ -57,8 +55,7 @@ int deneb_sd_acquire_ready(deneb_sd_lease_t *lease)
     if (!present)
         return -1;
     held = lease;
-    lease->volume = checked_fd(open(".", O_RDONLY | O_DIRECTORY));
-    return 0;
+    DRIVE_VALUE(lease->volume, checked_fd(open(".", O_RDONLY | O_DIRECTORY)), return 0);
 }
 void deneb_sd_release(deneb_sd_lease_t *lease)
 {
@@ -74,8 +71,7 @@ int deneb_print_history_append_leased(const deneb_sd_lease_t *lease,
     atomic_store(&appending, false);
     assert(!strcmp(entry->name, "fixture") && !strcmp(entry->state, "completed"));
     EXPECT_STRING(entry->uuid, expected_uuid, entry->started_at == 10 && entry->finished_at == 15);
-    ++writes;
-    return result;
+    COUNT_EVENT(writes, return result);
 }
 
 #ifdef TEST_HISTORY_STATUS

@@ -172,17 +172,13 @@ static void test_synthetic_sequences(void)
         /* Lengths 130 and 259 have no minimal encoding and are skipped. */
         size_t header;
         if (len - 2 < 0x80) {
-            header = 2;
-            der[1] = (uint8_t)(len - 2);
+            SAMPLE_INPUTS(header, 2, der[1], (uint8_t)(len - 2));
         } else if (len - 3 >= 0x80 && len - 3 < 0x100) {
             header = 3;
-            der[1] = 0x81;
-            der[2] = (uint8_t)(len - 3);
+            SAMPLE_INPUTS(der[1], 0x81, der[2], (uint8_t)(len - 3));
         } else if (len >= 4 + 0x100) {
-            header = 4;
-            der[1] = 0x82;
-            der[2] = (uint8_t)((len - 4) >> 8);
-            der[3] = (uint8_t)(len - 4);
+            SAMPLE_INPUTS(header, 4, der[1], 0x82);
+            SAMPLE_INPUTS(der[2], (uint8_t)((len - 4) >> 8), der[3], (uint8_t)(len - 4));
         } else {
             continue;
         }

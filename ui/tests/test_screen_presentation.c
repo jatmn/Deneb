@@ -44,8 +44,7 @@ OUTPUT_RESPONSE(uint64_t, deneb_sd_replacement_choices, (uint64_t *reformat),
 void sd_format_replacement(uint64_t replacement, const screen_ops_t *origin)
 {
     assert(replacement == card_token && origin == &screen_print);
-    ++warnings;
-    screen_mgr_replace(origin); /* Cancel returns to a newly checked browser. */
+    COUNT_EVENT(warnings, screen_mgr_replace(origin)); /* Cancel returns to a newly checked browser. */
 }
 
 STUB_RESPONSE(deneb_sd_state_t, deneb_sd_inspect, (deneb_sd_info_t *info, bool check_empty),
@@ -57,8 +56,7 @@ deneb_sd_state_t deneb_sd_accept_replacement(uint64_t token)
     ++card_accepts;
     if (token != card_token)
         return DENEB_SD_UNKNOWN;
-    card = DENEB_SD_READY;
-    return card;
+    DRIVE_VALUE(card, DENEB_SD_READY, return card);
 }
 
 const printer_state_t *backend_get_state(void) { state_reads++; return &observed; }
@@ -277,16 +275,14 @@ int backend_send_command(const char *verb, const char *payload)
 int backend_cancel_manual(uint64_t operation)
 {
     assert(operation == observed.manual_id);
-    cancel_requests++;
-    observed.manual_state = DENEB_MANUAL_CANCELLING;
+    COUNT_EVENT(cancel_requests, observed.manual_state = DENEB_MANUAL_CANCELLING);
     return 0;
 }
 
 int __wrap_system(const char *command)
 {
     assert(strstr(command, "deneb.system.language='nl'"));
-    saved_languages++;
-    return 0;
+    COUNT_EVENT(saved_languages, return 0);
 }
 
 static void root_refresh(void) { root_refreshes++; }
@@ -359,8 +355,7 @@ static void head_in_front(int target)
 {
     EXPECT_AFTER(click(locale_get("temp.set")), active_label("material.parking"));
     assert(!lv_obj_is_disabled(visible_button(locale_get("material.stop"))));
-    observed.nozzle_temp_set = (float)target;
-    observed.manual_state = DENEB_MANUAL_COMPLETE;
+    SAMPLE_FIELDS(observed, nozzle_temp_set, (float)target, manual_state, DENEB_MANUAL_COMPLETE);
     strcpy(observed.current_req, DENEB_PRINT_REQ_MANUAL_HEATING);
 }
 
@@ -463,13 +458,10 @@ bool __wrap_usb_media_publish(const atomic_bool *cancel, usb_print_mount_t *rece
 {
     *receipt = (usb_print_mount_t){0};
     assert(!pthread_mutex_lock(&mount_lock));
-    publishes++;
-    publish_cancel = cancel;
-    publishing = true;
-    assert(!pthread_cond_broadcast(&mount_moved));
+    COUNT_EVENT(publishes, publish_cancel = cancel);
+    DRIVE_VALUE(publishing, true, assert(!pthread_cond_broadcast(&mount_moved)));
     WAIT_WHILE_LOCKED(mount_lock, mount_moved, hold_publish);
-    named = true;
-    publishing = false;
+    SAMPLE_INPUTS(named, true, publishing, false);
     bool refreshed = !stale_mount;
     return FIXTURE_REPLY(!pthread_mutex_unlock(&mount_lock), refreshed);
 }
@@ -641,8 +633,7 @@ static void check_temperature_actions(void)
      * disconnected confirms the Cooldown. */
     for (int offline = 0; offline <= 1; ++offline) {
         assert(heater_tap(cooldown, off));
-        observed.manual_state = DENEB_MANUAL_COMPLETE;
-        observed.connected = !offline;
+        SAMPLE_FIELDS(observed, manual_state, DENEB_MANUAL_COMPLETE, connected, !offline);
         if (offline)
             lv_tick_inc(DENEB_MANUAL_TIMEOUT_MS + 10000);
         tick_count(offline ? 1 : DENEB_STATUS_STALE_MS / 500 + 1);
@@ -704,8 +695,7 @@ static bool lose_start_reply;
 static int record_start(void *ctx STUB_UNUSED, const deneb_print_job_start_plan_t *plan)
 {
     assert(!strcmp(plan->path, "/fixture/Test.gcode"));
-    starts++;
-    return lose_start_reply ? DENEB_COMMAND_UNCONFIRMED : 0;
+    COUNT_EVENT(starts, return lose_start_reply ? DENEB_COMMAND_UNCONFIRMED : 0);
 }
 
 static bool fail_cleanup;
@@ -1372,8 +1362,7 @@ static void check_resume_question(void)
 static void open_change(deneb_manual_state_t state, deneb_material_phase_t phase, int target)
 {
     observed.is_paused = true;
-    observed.manual_id++;
-    SAMPLE_FIELDS(observed, manual_state, state, material_phase, phase);
+    COUNT_EVENT(observed.manual_id, SAMPLE_FIELDS(observed, manual_state, state, material_phase, phase));
     observed.nozzle_temp_set = observed.nozzle_temp_cur = (float)target;
     screen_mgr_push(&screen_material_workflow);
     look_up_again();
@@ -1402,8 +1391,7 @@ static void check_change_taken_over(void)
     printer_state_t before = observed;
     unsigned sent = material_requests, cancelled = cancel_requests;
     settings_hold(pla_guid, pla_guid);
-    observed.connected = true;
-    observed.bed_temp_set = 60;
+    SAMPLE_FIELDS(observed, connected, true, bed_temp_set, 60);
     SAMPLE_FIELDS(observed, plate_id, 7, change_target, 210);
     strcpy(observed.current_req, "Paused");
 
@@ -1588,8 +1576,7 @@ static void check_change_before_start(void)
     assert(deneb_pending_job_file_clear_default() == 0);
     EXPECT_SCREEN(click(LV_SYMBOL_LEFT), screen_mgr_depth() == 1);
     starts = started;
-    allow_start = false;
-    *confirmed_guid = '\0';
+    SAMPLE_INPUTS(allow_start, false, *confirmed_guid, '\0');
 }
 
 /* While the settings cannot be saved, the material would still count as

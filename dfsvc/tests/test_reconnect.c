@@ -45,8 +45,7 @@ static int test_fclose(FILE *fp)
 static int test_zmq_poll(zmq_pollitem_t *items, int nitems, long timeout)
 {
     if (g_stop_on_long_poll) {
-        g_long_poll_calls++;
-        g_last_poll_timeout = timeout;
+        COUNT_EVENT(g_long_poll_calls, g_last_poll_timeout = timeout);
         if (g_stop_ptr)
             *g_stop_ptr = 1;
         return 0;
@@ -154,8 +153,7 @@ int main(void)
         g_stop = 0;
         g_stop_ptr = &g_stop;
         SAMPLE_INPUTS(g_long_poll_calls, 0, g_last_poll_timeout, -1);
-        g_stop_on_long_poll = true;
-        start = monotonic_ms();
+        SAMPLE_INPUTS(g_stop_on_long_poll, true, start, monotonic_ms());
         wait_for_retry(input, input, 30, &want_connect, &connect_requested);
         int64_t elapsed = monotonic_ms() - start;
         g_stop_on_long_poll = false;
@@ -174,8 +172,7 @@ int main(void)
     idle_ws.net.fd = sv[0];
 
     /* With neither WS data nor ZMQ commands, wait must actually block until timeout. */
-    start = monotonic_ms();
-    connect_requested = false;
+    SAMPLE_INPUTS(start, monotonic_ms(), connect_requested, false);
     EXPECT_RESULT(ws_wait_readable_or_command(&idle_ws, input, input, 150,
             &want_connect, &connect_requested), 0, monotonic_ms() - start >= 100);
 
@@ -199,8 +196,7 @@ int main(void)
 
     /* A replacement session wins when the socket and a command are both ready.
      * Unrelated traffic must not starve the readable socket. */
-    want_connect = true;
-    assert(write(sv[1], "x", 1) == 1);
+    DRIVE_VALUE(want_connect, true, assert(write(sv[1], "x", 1) == 1));
     EXPECT_AFTER(publish_request(output, bridge, CONNECT_SERVICE "@execute|D1"),
         ws_wait_readable_or_command(&idle_ws, input, input, 500, &want_connect, &connect_requested) == 0);
     CHECK_THEN(want_connect && connect_requested, expect_reply(output, bridge));

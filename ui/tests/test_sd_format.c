@@ -25,8 +25,7 @@ bool deneb_sd_replacement_matches(uint64_t replacement, uint64_t format)
 {
     assert(replacement_ref && format == next_token);
     bool matches = replacement_ref == replacement;
-    replacement_ref = 0;
-    return matches;
+    DRIVE_VALUE(replacement_ref, 0, return matches);
 }
 
 uint64_t deneb_sd_format_offer(deneb_sd_layout_t *layout)
@@ -68,8 +67,7 @@ deneb_sd_state_t deneb_sd_format(uint64_t token, int lock)
     SLEEP_WHILE(hold_format, 1000);
     if (lock_held_by(lock))
         ++held_during_format;
-    in_format = false;
-    return format_result;
+    DRIVE_VALUE(in_format, false, return format_result);
 }
 
 static bool status_is(const char *key)
@@ -175,8 +173,7 @@ static void check_late_offer(void)
     close_prompt_screen();
     finish_offer();
     int before = offers;
-    ++next_token;
-    EXPECT_AFTER(open_offer(), offers == before + 1 && !formats);
+    COUNT_EVENT(next_token, EXPECT_AFTER(open_offer(), offers == before + 1 && !formats));
     close_prompt_screen();
 
     /* A click queued before the details were displayed cannot confirm. */
@@ -232,8 +229,7 @@ static void check_busy(void)
     DRIVE_VALUE(next_token, 0, screen_mgr_push(&screen_sd_format));
     EXPECT_SCREEN(settle("format.unavailable"), !confirm_enabled());
     close_prompt_screen();
-    next_token = saved;
-    assert(!deneb_background_action_running(LOCK));
+    DRIVE_VALUE(next_token, saved, assert(!deneb_background_action_running(LOCK)));
 }
 
 /* One Confirm calls the owner once, with the lock held from before the

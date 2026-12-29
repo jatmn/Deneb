@@ -44,8 +44,7 @@ static void show_card(struct stat *st)
 {
     struct stat known;
     if (!stat("./dev/mmcblk0", &known) && known.st_ino == st->st_ino) {
-        st->st_mode = S_IFBLK | 0600;
-        st->st_rdev = makedev(179, 0);
+        SAMPLE_FIELDS(*st, st_mode, S_IFBLK | 0600, st_rdev, makedev(179, 0));
     }
     if ((!stat("card", &known) && known.st_ino == st->st_ino) ||
         (!stat(DENEB_PRINT_JOB_SPOOL_DIR, &known) && known.st_ino == st->st_ino))
@@ -239,8 +238,7 @@ static void check_other_requests(void)
     int reads = atomic_load(&shared->reads);
     atomic_store(&shared->job, 0);
     atomic_store(&shared->delay_ms, BUSY_MS);
-    job_delay_ms = BUSY_MS;
-    assert(!pthread_create(&api, NULL, run_api, NULL));
+    DRIVE_VALUE(job_delay_ms, BUSY_MS, assert(!pthread_create(&api, NULL, run_api, NULL)));
     int job = send_request("POST /api/v1/print_job", body);
     expect_no_wait(reads + 1);
     expect_no_wait(reads + 2);

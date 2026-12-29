@@ -81,8 +81,7 @@ static void plan_line(const float end[4])
         c.filament += (end[E] - c.planned[E]) * c.flow;
     memcpy(c.planned, end, sizeof(c.planned));
     if (c.filament > c.fed + 0.001f) {
-        c.fed = c.filament;
-        c.printed = fmaxf(c.printed, z);
+        SAMPLE_FIELDS(c, fed, c.filament, printed, fmaxf(c.printed, z));
     }
 }
 
@@ -114,8 +113,7 @@ static void move(const char *line)
         snprintf(t->command, sizeof(t->command), "%s", line);
         memcpy(t->from, from, sizeof(from));
         memcpy(t->to, to, sizeof(to));
-        t->feedrate = c.feedrate;
-        return;
+        DRIVE_VALUE(t->feedrate, c.feedrate, return);
     }
     CHECK_THEN(c.move_count < 32, snprintf(c.moves[c.move_count++], sizeof(c.moves[0]), "%s", line));
     SAMPLE_WHEN((from[X] != to[X] || from[Y] != to[Y]) && to[Z] < c.lowest_travel, c.lowest_travel, to[Z]);
@@ -171,8 +169,7 @@ static void execute(const char *line, char *reply, size_t size)
                 c.logical[i] = c.planned[i] = (const float[]){0, 220, 205}[i] + c.home_offset[i];
             }
         }
-        c.released = false;
-        assert(!c.paused);
+        DRIVE_VALUE(c.released, false, assert(!c.paused));
     } else if (!strcmp(line, "G90") || !strcmp(line, "G91")) {
         c.relative = line[2] == '1';
     } else if (!strncmp(line, "G92", 3)) {
@@ -781,8 +778,7 @@ static void test_home_offset(void)
         }
         if (jobs[i].manual)
             send_manual(jobs[i].manual);
-        c.job_lines = 0;
-        *c.log = 0;
+        SAMPLE_INPUTS(c.job_lines, 0, *c.log, 0);
         send_job("", job);
         c.lose_line = jobs[i].lost;
         EXPECT_INPUT(svc.job_prepare_index, (size_t)jobs[i].without, print_lines(3), !c.lose_line);
@@ -834,10 +830,8 @@ static bool trouble_at(trouble_t what, bool resuming, int n)
             step();
         resume_job();
     }
-    c.lose_reply = what == LOSE_REPLY ? n : 0;
-    c.lose_command = what == LOSE_COMMAND ? n : 0;
-    c.corrupt = what == CORRUPT ? n : 0;
-    c.garble_position = what == GARBLE ? n : 0;
+    SAMPLE_FIELDS(c, lose_reply, what == LOSE_REPLY ? n : 0, lose_command, what == LOSE_COMMAND ? n : 0);
+    SAMPLE_FIELDS(c, corrupt, what == CORRUPT ? n : 0, garble_position, what == GARBLE ? n : 0);
     c.shift_position = what == SHIFT ? n : 0;
     deneb_print_state_t done = resuming ? DENEB_PRINT_STATE_PRINTING : DENEB_PRINT_STATE_PAUSED;
     for (int i = 0; svc.status.state != DENEB_PRINT_STATE_ERROR &&
@@ -903,8 +897,7 @@ static void test_deadlines(void)
     for (int hold = 0; hold <= 1; hold++) {
         for (int late = 0; late <= 1; late++) {
             begin_fault_pause();
-            c.drain_ms = late ? 60500 : 59000;
-            c.shift_position = hold ? -1 : 0;
+            SAMPLE_FIELDS(c, drain_ms, late ? 60500 : 59000, shift_position, hold ? -1 : 0);
             long long began = now_ms;
             RUN_UNTIL(svc.status.state == DENEB_PRINT_STATE_PAUSED ||
                       svc.status.state == DENEB_PRINT_STATE_ERROR);

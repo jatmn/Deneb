@@ -28,8 +28,7 @@ WRAP_HOST_CALL(pid_t, waitpid, pid_t pid, int *status, int options)
 {
     if (options == WNOHANG && wait_error) {
         errno = wait_error;
-        wait_error = 0;
-        return -1;
+        DRIVE_VALUE(wait_error, 0, return -1);
     }
     if (options == WNOHANG && (atomic_load(&delay_reap) || pid == atomic_load(&stalled_pid)))
         return 0;
@@ -80,8 +79,7 @@ WRAP_HOST_CALL(struct dirent *, readdir, DIR *dir)
     errno = 0;
     struct dirent *entry = __real_readdir(dir);
     if (entry && !strcmp(entry->d_name, "gone.gcode")) {
-        entry->d_type = DT_REG;
-        assert(!unlinkat(dirfd(dir), entry->d_name, 0));
+        DRIVE_VALUE(entry->d_type, DT_REG, assert(!unlinkat(dirfd(dir), entry->d_name, 0)));
     }
     if (!entry && fail_read)
         errno = EIO;
@@ -118,8 +116,7 @@ usb_lookup_t usb_media_lookup(unsigned long long *drive)
     fresh_wanted = false;
     if (lose_once) {
         lose_once = false;
-        *drive = 0;
-        return LOST;
+        DRIVE_VALUE(*drive, 0, return LOST);
     }
     /* A late or failed lookup must never be used as evidence that a disk
      * is still present, even if the output holds the last valid sequence. */
@@ -147,8 +144,7 @@ int usb_media_hidden(int fd)
 static unsigned live_checks;
 unsigned long long usb_media_id(int fd)
 {
-    ++live_checks;
-    assert(fd >= 0);
+    COUNT_EVENT(live_checks, assert(fd >= 0));
     struct stat st;
     if (fd >= 0) {
         if (fstat(fd, &st))
@@ -305,8 +301,7 @@ static unsigned material_saves;
 WRAP_HOST_CALL(void *, realloc, void *old, size_t bytes)
 {
     if (fail_growth && bytes == (DENEB_PRINT_PROFILE_BUILTIN_COUNT + 32) * sizeof(deneb_material_record_t)) {
-        fail_growth = false;
-        return NULL;
+        DRIVE_VALUE(fail_growth, false, return NULL);
     }
     return __real_realloc(old, bytes);
 }
@@ -317,8 +312,7 @@ int deneb_sd_acquire_ready(deneb_sd_lease_t *lease)
         return DENEB_SD_LEASE_UNAVAILABLE;
     if (!catalog_present)
         return DENEB_SD_LEASE_ABSENT;
-    lease->volume = checked_fd(open(".", O_RDONLY | O_DIRECTORY));
-    return 0;
+    DRIVE_VALUE(lease->volume, checked_fd(open(".", O_RDONLY | O_DIRECTORY)), return 0);
 }
 
 STUB_RESPONSE(bool, deneb_sd_lease_current, (const deneb_sd_lease_t *lease), catalog_present && lease->volume >= 0)
@@ -336,8 +330,7 @@ int deneb_settings_save_planned(deneb_settings_plan_t plan, void *context, char 
     assert(!strcmp(assignments[1], DENEB_PROFILE_NOZZLE_MATERIAL_KEY
                                    "=0000001f-0000-0000-0000-000000000001") && !assignments[2]);
     put_format("selected-guid", "w", "%s\n", strchr(assignment, '=') + 1);
-    ++material_saves;
-    return 0;
+    COUNT_EVENT(material_saves, return 0);
 }
 
 static void check_material_pages(void)
@@ -758,8 +751,7 @@ static void check_usb_review(void)
     usb_present = false;
     EXPECT_REFRESH(USB_LOOKUP_READY, !retry_listing && !scanning && !file_offset && !file_count);
     assert(has_text(overflow, locale_get("preview.no_usb")));
-    usb_present = true;
-    assert(!unlink("usb/extra.gcode"));
+    DRIVE_VALUE(usb_present, true, assert(!unlink("usb/extra.gcode")));
     EXPECT_SCAN(refresh, lv_obj_get_child_count(page_child(1)) == 32);
     assert(!more_files && !file_offset);
     EXPECT_SCAN_WITH("fail-read", refresh, !page_text("test.gcode") && page_message("update.incomplete"));
@@ -901,8 +893,7 @@ static void check_usb_review(void)
     FOR_FIXTURE_ROWS(i, lookup, (usb_lookup_t), USB_LOOKUP_READY, LATE)
         EXPECT_SCREEN(INPUT_STEP(identity, lookup[i], screen_review.refresh()),
                       showing("print.review"));
-    identity = LOST;
-    ended = lookups_ended;
+    SAMPLE_INPUTS(identity, LOST, ended, lookups_ended);
     screen_review.refresh();
     /* The review returns to its own list, which keeps polling. */
     EXPECT_FLAG(lookups_ended == ended, true, showing("menu.print") && !page_text("test.gcode"));

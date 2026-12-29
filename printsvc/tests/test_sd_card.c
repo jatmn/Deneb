@@ -210,8 +210,7 @@ static void identity(const char *path, char digit)
 {
     char text[34];
     memset(text, digit, 32);
-    text[32] = '\n';
-    text[33] = '\0';
+    SAMPLE_INPUTS(text[32], '\n', text[33], '\0');
     put(path, text);
 }
 
@@ -221,8 +220,7 @@ static int fixture_stat(int fd, struct stat *st)
     struct stat data;
     if (!result && fake_disk && S_ISREG(st->st_mode) &&
         !stat(SD_DEVICE, &data) && st->st_ino == data.st_ino) {
-        st->st_mode = S_IFBLK | 0600;
-        st->st_rdev = makedev(179, 0);
+        SAMPLE_FIELDS(*st, st_mode, S_IFBLK | 0600, st_rdev, makedev(179, 0));
         disk_fd = fd;
     }
     if (!result && mounted && S_ISDIR(st->st_mode) &&
@@ -232,8 +230,7 @@ static int fixture_stat(int fd, struct stat *st)
     const char *folders[] = {"", "/deneb-uploads", "/deneb-logs"};
     for (unsigned i = 1; !result && i <= 2; ++i) {
         if (S_ISREG(st->st_mode) && !stat(devices[i], &data) && st->st_ino == data.st_ino) {
-            st->st_mode = S_IFBLK | 0600;
-            st->st_rdev = makedev(179, wrong_device ? 9 : i);
+            SAMPLE_FIELDS(*st, st_mode, S_IFBLK | 0600, st_rdev, makedev(179, wrong_device ? 9 : i));
         }
         if (S_ISDIR(st->st_mode) && !access(devices[i], F_OK)) {
             const char *root = mounted == makedev(179, i) ? SD_DATA : volume_path[i];
@@ -280,8 +277,7 @@ static int fixture_SYS_fsconfig(int fd, int cmd, const char *key, const char *va
     struct stat st;
     EXPECT_RESULT(sscanf(value, "/proc/self/fd/%d", &block), 1, !fixture_stat(block, &st) && S_ISBLK(st.st_mode));
     EXPECT_AFTER(candidate = minor(st.st_rdev), candidate == 1 || candidate == 2);
-    tried[candidate - 1]++;
-    return 0;
+    COUNT_EVENT(tried[candidate - 1], return 0);
 }
 
 static int fixture_SYS_fsmount(int fd, unsigned flags, unsigned attr)
@@ -725,8 +721,7 @@ static void check_replacement_warning(void)
     EXPECT_AFTER(mounted = 0, !deneb_sd_replacement_choices(&ref) && ref);
     assert(deneb_sd_accept_replacement(ref) == DENEB_SD_UNKNOWN);
     EXPECT_AFTER(format = deneb_sd_format_offer(&plan), format && deneb_sd_replacement_matches(ref, format));
-    mounted = makedev(179, 2);
-    assert(!unlink(SD_SYS "/diskseq"));
+    DRIVE_VALUE(mounted, makedev(179, 2), assert(!unlink(SD_SYS "/diskseq")));
 }
 
 static void check_replacement(void)
@@ -1697,8 +1692,7 @@ static void check_confirmed_format(void)
     EXPECT_AFTER(lock = deneb_sd_format_lock(), token && other >= 0 && lock >= 0);
     assert(deneb_sd_format(token, other) == DENEB_SD_UNKNOWN && !close(other));
     EXPECT_AFTER(token = deneb_sd_format_offer(&layout), !token && !close(lock)); /* maintenance holds the card */
-    token = deneb_sd_format_offer(&layout);
-    lock = deneb_sd_format_lock();
+    SAMPLE_INPUTS(token, deneb_sd_format_offer(&layout), lock, deneb_sd_format_lock());
     EXPECT_AFTER(other = deneb_background_action_share(SD_LOCK), other < 0 && lock >= 0);
     int shared = open(SD_LOCK, O_RDWR | O_CLOEXEC);
     assert(shared >= 0 && !close(lock) && !flock(shared, LOCK_SH | LOCK_NB));

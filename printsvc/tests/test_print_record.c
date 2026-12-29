@@ -340,8 +340,7 @@ static int claimed_append(void *block_staging, const deneb_print_history_entry_t
     FIXTURE_OUTPUT(deneb_print_record_t r, deneb_print_record_load(AT_FDCWD, DENEB_PRINT_RECORD_INTERRUPTED, &r) == 1);
     assert(r.history_saved && !strcmp(entry->state, DENEB_PRINT_RECORD_STATE));
     EXPECT_WHEN(block_staging, !mkdir(block_staging, 0700));
-    appends++;
-    return append_result;
+    COUNT_EVENT(appends, return append_result);
 }
 
 static void expect_saved(int dir, deneb_print_record_t *notice, const deneb_print_record_t *unsaved)
@@ -621,8 +620,7 @@ static void test_close(void)
         /* A card that never answers holds up the end for a limited time. */
         assert(card != STUCK || (waited_ms > 3000 && waited_ms < 5000));
     }
-    card_answers_ms = 0;
-    assert(!pthread_key_create(&writer_exit, writer_done));
+    DRIVE_VALUE(card_answers_ms, 0, assert(!pthread_key_create(&writer_exit, writer_done)));
     DRIVE_ATOMIC(&waiting_for_exit, true, end_slow_card());
     SLEEP_WHILE(atomic_load(&waiting_for_exit), 200);
     assert(!atomic_load(&confirming) && exists(DENEB_PRINT_RECORD_ACTIVE));
@@ -652,8 +650,7 @@ static void test_manual_heat_not_recorded(void)
     reset_dir();
     FIXTURE_INIT(deneb_print_record_tracker_t, t, tracker);
     FIXTURE_STATUS(status);
-    status.state = DENEB_PRINT_STATE_MANUAL_HEATING;
-    status.bed_t_set = 50.0f;
+    SAMPLE_FIELDS(status, state, DENEB_PRINT_STATE_MANUAL_HEATING, bed_t_set, 50.0f);
     EXPECT_AFTER(settle(&t, &status, 1000, 1700000000), !t.tracking && !exists(DENEB_PRINT_RECORD_ACTIVE));
 }
 

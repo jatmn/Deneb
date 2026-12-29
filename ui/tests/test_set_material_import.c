@@ -12,8 +12,7 @@ static int keep_worker(pthread_t thread)
 {
     assert(!import_worker_running); /* One worker at a time. */
     import_worker = thread;
-    import_worker_running = true;
-    return 0;
+    DRIVE_VALUE(import_worker_running, true, return 0);
 }
 #define pthread_detach(thread) keep_worker(thread)
 #include "../src/screens/screen_set_material.c"
@@ -35,8 +34,7 @@ static const char *lost_after; /* The card is lost once this file is saved. */
 usb_import_result_t usb_import_materials(usb_material_import_t *result)
 {
     EXPECT_RESULT(pthread_equal(pthread_self(), ui_thread), 0, !pthread_mutex_lock(&lock));
-    ++reads;
-    reading = true;
+    COUNT_EVENT(reads, reading = true);
     assert(!pthread_cond_broadcast(&changed));
     WAIT_WHILE_LOCKED(lock, changed, !released);
     *result = next_reply;
@@ -51,8 +49,7 @@ int deneb_sd_acquire(deneb_sd_lease_t *lease)
     if (lease_fails)
         return -1;
     lease->volume = checked_fd(open(".", O_RDONLY | O_DIRECTORY | O_CLOEXEC));
-    ++leases;
-    return 0;
+    COUNT_EVENT(leases, return 0);
 }
 
 STUB_RESPONSE(int, deneb_sd_acquire_ready, (deneb_sd_lease_t *lease),
@@ -66,8 +63,7 @@ STUB_CALLBACK(deneb_sd_release, (deneb_sd_lease_t *lease), leases && !close(leas
 static void release_reply(void)
 {
     assert(!pthread_mutex_lock(&lock));
-    released = true;
-    assert(!pthread_cond_broadcast(&changed));
+    DRIVE_VALUE(released, true, assert(!pthread_cond_broadcast(&changed)));
     WAIT_WHILE_LOCKED(lock, changed, released);
     assert(!pthread_mutex_unlock(&lock));
     /* The reply is out, but the worker may not have moved the state yet. */

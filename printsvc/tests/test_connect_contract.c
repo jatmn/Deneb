@@ -31,8 +31,7 @@ static void read_table(const char *name, const char *header, unsigned rows,
     CHECK(f && fgets(line, sizeof(line), f) && !strcmp(line, header));
     while (fgets(line, sizeof(line), f)) {
         char *field[4];
-        ++row;
-        CHECK(row <= rows + 1);
+        COUNT_EVENT(row, CHECK(row <= rows + 1));
         char *p = line;
         for (size_t i = 0; i < 4; i++) {
             field[i] = p;

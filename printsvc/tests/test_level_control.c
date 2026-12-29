@@ -92,8 +92,7 @@ static void test_manual_travel(int fd)
         "GCODE<[\"M104 S180\",\"G1X1\"]"
     };
     for (int failed = 0; failed < 2; ++failed) {
-        svc.plate_restore_failed = failed;
-        svc.status.plate_id = failed ? 0 : 42;
+        SAMPLE_FIELDS(svc, plate_restore_failed, failed, status.plate_id, failed ? 0 : 42);
         for (size_t i = 0; i < sizeof(travel) / sizeof(travel[0]); ++i) {
             assert(send_ipc_frame(&svc, travel[i]) < 0);
             assert(!svc.status.manual_id && !svc.gcode_queue_count && !svc.gcode_queue_active);

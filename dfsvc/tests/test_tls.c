@@ -361,8 +361,7 @@ static void check_confirmation(ws_client_t *client, unsigned budget_ms)
         write_status_file(DF_STATE_DISCONNECTED, "");
         assert(!unlink(DF_STATUS_FILE));
     }
-    session_ms = 0;
-    client->read_deadline_ms = deadline;
+    SAMPLE_INPUTS(session_ms, 0, client->read_deadline_ms, deadline);
     assert(!zmq_close(pub) && !zmq_ctx_term(ctx));
 }
 
@@ -683,8 +682,7 @@ int main(int argc, char **argv)
      * closes, transport loss and local cancellation in the same client. */
     unsigned baseline = count_fd_entries(false);
     for (unsigned i = 1; i <= PEER_DISCONNECT_CYCLES + LOCAL_DISCONNECT_CYCLES; ++i) {
-        server.cycle = i;
-        server.version = (i & 1) ? MBEDTLS_SSL_VERSION_TLS1_2 : MBEDTLS_SSL_VERSION_TLS1_3;
+        SAMPLE_FIELDS(server, cycle, i, version, (i & 1) ? MBEDTLS_SSL_VERSION_TLS1_2 : MBEDTLS_SSL_VERSION_TLS1_3);
         WITH_OVERRIDE(server.unavailable, true, false,
             EXPECT_AFTER(assert_connection(&server, "localhost", argv[3]), count_fd_entries(false) == baseline));
         EXPECT_AFTER(assert_connection(&server, "localhost", argv[3]), count_fd_entries(false) == baseline);

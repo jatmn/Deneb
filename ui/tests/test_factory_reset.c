@@ -177,8 +177,7 @@ bool deneb_reset_controller_fixture(bool apply)
            exists("overlay/upper/etc/shadow"));
     if (crash_in_controller)
         raise(SIGKILL);
-    ++controller_applied;
-    return controller_works;
+    COUNT_EVENT(controller_applied, return controller_works);
 }
 
 static void open_reset(uint64_t token)

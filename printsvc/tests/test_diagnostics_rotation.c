@@ -40,8 +40,7 @@ WRAP_HOST_CALL(ssize_t, pwrite, int fd, const void *buf, size_t count, off_t off
 int __wrap_clock_gettime(clockid_t clock_id, struct timespec *time)
 {
     CHECK_THEN(clock_id == CLOCK_MONOTONIC, time->tv_sec = fixture_seconds);
-    time->tv_nsec = 0;
-    return 0;
+    DRIVE_VALUE(time->tv_nsec, 0, return 0);
 }
 
 static void emit_fault(unsigned int line, const char *detail)

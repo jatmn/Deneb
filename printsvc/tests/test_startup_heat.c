@@ -163,8 +163,7 @@ static void test_trouble(void)
         for (size_t i = 0; i < 2 * commands; ++i) {
             start(37, 210, 60);
             f.bad = bad[i / 2];
-            f.moves = full ? 15 : 0;
-            *(i % 2 ? &f.unheard : &f.lost) = trials[trial].losses;
+            SAMPLE_INPUTS(f.moves, full ? 15 : 0, *(i % 2 ? &f.unheard : &f.lost), trials[trial].losses);
             wait_off(full ? 3000 : 30000);
             if (full)
                 assert(f.count == 3 && !strcmp(f.log[0], "M104 S0") &&

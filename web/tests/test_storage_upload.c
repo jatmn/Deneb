@@ -75,8 +75,7 @@ static int acquire(deneb_sd_lease_t *lease)
 {
     if (storage != DENEB_SD_READY)
         return -1;
-    lease->lock = deneb_background_action_share("lock");
-    return lease->lock < 0 ? -1 : 0;
+    DRIVE_VALUE(lease->lock, deneb_background_action_share("lock"), return lease->lock < 0 ? -1 : 0);
 }
 
 /* The only first lease for a job: its start must not wait for the card. */
@@ -206,8 +205,7 @@ static void check_ufp_space(unsigned blocks, bool enough)
     EXPECT_AFTER(fputs("\r\n--body--\r\n", file), !fclose(file));
     AFTER_OK(mkdir("card", 0700), storage_fd = checked_fd(open("card", O_RDONLY | O_DIRECTORY | O_CLOEXEC)));
     api_print_upload_t upload = { .volume_fd = storage_fd, .spool_fd = -1 };
-    free_blocks = blocks;
-    extracts = 0;
+    SAMPLE_INPUTS(free_blocks, blocks, extracts, 0);
     atomic_bool cancelled = false;
     FIXTURE_INIT(http_response_t, resp, api_http_response_init);
     assert(api_print_job_prepare_upload("body", "multipart", &upload, &resp, &cancelled) < 0);

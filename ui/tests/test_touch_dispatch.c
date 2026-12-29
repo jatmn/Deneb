@@ -29,8 +29,7 @@ int __wrap_open(const char *path, int flags, ...)
     EXPECT_STRING(path, TOUCH_DEVICE, flags == (O_RDONLY | O_NONBLOCK | O_CLOEXEC));
     assert(device_read >= 0);
     int fd = device_read; /* LVGL's evdev reader owns and closes it. */
-    device_read = -1;
-    return fd;
+    DRIVE_VALUE(device_read, -1, return fd);
 }
 
 WRAP_RESPONSE(int, open64, (const char *path, int flags, ...), __wrap_open(path, flags))

@@ -71,9 +71,22 @@ static inline double fixture_sample(void)
         return (reply); \
     }
 
+/* The amount and destination can have different signedness. */
+#define ADVANCE_THEN(field, amount, event) do { \
+    __typeof__(&(field)) const target_ = &(field); \
+    FAIL_FIXTURE_IF(__builtin_add_overflow(*target_, (amount), target_), \
+                    "%s overflow advancing by %s before %s\n", #field, #amount, #event); \
+    event; \
+} while (0)
+
+/* Keep the event count exact even when the stored counter is narrow.
+ * For single-writer fixtures only. Leave rollover scenarios explicit. */
+#define COUNT_EVENT(counter, action) ADVANCE_THEN(counter, 1, action)
+
 /* A scripted result may itself depend on the new count or output field. */
 #define COUNTED_RESPONSE(type, name, parameters, counter, reply) \
-    STUB_RESPONSE(type, name, parameters, (++(counter), (reply)))
+    CHECK_STUB_TYPE(type, name, parameters); \
+    type name parameters { COUNT_EVENT(counter, return (reply)); }
 #define OUTPUT_RESPONSE(type, name, parameters, field, value, reply) \
     STUB_RESPONSE(type, name, parameters, ((field) = (value), (reply)))
 
@@ -259,14 +272,7 @@ static inline int reply_clock_ms(struct timespec *out, int64_t ms)
     CHECK_SAMPLE(sample_->b, second, #report); \
 } while (0)
 
-/* For clocks that must advance without wrapping. Leave deliberate rollover
- * and shared atomic clock updates to their own fixtures. */
-#define AFTER_DELAY(clock, delta, event) do { \
-    __typeof__(&(clock)) const timer_ = &(clock); \
-    FAIL_FIXTURE_IF(__builtin_add_overflow(*timer_, (delta), timer_), \
-                    "%s overflow advancing by %s before %s\n", #clock, #delta, #event); \
-    event; \
-} while (0)
+#define AFTER_DELAY(clock, delta, event) ADVANCE_THEN(clock, delta, event)
 
 /* Deliver one simulated input before the event that consumes it. Pass this
  * step to EXPECT_AFTER, EXPECT_SCREEN or EXPECT_MOTION so that their failure
