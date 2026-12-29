@@ -42,8 +42,7 @@ WRAP_HOST_CALL(ssize_t, read, int fd, void *buf, size_t count)
 WRAP_HOST_CALL(int, close, int fd)
 {
     if (watch && fd == read_fd) {
-        closed_seen = true;
-        closed_wiped = true;
+        SAMPLE_PAIR(closed_seen, true, closed_wiped, true);
         for (size_t i = 0; i < watched_len; i++)
             SAMPLE_WHEN(watched_buf[i], closed_wiped, false);
     }
@@ -62,10 +61,8 @@ static void watch_reads(size_t budget, int error, int interruptions)
     watched_buf = NULL;
 }
 
-static tls_fingerprint_result_t from_text(const char *pem, uint8_t digest[32])
-{
-    return tls_fingerprint_from_pem(pem, strlen(pem), digest);
-}
+FIXTURE_PROBE(tls_fingerprint_result_t from_text(const char *pem, uint8_t digest[32]),
+    tls_fingerprint_from_pem(pem, strlen(pem), digest))
 
 static void write_file(const char *path, const char *data, size_t len)
 {
@@ -73,20 +70,14 @@ static void write_file(const char *path, const char *data, size_t len)
 }
 
 /* Replace the first occurrence of from with to in the tls_fixture. */
-static char *edited(const char *from, const char *to)
+static void expect_edit_invalid(const char *from, const char *to)
 {
     FIXTURE_RESULT(const char *at, strstr(tls_fixture, from), at);
     size_t head = (size_t)(at - tls_fixture), from_len = strlen(from), to_len = strlen(to);
-    char *out = fixture_alloc(sizeof(tls_fixture) - from_len + to_len);
-    memcpy(out, tls_fixture, head);
-    memcpy(out + head, to, to_len);
-    strcpy(out + head + to_len, at + from_len);
-    return out;
-}
-
-static void expect_edit_invalid(const char *from, const char *to)
-{
-    char *pem = edited(from, to);
+    char *pem = fixture_alloc(sizeof(tls_fixture) - from_len + to_len);
+    memcpy(pem, tls_fixture, head);
+    memcpy(pem + head, to, to_len);
+    strcpy(pem + head + to_len, at + from_len);
     uint8_t digest[32];
     FAIL_FIXTURE_IF(from_text(pem, digest) != TLS_FINGERPRINT_INVALID,
                     "accepted edit %s -> %s\n", from, to);
@@ -199,8 +190,7 @@ static void test_synthetic_sequences(void)
     }
 
     /* Valid base64 and DER wrapped at another width, as MIME's 76. */
-    der[1] = 0x82;
-    der[2] = 0x01;
+    SAMPLE_PAIR(der[1], 0x82, der[2], 0x01);
     der[3] = 0x28;
     FOR_FIXTURE_ROWS(i, widths, (static const struct { size_t width; tls_fingerprint_result_t result; }),
         {64, TLS_FINGERPRINT_OK}, {65, TLS_FINGERPRINT_INVALID},

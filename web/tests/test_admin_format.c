@@ -84,10 +84,9 @@ static int send(bool https, const char *method, const char *body)
     return resp.status_code;
 }
 
-static bool outcome(const char *expected)
-{
-    return strstr(data, fixture_text(48, "\"outcome\":\"%s\"", expected)) != NULL;
-}
+FIXTURE_PROBE(bool refused_format(const char *confirm, const char *expected),
+    send(true, "PUT", confirm) == 409 &&
+    strstr(data, fixture_text(48, "\"outcome\":\"%s\"", expected)) != NULL)
 
 static void prepare(char confirm[33])
 {
@@ -100,8 +99,8 @@ static void prepare(char confirm[33])
 
 int main(void)
 {
-    char root[] = "./admin-format-XXXXXX", confirm[33], other[33];
-    assert(mkdtemp(root) && !chdir(root));
+    char confirm[33], other[33];
+    char *root = fixture_workdir("./admin-format");
     state.connected = true;
 
     /* Plain HTTP and an unpaired printer are refused before anything runs. */
@@ -116,21 +115,20 @@ int main(void)
     assert(send(true, "POST", "format") == 400 && !formats);
     prepare(confirm);
     memcpy(other, confirm, sizeof(other));
-    EXPECT_AFTER(other[0] = other[0] == 'a' ? 'b' : 'a', send(true, "PUT", other) == 409 && outcome("expired"));
-    assert(send(true, "PUT", confirm) == 409 && outcome("expired") && !formats); /* spent by the wrong one */
+    EXPECT_AFTER(other[0] = other[0] == 'a' ? 'b' : 'a', refused_format(other, "expired"));
+    assert(refused_format(confirm, "expired") && !formats); /* spent by the wrong one */
     prepare(other);
-    prepare(confirm);
-    assert(strcmp(other, confirm) && send(true, "PUT", other) == 409 && outcome("expired") && !formats);
+    EXPECT_AFTER(prepare(confirm), strcmp(other, confirm) && refused_format(other, "expired") && !formats);
 
     /* Expired after a minute. */
     prepare(confirm);
     format.issued -= FORMAT_CONFIRM_SECONDS;
-    assert(send(true, "PUT", confirm) == 409 && outcome("expired") && !formats);
+    assert(refused_format(confirm, "expired") && !formats);
 
     /* Busy: print, pending Stop, lost link, unsupported build, upload. */
     EXPECT_OVERRIDE(printing, true, false, send(true, "POST", "prepare") == 409);
     prepare(confirm);
-    EXPECT_OVERRIDE(printing, true, false, send(true, "PUT", confirm) == 409 && outcome("rejected") && !formats);
+    EXPECT_OVERRIDE(printing, true, false, refused_format(confirm, "rejected") && !formats);
     prepare(confirm);
     EXPECT_AFTER(aborting = true, send(true, "PUT", confirm) == 409 && !formats);
     CHECK_THEN(send(true, "POST", "prepare") == 409, aborting = false);
@@ -141,13 +139,13 @@ int main(void)
     EXPECT_AFTER(next_offer = 0, send(true, "POST", "prepare") == 409); /* no eligible card */
     DRIVE_VALUE(next_offer, 7, prepare(confirm));
     int upload = deneb_background_action_share(LOCK);
-    assert(upload >= 0 && send(true, "PUT", confirm) == 409 && outcome("rejected") && !formats);
+    assert(upload >= 0 && refused_format(confirm, "rejected") && !formats);
     EXPECT_RESULT(close(upload), 0, send(true, "PUT", confirm) == 409 && !formats);
 
     /* A print admitted just before the lock is seen under it; the lock is
      * released and nothing runs. */
     prepare(confirm);
-    EXPECT_AFTER(print_at_lock = true, send(true, "PUT", confirm) == 409 && outcome("rejected") && !formats);
+    EXPECT_AFTER(print_at_lock = true, refused_format(confirm, "rejected") && !formats);
     assert(!deneb_background_action_running(LOCK));
     print_at_lock = printing = false;
 
@@ -155,9 +153,9 @@ int main(void)
      * busy service or a lost reply must spend the token without erasing. */
     FOR_FIXTURE_ROWS(i, refused, (const int), DENEB_COMMAND_STALE, DENEB_COMMAND_UNCONFIRMED, -1) {
         prepare(confirm);
-        EXPECT_AFTER(idle_reply = refused[i], send(true, "PUT", confirm) == 409 && outcome("rejected") && !formats);
+        EXPECT_AFTER(idle_reply = refused[i], refused_format(confirm, "rejected") && !formats);
         assert(!deneb_background_action_running(LOCK));
-        EXPECT_AFTER(idle_reply = 0, send(true, "PUT", confirm) == 409 && outcome("expired") && !formats);
+        EXPECT_AFTER(idle_reply = 0, refused_format(confirm, "expired") && !formats);
     }
 
     /* A worker that never starts gives the lock back. */
@@ -177,7 +175,7 @@ int main(void)
      * is released and the confirmation cannot be replayed. */
     EXPECT_AFTER(prepare(confirm), send(true, "PUT", confirm) == 200 && !strcmp(data, "{\"formatted\":true}"));
     assert(formats == 1 && held == 1 && !deneb_background_action_running(LOCK));
-    assert(send(true, "PUT", confirm) == 409 && outcome("expired") && formats == 1);
+    assert(refused_format(confirm, "expired") && formats == 1);
 
     /* A failed format reports failure, not success. */
     result = DENEB_SD_NO_VOLUME;

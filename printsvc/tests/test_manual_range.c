@@ -97,9 +97,7 @@ static bool at_position(double x, double y, double z)
 static void expect_homing(size_t from, const char *const *lines)
 {
     for (; from < f.count; ++from)
-        if (!strncmp(f.log[from], "G28", 3)) {
-            CHECK_THEN(*lines && !strcmp(f.log[from], *lines), ++lines);
-        }
+        REQUIRE_BEFORE_IF(!strncmp(f.log[from], "G28", 3), *lines && !strcmp(f.log[from], *lines), ++lines);
     assert(!*lines);
 }
 #define HOMED(from, ...) expect_homing(from, (const char *const[]){__VA_ARGS__, NULL})

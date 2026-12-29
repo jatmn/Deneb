@@ -8,10 +8,7 @@
 
 /* One failed lookup of the USB staging file, as a card read error. */
 static bool stage_lookup_fails;
-WRAP_HOST_CALL(int, fstatat, int fd, const char *name, struct stat *st, int flags)
-{
-    FAIL_ONCE_WHEN(stage_lookup_fails, !strcmp(name, DENEB_PRINT_JOB_USB_STAGE_FILE), EIO);
-    return __real_fstatat(fd, name, st, flags);
-}
+INTERCEPT_CALL(int, fstatat, (int fd, const char *name, struct stat *st, int flags), (fd, name, st, flags),
+    FAIL_ONCE_WHEN(stage_lookup_fails, !strcmp(name, DENEB_PRINT_JOB_USB_STAGE_FILE), EIO))
 
 #endif

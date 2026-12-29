@@ -23,16 +23,11 @@ FORBID_SETUP(void, sd_format_replacement, uint64_t replacement STUB_UNUSED, cons
 static const char *hostname = "deneb";
 static const char *friendly;
 static unsigned lookups;
-void deneb_printer_identity_hostname(char *out, size_t size)
-{
-    snprintf(out, size, "%s", hostname);
-}
+STUB_CALLBACK(deneb_printer_identity_hostname, (char *out, size_t size), !size || out,
+    snprintf(out, size, "%s", hostname))
 
-void deneb_printer_identity_friendly_name(char *out, size_t size)
-{
-    lookups++;
-    snprintf(out, size, "%s", friendly ? friendly : hostname);
-}
+STUB_CALLBACK(deneb_printer_identity_friendly_name, (char *out, size_t size), !size || out,
+    COUNT_EVENT(lookups, snprintf(out, size, "%s", friendly ? friendly : hostname)))
 
 static void frame(void)
 {

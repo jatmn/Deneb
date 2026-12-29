@@ -83,8 +83,7 @@ static void replay(const struct sample *sample, bool refuse)
         }
         EXPECT_RESULT(stream.line_number, sample->wall_line, !deneb_gcode_stream_next(&stream, TEXT_BUFFER(command)));
     }
-    deneb_gcode_stream_close(&stream);
-    assert(!fclose(f));
+    EXPECT_AFTER(deneb_gcode_stream_close(&stream), !fclose(f));
 }
 
 int main(void)

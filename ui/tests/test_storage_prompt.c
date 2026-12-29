@@ -6,11 +6,8 @@ static bool fail_read, remove_candidate;
 static atomic_bool pause_read, entered;
 static int metadata_reads, job_type = -1;
 
-static long long now_ms(void)
-{
-    FIXTURE_CLOCK(now, CLOCK_MONOTONIC);
-    return now.tv_sec * 1000LL + now.tv_nsec / 1000000;
-}
+FIXTURE_READING(long long now_ms(void),
+    FIXTURE_CLOCK(now, CLOCK_MONOTONIC), now.tv_sec * 1000LL + now.tv_nsec / 1000000)
 
 WRAP_HOST_CALL(int, fstatat, int fd, const char *name, struct stat *st, int flags)
 {

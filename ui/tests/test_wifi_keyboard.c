@@ -36,26 +36,17 @@ static lv_obj_t *open_editor(lv_obj_t *parent, bool password)
 {
     FIXTURE_RESULT(lv_obj_t *panel, wifi_keyboard_open(parent, "Wi-Fi", password, done, expected), panel && !editor);
     editor = lv_obj_get_user_data(panel);
-    field = lv_obj_get_child(panel, -1);
+    field = child_at(panel, -1);
     masked = password;
     return FIXTURE_REPLY(editor && !*lv_label_get_text(field), panel);
 }
 
-static lv_obj_t *find(lv_obj_t *panel, const char *text)
-{
-    for (uint32_t i = 0; i < lv_obj_get_child_count(panel); ++i) {
-        lv_obj_t *button = lv_obj_get_child(panel, i);
-        if (lv_obj_check_type(button, &lv_button_class) &&
-            label_reads(lv_obj_get_child(button, 0), text)) return button;
-    }
-    assert(0);
-    return NULL;
-}
+FIXTURE_READING(lv_obj_t *find(lv_obj_t *panel, const char *text),
+    lv_obj_t *key = find_widget(panel, &lv_button_class, text, false),
+    FIXTURE_REPLY(key && lv_obj_get_parent(key) == panel && label_reads(caption_of(key), text), key))
 
-static void tap(lv_obj_t *panel, const char *text)
-{
-    lv_obj_send_event(find(panel, text), LV_EVENT_CLICKED, NULL);
-}
+FIXTURE_ACTION(void tap(lv_obj_t *panel, const char *text), panel && text,
+    send_click(find(panel, text)))
 
 static void bounds(lv_obj_t *panel)
 {
@@ -88,9 +79,9 @@ int main(void)
         for (uint32_t i = 0; i < lv_obj_get_child_count(panel); ++i) {
             lv_obj_t *button = lv_obj_get_child(panel, i);
             if (!lv_obj_check_type(button, &lv_button_class)) continue;
-            const char *label = lv_label_get_text(lv_obj_get_child(button, 0));
+            const char *label = lv_label_get_text(caption_of(button));
             if (strlen(label) != 1) continue;
-            EXPECT_AFTER(lv_obj_send_event(button, LV_EVENT_CLICKED, NULL), label_reads(field, label));
+            EXPECT_CLICK(button, label_reads(field, label));
             DRIVE_VALUE(typed[(unsigned char)*label], true, tap(panel, LV_SYMBOL_BACKSPACE));
         }
     }

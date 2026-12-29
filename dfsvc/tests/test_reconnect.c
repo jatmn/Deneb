@@ -19,24 +19,22 @@ static int test_fclose(FILE *fp)
 #ifdef DENEB_IMAGE_STORAGE
     /* A reader that sees a connected report from a running connector must
      * also find it locked. The report is flushed by this close. */
-    char text[32] = "";
-    int fd = status_report && !rc ? open(g_test_status_file, O_RDONLY) : -1;
-    if (fd >= 0) {
-        assert(read(fd, text, sizeof(text) - 1) >= 0);
+    if (status_report && !rc) {
+        int fd = checked_fd(open(g_test_status_file, O_RDONLY));
+        FIXTURE_OUTPUT(char text[32] = "", read(fd, text, sizeof(text) - 1) >= 0);
         EXPECT_WHEN(!strcmp(text, "state=connected\n"), flock(fd, LOCK_SH | LOCK_NB) < 0 && errno == EWOULDBLOCK);
         assert(!close(fd));
     }
 #endif
-    if (g_test_status_file[0]) {
-        g_status_close_count++;
-        if (g_fail_next_status_close) {
-            g_fail_next_status_close = false;
-            (void)truncate(g_test_status_file, 0);
-            errno = ENOSPC;
-            return EOF;
-        }
-    }
-    return rc;
+    if (!g_test_status_file[0])
+        return rc;
+    g_status_close_count++;
+    if (!g_fail_next_status_close)
+        return rc;
+    g_fail_next_status_close = false;
+    assert(!truncate(g_test_status_file, 0));
+    errno = ENOSPC;
+    return EOF;
 }
 
 static int test_zmq_poll(zmq_pollitem_t *items, int nitems, long timeout)

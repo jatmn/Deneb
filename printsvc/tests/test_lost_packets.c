@@ -2,13 +2,14 @@
 /* A packet to the controller gets lost or damaged, and so may its resends. The
  * controller still takes every command once and in order, or the work ends. */
 #define FAKE_EMPTY_QUEUE
+#define FAKE_WORK_FILE "lost.gcode"
+#define UNTIL(condition) \
+    POLL_UNTIL(100000, condition, (stop_at_fault(), turn()), fail(__FILE__, __LINE__, "timeout: " #condition))
 #include "fake_connect.h"
 
-#include <setjmp.h>
-
-static const char path[] = "lost.gcode";
-static fake_connect_t f;
-static deneb_print_service_t svc;
+static const char *job =
+    "M190 S60\nM109 S210\nM82\nG92 E0\nG0 X20 Y20 Z0.3 F9000\nG1 X40 Y20 E1 F1500\n"
+    "G1 X40 Y40 E2\nG1 X20 Y40 E3\nG1 X20 Y20 E4\nG0 X30 Y30 Z0.6 F9000\nG1 X50 Y30 E5\n";
 static fake_log_t expected; /* every command of the work without any trouble */
 static size_t expected_count;
 static long long duration;  /* and how long it took */
@@ -30,7 +31,6 @@ static struct {
 } trouble;
 static unsigned first = 230; /* so the numbers begin again at zero in the work */
 static int step = 10, turns;
-static jmp_buf ended; /* where the work goes on after a fault */
 /* All three commands of the heater shutdown and the request for its proof, and all
  * their repeats, under new numbers and as the same packets */
 #define SHUTDOWN_PACKETS (4 * (1 + 2 * DENEB_FLOW_RESEND_ATTEMPT_LIMIT))
@@ -40,16 +40,15 @@ static unsigned unheard;     /* packets while the link was down */
 static char waited[DENEB_PRINTSVC_MAX_GCODE_LINE]; /* the first command that had no answer meanwhile */
 static long long cut_ms;     /* when that began, or 0 */
 
-static void fail(int line, const char *what)
+static void fail(const char *file, int line, const char *what)
 {
-    fprintf(stderr, "line %d: %s (%s, packet %u, %u copies, byte %zu, bits %02x, flushed %zu, "
-            "takes %lld, mute %u/%d, gap %lld/%d, turn %d), state %d, %s\n", line, what, trouble.work,
+    fprintf(stderr, "%s:%d: %s (%s, packet %u, %u copies, byte %zu, bits %02x, flushed %zu, "
+            "takes %lld, mute %u/%d, gap %lld/%d, turn %d), state %d, %s\n", file, line, what, trouble.work,
             trouble.packet, trouble.copies, trouble.byte, trouble.bits, trouble.flushed,
             trouble.takes, trouble.mute, trouble.part, trouble.gap, trouble.one_way, trouble.when,
             (int)svc.status.state, svc.status.error.detail);
     abort();
 }
-#define CHECK(condition) do { if (!(condition)) fail(__LINE__, #condition); } while (0)
 
 static void turn(void)
 {
@@ -79,9 +78,6 @@ static void stop_at_fault(void)
         longjmp(ended, 1);
     }
 }
-
-#define UNTIL(condition) \
-    POLL_UNTIL(100000, condition, (stop_at_fault(), turn()), fail(__LINE__, "timeout: " #condition))
 
 static void request(const char *frame)
 {
@@ -119,35 +115,17 @@ static void start(void)
     turns = 0;
 }
 
-static void start_print(void)
-{
-    put(path, "M190 S60\nM109 S210\nM82\nG92 E0\nG0 X20 Y20 Z0.3 F9000\nG1 X40 Y20 E1 F1500\n"
-          "G1 X40 Y40 E2\nG1 X20 Y40 E3\nG1 X20 Y20 E4\nG0 X30 Y30 Z0.6 F9000\nG1 X50 Y30 E5\n");
-    request("JOB<{\"file\":\"lost.gcode\"}");
-}
-
-static void print(void)
-{
-    start_print();
-    UNTIL(svc.status.state == DENEB_PRINT_STATE_COMPLETE);
-}
-
 static void pause_print(void)
 {
-    start_print();
-    UNTIL(fake_sent(&f, "G1 X40 Y40 E2"));
-    request("PAUSE<{}");
-    UNTIL(svc.status.state == DENEB_PRINT_STATE_PAUSED);
+    pause_at_move(false);
     RUN_STEPS(20, turn());
     CHECK(trouble.happens || (f.at[FAKE_X] == 5 && f.at[FAKE_Y] == 10 && !f.target[FAKE_NOZZLE]));
-    request("RESUME<{}");
-    UNTIL(svc.status.state == DENEB_PRINT_STATE_COMPLETE);
+    resume_print();
 }
 
 static void stop_print(void)
 {
-    start_print();
-    UNTIL(fake_sent(&f, "G1 X40 Y40 E2"));
+    print_to_move();
     request("ABORT<{}");
     UNTIL(svc.status.state == DENEB_PRINT_STATE_IDLE);
     CHECK(!f.target[FAKE_NOZZLE] && !f.target[FAKE_BED]);
@@ -166,17 +144,13 @@ static const struct {
     {"print", print}, {"pause", pause_print}, {"stop", stop_print}, {"manual move", move_by_hand},
 };
 enum { WORKS = sizeof(works) / sizeof(works[0]) };
+_Static_assert(WORKS == 4, "incomplete controller workload");
 
 /* Each run starts with zeroed rows, written once in packet order. */
-static bool same_prefix(size_t count)
-{
-    return count <= expected_count && count <= f.count && !memcmp(expected, f.log, count * sizeof(*expected));
-}
+FIXTURE_PROBE(bool same_prefix(size_t count),
+    count <= expected_count && count <= f.count && !memcmp(expected, f.log, count * sizeof(*expected)))
 
-static bool same_work(void)
-{
-    return f.count == expected_count && same_prefix(f.count);
-}
+FIXTURE_PROBE(bool same_work(void), f.count == expected_count && same_prefix(f.count))
 
 /* Replay the same work through its last answer or until a fault ends it.
  * An interrupted run has no completion time. */
@@ -255,22 +229,18 @@ static void test_long_commands(void)
     DRIVE_VALUE(trouble.takes, 25000, RUN_TABLE(work, works, test_packets(work, learn(work))));
     /* For 20 minutes its receive buffer cannot even hold the requests. Only a
      * print waits that long. */
-    step = 250;
-    trouble.takes = 1200000;
+    SAMPLE_PAIR(step, 250, trouble.takes, 1200000);
     trouble.packet = trouble.copies = 0;
     trouble.work = works[0].name;
     duration = complete_work(0);
     fake_stop(&f, &svc);
-    trouble.takes = 0;
-    step = 10;
+    SAMPLE_PAIR(trouble.takes, 0, step, 10);
 }
 
 static const fake_command_t shutdown_lines[] = {"M401", "M104 S0", "M140 S0"};
 
-static bool ends_with_shutdown(void)
-{
-    return f.count >= 3 && !memcmp(f.log + f.count - 3, shutdown_lines, sizeof(shutdown_lines));
-}
+FIXTURE_PROBE(bool ends_with_shutdown(void),
+    f.count >= 3 && !memcmp(f.log + f.count - 3, shutdown_lines, sizeof(shutdown_lines)))
 
 /* The controller has taken a part of the work, the whole shutdown, and no more. If
  * some of the shutdown went out again, it has taken parts of it before as well. */
@@ -290,7 +260,7 @@ static bool shut_down(void)
 static void check_ended(const char *reason)
 {
     if (reason && strcmp(svc.status.error.detail, reason))
-        fail(__LINE__, reason);
+        fail(__FILE__, __LINE__, reason);
     CHECK(svc.status.state == DENEB_PRINT_STATE_ERROR);
     RUN_STEPS(250, turn());
     CHECK(shut_down());
@@ -459,8 +429,7 @@ static void test_fault(void)
         for (early = 0; early < 4; ++early)
             check_fault(reach_start);
     }
-    first = 230;
-    step = 10;
+    SAMPLE_PAIR(first, 230, step, 10);
 }
 
 /* The controller is busy when the fault comes. It gets the shutdown a few times,
@@ -683,8 +652,7 @@ static void test_start_without_answers(void)
         CHECK(f.stopped == !refusals && (refusals || f.taken <= 1));
         fake_stop(&f, &svc);
     }
-    first = 230;
-    step = 10;
+    SAMPLE_PAIR(first, 230, step, 10);
 }
 
 static void check_print_after_recovery(void)
@@ -745,8 +713,7 @@ static void test_silence_when_idle(void)
  * room again, and that gets lost. */
 static void fill(void)
 {
-    f.moves = 15;
-    full_until = fake_now_ms + 2000;
+    SAMPLE_PAIR(f.moves, 15, full_until, fake_now_ms + 2000);
 }
 
 static void test_full_planner(size_t work)

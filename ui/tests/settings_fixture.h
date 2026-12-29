@@ -4,16 +4,11 @@
 
 #include "../../common/tests/fixture_file.h"
 
-static inline void create_flag(const char *name)
-{
-    put_text(name, "wx", "");
-}
+FIXTURE_ACTION(inline void create_flag(const char *name), name, put_text(name, "wx", ""))
 
 /* Each settings test supplies its own UCI command and commit policy. */
-static inline void install_uci(const char *script)
-{
-    EXPECT_AFTER(put_text("uci", "wx", script), !chmod("uci", 0700));
-}
+FIXTURE_ACTION(inline void install_uci(const char *script), script,
+    EXPECT_AFTER(put_text("uci", "wx", script), !chmod("uci", 0700)))
 
 /* A catalog entry can have only an identity. The browser rewrites rows,
  * while the preview must never replace an existing profile. */

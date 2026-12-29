@@ -42,11 +42,9 @@ int __wrap_ioctl(int fd, unsigned long request, ...)
     return 0;
 }
 
-void *__wrap_mmap(void *addr, size_t len, int prot, int flags, int fd, off_t offset)
-{
-    assert(!addr && len == sizeof(framebuffer) && offset == 0);
-    return FIXTURE_REPLY(prot == (PROT_READ | PROT_WRITE) && flags == MAP_SHARED && fd == DEVICE_FD, framebuffer);
-}
+WRAP_RESPONSE(void *, mmap, (void *addr, size_t len, int prot, int flags, int fd, off_t offset),
+    FIXTURE_REPLY(!addr && len == sizeof(framebuffer) && offset == 0,
+        FIXTURE_REPLY(prot == (PROT_READ | PROT_WRITE) && flags == MAP_SHARED && fd == DEVICE_FD, framebuffer)))
 
 WRAP_RESPONSE(void *, mmap64, (void *addr, size_t len, int prot, int flags, int fd, off64_t offset),
     FIXTURE_REPLY(offset == 0, __wrap_mmap(addr, len, prot, flags, fd, 0)))

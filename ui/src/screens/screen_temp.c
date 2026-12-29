@@ -398,23 +398,19 @@ const screen_ops_t screen_temp = {
 };
 
 #if defined(BACKEND_COMM_STUB) && defined(DENEB_IMAGE_ADMIN) && !defined(DENEB_STATUS_ONLY)
-static lv_obj_t *pending_example(void)
+static lv_obj_t *cooldown_example(bool pending)
 {
     lv_obj_t *page = temp_create();
-    cooldown_id = backend_get_state()->manual_id;
-    track_cooldown();
-    cooldown_id = 0;
+    if (pending) {
+        cooldown_id = backend_get_state()->manual_id;
+        track_cooldown();
+        cooldown_id = 0;
+    } else {
+        show_result(cooldown_title, "temp.cooldown", DENEB_COMMAND_UNCONFIRMED);
+    }
     return page;
 }
 
-SCREEN_EXAMPLE(temp_pending, "menu.temp", pending_example, temp_destroy, true);
-
-static lv_obj_t *unconfirmed_example(void)
-{
-    lv_obj_t *page = temp_create();
-    show_result(cooldown_title, "temp.cooldown", DENEB_COMMAND_UNCONFIRMED);
-    return page;
-}
-
-SCREEN_EXAMPLE(temp_unconfirmed, "menu.temp", unconfirmed_example, temp_destroy, true);
+SCREEN_VARIANT(temp_pending, "menu.temp", cooldown_example(true), temp_destroy, true);
+SCREEN_VARIANT(temp_unconfirmed, "menu.temp", cooldown_example(false), temp_destroy, true);
 #endif

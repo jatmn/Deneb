@@ -22,8 +22,7 @@ int __wrap_deneb_serial_open(deneb_serial_transport_t *serial, const char *devic
 {
     opens++;
     memset(serial, 0, sizeof(*serial));
-    serial->fd = next_fd;
-    next_fd = -1;
+    SAMPLE_PAIR(serial->fd, next_fd, next_fd, -1);
     return serial->fd < 0 ? -1 : 0;
 }
 
@@ -33,10 +32,8 @@ static int prepare_link(void)
     DRIVE_VALUE(next_fd, wire[0], return wire[1]);
 }
 
-static void report(int fd, const char *line)
-{
-    assert(write(fd, line, strlen(line)) == (ssize_t)strlen(line));
-}
+FIXTURE_ACTION(void report(int fd, const char *line), fd >= 0 && line,
+    assert(write(fd, line, strlen(line)) == (ssize_t)strlen(line)))
 
 static void expect_offline(deneb_print_service_t *svc)
 {

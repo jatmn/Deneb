@@ -92,8 +92,7 @@ static inline const char *uci_lookup_option_string(struct uci_context *ctx,
         char mode[8] = "removed";
         FILE *f = fopen("committed-mode", "r");
         if (f) {
-            assert(fgets(mode, sizeof(mode), f));
-            fclose(f);
+            assert(fgets(mode, sizeof(mode), f) && !fclose(f));
         }
         return strcmp(mode, "removed") && access(radio ? "radio-off" : "station-off", F_OK) ? "0" : "1";
     }

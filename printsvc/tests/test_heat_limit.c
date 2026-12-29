@@ -40,10 +40,8 @@ static void stop(void)
 }
 
 /* Print until the controller has this command. */
-static void until(const char *command)
-{
-    EXPECT_AFTER(STEP_WHILE(100, !fake_sent(&f, command), fake_turn(&f, &svc, 50)), fake_sent(&f, command));
-}
+FIXTURE_ACTION(void until(const char *command), command,
+    EXPECT_AFTER(STEP_WHILE(100, !fake_sent(&f, command), fake_turn(&f, &svc, 50)), fake_sent(&f, command)))
 
 /* Print until the job waits for this heater. */
 static void until_wait(int heater)
@@ -86,10 +84,8 @@ static void expect_reason(const char *key, const char *category, const char *det
     stop();
 }
 
-static void expect_stop(const char *key, const char *detail)
-{
-    expect_reason(key, "heating", detail);
-}
+FIXTURE_ACTION(void expect_stop(const char *key, const char *detail), key,
+    expect_reason(key, "heating", detail))
 
 static void test_cold_heater(int heater)
 {

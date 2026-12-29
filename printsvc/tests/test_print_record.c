@@ -24,10 +24,7 @@ static atomic_bool fail_next;
  * Wait for its exit after both syncs before reusing the directory. */
 static pthread_key_t writer_exit;
 static atomic_bool waiting_for_exit;
-static void writer_done(void *pending)
-{
-    atomic_store((atomic_bool *)pending, false);
-}
+FIXTURE_ACTION(void writer_done(void *pending), pending, atomic_store((atomic_bool *)pending, false))
 
 WRAP_HOST_CALL(int, fsync, int fd)
 {
@@ -64,10 +61,7 @@ int __wrap_deneb_sd_acquire_ready(deneb_sd_lease_t *lease)
 WRAP_RESPONSE(bool, deneb_sd_lease_current, (const deneb_sd_lease_t *lease), lease->lock >= 0 && lease->volume >= 0)
 #endif
 
-static int exists(const char *name)
-{
-    return access(name, F_OK) == 0;
-}
+FIXTURE_PROBE(int exists(const char *name), !fixture_missing(name))
 
 static int count(const char *name, const char *needle)
 {
@@ -87,10 +81,7 @@ static int count(const char *name, const char *needle)
 static const char first_id[] = "11111111-2222-4333-8aaa-bbbbbbbbbbbb";
 static const char second_id[] = "33333333-2222-4333-8aaa-bbbbbbbbbbbb";
 
-static int history_count(const char *needle)
-{
-    return count(DENEB_HISTORY_NAME, needle);
-}
+FIXTURE_PROBE(int history_count(const char *needle), count(DENEB_HISTORY_NAME, needle))
 
 static void check_interrupted_history(int expected)
 {
@@ -107,11 +98,9 @@ static void printing(deneb_status_t *status, const char *file, const char *uuid,
     SAMPLE_FIELDS(*status, time_total, total, time_left, left);
 }
 
-static void tracker(deneb_print_record_tracker_t *t)
-{
-    deneb_print_record_tracker_init(t);
-    t->dir = ".";
-}
+FIXTURE_SEQUENCE(void tracker(deneb_print_record_tracker_t *t), t,
+    deneb_print_record_tracker_init(t),
+    t->dir = ".")
 
 /* Polls at one point in time until the card work is done. */
 static void settle(deneb_print_record_tracker_t *t, const deneb_status_t *status,
@@ -147,11 +136,8 @@ static void settle_service(deneb_print_service_t *svc, long long now_ms, long lo
     } while (svc->record.pass);
 }
 
-static void remove_card(deneb_print_record_tracker_t *t, bool missing)
-{
-    card_missing = missing;
-    t->dir = missing ? "missing" : ".";
-}
+FIXTURE_ACTION(void remove_card(deneb_print_record_tracker_t *t, bool missing), t,
+    INPUT_STEP(card_missing, missing, t->dir = missing ? "missing" : "."))
 
 static void reset_dir(void)
 {
@@ -311,8 +297,7 @@ static void test_notice_replacement(enum successor next)
         /* Power is lost again. History works after the restart. */
         CHECK_THEN(!rmdir(DENEB_HISTORY_NAME), start_idle(&t, &status, 1700002000));
         assert(t.notice && !t.history_pending && !strcmp(t.interrupted.file, "next.gcode"));
-        check_interrupted_history(2);
-        assert(history_count("next.gcode") == 1);
+        EXPECT_AFTER(check_interrupted_history(2), history_count("next.gcode") == 1);
         return;
     }
 
@@ -348,11 +333,10 @@ static int claimed_append(void *block_staging, const deneb_print_history_entry_t
     return append_result;
 }
 
-static void expect_saved(int dir, deneb_print_record_t *notice, const deneb_print_record_t *unsaved)
-{
+FIXTURE_ACTION(void expect_saved(int dir, deneb_print_record_t *notice, const deneb_print_record_t *unsaved),
+    (dir == AT_FDCWD || dir >= 0) && notice,
     EXPECT_RESULT(deneb_print_record_log_notice(dir, notice, claimed_append, NULL, unsaved), DENEB_PRINT_RECORD_NOTICE,
-        appends == 2 && notice->history_saved);
-}
+        appends == 2 && notice->history_saved))
 
 /* Retry only an append that published nothing, even if the card failed
  * to mark it pending again and the caller has the only surviving evidence. */
@@ -362,8 +346,7 @@ static void test_history_retry(bool failed_revert)
     int dir = checked_fd(open(".", O_RDONLY | O_DIRECTORY | O_CLOEXEC));
     deneb_print_record_t first, r;
     char staging[] = "." DENEB_PRINT_RECORD_INTERRUPTED ".tmp";
-    appends = 0;
-    append_result = -1;
+    SAMPLE_PAIR(appends, 0, append_result, -1);
     assert(deneb_print_record_recover(dir, &first, claimed_append, failed_revert ? staging : NULL)
            == DENEB_PRINT_RECORD_NOTICE);
     assert(appends == 1 && !first.history_saved);
@@ -618,12 +601,10 @@ static void test_close(void)
     }
     card_answers_ms = 0;
     int before = atomic_load(&confirmed);
-    assert(!pthread_key_create(&writer_exit, writer_done));
-    atomic_store(&waiting_for_exit, true);
+    AFTER_OK(pthread_key_create(&writer_exit, writer_done), atomic_store(&waiting_for_exit, true));
     end_slow_card();
     SLEEP_WHILE(atomic_load(&waiting_for_exit), 200);
-    assert(atomic_load(&confirmed) - before == 2);
-    assert(!atomic_load(&confirming) && exists(DENEB_PRINT_RECORD_ACTIVE));
+    EXPECT_RESULT(atomic_load(&confirmed) - before, 2, !atomic_load(&confirming) && exists(DENEB_PRINT_RECORD_ACTIVE));
     assert(!pthread_key_delete(writer_exit));
 
     /* The end of the service includes this. */

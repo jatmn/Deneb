@@ -45,8 +45,7 @@ static size_t deneb_update(const char *board, const char *os)
 {
     size_t payload = sysupgrade_image(board);
     char metadata[512], digits[17];
-    assert(!install_file_metadata(os, "2022.4.4", metadata, sizeof(metadata)));
-    append_text(&blob, metadata);
+    CHECK_THEN(!install_file_metadata(os, "2022.4.4", metadata, sizeof(metadata)), append_text(&blob, metadata));
     append_bytes(&blob, fixture_format(digits, "%08zuDENEB002", strlen(metadata)), 16);
     static const unsigned char signature[64];
     append_bytes(&blob, signature, sizeof(signature));
@@ -65,16 +64,12 @@ static size_t write_printer_update(const char *version)
     return write_update("usb/update.deneb", printer_profile, version);
 }
 
-static void write_raw_openwrt(const char *name)
-{
-    sysupgrade_image(printer_profile);
-    write_fixture(name, blob.data, blob.size);
-}
+FIXTURE_SEQUENCE(void write_raw_openwrt(const char *name), name,
+    sysupgrade_image(printer_profile),
+    write_fixture(name, blob.data, blob.size))
 
-static void write_text(const char *name, const char *text)
-{
-    write_fixture(name, text, strlen(text));
-}
+FIXTURE_ACTION(void write_text(const char *name, const char *text), name && text,
+    write_fixture(name, text, strlen(text)))
 
 #ifdef DENEB_USB_MEDIA
 /* The scan and the copy each start a fresh process. Substitute only the
@@ -124,8 +119,7 @@ static void web_scan(bool versions, int usign_status, int code, const char *expe
     int saved = checked_fd(dup(STDOUT_FILENO));
     FIXTURE_PIPE(channel);
     replace_fixture_fd(channel[1], STDOUT_FILENO);
-    assert(usb_web_updates_child(versions) == code && held_root == -1);
-    replace_fixture_fd(saved, STDOUT_FILENO);
+    CHECK_THEN(usb_web_updates_child(versions) == code && held_root == -1, replace_fixture_fd(saved, STDOUT_FILENO));
     FIXTURE_OUTPUT(char reply[256], read(channel[0], reply, sizeof(reply)) == (ssize_t)strlen(expected));
     FINISH_HANDLE(channel[0], !memcmp(reply, expected, strlen(expected)));
 }
@@ -136,11 +130,8 @@ static void stock_payload(void)
     store_sparse("usb/omega2.bin", STOCK_PAYLOAD_SIZE, "\x27\x05\x19\x56", 4, NULL, 0, 0);
 }
 
-static off_t file_size(const char *name)
-{
-    struct stat st;
-    return stat(name, &st) ? -1 : st.st_size;
-}
+FIXTURE_READING(off_t file_size(const char *name),
+    struct stat st, stat(name, &st) ? -1 : st.st_size)
 
 static void memory(unsigned long long kib)
 {
@@ -213,8 +204,7 @@ static void check_versions(void)
     }
     EXPECT_AFTER(write_fixture("version", "1.2.0\0\n", 7), !install_file_read_version("version", version));
     EXPECT_AFTER(write_fixture("version", "1.2.0\n\0", 7), !install_file_read_version("version", version));
-    write_text("release", "1.2.0\n");
-    assert(!unlink("version") && !symlink("release", "version"));
+    EXPECT_AFTER(write_text("release", "1.2.0\n"), !unlink("version") && !symlink("release", "version"));
     EXPECT_FLAG(install_file_read_version("version", version), false, !unlink("version") && !mkdir("version", 0700));
     assert(!install_file_read_version("version", version));
     EXPECT_RESULT(rmdir("version"), 0, !install_file_read_version("version", version));
@@ -452,34 +442,27 @@ static enum image_install_verdict prepare_choice(int index)
 }
 
 /* The scan's words for a kind, after "Refused: ". */
-static bool refused_with(const char *key)
-{
-    return label_reads(ui.text, fixture_text(160, "%s%s", locale_get("update.refused"), locale_get(key)));
-}
+FIXTURE_PROBE(bool refused_with(const char *key),
+    label_reads(ui.text, fixture_text(160, "%s%s", locale_get("update.refused"), locale_get(key))))
 
 static void leave_installer(void)
 {
     EXPECT_AFTER(EXPECT_CLICK(ui.cancel, showing("maintenance.update_firmware")), fixture_missing(DENEB_INSTALL_FILE));
 }
 
-static void stick_fixtures(void)
+static void check_offer(void)
 {
+    usign_exits(0);
     write_printer_update("1.3.0");
     stock_payload();
     write_raw_openwrt("usb/openwrt.bin");
     legacy_package("usb/old.deneb");
-}
-
-static void check_offer(void)
-{
-    usign_exits(0);
-    stick_fixtures();
     scan_stick();
     /* Only the signed update and UltiMaker firmware are offered. */
     assert(offered_count == 2);
     for (int i = 0; i < offered_count; ++i)
         assert(!strcmp(offered[i].name, "update.deneb") || !strcmp(offered[i].name, "omega2.bin"));
-    assert(!lv_obj_get_scroll_bottom(lv_obj_get_child(visible(), 0)));
+    assert(!lv_obj_get_scroll_bottom(child_at(layout_page(), 0)));
     /* A refused signature offers nothing. */
     usign_exits(1);
     assert(!unlink("usb/omega2.bin"));
@@ -559,7 +542,7 @@ static void run_write(void)
 
 static void simulate_restart(void)
 {
-    EXPECT_FLAG(showing("install.updating"), true, lv_obj_get_child_count(visible()) == 1);
+    EXPECT_FLAG(showing("install.updating"), true, lv_obj_get_child_count(layout_page()) == 1);
     /* Nothing leaves the updating state: no Back, a locked installer. */
     EXPECT_AFTER(image_install_offer(offered, offered_count), showing("install.updating"));
     CHECK_AND_POP(deneb_background_action_share(DENEB_SETUP_LOCK) < 0 && errno == EWOULDBLOCK);
@@ -589,8 +572,7 @@ static void check_refusals(void)
     int upload = checked_fd(deneb_background_action_share(DENEB_SETUP_LOCK));
     send_click(install_button);
     EXPECT_CLICK(ui.files[0], label_reads(ui.text, locale_get("install.busy")));
-    leave_installer();
-    assert(!close(upload));
+    EXPECT_AFTER(leave_installer(), !close(upload));
     /* An upload that starts after the check. */
     check_prepared_update();
     upload = checked_fd(deneb_background_action_share(DENEB_SETUP_LOCK));
@@ -688,7 +670,7 @@ static void check_recovery_install(void)
     EXPECT_RESULT(prepare_choice(index), IMAGE_INSTALL_BAD_SIGNATURE, ui.fd < 0 && lv_obj_is_disabled(ui.confirm));
     leave_installer();
     EXPECT_AFTER(write_fixture("expected", blob.data, blob.size - 64), prepare_choice(index) == IMAGE_INSTALL_DOWNGRADE);
-    visible();
+    layout_page();
     const char *text = lv_label_get_text(ui.text);
     EXPECT_FRAGMENTS(text, "999999.999999.999999 to 999999.999999.999998", "may lack security fixes",
         "Erases settings and passwords");
@@ -779,8 +761,7 @@ static void check_copy_refusals(void)
 /* Every image: the copy is checked, but nothing can be written. */
 static void check_disabled(void)
 {
-    script("sysupgrade", "echo call >> sysupgrade.log\n");
-    assert(!executor);
+    EXPECT_AFTER(script("sysupgrade", "echo call >> sysupgrade.log\n"), !executor);
     /* Exercise many reads in both children with a roughly release-sized
      * fixture. Accept only the expected signed message, on the stick and
      * again when the installer checks its private copy. */
@@ -826,7 +807,7 @@ static void check_disabled(void)
 
 static void check_caption(lv_obj_t *button)
 {
-    lv_obj_t *caption = lv_obj_get_child(button, 0);
+    lv_obj_t *caption = caption_of(button);
     assert(lv_obj_get_width(caption) <= lv_obj_get_content_width(button));
     assert(lv_obj_get_height(caption) <= lv_obj_get_content_height(button));
 }
@@ -879,8 +860,7 @@ static void check_install_locales(void)
             show_found(UPDATE_LIMIT | (kinds << KIND_SHIFT));
             lv_refr_now(NULL);
             check_caption(scan_button);
-            check_caption(install_button);
-            assert(strstr(lv_label_get_text(label), locale_get("update.legacy")));
+            EXPECT_AFTER(check_caption(install_button), strstr(lv_label_get_text(label), locale_get("update.legacy")));
             assert(lv_obj_get_y2(label) < lv_obj_get_y(notice));
             assert(!lv_obj_get_scroll_bottom(lv_obj_get_parent(lv_obj_get_parent(notice))));
         }
@@ -923,8 +903,7 @@ int main(int argc, char **argv)
 #endif
     CHECK_THEN(argc == 2, start_maintenance_ui());
     FIXTURE_RESULT(int cwd, open(".", O_RDONLY | O_DIRECTORY), cwd >= 0 && !chdir(argv[1]));
-    check_install_locales();
-    assert(!fchdir(cwd) && !close(cwd));
+    EXPECT_AFTER(check_install_locales(), !fchdir(cwd) && !close(cwd));
 
     char *root = fixture_workdir("./image-install");
     AFTER_OK(mkdir("usb", 0700), write_text("update-key.pub", trusted_key));

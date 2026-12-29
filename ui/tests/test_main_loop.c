@@ -90,11 +90,8 @@ static bool queue_other_line(void)
     return FIXTURE_REPLY(n == 1 || error == EAGAIN || error == EWOULDBLOCK, n == 1);
 }
 
-static double real_ms(void)
-{
-    FIXTURE_CLOCK(ts, CLOCK_MONOTONIC);
-    return ts.tv_sec * 1000.0 + ts.tv_nsec / 1e6;
-}
+FIXTURE_READING(double real_ms(void),
+    FIXTURE_CLOCK(ts, CLOCK_MONOTONIC), ts.tv_sec * 1000.0 + ts.tv_nsec / 1e6)
 
 static uint64_t start_ms;
 static uint64_t now_ms;
@@ -173,12 +170,9 @@ CHECKED_RESPONSE(bool, fault_screen_poll, (const char *current),
 STUB_RESPONSE(bool, plate_screen_poll, (const char *current STUB_UNUSED),
     FIXTURE_REPLY(!fault_open && ++plate_checks == fault_checks, false))
 static unsigned stop_checks;
-bool stop_screen_close_if_over(void)
-{
-    CHECK_THEN(!strcmp(page, "stop.title") && !fault_checks, stop_checks++);
-    page = NULL;
-    return true;
-}
+CHECKED_RESPONSE(bool, stop_screen_close_if_over, (void),
+    page && !strcmp(page, "stop.title") && !fault_checks,
+    COUNT_EVENT(stop_checks, page = NULL), true)
 
 static unsigned answered_checks;
 bool print_conflict_close_if_answered(void)
@@ -236,10 +230,8 @@ uint32_t lv_timer_handler(void)
 {
     assert(++iterations < 50);
     if (iterations == 1) now_ms += first_frame_ms;
-    if (conflict_prompts && !prompt_evaluated) {
-        assert(now_ms == prompt_time_ms);
-        DRIVE_VALUE(prompt_evaluated, true, return 3);
-    }
+    REQUIRE_BEFORE_IF(conflict_prompts && !prompt_evaluated,
+        now_ms == prompt_time_ms, DRIVE_VALUE(prompt_evaluated, true, return 3));
     if (first_poll_cost_ms > 50 && status_polls == 1) {
         EXPECT_FLAG(now_ms - start_ms == first_poll_cost_ms, true, sleeps == 0);
     }
@@ -259,8 +251,7 @@ void backend_poll(void)
         SAMPLE_FIELDS(panel, connected, true, is_printing, b == 'b');
         strcpy(panel.current_req, b == 's' ? DENEB_PRINT_REQ_STARTING : "");
         panel.print_interrupted = b == 'i';
-        notice_waiting = panel.print_interrupted;
-        conflict_waiting = b == 'c';
+        SAMPLE_PAIR(notice_waiting, panel.print_interrupted, conflict_waiting, b == 'c');
         return;
     }
     CHECK_THEN(status_polls == 0 || now_ms - last_status_ms >= 50, last_status_ms = now_ms);
@@ -285,10 +276,8 @@ int print_conflict_has_pending(void)
 
 void screen_mgr_push(const screen_ops_t *ops)
 {
-    if (ops == &screen_notice) {
-        assert(notice_waiting && notice_prompts == 0 && conflict_prompts == 0);
-        COUNT_EVENT(notice_prompts, return);
-    }
+    REQUIRE_BEFORE_IF(ops == &screen_notice,
+        notice_waiting && notice_prompts == 0 && conflict_prompts == 0, COUNT_EVENT(notice_prompts, return));
     CHECK_THEN(ops == &screen_print_conflict && conflict_prompts == 0, conflict_prompts++);
     prompt_time_ms = now_ms;
 }
@@ -297,10 +286,8 @@ static void reset_fixture(uint64_t start, uint32_t duration,
                           uint32_t delay, uint32_t poll_cost)
 {
     running = 1;
-    start_ms = now_ms = start;
-    stop_ms = start + duration;
-    lvgl_delay_ms = delay;
-    first_poll_cost_ms = poll_cost;
+    SAMPLE_PAIR(start_ms, now_ms = start, stop_ms, start + duration);
+    SAMPLE_PAIR(lvgl_delay_ms, delay, first_poll_cost_ms, poll_cost);
     first_frame_ms = 0;
     status_polls = conflict_checks = conflict_prompts = sleeps = iterations = 0;
     notice_checks = notice_prompts = 0;
@@ -357,8 +344,7 @@ int main(void)
         {1, DENEB_SD_READY, 1, 0}, {0, DENEB_SD_READY, 0, 0}
     ) {
         reset_fixture(4000, 1008, LV_NO_TIMER_READY, 5);
-        card_retries = cards[i].left;
-        card = cards[i].answer;
+        SAMPLE_PAIR(card_retries, cards[i].left, card, cards[i].answer);
         DRIVE_VALUE(card_attempts, 0, EXPECT_LOOP(conflict_checks == 2 && card_attempts == cards[i].attempts));
         assert(card_retries == cards[i].after);
     }
@@ -366,8 +352,7 @@ int main(void)
     /* The panel keeps running while a card is slow to mount, and starts no
      * other attempt until that one ends. It does not exit before that. */
     reset_fixture(4000, 1008, LV_NO_TIMER_READY, 5);
-    card_retries = 5;
-    card = DENEB_SD_UNKNOWN;
+    SAMPLE_PAIR(card_retries, 5, card, DENEB_SD_UNKNOWN);
     card_attempts = 0;
     DRIVE_VALUE(card_slow, true, EXPECT_LOOP(status_polls == 21 && conflict_checks == 2));
     CHECK_THEN(!card_worker && card_attempts == 1 && card_retries == 4, card_slow = false);
@@ -416,8 +401,7 @@ int main(void)
     assert(!startup_sound);
     assert(write(pfd[1], "t", 1) == 1);
     reset_fixture(5000, 5000, LV_NO_TIMER_READY, 0);
-    test_touch_fd = pfd[0];
-    test_zmq_fd = -1;
+    SAMPLE_PAIR(test_touch_fd, pfd[0], test_zmq_fd, -1);
     DRIVE_VALUE(touch_services, 0, EXPECT_LOOP(touch_services == 1 && sleeps == 0));
     test_touch_fd = -1;
 
@@ -434,8 +418,7 @@ int main(void)
     FOR_FIXTURE_ROWS(i, reports, (const char *), "iz", "cz", "brz", "rz", "ssrz", "siz") {
         reset_fixture(6000, 1000, LV_NO_TIMER_READY, 0);
         panel.connected = false;
-        startup_sound = true;
-        chimes = 0;
+        SAMPLE_PAIR(startup_sound, true, chimes, 0);
         FIXTURE_RESULT(size_t size, strlen(reports[i]), write(pfd[1], reports[i], size) == (ssize_t)size);
         EXPECT_LOOP(!startup_sound && chimes == (i == 3 || i == 4) && status_polls == size + 1);
         assert(!panel.is_printing && backend_print_start_allowed());

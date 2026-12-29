@@ -70,7 +70,8 @@ static void send_message(mbedtls_ssl_context *ssl, const char *text)
     uint8_t frame[127] = {0x81};
     FIXTURE_RESULT(size_t n, strlen(text), n <= 125);
     frame[1] = n;
-    EXPECT_AFTER(memcpy(frame + 2, text, n), mbedtls_ssl_write(ssl, frame, n + 2) == (int)n + 2);
+    memcpy(frame + 2, text, n);
+    send_record(ssl, frame, n + 2);
 }
 
 static void expect_message(mbedtls_ssl_context *ssl, const char *type, const char *field)
@@ -134,7 +135,7 @@ static void serve_session(mbedtls_ssl_context *ssl, unsigned left)
         assert(!close(listener) && !unlink(API_SOCKET_PATH));
     }
     const uint8_t close_frame[] = {0x88, 0};
-    assert(mbedtls_ssl_write(ssl, close_frame, sizeof(close_frame)) == 2);
+    send_record(ssl, close_frame, sizeof(close_frame));
 }
 
 static void run_sessions(const char *port, unsigned count)
@@ -155,8 +156,7 @@ static void run_sessions(const char *port, unsigned count)
     CHECK_THEN(!mkdir("config", 0700), EXPECT_RANGE(size_t, i, 0, 3, !fclose(fixture_stream(saved[i], "w"))));
     assert(!symlink("uci", "hostname") && !symlink("uci", "ip") && !symlink("uci", "awk"));
     DRIVE_TEXT(status_path, "status", EXPECT_AFTER(create_pair_request(), pair_request_is_fresh()));
-    session_ms = 1000;
-    sessions_left = count;
+    SAMPLE_PAIR(session_ms, 1000, sessions_left, count);
     char *args[] = {"deneb-dfsvc", NULL};
     assert(!deneb_connector_main(1, args));
     EXPECT_FLAG(!sessions_left && access("replaced", F_OK) && !pair_request_is_fresh(), true, connect_phase == 4);

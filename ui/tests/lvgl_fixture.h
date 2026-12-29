@@ -15,8 +15,46 @@
     FIXTURE_RESULT(lv_obj_t *parent, find, parent); \
     FIXTURE_RESULT(lv_obj_t *widget, lv_obj_get_child(parent, index), widget)
 #define WIDGET_PAIR(parent, first, a, second, b) \
-    FIXTURE_RESULT(lv_obj_t *first, lv_obj_get_child(parent, a), first); \
-    FIXTURE_RESULT(lv_obj_t *second, lv_obj_get_child(parent, b), second)
+    lv_obj_t *const first##_parent = (parent); \
+    lv_obj_t *first = child_at(first##_parent, a); \
+    lv_obj_t *second = child_at(first##_parent, b)
+
+/* Optional searches can return NULL. Check required positions before
+ * measuring a widget or interpreting a disabled state. */
+static inline lv_obj_t *child_at(lv_obj_t *parent, int32_t index)
+{
+    lv_obj_t *child = parent ? lv_obj_get_child(parent, index) : NULL;
+    FAIL_FIXTURE_IF(!child, "missing child %d of %p\n", (int)index, (void *)parent);
+    return child;
+}
+
+FIXTURE_PROBE(inline lv_obj_t *row_item(lv_obj_t *page, int32_t row, int32_t index),
+    child_at(child_at(page, row), index))
+
+FIXTURE_PROBE(inline lv_obj_t *front_page(void), child_at(lv_screen_active(), -1))
+
+FIXTURE_READING(inline lv_obj_t *caption_of(lv_obj_t *control),
+    lv_obj_t *label = child_at(control, 0),
+    FIXTURE_REPLY(lv_obj_check_type(label, &lv_label_class), label))
+
+/* LVGL clamps out-of-range input. Deliver the change only for the exact
+ * value requested, before a handler has a chance to change the control. */
+static inline void move_slider(lv_obj_t *slider, int32_t value)
+{
+    CHECK_THEN(slider && lv_obj_check_type(slider, &lv_slider_class), lv_slider_set_value(slider, value, LV_ANIM_OFF));
+    CHECK_THEN(lv_slider_get_value(slider) == value, lv_obj_send_event(slider, LV_EVENT_VALUE_CHANGED, NULL));
+}
+
+static inline lv_obj_t *laid_out(lv_obj_t *widget)
+{
+    CHECK_THEN(widget, lv_obj_update_layout(widget));
+    return widget;
+}
+
+static inline lv_obj_t *layout_page(void)
+{
+    return laid_out(front_page());
+}
 
 static inline void init_graphics(void)
 {
@@ -24,21 +62,14 @@ static inline void init_graphics(void)
     deneb_fonts_init();
 }
 
-static inline lv_display_t *create_panel(void)
-{
-    init_graphics();
-    return lv_display_create(320, 240);
-}
+FIXTURE_READING(inline lv_display_t *create_panel(void), init_graphics(), lv_display_create(320, 240))
 
 static inline void start_framebuffer(void)
 {
     EXPECT_AFTER(init_graphics(), !fb_driver_init());
 }
 
-static inline lv_obj_t *empty_page(void)
-{
-    return lv_obj_create(lv_screen_active());
-}
+FIXTURE_PROBE(inline lv_obj_t *empty_page(void), lv_obj_create(lv_screen_active()))
 
 static inline void open_test_screen(const screen_ops_t *root)
 {
@@ -46,11 +77,10 @@ static inline void open_test_screen(const screen_ops_t *root)
     screen_mgr_push(root);
 }
 
-static inline void destroy_page(const screen_ops_t *screen, lv_obj_t *page)
-{
-    screen->destroy();
-    lv_obj_delete(page);
-}
+FIXTURE_SEQUENCE(inline void destroy_page(const screen_ops_t *screen, lv_obj_t *page),
+    screen && screen->destroy && page,
+    screen->destroy(),
+    lv_obj_delete(page))
 
 static inline void stop_graphics(void)
 {
@@ -58,11 +88,9 @@ static inline void stop_graphics(void)
     lv_deinit();
 }
 
-static inline void close_panel(lv_display_t *display)
-{
-    lv_display_delete(display);
-    stop_graphics();
-}
+FIXTURE_SEQUENCE(inline void close_panel(lv_display_t *display), display,
+    lv_display_delete(display),
+    stop_graphics())
 
 static inline lv_area_t widget_bounds(const lv_obj_t *widget)
 {
@@ -71,15 +99,10 @@ static inline lv_area_t widget_bounds(const lv_obj_t *widget)
     return box;
 }
 
-static inline bool showing(const char *name)
-{
-    return !strcmp(screen_mgr_current_name(), name);
-}
+FIXTURE_PROBE(inline bool showing(const char *name), !strcmp(screen_mgr_current_name(), name))
 
-static inline bool label_reads(lv_obj_t *label, const char *text)
-{
-    return !strcmp(lv_label_get_text(label), text);
-}
+FIXTURE_PROBE(inline bool label_reads(lv_obj_t *label, const char *text),
+    !strcmp(lv_label_get_text(label), text))
 
 static inline void assert_label(lv_obj_t *label, const char *text)
 {
@@ -87,10 +110,8 @@ static inline void assert_label(lv_obj_t *label, const char *text)
     FAIL_FIXTURE_IF(strcmp(actual, text), "Expected %s, got %s\n", text, actual);
 }
 
-static inline void finish_frame(lv_display_t *display, const lv_area_t *area, uint8_t *pixels)
-{
-    CHECK_THEN(area && pixels, lv_display_flush_ready(display));
-}
+FIXTURE_ACTION(inline void finish_frame(lv_display_t *display, const lv_area_t *area, uint8_t *pixels), display,
+    CHECK_THEN(area && pixels, lv_display_flush_ready(display)))
 
 static inline void advance_ui(uint32_t ms)
 {
@@ -99,11 +120,9 @@ static inline void advance_ui(uint32_t ms)
 }
 
 /* Poll a screen owner after giving its worker a millisecond to run. */
-static inline void poll_screen_worker(void (*refresh)(void))
-{
-    usleep(1000);
-    refresh();
-}
+FIXTURE_SEQUENCE(inline void poll_screen_worker(void (*refresh)(void)), refresh,
+    usleep(1000),
+    refresh())
 
 /* On timer-driven pages, worker scheduling and the LVGL clock are independent. */
 static inline void tick_after_worker(unsigned delay_us, uint32_t elapsed_ms)
@@ -113,12 +132,13 @@ static inline void tick_after_worker(unsigned delay_us, uint32_t elapsed_ms)
 }
 
 /* One 320 x 240 display per fixture. Its buffer must survive the last refresh. */
-static inline void setup_test_display(lv_display_t *display, lv_display_flush_cb_t flush)
+static inline lv_display_t *setup_test_display(lv_display_t *display, lv_display_flush_cb_t flush)
 {
     static uint16_t buffer[320 * 40];
     CHECK_THEN(display, lv_display_set_color_format(display, LV_COLOR_FORMAT_RGB565));
     lv_display_set_buffers(display, buffer, NULL, sizeof(buffer), LV_DISPLAY_RENDER_MODE_PARTIAL);
     lv_display_set_flush_cb(display, flush);
+    return display;
 }
 
 /* A hidden page may still have the same text as the active one. Only
@@ -143,59 +163,36 @@ static inline lv_obj_t *find_widget(lv_obj_t *object, const lv_obj_class_t *type
     return NULL;
 }
 
-static inline bool has_text(lv_obj_t *object, const char *text)
-{
-    return find_widget(object, &lv_label_class, text, false) != NULL;
-}
+FIXTURE_PROBE(inline bool has_text(lv_obj_t *object, const char *text),
+    find_widget(object, &lv_label_class, text, false) != NULL)
 
-static inline lv_obj_t *find_label(lv_obj_t *object, const char *text)
-{
-    return find_widget(object, &lv_label_class, text, true);
-}
+FIXTURE_PROBE(inline lv_obj_t *find_label(lv_obj_t *object, const char *text),
+    find_widget(object, &lv_label_class, text, true))
 
-static inline lv_obj_t *visible_label(const char *text)
-{
-    return find_label(lv_screen_active(), text);
-}
+FIXTURE_PROBE(inline lv_obj_t *visible_label(const char *text), find_label(lv_screen_active(), text))
 
-static inline lv_obj_t *active_label(const char *key)
-{
-    return visible_label(locale_get(key));
-}
+FIXTURE_PROBE(inline lv_obj_t *active_label(const char *key), visible_label(locale_get(key)))
 
-static inline bool shows_key(const char *key)
-{
-    return active_label(key) != NULL;
-}
+FIXTURE_PROBE(inline bool shows_key(const char *key), active_label(key) != NULL)
 
-static inline lv_obj_t *require_label(lv_obj_t *root, const char *text)
-{
-    FIXTURE_RESULT(lv_obj_t *label, find_label(root, text), label);
-    return label;
-}
+FIXTURE_READING(inline lv_obj_t *require_label(lv_obj_t *root, const char *text),
+    FIXTURE_RESULT(lv_obj_t *label, root && text ? find_label(root, text) : NULL, label),
+    label)
 
-static inline lv_obj_t *button_in(lv_obj_t *root, const char *text)
-{
-    lv_obj_t *button = lv_obj_get_parent(require_label(root, text));
-    return FIXTURE_REPLY(lv_obj_check_type(button, &lv_button_class), button);
-}
+FIXTURE_PROBE(inline lv_obj_t *require_visible(const char *text), require_label(lv_screen_active(), text))
 
-static inline lv_obj_t *visible_button(const char *text)
-{
-    return button_in(lv_screen_active(), text);
-}
+FIXTURE_READING(inline lv_obj_t *button_in(lv_obj_t *root, const char *text),
+    lv_obj_t *button = lv_obj_get_parent(require_label(root, text)),
+    FIXTURE_REPLY(button && lv_obj_check_type(button, &lv_button_class), button))
 
-static inline lv_obj_t *active_button(const char *key)
-{
-    return visible_button(locale_get(key));
-}
+FIXTURE_PROBE(inline lv_obj_t *visible_button(const char *text), button_in(lv_screen_active(), text))
+
+FIXTURE_PROBE(inline lv_obj_t *active_button(const char *key), visible_button(locale_get(key)))
 
 /* Some refusal tests deliberately send clicks to disabled controls. A handler
  * can replace the screen, so never inspect the target after delivery. */
-static inline void send_click(lv_obj_t *target)
-{
-    CHECK_THEN(target, lv_obj_send_event(target, LV_EVENT_CLICKED, NULL));
-}
+FIXTURE_ACTION(inline void send_click(lv_obj_t *target), target,
+    lv_obj_send_event(target, LV_EVENT_CLICKED, NULL))
 
 #define EXPECT_CLICK(target, effect) do { \
     send_click(target); \
@@ -241,14 +238,8 @@ static inline void send_click(lv_obj_t *target)
 #define EXPECT_OPEN(screen, effect) EXPECT_SCREEN(screen_mgr_push(&(screen)), effect)
 #define EXPECT_LAYOUT(object, effect) EXPECT_SCREEN(lv_obj_update_layout(object), effect)
 
-static inline void tap_enabled(lv_obj_t *button)
-{
-    CHECK_THEN(button && !lv_obj_is_disabled(button), send_click(button));
-}
+FIXTURE_ACTION(inline void tap_enabled(lv_obj_t *button), button && !lv_obj_is_disabled(button), send_click(button))
 
-static inline void tap_key(const char *key)
-{
-    tap_enabled(active_button(key));
-}
+FIXTURE_ACTION(inline void tap_key(const char *key), key, tap_enabled(active_button(key)))
 
 #endif

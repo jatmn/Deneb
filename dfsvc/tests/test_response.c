@@ -49,10 +49,8 @@ static pid_t serve_replies(const local_reply_t *replies, size_t count)
     struct sockaddr_un addr = {.sun_family = AF_UNIX, .sun_path = API_SOCKET_PATH};
     EXPECT_FLAG(server >= 0 && bind(server, (struct sockaddr *)&addr, sizeof(addr)) == 0, true, listen(server, 1) == 0);
     pid_t pid = fixture_fork();
-    if (pid != 0) {
-        close(server);
-        return pid;
-    }
+    if (pid != 0)
+        return FIXTURE_REPLY(!close(server), pid);
     alarm(6);
     for (size_t i = 0; i < count; i++) {
         const local_reply_t *reply = &replies[i];
@@ -66,28 +64,26 @@ static pid_t serve_replies(const local_reply_t *replies, size_t count)
         }
         char *start = fixture_text(128, "%s %s HTTP/1.1\r\n", reply->method, reply->path);
         assert(strncmp(request, start, strlen(start)) == 0);
-        if (!strcmp(reply->method, "POST")) {
-#ifdef DENEB_IMAGE_STORAGE
-            assert(deneb_df_transfer_read() == DENEB_DF_TRANSFER_RECEIVING);
-#endif
-            FIXTURE_RESULT(const char *length, strstr(request, "Content-Length: "), length);
-            size_t end = (strstr(request, "\r\n\r\n") + 4 - request) +
-                         strtoul(length + strlen("Content-Length: "), NULL, 10);
-            assert(end < sizeof(request));
-            while (used < end) {
-                FIXTURE_RESULT(ssize_t n, read(fd, request + used, end - used), n > 0);
-                used += (size_t)n;
-            }
-            assert(strstr(request, ";TIME:1"));
-        }
-        if (strcmp(reply->method, "PUT") == 0) {
+        bool upload = !strcmp(reply->method, "POST");
+        if (upload || !strcmp(reply->method, "PUT")) {
             char *body = strstr(request, "\r\n\r\n") + 4;
-            FIXTURE_RESULT(size_t got, strlen(body), got <= 6);
-            while (got < 6) {
-                FIXTURE_RESULT(ssize_t n, read(fd, body + got, 6 - got), n > 0);
+            size_t header = (size_t)(body - request);
+            size_t got = upload ? used - header : strlen(body);
+            size_t want = 6; /* PUT sends "resume" */
+            if (upload) {
+#ifdef DENEB_IMAGE_STORAGE
+                assert(deneb_df_transfer_read() == DENEB_DF_TRANSFER_RECEIVING);
+#endif
+                FIXTURE_RESULT(const char *length, strstr(request, "Content-Length: "), length);
+                want = strtoul(length + strlen("Content-Length: "), NULL, 10);
+            } else
+                assert(got <= want);
+            assert(want < sizeof(request) - header);
+            while (got < want) {
+                FIXTURE_RESULT(ssize_t n, read(fd, body + got, want - got), n > 0);
                 got += (size_t)n;
             }
-            assert(memcmp(body, "resume", 6) == 0);
+            EXPECT_BRANCH(upload, strstr(request, ";TIME:1"), !memcmp(body, "resume", 6));
         }
 
         FIXTURE_MESSAGE(header, 1024, n, "HTTP/1.1 %d Fixture\r\n"
@@ -102,15 +98,13 @@ static pid_t serve_replies(const local_reply_t *replies, size_t count)
         assert(socket_write_all(fd, "\r\n", 2) == 0);
         /* A declared oversize can be rejected before the peer sends its body. */
         (void)socket_write_all(fd, reply->body, body_size);
-        close(fd);
+        assert(!close(fd));
     }
     AFTER_OK(close(server), _exit(0));
 }
 
-static void finish_replies(pid_t pid)
-{
-    EXPECT_AFTER(expect_child_exit(pid, 0), unlink(API_SOCKET_PATH) == 0);
-}
+FIXTURE_ACTION(void finish_replies(pid_t pid), pid > 0,
+    EXPECT_AFTER(expect_child_exit(pid, 0), unlink(API_SOCKET_PATH) == 0))
 
 static void test_local_http(void)
 {
@@ -127,7 +121,7 @@ static void test_local_http(void)
     EXPECT_TEXT_FROM(out, 200, "\"idle\"", local_api_request, "GET", STATUS, NULL);
     EXPECT_TEXT_FROM(out, 409, "conflict", local_api_request, "PUT", ACTION, "resume");
     assert(local_api_request("GET", STATUS, NULL, out, 1) == 204 && !out[0]);
-    EXPECT_RESULT(local_api_request("GET", STATUS, NULL, out, 8), 200, strcmp(out, "1234567") == 0);
+    EXPECT_TEXT_RESULT(out, 200, "1234567", local_api_request("GET", STATUS, NULL, out, 8));
     assert(local_api_request("GET", STATUS, NULL, out, 8) == -1 && !out[0]);
     CHECK_THEN(local_api_request("GET", STATUS, NULL, TEXT_BUFFER(out)) == -1 && !out[0], finish_replies(pid));
 }
@@ -149,8 +143,7 @@ static void test_coalesced_reply(bool close_writer)
 
 static void make_array(char *out, size_t length, char fill)
 {
-    out[0] = '[';
-    out[1] = '"';
+    SAMPLE_PAIR(out[0], '[', out[1], '"');
     memset(out + 2, fill, length - 4);
     memcpy(out + length - 2, "\"]", 3);
 }
@@ -179,12 +172,11 @@ static void test_status_json(void)
     EXPECT_POSITIVE(snprintf(expected, sizeof(expected), format, "[]", "[1]"), strcmp(out, expected) == 0);
 
     size_t exact_jobs = sizeof(out) - 1 - 4095 -
-                        (size_t)snprintf(expected, sizeof(expected), format, "", "");
+                        (size_t)fixture_length(expected, format, "", "");
     make_array(printers, 4095, 'p');
     make_array(jobs, exact_jobs, 'j');
     status_reply(out, printers, jobs, NULL);
-    assert(snprintf(expected, sizeof(expected), format, jobs, printers) == sizeof(out) - 1);
-    assert(strcmp(out, expected) == 0);
+    EXPECT_RESULT(fixture_length(expected, format, jobs, printers), sizeof(out) - 1, !strcmp(out, expected));
 
     make_array(jobs, exact_jobs + 1, 'j');
     EXPECT_AFTER(status_reply(out, printers, jobs, "paused"), strstr(out, "\"status\":\"printing\""));
@@ -216,10 +208,8 @@ static void test_plate_removal(void)
     CHECK_THEN(df_printer_is_idle(), finish_replies(pid));
 }
 
-static void install_command(const char *name, const char *script)
-{
-    EXPECT_AFTER(put(name, script), !chmod(name, 0700) && !setenv("PATH", ".", 1));
-}
+FIXTURE_ACTION(void install_command(const char *name, const char *script), name && script,
+    EXPECT_AFTER(put(name, script), !chmod(name, 0700) && !setenv("PATH", ".", 1)))
 
 static void test_profile_fallback(void)
 {
@@ -293,6 +283,19 @@ static void test_transfer_lifetime(void)
 }
 #endif
 
+/* Each simulated peer consumes one complete text frame. Leave the wire
+ * header intact for the per-case mask and write-size checks. */
+static char *capture_payload(size_t length)
+{
+    FIXTURE_RESULT(size_t mask, length < 126 ? 2 : 4, capture_size == length + mask + 4 && captured[0] == 0x81);
+    assert(captured[1] == (0x80 | (length < 126 ? length : 126)));
+    EXPECT_WHEN(length >= 126, ((size_t)captured[2] << 8 | captured[3]) == length);
+    uint8_t *payload = captured + mask + 4;
+    for (size_t i = 0; i < length; ++i)
+        payload[i] ^= captured[mask + i % 4];
+    return (char *)payload;
+}
+
 static void test_transfer(void)
 {
     const local_reply_t replies[] = {
@@ -318,8 +321,9 @@ static void test_transfer(void)
             "\"job_instance_uuid\":\"" JOB_UUID "\",\"download_url\":\"https://fixture.invalid/private\"}");
         FIXTURE_MESSAGE(reply, 128, n, "{\"payload\":{\"job_id\":\"fixture\","
             "\"status\":\"%s\"},\"type\":\"print_response\"}", i == 3 ? "queued" : "failed");
-        assert(n < 126 && capture_size == (size_t)n + 6);
-        EXPECT_RANGE(int, j, 0, n, (captured[j + 6] ^ captured[2 + j % 4]) == reply[j]);
+        assert(n < 126);
+        char *payload = capture_payload(n);
+        EXPECT_RANGE(int, j, 0, n, payload[j] == reply[j]);
 #ifdef DENEB_IMAGE_STORAGE
         assert(deneb_df_transfer_read() == expected[i]);
 #else
@@ -347,15 +351,8 @@ static void test_masked_frames(void)
         RUN_SLICE(size_t, j, text, 0, length, text[j] = (char)('a' + j % 26));
         text[length] = '\0';
         EXPECT_AFTER(capture_size = largest_write = 0, ws_send_text(&ws, text) == 0);
-        size_t mask_offset = length < 126 ? 2 : 4;
-        assert(captured[0] == 0x81 && (captured[1] & 0x80));
-        assert((captured[1] & 0x7f) == (length < 126 ? length : 126));
-        EXPECT_WHEN(length >= 126, ((size_t)captured[2] << 8 | captured[3]) == length);
-        assert(capture_size == length + mask_offset + 4 && largest_write <= 1024);
-        assert(masks == i + 1 && captured[mask_offset] == (uint8_t)(17 * masks));
-        for (size_t j = 0; j < length; j++)
-            assert((captured[mask_offset + 4 + j] ^ captured[mask_offset + j % 4]) ==
-                   (uint8_t)text[j]);
+        assert(!memcmp(capture_payload(length), text, length) && largest_write <= 1024);
+        assert(masks == i + 1 && captured[length < 126 ? 2 : 4] == (uint8_t)(17 * masks));
     }
 
     text[65535] = 'x';
@@ -366,15 +363,9 @@ static void test_masked_frames(void)
 
 static const char *check_action_status(bool success)
 {
-    assert(capture_size > 6 && captured[0] == 0x81 && (captured[1] & 0x80));
-    size_t len = captured[1] & 0x7f;
-    size_t mask = 2;
-    if (len == 126) {
-        len = (size_t)captured[2] * 256 + captured[3];
-        mask = 4;
-    }
-    FIXTURE_OUTPUT(static char response[256], len < sizeof(response) && capture_size == len + mask + 4);
-    RUN_SLICE(size_t, j, response, 0, len, response[j] = (char)(captured[mask + 4 + j] ^ captured[mask + j % 4]));
+    assert(capture_size > 6);
+    FIXTURE_RESULT(size_t len, capture_size - (captured[1] == 0xfe ? 8 : 6), len < 256);
+    char *response = capture_payload(len);
     EXPECT_AFTER(response[len] = 0, strstr(response, success ? "\"status\":\"success\"" : "\"status\":\"failed\""));
     return response;
 }
@@ -509,10 +500,8 @@ static void test_printer_rename(void)
         for (int j = 0; j < 3; ++j) {
             EXPECT_AFTER(EXPECT_FILE_TEXT(packages[j], 8, i == 0 ? "new\n" : "old\n"), !unlink(packages[j]));
         }
-        char calls[512] = "";
-        FILE *log = fopen("calls", "a+");
-        assert(log && fread(calls, 1, sizeof(calls), log) == strlen(expected[i]));
-        EXPECT_STRING(calls, expected[i], !fclose(log) && !unlink("calls"));
+        EXPECT_FILE_TEXT("calls", 512, expected[i]);
+        assert(!unlink("calls"));
     }
     assert(!setenv("PATH", "/nonexistent", 1) && !unlink("uci") && !rmdir("config"));
 }

@@ -47,10 +47,7 @@ static void record_change(void)
     fake_settings(DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID);
 }
 
-static int submit(const char *frame)
-{
-    return IPC_REPLY(&svc, frame, reply);
-}
+FIXTURE_PROBE(int submit(const char *frame), IPC_REPLY(&svc, frame, reply))
 
 static int action(const char *name, int target)
 {
@@ -62,11 +59,9 @@ static int action(const char *name, int target)
     return submit(frame);
 }
 
-static int cancel(void)
-{
-    return submit(fixture_text(96, "CANCEL_MANUAL<{\"operation\":\"%" PRIu64 "\"}",
-        svc.status.manual_id));
-}
+FIXTURE_PROBE(int cancel(void),
+    submit(fixture_text(96, "CANCEL_MANUAL<{\"operation\":\"%" PRIu64 "\"}",
+        svc.status.manual_id)))
 
 static void print(const char *job)
 {
@@ -77,10 +72,8 @@ static void print(const char *job)
 }
 
 /* The next job, after somebody has cleared the plate */
-static void print_next(const char *job)
-{
-    CHECK_THEN(deneb_plate_clear(&svc, svc.status.plate_id), print(job));
-}
+FIXTURE_ACTION(void print_next(const char *job), job,
+    CHECK_THEN(deneb_plate_clear(&svc, svc.status.plate_id), print(job)))
 
 static void start(const char *job)
 {
@@ -116,10 +109,8 @@ static void no_resume(const char *reason, int result)
     assert(svc.status.state == state);
 }
 
-static void held_back(const char *reason, int result)
-{
-    EXPECT_AFTER(no_resume(reason, result), svc.status.state == DENEB_PRINT_STATE_PAUSED && !svc.status.head_t_set);
-}
+FIXTURE_ACTION(void held_back(const char *reason, int result), reason,
+    EXPECT_AFTER(no_resume(reason, result), svc.status.state == DENEB_PRINT_STATE_PAUSED && !svc.status.head_t_set))
 
 /* Print until the controller has this line, then pause. */
 static void pause_after(const char *line)
@@ -129,15 +120,11 @@ static void pause_after(const char *line)
     EXPECT_AFTER(RUN_UNTIL(svc.status.state == DENEB_PRINT_STATE_PAUSED, 50), !f.target[0] && f.target[1] == 60);
 }
 
-static void wait_minutes(int minutes)
-{
-    RUN_STEPS(minutes * 60, turn(1000));
-}
+FIXTURE_ACTION(void wait_minutes(int minutes), minutes >= 0 && minutes <= INT_MAX / 60,
+    RUN_STEPS(minutes * 60, turn(1000)))
 
-static bool idle_change(void)
-{
-    return svc.status.manual_state != DENEB_MANUAL_RUNNING && !svc.pause_position_probe_pending;
-}
+FIXTURE_PROBE(bool idle_change(void),
+    svc.status.manual_state != DENEB_MANUAL_RUNNING && !svc.pause_position_probe_pending)
 
 static void open_change(int target)
 {
@@ -151,11 +138,8 @@ static void heat(int target)
     assert(svc.status.state == DENEB_PRINT_STATE_PAUSED && f.target[0] == target);
 }
 
-static void move(const char *name)
-{
-    assert(!action(name, (int)svc.status.head_t_set));
-    EXPECT_AFTER(RUN_UNTIL(idle_change(), 500), svc.status.manual_state == DENEB_MANUAL_COMPLETE);
-}
+FIXTURE_ACTION(void move(const char *name), name && !action(name, (int)svc.status.head_t_set),
+    EXPECT_AFTER(RUN_UNTIL(idle_change(), 500), svc.status.manual_state == DENEB_MANUAL_COMPLETE))
 
 /* The change has ended: paused, cold, and the plate still warm. */
 static void check_ended(void)
@@ -207,11 +191,9 @@ static void park_after(const char *line)
     before = held();
 }
 
-static bool reported(const char *field)
-{
-    FIXTURE_OUTPUT(char frame[2048], deneb_status_serialize_payload(&svc.status, frame, sizeof(frame)) > 0);
-    return strstr(frame, field);
-}
+FIXTURE_READING(bool reported(const char *field),
+    FIXTURE_OUTPUT(char frame[2048], deneb_status_serialize_payload(&svc.status, frame, sizeof(frame)) > 0),
+    strstr(frame, field))
 
 typedef enum { NO_CHANGE, RUN_OUT, WHOLE, EARLY, TWICE, ONLY_HEAT } change_t;
 
@@ -416,7 +398,7 @@ static void test_cancelled(void)
         if (moment != WAITING) {
             EXPECT_UNSENT(action("set", 0), "busy");
             no_resume("material change in progress", DENEB_COMMAND_CHANGING);
-            EXPECT_AFTER((void)submit("PAUSE<{}"), !cancel());
+            EXPECT_RESULT(submit("PAUSE<{}"), -1, !cancel());
         } else if (i == MOMENTS) {
             assert(svc.status.manual_state == DENEB_MANUAL_COMPLETE && f.target[0] == 230);
             assert(!cancel() && svc.status.manual_state == DENEB_MANUAL_CANCELLING);

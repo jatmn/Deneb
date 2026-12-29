@@ -44,15 +44,11 @@ static inline unsigned count_fd_entries(bool include_dot_entries)
     return FIXTURE_REPLY(!closedir(dir), count);
 }
 
-static inline void put_at(int dir, const char *name, const char *text)
-{
-    fixture_write_fd(openat(dir, name, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600), text, strlen(text));
-}
+FIXTURE_ACTION(inline void put_at(int dir, const char *name, const char *text),
+    (dir == AT_FDCWD || dir >= 0) && name && text,
+    fixture_write_fd(openat(dir, name, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600), text, strlen(text)))
 
 /* Compare descriptor counts before and after releasing a volume or job. */
-static inline unsigned open_fds(void)
-{
-    return count_fd_entries(true);
-}
+FIXTURE_PROBE(inline unsigned open_fds(void), count_fd_entries(true))
 
 #endif

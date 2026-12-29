@@ -23,17 +23,10 @@ deneb_sd_state_t deneb_sd_inspect(deneb_sd_info_t *out, bool check_empty STUB_UN
     return card_state;
 }
 
-static bool same(const char *path, const char *text)
-{
-    char data[128];
-    return !strcmp(read_fixture_text(path, data, sizeof(data) - 1), text);
-}
+FIXTURE_READING(bool same(const char *path, const char *text),
+    char data[128], !strcmp(read_fixture_text(path, data, sizeof(data) - 1), text))
 
-static bool exists(const char *path)
-{
-    struct stat st;
-    return !lstat(path, &st);
-}
+FIXTURE_PROBE(bool exists(const char *path), fixture_entry(AT_FDCWD, path))
 
 #define HOME "home/3D/"
 #define ROM_SHADOW "root:$6$denebdefaultroot$hash::0:99999:7:::\n"
@@ -53,20 +46,6 @@ static const char *const owner_files[] = {
     HOME "deneb-uploads-old/keep.gcode", HOME ".deneb-usb-import/notes.txt",
     HOME ".deneb-usb-import/sub/keep.txt"
 };
-
-static void card_fixture(void)
-{
-    EXPECT_EACH_TEXT(path, !mkdir(path, 0700),
-        "sys", "sys/class", "sys/class/block", "sys/class/block/mmcblk0", "home", HOME,
-        HOME "deneb-uploads", HOME "deneb-uploads/nested", HOME "deneb-materials",
-        HOME "deneb-logs", HOME "notes", HOME "deneb-uploads-old", HOME ".deneb-usb-import",
-        HOME ".deneb-usb-import/sub");
-    put("sys/class/block/mmcblk0/diskseq", "7\n");
-    RUN_TABLE(i, deneb_files, put(deneb_files[i], "deneb"));
-    RUN_TABLE(i, owner_files, put(owner_files[i], "owner"));
-    /* A link inside Deneb's folder is removed. Its target stays. */
-    assert(!symlink("../owner.gcode", HOME "deneb-uploads/link.gcode"));
-}
 
 static const struct { const char *file, *text; } overlay[] = {
     {"overlay/upper/etc/shadow", "root:$6$owner$changed:0:0:99999:7:::\n"},
@@ -99,13 +78,11 @@ static void linux_fixture(void)
     assert(!symlink("../usr/share/deneb/www", "rom/www/deneb"));
 }
 
-static void mounts(const char *root)
-{
+FIXTURE_ACTION(void mounts(const char *root), root,
     put("proc/self/mounts", fixture_text(256,
         "/dev/root /rom squashfs ro 0 0\n"
         "%s / overlay rw,noatime,lowerdir=/,upperdir=/overlay/upper,workdir=/overlay/work 0 0\n",
-        root));
-}
+        root)))
 
 static void assert_overlay_intact(void)
 {
@@ -124,8 +101,7 @@ static void assert_card(bool deneb_present)
 
 static void assert_untouched(void)
 {
-    assert_card(true);
-    assert(exists("ssh-running") && exists("ssh-enabled") && !exists("uci-calls"));
+    EXPECT_AFTER(assert_card(true), exists("ssh-running") && exists("ssh-enabled") && !exists("uci-calls"));
     assert(exists("overlay/upper/etc/deneb/setup-v1.complete") && !exists("rebooted"));
 }
 
@@ -282,8 +258,7 @@ static void check_guard_failure(void)
         _exit(0);
     }
     expect_child_exit(child, 0);
-    assert_untouched();
-    assert(!deneb_background_action_running(DENEB_SETUP_LOCK));
+    EXPECT_AFTER(assert_untouched(), !deneb_background_action_running(DENEB_SETUP_LOCK));
 }
 
 /* Kill the UI inside a step, after SSH is off but before any failure
@@ -318,15 +293,13 @@ static void check_failed_controller_step(void)
     assert(!exists("ssh-running") && !exists("ssh-enabled"));
     assert(same("uci-calls", "set dropbear.main.enable=0\ncommit dropbear\n"));
     assert_card(true);
-    assert_overlay_intact();
-    assert(!exists("rebooted"));
+    EXPECT_AFTER(assert_overlay_intact(), !exists("rebooted"));
     /* Nothing new can take a card lease until the restart. */
     CHECK_AND_POP(deneb_background_action_share(DENEB_SETUP_LOCK) < 0 && errno == EWOULDBLOCK);
     assert(!close(dialog.lock));
     EXPECT_AFTER(dialog.lock = -1, deneb_background_action_share(DENEB_SETUP_LOCK) < 0 && errno == EBUSY);
     assert(!unlink(DENEB_SETUP_LOCK)); /* Fresh /tmp for the next trial. */
-    controller_works = true;
-    controller_applied = 0;
+    SAMPLE_PAIR(controller_works, true, controller_applied, 0);
 }
 
 static void check_steps(void)
@@ -397,8 +370,7 @@ static void check_steps(void)
     EXPECT_AFTER(visible_web(), deneb_factory_reset_step(DENEB_RESET_WEB_DEFAULTS, 7));
     assert(deneb_factory_reset_step(DENEB_RESET_REQUIRE_SETUP, 7));
     EXPECT_FLAG(!exists("rebooted") && deneb_factory_reset_step(DENEB_RESET_RESTART, 7), true, exists("rebooted"));
-    assert_card(false);
-    assert(!close(lock));
+    EXPECT_AFTER(assert_card(false), !close(lock));
 }
 
 /* Confirm in a fresh root runs every step and requests the restart. */
@@ -418,7 +390,18 @@ static char root[] = "./factory-reset-XXXXXX";
 static void enter_root(void)
 {
     EXPECT_AFTER(strcpy(root, "./factory-reset-XXXXXX"), mkdtemp(root) && !chdir(root));
-    card_fixture();
+
+    EXPECT_EACH_TEXT(path, !mkdir(path, 0700),
+        "sys", "sys/class", "sys/class/block", "sys/class/block/mmcblk0", "home", HOME,
+        HOME "deneb-uploads", HOME "deneb-uploads/nested", HOME "deneb-materials",
+        HOME "deneb-logs", HOME "notes", HOME "deneb-uploads-old", HOME ".deneb-usb-import",
+        HOME ".deneb-usb-import/sub");
+    put("sys/class/block/mmcblk0/diskseq", "7\n");
+    RUN_TABLE(i, deneb_files, put(deneb_files[i], "deneb"));
+    RUN_TABLE(i, owner_files, put(owner_files[i], "owner"));
+    /* A link inside Deneb's folder is removed. Its target stays. */
+    assert(!symlink("../owner.gcode", HOME "deneb-uploads/link.gcode"));
+
     linux_fixture();
     mounts("overlayfs:/overlay");
     put(DENEB_RESET_INPUT, "0\n");

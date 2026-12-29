@@ -480,11 +480,8 @@ static int save_current_screenshot(const char *dir, const char *slug)
     return -1;
 }
 
-static int render_screenshot_entry(const char *dir,
-                                   const screenshot_screen_t *screen)
+static void open_catalog_page(const screenshot_screen_t *screen)
 {
-    int rc = 0;
-
     bool printing = !strcmp(screen->slug, "printing") || !strcmp(screen->slug, "stop-print");
     bool paused = !strcmp(screen->slug, "paused");
     if (printing || paused) {
@@ -513,13 +510,11 @@ static int render_screenshot_entry(const char *dir,
     if (!strcmp(screen->slug, "cloud-transfer-unconfirmed")) transfer = DENEB_DF_TRANSFER_UNCONFIRMED;
     if (transfer != DENEB_DF_TRANSFER_NONE)
         backend_example_state(&(printer_state_t){.connected = true, .nozzle_temp_cur = 21, .bed_temp_cur = 20});
-    if (screen->ops == &screen_temp_unconfirmed_example)
-        backend_example_state(&(printer_state_t){.connected = true,
-            .nozzle_temp_cur = 175, .nozzle_temp_set = 180, .bed_temp_cur = 42, .bed_temp_set = 45});
-    if (screen->ops == &screen_temp_pending_example)
+    bool pending = screen->ops == &screen_temp_pending_example;
+    if (pending || screen->ops == &screen_temp_unconfirmed_example)
         backend_example_state(&(printer_state_t){.connected = true,
             .nozzle_temp_cur = 175, .nozzle_temp_set = 180, .bed_temp_cur = 42, .bed_temp_set = 45,
-            .manual_id = 1, .manual_state = DENEB_MANUAL_RUNNING});
+            .manual_id = pending ? 1 : 0, .manual_state = pending ? DENEB_MANUAL_RUNNING : DENEB_MANUAL_NONE});
 #endif
     screen_mgr_push(screen->ops);
 #if defined(DENEB_IMAGE_ADMIN) && !defined(DENEB_STATUS_ONLY)
@@ -534,15 +529,6 @@ static int render_screenshot_entry(const char *dir,
         error_screen_show(screen->er_code, screen->er_desc,
                           screen->er_action);
     }
-
-    if (save_current_screenshot(dir, screen->slug) < 0) {
-        fprintf(stderr, "deneb-ui: failed to save %s screenshot\n",
-                screen->slug);
-        rc = 1;
-    }
-    screen_mgr_pop();
-    backend_example_state(NULL);
-    return rc;
 }
 
 static int run_screenshot_catalog(const char *dir, const char *only_slug)
@@ -557,6 +543,7 @@ static int run_screenshot_catalog(const char *dir, const char *only_slug)
     screen_network_set_catalog_placeholder_mode(1);
 
     const screenshot_screen_t screens[] = {
+        {"home", NULL, NULL, NULL, NULL}, /* Capture the current root without navigating. */
         {"status", &screen_status, NULL, NULL, NULL},
 #ifndef DENEB_STATUS_ONLY
         {"printing", &screen_status, NULL, NULL, NULL},
@@ -617,40 +604,30 @@ static int run_screenshot_catalog(const char *dir, const char *only_slug)
     if (only_slug && strcmp(only_slug, "all") == 0)
         only_slug = NULL;
 
-    if (!only_slug || strcmp(only_slug, "home") == 0) {
-        if (save_current_screenshot(dir, "home") < 0) {
-            fprintf(stderr, "deneb-ui: failed to save home screenshot\n");
-            screen_network_set_catalog_placeholder_mode(0);
-            return 1;
-        }
-        if (only_slug) {
-            screen_network_set_catalog_placeholder_mode(0);
-            return 0;
-        }
-    }
-
+    int rc = -1; /* No matching page yet. */
     for (size_t i = 0; i < sizeof(screens) / sizeof(screens[0]); i++) {
-        if (only_slug && strcmp(only_slug, screens[i].slug) != 0)
+        const screenshot_screen_t *screen = &screens[i];
+        if (only_slug && strcmp(only_slug, screen->slug))
             continue;
-        if (render_screenshot_entry(dir, &screens[i]) != 0) {
-            screen_network_set_catalog_placeholder_mode(0);
-            return 1;
+        if (screen->ops)
+            open_catalog_page(screen);
+        rc = save_current_screenshot(dir, screen->slug) < 0;
+        if (rc)
+            fprintf(stderr, "deneb-ui: failed to save %s screenshot\n", screen->slug);
+        if (screen->ops) {
+            screen_mgr_pop();
+            backend_example_state(NULL);
         }
-        if (only_slug) {
-            screen_network_set_catalog_placeholder_mode(0);
-            return 0;
-        }
+        if (rc || only_slug)
+            break;
     }
-
     screen_network_set_catalog_placeholder_mode(0);
-
-    if (only_slug) {
+    if (rc < 0) {
         fprintf(stderr, "deneb-ui: unknown screenshot screen: %s\n",
                 only_slug);
         return 1;
     }
-
-    return 0;
+    return rc;
 }
 #endif
 

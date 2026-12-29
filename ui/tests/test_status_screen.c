@@ -110,11 +110,10 @@ static const struct {
     {"zh-Hans", "从开始到完成", "待完成", "Deneb RAM 测试 - 仅显示状态", "开始检查", "离线", "上次温度"},
 };
 
-static void show_language(lv_display_t *display, size_t i)
-{
-    AFTER_OK(locale_set(languages[i].code), screen_mgr_rebuild_stack());
-    tick(display);
-}
+FIXTURE_SEQUENCE(void show_language(lv_display_t *display, size_t i),
+    display && i < sizeof(languages) / sizeof(languages[0]),
+    AFTER_OK(locale_set(languages[i].code), screen_mgr_rebuild_stack()),
+    tick(display))
 
 /* Keep the refresh and the public labels from the same frame together. */
 static void expect_status(lv_display_t *display, const char *state, const char *file)
@@ -142,26 +141,16 @@ const screen_ops_t screen_material_confirm = {.name = "material.change", .create
 extern const screen_ops_t screen_stop;
 bool stop_screen_close_if_over(void);
 
-static bool asking(void)
-{
-    return showing(screen_stop.name);
-}
+FIXTURE_PROBE(bool asking(void), showing(screen_stop.name))
 
-static lv_obj_t *stop_action(const char *text)
-{
-    FIXTURE_RESULT(lv_obj_t *button, visible_button(text), lv_obj_is_visible(find_label(button, text)));
-    return button;
-}
+FIXTURE_READING(lv_obj_t *stop_action(const char *text),
+    FIXTURE_RESULT(lv_obj_t *button, visible_button(text), lv_obj_is_visible(require_label(button, text))),
+    button)
 
-static void answer(const char *text)
-{
-    CHECK_THEN(asking(), tap_enabled(stop_action(text)));
-}
+FIXTURE_ACTION(void answer(const char *text), asking(), tap_enabled(stop_action(text)))
 
-static void tap_with_reply(lv_obj_t *button, int result)
-{
-    DRIVE_VALUE(reply, result, send_click(button));
-}
+FIXTURE_ACTION(void tap_with_reply(lv_obj_t *button, int result), button,
+    DRIVE_VALUE(reply, result, send_click(button)))
 
 /* A pause offers the material, and the three buttons share the row. */
 static void check_pause_buttons(lv_display_t *display)
@@ -177,7 +166,7 @@ static void check_pause_buttons(lv_display_t *display)
         int32_t end = -1;
         for (int b = 0; b < 3; ++b) {
             lv_area_t button = widget_bounds(buttons[b]);
-            lv_area_t text = widget_bounds(lv_obj_get_child(buttons[b], 0));
+            lv_area_t text = widget_bounds(caption_of(buttons[b]));
             assert(lv_obj_is_visible(buttons[b]) && button.x1 > end && button.x2 < 320);
             assert(text.x1 >= button.x1 + 6 && text.x2 <= button.x2 - 6);
             assert(!lv_obj_is_disabled(buttons[b]));
@@ -261,16 +250,12 @@ CHECKED_RESPONSE(int, backend_ack_file_refusal, (uint64_t id),
     id == UINT64_MAX && id == observed.file_refusal_id, acknowledgements++, ack_result)
 
 /* The text card of the refusal page: the reason, then the hint. */
-static lv_obj_t *refusal_line(lv_obj_t *ack, int line)
-{
-    lv_obj_t *card = lv_obj_get_child(lv_obj_get_parent(ack), 0);
-    return lv_obj_get_child(lv_obj_get_child(card, 0), line);
-}
+FIXTURE_READING(lv_obj_t *refusal_line(lv_obj_t *ack, int line),
+    lv_obj_t *card = child_at(lv_obj_get_parent(ack), 0),
+    row_item(card, 0, line))
 
-static void fault_kind(const char *key, const char *category)
-{
-    SAMPLE_TEXT(observed, error_key, key, error_category, category);
-}
+FIXTURE_ACTION(void fault_kind(const char *key, const char *category), key && category,
+    SAMPLE_TEXT(observed, error_key, key, error_category, category))
 
 static void report(const char *key, const char *category, const char *detail, uint64_t refusal)
 {
@@ -280,17 +265,14 @@ static void report(const char *key, const char *category, const char *detail, ui
 }
 
 
-static void open_details(const char *title)
-{
-    EXPECT_CLICK(state_badge, showing(title));
-}
+FIXTURE_ACTION(void open_details(const char *title), title, EXPECT_CLICK(state_badge, showing(title)))
 
 static lv_obj_t *open_refusal(void)
 {
     open_details("refusal.title");
-    WITH_WIDGET(page, lv_obj_get_child(lv_screen_active(), -1), ack, -1);
+    WITH_WIDGET(page, front_page(), ack, -1);
     assert_label(refusal_line(ack, 0), observed.error_detail);
-    assert_label(lv_obj_get_child(ack, 0), "refusal.ack");
+    assert_label(caption_of(ack), "refusal.ack");
     return FIXTURE_REPLY(lv_obj_get_y(ack) + lv_obj_get_height(ack) <= lv_obj_get_content_height(page), ack);
 }
 
@@ -349,10 +331,8 @@ static bool poll_fault(lv_display_t *display)
 }
 
 static lv_indev_state_t finger = LV_INDEV_STATE_RELEASED;
-static void read_finger(lv_indev_t *input STUB_UNUSED, lv_indev_data_t *data)
-{
-    data->state = finger;
-}
+FIXTURE_ACTION(void read_finger(lv_indev_t *input STUB_UNUSED, lv_indev_data_t *data), data,
+    data->state = finger)
 
 /* The next poll must handle the replacement report before any tap. */
 #define EXPECT_HANDLED(display, key, category, detail, refusal, effect) \
@@ -479,7 +459,7 @@ static void check_job_details(lv_display_t *display)
         lv_obj_get_content_coords(lv_obj_get_parent(lv_obj_get_parent(material_label)), &card);
         lv_obj_get_coords(bed_temp_label, &previous);
         for (size_t j = 0; j < 3; ++j) {
-            lv_obj_t *caption = lv_obj_get_child(lv_obj_get_parent(values[j]), 0);
+            lv_obj_t *caption = child_at(lv_obj_get_parent(values[j]), 0);
             assert_label(caption, captions[j]);
             lv_area_t key = widget_bounds(caption);
             lv_area_t value = widget_bounds(values[j]);
@@ -507,12 +487,11 @@ static void check_notice(lv_display_t *display)
     printer_state_t saved = observed;
     for (size_t i = 0; i < sizeof(languages) / sizeof(*languages); ++i) {
         show_language(display, i);
-        lv_obj_t *checks = lv_obj_get_child(status_screen, -1);
-        lv_obj_t *notice = lv_obj_get_child(checks, 0), *run = lv_obj_get_child(checks, 1);
+        WIDGET_PAIR(child_at(status_screen, -1), notice, 0, run, 1);
         assert_label(notice, languages[i].notice);
-        assert_label(lv_obj_get_child(run, 0), languages[i].run);
+        assert_label(caption_of(run), languages[i].run);
         EXPECT_AFTER(lv_obj_update_layout(status_screen), lv_obj_get_width(notice) <= lv_obj_get_x(run));
-        assert(lv_obj_get_width(lv_obj_get_child(run, 0)) <= lv_obj_get_content_width(run));
+        assert(lv_obj_get_width(caption_of(run)) <= lv_obj_get_content_width(run));
 
         observed = (printer_state_t){.connected = true, .has_error = true};
         DRIVE_TEXT(observed.error_key, "controller_unavailable", expect_status(display, languages[i].offline, NULL));
@@ -593,8 +572,7 @@ static void check_fault_updates(lv_display_t *display)
 
 int main(void)
 {
-    lv_display_t *display = create_panel();
-    setup_test_display(display, flush_frame);
+    lv_display_t *display = setup_test_display(create_panel(), flush_frame);
     open_test_screen(&screen_status);
 #ifdef DENEB_IMAGE_ADMIN
     deneb_remote_attempt("/api/v1/print_job", "PUT", true);
@@ -608,11 +586,11 @@ int main(void)
     assert_label(progress_label, "0%");
 #ifdef DENEB_STATUS_ONLY
     assert(!pause_resume_btn && !stop_btn);
-    lv_obj_t *checks = lv_obj_get_child(status_screen, -1);
-    assert_label(lv_obj_get_child(checks, 0), "preview.status_only");
-    assert_label(lv_obj_get_child(lv_obj_get_child(checks, 1), 0), "preview.run_checks");
+    lv_obj_t *checks = child_at(status_screen, -1);
+    assert_label(child_at(checks, 0), "preview.status_only");
+    assert_label(caption_of(child_at(checks, 1)), "preview.run_checks");
     lv_obj_update_layout(status_screen);
-    assert(lv_obj_get_width(lv_obj_get_child(checks, 0)) <= lv_obj_get_x(lv_obj_get_child(checks, 1)));
+    assert(lv_obj_get_width(child_at(checks, 0)) <= lv_obj_get_x(child_at(checks, 1)));
     assert(lv_obj_get_y(checks) + lv_obj_get_height(checks) <= lv_obj_get_content_height(status_screen));
 #else
     EXPECT_FLAG(lv_obj_is_disabled(pause_resume_btn), true, lv_obj_is_disabled(stop_btn));
@@ -710,8 +688,7 @@ int main(void)
     assert_label(er_desc_label, observed.error_detail);
     assert_label(er_action_label, "error.thermal");
     lv_obj_update_layout(error_screen);
-    lv_obj_t *card = lv_obj_get_child(error_screen, 0);
-    lv_obj_t *dismiss = lv_obj_get_child(card, -1);
+    WITH_WIDGET(card, child_at(error_screen, 0), dismiss, -1);
     assert(lv_obj_get_y(dismiss) + lv_obj_get_height(dismiss) <= lv_obj_get_content_height(card));
     lv_obj_t *body = lv_obj_get_parent(er_desc_label);
     assert(lv_obj_get_y(er_action_label) < lv_obj_get_y(er_desc_label));
@@ -859,8 +836,7 @@ int main(void)
     check_pause_buttons(display);
 #endif
     observed = (printer_state_t){0};
-    stopping = false;
-    stops = 0;
+    SAMPLE_PAIR(stopping, false, stops, 0);
     AFTER_OK(locale_set("nl"), screen_mgr_rebuild_stack());
     assert_label(state_label, locale_get(WAIT_KEY));
     assert_label(file_label, "Geen bestand geladen");

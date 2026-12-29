@@ -4,18 +4,16 @@
  * count a print or a move by hand as done then, and must never fault a controller that
  * works. */
 #define FAKE_EMPTY_QUEUE
+#define FAKE_WORK_FILE "stopped.gcode"
+#define UNTIL(condition) \
+    POLL_UNTIL(5000, (stop_at_fault(), (condition)), turn(), fail(__FILE__, __LINE__, "timeout: " #condition))
 #include "fake_connect.h"
 
-#include <setjmp.h>
-
-static const char path[] = "stopped.gcode";
 static const char last_line[] = "G1 X50 Y30 E4";
 static const char usual_job[] =
     "M190 S60\nM109 S210\nM82\nG92 E0\nG0 X20 Y20 Z0.3 F9000\nG1 X40 Y20 E1 F1500\n"
     "G1 X40 Y40 E2\nG1 X20 Y40 E3\nG0 X30 Y30 Z0.6 F9000\nG1 X50 Y30 E4\n";
 
-static fake_connect_t f;
-static deneb_print_service_t svc;
 static const char *work_name;
 static const char *job = usual_job;
 static int turns, stop_turn;  /* the controller stops itself in this one, or never if 0 */
@@ -25,31 +23,25 @@ static int turn_ms = 20;
 static bool said_done;        /* a manual operation of this work was reported as complete */
 static const char *alone;     /* after this command no regular request comes, or NULL */
 static const char *changes;   /* after this one a millimeter has another count of steps */
-static jmp_buf ended;         /* where the work goes on after a fault */
 
-static void fail(int line, const char *what)
+static void fail(const char *file, int line, const char *what)
 {
-    fprintf(stderr, "line %d: %s (%s, stopped in turn %d of %d, report %u of %u wrong, all cut to "
-            "%zu), last \"%s\", state %d, %s\n%s", line, what, work_name, stop_turn, turns,
+    fprintf(stderr, "%s:%d: %s (%s, stopped in turn %d of %d, report %u of %u wrong, all cut to "
+            "%zu), last \"%s\", state %d, %s\n%s", file, line, what, work_name, stop_turn, turns,
             f.bad_report, f.reports, f.cut_report, f.count ? f.log[f.count - 1] : "",
             (int)svc.status.state, svc.status.error.detail, job);
     abort();
 }
-#define CHECK(condition) do { if (!(condition)) fail(__LINE__, #condition); } while (0)
 
 /* Its position differs from what the motors have counted. */
-static bool differs(void)
-{
-    return fabs(f.pos[0] - f.steps[0]) > 0.5 || fabs(f.pos[1] - f.steps[1]) > 0.5 ||
-           fabs(f.pos[2] - f.steps[2]) > 0.5;
-}
+FIXTURE_PROBE(bool differs(void),
+    fabs(f.pos[0] - f.steps[0]) > 0.5 || fabs(f.pos[1] - f.steps[1]) > 0.5 ||
+    fabs(f.pos[2] - f.steps[2]) > 0.5)
 
 /* The motors are where the work ends. */
-static bool arrived(const double end[3])
-{
-    return fabs(f.steps[0] - end[0]) < 0.6 && fabs(f.steps[1] - end[1]) < 0.6 &&
-           fabs(f.steps[2] - end[2]) < 0.6;
-}
+FIXTURE_PROBE(bool arrived(const double end[3]),
+    fabs(f.steps[0] - end[0]) < 0.6 && fabs(f.steps[1] - end[1]) < 0.6 &&
+    fabs(f.steps[2] - end[2]) < 0.6)
 
 static void turn(void)
 {
@@ -71,9 +63,6 @@ static void stop_at_fault(void)
         longjmp(ended, 1);
 }
 
-#define UNTIL(condition) \
-    POLL_UNTIL(5000, (stop_at_fault(), (condition)), turn(), fail(__LINE__, "timeout: " #condition))
-
 static void request(const char *frame)
 {
     char reply[256];
@@ -82,19 +71,6 @@ static void request(const char *frame)
         CHECK(f.stopped); /* the heater that it needs is off */
         longjmp(ended, 1);
     }
-}
-
-static void start_print(void)
-{
-    char frame[64];
-    put(path, job);
-    request(fixture_format(frame, "JOB<{\"file\":\"%s\"}", path));
-}
-
-static void print(void)
-{
-    start_print();
-    UNTIL(svc.status.state == DENEB_PRINT_STATE_COMPLETE);
 }
 
 static void material(const char *action, int target)
@@ -108,40 +84,10 @@ static void material(const char *action, int target)
         turn();
 }
 
-static void pause_print(bool stop_before_park)
-{
-    start_print();
-    UNTIL(fake_sent(&f, "G1 X40 Y40 E2"));
-    if (stop_before_park)
-        fake_halt(&f);
-    request("PAUSE<{}");
-    UNTIL(svc.status.state == DENEB_PRINT_STATE_PAUSED);
-}
-
-static void resume_print(void)
-{
-    request("RESUME<{}");
-    UNTIL(svc.status.state == DENEB_PRINT_STATE_COMPLETE);
-}
-
-static void print_with_pause(void)
-{
-    pause_print(false);
-    resume_print();
-}
-
 static void change_material(int target)
 {
     FOR_EACH_TEXT(action, "set", "unload", "load")
         material(action, target);
-}
-
-static void change_in_pause(void)
-{
-    pause_print(false);
-    change_material(215);
-    fake_settings("");
-    resume_print();
 }
 
 static void by_hand(const char *frame)
@@ -150,7 +96,7 @@ static void by_hand(const char *frame)
     uint64_t id = svc.status.manual_id;
     CHECK(svc.status.manual_state == DENEB_MANUAL_RUNNING);
     POLL_UNTIL(5000, svc.status.manual_state != DENEB_MANUAL_RUNNING, turn(),
-               fail(__LINE__, "manual work still running after 5000 turns"));
+               fail(__FILE__, __LINE__, "manual work still running after 5000 turns"));
     CHECK(svc.status.manual_id == id);
     CHECK(svc.status.manual_state == (svc.status.state == DENEB_PRINT_STATE_ERROR ?
                                           DENEB_MANUAL_ERROR : DENEB_MANUAL_COMPLETE));
@@ -158,49 +104,28 @@ static void by_hand(const char *frame)
     CHECK(changes || !differs()); /* it is done */
 }
 
-static void move_by_hand(void)
-{
-    by_hand("GCODE<[\"G91\",\"G1 X1 F6000\",\"G90\"]");
-    by_hand("GCODE<[\"G90\",\"G0 X60 Y50 Z100 F6000\"]");
-}
-
-static void move_x(void) { by_hand("GCODE<[\"G90\",\"G0 X50 F6000\"]"); }
-static void move_y(void) { by_hand("GCODE<[\"G90\",\"G0 Y50 F6000\"]"); }
-static void move_z(void) { by_hand("GCODE<[\"G90\",\"G0 Z90 F600\"]"); }
-static void home(void) { by_hand("GCODE<[\"G28\"]"); }
-static void home_y(void) { by_hand("GCODE<[\"G28 Y\"]"); }
-/* As in the macros: motors off, and a leveling step */
-static void home_release(void) { by_hand("GCODE<[\"G90\",\"G28 X Y Z\",\"M18\"]"); }
-static void lower(void) { by_hand("GCODE<[\"G91\",\"G1 Z-1 F300\",\"G90\"]"); }
-static void level(void)
-{
-    by_hand("GCODE<[\"G90\",\"G28 Z\",\"G28 X Y\",\"G1 X122 Y216 F6000\",\"G1 Z5 F6000\","
-            "\"G1 Z0.1 F300\",\"M400\"]");
-}
-
-static void load(void)
-{
-    change_material(210);
-}
-
+/* Manual work is sent one request at a time. The relative move must
+ * finish before the absolute one receives a new manual operation ID. */
+enum { PRINT, PARK, SWAP, MOVE, MOVE_Y, MOVE_Z, MATERIAL, HOME, TURNS_AFTER = 150 };
 static const struct {
-    const char *name;
-    void (*run)(void);
+    const char *name, *frame, *then;
 } works[] = {
-    {"print", print},
-    {"pause", print_with_pause},
-    {"change in a pause", change_in_pause},
-    {"move", move_by_hand},
-    {"move Y", move_y},
-    {"move Z", move_z},
-    {"material", load},
-    {"home", home},
-    {"home Y", home_y},
-    {"home and release", home_release},
-    {"lower", lower},
-    {"level", level},
+    [PRINT] = {"print"},
+    [PARK] = {"pause"},
+    [SWAP] = {"change in a pause"},
+    [MOVE] = {"move", "GCODE<[\"G91\",\"G1 X1 F6000\",\"G90\"]", "GCODE<[\"G90\",\"G0 X60 Y50 Z100 F6000\"]"},
+    [MOVE_Y] = {"move Y", "GCODE<[\"G90\",\"G0 Y50 F6000\"]"},
+    [MOVE_Z] = {"move Z", "GCODE<[\"G90\",\"G0 Z90 F600\"]"},
+    [MATERIAL] = {"material"},
+    [HOME] = {"home", "GCODE<[\"G28\"]"},
+    {"home Y", "GCODE<[\"G28 Y\"]"},
+    {"home and release", "GCODE<[\"G90\",\"G28 X Y Z\",\"M18\"]"},
+    {"lower", "GCODE<[\"G91\",\"G1 Z-1 F300\",\"G90\"]"},
+    {"level", "GCODE<[\"G90\",\"G28 Z\",\"G28 X Y\",\"G1 X122 Y216 F6000\",\"G1 Z5 F6000\","
+              "\"G1 Z0.1 F300\",\"M400\"]"},
 };
-enum { PRINTS = 3, MOVE = 3, MATERIAL = 6, HOME, WORKS = 12, TURNS_AFTER = 150 };
+enum { WORKS = sizeof(works) / sizeof(works[0]) };
+_Static_assert(WORKS == 12, "incomplete controller workload");
 
 static void start(size_t work)
 {
@@ -222,19 +147,33 @@ static bool run_to_end(size_t work)
 {
     if (setjmp(ended))
         return false;
-    works[work].run();
+    if (work == PRINT) {
+        print();
+    } else if (work == PARK || work == SWAP) {
+        pause_at_move(false);
+        if (work == SWAP) {
+            change_material(215);
+            fake_settings("");
+        }
+        resume_print();
+    } else if (work == MATERIAL) {
+        change_material(210);
+    } else {
+        by_hand(works[work].frame);
+        if (works[work].then)
+            by_hand(works[work].then);
+    }
     for (int i = 0; i < TURNS_AFTER; ++i) {
         stop_at_fault();
         turn();
     }
     CHECK(!svc.move_check.waiting); /* only its own report ends this work */
+    CHECK(svc.status.state != DENEB_PRINT_STATE_ERROR);
     return true;
 }
 
-static bool noticed(void)
-{
-    return svc.status.error.key && !strcmp(svc.status.error.key, "controller_stopped");
-}
+FIXTURE_PROBE(bool noticed(void),
+    svc.status.error.key && !strcmp(svc.status.error.key, "controller_stopped"))
 
 static void check_noticed(void)
 {
@@ -256,7 +195,7 @@ static void test_stopped_before(void)
                 CHECK(!fake_sent(&f, "G0 X20 Y20 Z0.3 F9000")); /* the first move of the job */
                 /* A print does not heat. Material heats until the second of two regular
                  * requests, and one comes each second. */
-                CHECK(hot_turns <= (work < PRINTS ? 0 : 75));
+                CHECK(hot_turns <= (work < MOVE ? 0 : 75));
                 fake_stop(&f, &svc);
             }
         }
@@ -285,7 +224,7 @@ static void test_stops_and_reports(void)
         for (int when = 1; when <= all; when += 1 + all / 150) {
             DRIVE_VALUE(idle, when % 17, start(work));
             f.travel = when % 3 * 30;
-            alone = work < PRINTS && when % 2 ? last_line : NULL;
+            alone = work < MOVE && when % 2 ? last_line : NULL;
             stop_turn = when;
             if (!run_to_end(work)) {
                 /* Another fault can come first, for example because the nozzle is off. */
@@ -302,7 +241,7 @@ static void test_stops_and_reports(void)
          * any reports at all, the operation must never complete. */
         for (unsigned first = 1; first <= reports; first += 1 + reports / 60) {
             /* A pause waits a minute for a lost one, and then ends the print. */
-            for (unsigned some = 1; some <= 4 && work != 1 && work != 2; some += 3) {
+            for (unsigned some = 1; some <= 4 && work != PARK && work != SWAP; some += 3) {
                 start(work);
                 f.lose_report = first;
                 DRIVE_VALUE(f.lose_reports, some, CHECK(run_to_end(work) && f.count == count && arrived(end)));
@@ -337,9 +276,9 @@ static void test_stops_in_a_pause(void)
     for (int kind = 0; kind < KINDS * 8; ++kind) {
         static volatile bool went_on; /* the service said that it had done it */
         went_on = false;
-        DRIVE_VALUE(turn_ms, 5 + kind / KINDS * 10, start(1));
+        DRIVE_VALUE(turn_ms, 5 + kind / KINDS * 10, start(PARK));
         if (!setjmp(ended)) {
-            pause_print(kind % KINDS == PAUSE);
+            pause_at_move(kind % KINDS == PAUSE);
             if (kind % KINDS != PAUSE) {
                 fake_halt(&f);
                 if (kind % KINDS == RESUME) {
@@ -366,7 +305,7 @@ static void test_stops_in_the_finish(void)
     for (int lost = 0; lost < 20; ++lost) {
         for (turn_ms = 5; turn_ms <= 80; turn_ms += 5) {
             static unsigned before;
-            start(0);
+            start(PRINT);
             if (!setjmp(ended)) {
                 if (lost % 7 == 3) {
                     print(); /* the end of another one tells nothing about this one */
@@ -393,11 +332,12 @@ static void test_damaged_reports(void)
     for (const char *axis = "XYZ"; *axis; ++axis) {
         start(HOME);
         if (!setjmp(ended)) {
-            home();
+            by_hand(works[HOME].frame);
             fake_halt(&f);
             said_done = false; /* that one was */
             f.damaged = *axis;
-            *axis == 'X' ? move_x() : *axis == 'Y' ? move_y() : move_z();
+            by_hand(*axis == 'X' ? "GCODE<[\"G90\",\"G0 X50 F6000\"]" :
+                    works[*axis == 'Y' ? MOVE_Y : MOVE_Z].frame);
         }
         CHECK(svc.status.fault && !noticed() && !said_done);
         fake_stop(&f, &svc);
@@ -416,7 +356,7 @@ static void test_short_moves(void)
 {
     start(HOME);
     if (!setjmp(ended)) {
-        home();
+        by_hand(works[HOME].frame);
         fake_halt(&f);
         said_done = false; /* that one was */
         by_hand("GCODE<[\"G28 X\"]");
@@ -453,14 +393,14 @@ static void test_no_false_alarm(void)
     ) {
         for (int n = 0; n < 9; ++n) {
             job = fixture_format(lines, "%s%s%s%s", jobs[i].before, wait, jobs[i].after, wait);
-            DRIVE_VALUE(idle, n, start(0));
+            DRIVE_VALUE(idle, n, start(PRINT));
             changes = jobs[i].changes;
             f.slack = (n / 3 - 1) * 0.0625;
-            DRIVE_VALUE(f.travel, travel[n % 3], CHECK(run_to_end(0)));
+            DRIVE_VALUE(f.travel, travel[n % 3], CHECK(run_to_end(PRINT)));
             CHECK(!changes || run_to_end(MOVE)); /* nothing can be told, so as usual */
             /* The next job does not take M501 back. */
             job = usual_job;
-            CHECK(!changes || strcmp(changes, "M501") || run_to_end(0));
+            CHECK(!changes || strcmp(changes, "M501") || run_to_end(PRINT));
             fake_stop(&f, &svc);
         }
     }
@@ -477,7 +417,7 @@ static void test_no_false_alarm(void)
     /* All reports end too early, and none shows then that the moves were made. */
     for (size_t cut = 1; cut < 70; ++cut) {
         for (size_t work = 0; work < WORKS; ++work) {
-            if (work == 1 || work == 2 || (work == MATERIAL && cut % 10))
+            if (work == PARK || work == SWAP || (work == MATERIAL && cut % 10))
                 continue;
             start(work);
             f.cut_report = cut;
@@ -495,14 +435,14 @@ static void test_no_false_alarm(void)
 /* A person switches it off and on, or sends M999. The same service goes on. */
 static void test_works_again(void)
 {
-    start(0);
+    start(PRINT);
     fake_halt(&f);
-    CHECK(!run_to_end(0));
+    CHECK(!run_to_end(PRINT));
     check_noticed();
     fake_restart(&f);
     RUN_STEPS(200, turn());
     svc.status.fault = 0;
-    DRIVE_VALUE(svc.status.state, DENEB_PRINT_STATE_IDLE, CHECK(run_to_end(MOVE) && run_to_end(0)));
+    DRIVE_VALUE(svc.status.state, DENEB_PRINT_STATE_IDLE, CHECK(run_to_end(MOVE) && run_to_end(PRINT)));
     fake_stop(&f, &svc);
 }
 

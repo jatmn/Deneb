@@ -18,10 +18,8 @@ WRAP_HOST_CALL(int, open, const char *path, int flags, ...)
 {
     /* The catalog directory, when a test changes the language. */
     if (flags & O_DIRECTORY) return __real_open(path, flags);
-    if (!strcmp(path, "/dev/input/event0")) {
-        assert(flags == (O_RDONLY | O_CLOEXEC | O_NONBLOCK));
-        DRIVE_VALUE(event_reader, dup(events[0]), return event_reader);
-    }
+    REQUIRE_BEFORE_IF(!strcmp(path, "/dev/input/event0"),
+        flags == (O_RDONLY | O_CLOEXEC | O_NONBLOCK), DRIVE_VALUE(event_reader, dup(events[0]), return event_reader));
     assert(flags == (O_RDONLY | O_CLOEXEC));
     if (!strcmp(path, "/sys/class/gpio/deneb-reset/value")) return dup(fileno(button));
     return FIXTURE_REPLY(!strcmp(path, "/sys/class/gpio/deneb-backlight/value"), dup(fileno(light)));
@@ -42,10 +40,8 @@ int __wrap_ioctl(int fd, unsigned long request, ...)
     return 0;
 }
 
-static void pin(FILE *fp, bool high)
-{
-    assert(pwrite(fileno(fp), high ? "1\n" : "0\n", 2, 0) == 2);
-}
+FIXTURE_ACTION(void pin(FILE *fp, bool high), fp,
+    assert(pwrite(fileno(fp), high ? "1\n" : "0\n", 2, 0) == 2))
 
 static void tick(void)
 {
@@ -94,7 +90,7 @@ static void tap(int i, int shift)
     static const int x[] = {25, 294, 160, 25, 294};
     static const int y[] = {25, 25, 120, 214, 214};
     EXPECT_AFTER(lv_obj_update_layout(view.panel), !lv_obj_is_hidden(view.target));
-    lv_area_t dot = widget_bounds(lv_obj_get_child(view.target, 0));
+    lv_area_t dot = widget_bounds(child_at(view.target, 0));
     CHECK_THEN((dot.x1 + dot.x2) / 2 == x[i] && (dot.y1 + dot.y2) / 2 == y[i], report(EV_ABS, ABS_MT_TRACKING_ID, i));
     /* First contact reuses unchanged coordinates from EVIOCGABS. */
     if (i) {
@@ -217,16 +213,14 @@ static void translated(void)
     AFTER_OK(locale_set("de"), pin(light, false));
     int saved = dup(STDERR_FILENO);
     FIXTURE_RESULT(FILE *log, tmpfile(), saved >= 0 && log && dup2(fileno(log), STDERR_FILENO) >= 0);
-    ram_checks_open(NULL);
-    assert(dup2(saved, STDERR_FILENO) >= 0 && !close(saved));
+    EXPECT_AFTER(ram_checks_open(NULL), dup2(saved, STDERR_FILENO) >= 0 && !close(saved));
     char line[256] = "";
     EXPECT_AFTER(rewind(log), fgets(line, sizeof(line), log));
     EXPECT_RESULT(fclose(log), 0, strstr(line, "ram-check result=Check backlight released=0 "));
     assert(!view.timer && label_reads(view.stage, "PRÜFUNG GESTOPPT"));
     assert(label_reads(view.prompt, "Hintergrundlicht prüfen"));
     assert(label_reads(view.detail, "Vor neuem Versuch zurück zum Status"));
-    lv_obj_t *back = lv_obj_get_child(view.panel, 4);
-    CHECK_THEN(label_reads(lv_obj_get_child(back, 0), "Zum Status"), ram_checks_close());
+    CHECK_THEN(label_reads(caption_of(child_at(view.panel, 4)), "Zum Status"), ram_checks_close());
     pin(light, true);
     pin(button, true);
     EXPECT_AFTER(ram_checks_open(NULL), view.timer && label_reads(view.stage, "CONTROLLER"));
@@ -284,7 +278,7 @@ static void failures(void)
     pin(button, false);
     ram_checks_open(NULL);
     EXPECT_AFTER(acknowledge_link(), view.touch_fd >= 0);
-    lv_obj_send_event(lv_obj_get_child(view.panel, 4), LV_EVENT_CLICKED, NULL);
+    send_click(child_at(view.panel, 4));
     assert(!view.panel && !view.timer && view.touch_fd < 0 && view.button_fd < 0);
 }
 

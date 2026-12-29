@@ -86,10 +86,8 @@ WRAP_RESPONSE(int, clock_gettime, (clockid_t clock, struct timespec *now),
     clock == CLOCK_MONOTONIC ? reply_clock_ms(now, fake_now_ms) : __real_clock_gettime(clock, now))
 
 /* Connect reads exponents too, but no hexadecimal numbers. */
-static double fake_number(const char *text)
-{
-    return strtod(fixture_text(256, "%.*s", (int)strcspn(text, "xX"), text), NULL);
-}
+FIXTURE_PROBE(double fake_number(const char *text),
+    strtod(fixture_text(256, "%.*s", (int)strcspn(text, "xX"), text), NULL))
 
 static bool fake_word(const char *line, char letter, double *value)
 {
@@ -303,11 +301,9 @@ static void fake_refuse(fake_connect_t *f, const char *reason, unsigned a, unsig
 }
 
 /* These are only done when all moves before them are. */
-static bool fake_waits(const char *line)
-{
-    return !strncmp(line, "G28", 3) || !strncmp(line, "G92", 3) || !strcmp(line, "M400") ||
-           !strcmp(line, "M84");
-}
+FIXTURE_PROBE(bool fake_waits(const char *line),
+    !strncmp(line, "G28", 3) || !strncmp(line, "G92", 3) || !strcmp(line, "M400") ||
+    !strcmp(line, "M84"))
 
 static void fake_take(fake_connect_t *f, const char *line)
 {
@@ -317,8 +313,7 @@ static void fake_take(fake_connect_t *f, const char *line)
     f->taken++;
     f->heard_ms = fake_now_ms;
     if (strcmp(line, "M105") && strcmp(line, "M114") && strcmp(line, "M115")) {
-        assert(f->count < sizeof(f->log) / sizeof(f->log[0]));
-        fixture_format(f->log[f->count++], "%s", line);
+        CHECK_THEN(f->count < sizeof(f->log) / sizeof(f->log[0]), fixture_format(f->log[f->count++], "%s", line));
     }
     if (!strncmp(line, "M203", 4))
         (void)fake_word(line, 'E', &f->feeder_limit);
@@ -460,11 +455,9 @@ static void fake_start(fake_connect_t *f, deneb_print_service_t *svc)
     f->fd = wire[1];
 }
 
-static void fake_stop(fake_connect_t *f, deneb_print_service_t *svc)
-{
-    deneb_print_service_close(svc);
-    close(f->fd);
-}
+FIXTURE_ACTION(void fake_stop(fake_connect_t *f, deneb_print_service_t *svc),
+    f && svc && f->fd >= 0 && f->fd != svc->serial.fd,
+    EXPECT_AFTER(deneb_print_service_close(svc), !close(f->fd)))
 
 /* It starts again, which it reports, and calls the place where it stands 0. What
  * was on its way is gone, and the numbers begin again. */
@@ -509,10 +502,8 @@ static size_t fake_find(const fake_connect_t *f, size_t from, const char *comman
     return from;
 }
 
-static bool fake_sent(const fake_connect_t *f, const char *command)
-{
-    return fake_find(f, 0, command) < f->count;
-}
+FIXTURE_PROBE(bool fake_sent(const fake_connect_t *f, const char *command),
+    fake_find(f, 0, command) < f->count)
 
 static void fake_send_ok(deneb_print_service_t *svc, const char *frame)
 {
@@ -540,12 +531,60 @@ static void fake_settings(const char *older)
     assert(!chmod("uci", 0700));
 }
 
+#ifdef FAKE_WORK_FILE
+/* Packet loss and silent stops interrupt the same job controls. Each test
+ * supplies its own requests, fault boundary, turn and UNTIL policy. */
+#include <setjmp.h>
+static const char path[] = FAKE_WORK_FILE;
+static const char *job;
+static fake_connect_t f;
+static deneb_print_service_t svc;
+static jmp_buf ended; /* where the work goes on after a fault */
+
+static void turn(void);
+static void request(const char *frame);
+static void stop_at_fault(void);
+static void fail(const char *file, int line, const char *what);
+#define CHECK(condition) do { if (!(condition)) fail(__FILE__, __LINE__, #condition); } while (0)
+
+static void start_print(void)
+{
+    put(path, job);
+    request(fixture_text(64, "JOB<{\"file\":\"%s\"}", path));
+}
+
+static void print(void)
+{
+    start_print();
+    UNTIL(svc.status.state == DENEB_PRINT_STATE_COMPLETE);
+}
+
+static void print_to_move(void)
+{
+    start_print();
+    UNTIL(fake_sent(&f, "G1 X40 Y40 E2"));
+}
+
+static void pause_at_move(bool stop_before_park)
+{
+    print_to_move();
+    if (stop_before_park)
+        fake_halt(&f);
+    request("PAUSE<{}");
+    UNTIL(svc.status.state == DENEB_PRINT_STATE_PAUSED);
+}
+
+static void resume_print(void)
+{
+    request("RESUME<{}");
+    UNTIL(svc.status.state == DENEB_PRINT_STATE_COMPLETE);
+}
+#endif
+
 #ifdef FAKE_EMPTY_QUEUE
 /* No pending job can interfere with CHECK_COLD in these scenarios. */
-deneb_pending_job_file_state_t __wrap_deneb_pending_job_file_state_default(void)
-{
-    return DENEB_PENDING_JOB_ABSENT;
-}
+WRAP_RESPONSE(deneb_pending_job_file_state_t, deneb_pending_job_file_state_default,
+              (void), DENEB_PENDING_JOB_ABSENT)
 #endif
 
 #endif

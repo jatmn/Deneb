@@ -25,10 +25,8 @@ static struct dirent *scan_readdir(DIR *dir)
     return entry;
 }
 
-static void release_reply(const char *text)
-{
-    write_fixture("release-reply", text, strlen(text));
-}
+FIXTURE_ACTION(void release_reply(const char *text), text,
+    write_fixture("release-reply", text, strlen(text)))
 
 static void check_release_button(void)
 {
@@ -83,11 +81,11 @@ static void check_release_button(void)
  * They need no scrolling. */
 static void check_update_text(void)
 {
-    lv_obj_t *page = visible(), *text = lv_obj_get_child(page, 0);
+    lv_obj_t *page = layout_page(), *text = child_at(page, 0);
     EXPECT_AFTER(lv_obj_update_layout(page), lv_obj_get_child_count(page) == 2 && !lv_obj_get_scroll_bottom(text));
-    assert(lv_obj_get_y2(text) < lv_obj_get_y(lv_obj_get_child(page, 1)));
-    EXPECT_AFTER(text = lv_obj_get_child(text, 0), strstr(lv_label_get_text(lv_obj_get_child(text, 0)), "Version"));
-    assert(lv_obj_get_child(text, 1) == label && lv_obj_get_child(text, 2) == notice);
+    assert(lv_obj_get_y2(text) < lv_obj_get_y(child_at(page, 1)));
+    EXPECT_AFTER(text = child_at(text, 0), strstr(lv_label_get_text(child_at(text, 0)), "Version"));
+    assert(child_at(text, 1) == label && child_at(text, 2) == notice);
     assert(lv_obj_get_y2(label) < lv_obj_get_y(notice));
 }
 
@@ -190,8 +188,7 @@ static void check_usb_kinds(void)
     EXPECT_TABLE(i, keys, strstr(text, locale_get(keys[i])));
     assert(label_reads(notice, locale_get("update.stock_warning")));
     assert(lv_color_eq(lv_obj_get_style_text_color(notice, 0), lv_color_hex(UI_COLOR_DANGER)));
-    check_update_text();
-    assert(!strstr(text, locale_get("update.signed")));
+    EXPECT_AFTER(check_update_text(), !strstr(text, locale_get("update.signed")));
     /* A valid signature is named on its own line, above every refused
      * kind, and the text still fits above the button. */
     int every = 6;
@@ -236,10 +233,7 @@ static const char *const names[] = {
     [MATERIAL_CATALOG] = "card/materials", [DENEB_LOGS] = "card/logs"
 };
 
-static uint64_t idle_card(void)
-{
-    return busy ? 0 : generation;
-}
+FIXTURE_PROBE(uint64_t idle_card(void), busy ? 0 : generation)
 
 static bool simulate(enum reset_step step, uint64_t card)
 {
@@ -292,8 +286,8 @@ static void check_button(void)
 static void check_refusals(void)
 {
     screen_mgr_push(&screen_factory_reset);
-    lv_obj_t *card = lv_obj_get_child(visible(), 0);
-    lv_obj_t *warning = lv_obj_get_child(lv_obj_get_child(card, 0), 0);
+    lv_obj_t *card = child_at(layout_page(), 0);
+    lv_obj_t *warning = caption_of(child_at(card, 0));
     const char *scope = lv_label_get_text(warning);
     EXPECT_FRAGMENTS(scope, "settings", "passwords", "SD card", "print files", "print history",
         "material catalog", "logs");

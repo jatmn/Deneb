@@ -23,11 +23,9 @@ int backend_manual_action_allowed(void) { return idle; }
 int backend_is_stop_print_inflight(void) { return stopping; }
 bool deneb_setup_ready(void) { return setup_ready; }
 
-WRAP_HOST_CALL(int, deneb_wifi_client, const char *ssid, const char *password, bool sae)
-{
-    if (password) assert(!pthread_equal(ui_thread, pthread_self()));
-    return __real_deneb_wifi_client(ssid, password, sae);
-}
+INTERCEPT_CALL(int, deneb_wifi_client, (const char *ssid, const char *password, bool sae),
+               (ssid, password, sae),
+    EXPECT_WHEN(password, !pthread_equal(ui_thread, pthread_self())))
 
 int __wrap_system(const char *cmd) { (void)cmd; abort(); }
 void __wrap_net_read_command(char *buf, size_t size, const char *cmd)
@@ -111,10 +109,7 @@ static void check_followed(void)
 
 /* The fixture UCI accepts only these two synthetic values. Drive the
  * actual keys, including spaces, a quote and a shift on each keyboard. */
-static void tap(const char *text)
-{
-    tap_enabled(button_in(lv_layer_top(), text));
-}
+FIXTURE_ACTION(void tap(const char *text), text, tap_enabled(button_in(lv_layer_top(), text)))
 
 static void enter_name(void)
 {
@@ -143,10 +138,8 @@ static void save_wpa3(const char *result)
     await_result(result);
 }
 
-static void saved_mode(const char *expected)
-{
-    EXPECT_FILE_TEXT("committed-mode", 16, expected);
-}
+FIXTURE_ACTION(void saved_mode(const char *expected), expected,
+    EXPECT_FILE_TEXT("committed-mode", 16, expected))
 
 
 /* The longest name must leave the replacement warning and both
@@ -159,9 +152,9 @@ static void check_languages(const char *locales)
         assert(!strcmp(lang, "en") || strcmp(locale_get("network.setup_wifi"), "Set up Wi-Fi"));
         screen_mgr_replace(&screen_network);
         lv_obj_update_layout(lv_screen_active());
-        lv_obj_t *host = require_label(lv_screen_active(), locale_get("network.hostname_label"));
+        lv_obj_t *host = require_visible(locale_get("network.hostname_label"));
         lv_obj_t *row = lv_obj_get_parent(host);
-        FIXTURE_RESULT(lv_obj_t *value, lv_obj_get_child(row, -1), lv_obj_get_x2(host) < lv_obj_get_x(value));
+        FIXTURE_RESULT(lv_obj_t *value, child_at(row, -1), lv_obj_get_x2(host) < lv_obj_get_x(value));
         assert(lv_obj_get_x2(value) <= lv_obj_get_content_width(row));
         tap_key("network.setup_wifi");
         tap(LV_SYMBOL_UP);
@@ -190,7 +183,7 @@ static void check_languages(const char *locales)
 static void test_setup_wifi(const char *locales)
 {
     lv_obj_t *top = lv_layer_top();
-    FIXTURE_RESULT(lv_obj_t *name, visible_label("Set up Wi-Fi"), name && lv_obj_is_disabled(lv_obj_get_parent(name)));
+    assert(lv_obj_is_disabled(visible_button("Set up Wi-Fi")));
     DRIVE_VALUE(setup_ready, true, check_languages(locales));
     EXPECT_SCREEN_OVERRIDE(idle, false, true, tap_key("network.setup_wifi"), !lv_obj_get_child_count(top));
     tap_key("network.setup_wifi");
@@ -222,8 +215,7 @@ static void test_setup_wifi(const char *locales)
 
     review_wifi();
     EXPECT_SCREEN(tap("Save WPA2"), lv_obj_is_disabled(visible_button("Set up Wi-Fi")));
-    assert(lv_obj_is_disabled(lv_obj_get_parent(active_label("network.import_wifi"))));
-    await_result("network.wifi_configured");
+    CHECK_THEN(lv_obj_is_disabled(active_button("network.import_wifi")), await_result("network.wifi_configured"));
     check_followed();
     saved_mode("psk2");
     CHECK_THEN(!unlink("reloaded") && !rename("sbin/wifi", "sbin/off"), save_wpa3("network.wifi_reload"));

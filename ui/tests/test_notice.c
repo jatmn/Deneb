@@ -24,17 +24,6 @@ CHECKED_RESPONSE(int, backend_send_command, (const char *cmd, const char *args_j
 
 void screen_mgr_pop(void) { pops++; }
 
-static int exists(int dir, const char *name)
-{
-    struct stat st;
-    return fstatat(dir, name, &st, AT_SYMLINK_NOFOLLOW) == 0;
-}
-
-static void booted(int dir, const char *version)
-{
-    put_at(dir, DENEB_BOOTED_VERSION_NAME, fixture_text(128, "deneb-booted-version 1\nversion=%s\nend=1\n", version));
-}
-
 static void expect_booted(int dir, const char *version)
 {
     char text[DENEB_RECORD_FILE_MAX + 1], value[64];
@@ -43,10 +32,8 @@ static void expect_booted(int dir, const char *version)
 }
 
 /* The image's version file, as image/build.sh writes it. */
-static void running(int dir, const char *version)
-{
-    put_at(dir, DENEB_IMAGE_VERSION_NAME, fixture_text(128, "%s\n", version));
-}
+FIXTURE_ACTION(void running(int dir, const char *version), (dir == AT_FDCWD || dir >= 0) && version,
+    put_at(dir, DENEB_IMAGE_VERSION_NAME, fixture_text(128, "%s\n", version)))
 
 static void expect_update(int dir, const char *version, deneb_update_notice_t *n, const char *previous)
 {
@@ -54,11 +41,8 @@ static void expect_update(int dir, const char *version, deneb_update_notice_t *n
     EXPECT_WHEN(previous, !strcmp(n->version, version) && !strcmp(n->previous, previous));
 }
 
-static int notice_for(int dir, const char *version, deneb_update_notice_t *n)
-{
-    running(dir, version);
-    return deneb_update_notice_read(dir, n);
-}
+FIXTURE_READING(int notice_for(int dir, const char *version, deneb_update_notice_t *n),
+    running(dir, version), deneb_update_notice_read(dir, n))
 
 static void test_update_records(int dir)
 {
@@ -67,7 +51,7 @@ static void test_update_records(int dir)
     /* First start after installation or factory reset: silent. */
     memset(&n, 0x5a, sizeof(n));
     expect_update(dir, "1.0.0", &n, NULL);
-    EXPECT_AFTER(expect_booted(dir, "1.0.0"), !exists(dir, DENEB_UPDATE_NOTICE_NAME));
+    EXPECT_AFTER(expect_booted(dir, "1.0.0"), !fixture_entry(dir, DENEB_UPDATE_NOTICE_NAME));
     expect_update(dir, "1.0.0", &n, NULL);
 
     /* A newer image shows one notice naming both versions. */
@@ -79,11 +63,11 @@ static void test_update_records(int dir)
     assert(notice_for(dir, "1.0.0", NULL) == 0);
     /* Without the image's version file nothing is shown or recorded. */
     EXPECT_RESULT(unlinkat(dir, DENEB_IMAGE_VERSION_NAME, 0), 0, deneb_update_notice_read(dir, &n) == 0);
-    EXPECT_RESULT(deneb_update_notice_check(dir, &n), 0, exists(dir, DENEB_UPDATE_NOTICE_NAME));
+    EXPECT_RESULT(deneb_update_notice_check(dir, &n), 0, fixture_entry(dir, DENEB_UPDATE_NOTICE_NAME));
     expect_booted(dir, "1.1.0");
 
     /* Dismissal removes it for good. */
-    assert(!deneb_update_notice_dismiss(dir) && !exists(dir, DENEB_UPDATE_NOTICE_NAME));
+    assert(!deneb_update_notice_dismiss(dir) && !fixture_entry(dir, DENEB_UPDATE_NOTICE_NAME));
     assert(!deneb_update_notice_dismiss(dir));
     EXPECT_AFTER(expect_update(dir, "1.1.0", &n, NULL), notice_for(dir, "1.1.0", &n) == 0);
 
@@ -101,20 +85,20 @@ static void test_update_records(int dir)
         if (!i)
             expect_booted(dir, "1.2.0");
     }
-    EXPECT_AFTER(expect_booted(dir, "1.2.0"), !exists(dir, DENEB_UPDATE_NOTICE_NAME));
+    EXPECT_AFTER(expect_booted(dir, "1.2.0"), !fixture_entry(dir, DENEB_UPDATE_NOTICE_NAME));
 
     /* Staging files are never read, and removed. */
     put_at(dir, "." DENEB_BOOTED_VERSION_NAME ".tmp",
         "deneb-booted-version 1\nversion=0.1.0\nend=1\n");
     put_at(dir, "." DENEB_UPDATE_NOTICE_NAME ".tmp",
         "deneb-update-notice 1\nversion=1.2.0\nprevious=0.1.0\nend=1\n");
-    EXPECT_AFTER(expect_update(dir, "1.2.0", &n, NULL), !exists(dir, "." DENEB_BOOTED_VERSION_NAME ".tmp"));
-    assert(!exists(dir, "." DENEB_UPDATE_NOTICE_NAME ".tmp"));
+    EXPECT_AFTER(expect_update(dir, "1.2.0", &n, NULL), !fixture_entry(dir, "." DENEB_BOOTED_VERSION_NAME ".tmp"));
+    assert(!fixture_entry(dir, "." DENEB_UPDATE_NOTICE_NAME ".tmp"));
 
     /* A notice for another version is stale: removed, never shown. */
     EXPECT_AFTER(put_at(dir, DENEB_UPDATE_NOTICE_NAME, "deneb-update-notice 1\nversion=1.1.0\nprevious=1.0.0\nend=1\n"),
         notice_for(dir, "1.2.0", &n) == 0);
-    EXPECT_AFTER(expect_update(dir, "1.2.0", &n, NULL), !exists(dir, DENEB_UPDATE_NOTICE_NAME));
+    EXPECT_AFTER(expect_update(dir, "1.2.0", &n, NULL), !fixture_entry(dir, DENEB_UPDATE_NOTICE_NAME));
 
     /* A crash after the notice but before the version record repeats the
      * step with the same result. */
@@ -149,24 +133,17 @@ static void test_update_records(int dir)
     EXPECT_RESULT(mkdirat(dir, DENEB_IMAGE_VERSION_NAME, 0700), 0, deneb_update_notice_check(dir, &n) == 0);
     assert(!unlinkat(dir, DENEB_IMAGE_VERSION_NAME, AT_REMOVEDIR));
     EXPECT_AFTER(running(dir, "9.9.9"), deneb_update_notice_check(-1, &n) == -1);
-    EXPECT_AFTER(expect_booted(dir, "1.4.0"), !exists(dir, DENEB_UPDATE_NOTICE_NAME));
+    EXPECT_AFTER(expect_booted(dir, "1.4.0"), !fixture_entry(dir, DENEB_UPDATE_NOTICE_NAME));
 }
 
-static void send_reply(lv_obj_t *button, int rc, unsigned commands, unsigned closed)
-{
-    EXPECT_CLICK_WITH(button, send_rc, rc, sends == commands && pops == closed);
-}
+FIXTURE_ACTION(void send_reply(lv_obj_t *button, int rc, unsigned commands, unsigned closed), button,
+    EXPECT_CLICK_WITH(button, send_rc, rc, sends == commands && pops == closed))
 
-static lv_obj_t *dismiss_button(lv_obj_t *page)
-{
-    return lv_obj_get_child(lv_obj_get_child(page, 0), -1);
-}
+FIXTURE_PROBE(lv_obj_t *dismiss_button(lv_obj_t *page), row_item(page, 0, -1))
 
-static const char *body_text(lv_obj_t *page, int index)
-{
-    lv_obj_t *body = lv_obj_get_child(lv_obj_get_child(page, 0), 1);
-    return lv_label_get_text(lv_obj_get_child(body, index));
-}
+FIXTURE_READING(const char *body_text(lv_obj_t *page, int index),
+    lv_obj_t *body = row_item(page, 0, 1),
+    lv_label_get_text(child_at(body, index)))
 
 static void test_interrupted_screen(void)
 {
@@ -258,13 +235,13 @@ static void test_update_screen(int dir)
     sends = pops = 0;
     /* The running version comes from the image's version file. */
     running(dir, "0.0.0-test+0123456789ab");
-    booted(dir, "0.0.1-old");
+    put_at(dir, DENEB_BOOTED_VERSION_NAME, fixture_text(128, "deneb-booted-version 1\nversion=%s\nend=1\n", "0.0.1-old"));
     EXPECT_AFTER(notice_screen_check_update(), notice_screen_pending());
     lv_obj_t *page = screen_notice.create();
     char expected[256];
     locale_format_ss(expected, sizeof(expected), "notice.updated_fmt", "0.0.0-test+0123456789ab", "0.0.1-old");
     CHECK_THEN(!strcmp(body_text(page, 0), expected), EXPECT_CLICK(dismiss_button(page), pops == 1 && sends == 0)); /* Nothing goes to the print service. */
-    CHECK_THEN(!exists(dir, DENEB_UPDATE_NOTICE_NAME) && !notice_screen_pending(), destroy_page(&screen_notice, page));
+    CHECK_THEN(!fixture_entry(dir, DENEB_UPDATE_NOTICE_NAME) && !notice_screen_pending(), destroy_page(&screen_notice, page));
     /* The next touchscreen start shows nothing. */
     EXPECT_AFTER(notice_screen_check_update(), !notice_screen_pending());
     expect_booted(dir, "0.0.0-test+0123456789ab");
@@ -321,7 +298,7 @@ static void test_plate(void)
     DRIVE_VALUE(state.last_update_ms, lv_tick_get(), lv_tick_inc(DENEB_STATUS_STALE_MS));
     EXPECT_CLICK(btn, !sends && pops == 1 && !state.connected);
     assert(lv_obj_is_disabled(btn));
-    EXPECT_AFTER(msg = lv_obj_get_child(lv_obj_get_child(page, 0), 1), label_reads(msg, locale_get("status.wait")));
+    EXPECT_AFTER(msg = row_item(page, 0, 1), label_reads(msg, locale_get("status.wait")));
     EXPECT_CLICK(btn, !sends && !plate_screen_poll("plate.title") && pops == 1);
     state.connected = true;
     EXPECT_INPUT(state.last_update_ms, lv_tick_get(), screen_plate.refresh(), !lv_obj_is_disabled(btn));
@@ -338,8 +315,7 @@ int main(void)
 {
     FIXTURE_OUTPUT(char tmp[] = "notice-XXXXXX", mkdtemp(tmp) && !chdir(tmp) && !mkdir(DENEB_UPDATE_NOTICE_DIR, 0700));
     int dir = checked_fd(open(DENEB_UPDATE_NOTICE_DIR, O_RDONLY | O_DIRECTORY | O_CLOEXEC));
-    test_update_records(dir);
-    assert(!unlinkat(dir, DENEB_BOOTED_VERSION_NAME, 0));
+    EXPECT_AFTER(test_update_records(dir), !unlinkat(dir, DENEB_BOOTED_VERSION_NAME, 0));
 
     init_graphics();
     EXPECT_RESULT(locale_init("en"), 0, lv_display_create(320, 240));

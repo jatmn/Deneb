@@ -20,17 +20,8 @@ static void scan_and_wait(lv_obj_t *scan, int limit, enum scan_requirement expec
     screen_update.refresh();
 }
 
-static lv_obj_t *visible(void)
-{
-    lv_obj_t *screen = lv_obj_get_child(lv_screen_active(), -1);
-    lv_obj_update_layout(screen);
-    return screen;
-}
-
-static void usign_exits(int status)
-{
-    script("usign", fixture_text(64, "cat > /dev/null\nexit %d\n", status));
-}
+FIXTURE_ACTION(void usign_exits(int status), status >= 0 && status <= 255,
+    script("usign", fixture_text(64, "cat > /dev/null\nexit %d\n", status)))
 
 static void legacy_package(const char *name)
 {

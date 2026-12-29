@@ -61,8 +61,7 @@ int main(void)
 {
     char id[24], expected[160];
     test_file_refusal();
-    state.connected = true;
-    state.nozzle_temp_cur = state.nozzle_temp_set = 210;
+    SAMPLE_PAIR(state.connected, true, state.nozzle_temp_cur, state.nozzle_temp_set = 210);
     EXPECT_RESULT(prepare_jog("feed"), 200, sscanf(data, "{\"request\":\"%20[0-9]", id) == 1);
     EXPECT_AFTER(state.nozzle_temp_cur = 169, submit_jog(id) == 409 && !calls);
     EXPECT_AFTER(state.nozzle_temp_cur = 210, submit_jog(id) == 409 && !calls);
