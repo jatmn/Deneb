@@ -46,7 +46,7 @@ static const struct install_file_verifier other_key = {verify_fake, (void *)"oth
 
 static void envelope_with(const char *metadata, const char *digits)
 {
-    append_bytes(&blob, metadata, strlen(metadata));
+    append_text(&blob, metadata);
     char *length = fixture_text(21, "%08zu", strlen(metadata));
     append_bytes(&blob, digits ? digits : length, 8);
     append_bytes(&blob, "DENEB002", 8);
@@ -431,7 +431,7 @@ static void check_unknown(void)
 {
     FOR_EACH_TEXT(text, "", "G28\nG1 X10\n", "DENEB002") {
         reset();
-        append_bytes(&blob, text, strlen(text));
+        append_text(&blob, text);
         store("file.gcode");
         assert(classify_named("file.gcode", &trusted, NULL) == INSTALL_FILE_UNKNOWN);
     }

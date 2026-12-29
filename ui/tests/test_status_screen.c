@@ -82,8 +82,7 @@ ssize_t __wrap_sendto(int fd STUB_UNUSED, const void *buf, size_t len, int flags
 static void flush_frame(lv_display_t *display, const lv_area_t *area STUB_UNUSED, uint8_t *pixels STUB_UNUSED)
 {
     COUNT_EVENT(flushes, lv_tick_inc(flush_delay));
-    flush_delay = 0;
-    lv_display_flush_ready(display);
+    DRIVE_VALUE(flush_delay, 0, lv_display_flush_ready(display));
 }
 
 static void tick(lv_display_t *display)
@@ -219,8 +218,7 @@ static void check_pause_buttons(lv_display_t *display)
     screen_mgr_pop();
     EXPECT_SCREEN(tick(display), !lv_obj_is_disabled(pause_resume_btn));
     assert_label(file_label, observed.filename);
-    resumes = before;
-    EXPECT_TICK_WITH(display, connected, false, lv_obj_is_hidden(material_btn));
+    DRIVE_VALUE(resumes, before, EXPECT_TICK_WITH(display, connected, false, lv_obj_is_hidden(material_btn)));
 }
 
 /* Stop ends nothing before the answer. The question belongs to the job it

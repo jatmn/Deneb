@@ -224,8 +224,7 @@ int main(void)
     check_late_wake(50000, 2 * 370370, 215);
     check_late_wake(370370 + 10000, 3 * 370370, 214);
     check_late_wake(370370 + 50000, 3 * 370370, 214);
-    highs = 0;
-    EXPECT_TAP_WITH(late, true, false, highs == 1 && !high && closed == 4);
+    DRIVE_VALUE(highs, 0, EXPECT_TAP_WITH(late, true, false, highs == 1 && !high && closed == 4));
     EXPECT_INPUT(interrupted, true, play(SOUND_TAP), !high && closed == 5);
 
     interrupted = false;

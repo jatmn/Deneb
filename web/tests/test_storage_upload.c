@@ -468,7 +468,7 @@ static void check_foreign_kept(void)
     char path[128];
     open_card();
     for (size_t i = 0; i < NAMES; ++i) {
-        AFTER_OK(mkdir(names[i], 0700), snprintf(path, sizeof(path), "%s/job", names[i]));
+        AFTER_OK(mkdir(names[i], 0700), fixture_format(path, "%s/job", names[i]));
         put(path, "keep");
     }
     assert(!symlink("../.upload-abcdef", IN_SPOOL(".upload-linked")));
@@ -490,7 +490,7 @@ static void check_foreign_kept(void)
     unsigned kept = hidden_uploads(false);
     enum { LEFTOVERS = 6 };
     for (int i = 0; i < LEFTOVERS; ++i) {
-        EXPECT_AFTER(snprintf(path, sizeof(path), IN_SPOOL(".upload-Zz018%d"), i), !mkdir(path, 0700));
+        EXPECT_AFTER(fixture_format(path, IN_SPOOL(".upload-Zz018%d"), i), !mkdir(path, 0700));
         strcat(path, "/job");
         put(path, "partial");
     }
@@ -547,7 +547,7 @@ int main(void)
     FOR_FIXTURE_ROWS(i, paths, (const char *), CLUSTER_MATERIALS_PATH, CLUSTER_MATERIALS_PATH "/",
                            CLUSTER_MATERIALS_PATH "/profile") {
         http_request_t req = {.method = "POST", .is_multipart = 1, .content_length = 32};
-        snprintf(req.path, sizeof(req.path), "%s", paths[i]);
+        fixture_format(req.path, "%s", paths[i]);
         assert(!socketpair(AF_UNIX, SOCK_STREAM, 0, pair));
         const deneb_sd_state_t unavailable[] = {DENEB_SD_MISSING, DENEB_SD_CHANGED, DENEB_SD_READ_ONLY};
         for (size_t j = 0; j < sizeof(unavailable) / sizeof(unavailable[0]); ++j) {
@@ -591,7 +591,7 @@ int main(void)
     DRIVE_VALUE(storage, DENEB_SD_READY, start(pair));
     char partial[sizeof(((upload_request_t *)0)->upload_path)];
     assert(find_upload(pair[0]) && deneb_background_action_running("lock"));
-    snprintf(partial, sizeof(partial), "%s", find_upload(pair[0])->request->upload_path);
+    fixture_format(partial, "%s", find_upload(pair[0])->request->upload_path);
     FIXTURE_OUTPUT(struct stat body, !stat(partial, &body) && S_ISREG(body.st_mode) && !body.st_nlink);
     EXPECT_AFTER(close_client(pair[0]), fixture_missing(partial));
     assert(!close(pair[1]) && !deneb_background_action_running("lock"));
@@ -625,7 +625,7 @@ int main(void)
     /* Disconnect once the worker has staged the file but before collection. */
     consume_space = false;
     DRIVE_VALUE(free_blocks, RESERVE_BLOCKS + 1, stage(pair));
-    snprintf(partial, sizeof(partial), "%s", preparation.upload->request->upload_path);
+    fixture_format(partial, "%s", preparation.upload->request->upload_path);
     EXPECT_AFTER(close_client(pair[0]), preparation.upload->client_fd == -1 && atomic_load(&preparation.cancelled));
     assert(deneb_background_action_running("lock") && !access(partial, F_OK));
     EXPECT_AFTER(collect(), fixture_missing(partial));

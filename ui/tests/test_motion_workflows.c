@@ -102,7 +102,7 @@ void *lv_event_get_user_data(lv_event_t *e) { (void)e; return (void *)jog_event_
 static int gcodes_rc;
 CHECKED_RESPONSE(int, backend_send_gcodes, (const char *const *lines, size_t count),
     lines && count == 3 && !strcmp(lines[0], "G91") && !strcmp(lines[2], "G90"),
-    snprintf(sent_gcode, sizeof(sent_gcode), "%s", lines[1]), gcodes_rc)
+    fixture_format(sent_gcode, "%s", lines[1]), gcodes_rc)
 CHECKED_RESPONSE(int, backend_send_gcode, (const char *line), line && strlen(line) < sizeof(sent_gcode),
     strcpy(sent_gcode, line), 0)
 int backend_send_macro(const char *macro) { assert(macro && *macro); return macro_rc; }

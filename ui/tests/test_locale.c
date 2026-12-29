@@ -78,8 +78,7 @@ static void test_capacity(void)
     assert(locale_set("capacity") == 0);
     EXPECT_RANGE(int, i, 1, LATE, !strcmp(locale_get(en_defaults[i].key), fixture_text(16, "T%d", i)));
     for (int i = 0; i < EXTRA_SLOTS; i++) {
-        fixture_format(key, "capacity.extra_%d", i);
-        EXPECT_TEXT_EQ(locale_get(key), fixture_text(16, "X%d", i));
+        EXPECT_TEXT_EQ(locale_get(fixture_format(key, "capacity.extra_%d", i)), fixture_text(16, "X%d", i));
     }
     EXPECT_AFTER(fixture_format(key, "capacity.extra_%d", EXTRA_SLOTS), locale_get(key) == key);
     EXPECT_STRING(locale_get(en_defaults[LATE].key), "Late", strcmp(locale_get(en_defaults[0].key), "Again") == 0);

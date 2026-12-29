@@ -91,7 +91,7 @@ static void check(const char *content, const char *prefix)
     const char *platform = lv_label_get_text(lv_obj_get_child(card, 1));
     char kernel[25], expected[80];
     FIXTURE_OUTPUT(struct utsname os, !uname(&os) && sscanf(os.release, "%24[0-9.]", kernel) == 1);
-    EXPECT_AFTER(snprintf(expected, sizeof(expected), "%s%s", prefix, kernel), !strcmp(platform, expected));
+    EXPECT_AFTER(fixture_format(expected, "%s%s", prefix, kernel), !strcmp(platform, expected));
     REJECT_FRAGMENTS(platform, "Stock", "extra");
     EXPECT_TEXT_EQ(lv_label_get_text(lv_obj_get_child(card, 3)), locale_get("about.description"));
     destroy_page(&screen_about, page);

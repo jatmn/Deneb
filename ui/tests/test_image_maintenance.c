@@ -178,8 +178,7 @@ static void check_usb_kinds(void)
 
     /* An old package under the new update name. */
     legacy_package("usb/Deneb.deneb");
-    char notes[120];
-    memset(notes, 'n', sizeof(notes));
+    FIXTURE_BYTES(char, notes, 120, 'n');
     write_fixture("usb/notes.txt", notes, sizeof(notes));
 
     screen_mgr_push(&screen_update);

@@ -24,11 +24,6 @@ WRAP_HOST_CALL(bool, deneb_touch_sound_set, bool enabled)
     return ok;
 }
 
-static lv_obj_t *button(const char *key)
-{
-    return visible_button(locale_get(key));
-}
-
 static void visible(lv_obj_t *obj)
 {
     lv_area_t rect = widget_bounds(obj);
@@ -38,8 +33,8 @@ static void visible(lv_obj_t *obj)
 static void wait_readback(int expected, bool warning)
 {
     bool jobs = showing("settings.job_warnings");
-    lv_obj_t *off = button(jobs ? "job_warnings.warn" : "diagnostics.off");
-    lv_obj_t *on = button(jobs ? "job_warnings.reject" : "diagnostics.on");
+    lv_obj_t *off = active_button(jobs ? "job_warnings.warn" : "diagnostics.off");
+    lv_obj_t *on = active_button(jobs ? "job_warnings.reject" : "diagnostics.on");
     STEP_WHILE(1000, lv_obj_is_disabled(on), tick_after_worker(1000, 101));
     CHECK_THEN(!lv_obj_is_disabled(on) && !lv_obj_is_disabled(off), lv_obj_update_layout(on));
     visible(off);
@@ -66,13 +61,13 @@ static void wait_readback(int expected, bool warning)
 
 static void choose_and_check(const char *option, int expected, bool warning)
 {
-    tap_enabled(button(option));
+    tap_key(option);
     wait_readback(expected, warning);
 }
 
 static void open_page(const char *key)
 {
-    lv_obj_t *row = button(key);
+    lv_obj_t *row = active_button(key);
     EXPECT_AFTER(lv_obj_update_layout(row),
         lv_obj_get_scroll_top(lv_obj_get_parent(row)) > 0 || lv_obj_get_scroll_bottom(lv_obj_get_parent(row)) > 0);
     lv_obj_scroll_to_view(row, LV_ANIM_OFF);
@@ -139,8 +134,8 @@ int main(int argc, char **argv)
     EXPECT_AND_POP(open_and_check("settings.startup_sound", 0), access(STARTUP, F_OK));
     EXPECT_SCREEN(open_and_check("settings.touch_sound", 0), !writes && access(RECORD, F_OK));
 
-    EXPECT_SCREEN_WITH(hold, true, tap_enabled(button("diagnostics.on")), lv_obj_is_disabled(button("diagnostics.off")));
-    send_click(button("diagnostics.off"));
+    EXPECT_SCREEN_WITH(hold, true, tap_key("diagnostics.on"), lv_obj_is_disabled(active_button("diagnostics.off")));
+    send_click(active_button("diagnostics.off"));
     screen_mgr_pop();
     /* The pending sound write must not block or populate the other page. */
     EXPECT_SCREEN(open_and_check("settings.job_warnings", 0), access(WARNINGS, F_OK));

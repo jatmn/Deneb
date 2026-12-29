@@ -74,9 +74,8 @@ static void print(const char *job)
 {
     char frame[192];
     put(path, job);
-    snprintf(frame, sizeof(frame), "JOB<{\"file\":\"%s\",\"uuid\":\"" UUID "\"}", path);
-    first = f.count;
-    CHECK_THEN(!submit(frame), changing = opened = false);
+    fixture_format(frame, "JOB<{\"file\":\"%s\",\"uuid\":\"" UUID "\"}", path);
+    DRIVE_VALUE(first, f.count, CHECK_THEN(!submit(frame), changing = opened = false));
 }
 
 /* The next job, after somebody has cleared the plate */
@@ -180,18 +179,7 @@ static void resume(void)
     FAIL_FIXTURE_IF(submit("RESUME<{}"), "%s\n", reply);
     no_resume("pause/resume already pending", -1);
     record_change();
-    opened = false;
-    RUN_UNTIL(svc.status.state == DENEB_PRINT_STATE_PRINTING, 50);
-}
-
-/* The feeder limit that the controller has after so many commands */
-static double limit_at(size_t count)
-{
-    double limit = 45;
-    for (size_t i = 0; i < count; ++i)
-        if (!strncmp(f.log[i], "M203", 4))
-            (void)fake_word(f.log[i], 'E', &limit);
-    return limit;
+    DRIVE_VALUE(opened, false, RUN_UNTIL(svc.status.state == DENEB_PRINT_STATE_PRINTING, 50));
 }
 
 typedef struct {
@@ -204,7 +192,7 @@ static held_t before; /* as Pause left it */
 
 static held_t held(void)
 {
-    return (held_t){f.pos[FAKE_E], f.flow, limit_at(f.count), tip - f.fed, f.relative, f.relative_e};
+    return (held_t){f.pos[FAKE_E], f.flow, f.feeder_limit, tip - f.fed, f.relative, f.relative_e};
 }
 
 static void same(held_t a, held_t b)
@@ -271,7 +259,7 @@ static void change(change_t kind)
 /* Compare every command after Resume to the same print with no change. */
 static void finish_and_compare(bool reference)
 {
-    static char rest[1024][64];
+    static fake_log_t rest;
     static size_t count;
     size_t from = f.count;
     resume();
@@ -337,7 +325,7 @@ static void test_refused(void)
     EXPECT_UNSENT(action("feed", 0), "material action unavailable");
     for (int hot = 0; hot < 2; ++hot) {
         for (size_t i = 0; i < sizeof(raw) / sizeof(*raw); ++i) {
-            snprintf(frame, sizeof(frame), "GCODE<[\"%s\"]", raw[i]);
+            fixture_format(frame, "GCODE<[\"%s\"]", raw[i]);
             EXPECT_AFTER(EXPECT_UNSENT(submit(frame), ""), !strstr(reply, "bad command"));
         }
         if (!hot)
@@ -526,8 +514,7 @@ static void test_no_replay(void)
 {
     start_parked();
     heat(230);
-    f.bad = "G1 E180 F60";
-    EXPECT_AFTER(f.lost = 1, !action("load", 230));
+    EXPECT_INPUT(f.bad, "G1 E180 F60", f.lost = 1, !action("load", 230));
     RUN_UNTIL(!f.lost, 50);
     double fed = f.fed;
     CHECK_THEN(!cancel(), fake_answer(&f, "", 'r', f.next));
@@ -565,8 +552,7 @@ static void test_lost_command(void)
         assert(!action("load", 230));
         EXPECT_AFTER(RUN_UNTIL(svc.status.material_phase == DENEB_MATERIAL_PHASE_FEED, 100), !action("finish", 230));
         RUN_UNTIL(fake_find(&f, from, "M401") < f.count, 20);
-        tip = f.fed;
-        RUN_UNTIL(idle_change(), 100);
+        DRIVE_VALUE(tip, f.fed, RUN_UNTIL(idle_change(), 100));
         CHECK_THEN(!f.lost && !f.unheard && svc.status.manual_state == DENEB_MANUAL_COMPLETE, check_ended());
         complete();
     }
@@ -757,12 +743,12 @@ static void test_inherited_limit(void)
         start(HEAT "M203 E30\n" JOB);
         RUN_UNTIL(fake_find(&f, 0, "G1 X100 E5 F1500") < f.count, 20);
         restart_service();
-        EXPECT_AFTER(RUN_UNTIL(!svc.startup_heat_off, 50), limit_at(f.count) == 30);
+        EXPECT_AFTER(RUN_UNTIL(!svc.startup_heat_off, 50), f.feeder_limit == 30);
         print_next(JOB);
         park_after("G1 X110 E10");
         change(kind);
         resume();
-        limit[kind] = limit_at(f.count);
+        limit[kind] = f.feeder_limit;
         RUN_UNTIL(svc.status.state == DENEB_PRINT_STATE_COMPLETE && !svc.finish_cleanup_pending, 50);
         end();
     }

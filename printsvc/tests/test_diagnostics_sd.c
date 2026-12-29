@@ -644,7 +644,7 @@ static void recover_first_record(void)
      * Only a complete, single-link first record may be published. */
     char path[128];
     for (unsigned i = 0; i < 16; ++i) {
-        snprintf(path, sizeof(path), LOGS "/." DENEB_SD_LOG_NAME ".%02x.tmp", i);
+        fixture_format(path, LOGS "/." DENEB_SD_LOG_NAME ".%02x.tmp", i);
         if (i == 0) {
             assert(!symlink("missing", path));
             continue;
@@ -676,7 +676,7 @@ static void recover_first_record(void)
     EXPECT_AFTER(put_text(path, "wx", DENEB_SD_LOG_HEADER), !attempt() && access(CURRENT, F_OK));
     EXPECT_RESULT(bytes(path), sizeof(DENEB_SD_LOG_HEADER) - 1, !unlink(path) && attempt() && !unlink(CURRENT));
     for (unsigned i = 0; i < 15; ++i) {
-        snprintf(path, sizeof(path), LOGS "/." DENEB_SD_LOG_NAME ".%02x.tmp", i);
+        fixture_format(path, LOGS "/." DENEB_SD_LOG_NAME ".%02x.tmp", i);
         EXPECT_AFTER(EXPECT_WHEN(i == 1, contains(path, "component=deneb-printsvc")), !unlink(path));
     }
 }

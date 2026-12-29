@@ -521,7 +521,7 @@ static void check_arc(const char *line, bool runs, const char *then, bool recove
     char arc[64]; /* always with filament, to tell a full circle from nothing */
     static const float from[] = {105, 100, 1, 0};
     float to[4], value;
-    snprintf(arc, sizeof(arc), "%s%s", line, strchr(line, 'E') ? "" : " E1");
+    fixture_format(arc, "%s%s", line, strchr(line, 'E') ? "" : " E1");
     t = (deneb_position_tracker_t){0};
     deneb_position_tracker_start_job(&t);
     RUN_TABLE(p, prepare, deneb_position_tracker_sent(&t, prepare[p]));

@@ -219,8 +219,7 @@ static void test_interrupted_screen(void)
 static void test_heat_off_screen(void)
 {
     EXPECT_AFTER(sends = pops = 0, !notice_screen_pending());
-    state.heat_off_id = 1000;
-    EXPECT_AFTER(state.connected = false, !notice_screen_pending());
+    EXPECT_INPUT(state.heat_off_id, 1000, state.connected = false, !notice_screen_pending());
     EXPECT_AFTER(state.connected = true, notice_screen_pending());
     lv_obj_t *page = screen_notice.create();
     assert(!strcmp(body_text(page, 0), locale_get("notice.heat_off_body")));
@@ -319,8 +318,7 @@ static void test_plate(void)
     EXPECT_AFTER(btn = dismiss_button(page), !lv_obj_is_disabled(btn));
     /* The tap is handled at the expiry boundary, before the main loop
      * polls: nothing is sent until fresh readings arrive. */
-    state.last_update_ms = lv_tick_get();
-    lv_tick_inc(DENEB_STATUS_STALE_MS);
+    DRIVE_VALUE(state.last_update_ms, lv_tick_get(), lv_tick_inc(DENEB_STATUS_STALE_MS));
     EXPECT_CLICK(btn, !sends && pops == 1 && !state.connected);
     assert(lv_obj_is_disabled(btn));
     EXPECT_AFTER(msg = lv_obj_get_child(lv_obj_get_child(page, 0), 1), label_reads(msg, locale_get("status.wait")));

@@ -81,8 +81,7 @@ int main(void)
     bool typed[128] = {0};
     tap(panel, LV_SYMBOL_BACKSPACE);
     EXPECT_AFTER(tap(panel, ""), lv_obj_is_disabled(find(panel, LV_SYMBOL_OK)));
-    typed[' '] = label_reads(field, " ");
-    tap(panel, LV_SYMBOL_BACKSPACE);
+    DRIVE_VALUE(typed[' '], label_reads(field, " "), tap(panel, LV_SYMBOL_BACKSPACE));
     for (int page = 0; page < 3; ++page) {
         if (page == 1) tap(panel, LV_SYMBOL_UP);
         if (page == 2) tap(panel, "#+=");

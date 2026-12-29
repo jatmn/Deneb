@@ -488,6 +488,12 @@ checked_text(char *out, size_t size, const char *format, ...)
     return FIXTURE_REPLY(length >= 0 && (size_t)length < size, out);
 }
 
+/* Fill complete byte fixtures. Wider elements must not silently truncate. */
+#define FIXTURE_BYTES(type, bytes, size, value) \
+    type bytes[size]; \
+    _Static_assert(sizeof((bytes)[0]) == 1, "not a byte array"); \
+    memset(bytes, value, sizeof(bytes))
+
 /* Reserve a final byte for a terminator or delimiter before writing it. */
 #define FIXTURE_RECORD(write_op, array, source, count, last) do { \
     REQUIRE_FIXTURE_ARRAY(array); \

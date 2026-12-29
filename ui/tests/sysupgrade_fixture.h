@@ -64,7 +64,7 @@ static size_t payload_profile(const char *json, unsigned filesystem_padding)
         append_bytes(&blob, block, sizeof(block));
     size_t info = blob.size;
     append_bytes(&blob, "\0\0\0\0\0\0\0\0", 8);
-    append_bytes(&blob, json, strlen(json));
+    append_text(&blob, json);
     size_t record = blob.size - info;
     append_bytes(&blob, "FWx0", 4);
     append_be32(&blob, 0);

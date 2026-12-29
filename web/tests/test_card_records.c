@@ -111,7 +111,7 @@ bool deneb_sd_lease_current(const deneb_sd_lease_t *lease)
             assert(!unlink(changed_path));
         } else {
             FIXTURE_OUTPUT(unsigned long long suffix, sscanf(changed_path, STAGE "%16llx.tmp", &suffix) == 1);
-            snprintf(changed_path, sizeof(changed_path), CORRUPT "%016llx", suffix);
+            fixture_format(changed_path, CORRUPT "%016llx", suffix);
         }
         put_text(changed_path, "wx", "occupied");
     } else if (action == LOSE_AFTER_RENAME) {
@@ -175,7 +175,7 @@ static void scratch_failure_tests(const deneb_print_history_entry_t *entry)
 static void history_slots(const char *prefix, const char *suffix, bool create)
 {
     for (unsigned i = 0; i < 64; ++i) {
-        snprintf(changed_path, sizeof(changed_path), "%s%016x%s", prefix, i, suffix);
+        fixture_format(changed_path, "%s%016x%s", prefix, i, suffix);
         if (create)
             put_text(changed_path, "wx", "occupied");
         else {
@@ -390,7 +390,7 @@ static void profile_settings_tests(void)
         "key = \"print temperature\"", "key ='print temperature' ", "key\t=\r\n\t\"print temperature\"",
         "xkey=\"other\"\nkey= 'print temperature'", "note=\"key='other'\" key=\"print temperature\" more = \"'\""
     ) {
-        snprintf(settings, sizeof(settings), "<setting\n %s>240</setting>", spaced_input);
+        fixture_format(settings, "<setting\n %s>240</setting>", spaced_input);
         save_settings(fits, settings, NAMES ",\"print_temp\":240");
     }
     save_settings(fits, TEMP("240") "<machine><machine_identifier\tmanufacturer = 'Ultimaker B.V.' product\n=\n"
@@ -433,7 +433,7 @@ static void profile_quota_tests(void)
     const char *others[] = {".import-1234-63.json", ".import-1234-64", ".import-abc-1"};
     put_text(scratch, "wx", "partial");
     for (size_t i = 0; i < sizeof(others) / sizeof(others[0]); ++i) {
-        snprintf(path, sizeof(path), "card/" DENEB_MATERIAL_CATALOG_NAME "/%s", others[i]);
+        fixture_format(path, "card/" DENEB_MATERIAL_CATALOG_NAME "/%s", others[i]);
         EXPECT_AFTER(put_text(path, "wx", "reserved"), save_profile(1) < 0); /* A similar prefix alone does not exempt a file. */
         assert(!unlink(path));
     }
@@ -443,7 +443,7 @@ static void profile_quota_tests(void)
     EXPECT_NEGATIVE(store_upload(1), !save_profile(2)); /* Existing entries still accept updates. */
     assert(save_profile(1) < 0);
     for (unsigned i = 0; i < DENEB_MATERIAL_CARD_LIMIT - 1; ++i) {
-        EXPECT_AFTER(snprintf(path, sizeof(path), "card/" DENEB_MATERIAL_CATALOG_NAME "/%032x.json", i), !unlink(path));
+        EXPECT_AFTER(fixture_format(path, "card/" DENEB_MATERIAL_CATALOG_NAME "/%032x.json", i), !unlink(path));
     }
 }
 

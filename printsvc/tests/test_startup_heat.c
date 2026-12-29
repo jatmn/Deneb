@@ -102,8 +102,7 @@ static void check_ready_and_stop(void)
 {
     char reply[256];
     size_t from = f.count;
-    f.current[FAKE_NOZZLE] = f.current[FAKE_BED] = 24;
-    RUN_STEPS(150, fake_turn(&f, &svc, 10));
+    DRIVE_VALUE(f.current[FAKE_NOZZLE], f.current[FAKE_BED] = 24, RUN_STEPS(150, fake_turn(&f, &svc, 10)));
     EXPECT_TABLE(i, questions, !IPC_REPLY(&svc, questions[i], reply));
     EXPECT_FLAG(f.count == from && svc.status.state == DENEB_PRINT_STATE_IDLE, true, !svc.startup_status_probe_pending);
     CHECK_THEN(!IPC_REPLY(&svc, "GCODE<[\"M104 S180\"]", reply), RUN_STEPS(1000, fake_turn(&f, &svc, 10)));

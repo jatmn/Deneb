@@ -70,8 +70,7 @@ static void test_event_wait(void)
                                  .upload_path = UPLOAD_FD_PREFIX "17" };
     uploads[0].request = &request;
     EXPECT_AFTER(uploads[0].last_progress_ms = now - UPLOAD_IDLE_TIMEOUT_MS + 350, next_wait_ms(now, 1) == 350);
-    sse_client_count = 1;
-    EXPECT_AFTER(sse_last_push_ms = now - 50, next_wait_ms(now, 1) == SSE_PUSH_INTERVAL_MS - 50);
+    EXPECT_INPUT(sse_client_count, 1, sse_last_push_ms = now - 50, next_wait_ms(now, 1) == SSE_PUSH_INTERVAL_MS - 50);
     EXPECT_AFTER(sse_client_count = 0, next_wait_ms(now + 350, 1) == 0);
 
     EXPECT_AFTER(uploads[0].preparation_order = 1, next_wait_ms(now, -1) == -1);
@@ -173,8 +172,7 @@ int main(void)
     assert_event(peers[0][1], status_event);
     RUN_SLICE(int, i, peers, 1, MAX_SSE_CLIENTS, assert_quiet(peers[i][1])); /* Already current. */
 
-    ++status_revision;
-    EXPECT_AFTER(sse_push_status(now + SSE_PUSH_INTERVAL_MS - 1), snapshot_requests == 1);
+    COUNT_EVENT(status_revision, EXPECT_AFTER(sse_push_status(now + SSE_PUSH_INTERVAL_MS - 1), snapshot_requests == 1));
     RUN_SLICE(int, i, peers, 0, MAX_SSE_CLIENTS, assert_quiet(peers[i][1]));
 
     AFTER_DELAY(now, SSE_PUSH_INTERVAL_MS, EXPECT_AFTER(sse_push_status(now), snapshot_requests == 2));
@@ -195,8 +193,7 @@ int main(void)
     char fill[4096] = {0};
     while (write(slow[0], fill, sizeof(fill)) > 0) {}
     assert(errno == EAGAIN || errno == EWOULDBLOCK);
-    ++status_revision;
-    EXPECT_AFTER(sse_push_status(now + SSE_PUSH_INTERVAL_MS), sse_client_count == 0);
+    COUNT_EVENT(status_revision, EXPECT_AFTER(sse_push_status(now + SSE_PUSH_INTERVAL_MS), sse_client_count == 0));
     CHECK_THEN(fcntl(slow[0], F_GETFD) == -1 && errno == EBADF, close(slow[1]));
 
     /* A failed snapshot cannot extend a dashboard's last good reading. */

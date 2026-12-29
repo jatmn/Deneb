@@ -400,7 +400,7 @@ static void assert_session_end(ws_client_t *client, unsigned cycle)
 {
     assert(ws_send_control(client, 0x9, NULL, 0) == 0);
     char message[16], expected[16];
-    snprintf(expected, sizeof(expected), "%02u", cycle);
+    fixture_format(expected, "%02u", cycle);
     int64_t deadline = monotonic_ms() + 2000;
     int rc;
     do {

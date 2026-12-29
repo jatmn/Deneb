@@ -210,8 +210,7 @@ static void identity(const char *path, char digit)
 {
     char text[34];
     FILL_RECORD(text, digit, 32, '\n');
-    text[33] = '\0';
-    put(path, text);
+    DRIVE_VALUE(text[33], '\0', put(path, text));
 }
 
 static int fixture_stat(int fd, struct stat *st)
@@ -1080,8 +1079,7 @@ static void check_mount(void)
     check_split_unavailable();
     WITH_OVERRIDE(logs, makedev(8, 1), 0, check_split_unavailable());
     EXPECT_TRANSITION(!unlink(SD_RECEIPT), check_split_unavailable(), access(SD_RECEIPT, F_OK) < 0);
-    mounted = makedev(179, 1);
-    check_split_unavailable();
+    DRIVE_VALUE(mounted, makedev(179, 1), check_split_unavailable());
 
     /* On restart the first partition of a Deneb card is for logs only. */
     CHECK_THEN(!rename(SD_DATA, volume_path[2]) && !mkdir(SD_DATA, 0700), mounted = 0);

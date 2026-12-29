@@ -4,7 +4,6 @@
  * the print itself: each job line must start and end at the same place, with
  * the same filament and speed, as in a run without a pause. */
 #include "connect_arc.h"
-#include "crc.h"
 #include "service_fixture.h"
 #include "motion_policy.h"
 #include "position_tracker.h"
@@ -110,7 +109,7 @@ static void move(const char *line)
     if (!c.paused) {
         assert(c.job_lines < LINES);
         trace_t *t = &c.job[c.job_lines++];
-        snprintf(t->command, sizeof(t->command), "%s", line);
+        fixture_format(t->command, "%s", line);
         memcpy(t->from, from, sizeof(from));
         memcpy(t->to, to, sizeof(to));
         DRIVE_VALUE(t->feedrate, c.feedrate, return);
@@ -212,8 +211,8 @@ static void execute(const char *line, char *reply, size_t size)
 
 static void answer(char code, uint8_t sequence)
 {
-    FIXTURE_LINE(packet, 16, "%c%02X%02X", code, sequence, 15);
-    snprintf(packet + 5, sizeof(packet) - 5, "%02X\n", deneb_crc8((const uint8_t *)packet, 5));
+    char packet[9];
+    format_sync_line(code, sequence, 15, packet);
     assert(write(c.fd, packet, 8) == 8);
 }
 
@@ -307,7 +306,7 @@ static void send_job(const char *targets, const char *job)
     char frame[256], reply[256];
     int fd = mkstemps(path, 6);
     assert(fd >= 0 && write(fd, job, strlen(job)) == (ssize_t)strlen(job) && !close(fd));
-    snprintf(frame, sizeof(frame), "JOB<{\"file\":\"%s\",\"uuid\":\"" UUID "\"%s}", path, targets);
+    fixture_format(frame, "JOB<{\"file\":\"%s\",\"uuid\":\"" UUID "\"%s}", path, targets);
     assert(!IPC_REPLY(&svc, frame, reply));
 }
 

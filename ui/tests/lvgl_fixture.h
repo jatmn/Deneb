@@ -165,6 +165,11 @@ static inline lv_obj_t *active_label(const char *key)
     return visible_label(locale_get(key));
 }
 
+static inline bool shows_key(const char *key)
+{
+    return active_label(key) != NULL;
+}
+
 static inline lv_obj_t *require_label(lv_obj_t *root, const char *text)
 {
     FIXTURE_RESULT(lv_obj_t *label, find_label(root, text), label);
@@ -241,6 +246,11 @@ static inline void send_click(lv_obj_t *target)
 static inline void tap_enabled(lv_obj_t *button)
 {
     CHECK_THEN(!lv_obj_is_disabled(button), send_click(button));
+}
+
+static inline void tap_key(const char *key)
+{
+    tap_enabled(active_button(key));
 }
 
 #endif

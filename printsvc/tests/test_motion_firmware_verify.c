@@ -772,8 +772,7 @@ static size_t queued_bytes(int fd)
 /* Leave exactly one byte free so assertion succeeds but release must wait. */
 static size_t prefill_reset_pipe(int reset_pipe[2], uint8_t value)
 {
-    uint8_t fill[4096];
-    memset(fill, value, sizeof(fill));
+    FIXTURE_BYTES(uint8_t, fill, 4096, value);
     size_t prefilled = 0;
     for (;;) {
         ssize_t n = write(reset_pipe[1], fill, sizeof(fill));
@@ -924,8 +923,7 @@ static void configure_pty_raw(int fd)
     /* Preset distinct standard RX/TX speeds so configure_tty() must clear CIBAUD too. */
     tio.c_cflag &= ~(tcflag_t)(CSIZE | PARENB | CBAUD | CIBAUD);
     tio.c_cflag |= (tcflag_t)(CS8 | B19200 | (B9600 << IBSHIFT));
-    tio.c_ispeed = 9600;
-    EXPECT_AFTER(tio.c_ospeed = 19200, ioctl(fd, TCSETS2, &tio) == 0);
+    EXPECT_INPUT(tio.c_ispeed, 9600, tio.c_ospeed = 19200, ioctl(fd, TCSETS2, &tio) == 0);
 }
 
 static int open_test_pty(const char **slave_name, int *shared_slave)

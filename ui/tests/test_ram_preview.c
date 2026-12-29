@@ -43,11 +43,6 @@ WRAP_HOST_CALL(pid_t, waitpid, pid_t pid, int *status, int options)
     return child;
 }
 
-static void add_entry(const char *path)
-{
-    assert(!close(open(path, O_CREAT | O_EXCL | O_WRONLY, 0600)));
-}
-
 static void check_failed_wait(int error)
 {
     FIXTURE_CHILD(pid) {
@@ -441,7 +436,7 @@ static void check_temperatures(void)
     EXPECT_SCREEN(screen_temp.refresh(), !page_text("27\u00b0C") && page_text("22\u00b0C"));
     temperatures.has_error = true;
     EXPECT_AFTER(screen_temp.refresh(), page_message("preview.fault") && page_text("22\u00b0C"));
-    snprintf(temperatures.error_key, sizeof(temperatures.error_key), "controller_unavailable");
+    fixture_format(temperatures.error_key, "controller_unavailable");
     EXPECT_AFTER(screen_temp.refresh(), !page_text("22\u00b0C") && page_message("status.lost"));
     SAMPLE_FIELDS(temperatures, has_error, false, connected, false);
     EXPECT_AND_POP(screen_temp.refresh(), !page_text("22\u00b0C") && page_message("status.lost"));
@@ -1148,7 +1143,7 @@ static void check_admin_text(void)
         char expected[192];
         assert(label_reads(ssh_line, locale_get("preview.ssh_off")));
         assert(strcmp(lv_label_get_text(ssh_line), locale_english("preview.ssh_off")));
-        snprintf(expected, sizeof(expected), "%s    %s", locale_get("admin.web_ui"), locale_get("admin.off"));
+        fixture_format(expected, "%s    %s", locale_get("admin.web_ui"), locale_get("admin.off"));
         assert(label_reads(web_line, expected));
         /* A start refused for the clock says so in this language. */
         DRIVE_VALUE(clock_set, false, send_click(web));

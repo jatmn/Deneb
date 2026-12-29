@@ -18,6 +18,11 @@
 
 enum { FAKE_X, FAKE_Y, FAKE_Z, FAKE_E, FAKE_NOZZLE = 0, FAKE_BED };
 
+/* Accept the full payload. Only the terminator is outside the packet. */
+enum { FAKE_MAX_PAYLOAD = 96 };
+typedef char fake_command_t[FAKE_MAX_PAYLOAD + 1];
+typedef fake_command_t fake_log_t[1024];
+
 typedef struct {
     int fd;
     unsigned char wire[2048]; /* from the service, until a packet is complete */
@@ -26,7 +31,7 @@ typedef struct {
     size_t len, read;
     unsigned char packet[128];
     size_t got;
-    char log[1024][64]; /* every command except the periodic probes */
+    fake_log_t log; /* every command except the periodic probes */
     size_t count;
     double pos[4];                    /* logical, as M114 reports it */
     double goal[3], steps[3];         /* where the motors go, and what they have counted */
@@ -42,6 +47,7 @@ typedef struct {
     unsigned swept; /* homings that moved the head before the plate was down */
     double at[3], least[3], most[3];  /* where the head and the plate are */
     double fed;                       /* filament pushed through the feeder */
+    double feeder_limit; /* last M203 E accepted on this link */
     double feed, seconds;             /* the last F, and the time in G0 and G1 */
     bool relative, relative_e, homed[3];
     double target[2], current[2];
@@ -275,7 +281,7 @@ static void fake_answer(fake_connect_t *f, const char *report, char code, unsign
         f->bent--;
         check ^= 1;
     }
-    snprintf(line, sizeof(line), "%s\n%s%02X\n", report, reply, check);
+    fixture_format(line, "%s\n%s%02X\n", report, reply, check);
     if (code == 'o' && f->mute && f->taken == f->mute) {
         char *ack = line + strlen(report);
         if (f->mute_part == FAKE_REPORT)
@@ -319,8 +325,10 @@ static void fake_take(fake_connect_t *f, const char *line)
     f->heard_ms = fake_now_ms;
     if (strcmp(line, "M105") && strcmp(line, "M114") && strcmp(line, "M115")) {
         assert(f->count < sizeof(f->log) / sizeof(f->log[0]));
-        snprintf(f->log[f->count++], sizeof(f->log[0]), "%.63s", line);
+        fixture_format(f->log[f->count++], "%s", line);
     }
+    if (!strncmp(line, "M203", 4))
+        (void)fake_word(line, 'E', &f->feeder_limit);
     bool slow = fake_waits(line);
     if (slow && f->moving)
         fake_arrive(f);
@@ -350,7 +358,7 @@ static void fake_byte(fake_connect_t *f, unsigned char byte)
     } else if (f->got < 4 + size && byte == 0xff) {
         f->got = 1; /* the next packet starts here */
         return;
-    } else if (f->got == 3 && (!byte || byte > 96)) {
+    } else if (f->got == 3 && (!byte || byte > FAKE_MAX_PAYLOAD)) {
         fake_refuse(f, "Payload size is too big for packet with sequence number: ", f->next, 256);
         return;
     } else if (f->got > 3 && f->got < 4 + size && (byte < 32 || byte > 126)) {
@@ -452,7 +460,7 @@ static void fake_serve(fake_connect_t *f)
 static void fake_start(fake_connect_t *f, deneb_print_service_t *svc)
 {
     int wire[2];
-    *f = (fake_connect_t){.current = {24, 24}, .feed = 1500, .flushed = 127,
+    *f = (fake_connect_t){.current = {24, 24}, .feed = 1500, .feeder_limit = 45, .flushed = 127,
                           .heard_ms = fake_now_ms};
     deneb_print_service_init(svc);
     AFTER_OK(socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0, wire), attach_controller(svc, wire[0]));

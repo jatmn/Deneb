@@ -45,8 +45,6 @@ static void tick(void)
     tick_after_worker(1000, 251);
 }
 
-static bool says(const char *key) { return active_label(key) != NULL; }
-
 /* The code on the display, visible or not. An empty string if none is left. */
 static bool find_code(lv_obj_t *parent, char code[17])
 {
@@ -107,14 +105,14 @@ static void request_code(enum code_request request, char code[17])
     STEP_WHILE(2000, lv_obj_is_disabled(button("pair.new")), tick());
     assert(!lv_obj_is_disabled(button("pair.new")));
     bool found = find_code(lv_screen_active(), code);
-    CHECK_THEN(found == says("pair.hint") && found == !says("pair.failed"), check_layout());
+    CHECK_THEN(found == shows_key("pair.hint") && found == !shows_key("pair.failed"), check_layout());
 }
 
 /* The button waits for the switch and then follows its result. */
 static void switch_pages(const char *shown, bool works)
 {
     char *text = fixture_text(64, "%s    %s", locale_get("admin.web_ui"), locale_get(shown));
-    lv_obj_t *web = lv_obj_get_parent(visible_label(text));
+    lv_obj_t *web = visible_button(text);
     EXPECT_CLICK_WITH(web, switch_fails, !works, lv_obj_is_disabled(button("admin.pair")));
     STEP_WHILE(2000, lv_obj_is_disabled(web), tick());
     EXPECT_FLAG(lv_obj_is_disabled(web), false, lv_obj_is_disabled(button("admin.pair")) == !pages);
@@ -130,7 +128,7 @@ static void check_ended(void)
 {
     char code[17];
     EXPECT_SCREEN(tick(), !find_code(lv_screen_active(), code));
-    CHECK_THEN(says("pair.ended") && !says("pair.hint"), check_layout());
+    CHECK_THEN(shows_key("pair.ended") && !shows_key("pair.hint"), check_layout());
 }
 
 static lv_obj_t *cover_create(void) { return ui_create_screen(0, 0, false); }
@@ -145,8 +143,8 @@ int main(int argc, char **argv)
     AFTER_OK(locale_init("en"), open_test_screen(&screen_admin));
 
     /* A code is of no use while the Web pages are off. */
-    STEP_WHILE(2000, !says("admin.card_missing"), tick());
-    assert(says("admin.card_missing") && lv_obj_is_disabled(button("admin.pair")));
+    STEP_WHILE(2000, !shows_key("admin.card_missing"), tick());
+    assert(shows_key("admin.card_missing") && lv_obj_is_disabled(button("admin.pair")));
     DRIVE_VALUE(pages, 1, tap("admin.refresh"));
     STEP_WHILE(2000, lv_obj_is_disabled(button("admin.pair")), tick());
     switch_pages("admin.on", false);
@@ -178,7 +176,7 @@ int main(int argc, char **argv)
     request_code(NEW_CODE, code);
     screen_mgr_push(&cover);
     later += 300;
-    EXPECT_SCREEN(screen_mgr_pop(), !find_code(lv_screen_active(), other) && says("pair.ended"));
+    EXPECT_SCREEN(screen_mgr_pop(), !find_code(lv_screen_active(), other) && shows_key("pair.ended"));
 
     /* Leaving the page removes the code. A person who wrote it down can
      * still use it. */
@@ -202,7 +200,7 @@ int main(int argc, char **argv)
         CHECK_THEN(!strcmp(locale_get("admin.pair"), "Web UI pairing code") == (i == 0), screen_mgr_rebuild_stack());
         STEP_WHILE(2000, lv_obj_is_disabled(button("admin.pair")), tick());
         assert(!mkdir(DENEB_WEB_PAIR_PATH, 0700));
-        EXPECT_SCREEN(request_code(OPEN_PAIRING, code), !code[0] && says("pair.failed"));
+        EXPECT_SCREEN(request_code(OPEN_PAIRING, code), !code[0] && shows_key("pair.failed"));
         assert(!rmdir(DENEB_WEB_PAIR_PATH));
         EXPECT_SCREEN(request_code(NEW_CODE, code), code[0] && web_pair_consume(code));
         check_ended();

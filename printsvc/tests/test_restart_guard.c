@@ -1,6 +1,5 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #include "background_action.h"
-#include "crc.h"
 #include "service_fixture.h"
 #include "service_context.h"
 
@@ -36,10 +35,8 @@ static void start_probe(void)
 static void reply_to_probe(const char *line, bool numbered)
 {
     char packet[12] = "ok\n";
-    if (numbered) {
-        snprintf(packet, sizeof(packet), "o%02X20", svc.status.material_probe_sequence);
-        snprintf(packet + 5, 5, "%02X\n", deneb_crc8((const uint8_t *)packet, 5));
-    }
+    if (numbered)
+        format_sync_line('o', svc.status.material_probe_sequence, 0x20, packet);
     assert(write(wire[1], line, strlen(line)) == (ssize_t)strlen(line));
     assert(write(wire[1], packet, strlen(packet)) == (ssize_t)strlen(packet));
     FIXTURE_OUTPUT(deneb_motion_runtime_t runtime, !deneb_service_context_motion_runtime(&svc, &runtime));

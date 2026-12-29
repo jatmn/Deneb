@@ -57,12 +57,10 @@ net_usb_config_result_t __wrap_net_read_usb_config(const char *filename, char *t
     }
 #ifdef NET_USB_IMPORT_CHILD
     /* The installed reader runs in a child: see deneb-usb-tests. */
-    int fd = open(filename, O_RDONLY);
-    ssize_t n = fd >= 0 ? read(fd, text, size - 1) : -1;
-    assert(fd >= 0 && n >= 0 && (size_t)n < size - 1 && !close(fd));
+    int fd = checked_fd(open(filename, O_RDONLY));
+    FIXTURE_RESULT(ssize_t n, read(fd, text, size - 1), n >= 0 && (size_t)n < size - 1 && !close(fd));
     text[n] = '\0';
-    *length = (size_t)n;
-    return NET_USB_CONFIG_FOUND;
+    DRIVE_VALUE(*length, (size_t)n, return NET_USB_CONFIG_FOUND);
 #else
     return net_read_config_file(filename, text, size, length);
 #endif
@@ -147,7 +145,7 @@ void lv_label_set_text(lv_obj_t *obj, const char *text)
     if (obj == hostname_label) {
         DRIVE_TEXT(shown_hostname, text, return);
     }
-    CHECK_THEN(obj == status_label, snprintf(shown, sizeof(shown), "%s", text));
+    CHECK_THEN(obj == status_label, fixture_format(shown, "%s", text));
 }
 
 /* Only an open page reads its labels again. */
@@ -257,8 +255,8 @@ static void check_parsers(void)
                       "hostname=deneb-1.lab\n", &wifi) == WIFI_OK);
 
     /* No SSID, or only spaces. */
-    FOR_EACH_TEXT(blank, "", "ssid=   \npassword=12345678\n")
-        assert(parse_wifi(blank, &wifi) == WIFI_ERR_NO_SSID && !memcmp(&wifi, empty_wifi, sizeof(wifi)));
+    EXPECT_EACH_TEXT(blank, parse_wifi(blank, &wifi) == WIFI_ERR_NO_SSID && !memcmp(&wifi, empty_wifi, sizeof(wifi)),
+                     "", "ssid=   \npassword=12345678\n");
 
     /* Refused, and nothing from the file is kept. */
     FOR_EACH_TEXT(invalid_wifi,
@@ -312,12 +310,10 @@ static void check_parsers(void)
     }
 
     /* The example files in the source tree stay importable. */
-    static const char *const examples[] = {NETWORK_EXAMPLES "/wifi.txt.example",
-                                           NETWORK_EXAMPLES "/eth.txt.example"};
-    for (int i = 0; i < 2; ++i) {
-        FILE *file = fopen(examples[i], "rb");
-        size_t length = file ? fread(text, 1, sizeof(text), file) : 0;
-        assert(file && length && length <= NET_CONFIG_MAX_FILE && !fclose(file));
+    FOR_FIXTURE_ROWS(i, examples, (static const char *const),
+        NETWORK_EXAMPLES "/wifi.txt.example", NETWORK_EXAMPLES "/eth.txt.example") {
+        size_t length = strlen(read_fixture_text(examples[i], TEXT_BUFFER(text)));
+        assert(length && length <= NET_CONFIG_MAX_FILE);
         assert(i ? eth_setup_parse_text(text, length, &eth) == ETH_OK
                  : wifi_setup_parse_text(text, length, &wifi) == WIFI_OK);
     }

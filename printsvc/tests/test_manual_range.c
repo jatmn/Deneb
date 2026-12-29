@@ -344,7 +344,7 @@ static void test_mode_alone(void)
             } else if (between == JOB) {
                 job("G1 X10 Y10 Z5 F6000\n");
             }
-            snprintf(frame, sizeof(frame), "GCODE<[\"%s\"]", moves[i].move);
+            fixture_format(frame, "GCODE<[\"%s\"]", moves[i].move);
             for (int n = 0; n < 2; ++n) {
                 double want = between == NOTHING ? moves[i].relative[n] : moves[i].absolute;
                 assert(command(frame) >= 0);
@@ -366,8 +366,7 @@ static void test_macros_after_mode(void)
         bool moves = false;
         if (!strstr(entry->d_name, ".gcode"))
             continue;
-        snprintf(path, sizeof(path), "%s/%s", DENEB_MACRO_SOURCE, entry->d_name);
-        read_fixture_text(path, lines, sizeof(lines) - 1);
+        read_fixture_text(fixture_format(path, "%s/%s", DENEB_MACRO_SOURCE, entry->d_name), lines, sizeof(lines) - 1);
         for (int relative = 0; relative < 2; ++relative) {
             EXPECT_AFTER(power_on(), command("GCODE<[\"G90\",\"G1 X50 Y60 Z70 F6000\"]") == HOMES);
             assert(command(relative ? "GCODE<[\"G91\"]" : "GCODE<[\"G90\"]") == 0);
@@ -531,8 +530,8 @@ static void test_lines(void)
         char frame[96];
         /* Without an axis G92 changes nothing. */
         int expect = strcmp(input, "G92") ? REFUSED : 0;
-        EXPECT_AFTER(snprintf(frame, sizeof(frame), "GCODE<[\"G90\",\"%s\"]", input), command(frame) == expect);
-        EXPECT_AFTER(snprintf(frame, sizeof(frame), "G90\n%s\n", input), macro(frame) == expect);
+        EXPECT_AFTER(fixture_format(frame, "GCODE<[\"G90\",\"%s\"]", input), command(frame) == expect);
+        EXPECT_AFTER(fixture_format(frame, "G90\n%s\n", input), macro(frame) == expect);
     }
     assert(macro("M2060e-1 X5\n") == REFUSED && macro("M206E0 X5\n") == REFUSED);
     assert(macro("G92 E0\n") == 0 && command("GCODE<[\"G28 X0\"]") == 0);
@@ -549,7 +548,7 @@ static void test_lines(void)
     FOR_EACH_TEXT(intervening, "M220 S100", "M42 P13 S0", "M117 G90", "T0", "M114") {
         char frame[96];
         double y = f.at[1];
-        snprintf(frame, sizeof(frame), "GCODE<[\"G91\",\"%s\",\"G1 Y10\",\"G90\"]", intervening);
+        fixture_format(frame, "GCODE<[\"G91\",\"%s\",\"G1 Y10\",\"G90\"]", intervening);
         if (strncmp(intervening, "M42", 3)) {
             EXPECT_RESULT(command(frame), 0, at_position(223, y + 10, 200));
         } else {

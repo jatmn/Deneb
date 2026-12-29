@@ -28,8 +28,7 @@ static int send_action(void (*handle)(const http_request_t *, http_response_t *)
     /* The settings worker may be busy. These requests do not need it. */
     http_response_t resp = {.status_code = 200, .admin_action = ADMIN_BUSY};
     fixture_format(req.method, "%s", method);
-    req.body_len = (int)strlen(fixture_format(req.body, "%s", body));
-    handle(&req, &resp);
+    DRIVE_VALUE(req.body_len, (int)strlen(fixture_format(req.body, "%s", body)), handle(&req, &resp));
     return resp.status_code;
 }
 

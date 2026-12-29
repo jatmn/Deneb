@@ -193,7 +193,7 @@ static bool accepted(const char *frame)
 static void check_ack_reply(uint64_t id, int expected)
 {
     char request[64], reply[128];
-    snprintf(request, sizeof(request), "ACK_FILE_REJECT<%llu", (unsigned long long)id);
+    fixture_format(request, "ACK_FILE_REJECT<%llu", (unsigned long long)id);
     EXPECT_FLAG((IPC_REPLY(&svc, request, reply) == 0), (expected == 0), reply_result(reply) == expected);
 }
 
@@ -232,7 +232,7 @@ static void check_file_refusal(const char *job)
     FIXTURE_RESULT(uint64_t first, observe().file_refusal_id, first && first == svc.status.error.file_refusal_id);
     FOR_EACH_TEXT(token, "", "0", "01", "-1", "+1", "1 ", " 1", "1<2", "\"1\"",
                              "{}", "18446744073709551616") {
-        snprintf(frame, sizeof(frame), "ACK_FILE_REJECT<%s", token);
+        fixture_format(frame, "ACK_FILE_REJECT<%s", token);
         EXPECT_REFUSED(&svc, frame, reply,
                        strstr(reply, "bad command") && svc.status.error.file_refusal_id == first);
     }
@@ -569,8 +569,7 @@ static void check_interrupted_upload(void)
             assert(!deneb_pending_job_publish_start(&other, &fd, &attempt) && !close(fd));
             EXPECT_AFTER(settle_record(3000, 1700000120), deneb_pending_job_file_has_pending_default());
         }
-        upload.tracker = other.tracker;
-        AFTER_OK(deneb_pending_job_file_clear_default(), restart_service());
+        DRIVE_VALUE(upload.tracker, other.tracker, AFTER_OK(deneb_pending_job_file_clear_default(), restart_service()));
     }
     AFTER_OK(unlink(DENEB_PENDING_JOB_PATH ".lock"), unlink(DENEB_PRINT_RECORD_INTERRUPTED));
     unlink(DENEB_PRINT_RECORD_ACTIVE);
@@ -641,7 +640,7 @@ static void check_plate(void)
     EXPECT_AFTER(long_fixture("M105\n"), !IPC_REPLY(&svc, job, reply));
     assert(svc.job_check && !svc.status.plate_id && !finish_check());
     FIXTURE_RESULT(uint64_t token, svc.status.plate_id, token && !access("settings/plate-occupied", F_OK));
-    snprintf(clear, sizeof(clear), "PLATE_CLEAR<{\"id\":\"%" PRIu64 "\"}", token);
+    fixture_format(clear, "PLATE_CLEAR<{\"id\":\"%" PRIu64 "\"}", token);
     EXPECT_PAYLOAD(&svc.status, payload, !strstr(payload, "plateId") && !strstr(payload, "plateJobUuid"));
     deneb_status_t completed = svc.status;
     deneb_job_lifecycle_complete(&completed);
@@ -660,7 +659,7 @@ static void check_plate(void)
     refuse(job);
     ROUND_TRIP_STATUS(svc.status, payload, state, retained, 42);
     EXPECT_FLAG(state.plate_id == svc.status.plate_id && state.plate_id, true, !state.plate_job_uuid[0]);
-    snprintf(clear, sizeof(clear), "PLATE_CLEAR<{\"id\":\"%" PRIu64 "\"}", state.plate_id);
+    fixture_format(clear, "PLATE_CLEAR<{\"id\":\"%" PRIu64 "\"}", state.plate_id);
     WITH_OVERRIDE(svc.status.fault, true, false, refuse(clear));
     WITH_OVERRIDE(svc.status.bed_t_set, 60, 0, refuse(clear));
     WITH_OVERRIDE(svc.finish_cleanup_pending, 1, 0, refuse(clear));
@@ -989,7 +988,7 @@ static void check_saved_job(void)
     char name[128], path[256], published[256];
     assert(snprintf(name, sizeof(name), "Macro Lens %0110d.gcode", 1) == 127);
     /* A new upload may accept a first card, a saved start never does. */
-    CHECK_THEN(storage_enroll, snprintf(path, sizeof(path), DENEB_PRINT_JOB_SPOOL_NAME "/%s", name));
+    CHECK_THEN(storage_enroll, fixture_format(path, DENEB_PRINT_JOB_SPOOL_NAME "/%s", name));
     assert(!deneb_print_job_file_spool_path(name, TEXT_BUFFER(published)));
     AFTER_OK(mkdir(DENEB_PRINT_JOB_SPOOL_NAME, 0700), fixture(1));
     assert(!rename("sample.gcode", path));

@@ -62,8 +62,7 @@ int main(void)
     check(raw, 2, (deneb_marlin_reply_t){.kind = DENEB_MARLIN_PLAIN_OK});
     check(raw, sizeof(raw), unknown);
 
-    char padded[129];
-    memset(padded, '0', sizeof(padded));
+    FIXTURE_BYTES(char, padded, 129, '0');
     memcpy(padded, "ok N", 4);
     memcpy(padded + 122, " P1 B2\n", 7);
     check(padded, 128, (deneb_marlin_reply_t){DENEB_MARLIN_ADVANCED_OK, true, 0, 1, 2});

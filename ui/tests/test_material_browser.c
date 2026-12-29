@@ -668,8 +668,7 @@ static void test_many_profiles(void)
     material_browser_t b = {0};
     EXPECT_AFTER(browser_load(&b), !b.limited && b.count == deneb_print_profile_material_choice_count() + 120);
     FIXTURE_RESULT(material_page_t page, browser_page(&b), page.pages == 3 && page.count == MATERIAL_PAGE_SIZE);
-    b.page[0] = 2;
-    EXPECT_AFTER(page = browser_page(&b), page.count == 42 - 2 * MATERIAL_PAGE_SIZE);
+    EXPECT_INPUT(b.page[0], 2, page = browser_page(&b), page.count == 42 - 2 * MATERIAL_PAGE_SIZE);
     assert(!strcmp(browser_row(&b, page.rows[page.count - 1]), "Ultimaker"));
     const char *text[MAX_ROWS];
     FIXTURE_OUTPUT(unsigned index[MAX_ROWS], list_rows(&b, text, index) == 42);

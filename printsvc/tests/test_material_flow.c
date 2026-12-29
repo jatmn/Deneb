@@ -2,7 +2,6 @@
 #include "command_format.h"
 #include "manual_request.h"
 #include "../../common/tests/fixture_file.h"
-#include "crc.h"
 #include "gcode_control.h"
 #include "service_fixture.h"
 #include "job_control.h"
@@ -48,8 +47,7 @@ static void measured(const char *line)
     EXPECT_AFTER(svc.last_status_probe_ms = 0, deneb_print_service_poll_motion(&svc) >= 0);
     assert(svc.status.material_probe_ms > 0);
     char response[96], packet[10];
-    snprintf(packet, sizeof(packet), "o%02X20", svc.status.material_probe_sequence);
-    snprintf(packet + 5, 5, "%02X\n", deneb_crc8((const uint8_t *)packet, 5));
+    format_sync_line('o', svc.status.material_probe_sequence, 0x20, packet);
     sample(fixture_format(response, "%s%s", line, packet));
     ack();
 }
@@ -240,7 +238,7 @@ static void check_park(const char *dir)
 
     /* A macro cannot get around it. */
     char path[128], reply[128];
-    snprintf(path, sizeof(path), "%s/feed.gcode", dir);
+    fixture_format(path, "%s/feed.gcode", dir);
     FOR_EACH_TEXT(extrusion, "M83\nG1 E20 F300\nM82\n", "G92 E0\nG1 E1\n",
                                              "G92 E5\n", "G92 E0 E5\n", "G92 X0 E0\n") {
         EXPECT_AFTER(put(path, extrusion), deneb_gcode_control_run_file(&svc, path, TEXT_BUFFER(reply)) < 0);

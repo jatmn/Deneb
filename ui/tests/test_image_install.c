@@ -46,7 +46,7 @@ static size_t deneb_update(const char *board, const char *os)
     size_t payload = sysupgrade_image(board);
     char metadata[512], digits[17];
     assert(!install_file_metadata(os, "2022.4.4", metadata, sizeof(metadata)));
-    append_bytes(&blob, metadata, strlen(metadata));
+    append_text(&blob, metadata);
     append_bytes(&blob, fixture_format(digits, "%08zuDENEB002", strlen(metadata)), 16);
     static const unsigned char signature[64];
     append_bytes(&blob, signature, sizeof(signature));
@@ -577,8 +577,7 @@ static void check_refusals(void)
     scan_stick();
     for (size_t i = 0; i < sizeof(busy_states) / sizeof(*busy_states); ++i) {
         /* Refused when the file is chosen... */
-        *busy_states[i] = true;
-        send_click(install_button);
+        DRIVE_VALUE(*busy_states[i], true, send_click(install_button));
         EXPECT_CLICK(ui.files[0], !ui.preparing && label_reads(ui.text, locale_get("install.busy")));
         *busy_states[i] = false;
         leave_installer();
@@ -866,7 +865,7 @@ static void check_install_locales(void)
         for (size_t j = 0; j < sizeof(warnings) / sizeof(*warnings); j++) {
             FIXTURE_RESULT(const char *value, locale_get(warnings[j]), *value && strcmp(value, warnings[j]));
             if (!i)
-                snprintf(english[j], sizeof(english[j]), "%s", value);
+                fixture_format(english[j], "%s", value);
             else
                 assert(strcmp(value, english[j])); /* No silent fallback. */
         }

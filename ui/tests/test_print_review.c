@@ -42,8 +42,7 @@ int usb_media_hidden(int fd)
 {
     /* Only the stick is FAT. The local and saved lists must never ask. */
     char link[32], path[PATH_MAX], usb[PATH_MAX];
-    snprintf(link, sizeof(link), "/proc/self/fd/%d", fd);
-    ssize_t length = readlink(link, path, sizeof(path) - 1);
+    ssize_t length = readlink(fixture_format(link, "/proc/self/fd/%d", fd), path, sizeof(path) - 1);
     assert(length > 0 && getcwd(usb, sizeof(usb) - 5) && strcat(usb, "/usb/"));
     EXPECT_AFTER(path[length] = '\0', !strncmp(path, usb, strlen(usb)));
     return fat_hidden(fd);
@@ -165,26 +164,15 @@ static fixture_buffer_t make_png(uint32_t w, uint32_t h, unsigned char r, unsign
     return png;
 }
 
-static void append_text(fixture_buffer_t *b, const char *text)
-{
-    append_bytes(b, text, strlen(text));
-}
-
 /* One "; thumbnail begin" block. A nonzero skew misstates the length. */
 static void put_block(fixture_buffer_t *b, const fixture_buffer_t *png, unsigned w, unsigned h,
                       long skew, size_t width, const char *eol)
 {
-    char *encoded = fixture_base64(png->data, png->size);
-    size_t length = strlen(encoded);
+    size_t length = (png->size + 2) / 3 * 4;
     append_text(b, fixture_text(96, "; thumbnail begin %ux%u %ld%s", w, h, (long)length + skew, eol));
-    for (size_t i = 0; i < length; i += width) {
-        append_text(b, "; ");
-        append_bytes(b, encoded + i, length - i < width ? length - i : width);
-        append_text(b, eol);
-    }
+    append_base64(b, png->data, png->size, width, "; ", eol);
     append_text(b, "; thumbnail end");
     append_text(b, eol);
-    free(encoded);
 }
 
 static int file_fd(const fixture_buffer_t *b)
@@ -407,11 +395,6 @@ static unsigned count_images(lv_obj_t *object)
 static bool shown(const char *text)
 {
     return visible_label(text) != NULL;
-}
-
-static bool shows_key(const char *key)
-{
-    return active_label(key) != NULL;
 }
 
 static void pass(uint32_t ms)
@@ -804,8 +787,7 @@ static void check_hidden(void)
     assert(!mkdir("usb/System Volume Information", 0700) && !mkdir("usb/Visible", 0700));
     put("usb/hidden.gcode", "G1 X1\n");
     hidden_folder = inode("usb/System Volume Information");
-    hidden_file = inode("usb/hidden.gcode");
-    open_print_files(NULL);
+    DRIVE_VALUE(hidden_file, inode("usb/hidden.gcode"), open_print_files(NULL));
     int visible = file_count;
     assert(shown("Visible") && shown("match.gcode") && !shows_key("update.incomplete"));
     CHECK_AND_POP(!shown("System Volume Information") && !shown("hidden.gcode"));
@@ -1372,8 +1354,8 @@ static void check_pages(const char *dir)
 
     /* Deferring the plate check blocks Review and a newly occupied plate
      * also blocks Start on an already open review. Neither sends a job. */
-    snprintf(selected_name, sizeof(selected_name), "match.gcode");
-    snprintf(selected_path, sizeof(selected_path), "usb/match.gcode");
+    fixture_format(selected_name, "match.gcode");
+    fixture_format(selected_path, "usb/match.gcode");
     EXPECT_REVIEW(plate_id, 42, "print.review", shows_key("plate.title") && !sent_jobs && preview_fd < 0);
     EXPECT_REVIEW(connected, false, "print.review", shows_key("material.busy") && !sent_jobs);
     observed.connected = true;

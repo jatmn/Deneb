@@ -62,8 +62,7 @@ static void check_job(fake_connect_t *f, deneb_print_service_t *svc, const finis
         assert(pull == home && head.at[0] == x && head.at[1] == y && head.at[2] == 13);
     } else {
         assert(pull < home && head.at[0] == x && head.at[1] == y && head.at[2] == 10);
-        head.fed = 0;
-        fake_run(&head, f->log[pull], TEXT_BUFFER(none));
+        DRIVE_VALUE(head.fed, 0, fake_run(&head, f->log[pull], TEXT_BUFFER(none)));
         assert(fabs(head.fed + 6.5) < 0.001 && head.at[2] == 10);
         if (c->straight) {
             assert(head.at[0] == x && head.at[1] == y);

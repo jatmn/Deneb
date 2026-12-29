@@ -187,7 +187,7 @@ static void test_commands(void)
         set("M140 S60");
         run(29 * MINUTE);
         if (i % 2) {
-            snprintf(frame, sizeof(frame), "GCODE<[\"%s\"]", line);
+            fixture_format(frame, "GCODE<[\"%s\"]", line);
             rc = strchr(line, '\t') ? -1 : IPC_REPLY(&svc, frame, reply);
         } else {
             put_format(path, "w", "%s\n", line);
@@ -239,8 +239,7 @@ static void test_material(void)
     /* The way to the front before a new target may go past the limit. */
     set("M84\",\"M104 S200");
     run(30 * MINUTE - 10 * STEP);
-    from = f.count;
-    material("set", 210, 200);
+    DRIVE_VALUE(from, f.count, material("set", 210, 200));
     for (int i = 0; i < 10; ++i) {
         AFTER_DELAY(fake_now_ms, STEP, (void)deneb_print_service_poll_motion(&svc)); /* the controller is busy */
     }

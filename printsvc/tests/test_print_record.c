@@ -385,7 +385,7 @@ static void test_history_retry(bool failed_revert)
     if (failed_revert) {
         /* Another notice's memory never forces an append. */
         deneb_print_record_t other = first;
-        snprintf(other.uuid, sizeof(other.uuid), "%s", "other");
+        fixture_format(other.uuid, "%s", "other");
         CHECK_THEN(!deneb_print_record_save(dir, DENEB_PRINT_RECORD_INTERRUPTED, &r), expect_saved(dir, &r, &other));
     } else {
         /* A crash right after the mark looks the same: no second append. */
@@ -700,7 +700,7 @@ static void test_service_sends_nothing(bool reviewed)
     assert(IPC_REPLY(&svc, "DISMISS_NOTICE<{\"review\":\"\"}", reply) != 0);
     char id[65];
     deneb_print_record_review(&svc.record.interrupted, id);
-    snprintf(frame, sizeof(frame), "DISMISS_NOTICE<{\"review\":\"%s\"}", id);
+    fixture_format(frame, "DISMISS_NOTICE<{\"review\":\"%s\"}", id);
     /* An action already in flight must not clear a replacement, even
      * with the same file and job UUID. History retries are immaterial. */
     EXPECT_AFTER(svc.record.interrupted.updated_at++, IPC_REPLY(&svc, frame, reply) != 0);

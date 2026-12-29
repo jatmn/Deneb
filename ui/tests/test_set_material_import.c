@@ -35,8 +35,7 @@ usb_import_result_t usb_import_materials(usb_material_import_t *result)
 {
     EXPECT_RESULT(pthread_equal(pthread_self(), ui_thread), 0, !pthread_mutex_lock(&lock));
     reads++;
-    reading = true;
-    AFTER_OK(pthread_cond_broadcast(&changed), WAIT_WHILE_LOCKED(lock, changed, !released));
+    DRIVE_VALUE(reading, true, AFTER_OK(pthread_cond_broadcast(&changed), WAIT_WHILE_LOCKED(lock, changed, !released)));
     *result = next_reply;
     reading = released = false;
     EXPECT_RESULT(pthread_cond_broadcast(&changed), 0, !pthread_mutex_unlock(&lock));

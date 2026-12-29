@@ -102,7 +102,7 @@ static void run_service(int commands)
             usleep(1000);
         }
         int job = svc.job_active ? JOB_STARTED : JOB_REFUSED;
-        snprintf(shared->error, sizeof(shared->error), "%s", svc.status.error.detail);
+        fixture_format(shared->error, "%s", svc.status.error.detail);
         if (job == JOB_STARTED) {
             deneb_print_service_close(&svc);
             deneb_print_service_init(&svc);

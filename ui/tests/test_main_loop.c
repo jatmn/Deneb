@@ -359,8 +359,7 @@ int main(void)
         reset_fixture(4000, 1008, LV_NO_TIMER_READY, 5);
         card_retries = cards[i].left;
         card = cards[i].answer;
-        card_attempts = 0;
-        EXPECT_LOOP(conflict_checks == 2 && card_attempts == cards[i].attempts);
+        DRIVE_VALUE(card_attempts, 0, EXPECT_LOOP(conflict_checks == 2 && card_attempts == cards[i].attempts));
         assert(card_retries == cards[i].after);
     }
 
@@ -385,8 +384,7 @@ int main(void)
     /* Setup, factory reset and a running installation keep the screen. */
     FOR_FIXTURE_ROWS(i, kept, (static const char *const), "setup.title", "settings.factory_reset", "install.updating") {
         page = kept[i];
-        setup_active = i == 0;
-        reset_fixture(4000, 50, LV_NO_TIMER_READY, 0);
+        DRIVE_VALUE(setup_active, i == 0, reset_fixture(4000, 50, LV_NO_TIMER_READY, 0));
         EXPECT_LOOP(!fault_checks && !plate_checks);
     }
     /* The Stop question closes once its job is over, before a fault page
@@ -420,8 +418,7 @@ int main(void)
     reset_fixture(5000, 5000, LV_NO_TIMER_READY, 0);
     test_touch_fd = pfd[0];
     test_zmq_fd = -1;
-    touch_services = 0;
-    EXPECT_LOOP(touch_services == 1 && sleeps == 0);
+    DRIVE_VALUE(touch_services, 0, EXPECT_LOOP(touch_services == 1 && sleeps == 0));
     test_touch_fd = -1;
 
     /* Event-driven mode also wakes immediately from poll() on readable ZMQ status fd. */

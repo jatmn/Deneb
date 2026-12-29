@@ -131,8 +131,7 @@ static int mock_umount2(const char *target, int flags)
 }
 static int mock_open(const char *path, int flags)
 {
-    char expected[] = "/dev/sda1";
-    EXPECT_AFTER(expected[strlen("/dev/sd")] = disk, !strcmp(path, expected));
+    assert(!strcmp(path, fixture_text(sizeof("/dev/sda1"), "/dev/sd%c1", disk)));
     assert(flags == (O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW));
     return partition_fd = fcntl(partition_file, F_DUPFD_CLOEXEC, 0);
 }
@@ -142,9 +141,7 @@ static int mock_fstat(int fd, struct stat *st)
     assert(fd >= 0);
     if (!same_object(fd, partition_file))
         return fstat(fd, st);
-    char path[] = "/dev/sda1";
-    path[strlen("/dev/sd")] = disk;
-    int rc = mock_stat(path, st);
+    int rc = mock_stat(fixture_text(sizeof("/dev/sda1"), "/dev/sd%c1", disk), st);
     /* Reuse the validated descriptor number before BLKGETDISKSEQ. */
     if (substitute_fd >= 0) {
         CHECK_THEN(dup2(substitute_fd, fd) == fd, substitute_fd = -1);
@@ -295,7 +292,7 @@ static void expect_identity(unsigned long long expected) { expect_identity_with(
 
 static pid_t pause_lookup(void)
 {
-    assert(!close(open("stall", O_CREAT | O_EXCL | O_WRONLY, 0600)));
+    add_entry("stall");
     unsigned long long current = 100;
     assert(usb_media_lookup(&current) == USB_LOOKUP_PENDING && !current && late_reply && identity_pid > 0);
     long long until = usb_milliseconds() + 5000;
@@ -385,7 +382,7 @@ static void check_identity_timeout(void)
     /* The first helper after boot starts slowly. Thirty lookups over more
      * than 300 ms all wait for that one helper: none replaces it, and none
      * reports a failure that a scan would show as incomplete. */
-    assert(!close(open("cold-start", O_CREAT | O_EXCL | O_WRONLY, 0600)));
+    add_entry("cold-start");
     unsigned long long current = 100;
     assert(usb_media_lookup(&current) == USB_LOOKUP_PENDING && !current && identity_pid > 0);
     pid_t pid = identity_pid;
@@ -494,7 +491,7 @@ static void check_identity_timeout(void)
     }
     /* Freeing either slot must allow a new lookup while the other stays held. */
     EXPECT_INPUT(held_pid, 0, expect_identity(100), retired_identity == second_pid && identity_pid != second_pid);
-    DRIVE_VALUE(second_pid, 0, assert(!close(open("absent", O_CREAT | O_EXCL | O_WRONLY, 0600))));
+    DRIVE_VALUE(second_pid, 0, add_entry("absent"));
     EXPECT_AFTER(expect_identity(0), !retired_identity && !unlink("absent"));
 
     /* A second drive under an earlier letter is no change for a screen that
@@ -562,10 +559,9 @@ static const char summary[] = "{\"schema\":2,\"deneb\":\"v1.2\",\"connected\":0,
 
 static void expect_summary(const char *name)
 {
-    char text[sizeof(summary) + 1];
-    int fd = open(name, O_RDONLY | O_NOFOLLOW);
-    assert(fd >= 0 && read(fd, text, sizeof(text)) == sizeof(summary) - 1 && !close(fd));
-    assert(!memcmp(text, summary, sizeof(summary) - 1) && !unlink(name));
+    int fd = checked_fd(open(name, O_RDONLY | O_NOFOLLOW));
+    FIXTURE_OUTPUT(char text[sizeof(summary) + 1], read(fd, text, sizeof(text)) == sizeof(summary) - 1 && !close(fd));
+    CHECK_AND_UNLINK(name, !memcmp(text, summary, sizeof(summary) - 1));
 }
 
 static void check_export(void)
@@ -583,7 +579,7 @@ static void check_export(void)
     expect_summary(name);
 
     /* Never replace a file. The failed export still unmounts. */
-    assert(!close(open(name, O_CREAT | O_EXCL | O_WRONLY, 0600)));
+    add_entry(name);
     EXPECT_AFTER(fresh_child(ROOT), usb_media_write(summary) == DENEB_EXPORT_EXISTS);
     EXPECT_AFTER(expect_released(), !syncs && !scan_mount && open_fds() == fds && !unlink(name));
 
@@ -619,7 +615,7 @@ static void check_export(void)
     /* The UI side reports only what the exited child sent. */
     EXPECT_RESULT(chdir(dir), 0, usb_media_export(summary) == DENEB_EXPORT_SAVED && !export_pending);
     expect_summary(DENEB_DIAGNOSTICS_FILENAME);
-    assert(!close(open(DENEB_DIAGNOSTICS_FILENAME, O_CREAT | O_EXCL | O_WRONLY, 0600)));
+    add_entry(DENEB_DIAGNOSTICS_FILENAME);
     CHECK_AND_UNLINK(DENEB_DIAGNOSTICS_FILENAME, usb_media_export(summary) == DENEB_EXPORT_EXISTS && !export_pending);
     CHECK_AND_UNLINK(DENEB_DIAGNOSTICS_FILENAME, usb_media_export(longest) == DENEB_EXPORT_SAVED && !export_pending);
     assert(usb_media_export("{}") == DENEB_EXPORT_FAILED && !export_pending);
@@ -686,7 +682,7 @@ static void check_publish(void)
     EXPECT_AFTER(++receipt.mount, !usb_media_print_current(&receipt, usb_file));
     assert(detaches == 2 && !publish_pending && open_fds() == fds);
     char *dir = fixture_workdir("./publish");
-    assert(!close(open("stale-mount", O_CREAT | O_EXCL | O_WRONLY, 0600)));
+    add_entry("stale-mount");
     EXPECT_RESULT(usb_media_publish(&cancel, &receipt), 0, detaches == 3 && !publish_pending && open_fds() == fds);
     assert(!unlink("stale-mount") && !chdir("..") && !rmdir(dir));
     assert(!close(usb_file));
@@ -709,8 +705,8 @@ static void swap_link(void)
 static void swap_file(void)
 {
     char data[USB_IMPORT_TEXT_MAX];
-    int fd = open("wifi.txt", O_RDONLY);
-    ssize_t n = fd >= 0 ? read(fd, data, sizeof(data)) : -1;
+    int fd = checked_fd(open("wifi.txt", O_RDONLY));
+    ssize_t n = read(fd, data, sizeof(data));
     CHECK_THEN(n > 0 && !close(fd) && !rename("wifi.txt", "held.txt"), put("wifi.txt", data, (size_t)n));
 }
 
@@ -779,19 +775,19 @@ static void check_text_import(void)
     unsigned fds = open_import_tree();
     struct text_reply reply;
     static const char wifi[] = "ssid=Fixture\npassword=fixture key\n";
+    static const char eth[] = "ip=192.0.2.80\n";
     put_text("wifi.txt", wifi);
-    put_text("eth.txt", "ip=192.0.2.80\n");
+    put_text("eth.txt", eth);
 
     /* Both network files, read whole through a read-only mount. */
     EXPECT_AFTER(fresh_child(ROOT), read_text("wifi.txt", &reply) == USB_IMPORT_OK && reply.length == sizeof(wifi) - 1);
     CHECK_THEN(!memcmp(reply.data, wifi, reply.length), expect_unmounted(fds, true));
-    expect_text_import("eth.txt", &reply, USB_IMPORT_OK, 14, fds);
+    EXPECT_AFTER(expect_text_import("eth.txt", &reply, USB_IMPORT_OK, 14, fds), !memcmp(reply.data, eth, reply.length));
 
     check_import_failures(fds, &reply, NULL);
 
     /* Exactly the limit, then one byte more. */
-    char big[USB_IMPORT_TEXT_MAX + 1];
-    memset(big, '#', sizeof(big));
+    FIXTURE_BYTES(char, big, USB_IMPORT_TEXT_MAX + 1, '#');
     put("limit.txt", big, USB_IMPORT_TEXT_MAX);
     put("large.txt", big, sizeof(big));
     expect_text_import("limit.txt", &reply, USB_IMPORT_OK, USB_IMPORT_TEXT_MAX, fds);
@@ -863,10 +859,10 @@ static void put_profile(const char *name, const char *guid, int version, const c
 
 static const deneb_material_record_t *find_record(const usb_material_import_t *reply, const char *guid)
 {
-    for (unsigned i = 0; i < reply->count; ++i)
-        if (!strcasecmp(reply->records[i].guid, guid))
-            return &reply->records[i];
-    return NULL;
+    unsigned i = 0;
+    while (i < reply->count && strcasecmp(reply->records[i].guid, guid))
+        ++i;
+    return FIXTURE_REPLY(i < reply->count, &reply->records[i]);
 }
 
 static const char thin_abs[] = "<name><brand>Acme</brand><material>ABS</material><color>Red</color></name>"
@@ -902,8 +898,7 @@ static void check_material_import(void)
     put_text("notes.txt", "not a profile");
     put_text("bad.xml", "<fdmmaterial><GUID>../bad</GUID><version>1</version></fdmmaterial>");
     /* A GUID beyond the importer's 128 KiB read window is refused. */
-    static char late[132 * 1024];
-    memset(late, ' ', sizeof(late));
+    FIXTURE_BYTES(static char, late, 132 * 1024, ' ');
     memcpy(late + 129 * 1024, "<GUID>" GUID_C "</GUID><version>9</version>", 69);
     put("late.xml", late, sizeof(late));
     FIXTURE_OUTPUT(char target[PATH_MAX], getcwd(target, sizeof(target)) && strlen(target) + 32 < sizeof(target));
@@ -1036,8 +1031,7 @@ static void check_material_archives(void)
 
     /* Five failures: a member that is no profile, one that is too large, one that
      * does not match its checksum, a link and a file that is no archive. */
-    static char large[DENEB_MATERIAL_PROFILE_MAX + 1];
-    memset(large, ' ', sizeof(large));
+    FIXTURE_BYTES(static char, large, DENEB_MATERIAL_PROFILE_MAX + 1, ' ');
     memcpy(large, "<GUID>" GUID_C "</GUID><version>9</version>", 69);
     put(".parts/large.fdm_material", large, sizeof(large));
     put_text(".parts/bad.fdm_material", "<GUID>../bad</GUID><version>1</version>");

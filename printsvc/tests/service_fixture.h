@@ -3,6 +3,7 @@
 #define DENEB_TEST_SERVICE_FIXTURE_H
 
 #include "command_format.h"
+#include "crc.h"
 #include "service.h"
 #include "status_state.h"
 #include "ipc_zmq.h"
@@ -16,6 +17,20 @@
 #define FIXTURE_PENDING_JOB(name, path) \
     deneb_pending_job_t name; \
     deneb_pending_job_init(&(name), (path))
+
+/* A numbered controller reply has five payload bytes and two CRC digits.
+ * The flow parser sees a bare packet, the serial peer terminates the line. */
+static inline void format_sync_packet(char code, uint8_t seq, uint8_t space, char out[static 8])
+{
+    assert(snprintf(out, 8, "%c%02X%02X", code, seq, space) == 5);
+    assert(snprintf(out + 5, 3, "%02X", deneb_crc8((const uint8_t *)out, 5)) == 2);
+}
+
+static inline void format_sync_line(char code, uint8_t seq, uint8_t space, char out[static 9])
+{
+    format_sync_packet(code, seq, space, out);
+    memcpy(out + 7, "\n", 2);
+}
 
 /* A borrowed endpoint may survive a service reset. The caller chooses
  * whether to initialize the service or keep the current job and state. */

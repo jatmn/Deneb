@@ -51,8 +51,7 @@ static void pin(FILE *fp, bool high)
 static void tick(void)
 {
     lv_tick_inc(20);
-    observed.last_update_ms = lv_tick_get();
-    lv_timer_handler();
+    DRIVE_VALUE(observed.last_update_ms, lv_tick_get(), lv_timer_handler());
 }
 
 static void acknowledge_link(void)
@@ -269,8 +268,7 @@ static void failures(void)
     EXPECT_OVERRIDE(s.bed_temp_set, 50, 0, ram_check_status(&c, &s, 5000));
     EXPECT_OVERRIDE(s.nozzle_temp_missing, true, false, ram_check_status(&c, &s, 5000));
     EXPECT_AFTER(s.flow_ack--, ram_check_status(&c, &s, 5000));
-    s.flow_ack++;
-    EXPECT_AFTER(c.last_ack_at = s.last_update_ms = 180000, ram_check_status(&c, &s, 180000));
+    COUNT_EVENT(s.flow_ack, EXPECT_AFTER(c.last_ack_at = s.last_update_ms = 180000, ram_check_status(&c, &s, 180000)));
 
     DRIVE_VALUE(bad_axis, true, ram_checks_open(NULL));
     EXPECT_AFTER(acknowledge_link(), !view.timer && label_reads(view.prompt, "Check touch input"));

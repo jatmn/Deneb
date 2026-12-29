@@ -341,8 +341,7 @@ static void check_steps(void)
     card_state = DENEB_SD_READY;
     EXPECT_AFTER(controller_works = false, !deneb_factory_reset_step(DENEB_RESET_PRINTER_DEFAULTS, 7));
     EXPECT_AFTER(controller_works = true, deneb_factory_reset_step(DENEB_RESET_PRINTER_DEFAULTS, 7));
-    controller_applied = 0;
-    assert_card(true);
+    DRIVE_VALUE(controller_applied, 0, assert_card(true));
 
     for (int step = DENEB_RESET_PRINT_FILES; step <= DENEB_RESET_LOGS; ++step)
         assert(deneb_factory_reset_step(step, 7));

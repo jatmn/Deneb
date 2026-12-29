@@ -187,8 +187,7 @@ int main(void)
     /* The wizard disappeared after Step 1. No Next or Cancel arrives. */
     run_level_step(&svc, 0, 0, false);
     uint64_t abandoned = svc.status.manual_id;
-    sent = svc.flow.sent_count;
-    deneb_gcode_control_refresh_manual_status(&svc);
+    DRIVE_VALUE(sent, svc.flow.sent_count, deneb_gcode_control_refresh_manual_status(&svc));
     assert(svc.next_level_step == 1 && svc.status.manual_state == DENEB_MANUAL_COMPLETE);
     DRIVE_VALUE(svc.manual_deadline_ms, 0, deneb_gcode_control_refresh_manual_status(&svc));
     assert(svc.next_level_step == 1 && svc.status.manual_state == DENEB_MANUAL_COMPLETE);
