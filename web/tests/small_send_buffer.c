@@ -43,8 +43,7 @@ WRAP_HOST_CALL(int, clock_gettime, clockid_t id, struct timespec *now)
     long ms;
     require_fixture(fscanf(file, "%ld", &ms) == 1);
     fclose(file);
-    *now = (struct timespec){ .tv_sec = ms / 1000, .tv_nsec = ms % 1000 * 1000000 };
-    return 0;
+    return reply_clock_ms(now, ms);
 }
 
 /* A file replaces the host's interfaces. Each line has a name, hexadecimal
@@ -77,7 +76,7 @@ WRAP_HOST_CALL(int, getifaddrs, struct ifaddrs **result)
         count++;
     }
     require_fixture(feof(file) && count);
-    fclose(file);
+    assert(!fclose(file));
     *result = &interfaces[0].entry;
     return 0;
 }
@@ -164,8 +163,7 @@ WRAP_HOST_CALL(const printer_state_t *, backend_zmq_get_state, void)
     /* Same later receipt, sampled on opposite sides of the dismissal. */
     if (!access("queued-interruption", F_OK))
         interrupted.notice_sample_ms = 1;
-    else if (!access("next-interruption", F_OK))
-        interrupted.notice_sample_ms = INT64_MAX;
+    else SAMPLE_WHEN(!access("next-interruption", F_OK), interrupted.notice_sample_ms, INT64_MAX);
     if (interrupted.notice_sample_ms)
         ++interrupted.last_update_ms;
     return &interrupted;

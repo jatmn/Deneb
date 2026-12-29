@@ -82,14 +82,8 @@ typedef struct {
 
 static long long fake_now_ms = 100000;
 
-WRAP_HOST_CALL(int, clock_gettime, clockid_t clock, struct timespec *now)
-{
-    if (clock != CLOCK_MONOTONIC)
-        return __real_clock_gettime(clock, now);
-    *now = (struct timespec){.tv_sec = fake_now_ms / 1000,
-                             .tv_nsec = fake_now_ms % 1000 * 1000000};
-    return 0;
-}
+WRAP_RESPONSE(int, clock_gettime, (clockid_t clock, struct timespec *now),
+    clock == CLOCK_MONOTONIC ? reply_clock_ms(now, fake_now_ms) : __real_clock_gettime(clock, now))
 
 /* Connect reads exponents too, but no hexadecimal numbers. */
 static double fake_number(const char *text)
@@ -102,8 +96,7 @@ static bool fake_word(const char *line, char letter, double *value)
     const char *p = strchr(line + 1, letter);
     if (!p)
         return false;
-    *value = fake_number(p + 1);
-    return true;
+    DRIVE_VALUE(*value, fake_number(p + 1), return true);
 }
 
 static void fake_arrive(fake_connect_t *f)
@@ -145,8 +138,7 @@ static void fake_run(fake_connect_t *f, const char *line, char *report, size_t s
      * 16 bits. */
     long code = letter == 'G' ? strtol(word + 1, NULL, 10) : 0;
     double value = letter == 'M' ? fake_number(word + 1) : 0;
-    if (letter == 'M' && value < 0x1p31)
-        code = (long)value & 0xffff;
+    SAMPLE_WHEN(letter == 'M' && value < 0x1p31, code, (long)value & 0xffff);
     *report = '\0';
     if ((!strncmp(line, "G28", 3) || !strcmp(line, "M400")) && !f->target[FAKE_NOZZLE] &&
         f->current[FAKE_NOZZLE] > 100)
@@ -160,8 +152,7 @@ static void fake_run(fake_connect_t *f, const char *line, char *report, size_t s
     if (letter == 'G' && code <= 1) {
         double from[4];
         memcpy(from, f->pos, sizeof(from));
-        if (fake_word(line, 'F', &value) && value > 0)
-            f->feed = value;
+        SAMPLE_WHEN(fake_word(line, 'F', &value) && value > 0, f->feed, value);
         for (int i = FAKE_X; i <= FAKE_E; ++i) {
             if (!fake_word(line, "XYZE"[i], &value))
                 continue;
@@ -174,8 +165,7 @@ static void fake_run(fake_connect_t *f, const char *line, char *report, size_t s
             }
             if (i < FAKE_E) {
                 f->at[i] += value - f->pos[i];
-                f->least[i] = fmin(f->least[i], f->at[i]);
-                f->most[i] = fmax(f->most[i], f->at[i]);
+                SAMPLE_FIELDS(*f, least[i], fmin(f->least[i], f->at[i]), most[i], fmax(f->most[i], f->at[i]));
             }
             f->pos[i] = value;
         }
@@ -183,8 +173,7 @@ static void fake_run(fake_connect_t *f, const char *line, char *report, size_t s
         double way = hypot(hypot(f->pos[0] - from[0], f->pos[1] - from[1]), f->pos[2] - from[2]);
         f->seconds += (way > 0 ? way : fabs(f->pos[3] - from[3])) * 60 / f->feed;
         if (way > 0) {
-            f->arrives = (f->moving ? f->arrives : fake_now_ms) + f->travel;
-            f->moving = true;
+            SAMPLE_FIELDS(*f, arrives, (f->moving ? f->arrives : fake_now_ms) + f->travel, moving, true);
             memcpy(f->goal, f->pos, sizeof(f->goal));
         }
     } else if (letter == 'G' && (code == 2 || code == 3) && !strpbrk(line, "IJ")) {
@@ -206,10 +195,8 @@ static void fake_run(fake_connect_t *f, const char *line, char *report, size_t s
         memcpy(f->goal, f->pos, sizeof(f->goal));
     } else if (letter == 'G' && code == 92) {
         for (int i = FAKE_X; i <= FAKE_E; ++i)
-            if (fake_word(line, "XYZE"[i], &value))
-                f->pos[i] = value;
-        if (fake_word(line, 'E', &value))
-            f->motor_e = value;
+            SAMPLE_WHEN(fake_word(line, "XYZE"[i], &value), f->pos[i], value);
+        SAMPLE_WHEN(fake_word(line, 'E', &value), f->motor_e, value);
         if (strpbrk(line, "XYZ"))
             memcpy(f->goal, f->pos, sizeof(f->goal));
     } else if (letter == 'G' && (code == 90 || code == 91)) {
@@ -224,8 +211,7 @@ static void fake_run(fake_connect_t *f, const char *line, char *report, size_t s
         if (code == 140 || !fake_word(line, 'T', &value) || value < 1)
             (void)fake_word(line, 'S', &f->target[code == 140]);
     } else if (letter == 'M' && (code == 220 || code == 221)) {
-        if (fake_word(line, 'S', &value))
-            *(code == 220 ? &f->speed : &f->flow) = value - 100;
+        SAMPLE_WHEN(fake_word(line, 'S', &value), *(code == 220 ? &f->speed : &f->flow), value - 100);
     } else if (letter == 'M' && code == 401) {
         /* Moves end where they are, and E is then what the motor has done. */
         double cut = copysign(fmin(f->cut, fabs(f->last_e)), f->last_e);
@@ -256,8 +242,7 @@ static void fake_run(fake_connect_t *f, const char *line, char *report, size_t s
                           f->damaged == 'X' ? NAN : f->steps[0] + (wrong ? 10 : 0),
                           f->damaged == 'Y' ? NAN : f->steps[1],
                           f->damaged == 'Z' ? NAN : f->steps[2]);
-        if (f->cut_report && f->cut_report < (size_t)n)
-            n = (int)f->cut_report;
+        SAMPLE_WHEN(f->cut_report && f->cut_report < (size_t)n, n, (int)f->cut_report);
         snprintf(report + n, size - (size_t)n, "\n");
     }
 }
@@ -275,10 +260,8 @@ static void fake_write(fake_connect_t *f, const char *text)
     if (fake_now_ms < f->down_until || fake_now_ms < f->quiet_until)
         return;
     if (f->late) {
-        assert(f->on_way < sizeof(f->way) / sizeof(f->way[0]));
-        f->way[f->on_way].due = fake_now_ms + f->late;
-        snprintf(f->way[f->on_way++].text, sizeof(f->way[0].text), "%s", text);
-        return;
+        CHECK_THEN(f->on_way < sizeof(f->way) / sizeof(f->way[0]), f->way[f->on_way].due = fake_now_ms + f->late);
+        DRIVE_TEXT(f->way[f->on_way++].text, text, return);
     }
     assert(write(f->fd, text, strlen(text)) == (ssize_t)strlen(text));
 }
@@ -345,8 +328,7 @@ static void fake_take(fake_connect_t *f, const char *line)
     fake_run(f, line, report, sizeof(report));
     if (slow && !f->stopped)
         fake_arrive(f);
-    if (slow ? f->takes : f->each)
-        f->busy_until = fake_now_ms + (slow ? f->takes : f->each);
+    SAMPLE_WHEN(slow ? f->takes : f->each, f->busy_until, fake_now_ms + (slow ? f->takes : f->each));
     *f->held = '\0';
     if (!fake_loses(f, &f->unheard, line))
         fake_answer(f, report, 'o', number);
@@ -386,8 +368,7 @@ static void fake_byte(fake_connect_t *f, unsigned char byte)
         fake_refuse(f, "Checksum mismatch for packet with sequence number: ", f->next, 256);
         return;
     }
-    f->packet[size + 4] = '\0';
-    f->got = 0;
+    SAMPLE_FIELDS(*f, packet[size + 4], '\0', got, 0);
     fake_take(f, (const char *)f->packet + 4);
 }
 
@@ -407,16 +388,14 @@ static void fake_carry(fake_connect_t *f)
             unsigned char *packet = f->wire + start - 2;
             char line[256];
             assert(start >= 2);
-            memcpy(line, packet + 4, size);
-            line[size] = '\0';
+            COPY_RECORD(line, packet + 4, size, '\0');
             bool lost = fake_loses(f, &f->lost, line);
             f->packets++;
             bool hit = !f->hit ? f->bad && !strcmp(line, f->bad) :
                 f->packets == f->hit || (f->packets > f->hit && packet[2] == f->hit_number);
             if (hit && f->copies) {
                 f->copies--;
-                f->hit_number = packet[2];
-                f->hit_size = size + 6;
+                SAMPLE_FIELDS(*f, hit_number, packet[2], hit_size, size + 6);
                 lost |= !f->hit_bits;
                 packet[f->hit_byte % (size + 6)] ^= f->hit_bits;
             }
@@ -459,8 +438,7 @@ static void fake_serve(fake_connect_t *f)
             break;
         if (f->busy_until) {
             f->busy_until = 0;
-            f->heard_ms = fake_now_ms;
-            fake_write(f, f->held);
+            DRIVE_VALUE(f->heard_ms, fake_now_ms, fake_write(f, f->held));
         }
         if (f->read == f->len)
             break;
@@ -469,8 +447,7 @@ static void fake_serve(fake_connect_t *f)
     f->len -= f->read;
     memmove(f->in, f->in + f->read, f->len);
     f->read = 0;
-    if (f->busy_until && f->len > 127)
-        f->len = 127;
+    SAMPLE_WHEN(f->busy_until && f->len > 127, f->len, 127);
     if (!f->busy_until)
         fake_watch(f);
 }
@@ -481,8 +458,7 @@ static void fake_start(fake_connect_t *f, deneb_print_service_t *svc)
     *f = (fake_connect_t){.current = {24, 24}, .feed = 1500, .flushed = 127,
                           .heard_ms = fake_now_ms};
     deneb_print_service_init(svc);
-    assert(!socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0, wire));
-    attach_controller(svc, wire[0]);
+    AFTER_OK(socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0, wire), attach_controller(svc, wire[0]));
     f->fd = wire[1];
 }
 
@@ -516,8 +492,7 @@ static void fake_restart(fake_connect_t *f)
 /* One turn of the main loop, then the controller's answers. */
 static void fake_turn(fake_connect_t *f, deneb_print_service_t *svc, long long ms)
 {
-    fake_now_ms += ms;
-    (void)deneb_print_service_poll_motion(svc);
+    AFTER_DELAY(fake_now_ms, ms, (void)deneb_print_service_poll_motion(svc));
     (void)deneb_print_service_poll_job(svc);
     fake_serve(f);
 }
@@ -526,8 +501,7 @@ static void fake_turn(fake_connect_t *f, deneb_print_service_t *svc, long long m
 static void fake_heat(fake_connect_t *f)
 {
     for (int i = 0; i < 2; ++i)
-        if (f->target[i] > 0 && !f->stopped)
-            f->current[i] = f->target[i];
+        SAMPLE_WHEN(f->target[i] > 0 && !f->stopped, f->current[i], f->target[i]);
 }
 
 static size_t fake_find(const fake_connect_t *f, size_t from, const char *command)

@@ -44,8 +44,7 @@ static void show_card(struct stat *st)
 {
     struct stat known;
     if (!stat("./dev/mmcblk0", &known) && known.st_ino == st->st_ino) {
-        st->st_mode = S_IFBLK | 0600;
-        st->st_rdev = makedev(179, 0);
+        SAMPLE_FIELDS(*st, st_mode, S_IFBLK | 0600, st_rdev, makedev(179, 0));
     }
     if ((!stat("card", &known) && known.st_ino == st->st_ino) ||
         (!stat(DENEB_PRINT_JOB_SPOOL_DIR, &known) && known.st_ino == st->st_ino))
@@ -167,8 +166,7 @@ static const http_request_t request = { .method = "POST", .path = "/api/v1/print
 static void expect_reply(int fd, const char *status)
 {
     FIXTURE_OUTPUT(char reply[256] = {0}, recv(fd, reply, sizeof(reply) - 1, 0) > 0 && !strncmp(reply, "HTTP/1.1 ", 9));
-    assert(!status || !strncmp(reply + 9, status, strlen(status)));
-    assert(!close(fd));
+    FINISH_HANDLE(fd, !status || !strncmp(reply + 9, status, strlen(status)));
 }
 
 /* Let the card answer at once, and wait until no read is left in it. */
@@ -198,8 +196,7 @@ static int upload(bool answers, const char *status, const char *next_card)
 
     expect_reply(pair[1], status);
     SLEEP_WHILE(prepared && !next_card && !atomic_load(&shared->job), 1000);
-    assert(!deneb_background_action_running(SD_LOCK));
-    settle_card();
+    CHECK_THEN(!deneb_background_action_running(SD_LOCK), settle_card());
     return atomic_load(&shared->job);
 }
 
@@ -228,8 +225,7 @@ static void expect_no_wait(int read)
 static void *run_api(void *unused)
 {
     char *args[] = {"deneb-api", NULL};
-    assert(!deneb_api_main(1, args));
-    return unused;
+    return FIXTURE_REPLY(!deneb_api_main(1, args), unused);
 }
 
 /* The API's own loop, with a card that is busy for the upload's worker and
@@ -241,8 +237,7 @@ static void check_other_requests(void)
     int reads = atomic_load(&shared->reads);
     atomic_store(&shared->job, 0);
     atomic_store(&shared->delay_ms, BUSY_MS);
-    job_delay_ms = BUSY_MS;
-    assert(!pthread_create(&api, NULL, run_api, NULL));
+    DRIVE_VALUE(job_delay_ms, BUSY_MS, assert(!pthread_create(&api, NULL, run_api, NULL)));
     int job = send_request("POST /api/v1/print_job", body);
     expect_no_wait(reads + 1);
     expect_no_wait(reads + 2);
@@ -250,8 +245,7 @@ static void check_other_requests(void)
     SLEEP_WHILE(!atomic_load(&shared->job), 1000);
     assert(atomic_load(&shared->job) == JOB_STARTED && !access(JOB, F_OK));
     EXPECT_AFTER(signal_handler(SIGTERM), !pthread_join(api, NULL) && !deneb_background_action_running(SD_LOCK));
-    assert(!unlink(DENEB_API_SOCKET_PATH ".lock"));
-    settle_card();
+    AFTER_OK(unlink(DENEB_API_SOCKET_PATH ".lock"), settle_card());
 }
 
 static void forget_job(void)
@@ -264,8 +258,7 @@ int main(void)
 {
     char *tmp = fixture_workdir("./marker");
     shared = mmap(NULL, sizeof(*shared), PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
-    assert(shared != MAP_FAILED);
-    atomic_store(&shared->startable, 1);
+    CHECK_THEN(shared != MAP_FAILED, atomic_store(&shared->startable, 1));
     const char *dirs[] = {"card", DENEB_PRINT_JOB_SPOOL_DIR, "dev", "tmp", "etc", "etc/deneb", "sys",
                           "sys/class", "sys/class/block", SYS, SYS "/device", SYS "/mmcblk0p1"};
     umask(077);
@@ -282,8 +275,7 @@ int main(void)
     int commands[2], result;
     assert(!socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, commands));
     FIXTURE_CHILD(child) {
-        close(commands[0]);
-        run_service(commands[1]);
+        AFTER_OK(close(commands[0]), run_service(commands[1]));
     }
     /* As in backend_zmq.c. */
     struct timeval second = {.tv_sec = 1};
@@ -300,8 +292,7 @@ int main(void)
      * the finished upload stays on the card for another start. */
     EXPECT_AFTER(job_delay_ms = STUCK_MS, upload(true, "201", NULL) == JOB_REFUSED && !access(JOB, F_OK));
     EXPECT_STRING(shared->error, "storage unavailable or maintenance active", atomic_load(&shared->startable));
-    assert(deneb_pending_job_file_state_default() == DENEB_PENDING_JOB_ABSENT);
-    forget_job();
+    CHECK_THEN(deneb_pending_job_file_state_default() == DENEB_PENDING_JOB_ABSENT, forget_job());
 
     /* Another card in the slot after publication starts nothing. */
     job_delay_ms = 0;
@@ -317,8 +308,7 @@ int main(void)
     EXPECT_RESULT(upload(false, "503", NULL), 0, fixture_missing(JOB));
 
     job_card = NULL;
-    assert(!close(epoll_fd));
-    check_other_requests();
+    AFTER_OK(close(epoll_fd), check_other_requests());
     forget_job();
 
     assert(!close(service) && waitpid(child, &result, 0) == child && !result);
@@ -327,6 +317,5 @@ int main(void)
     assert(!unlink(DENEB_PENDING_JOB_PATH ".lock"));
     for (size_t i = sizeof(dirs) / sizeof(dirs[0]); i--;)
         assert(!rmdir(dirs[i]));
-    assert(!chdir("..") && !rmdir(tmp));
-    return 0;
+    return finish_workdir("..", tmp, NULL);
 }

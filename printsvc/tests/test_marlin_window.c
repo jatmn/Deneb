@@ -41,8 +41,7 @@ static void backpressure(void)
     deneb_marlin_window_t w = full_window();
     observe(&w, "ok N3 P15 B3"); /* Out of order. */
     observe(&w, "ok N1 P15 B3"); /* Retired. */
-    assert(w.count == 2);
-    observe(&w, "ok N2 P15 B1"); /* One slot reserved for line 3. */
+    CHECK_THEN(w.count == 2, observe(&w, "ok N2 P15 B1")); /* One slot reserved for line 3. */
     expect_after_record(&w, "ok N2 P15 B3", DENEB_PROBE_M114, ""); /* Duplicate cannot raise the limit. */
     expect_after_record(&w, "ok N3 P1 B3", DENEB_PROBE_M114, "N4 M114*35\n");
     expect(&w, DENEB_PROBE_M115, "");

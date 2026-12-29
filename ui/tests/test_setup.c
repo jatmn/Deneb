@@ -40,8 +40,7 @@ deneb_sd_state_t deneb_sd_accept_replacement(uint64_t token)
     ++confirmations;
     if (!token || token != inserted)
         return DENEB_SD_UNKNOWN;
-    media = DENEB_SD_READY;
-    return media;
+    DRIVE_VALUE(media, DENEB_SD_READY, return media);
 }
 
 static unsigned light_calls;
@@ -79,8 +78,7 @@ WRAP_HOST_CALL(int, kill, pid_t pid, int sig)
 {
     /* Model an outstanding commit still in kernel I/O after SIGKILL. */
     if (delay_exit && sig == SIGKILL) {
-        if (pid > 0)
-            delayed = pid;
+        SAMPLE_WHEN(pid > 0, delayed, pid);
         return 0;
     }
     return __real_kill(pid, sig);
@@ -93,11 +91,9 @@ WRAP_HOST_CALL(int, fsync, int fd)
         _exit(0); /* Lose the UI process before it can roll back the marker. */
     if (fail_sync && (st.st_mode & S_IFMT) == fail_sync) {
         if (skip_first_sync) {
-            skip_first_sync = false;
-            return __real_fsync(fd);
+            DRIVE_VALUE(skip_first_sync, false, return __real_fsync(fd));
         }
-        fail_sync = 0;
-        return fail_syscall(EIO);
+        DRIVE_VALUE(fail_sync, 0, return fail_syscall(EIO));
     }
     return __real_fsync(fd);
 }
@@ -187,11 +183,9 @@ static void test_delayed_commit(void)
     int delta = open(".uci/deneb", O_RDWR | O_CLOEXEC);
     assert(delta >= 0 && flock(delta, LOCK_EX | LOCK_NB) == -1 && errno == EWOULDBLOCK);
     EXPECT_AFTER(fresh_process("--busy"), fixture_missing("deneb.system.language"));
-    assert(!unlink("delay"));
-    expect_child_exit(delayed, 0);
+    AFTER_OK(unlink("delay"), expect_child_exit(delayed, 0));
     alarm(0);
-    assert(!flock(delta, LOCK_EX | LOCK_NB) && !close(delta));
-    assert(!unlink("deneb.system.language"));
+    CHECK_AND_UNLINK("deneb.system.language", !flock(delta, LOCK_EX | LOCK_NB) && !close(delta));
     FIXTURE_RESULT(int idle, deneb_background_action_exclusive(DENEB_SETUP_LOCK), idle >= 0 && !close(idle));
     fresh_process("--available");
     assert(!unlink("deneb.system.nozzle_size"));
@@ -220,8 +214,7 @@ static void test_confirmation_race(void)
     alarm(0);
     assert(waitpid(-1, NULL, WNOHANG) < 0 && errno == ECHILD && !unlink("stall-show"));
     assert(!deneb_print_profile_read_materials(&now) && !strcmp(now.older, PETG_GUID));
-    assert(!symlink(self, "select"));
-    deneb_settings_confirm_material(DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID);
+    AFTER_OK(symlink(self, "select"), deneb_settings_confirm_material(DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID));
     assert(!unlink("select") && !deneb_print_profile_read_materials(&now));
     assert(!strcmp(now.confirmed, DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID));
     /* The panel can save again at once. */
@@ -272,8 +265,7 @@ void fb_driver_deinit(void) {}
 static void flush(lv_display_t *display, const lv_area_t *area, uint8_t *pixels)
 {
     assert(area && pixels);
-    ++flush_count;
-    lv_display_flush_ready(display);
+    COUNT_EVENT(flush_count, lv_display_flush_ready(display));
 }
 
 int fb_driver_init(void)
@@ -297,8 +289,7 @@ static lv_obj_t *setup_page(void)
         lv_obj_t *part = lv_obj_get_child(root, i);
         if (lv_obj_has_flag(part, LV_OBJ_FLAG_HIDDEN))
             continue; /* A used storage choice */
-        assert(above < lv_obj_get_y(part));
-        above = lv_obj_get_y2(part);
+        CHECK_THEN(above < lv_obj_get_y(part), above = lv_obj_get_y2(part));
     }
     lv_obj_t *buttons = lv_obj_get_child(root, -1), *text = lv_obj_get_child(root, 1);
     /* Without the 8 px at the edges, the parts fill the page. */
@@ -316,8 +307,7 @@ static void click(int index, const char *text)
     lv_obj_t *root = setup_page();
     lv_obj_t *button = index == -3 ? lv_obj_get_child(root, 2) :
                                      lv_obj_get_child(lv_obj_get_child(root, -1), index);
-    assert(label_reads(lv_obj_get_child(button, 0), text));
-    send_click(button);
+    CHECK_THEN(label_reads(lv_obj_get_child(button, 0), text), send_click(button));
 }
 
 static void check_message(const char *text)
@@ -337,8 +327,7 @@ static void test_boot(void)
 static void check_setup_reformat(bool swap)
 {
     lv_obj_t *row = lv_obj_get_child(setup_page(), 2);
-    lv_obj_t *format = lv_obj_get_child(row, 0);
-    lv_obj_t *use = lv_obj_get_child(row, 1);
+    WIDGET_PAIR(row, format, 0, use, 1);
     assert(label_reads(lv_obj_get_child(format, 0), locale_get("admin.format")));
     assert(lv_obj_get_width(lv_obj_get_child(format, 0)) <= lv_obj_get_width(format));
     assert(lv_obj_get_x2(format) < lv_obj_get_x(use));
@@ -346,10 +335,7 @@ static void check_setup_reformat(bool swap)
         ++inserted;
     EXPECT_CLICK(format, deneb_setup_active() && !setup_complete() && screen_mgr_depth() == 1);
     assert(showing("admin.format") && !prompt_allowed("admin.format"));
-    for (int i = 0; i < 2000 && dialog.awaiting_offer; ++i) {
-        usleep(1000);
-        refresh();
-    }
+    STEP_WHILE(2000, dialog.awaiting_offer, poll_screen_worker(refresh));
     assert(!dialog.awaiting_offer && lv_obj_is_disabled(dialog.confirm) == swap);
     if (swap)
         send_click(dialog.confirm);
@@ -365,8 +351,7 @@ typedef struct {
 static light_page_t open_light(void)
 {
     screen_mgr_push(&screen_frame_lighting);
-    lv_obj_t *page = lv_obj_get_child(lv_screen_active(), -1);
-    lv_obj_t *buttons = lv_obj_get_child(page, 1);
+    WITH_WIDGET(page, lv_obj_get_child(lv_screen_active(), -1), buttons, 1);
     return (light_page_t){
         .slider = lv_obj_get_child(lv_obj_get_child(page, 0), 1),
         .on = lv_obj_get_child(buttons, 0),
@@ -385,8 +370,7 @@ static void choose_light(bool success)
     assert(!strcmp(light_command[0], "M142 w161")); /* 63% of 255, rounded */
     EXPECT_WHEN(!success, !strcmp(light_command[1], "M142 w255")); /* on until it is saved off */
     assert(lv_slider_get_value(page.slider) == (success ? 63 : DENEB_FRAME_LIGHT_DEFAULT_BRIGHTNESS));
-    assert(label_reads(page.label, success ? "Saved: on at 63%" : "Save failed"));
-    screen_mgr_pop();
+    CHECK_AND_POP(label_reads(page.label, success ? "Saved: on at 63%" : "Save failed"));
 }
 
 static void check_light_warning(light_page_t page, const char *text)
@@ -411,11 +395,9 @@ static void check_restored_settings(const char *nozzle_size, const char *command
     screen_mgr_push(&screen_nozzle_size);
     lv_obj_t *nozzle = lv_obj_get_child(lv_screen_active(), -1);
     lv_obj_t *label = lv_obj_get_child(lv_obj_get_child(nozzle, -1), 0);
-    assert(label_reads(label, nozzle_size));
-    screen_mgr_pop();
+    CHECK_AND_POP(label_reads(label, nozzle_size));
     FIXTURE_RESULT(light_page_t light, open_light(), lv_slider_get_value(light.slider) == brightness);
-    assert(label_reads(light.label, status));
-    screen_mgr_pop();
+    CHECK_AND_POP(label_reads(light.label, status));
 }
 
 /* Inspect the first screen before any user action. The child has no copy of
@@ -426,8 +408,7 @@ void backend_poll(void)
     bool defaults = !strcmp(restart_mode, "--defaults");
     assert(!strcmp(locale_current(), defaults ? "en" : "nl"));
     if (defaults || !strcmp(restart_mode, "--unfinished")) {
-        assert(deneb_setup_active() && screen_mgr_depth() == 1);
-        check_message(locale_get("setup.intro"));
+        CHECK_THEN(deneb_setup_active() && screen_mgr_depth() == 1, check_message(locale_get("setup.intro")));
     } else if (!strcmp(restart_mode, "--finished")) {
         check_restored_settings("0.4 mm", "M142 w255", 100, "Setting: on at 100%");
     } else if (!strcmp(restart_mode, "--restart")) {
@@ -447,8 +428,7 @@ static void test_lost_light_command(void)
      * In both cases the pending timer must stop until the user acts. */
     for (int startup = 0; startup <= 1; ++startup) {
         light_calls = 0;
-        lost_light_call = 1;
-        frame_lighting_schedule_saved_apply();
+        DRIVE_VALUE(lost_light_call, 1, frame_lighting_schedule_saved_apply());
         if (!startup)
             send_click(page.off);
         advance_light_startup();
@@ -485,13 +465,10 @@ static void test_light_recovery(void)
     assert(label_reads(page.label, "Save failed"));
     light_calls = 0;
     EXPECT_CLICK_WITH(page.off, reject_light_call, 2, light_calls == 2 && !strcmp(light_command[0], "M142 w0"));
-    assert(!strcmp(light_command[1], "M142 w161"));
-    check_light_warning(page, "Light unknown. Choose On or Off.");
-    reject_light_call = 0;
-    assert(!unlink("fail-commit"));
+    CHECK_THEN(!strcmp(light_command[1], "M142 w161"), check_light_warning(page, "Light unknown. Choose On or Off."));
+    DRIVE_VALUE(reject_light_call, 0, assert(!unlink("fail-commit")));
     EXPECT_CLICK_WITH(page.on, light_calls, 0, light_calls == 1 && !strcmp(light_command[0], "M142 w161"));
-    assert(label_reads(page.label, "Saved: on at 63%"));
-    screen_mgr_pop();
+    CHECK_AND_POP(label_reads(page.label, "Saved: on at 63%"));
 
     /* A real commit whose exit status was lost must not be rolled back. */
     page = open_light();
@@ -502,21 +479,18 @@ static void test_light_recovery(void)
     check_light_warning(page, "Save unconfirmed. Choose On or Off.");
     assert(lv_slider_get_value(page.slider) == 63);
     deneb_frame_light_state_t saved;
-    assert(!deneb_frame_light_read_saved_state(&saved) && !saved.enabled && saved.brightness == 47);
-    screen_mgr_pop();
+    CHECK_AND_POP(!deneb_frame_light_read_saved_state(&saved) && !saved.enabled && saved.brightness == 47);
 }
 
 static void fail_retry(mode_t type)
 {
-    fail_sync = type;
-    EXPECT_SCREEN(click(-1, "Try again"), !fail_sync && !setup_complete() && deneb_setup_active());
+    EXPECT_SCREEN_WITH(fail_sync, type, click(-1, "Try again"), !fail_sync && !setup_complete() && deneb_setup_active());
 }
 
 static void interrupt_retry(mode_t type)
 {
     FIXTURE_CHILD(child) {
-        interrupt_sync = type;
-        click(-1, "Try again");
+        DRIVE_VALUE(interrupt_sync, type, click(-1, "Try again"));
         _exit(1); /* Did not reach the requested sync. */
     }
     expect_child_exit(child, 0);
@@ -539,8 +513,7 @@ static void review_nozzle(lv_obj_t *button, bool confirm, const char *expected)
 
 static void check_storage_message(deneb_sd_state_t card, const char *message)
 {
-    media = card;
-    click(-1, "Next");
+    DRIVE_VALUE(media, card, click(-1, "Next"));
     check_message(message);
     click(-2, "Back");
 }
@@ -570,23 +543,18 @@ static void test_setup(void)
         expect_presence("deneb.system.language", failures[i].committed);
         assert(!unlink(failures[i].flag));
     }
-    EXPECT_CLICK(lv_obj_get_child(languages, 1), !strcmp(locale_current(), "nl"));
-    screen_mgr_pop();
+    EXPECT_AND_POP(send_click(lv_obj_get_child(languages, 1)), !strcmp(locale_current(), "nl"));
     check_storage_message(media, "4 GB minimum");
     check_storage_message(DENEB_SD_READ_ONLY, "another microSD card");
     check_storage_message(DENEB_SD_CHANGED, "Card changed");
     check_storage_message(DENEB_SD_EMPTY, "cannot prepare");
-    inserted = 100;
-    EXPECT_AFTER(check_storage_message(DENEB_SD_CHANGED, "keep its files"), !confirmations);
-    supported = true;
-    click(-1, "Next");
+    EXPECT_SCREEN_WITH(inserted, 100, check_storage_message(DENEB_SD_CHANGED, "keep its files"), !confirmations);
+    DRIVE_VALUE(supported, true, click(-1, "Next"));
     check_setup_reformat(true);
     check_setup_reformat(false);
     click(-2, "Back");
-    supported = false;
-    click(-1, "Next");
-    inserted++;
-    click(-3, "Use as is");
+    DRIVE_VALUE(supported, false, click(-1, "Next"));
+    COUNT_EVENT(inserted, click(-3, "Use as is"));
     EXPECT_AFTER(check_message("Card not accepted"), confirmations == 1 && !setup_complete());
     click(-2, "Back");
     click(-1, "Next");
@@ -600,8 +568,7 @@ static void test_setup(void)
     int lock = hold_exclusive(open(DENEB_SETUP_LOCK, O_CREAT | O_RDWR, 0600));
     EXPECT_SCREEN(click(-1, "Finish"), !setup_complete() && deneb_setup_active());
     check_message("Try again");
-    assert(!close(lock));
-    fail_retry(S_IFREG);
+    AFTER_OK(close(lock), fail_retry(S_IFREG));
     interrupt_retry(S_IFREG);
     interrupt_retry(S_IFDIR); /* Interrupted again while repairing the first attempt. */
     fail_retry(S_IFDIR);
@@ -619,8 +586,7 @@ static void test_setup(void)
      * preference. Neither operation may publish the failed transaction. */
     create_flag("fail-light");
     choose_light(false);
-    assert(!unlink("fail-light"));
-    create_flag("fail-commit");
+    AFTER_OK(unlink("fail-light"), create_flag("fail-commit"));
     choose_light(false);
     screen_mgr_push(&screen_nozzle_size);
     lv_obj_t *nozzle = lv_obj_get_child(lv_screen_active(), -1);
@@ -631,27 +597,23 @@ static void test_setup(void)
     assert(!unlink("fail-commit"));
     int writer = hold_exclusive(open(".uci/deneb", O_RDWR | O_CLOEXEC));
     review_nozzle(button, true, "Save failed");
-    assert(!close(writer));
-    put(".uci/deneb", "another writer");
+    AFTER_OK(close(writer), put(".uci/deneb", "another writer"));
     review_nozzle(button, true, "Save failed");
-    assert(!unlink(".uci/deneb") && !rmdir(".uci"));
-    review_nozzle(button, true, "0.6 mm");
+    CHECK_THEN(!unlink(".uci/deneb") && !rmdir(".uci"), review_nozzle(button, true, "0.6 mm"));
     /* Another writer changed the setting during review. Do not overwrite it. */
     send_click(button);
     put("deneb.system.nozzle_size", "0.8\n");
     send_click(lv_obj_get_child(lv_obj_get_child(lv_screen_active(), -1), -1));
     char live[8];
     deneb_print_profile_read_loaded_nozzle_size(live, sizeof(live));
-    assert(!strcmp(live, "0.8") && label_reads(label, "Save failed"));
-    assert(!unlink("deneb.system.nozzle_size"));
+    CHECK_AND_UNLINK("deneb.system.nozzle_size", !strcmp(live, "0.8") && label_reads(label, "Save failed"));
     screen_mgr_pop();
     screen_mgr_push(&screen_nozzle_size);
     nozzle = lv_obj_get_child(lv_screen_active(), -1);
     review_nozzle(lv_obj_get_child(lv_obj_get_child(nozzle, 1), 2), true, "0.6 mm");
     EXPECT_SCREEN(screen_mgr_pop(), fixture_missing("deneb.frame_light"));
     assert(fixture_missing(DENEB_FRAME_LIGHT_ENABLED_UCI_KEY));
-    assert(fixture_missing(DENEB_FRAME_LIGHT_BRIGHTNESS_UCI_KEY));
-    choose_light(true);
+    CHECK_THEN(fixture_missing(DENEB_FRAME_LIGHT_BRIGHTNESS_UCI_KEY), choose_light(true));
     fresh_process("--restart");
     test_lost_light_command();
     test_light_recovery();
@@ -671,8 +633,7 @@ static void test_continue_once(void)
 {
     assert(deneb_setup_begin());
     RUN_STEPS(2, click(-1, "Next"));
-    assert(!chmod(DENEB_SETUP_DIR, 0777));
-    click(-1, "Finish");
+    AFTER_OK(chmod(DENEB_SETUP_DIR, 0777), click(-1, "Finish"));
     click(-2, "Continue once");
     EXPECT_RESULT(chmod(DENEB_SETUP_DIR, 0700), 0, !deneb_setup_active() && !setup_complete() && !deneb_setup_ready());
     assert(showing("status"));
@@ -683,14 +644,12 @@ static void test_invalid_marker(void)
 {
     const char *path = DENEB_SETUP_DIR "/" SETUP_MARKER;
     EXPECT_RESULT(symlink("../maintenance.lock", path), 0, !setup_complete() && !save_setup());
-    assert(!unlink(path));
-    fixture_write_fd(open(path, O_CREAT | O_EXCL | O_WRONLY, 0600), "?", 1);
+    AFTER_OK(unlink(path), fixture_write_fd(open(path, O_CREAT | O_EXCL | O_WRONLY, 0600), "?", 1));
     FIXTURE_OUTPUT(struct stat st, !stat(path, &st) && st.st_size == 1);
     struct stat foreign = st;
     EXPECT_AFTER(foreign.st_uid ^= 1, classify_marker(&foreign) == MARKER_UNSAFE);
     EXPECT_RESULT(link(path, "second-name"), 0, !setup_complete() && !save_setup());
-    assert(!stat(path, &st) && st.st_size == 1 && st.st_nlink == 2);
-    assert(!unlink("second-name"));
+    CHECK_AND_UNLINK("second-name", !stat(path, &st) && st.st_size == 1 && st.st_nlink == 2);
     EXPECT_RESULT(chmod(path, 0666), 0, !setup_complete() && !save_setup());
     assert(!stat(path, &st) && st.st_size == 1);
     assert(!chmod(path, 0600));
@@ -713,24 +672,21 @@ int main(int argc, char **argv)
 {
     if (argc == 2 && (!strcmp(argv[1], "--busy") || !strcmp(argv[1], "--available"))) {
         int rc = deneb_settings_save("deneb.system.nozzle_size", "deneb.system.nozzle_size=0.6");
-        assert(rc == (!strcmp(argv[1], "--busy") ? -1 : 0));
-        return 0;
+        return FIXTURE_REPLY(rc == (!strcmp(argv[1], "--busy") ? -1 : 0), 0);
     }
     if (argc == 2 && !strncmp(argv[1], "--select", 8)) {
         static char *const petg[] = {
             DENEB_PROFILE_MATERIAL_KEY "=" PETG_GUID,
             DENEB_PROFILE_NOZZLE_MATERIAL_KEY "=" DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID, NULL
         };
-        assert(deneb_settings_save_group(petg) == (argv[1][8] ? 0 : -1));
-        return 0;
+        return FIXTURE_REPLY(deneb_settings_save_group(petg) == (argv[1][8] ? 0 : -1), 0);
     }
     if (argc > 1) {
         assert(argc == 2);
         restart_mode = argv[1];
         char *args[] = {"deneb-ui", NULL}; /* procd respawns without --lang. */
         alarm(3);
-        assert(!deneb_main(1, args) && !restart_mode);
-        return 0;
+        return FIXTURE_REPLY(!deneb_main(1, args) && !restart_mode, 0);
     }
     FIXTURE_OUTPUT(char tmp[] = "./setup-XXXXXX", mkdtemp(tmp) && !chdir(tmp) && !mkdir(DENEB_SETUP_DIR, 0700));
     create_uci();
@@ -741,15 +697,12 @@ int main(int argc, char **argv)
     test_delayed_commit();
     test_confirmation_race();
     init_graphics();
-    assert(!locale_init("en"));
-    assert(!fb_driver_init());
+    EXPECT_RESULT(locale_init("en"), 0, !fb_driver_init());
     test_boot();
     test_setup();
     test_invalid_marker();
     test_continue_once();
-    assert(!unlink("uci"));
-    stop_graphics();
+    AFTER_OK(unlink("uci"), stop_graphics());
     assert(!unlink("deneb-settings.lock") && !unlink(DENEB_SETUP_LOCK) && !rmdir(DENEB_SETUP_DIR));
-    assert(!chdir("..") && !rmdir(tmp));
-    return 0;
+    return finish_workdir("..", tmp, NULL);
 }

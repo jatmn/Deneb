@@ -15,8 +15,7 @@ WRAP_HOST_CALL(ssize_t, read, int fd, void *data, size_t length)
 {
     if (fragment) {
         FAIL_SYSCALL_WHEN(++read_calls == 1, EINTR);
-        if (length > 3)
-            length = 3;
+        SAMPLE_WHEN(length > 3, length, 3);
     }
     return __real_read(fd, data, length);
 }
@@ -58,8 +57,7 @@ static void check_id(const char *id, bool expect_code)
     ABOUT_CARD(page, card, 1);
     EXPECT_LABEL(lv_obj_get_child(card, 1), id, lv_obj_get_child_count(card) == (expect_code ? 6 : 5));
     if (expect_code) {
-        lv_obj_t *frame = lv_obj_get_child(card, 2);
-        lv_obj_t *qr = lv_obj_get_child(frame, 0);
+        WITH_WIDGET(frame, lv_obj_get_child(card, 2), qr, 0);
         assert(lv_obj_check_type(qr, &lv_qrcode_class) && lv_qrcode_is_render_valid(qr));
         lv_obj_scroll_to_view_recursive(frame, LV_ANIM_OFF);
         lv_refr_now(NULL);
@@ -81,8 +79,7 @@ static void check(const char *content, const char *prefix)
         put_text(DENEB_OS_RELEASE, "wx", content);
     ABOUT_CARD(page, card, 0);
     lv_obj_t *title = lv_obj_get_child(card, 0);
-    lv_obj_t *name = lv_obj_get_child(title, 0);
-    lv_obj_t *revision = lv_obj_get_child(title, 1);
+    WIDGET_PAIR(title, name, 0, revision, 1);
     EXPECT_LABEL(name, "Deneb RAM", label_reads(revision, DENEB_VERSION));
     /* A complete label string can still scroll through a clipped viewport. */
     lv_point_t size;
@@ -97,7 +94,7 @@ static void check(const char *content, const char *prefix)
     char kernel[25], expected[80];
     FIXTURE_OUTPUT(struct utsname os, !uname(&os) && sscanf(os.release, "%24[0-9.]", kernel) == 1);
     EXPECT_AFTER(snprintf(expected, sizeof(expected), "%s%s", prefix, kernel), !strcmp(platform, expected));
-    assert(!strstr(platform, "Stock") && !strstr(platform, "extra"));
+    REJECT_FRAGMENTS(platform, "Stock", "extra");
     EXPECT_TEXT_EQ(lv_label_get_text(lv_obj_get_child(card, 3)), locale_get("about.description"));
     destroy_page(&screen_about, page);
     EXPECT_WHEN(content, !unlink(DENEB_OS_RELEASE));
@@ -118,8 +115,7 @@ static void check_notices(const char *catalogs)
         assert(!strcmp(text, locale_get("about.notices")) && strchr(text, '>'));
         const lv_font_t *font = lv_obj_get_style_text_font(line, 0);
         assert(lv_obj_get_height(line) == lv_font_get_line_height(font));
-        assert(lv_obj_get_width(line) <= lv_obj_get_content_width(card));
-        destroy_page(&screen_about, page);
+        CHECK_THEN(lv_obj_get_width(line) <= lv_obj_get_content_width(card), destroy_page(&screen_about, page));
     }
     assert(!locale_set("en") && !unlink("locales"));
 }
@@ -142,16 +138,13 @@ int main(int argc, char **argv)
     put_text("locales/fr.json", "wx", "{\"about.description\":\"Description en français\"}");
     EXPECT_RESULT(locale_set("fr"), 0, !strcmp(locale_get("about.description"), "Description en français"));
     check("DISTRIB_RELEASE='25.12.6'\n", "OpenWrt 25.12.6  /  Linux ");
-    assert(!unlink("locales/fr.json") && !rmdir("locales"));
-    check_notices(argv[1]);
+    CHECK_THEN(!unlink("locales/fr.json") && !rmdir("locales"), check_notices(argv[1]));
     address = "02:11:22:33:44:55";
     deneb_guid = "F10DB942-D39B-4666-B2B1-6302C7CD58F9";
     WITH_OVERRIDE(host_guid, "00000000-0000-0000-0000-021122334455", NULL, check_id(host_guid, true));
     check_id("f10db942-d39b-4666-b2b1-6302c7cd58f9", true);
-    host_guid = DENEB_PRINTER_DEFAULT_GUID;
-    check_id(address, false);
-    host_guid = "00000000-0000-0000-0000-021122334455-extra";
-    check_id(address, false);
+    FOR_EACH_TEXT(invalid, DENEB_PRINTER_DEFAULT_GUID, "00000000-0000-0000-0000-021122334455-extra")
+        INPUT_STEP(host_guid, invalid, check_id(address, false));
     host_guid = deneb_guid = NULL;
     check_id(address, false);
     address = NULL;

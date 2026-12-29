@@ -64,11 +64,9 @@ static void model_line(const float to[], bool arc)
         m.counted = fmax(m.counted, m.sound[Z] && m.given[Z] && !m.near[Z] ? top : TOP);
     seen.close += !path && !m.vague && fed > 0 && m.may_fed == m.most_fed &&
                   fabs(m.fed - m.most_fed - 0.001 * m.flow / 100) < 0.0002;
-    if (fresh || some || m.vague || m.near[E])
-        m.may_fed = fmax(m.may_fed, m.fed);
+    SAMPLE_WHEN(fresh || some || m.vague || m.near[E], m.may_fed, fmax(m.may_fed, m.fed));
     if (fresh) {
-        m.most_fed = m.fed;
-        m.printed = fmax(m.printed, top);
+        SAMPLE_FIELDS(m, most_fed, m.fed, printed, fmax(m.printed, top));
     }
     m.vague = !fresh && (m.vague || m.near[E]);
     memcpy(m.planned, to, sizeof(m.planned));
@@ -130,8 +128,7 @@ static void model_move(const char *line)
         if ((near && to[i] != m.planned[i]) ||
             (named_place && !(mode_known(i) && m.given[i])))
             m.near[i] = true;
-        if (named_place)
-            m.given[i] = mode_known(i);
+        SAMPLE_WHEN(named_place, m.given[i], mode_known(i));
     }
     m.near[E] |= left_out && (near || close_lines);
     bool unsure = arc && m.near[E];
@@ -197,8 +194,7 @@ static void model_set_position(const char *line)
             continue;
         m.at[i] = value;
         if (i == E) {
-            m.planned[E] = value;
-            m.near[E] = false;
+            SAMPLE_FIELDS(m, planned[E], value, near[E], false);
         } else {
             if (!m.given[i])
                 m.sound[i] = false;
@@ -241,8 +237,7 @@ static void model_flow(const char *line)
     float value = (float)m.flow;
     (void)word(line, 'S', &value);
     if (!m.told_flow || (int)value != m.flow) {
-        m.vague = true;
-        m.may_fed = fmax(m.may_fed, m.fed);
+        SAMPLE_FIELDS(m, vague, true, may_fed, fmax(m.may_fed, m.fed));
     }
     m.told_flow |= strchr(line, 'S') != NULL;
     m.flow = (int)value;
@@ -291,8 +286,7 @@ static bool run(const char *line)
     static const float limit[] = {223, 220, TOP};
     static bool before;
     assert(lines < (int)(sizeof(program) / sizeof(*program)));
-    snprintf(program[lines++], sizeof(program[0]), "%s", line);
-    model_run(line);
+    DRIVE_TEXT(program[lines++], line, model_run(line));
     deneb_position_tracker_sent(&t, line);
 
     bool there = true, sure = m.has_feedrate && m.modes[0] && m.modes[1];
@@ -317,8 +311,7 @@ static bool run(const char *line)
     seen.trusted += trusted;
     seen.back += trusted && !before && lines > 8;
     seen.clear += trusted && TOP - t.highest >= 3;
-    before = trusted;
-    return trusted;
+    DRIVE_VALUE(before, trusted, return trusted);
 }
 
 static const char *const offsets[] = {
@@ -617,11 +610,9 @@ static void test_arcs(void)
         };
         const float start[] = {105, 100, 1, 0};
         float to[4] = {0, 0, 1, 1};
-        assert(word(arc, 'X', &to[X]) && word(arc, 'Y', &to[Y]));
-        deneb_position_tracker_sent(&t, arc);
+        CHECK_THEN(word(arc, 'X', &to[X]) && word(arc, 'Y', &to[Y]), deneb_position_tracker_sent(&t, arc));
         bool skips = !arc_lines(arc, start, to), sure = !t.doubt[E];
-        assert(skips ? !sure : sure || close_call(arc, start, to, &(bool){false}));
-        certain += sure;
+        CHECK_THEN(skips ? !sure : sure || close_call(arc, start, to, &(bool){false}), certain += sure);
         skipped += skips;
     }
     assert(certain > 5000 && skipped > 1000);
@@ -646,8 +637,7 @@ static void test_tracker(void)
         for (int job = 0; job < 2; job++) {
             deneb_position_tracker_start_job(&t);
             for (size_t p = 0; p < sizeof(prepare) / sizeof(*prepare); p++) {
-                assert(!deneb_position_tracker_trusted(&t));
-                deneb_position_tracker_sent(&t, prepare[p]);
+                CHECK_THEN(!deneb_position_tracker_trusted(&t), deneb_position_tracker_sent(&t, prepare[p]));
             }
             FIXTURE_RESULT(bool trusted, !job || cases[i].next_job, deneb_position_tracker_trusted(&t) == trusted);
             if (!job) {
@@ -675,8 +665,7 @@ static void test_tracker(void)
         deneb_position_tracker_sent(&t, cleared[i].set);
         deneb_position_tracker_sent(&t, "G0 X105 Y0 Z1");
         for (size_t p = 0; p < sizeof(undo) / sizeof(*undo); p++) {
-            assert(!deneb_position_tracker_trusted(&t));
-            deneb_position_tracker_sent(&t, undo[p]);
+            CHECK_THEN(!deneb_position_tracker_trusted(&t), deneb_position_tracker_sent(&t, undo[p]));
         }
         assert(deneb_position_tracker_trusted(&t) == cleared[i].ends);
     }

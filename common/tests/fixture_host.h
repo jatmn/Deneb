@@ -14,6 +14,7 @@
 #include <stdarg.h>
 #include <stdatomic.h>
 #include <stdbool.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -70,9 +71,22 @@ static inline double fixture_sample(void)
         return (reply); \
     }
 
+/* The amount and destination can have different signedness. */
+#define ADVANCE_THEN(field, amount, event) do { \
+    __typeof__(&(field)) const target_ = &(field); \
+    FAIL_FIXTURE_IF(__builtin_add_overflow(*target_, (amount), target_), \
+                    "%s overflow advancing by %s before %s\n", #field, #amount, #event); \
+    event; \
+} while (0)
+
+/* Keep the event count exact even when the stored counter is narrow.
+ * For single-writer fixtures only. Leave rollover scenarios explicit. */
+#define COUNT_EVENT(counter, action) ADVANCE_THEN(counter, 1, action)
+
 /* A scripted result may itself depend on the new count or output field. */
 #define COUNTED_RESPONSE(type, name, parameters, counter, reply) \
-    STUB_RESPONSE(type, name, parameters, (++(counter), (reply)))
+    CHECK_STUB_TYPE(type, name, parameters); \
+    type name parameters { COUNT_EVENT(counter, return (reply)); }
 #define OUTPUT_RESPONSE(type, name, parameters, field, value, reply) \
     STUB_RESPONSE(type, name, parameters, ((field) = (value), (reply)))
 
@@ -84,6 +98,13 @@ static inline double fixture_sample(void)
     { \
         return (condition) ? EAGAIN : __real_pthread_create(thread, attr, start, arg); \
     }
+
+/* A simulated clock read returns zero, with the subsecond part in ns. */
+static inline int reply_clock_ms(struct timespec *out, int64_t ms)
+{
+    *out = (struct timespec){.tv_sec = ms / 1000, .tv_nsec = ms % 1000 * 1000000};
+    return 0;
+}
 
 /* Override one clock at whole-second precision. Keep other clocks and
  * the callers' real deadlines running while the simulation is paused. */
@@ -151,6 +172,18 @@ static inline double fixture_sample(void)
 } while (0)
 #define RUN_STEPS(count, action) STEP_WHILE(count, true, action)
 
+/* Unlike STEP_WHILE, a completion deadline must inspect the result of
+ * the last allowed step. A pending operation then fails without advancing. */
+#define POLL_UNTIL(limit, done, step, timeout) do { \
+    for (int fixture_turn = 0; !(done); ++fixture_turn) { \
+        if (fixture_turn >= (limit)) { \
+            timeout; \
+            abort(); \
+        } \
+        step; \
+    } \
+} while (0)
+
 /* A failed wait is not a wakeup. Test the predicate under the same lock
  * after each notification. Only use fall-through steps in WITH_FIXTURE_LOCK. */
 #define WAIT_WHILE_LOCKED(lock, condition, pending) do { \
@@ -193,6 +226,47 @@ static inline double fixture_sample(void)
 /* Host callbacks keep the full interface even when the stub needs only part. */
 #define STUB_UNUSED __attribute__((unused))
 
+/* Inject a numeric test input before the action that uses it. Check the
+ * assignment result, not a second read of a field a worker can consume.
+ * For example a narrow fake clock must not silently wrap a deadline. */
+#define CHECK_SAMPLE(field, value, label) do { \
+    const __typeof__(value) requested_ = (value); \
+    const long double applied_ = ((field) = requested_); \
+    FAIL_FIXTURE_IF(applied_ != (long double)requested_, \
+                    "%s received %Lg instead of %Lg in %s\n", #field, applied_, (long double)requested_, label); \
+} while (0)
+
+/* A conditional simulated input has to fit its destination just as an
+ * unconditional one does. Read the sample only on the selected path. */
+#define SAMPLE_WHEN(condition, field, value) do { \
+    if (condition) \
+        CHECK_SAMPLE(field, value, "case " #condition); \
+} while (0)
+
+#define DRIVE_VALUE(field, value, event) do { \
+    CHECK_SAMPLE(field, value, #event); \
+    event; \
+} while (0)
+
+/* Check representability before publishing to another thread. The load
+ * is only a type query. Keep one sequentially consistent store. */
+#define DRIVE_ATOMIC(slot, value, event) do { \
+    __typeof__(atomic_load(slot)) input_; \
+    CHECK_SAMPLE(input_, value, #slot " before " #event); \
+    atomic_store(slot, input_); \
+    event; \
+} while (0)
+
+/* Install two related readings on the same report, in order. Retain the
+ * field names and check the representation of each reading separately. */
+#define SAMPLE_FIELDS(report, a, first, b, second) do { \
+    __typeof__(&(report)) const sample_ = &(report); \
+    CHECK_SAMPLE(sample_->a, first, #report); \
+    CHECK_SAMPLE(sample_->b, second, #report); \
+} while (0)
+
+#define AFTER_DELAY(clock, delta, event) ADVANCE_THEN(clock, delta, event)
+
 /* Deliver one simulated input before the event that consumes it. Pass this
  * step to EXPECT_AFTER, EXPECT_SCREEN or EXPECT_MOTION so that their failure
  * reports identify the injected field and value as well as the event. */
@@ -200,6 +274,9 @@ static inline double fixture_sample(void)
     (field) = (value); \
     event; \
 } while (0)
+
+#define EXPECT_INPUT(field, value, event, effect) \
+    EXPECT_AFTER(INPUT_STEP(field, value, event), effect)
 
 /* Limit a simulated condition to one event. Supply the reset value explicitly:
  * some events consume the condition. Use a stable field and a step that falls
@@ -248,6 +325,17 @@ static inline double fixture_sample(void)
 /* Report the observed flag when a related field disagrees. */
 #define EXPECT_FLAG(flag, expected, effect) EXPECT_RESULT(!!(flag), (expected), (effect))
 
+/* Check each field independently. Report the exact expectation even for
+ * replies with dozens of fields. Use literal fragments or stable buffers. */
+#define CHECK_FRAGMENTS(text, present, ...) do { \
+    const char *fixture_text_ = (text); \
+    FOR_EACH_TEXT(fragment_, __VA_ARGS__) \
+        FAIL_FIXTURE_IF(!!strstr(fixture_text_, fragment_) != (present), \
+                        "%s %s in %s\n", (present) ? "missing" : "unexpected", fragment_, fixture_text_); \
+} while (0)
+#define EXPECT_FRAGMENTS(text, ...) CHECK_FRAGMENTS(text, true, __VA_ARGS__)
+#define REJECT_FRAGMENTS(text, ...) CHECK_FRAGMENTS(text, false, __VA_ARGS__)
+
 /* Locate the first wrong byte without dumping the reply or reading a
  * buffer again after a subsequent operation might have changed it. */
 #define EXPECT_TEXT_EQ(field, expected) do { \
@@ -271,6 +359,20 @@ static inline double fixture_sample(void)
  * constants such as SEEK_SET and protocol error codes. */
 #define CHECK_FIXTURE(condition, source, expected) \
     FAIL_FIXTURE_IF(!(condition), "%s, expected %s\n", source, expected)
+
+/* The next step can replace the UI, release a resource or consume a reply.
+ * Report the blocked step only on a failure. Never repeat the probe. */
+#define CHECK_THEN(check, step) do { \
+    CHECK_FIXTURE((check), "before " #step, #check); \
+    step; \
+} while (0)
+
+/* Preserve the return value for failures in setup and command admission. */
+#define AFTER_OK(call, step) do { \
+    const __typeof__(call) fixture_rc = (call); \
+    FAIL_FIXTURE_IF(fixture_rc != 0, "%s returned %lld before %s\n", #call, (long long)fixture_rc, #step); \
+    step; \
+} while (0)
 
 /* Validate the request before evaluating a fixture's reply. In particular,
  * a failed check must not advance a scripted peer or open a descriptor. */
@@ -308,10 +410,16 @@ static inline double fixture_sample(void)
     struct timespec name; \
     assert(clock_gettime((clock_id), &(name)) == 0)
 
+/* Only use for known open descriptors. Some negative tests deliberately
+ * close unused slots, which can already be empty. */
+#define CLOSE_FIXTURE_FDS(...) do { \
+    FOR_FIXTURE_ROWS(i_, fds_, (const int), __VA_ARGS__) \
+        FAIL_FIXTURE_IF(close(fds_[i_]) != 0, "closing fd %d: %s\n", fds_[i_], strerror(errno)); \
+} while (0)
+
 static inline void close_fixture_pair(const int ends[2])
 {
-    close(ends[0]);
-    close(ends[1]);
+    CLOSE_FIXTURE_FDS(ends[0], ends[1]);
 }
 
 /* A permissions or I/O failure is not evidence of removal. */
@@ -344,20 +452,44 @@ checked_text(char *out, size_t size, const char *format, ...)
     va_start(args, format);
     int length = vsnprintf(out, size, format, args);
     va_end(args);
-    assert(length >= 0 && (size_t)length < size);
-    return out;
+    return FIXTURE_REPLY(length >= 0 && (size_t)length < size, out);
 }
+
+/* Reserve a final byte for a terminator or delimiter before writing it. */
+#define FIXTURE_RECORD(write_op, array, source, count, last) do { \
+    REQUIRE_FIXTURE_ARRAY(array); \
+    _Static_assert(sizeof((array)[0]) == 1, "byte record required"); \
+    const size_t used_ = (count); \
+    FAIL_FIXTURE_IF(used_ >= sizeof(array), "no room after %zu bytes in %s\n", used_, #array); \
+    __typeof__(&(array)[0]) const record_ = (array); \
+    write_op(record_, (source), used_); \
+    record_[used_] = (last); \
+} while (0)
+#define COPY_RECORD(array, data, size, last) FIXTURE_RECORD(memcpy, array, data, size, last)
+#define FILL_RECORD(array, byte, size, last) FIXTURE_RECORD(memset, array, byte, size, last)
 
 /* Scratch text lives until the end of the calling block. Use fixture_format
  * for existing arrays, including fields that must be updated in place. */
 #define fixture_text(size, ...) checked_text((char[size]){0}, (size), __VA_ARGS__)
 #define fixture_format(array, ...) checked_text((array), sizeof(array), __VA_ARGS__)
 
+/* Input strings must fit in the actual array before the event reads
+ * them. In particular do not run a refusal test on a truncated request. */
+#define DRIVE_TEXT(array, text, event) do { \
+    fixture_format(array, "%s", text); \
+    event; \
+} while (0)
+
+#define SAMPLE_TEXT(report, a, first, b, second) do { \
+    __typeof__(&(report)) const sample_ = &(report); \
+    fixture_format(sample_->a, "%s", first); \
+    fixture_format(sample_->b, "%s", second); \
+} while (0)
+
 /* Some callers also need the emitted byte count for the next write. */
 static inline int fixture_count(int length, size_t size)
 {
-    assert(length > 0 && (size_t)length < size);
-    return length;
+    return FIXTURE_REPLY(length > 0 && (size_t)length < size, length);
 }
 
 #define fixture_length(array, ...) \
@@ -400,14 +532,21 @@ static inline void prepend_tools(const char *dir, const char *path)
 
 static inline char *checked_dir(char *dir)
 {
-    assert(dir);
-    return dir;
+    return FIXTURE_REPLY(dir, dir);
 }
 
 static inline char *enter_workdir(char *dir)
 {
-    assert(!chdir(dir));
-    return dir;
+    return FIXTURE_REPLY(!chdir(dir), dir);
+}
+
+/* A successful fixture must leave no files behind. Absolute workdirs
+ * exit via "/", relative ones via "..". Remove any last file inside. */
+static inline int finish_workdir(const char *parent, const char *dir, const char *last_file)
+{
+    EXPECT_WHEN(last_file, !unlink(last_file));
+    CLEAN_PATHS({chdir, parent}, {rmdir, dir});
+    return 0;
 }
 
 static inline pid_t fixture_fork(void)
@@ -459,8 +598,7 @@ static inline int fixture_descriptor(int fd, const char *operation, const char *
 {
     if (fd < 0)
         fprintf(stderr, "%s:%d: %s returned %d\n", file, line, operation, fd);
-    assert(fd >= 0);
-    return fd;
+    return FIXTURE_REPLY(fd >= 0, fd);
 }
 
 /* Diagnose delayed I/O errors separately from the final operation. An
@@ -469,6 +607,16 @@ static inline int fixture_descriptor(int fd, const char *operation, const char *
     CHECK_FIXTURE((check), "before closing " #handle, #check); \
     if (_Generic((handle), int: close, FILE *: fclose)(handle) != 0) { \
         perror(__FILE__ ": closing " #handle " after " #check); \
+        abort(); \
+    } \
+} while (0)
+
+/* Inspect a result while its fixture still exists. Report which check
+ * owned the file if removing it fails. */
+#define CHECK_AND_UNLINK(path, check) do { \
+    CHECK_FIXTURE((check), "before unlinking " #path, #check); \
+    if (unlink(path) != 0) { \
+        perror(__FILE__ ": unlinking " #path " after " #check); \
         abort(); \
     } \
 } while (0)
@@ -501,8 +649,7 @@ static inline FILE *fixture_scratch(void)
 /* Acquire the competing writer before asking the service to use the resource. */
 static inline int hold_exclusive(int fd)
 {
-    assert(fd >= 0 && !flock(fd, LOCK_EX | LOCK_NB));
-    return fd;
+    return FIXTURE_REPLY(fd >= 0 && !flock(fd, LOCK_EX | LOCK_NB), fd);
 }
 
 static inline FILE *fixture_stream(const char *path, const char *mode)

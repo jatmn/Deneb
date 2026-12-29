@@ -22,8 +22,7 @@ put_format(const char *path, const char *mode, const char *format, ...)
     va_start(args, format);
     int written = vfprintf(f, format, args);
     va_end(args);
-    assert(written > 0);
-    assert(fclose(f) == 0);
+    FINISH_HANDLE(f, written > 0);
 }
 
 /* Scan to EOF even on a match so a torn later line cannot escape detection. */
@@ -36,8 +35,7 @@ static inline bool fixture_contains(const char *path, const char *marker, bool r
         EXPECT_WHEN(require_newline, line[0] && line[strlen(line) - 1] == '\n');
         found |= strstr(line, marker) != NULL;
     }
-    assert(!ferror(file) && !fclose(file));
-    return found;
+    return FIXTURE_REPLY(!ferror(file) && !fclose(file), found);
 }
 
 #endif

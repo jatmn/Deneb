@@ -60,8 +60,7 @@ static void material(const char *action, int target, int previous)
     char payload[160], frame[176];
     assert(!deneb_material_payload(payload, sizeof(payload), action, target, previous,
                                    deneb_manual_request_now()));
-    snprintf(frame, sizeof(frame), "MACRO<%s", payload);
-    fake_send_ok(&svc, frame);
+    fake_send_ok(&svc, fixture_format(frame, "MACRO<%s", payload));
     run(STEP);
 }
 
@@ -118,10 +117,8 @@ static void test_confirmation(void)
         set("M140 S60");
         run(30 * MINUTE - 6 * STEP);
         f.bad = trouble[i].bad;
-        f.lost = trouble[i].lost;
-        f.unheard = trouble[i].unheard;
-        broken_writes = trouble[i].broken;
-        EXPECT_AFTER(run(40 * STEP), !f.lost && !f.unheard && !broken_writes);
+        SAMPLE_FIELDS(f, lost, trouble[i].lost, unheard, trouble[i].unheard);
+        EXPECT_INPUT(broken_writes, trouble[i].broken, run(40 * STEP), !f.lost && !f.unheard && !broken_writes);
         EXPECT_STATE_AFTER(&svc, !f.target[0] && !f.target[1] && report().heat_off_id, IDLE);
         /* The printer works as before. */
         EXPECT_AFTER(set("M140 S50"), f.target[1] == 50 && !report().heat_off_id);
@@ -194,8 +191,7 @@ static void test_commands(void)
             rc = strchr(line, '\t') ? -1 : IPC_REPLY(&svc, frame, reply);
         } else {
             put_format(path, "w", "%s\n", line);
-            rc = deneb_gcode_control_run_file(&svc, path, reply, sizeof(reply));
-            assert(!unlink(path));
+            DRIVE_VALUE(rc, deneb_gcode_control_run_file(&svc, path, reply, sizeof(reply)), assert(!unlink(path)));
         }
         run(2 * MINUTE);
         bool on = f.target[0] || f.target[1];
@@ -219,8 +215,7 @@ static void test_material(void)
     EXPECT_AFTER(run(30 * STEP), svc.gcode_queue_active && f.target[0] == 210);
     while (svc.gcode_queue_active)
         run(STEP);
-    assert(svc.status.manual_state == DENEB_MANUAL_COMPLETE);
-    expect_off(0, 210, 0);
+    CHECK_THEN(svc.status.manual_state == DENEB_MANUAL_COMPLETE, expect_off(0, 210, 0));
 
     /* The head may have been moved since, so it comes back to the front
      * before the nozzle heats again. */
@@ -247,8 +242,7 @@ static void test_material(void)
     from = f.count;
     material("set", 210, 200);
     for (int i = 0; i < 10; ++i) {
-        fake_now_ms += STEP;
-        (void)deneb_print_service_poll_motion(&svc); /* the controller is busy */
+        AFTER_DELAY(fake_now_ms, STEP, (void)deneb_print_service_poll_motion(&svc)); /* the controller is busy */
     }
     EXPECT_AFTER(run(5 * STEP), fake_find(&f, from, "G28 Z") < f.count && fake_find(&f, from, "M104 S0") == f.count);
     expect_off(5 * STEP, 210, 0);
@@ -266,8 +260,7 @@ static void test_restart(void)
 {
     fake_start(&f, &svc);
     f.target[0] = 200;
-    f.target[1] = 60;
-    run(5 * STEP);
+    DRIVE_VALUE(f.target[1], 60, run(5 * STEP));
     expect_off(5 * STEP, 200, 60);
     fake_stop(&f, &svc);
 }
@@ -278,17 +271,14 @@ static void test_job(void)
     FILE *file = fopen(path, "w");
     assert(file && fputs("M140 S60\nM104 S200\nM190 S60\nM109 S200\n", file) >= 0);
     EXPECT_RANGE(int, i, 0, 400, fputs("G1 X20\nG1 X10\n", file) >= 0);
-    assert(!fclose(file));
-    start();
+    AFTER_OK(fclose(file), start());
     set("M104 S200");
     expect_off(5 * STEP, 200, 0);
     fake_send_ok(&svc, "JOB<{\"file\":\"manual.gcode\",\"uuid\":\"12345678-1234-4123-8123-123456789abc\"}");
     STEP_WHILE(60, fake_find(&f, 0, "G1 X20") == f.count, run(STEP));
-    assert(fake_find(&f, 0, "G1 X20") < f.count && !report().heat_off_id);
-    fake_send_ok(&svc, "PAUSE<{}");
+    CHECK_THEN(fake_find(&f, 0, "G1 X20") < f.count && !report().heat_off_id, fake_send_ok(&svc, "PAUSE<{}"));
     EXPECT_AFTER(run(180 * MINUTE), svc.status.state == DENEB_PRINT_STATE_PAUSED && f.target[1] == 60);
-    assert(!report().heat_off_id);
-    fake_stop(&f, &svc);
+    CHECK_THEN(!report().heat_off_id, fake_stop(&f, &svc));
     assert(!unlink(path));
 }
 
@@ -303,6 +293,5 @@ int main(void)
     test_material();
     test_restart();
     test_job();
-    assert(!unlink("uci") && !chdir("..") && !rmdir(dir));
-    return 0;
+    return finish_workdir("..", dir, "uci");
 }

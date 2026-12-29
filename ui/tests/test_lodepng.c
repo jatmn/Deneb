@@ -32,8 +32,7 @@ static void expect_image(const void *source, const unsigned char pixels[8])
     EXPECT_RESULT(lv_image_decoder_open(&decoded, source, &args), LV_RESULT_OK, decoded.decoded != NULL);
     EXPECT_RESULT(decoded.decoded->header.w, 2, decoded.decoded->header.h == 1);
     EXPECT_RESULT(decoded.decoded->header.stride, 8, decoded.decoded->header.cf == LV_COLOR_FORMAT_ARGB8888);
-    assert(memcmp(decoded.decoded->data, pixels, 8) == 0);
-    lv_image_decoder_close(&decoded);
+    CHECK_THEN(memcmp(decoded.decoded->data, pixels, 8) == 0, lv_image_decoder_close(&decoded));
 }
 
 int main(void)

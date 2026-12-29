@@ -55,6 +55,8 @@ static void envelope_with(const char *metadata, const char *digits)
     append_bytes(&blob, signature, 64);
 }
 
+static const char printer_board[] = "ultimaker,um2-connect";
+
 static const char *metadata_for(const char *board, const char *os, const char *controller)
 {
     static char text[512];
@@ -71,11 +73,15 @@ static void signed_update(const char *fw_board, const char *board, const char *o
     envelope_with(metadata_for(board, os, controller), NULL);
 }
 
+static void signed_printer_update(void)
+{
+    signed_update(printer_profile, printer_board, "1.10.0", "2022.4.4");
+}
+
 static int write_file(const char *name, const unsigned char *bytes, size_t length)
 {
     int fd = open(name, O_RDWR | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
-    assert(fd >= 0 && write(fd, bytes, length) == (ssize_t)length);
-    return fd;
+    return FIXTURE_REPLY(fd >= 0 && write(fd, bytes, length) == (ssize_t)length, fd);
 }
 
 static enum install_file_kind identify_from(const char *name, off_t fail_at)
@@ -85,9 +91,7 @@ static enum install_file_kind identify_from(const char *name, off_t fail_at)
     fail_fd = fail_at < 0 ? -1 : fd;
     fail_from = fail_at;
     enum install_file_kind kind = install_file_identify(fd, (uint64_t)st.st_size);
-    fail_fd = -1;
-    assert(!close(fd));
-    return kind;
+    DRIVE_VALUE(fail_fd, -1, return FIXTURE_REPLY(!close(fd), kind));
 }
 
 static enum install_file_kind classify_named(const char *name, const struct install_file_verifier *verifier,
@@ -95,8 +99,7 @@ static enum install_file_kind classify_named(const char *name, const struct inst
 {
     int fd = checked_fd(open(name, O_RDONLY | O_CLOEXEC));
     enum install_file_kind kind = install_file_classify(fd, verifier, report);
-    assert(!close(fd));
-    return kind;
+    return FIXTURE_REPLY(!close(fd), kind);
 }
 
 static void expect(const char *name, enum install_file_kind identified, enum install_file_kind final)
@@ -104,8 +107,7 @@ static void expect(const char *name, enum install_file_kind identified, enum ins
     enum install_file_kind kind = identify_from(name, -1);
     if (kind != identified)
         fprintf(stderr, "%s: identified %s\n", name, install_file_kind_name(kind));
-    assert(kind == identified);
-    kind = classify_named(name, &trusted, NULL);
+    CHECK_THEN(kind == identified, kind = classify_named(name, &trusted, NULL));
     if (kind != final)
         fprintf(stderr, "%s: classified %s\n", name, install_file_kind_name(kind));
     assert(kind == final);
@@ -159,7 +161,7 @@ static const char *classify_reason(const char *name, struct install_file_report 
 
 static void check_deneb(void)
 {
-    signed_update("ultimaker_um2-connect", "ultimaker,um2-connect", "1.10.0", "2022.4.4");
+    signed_printer_update();
     store_and_expect("update.deneb", INSTALL_FILE_DENEB_UNVERIFIED, INSTALL_FILE_DENEB_SIGNED_VALID);
     /* A correct file with an unrelated name. */
     store_and_expect("holiday-photos.jpg", INSTALL_FILE_DENEB_UNVERIFIED, INSTALL_FILE_DENEB_SIGNED_VALID);
@@ -183,8 +185,8 @@ static void check_deneb(void)
 
     /* An unsigned envelope with an absurd length still fails on its
      * signature first. Nothing else is parsed. */
-    payload("ultimaker_um2-connect");
-    envelope_with(metadata_for("ultimaker,um2-connect", "1.10.0", "2022.4.4"), "99999999");
+    payload(printer_profile);
+    envelope_with(metadata_for(printer_board, "1.10.0", "2022.4.4"), "99999999");
     blob.data[blob.size - 1] ^= 1;
     store("bad-length.deneb");
     EXPECT_AFTER(verify_calls = 0, classify_named("bad-length.deneb", &trusted, NULL) == INSTALL_FILE_DENEB_BAD_SIGNATURE);
@@ -195,11 +197,11 @@ static void check_deneb(void)
     /* Both the verdict without a report and the reason printed by the host checkers. */
     struct install_file_report report;
     FOR_FIXTURE_ROWS(i, wrong, (const struct { const char *fw, *board, *os, *controller, *reason; }),
-        {"ultimaker_um2-connect", "onion,omega2p", "1.10.0", "2022.4.4", "invalid update metadata"},
-        {"onion_omega2p", "ultimaker,um2-connect", "1.10.0", "2022.4.4", "printer profile required"},
-        {"ultimaker_um2-connect", "ultimaker,um2-connect", "01.2.3", "2022.4.4", "version components"},
-        {"ultimaker_um2-connect", "ultimaker,um2-connect", "1.2", "2022.4.4", "version components"},
-        {"ultimaker_um2-connect", "ultimaker,um2-connect", "1.10.0", "2022.4.5", "controller package version"},
+        {printer_profile, "onion,omega2p", "1.10.0", "2022.4.4", "invalid update metadata"},
+        {"onion_omega2p", printer_board, "1.10.0", "2022.4.4", "printer profile required"},
+        {printer_profile, printer_board, "01.2.3", "2022.4.4", "version components"},
+        {printer_profile, printer_board, "1.2", "2022.4.4", "version components"},
+        {printer_profile, printer_board, "1.10.0", "2022.4.5", "controller package version"},
     ) {
         signed_update(wrong[i].fw, wrong[i].board, wrong[i].os, wrong[i].controller);
         store_and_expect("wrong.deneb", INSTALL_FILE_DENEB_UNVERIFIED, INSTALL_FILE_WRONG_BOARD_OR_LAYOUT);
@@ -213,7 +215,7 @@ static void check_deneb(void)
         {35, false, true}, {64, true, true}, {0, true, false}, {68, true, true},
         {68 + 28, true, true}, {68 + 44, true, true}, {15, true, true},
     ) {
-        payload("ultimaker_um2-connect");
+        payload(printer_profile);
         if (damage[i].fwtool)
             blob.data[damage[i].offset] ^= damage[i].offset == 15 ? 0x40 : 1;
         else
@@ -224,19 +226,18 @@ static void check_deneb(void)
         }
         if (damage[i].fwtool)
             set_be32(blob.size - 12, crc32_ieee(blob.data, blob.size - 16) ^ 0xffffffffU);
-        envelope_with(metadata_for("ultimaker,um2-connect", "1.10.0", "2022.4.4"), NULL);
+        envelope_with(metadata_for(printer_board, "1.10.0", "2022.4.4"), NULL);
         store_and_expect("layout.deneb", INSTALL_FILE_DENEB_UNVERIFIED, INSTALL_FILE_WRONG_BOARD_OR_LAYOUT);
     }
 
     /* Truncated: the envelope is gone and so is the fwtool trailer. */
-    signed_update("ultimaker_um2-connect", "ultimaker,um2-connect", "1.10.0", "2022.4.4");
+    signed_printer_update();
     blob.size -= 10;
     store_and_expect("truncated.deneb", INSTALL_FILE_UNKNOWN, INSTALL_FILE_UNKNOWN);
-    blob.size = 79;
-    store_and_expect("short.deneb", INSTALL_FILE_UNKNOWN, INSTALL_FILE_UNKNOWN);
+    DRIVE_VALUE(blob.size, 79, store_and_expect("short.deneb", INSTALL_FILE_UNKNOWN, INSTALL_FILE_UNKNOWN));
 
     /* Oversized: larger than the firmware partition. Only the trailer is read. */
-    signed_update("ultimaker_um2-connect", "ultimaker,um2-connect", "1.10.0", "2022.4.4");
+    signed_printer_update();
     store_sparse("oversized.deneb", FIRMWARE_LIMIT + 1, blob.data, 64, blob.data + blob.size - 80, 80,
                  FIRMWARE_LIMIT + 1 - 80);
     verify_calls = 0;
@@ -249,8 +250,8 @@ static void check_deneb(void)
 static void check_report(void)
 {
     struct install_file_report report;
-    signed_update("ultimaker_um2-connect", "ultimaker,um2-connect", "1.10.0", "2022.4.4");
-    size_t signed_payload = blob.size - 80 - strlen(metadata_for("ultimaker,um2-connect", "1.10.0", "2022.4.4"));
+    signed_printer_update();
+    size_t signed_payload = blob.size - 80 - strlen(metadata_for(printer_board, "1.10.0", "2022.4.4"));
     EXPECT_AFTER(store("update.deneb"), !*classify_reason("update.deneb", &report));
     assert(report.payload_size == signed_payload && report.kernel_size == 4);
     assert(!strcmp(report.os, "1.10.0") && !strcmp(report.controller, "2022.4.4"));
@@ -260,9 +261,9 @@ static void check_report(void)
     assert(!report.payload_size && !*report.os);
 
     /* A second "os" member ahead of the real one is not the canonical record. */
-    payload("ultimaker_um2-connect");
+    payload(printer_profile);
     char duplicate[512] = "{\"os\":\"1.0.0\",";
-    strcat(duplicate, metadata_for("ultimaker,um2-connect", "1.10.0", "2022.4.4") + 1);
+    strcat(duplicate, metadata_for(printer_board, "1.10.0", "2022.4.4") + 1);
     envelope_with(duplicate, NULL);
     store("duplicate.deneb");
     assert(!strcmp(classify_reason("duplicate.deneb", &report), "invalid update metadata"));
@@ -272,7 +273,7 @@ static void check_report(void)
     EXPECT_AFTER(store("tiny.bin"), !strcmp(classify_reason("tiny.bin", &report), "invalid update size"));
 
     FIXTURE_OUTPUT(char record[512], !install_file_metadata("1.10.0", "2022.4.4", record, sizeof(record)));
-    assert(!strcmp(record, metadata_for("ultimaker,um2-connect", "1.10.0", "2022.4.4")));
+    assert(!strcmp(record, metadata_for(printer_board, "1.10.0", "2022.4.4")));
     assert(strstr(install_file_metadata("1.2", "2022.4.4", record, sizeof(record)), "version components"));
     assert(strstr(install_file_metadata("1.0.0", "2022.04.4", record, sizeof(record)), "version components"));
     assert(strstr(install_file_metadata("1.0.0", "2022.4.5", record, sizeof(record)), "controller package"));
@@ -285,8 +286,7 @@ static const char *profile_reason(const char *json)
     store("profile.bin");
     int fd = checked_fd(open("profile.bin", O_RDONLY | O_CLOEXEC));
     const char *reason = install_file_check_layout(fd, blob.size, NULL);
-    assert(!close(fd));
-    return reason;
+    return FIXTURE_REPLY(!close(fd), reason);
 }
 
 /* The fwtool record is read as JSON: whitespace inside strings, escaped
@@ -335,7 +335,7 @@ static void check_profile(void)
 
 static void check_openwrt(void)
 {
-    payload("ultimaker_um2-connect");
+    payload(printer_profile);
     store_and_expect("raw.bin", INSTALL_FILE_RAW_OPENWRT, INSTALL_FILE_RAW_OPENWRT);
     /* A wrong file with the expected update name. */
     payload("onion_omega2p");
@@ -430,8 +430,7 @@ static void check_packages(void)
     tar_member("big.bin", '0', 4096, false, false);
     tar_member("update.sh", '0', 10, false, false);
     tar_end();
-    blob.size = 1024;
-    store_and_expect("truncated.deneb", INSTALL_FILE_UNKNOWN, INSTALL_FILE_UNKNOWN);
+    DRIVE_VALUE(blob.size, 1024, store_and_expect("truncated.deneb", INSTALL_FILE_UNKNOWN, INSTALL_FILE_UNKNOWN));
 }
 
 static void check_unknown(void)
@@ -454,13 +453,12 @@ static int grow_fd = -1;
 static bool verify_then_grow(void *context, int fd, uint64_t length, const uint8_t signature[64])
 {
     bool ok = verify_fake(context, fd, length, signature);
-    assert(pwrite(grow_fd, "x", 1, (off_t)length + 64) == 1);
-    return ok;
+    return FIXTURE_REPLY(pwrite(grow_fd, "x", 1, (off_t)length + 64) == 1, ok);
 }
 
 static void check_change(void)
 {
-    signed_update("ultimaker_um2-connect", "ultimaker,um2-connect", "1.10.0", "2022.4.4");
+    signed_printer_update();
     grow_fd = write_file("changing.deneb", blob.data, blob.size);
     const struct install_file_verifier changing = {verify_then_grow, (void *)key};
     int fd = checked_fd(open("changing.deneb", O_RDONLY | O_CLOEXEC));
@@ -473,10 +471,8 @@ static char *slurp(const char *name, size_t *length)
     int fd = open(name, O_RDONLY | O_CLOEXEC);
     FIXTURE_OUTPUT(struct stat st, fd >= 0 && !fstat(fd, &st));
     char *text = malloc((size_t)st.st_size + 1);
-    assert(text && read(fd, text, (size_t)st.st_size) == st.st_size && !close(fd));
-    text[st.st_size] = '\0';
-    if (length)
-        *length = (size_t)st.st_size;
+    CHECK_THEN(text && read(fd, text, (size_t)st.st_size) == st.st_size && !close(fd), text[st.st_size] = '\0');
+    SAMPLE_WHEN(length, *length, (size_t)st.st_size);
     return text;
 }
 
@@ -496,8 +492,7 @@ static bool usign_run(const char *status, const uint8_t signature[64], bool *err
     int fd = checked_fd(open("signed.bin", O_RDONLY | O_CLOEXEC));
     bool ok = install_file_usign_verify(&usign, fd, 100000, signature);
     assert(!close(fd));
-    *error = usign.error;
-    return ok;
+    DRIVE_VALUE(*error, usign.error, return ok);
 }
 
 static void check_usign(void)
@@ -526,8 +521,7 @@ static void check_usign(void)
     FIXTURE_OUTPUT(bool error, usign_run("0", signature, &error) && !error);
     size_t length;
     char *text = slurp("usign-args", NULL);
-    assert(!strcmp(text, "-V\n-q\n-p\nusign.pub\n-x\n/proc/self/fd/3\n-m\n-\n"));
-    free(text);
+    CHECK_THEN(!strcmp(text, "-V\n-q\n-p\nusign.pub\n-x\n/proc/self/fd/3\n-m\n-\n"), free(text));
     text = slurp("usign-signature", NULL);
     assert(!strcmp(text, "untrusted comment: deneb\n"
                          "RWQxMjM0NTY3OHJycnJycnJycnJycnJycnJycnJycnJycnJycnJycnJyAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=\n"));
@@ -575,7 +569,7 @@ static void check_usign(void)
 
     /* Through the classifier: the verdict comes from usign, and a check
      * that did not run is reported to the caller. */
-    signed_update("ultimaker_um2-connect", "ultimaker,um2-connect", "1.10.0", "2022.4.4");
+    signed_printer_update();
     memcpy(blob.data + blob.size - 64, signature, 64);
     store("usign.deneb");
     struct install_file_usign through = {"./usign", "usign.pub", false};

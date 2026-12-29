@@ -51,8 +51,7 @@ static void check_job(fake_connect_t *f, deneb_print_service_t *svc, const finis
     for (size_t n = 0; n <= i; ++n)
         fake_run(&head, f->log[n], none, sizeof(none));
     double x = head.at[0], y = head.at[1];
-    head.seconds = 0;
-    assert(head.at[2] == 10);
+    DRIVE_VALUE(head.seconds, 0, assert(head.at[2] == 10));
     /* The queued moves of the print end while the nozzle is still hot. Then
      * both heaters go off before anything else moves. */
     assert(!strcmp(f->log[i + 1], "M104 S0") && !strcmp(f->log[i + 2], "M140 S0"));
@@ -91,8 +90,7 @@ static void check_finish(finish_case_t c)
     fake_connect_t f;
     deneb_print_service_t svc;
     fake_start(&f, &svc);
-    f.idle_loss = 19;
-    check_job(&f, &svc, &c);
+    DRIVE_VALUE(f.idle_loss, 19, check_job(&f, &svc, &c));
     fake_stop(&f, &svc);
 }
 
@@ -105,12 +103,10 @@ static void check_next_job(void)
     check_job(&f, &svc, &(finish_case_t){.x = 223, .y = 105, .after = "G92 X0\n", .straight = true});
     check_job(&f, &svc, &(finish_case_t){.x = 223, .y = 105});
     /* A stopped or failed job can leave its overrides in the controller. */
-    f.flow = -50;
-    f.speed = 100;
+    SAMPLE_FIELDS(f, flow, -50, speed, 100);
     size_t start = f.count;
     check_job(&f, &svc, &(finish_case_t){.x = 223, .y = 105});
-    assert(!f.speed && fake_find(&f, start, "M220 S100") < fake_find(&f, start, "G28 X Y Z"));
-    fake_stop(&f, &svc);
+    CHECK_THEN(!f.speed && fake_find(&f, start, "M220 S100") < fake_find(&f, start, "G28 X Y Z"), fake_stop(&f, &svc));
 }
 
 /* Stop at any moment of the end leaves the filament where the job left it. */
@@ -141,8 +137,7 @@ static void check_stop(double nozzle, double cut, double flow)
             assert(fake_find(&f, stop, "M401") < f.count);
             assert(!strcmp(f.log[f.count - 1], "M84") && !f.relative && !f.relative_e);
         }
-        assert(fabs(f.fed - 1500) < 0.001);
-        assert(!complete || !f.flow); /* the next job starts with all of it */
+        EXPECT_FLAG(fabs(f.fed - 1500) < 0.001, true, !complete || !f.flow); /* the next job starts with all of it */
         fake_stop(&f, &svc);
     }
     assert(pulled == (nozzle >= 190));
@@ -188,6 +183,5 @@ int main(void)
         check_stop(210, 4, flow);
         check_stop(180, 0, flow);
     }
-    assert(!unlink(path) && !chdir("..") && !rmdir(dir));
-    return 0;
+    return finish_workdir("..", dir, path);
 }

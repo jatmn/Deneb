@@ -88,8 +88,7 @@ static void test_update_records(int dir)
     EXPECT_AFTER(expect_update(dir, "1.1.0", &n, NULL), notice_for(dir, "1.1.0", &n) == 0);
 
     /* Factory reset wipes both files: the next start is a first start. */
-    assert(!unlinkat(dir, DENEB_BOOTED_VERSION_NAME, 0));
-    expect_update(dir, "1.2.0", &n, NULL);
+    AFTER_OK(unlinkat(dir, DENEB_BOOTED_VERSION_NAME, 0), expect_update(dir, "1.2.0", &n, NULL));
     expect_booted(dir, "1.2.0");
 
     /* A torn or corrupt version record is replaced without a notice. */
@@ -209,8 +208,7 @@ static void test_interrupted_screen(void)
     send_reply(dismiss_button(page), -1, 4, 1);
     /* A confirmed clear closes the notice without another command. */
     EXPECT_AFTER(state.print_interrupted_known = true, notice_screen_close_if_cleared());
-    assert(sends == 4 && pops == 2);
-    destroy_page(&screen_notice, page);
+    CHECK_THEN(sends == 4 && pops == 2, destroy_page(&screen_notice, page));
 
     /* Without readable details the screen still informs. */
     assert(!unlink(DENEB_PRINT_RECORD_INTERRUPTED));
@@ -237,8 +235,7 @@ static void test_heat_off_screen(void)
     destroy_page(&screen_notice, page);
 
     /* A material change in a pause: the plate stays warm. */
-    state.heat_off_id = 1500;
-    state.is_paused = true;
+    SAMPLE_FIELDS(state, heat_off_id, 1500, is_paused, true);
     EXPECT_AFTER(page = screen_notice.create(), !strcmp(body_text(page, 0), locale_get("notice.heat_off_paused")));
     destroy_page(&screen_notice, page);
     state.is_paused = false;
@@ -272,8 +269,7 @@ static void test_update_screen(int dir)
     locale_format_ss(expected, sizeof(expected), "notice.updated_fmt", "0.0.0-test+0123456789ab", "0.0.1-old");
     assert(!strcmp(body_text(page, 0), expected));
     EXPECT_CLICK(dismiss_button(page), pops == 1 && sends == 0); /* Nothing goes to the print service. */
-    assert(!exists(dir, DENEB_UPDATE_NOTICE_NAME) && !notice_screen_pending());
-    destroy_page(&screen_notice, page);
+    CHECK_THEN(!exists(dir, DENEB_UPDATE_NOTICE_NAME) && !notice_screen_pending(), destroy_page(&screen_notice, page));
     /* The next touchscreen start shows nothing. */
     EXPECT_AFTER(notice_screen_check_update(), !notice_screen_pending());
     expect_booted(dir, "0.0.0-test+0123456789ab");
@@ -296,10 +292,8 @@ static void test_plate(void)
                               .bed_temp_cur = 60, .nozzle_temp_cur = 37};
     EXPECT_AFTER(sends = pops = 0, !plate_screen_poll("install.updating"));
     assert(plate_screen_poll("app.name") && pushed == 1);
-    lv_obj_t *page = screen_plate.create();
-    lv_obj_t *card = lv_obj_get_child(page, 0);
-    lv_obj_t *btn = lv_obj_get_child(card, -1);
-    lv_obj_t *msg = lv_obj_get_child(card, 1);
+    WITH_WIDGET(page, screen_plate.create(), card, 0);
+    WIDGET_PAIR(card, btn, -1, msg, 1);
     EXPECT_FLAG(screen_plate.show_back && lv_obj_is_disabled(btn), true, label_reads(msg, locale_get("plate.cool")));
     state.bed_temp_cur = 35;
     WITH_OVERRIDE(state.nozzle_temp_missing, true, false,
@@ -310,14 +304,11 @@ static void test_plate(void)
     assert(label_reads(msg, locale_get("plate.inspect")));
     /* A service that has just started still ends the moves of the last job.
      * It would refuse, also on a tap before the next refresh. */
-    strcpy(state.current_req, DENEB_PRINT_REQ_STARTING);
-    EXPECT_CLICK(btn, !sends && lv_obj_is_disabled(btn));
+    DRIVE_TEXT(state.current_req, DENEB_PRINT_REQ_STARTING, EXPECT_CLICK(btn, !sends && lv_obj_is_disabled(btn)));
     assert(label_reads(msg, locale_get("status.wait")));
-    state.nozzle_temp_cur = 180;
-    EXPECT_AFTER(screen_plate.refresh(), label_reads(msg, locale_get("plate.cool")));
-    state.nozzle_temp_cur = 37;
-    strcpy(state.current_req, DENEB_PRINT_REQ_IDLE);
-    EXPECT_AFTER(screen_plate.refresh(), !lv_obj_is_disabled(btn));
+    WITH_OVERRIDE(state.nozzle_temp_cur, 180, 37,
+        EXPECT_AFTER(screen_plate.refresh(), label_reads(msg, locale_get("plate.cool"))));
+    DRIVE_TEXT(state.current_req, DENEB_PRINT_REQ_IDLE, EXPECT_AFTER(screen_plate.refresh(), !lv_obj_is_disabled(btn)));
     assert(label_reads(msg, locale_get("plate.inspect")));
     /* A new service, heater target or loss of status between refresh and tap. */
     WITH_OVERRIDE(state.connected, false, true, send_click(btn));
@@ -340,7 +331,7 @@ static void test_plate(void)
     assert(label_reads(msg, locale_get("status.wait")));
     EXPECT_CLICK(btn, !sends && !plate_screen_poll("plate.title") && pops == 1);
     state.connected = true;
-    EXPECT_AFTER(INPUT_STEP(state.last_update_ms, lv_tick_get(), screen_plate.refresh()), !lv_obj_is_disabled(btn));
+    EXPECT_INPUT(state.last_update_ms, lv_tick_get(), screen_plate.refresh(), !lv_obj_is_disabled(btn));
     expected_cmd = "PLATE_CLEAR";
     expected_args = "{\"id\":\"18446744073709551614\"}";
     send_reply(btn, -1, 1, 1);
@@ -358,8 +349,7 @@ int main(void)
     assert(!unlinkat(dir, DENEB_BOOTED_VERSION_NAME, 0));
 
     init_graphics();
-    assert(!locale_init("en"));
-    assert(lv_display_create(320, 240));
+    EXPECT_RESULT(locale_init("en"), 0, lv_display_create(320, 240));
     test_interrupted_screen();
     test_heat_off_screen();
     test_update_screen(dir);

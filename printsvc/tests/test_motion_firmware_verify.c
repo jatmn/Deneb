@@ -163,13 +163,11 @@ static void reply(int fd, uint8_t sequence, const uint8_t *data, size_t len,
     uint8_t frame[6 + 256 + 3] = {
         0x1b, sequence, (uint8_t)(len >> 8), (uint8_t)len, 0x0e
     };
-    assert(len + 6 <= sizeof(frame));
-    memcpy(frame + 5, data, len);
+    CHECK_THEN(len + 6 <= sizeof(frame), memcpy(frame + 5, data, len));
     frame[5 + len] = checksum(frame, 5 + len);
     if (scenario == PEER_CHECKSUM)
         frame[5 + len] ^= 1;
-    size_t send_size = scenario == PEER_TRUNCATED ? 6 : 6 + len;
-    write_exact(fd, frame, send_size);
+    write_exact(fd, frame, scenario == PEER_TRUNCATED ? 6 : 6 + len);
 }
 
 static void expect_load_address(int fd, uint8_t sequence, uint32_t word, uint8_t status)
@@ -184,8 +182,7 @@ static void expect_page_reply(int fd, uint8_t sequence, uint32_t word,
                               const uint8_t *payload, size_t count, bool slow_reply,
                               uint8_t trailing_status)
 {
-    assert(count == 256 && word % 128 == 0 && word < 0x1f000);
-    expect_load_address(fd, sequence, word, 0);
+    CHECK_THEN(count == 256 && word % 128 == 0 && word < 0x1f000, expect_load_address(fd, sequence, word, 0));
     const uint8_t read_flash[] = { 0x14, (uint8_t)(count >> 8), (uint8_t)count, 0x20 };
     expect_request(fd, (uint8_t)(sequence + 1), read_flash, sizeof(read_flash));
     if (slow_reply) {
@@ -213,8 +210,7 @@ static void expect_signature_reads(int fd, uint8_t *seq, peer_case_t scenario)
         uint8_t value = identity[index];
         if (scenario == PEER_IDENTITY)
             value = 0xff;
-        else if (scenario == PEER_WRONG_MODEL && index == 1)
-            value = 0x97;
+        else SAMPLE_WHEN(scenario == PEER_WRONG_MODEL && index == 1, value, 0x97);
         reply(fd, *seq, (uint8_t[]){ 0x1b, 0, value, 0 }, 4, scenario);
         ++*seq;
         EXPECT_WHEN(scenario == PEER_TRUNCATED, shutdown(fd, SHUT_WR) == 0);
@@ -336,8 +332,7 @@ static bool repair_cut(int command, int count)
 {
     if (command != count)
         return false;
-    assert(kill(repair.verifier, SIGKILL) == 0);
-    return true;
+    return FIXTURE_REPLY(kill(repair.verifier, SIGKILL) == 0, true);
 }
 
 /* Answer a repair like the stock bootloader, on flash that keeps its
@@ -364,16 +359,14 @@ static void simulate_repair(int fd, int reset_fd)
                 return;     /* The verifier has exited. */
             if (level == '1') {
                 /* Until the release nothing runs, however long it takes. */
-                if (!repair.held)
-                    held_since = clock_ms(CLOCK_MONOTONIC);
+                SAMPLE_WHEN(!repair.held, held_since, clock_ms(CLOCK_MONOTONIC));
                 repair.held = true;
                 continue;
             }
-            assert(level == '0' && repair.held);
-            repair.held = false;
+            CHECK_THEN(level == '0' && repair.held, repair.held = false);
             if (clock_ms(CLOCK_MONOTONIC) - held_since > repair.longest_hold)
                 repair.longest_hold = clock_ms(CLOCK_MONOTONIC) - held_since;
-            ++repair.resets;
+            repair.resets++;
             address = UINT32_MAX;
             written = false;
             identity = 0;
@@ -397,10 +390,8 @@ static void simulate_repair(int fd, int reset_fd)
             break;
         case 0x1b: {
             const uint8_t bytes[] = { 0x1e, 0x98, 0x01 };
-            assert(body[4] == identity && identity < 3);
-            answer[2] = bytes[identity++];
-            if (repair.fault.other_chip == repair.resets && identity == 2)
-                answer[2] = 0x97;
+            CHECK_THEN(body[4] == identity && identity < 3, answer[2] = bytes[identity++]);
+            SAMPLE_WHEN(repair.fault.other_chip == repair.resets && identity == 2, answer[2], 0x97);
             answer_len = 4;
             break;
         }
@@ -420,8 +411,7 @@ static void simulate_repair(int fd, int reset_fd)
              * a read with a leftover byte instead of its status. */
             answer[2 + 256] = written ? 0xff : 0;
             answer_len = 256 + 3;
-            if (address == 0)
-                stopped = !written && memcmp(flash, stop, sizeof(stop)) == 0;
+            SAMPLE_WHEN(address == 0, stopped, !written && memcmp(flash, stop, sizeof(stop)) == 0);
             verified = address == 0 ? 0 : verified + 1;
             address = UINT32_MAX;
             break;
@@ -449,8 +439,7 @@ static void simulate_repair(int fd, int reset_fd)
                 repair.programs <= repair.fault.stuck_program +
                                    (repair.fault.stuck_writes ? repair.fault.stuck_writes - 1 : 0))
                 flash[address] ^= 1;
-            if (repair.programs == repair.fault.fail_program)
-                answer[1] = 0xc0;
+            SAMPLE_WHEN(repair.programs == repair.fault.fail_program, answer[1], 0xc0);
             written = true;
             verified = 0;
             address = UINT32_MAX;
@@ -515,8 +504,7 @@ static void simulate_bootloader(int fd, sim_mode_t mode, int reset_read_fd,
         int64_t t0 = read_reset_level(reset_read_fd, high ? '1' : '0');
         int64_t t1 = read_reset_level(reset_read_fd, high ? '0' : '1');
         /* 20 ms pulse with allowance for scheduling on a shared runner. */
-        assert(t1 - t0 >= 15 && t1 - t0 <= 1000);
-        reset_released_ms = t1;
+        CHECK_THEN(t1 - t0 >= 15 && t1 - t0 <= 1000, reset_released_ms = t1);
     }
 
     if (mode == SIM_PTY_READ_RETRY_NOISE || probe) {
@@ -533,8 +521,7 @@ static void simulate_bootloader(int fd, sim_mode_t mode, int reset_read_fd,
         expect_request(fd, 2, (uint8_t[]){ 0x01 }, 1);
         reply(fd, 99, (uint8_t[]){ 0x01, 0x00, 8, 'S', 'T', 'K', '5', '0', '0', '_', '2' },
               11, PEER_MATCH);
-        seq = 3;
-        expect_sign_on(fd, &seq, "STK500_2", true);
+        DRIVE_VALUE(seq, 3, expect_sign_on(fd, &seq, "STK500_2", true));
         if (failed_entry) {
             expect_enter_request(fd, seq);
             if (mode == SIM_PTY_PROBE_ENTER_CORRUPT)
@@ -614,8 +601,7 @@ static void simulate_bootloader(int fd, sim_mode_t mode, int reset_read_fd,
 
     /* Programming modes: verify sequential page writes from 0 through max_page. */
     uint32_t expected_pages = (mode == SIM_WRITE_OK_FULL) ? (0x3e000u / 256u) : 3u;
-    if (mode == SIM_WRITE_CARRIED || stock)
-        expected_pages = 281;
+    SAMPLE_WHEN(mode == SIM_WRITE_CARRIED || stock, expected_pages, 281);
     if (mode == SIM_STOCK_PRECHECK_TIMEOUT) {
         expect_load_address(fd, seq, 0, 0);
         expect_request(fd, (uint8_t)(seq + 1), (uint8_t[]){ 0x14, 1, 0, 0x20 }, 4);
@@ -631,8 +617,7 @@ static void simulate_bootloader(int fd, sim_mode_t mode, int reset_read_fd,
 
     for (uint32_t page = 0; page < expected_pages; ++page) {
         uint32_t byte_addr = page * 256u;
-        uint32_t word = byte_addr / 2u;
-        expect_load_address(fd, seq, word, 0);
+        expect_load_address(fd, seq, byte_addr / 2u, 0);
         ++seq;
 
         uint8_t got_seq = 0;
@@ -686,15 +671,12 @@ static void simulate_bootloader(int fd, sim_mode_t mode, int reset_read_fd,
         EXPECT_RANGE(size_t, i, 71816, expected_pages * 256, flash[i] == (stock ? 0x00 : 0xff));
         assert(flash[expected_pages * 256] == 0xaa);
     } else if (mode == SIM_WRITE_OK_FULL) {
-        assert(flash[0x00000] == 0xff);
-        assert(flash[0x00001] == 0xaa);
-        assert(flash[0x00004] == 0x00);
-        assert(flash[0x00005] == 0xff);
-        assert(flash[0x00100] == 0x42);
-        assert(flash[0x001ff] == 0xf0);
-        assert(flash[0x01020] == 0x55);
-        assert(flash[0x20001] == 0x56);
-        assert(flash[0x3dfff] == 0x79);
+        FOR_FIXTURE_ROWS(i, samples, (static const struct { size_t address; uint8_t value; }),
+            {0x00000, 0xff}, {0x00001, 0xaa}, {0x00004, 0x00}, {0x00005, 0xff},
+            {0x00100, 0x42}, {0x001ff, 0xf0}, {0x01020, 0x55}, {0x20001, 0x56}, {0x3dfff, 0x79}
+        )
+            FAIL_FIXTURE_IF(flash[samples[i].address] != samples[i].value,
+                            "wrong flash byte at %#zx, expected %#x\n", samples[i].address, (unsigned)samples[i].value);
     } else {
         assert(flash[0] == 0x11 && flash[1] == 0x22 && flash[2] == 0x33 && flash[3] == 0x44);
         assert(flash[4] == 0xff);
@@ -710,8 +692,7 @@ static void simulate_bootloader(int fd, sim_mode_t mode, int reset_read_fd,
         int64_t high = read_reset_level(reset_read_fd, '1');
         int64_t released = read_reset_level(reset_read_fd, '0');
         assert(released - high >= 15 && released - high <= 1000);
-        seq = 1;
-        EXPECT_AFTER(expect_sign_on(fd, &seq, "AVRISP_2", false), clock_ms(CLOCK_REALTIME) - released >= 135);
+        EXPECT_INPUT(seq, 1, expect_sign_on(fd, &seq, "AVRISP_2", false), clock_ms(CLOCK_REALTIME) - released >= 135);
         expect_enter_progmode(fd, &seq);
         expect_signature_reads(fd, &seq, mode == SIM_STOCK_SECOND_IDENTITY ?
                                PEER_WRONG_MODEL : PEER_MATCH);
@@ -742,8 +723,7 @@ static void collect_child(pid_t child, int output_fd, const char *expected, int 
             break;
         got += (size_t)n;
     }
-    diagnostic[got] = '\0';
-    assert(close(output_fd) == 0);
+    DRIVE_VALUE(diagnostic[got], '\0', assert(close(output_fd) == 0));
 
     FIXTURE_RESULT(int status, 0, waitpid(child, &status, 0) == child);
     int code = WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
@@ -849,12 +829,10 @@ enum cache_source { NO_CACHE, CACHE_FILE, CACHE_READ_ONLY, CACHE_PIPE };
 static void connect_reset(const int reset_pipe[2], enum reset_source mode)
 {
     if (mode == RESET_LINE || mode == RESET_PIPE) {
-        close(reset_pipe[0]);
-        move_fd(reset_pipe[1], reset_input);
+        AFTER_OK(close(reset_pipe[0]), move_fd(reset_pipe[1], reset_input));
     } else if (mode == RESET_READ_ONLY) {
         /* Read-only fd 4 is intentionally invalid for reset output. */
-        close(reset_pipe[1]);
-        move_fd(reset_pipe[0], reset_input);
+        AFTER_OK(close(reset_pipe[1]), move_fd(reset_pipe[0], reset_input));
     } else {
         close(reset_input);
     }
@@ -886,14 +864,12 @@ static pid_t start_socket(socket_fds_t *fds, const char *binary, const char *con
 {
     EXPECT_WHEN(cache_mode == CACHE_PIPE, pipe(fds->receipt) == 0);
     FIXTURE_CHILD(child) {
-        close(fds->peer[0]);
-        close(fds->output[0]);
+        CLOSE_FIXTURE_FDS(fds->peer[0], fds->output[0]);
         connect_verifier(fds->peer[1], fds->output[1], image);
         connect_reset(fds->reset, fds->reset_mode);
         if (cache_mode == CACHE_PIPE) {
             /* Non-regular writable pipe on fd 5 (invalid). */
-            close(fds->receipt[0]);
-            move_fd(fds->receipt[1], cache_input);
+            AFTER_OK(close(fds->receipt[0]), move_fd(fds->receipt[1], cache_input));
         } else if (cache) {
             move_fd(open(cache, cache_mode == CACHE_READ_ONLY ? O_RDONLY : O_RDWR), cache_input);
         } else {
@@ -901,8 +877,7 @@ static pid_t start_socket(socket_fds_t *fds, const char *binary, const char *con
         }
         exec_verifier(binary, args);
     }
-    close(fds->peer[1]);
-    close(fds->output[1]);
+    CLOSE_FIXTURE_FDS(fds->peer[1], fds->output[1]);
     if (cache_mode == CACHE_PIPE)
         close(fds->receipt[1]);
     return child;
@@ -1026,9 +1001,7 @@ static void run_pty_case(const pty_fixture_t *peer, const char *fail_dir_fsync,
         open_reset_line(reset_pipe);
 
     FIXTURE_CHILD(child) {
-        close(master);
-        close(output[0]);
-        close(ready_pipe[0]);
+        CLOSE_FIXTURE_FDS(master, output[0], ready_pipe[0]);
         if (peer->dir && chdir(peer->dir) != 0)
             _exit(126);
         select_fault("DENEB_TEST_FOREIGN_DIR", sim_mode == SIM_INSTALLED_FOREIGN_DIR ? "1" : NULL);
@@ -1046,8 +1019,7 @@ static void run_pty_case(const pty_fixture_t *peer, const char *fail_dir_fsync,
     }
 
     repair.verifier = child;
-    close(output[1]);
-    close(ready_pipe[1]);
+    CLOSE_FIXTURE_FDS(output[1], ready_pipe[1]);
     if (peer->reset)
         close(reset_pipe[1]);
 
@@ -1061,8 +1033,7 @@ static void run_pty_case(const pty_fixture_t *peer, const char *fail_dir_fsync,
         simulate_bootloader(master, sim_mode, peer->reset ? reset_pipe[0] : -1,
                             peer->image, sim_mode >= SIM_INSTALLED_VERIFY ? peer->dir : peer->cache);
         if (sim_mode == SIM_PTY_DISCONNECT) {
-            assert(close(master) == 0);
-            master = -1;
+            AFTER_OK(close(master), master = -1);
         }
     }
 
@@ -1080,8 +1051,7 @@ static void run_pty_case(const pty_fixture_t *peer, const char *fail_dir_fsync,
             tio.c_ispeed == 250000 && tio.c_ospeed == 250000,
             tio.c_ispeed == 9600 && tio.c_ospeed == 19200 && (tio.c_lflag & ECHOK));
         /* Every session configured the port, so none may leave it echoing. */
-        assert(!expect_session || !(tio.c_lflag & (ECHO | ECHONL)));
-        assert(close(slave_check) == 0);
+        FINISH_HANDLE(slave_check, !expect_session || !(tio.c_lflag & (ECHO | ECHONL)));
     }
 
     if (peer->reset) {
@@ -1103,8 +1073,7 @@ static void run_pty_case(const pty_fixture_t *peer, const char *fail_dir_fsync,
 
 static void expect_busy_pty(pty_fixture_t peer, sim_mode_t mode)
 {
-    peer.busy = true;
-    run_pty_case(&peer, NULL, mode, "Controller serial device is busy\n", 11);
+    DRIVE_VALUE(peer.busy, true, run_pty_case(&peer, NULL, mode, "Controller serial device is busy\n", 11));
 }
 
 static void write_image(const char *path, const char *image, size_t size)
@@ -1140,9 +1109,7 @@ static void check_verifier_lock(const char *binary, const char *image_path, cons
     int output[2], ready[2];
     EXPECT_RESULT(pipe(output), 0, pipe2(ready, O_CLOEXEC) == 0);
     FIXTURE_CHILD(owner) {
-        close(master);
-        close(output[0]);
-        close(ready[0]);
+        CLOSE_FIXTURE_FDS(master, output[0], ready[0]);
         int slave = reset_dir ? open(slave_name, O_RDWR | O_NOCTTY) : shared_slave;
         connect_verifier(slave, output[1], image_path);
         if (reset_dir)
@@ -1150,8 +1117,7 @@ static void check_verifier_lock(const char *binary, const char *image_path, cons
         const char *reset_args[] = { "--reset", NULL };
         exec_verifier(binary, reset_dir ? reset_args : NULL);
     }
-    close(output[1]);
-    close(ready[1]);
+    CLOSE_FIXTURE_FDS(output[1], ready[1]);
     if (reset_dir)
         close(rfd);
     expect_eof_and_close(ready[0]);
@@ -1162,14 +1128,11 @@ static void check_verifier_lock(const char *binary, const char *image_path, cons
     if (!reset_dir) {
         FIXTURE_PIPE(other);
         FIXTURE_CHILD(contender) {
-            close(master);
-            close(output[0]);
-            close(other[0]);
+            CLOSE_FIXTURE_FDS(master, output[0], other[0]);
             connect_verifier(shared_slave, other[1], image_path);
             exec_verifier(binary, NULL);
         }
-        close(other[1]);
-        collect_child(contender, other[0], "Controller serial device is busy\n", 11, true);
+        AFTER_OK(close(other[1]), collect_child(contender, other[0], "Controller serial device is busy\n", 11, true));
     }
 
     /* The owner's lock and STK500v2 session must both remain intact. */
@@ -1193,8 +1156,7 @@ static void check_verifier_lock(const char *binary, const char *image_path, cons
         /* Termios2 must be restored on shared_slave after the verifier exits. */
         struct termios2 tio;
         EXPECT_RESULT(ioctl(shared_slave, TCGETS2, &tio), 0, tio.c_ispeed == 9600 && tio.c_ospeed == 19200);
-        assert((tio.c_lflag & (ECHO | ECHONL | ECHOK)) == ECHOK);
-        assert(close(shared_slave) == 0);
+        FINISH_HANDLE(shared_slave, (tio.c_lflag & (ECHO | ECHONL | ECHOK)) == ECHOK);
     }
     assert(close(master) == 0);
 }
@@ -1240,18 +1202,14 @@ static void installed_receipt_tests(const char *binary, const char *hex, const c
     assert(fstatat(root, "receipt-dir/saved", &st, AT_SYMLINK_NOFOLLOW) == 0 && st.st_size == 4);
     assert(unlinkat(root, "receipt-dir/saved", 0) == 0 && unlink(path) == 0);
     /* What cannot be removed stops the check before the reset. */
-    assert(mkdirat(root, stage, 0700) == 0);
-    run_pty_case(&installed, NULL, SIM_INSTALLED_PREFLIGHT, refused, 14);
+    AFTER_OK(mkdirat(root, stage, 0700), run_pty_case(&installed, NULL, SIM_INSTALLED_PREFLIGHT, refused, 14));
     assert(unlinkat(root, stage, AT_REMOVEDIR) == 0);
     run_pty_case(&installed, NULL, SIM_INSTALLED_STAGE_RACE, exists, 17);
     EXPECT_RESULT(unlinkat(root, stage, 0), 0, fixture_missing(path));
-    assert(symlink("missing", path) == 0);
-    run_pty_case(&installed, NULL, SIM_INSTALLED_PREFLIGHT, exists, 17);
-    assert(lstat(path, &st) == 0 && S_ISLNK(st.st_mode));
-    assert(unlink(path) == 0);
+    AFTER_OK(symlink("missing", path), run_pty_case(&installed, NULL, SIM_INSTALLED_PREFLIGHT, exists, 17));
+    CHECK_AND_UNLINK(path, lstat(path, &st) == 0 && S_ISLNK(st.st_mode));
     run_pty_case(&installed, NULL, SIM_INSTALLED_RACE, exists, 17);
-    assert(lstat(path, &st) == 0 && S_ISLNK(st.st_mode));
-    assert(unlink(path) == 0);
+    CHECK_AND_UNLINK(path, lstat(path, &st) == 0 && S_ISLNK(st.st_mode));
     EXPECT_AFTER(run_pty_case(&installed, "file", SIM_INSTALLED_VERIFY, refused, 14), fixture_missing(path));
     assert(fstatat(root, stage, &st, AT_SYMLINK_NOFOLLOW) < 0 && errno == ENOENT);
 
@@ -1291,14 +1249,12 @@ static void installed_receipt_tests(const char *binary, const char *hex, const c
                  "Controller receipt published but directory sync failed\n", 16);
     expect_receipt(hex, path, hash, DENEB_MOTION_FW_CACHE_MATCH);
     run_pty_case(&installed, NULL, SIM_INSTALLED_PREFLIGHT, exists, 17);
-    assert(unlink(path) == 0);
-    run_pty_case(&installed, NULL, SIM_INSTALLED_VERIFY, readback_ok, 0);
+    AFTER_OK(unlink(path), run_pty_case(&installed, NULL, SIM_INSTALLED_VERIFY, readback_ok, 0));
     assert(stat(path, &st) == 0 && (st.st_mode & 0777) == 0600 && st.st_size == 65);
     expect_receipt(hex, path, hash, DENEB_MOTION_FW_CACHE_MATCH);
     write_image(path, "old", 3);
     run_pty_case(&installed, NULL, SIM_INSTALLED_PREFLIGHT, exists, 17);
-    assert(stat(path, &st) == 0 && st.st_size == 3);
-    assert(unlink(path) == 0);
+    CHECK_AND_UNLINK(path, stat(path, &st) == 0 && st.st_size == 3);
     EXPECT_RESULT(unlinkat(root, "receipt-dir", AT_REMOVEDIR), 0, close(root) == 0);
     assert(rmdir(dir) == 0);
 }
@@ -1310,8 +1266,7 @@ static void run_repair(const char *binary, const char *operation, const char *he
     const char *args[] = { operation, NULL };
     repair.fault = fault;
     repair.resets = repair.programs = repair.reads = repair.leaves = 0;
-    repair.held = false;
-    repair.longest_hold = 0;
+    SAMPLE_FIELDS(repair, held, false, longest_hold, 0);
     run_pty_case(&(pty_fixture_t){binary, args, hex, dir, .reset = true}, fsync_fault,
                  SIM_REPAIR, expected, exit_code);
     /* Firmware that failed the check never runs: the controller stays in
@@ -1340,8 +1295,7 @@ static void installed_repair_tests(const char *writer, const char *plain,
     run_socket_session(writer, seed, hex, NULL, SIM_WRITE_CARRIED, program_ok, 0);
     static uint8_t carried[REPAIR_BYTES], other[sizeof(flash)];
     memcpy(carried, flash, 71816);  /* The rest is the zero tail. */
-    for (size_t i = 0; i < sizeof(other); ++i)
-        other[i] = (uint8_t)(i * 7 + i / 256);
+    RUN_TABLE(i, other, other[i] = (uint8_t)(i * 7 + i / 256));
     char *dir = fixture_dir("/tmp/deneb-repair");
     int root = open(dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     assert(root >= 0 && mkdirat(root, "receipt-dir", 0700) == 0);
@@ -1453,8 +1407,7 @@ static void installed_repair_tests(const char *writer, const char *plain,
         if (publications[i].staged >= 0) {
             assert(fstatat(root, stage, &st, AT_SYMLINK_NOFOLLOW) == 0 &&
                    st.st_size == publications[i].staged);
-            assert(fixture_missing(receipt));
-            run_repair(binary, verify, hex, dir, NULL, none, readback_ok, 0);
+            CHECK_THEN(fixture_missing(receipt), run_repair(binary, verify, hex, dir, NULL, none, readback_ok, 0));
             assert(repair.programs == 0 && count_marks(root) == 0);
         }
         assert(fstatat(root, stage, &st, AT_SYMLINK_NOFOLLOW) < 0 && errno == ENOENT);
@@ -1733,15 +1686,13 @@ int main(int argc, char **argv)
             assert(!nanosleep(&(struct timespec){.tv_nsec = 30000000L}, NULL));
         }
         if (filled) {
-            assert(queued_bytes(reader) == filled + 1);
-            drain_prefill(reader, filled);
+            CHECK_THEN(queued_bytes(reader) == filled + 1, drain_prefill(reader, filled));
         }
         uint8_t levels[2];
         EXPECT_AFTER(read_exact(reader, levels, fault == RETRY ? 2 : 1), levels[0] == '0');
         assert(!close(reader));
         if (fault == RETRY) {
-            assert(levels[1] == '1');
-            simulate_bootloader(fds.peer[0], SIM_SESSION_READ_OK, -1, image_path, NULL);
+            CHECK_THEN(levels[1] == '1', simulate_bootloader(fds.peer[0], SIM_SESSION_READ_OK, -1, image_path, NULL));
         }
         expect_eof_and_close(fds.peer[0]);
         if (fault == TIMEOUT)
@@ -1782,8 +1733,7 @@ int main(int argc, char **argv)
         run_pty_case(&retry, "0", SIM_WRITE_OK_COMPACT, program_ok, 0);
 
         /* Also cover absent parent directory (walks up to existing ancestor '.'). */
-        assert(rmdir(receipt_dir) == 0);
-        run_pty_case(&retry, "1", SIM_WRITE_CACHE_FAIL, cache_failure, 14);
+        AFTER_OK(rmdir(receipt_dir), run_pty_case(&retry, "1", SIM_WRITE_CACHE_FAIL, cache_failure, 14));
         run_pty_case(&retry, "0", SIM_WRITE_OK_COMPACT, program_ok, 0);
         assert(rmdir(probe_dir) == 0);
     }

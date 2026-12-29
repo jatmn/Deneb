@@ -34,10 +34,8 @@ static bool fail_ntp_restart;
 
 static void hold_worker(void)
 {
-    assert(!pthread_equal(pthread_self(), ui_thread));
-    assert(!pthread_mutex_lock(&worker_lock));
-    worker_waiting = true;
-    assert(!pthread_cond_signal(&worker_cond));
+    EXPECT_RESULT(pthread_equal(pthread_self(), ui_thread), 0, !pthread_mutex_lock(&worker_lock));
+    DRIVE_VALUE(worker_waiting, true, assert(!pthread_cond_signal(&worker_cond)));
     WAIT_WHILE_LOCKED(worker_lock, worker_cond, !worker_released);
     assert(!pthread_mutex_unlock(&worker_lock));
 }
@@ -55,11 +53,9 @@ net_usb_config_result_t __wrap_net_find_usb_config(const char *filename,
 net_usb_config_result_t __wrap_net_read_usb_config(const char *filename, char *text,
                                                   size_t size, size_t *length)
 {
-    assert(!pthread_equal(pthread_self(), ui_thread));
-    hold_worker();
+    CHECK_THEN(!pthread_equal(pthread_self(), ui_thread), hold_worker());
     if (worker_usb_result != NET_USB_CONFIG_FOUND) {
-        *length = 0;
-        return worker_usb_result;
+        DRIVE_VALUE(*length, 0, return worker_usb_result);
     }
 #ifdef NET_USB_IMPORT_CHILD
     /* The installed reader runs in a child: see deneb-usb-tests. */
@@ -83,8 +79,7 @@ WRAP_HOST_CALL(FILE *, popen, const char *command, const char *mode)
 
 WRAP_HOST_CALL(int, system, const char *command)
 {
-    assert(command);
-    hold_worker();
+    CHECK_THEN(command, hold_worker());
     if (!strcmp(command, "uci revert " EXPECTED_ETH))
         return __real_system(command);
     if (strstr(command, "/etc/init.d/network reload")) {
@@ -105,8 +100,7 @@ WRAP_RESPONSE(int, gethostname, (char *name, size_t size),
 
 int __wrap_sethostname(const char *name, size_t length)
 {
-    assert(!pthread_equal(pthread_self(), ui_thread));
-    assert(length == strlen(name) && length < sizeof(running_name));
+    EXPECT_RESULT(pthread_equal(pthread_self(), ui_thread), 0, length == strlen(name) && length < sizeof(running_name));
     if (fail_hostname)
         return -1;
     memcpy(running_name, name, length + 1);
@@ -154,8 +148,7 @@ STUB_RESPONSE(bool, lv_obj_has_state, (const lv_obj_t *obj, lv_state_t state),
 void lv_label_set_text(lv_obj_t *obj, const char *text)
 {
     if (obj == hostname_label) {
-        snprintf(shown_hostname, sizeof(shown_hostname), "%s", text);
-        return;
+        DRIVE_TEXT(shown_hostname, text, return);
     }
     assert(obj == status_label);
     snprintf(shown, sizeof(shown), "%s", text);
@@ -176,8 +169,7 @@ static bool uci_log_contains(const char *text, bool exact)
         if (exact ? !strcmp(line, text) : strstr(line, text) != NULL)
             found = true;
     }
-    assert(!ferror(file) && !fclose(file));
-    return found;
+    return FIXTURE_REPLY(!ferror(file) && !fclose(file), found);
 }
 
 static void expect_uci_call(const char *line)
@@ -250,21 +242,14 @@ static eth_result_t parse_eth(const char *text, eth_config_t *cfg)
     return eth_setup_parse_text(text, strlen(text), cfg);
 }
 
-static bool cleared(const void *data, size_t size)
-{
-    const unsigned char *bytes = data;
-    for (size_t i = 0; i < size; ++i)
-        if (bytes[i])
-            return false;
-    return true;
-}
-
 /* Files from the drive are untrusted. Every bound is exact: a value is
  * accepted whole or the file is refused, never shortened or split. */
 static void check_parsers(void)
 {
     wifi_config_t wifi;
     eth_config_t eth;
+    static const unsigned char empty_wifi[sizeof(wifi)] = {0};
+    static const unsigned char empty_eth[sizeof(eth)] = {0};
     char text[NET_CONFIG_MAX_FILE + 64];
 
     /* A byte order mark, CRLF endings, comments, aliases and unknown keys. */
@@ -287,7 +272,7 @@ static void check_parsers(void)
 
     /* No SSID, or only spaces. */
     FOR_EACH_TEXT(blank, "", "ssid=   \npassword=12345678\n")
-        assert(parse_wifi(blank, &wifi) == WIFI_ERR_NO_SSID && cleared(&wifi, sizeof(wifi)));
+        assert(parse_wifi(blank, &wifi) == WIFI_ERR_NO_SSID && !memcmp(&wifi, empty_wifi, sizeof(wifi)));
 
     /* Refused, and nothing from the file is kept. */
     FOR_EACH_TEXT(invalid_wifi,
@@ -311,7 +296,7 @@ static void check_parsers(void)
         "ssid=x\npassword=1234\x7f" "5678\n"
     ) {
         memset(&wifi, 0xa5, sizeof(wifi));
-        assert(parse_wifi(invalid_wifi, &wifi) == WIFI_ERR_PARSE && cleared(&wifi, sizeof(wifi)));
+        assert(parse_wifi(invalid_wifi, &wifi) == WIFI_ERR_PARSE && !memcmp(&wifi, empty_wifi, sizeof(wifi)));
     }
     /* A NUL byte ends nothing early: the whole length is checked. */
     assert(wifi_setup_parse_text("ssid=x\n\0ssid=y\n", 15, &wifi) == WIFI_ERR_PARSE);
@@ -337,7 +322,7 @@ static void check_parsers(void)
         "hostname=a b\n", "ip=192.0.2.80 \x01\n", "gateway\n"
     ) {
         memset(&eth, 0xa5, sizeof(eth));
-        assert(parse_eth(invalid_eth, &eth) == ETH_ERR_PARSE && cleared(&eth, sizeof(eth)));
+        assert(parse_eth(invalid_eth, &eth) == ETH_ERR_PARSE && !memcmp(&eth, empty_eth, sizeof(eth)));
     }
 
     /* The example files in the source tree stay importable. */
@@ -359,8 +344,7 @@ static void check_file_reads(void)
 {
     char text[NET_CONFIG_MAX_FILE + 1], big[NET_CONFIG_MAX_FILE + 2];
     size_t length;
-    memset(big, 'x', sizeof(big) - 1);
-    big[sizeof(big) - 1] = '\0';
+    FILL_RECORD(big, 'x', sizeof(big) - 1, '\0');
     put("limit.txt", big + 1);
     assert(net_read_config_file("limit.txt", text, sizeof(text), &length) == NET_USB_CONFIG_FOUND &&
            length == NET_CONFIG_MAX_FILE && !text[length]);
@@ -416,11 +400,9 @@ static void check_failed_save(void (*import)(lv_event_t *), const char *key,
     for (size_t failed = 0; failed < count + named; failed++) {
         fail_hostname = failed == count;
         if (!fail_hostname) {
-            snprintf(flag, sizeof(flag), "fail-%s", packages[failed]);
-            put(flag, "");
+            put(fixture_format(flag, "fail-%s", packages[failed]), "");
         }
-        assert(!unlink("uci-calls"));
-        run_action(import, locale_get(key));
+        AFTER_OK(unlink("uci-calls"), run_action(import, locale_get(key)));
         for (size_t i = 0; i < count; i++) {
             assert(uci_called("commit", packages[i]) == (!fail_hostname && i <= failed));
             assert(uci_called("import", packages[i]) == (!fail_hostname && i < failed));
@@ -529,8 +511,7 @@ int main(void)
     read_store("config", "network", before);
     const char edit[] = EXPECTED_ETH ".metric=7\n";
     for (int concurrent = 0; concurrent <= 1; ++concurrent) {
-        assert(!unlink("uci-calls"));
-        put(concurrent ? "concurrent" : "staged/network", edit);
+        AFTER_OK(unlink("uci-calls"), put(concurrent ? "concurrent" : "staged/network", edit));
         run_action(reset_eth_cb, "Failed to save Ethernet config");
         expect_store("network", before, edit);
         FOR_EACH_TEXT(command, "commit", "revert", "reload")
@@ -545,8 +526,7 @@ int main(void)
         "drop-" EXPECTED_ETH ".dns=",
         "fail-changes", "fail-" EXPECTED_ETH ".proto=dhcp", "fail-" EXPECTED_ETH ".hostname=", "fail-network"
     ) {
-        assert(!unlink("uci-calls"));
-        put(failure_point, "");
+        AFTER_OK(unlink("uci-calls"), put(failure_point, ""));
         run_action(reset_eth_cb, "Failed to save Ethernet config");
         expect_store("network", before, "");
         if (!strncmp(failure_point, "drop-", 5))
@@ -558,8 +538,7 @@ int main(void)
         assert(!unlink(failure_point));
     }
 
-    assert(!unlink("uci-calls"));
-    start(reset_eth_cb);
+    AFTER_OK(unlink("uci-calls"), start(reset_eth_cb));
     reset_eth_cb(NULL); /* A second tap cannot replace the pending job. */
     finish("Ethernet reset to DHCP");
     EXPECT_AFTER(read_store("config", "network", after), strstr(after, EXPECTED_ETH ".proto=dhcp\n"));
@@ -576,14 +555,12 @@ int main(void)
     put("config/network", "installed\n");
     put("eth.txt", "ip=192.0.2.81\n");
     run_action(import_eth_cb, "New Ethernet 192.0.2.81");
-    fail_network_reload = true;
-    run_action(reset_eth_cb, "Ethernet saved. Network restart failed.");
+    DRIVE_VALUE(fail_network_reload, true, run_action(reset_eth_cb, "Ethernet saved. Network restart failed."));
     EXPECT_AFTER(read_store("config", "network", after), strstr(after, EXPECTED_ETH ".proto=dhcp\n"));
     assert(!eth_setup_is_static());
     fail_network_reload = false;
 
-    assert(!unlink("uci-calls"));
-    put("eth.txt", "hostname=fixture\n");
+    AFTER_OK(unlink("uci-calls"), put("eth.txt", "hostname=fixture\n"));
     run_action(import_eth_cb, "Ethernet set to DHCP");
     FOR_EACH_TEXT(change, "2|set|" EXPECTED_ETH ".proto=dhcp\n", "2|set|" EXPECTED_ETH ".netmask=\n",
         "2|set|" EXPECTED_ETH ".gateway=\n", "2|set|" EXPECTED_ETH ".dns=\n")
@@ -606,13 +583,11 @@ int main(void)
     put("eth.txt", "hostname=fixture\n");
 
     /* A failed restart after a successful commit is not a pending import. */
-    fail_network_restart = true;
-    run_action(import_wifi_cb, "WiFi saved. Network restart failed.");
+    DRIVE_VALUE(fail_network_restart, true, run_action(import_wifi_cb, "WiFi saved. Network restart failed."));
     run_action(import_eth_cb, "Ethernet saved. Network restart failed.");
     fail_network_restart = false;
 
-    worker_usb_result = NET_USB_CONFIG_NO_FILE;
-    run_action(import_wifi_cb, "New missing Wi-Fi file");
+    DRIVE_VALUE(worker_usb_result, NET_USB_CONFIG_NO_FILE, run_action(import_wifi_cb, "New missing Wi-Fi file"));
 
     /* Every failed read shows its own message, on the touchscreen thread. */
     FOR_FIXTURE_ROWS(i, failures, (static const struct { net_usb_config_result_t result; const char *key; }),

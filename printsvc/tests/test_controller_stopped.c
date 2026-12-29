@@ -57,14 +57,11 @@ static void turn(void)
 {
     /* After its own stop it still heats when a command asks for it. */
     for (int i = 0; i < 2; ++i)
-        if (f.target[i] > 0)
-            f.current[i] = f.target[i];
+        SAMPLE_WHEN(f.target[i] > 0, f.current[i], f.target[i]);
     if (++turns == stop_turn)
         fake_halt(&f);
-    if (alone && fake_sent(&f, alone))
-        svc.last_status_probe_ms = fake_now_ms;
-    if (changes && fake_sent(&f, changes))
-        f.slack = 5;
+    SAMPLE_WHEN(alone && fake_sent(&f, alone), svc.last_status_probe_ms, fake_now_ms);
+    SAMPLE_WHEN(changes && fake_sent(&f, changes), f.slack, 5);
     fake_turn(&f, &svc, svc.material_drain_ms ? 1000 : turn_ms); /* a load takes minutes */
     said_done |= svc.status.manual_state == DENEB_MANUAL_COMPLETE;
     hot_turns += differs() && (f.target[FAKE_NOZZLE] > 0 || f.target[FAKE_BED] > 0);
@@ -76,12 +73,8 @@ static void stop_at_fault(void)
         longjmp(ended, 1);
 }
 
-#define UNTIL(condition) do { \
-    for (int turns_ = 0; stop_at_fault(), !(condition); ++turns_) { \
-        CHECK(turns_ < 5000); \
-        turn(); \
-    } \
-} while (0)
+#define UNTIL(condition) \
+    POLL_UNTIL(5000, (stop_at_fault(), (condition)), turn(), fail(__LINE__, "timeout: " #condition))
 
 static void request(const char *frame)
 {
@@ -97,8 +90,7 @@ static void start_print(void)
 {
     char frame[64];
     put(path, job);
-    snprintf(frame, sizeof(frame), "JOB<{\"file\":\"%s\"}", path);
-    request(frame);
+    request(fixture_format(frame, "JOB<{\"file\":\"%s\"}", path));
 }
 
 static void print(void)
@@ -112,8 +104,7 @@ static void material(const char *action, int target)
     char payload[160], frame[176];
     assert(!deneb_material_payload(payload, sizeof(payload), action, target,
                                    (int)svc.status.head_t_set, deneb_manual_request_now()));
-    snprintf(frame, sizeof(frame), "MACRO<%s", payload);
-    request(frame);
+    request(fixture_format(frame, "MACRO<%s", payload));
     UNTIL(svc.status.manual_state != DENEB_MANUAL_RUNNING && !svc.pause_position_probe_pending);
     for (int i = 0; i < 100; ++i) /* a fresh temperature */
         turn();
@@ -160,10 +151,8 @@ static void by_hand(const char *frame)
     request(frame);
     uint64_t id = svc.status.manual_id;
     CHECK(svc.status.manual_state == DENEB_MANUAL_RUNNING);
-    for (int i = 0; svc.status.manual_state == DENEB_MANUAL_RUNNING; ++i) {
-        CHECK(i < 5000);
-        turn();
-    }
+    POLL_UNTIL(5000, svc.status.manual_state != DENEB_MANUAL_RUNNING, turn(),
+               fail(__LINE__, "manual work still running after 5000 turns"));
     CHECK(svc.status.manual_id == id);
     CHECK(svc.status.manual_state == (svc.status.state == DENEB_PRINT_STATE_ERROR ?
                                           DENEB_MANUAL_ERROR : DENEB_MANUAL_COMPLETE));
@@ -264,8 +253,7 @@ static void test_stopped_before(void)
             for (idle = 0; idle < 8; ++idle) {
                 start(work);
                 fake_halt(&f);
-                f.late = late;
-                CHECK(!run_to_end(work) && !said_done);
+                DRIVE_VALUE(f.late, late, CHECK(!run_to_end(work) && !said_done));
                 check_noticed();
                 CHECK(!fake_sent(&f, "G0 X20 Y20 Z0.3 F9000")); /* the first move of the job */
                 /* A print does not heat. Material heats until the second of two regular
@@ -297,8 +285,7 @@ static void test_stops_and_reports(void)
         /* The controller stops in any turn of the work. */
         unsigned found = 0;
         for (int when = 1; when <= all; when += 1 + all / 150) {
-            idle = when % 17;
-            start(work);
+            DRIVE_VALUE(idle, when % 17, start(work));
             f.travel = when % 3 * 30;
             alone = work < PRINTS && when % 2 ? last_line : NULL;
             stop_turn = when;
@@ -320,8 +307,7 @@ static void test_stops_and_reports(void)
             for (unsigned some = 1; some <= 4 && work != 1 && work != 2; some += 3) {
                 start(work);
                 f.lose_report = first;
-                f.lose_reports = some;
-                CHECK(run_to_end(work) && f.count == count && arrived(end));
+                DRIVE_VALUE(f.lose_reports, some, CHECK(run_to_end(work) && f.count == count && arrived(end)));
                 fake_stop(&f, &svc);
             }
         }
@@ -330,8 +316,7 @@ static void test_stops_and_reports(void)
             if (stopped)
                 fake_halt(&f);
             f.lose_report = 1;
-            f.lose_reports = -1U;
-            CHECK(!run_to_end(work) && !noticed() && !said_done);
+            DRIVE_VALUE(f.lose_reports, -1U, CHECK(!run_to_end(work) && !noticed() && !said_done));
             CHECK(svc.status.fault && svc.status.error.code == DENEB_ERROR_SERIAL);
             CHECK(turns < 4000);
             fake_stop(&f, &svc);
@@ -340,8 +325,7 @@ static void test_stops_and_reports(void)
         /* One wrong report between correct ones must be harmless. */
         for (unsigned bad = 1; bad <= reports; bad += 1 + reports / 100) {
             start(work);
-            f.bad_report = bad;
-            CHECK(run_to_end(work));
+            DRIVE_VALUE(f.bad_report, bad, CHECK(run_to_end(work)));
             CHECK(f.count == count && !memcmp(want, f.log, count * sizeof(want[0])));
             fake_stop(&f, &svc);
         }
@@ -355,8 +339,7 @@ static void test_stops_in_a_pause(void)
     for (int kind = 0; kind < KINDS * 8; ++kind) {
         static volatile bool went_on; /* the service said that it had done it */
         went_on = false;
-        turn_ms = 5 + kind / KINDS * 10;
-        start(1);
+        DRIVE_VALUE(turn_ms, 5 + kind / KINDS * 10, start(1));
         if (!setjmp(ended)) {
             pause_print(kind % KINDS == PAUSE);
             if (kind % KINDS != PAUSE) {
@@ -395,8 +378,7 @@ static void test_stops_in_the_finish(void)
                 UNTIL(fake_sent(&f, "G28 X Y"));
                 fake_halt(&f);
                 f.lose_report = f.reports + (unsigned)lost;
-                f.lose_reports = lost > 0;
-                UNTIL(fake_sent(&f, "M84"));
+                DRIVE_VALUE(f.lose_reports, lost > 0, UNTIL(fake_sent(&f, "M84")));
                 before = f.reports;
                 UNTIL(svc.status.state == DENEB_PRINT_STATE_COMPLETE);
             }
@@ -425,8 +407,7 @@ static void test_damaged_reports(void)
     }
     /* A command that moves no axis does not wait for one. */
     start(MOVE);
-    f.lose_report = 1;
-    f.lose_reports = -1U;
+    SAMPLE_FIELDS(f, lose_report, 1, lose_reports, -1U);
     CHECK(!setjmp(ended));
     by_hand("GCODE<[\"G90\"]");
     fake_stop(&f, &svc);
@@ -444,8 +425,7 @@ static void test_short_moves(void)
         by_hand("GCODE<[\"G28 X\"]");
         by_hand("GCODE<[\"G91\",\"G1 X0.3\",\"G90\"]");
         CHECK(said_done);
-        said_done = false;
-        by_hand("GCODE<[\"G91\",\"G1 X0.3\",\"G90\"]");
+        DRIVE_VALUE(said_done, false, by_hand("GCODE<[\"G91\",\"G1 X0.3\",\"G90\"]"));
     }
     CHECK(!said_done);
     check_noticed();
@@ -477,12 +457,10 @@ static void test_no_false_alarm(void)
         for (int n = 0; n < 9; ++n) {
             snprintf(lines, sizeof(lines), "%s%s%s%s", jobs[i].before, wait, jobs[i].after, wait);
             job = lines;
-            idle = n;
-            start(0);
+            DRIVE_VALUE(idle, n, start(0));
             changes = jobs[i].changes;
             f.slack = (n / 3 - 1) * 0.0625;
-            f.travel = travel[n % 3];
-            CHECK(run_to_end(0));
+            DRIVE_VALUE(f.travel, travel[n % 3], CHECK(run_to_end(0)));
             CHECK(!changes || run_to_end(MOVE)); /* nothing can be told, so as usual */
             /* The next job does not take M501 back. */
             job = usual_job;
@@ -495,8 +473,7 @@ static void test_no_false_alarm(void)
         /* Zero travel and on-time reports are the reference above. */
         for (int n = 1; n < 4; ++n) {
             start(work);
-            f.no_count = n == 3;
-            f.travel = travel[n % 3];
+            SAMPLE_FIELDS(f, no_count, n == 3, travel, travel[n % 3]);
             f.late = n == 1 ? 200 : 0;
             CHECK(run_to_end(work) == (n < 3) && !noticed());
             fake_stop(&f, &svc);
@@ -515,8 +492,7 @@ static void test_no_false_alarm(void)
         }
         start(HOME);
         fake_halt(&f);
-        f.cut_report = cut;
-        CHECK(!run_to_end(HOME) && !said_done);
+        DRIVE_VALUE(f.cut_report, cut, CHECK(!run_to_end(HOME) && !said_done));
         fake_stop(&f, &svc);
     }
 }
@@ -531,8 +507,7 @@ static void test_works_again(void)
     fake_restart(&f);
     RUN_STEPS(200, turn());
     svc.status.fault = 0;
-    svc.status.state = DENEB_PRINT_STATE_IDLE;
-    CHECK(run_to_end(MOVE) && run_to_end(0));
+    DRIVE_VALUE(svc.status.state, DENEB_PRINT_STATE_IDLE, CHECK(run_to_end(MOVE) && run_to_end(0)));
     fake_stop(&f, &svc);
 }
 

@@ -31,7 +31,7 @@ void deneb_printer_identity_hostname(char *out, size_t size)
 
 void deneb_printer_identity_friendly_name(char *out, size_t size)
 {
-    ++lookups;
+    lookups++;
     snprintf(out, size, "%s", friendly ? friendly : hostname);
 }
 
@@ -53,8 +53,7 @@ int main(void)
 {
     char *dir = fixture_workdir("./home");
     start_framebuffer();
-    assert(!locale_init("en"));
-    open_test_screen(&screen_home);
+    AFTER_OK(locale_init("en"), open_test_screen(&screen_home));
     EXPECT_AFTER(expect_link(false), label_reads(printer, "deneb") && lookups == 1);
     EXPECT_CLICK(lv_obj_get_parent(printer), showing("settings.network"));
     EXPECT_SCREEN(INPUT_STEP(hostname, "new-host", frame()), lookups == 1); /* Covered menus do no work. */
@@ -65,33 +64,25 @@ int main(void)
     EXPECT_SCREEN(frame(), label_reads(printer, friendly) && lookups == 3);
 
     int report = open(DF_STATUS_FILE, O_WRONLY | O_CREAT, 0600);
-    assert(report >= 0 && dprintf(report, "state=connected\n") > 0);
-    expect_link(false); /* A stale report is insufficient. */
-    assert(!flock(report, LOCK_EX | LOCK_NB));
-    expect_link(true);
-    assert(!fchmod(report, 0666));
-    expect_link(false);
-    assert(!fchmod(report, 0600));
-    expect_link(true);
+    CHECK_THEN(report >= 0 && dprintf(report, "state=connected\n") > 0, expect_link(false)); /* A stale report is insufficient. */
+    AFTER_OK(flock(report, LOCK_EX | LOCK_NB), expect_link(true));
+    AFTER_OK(fchmod(report, 0666), expect_link(false));
+    AFTER_OK(fchmod(report, 0600), expect_link(true));
     EXPECT_CLICK(lv_obj_get_parent(cloud), showing("settings.digital_factory"));
-    assert(!close(report));
-    screen_mgr_pop();
+    AFTER_OK(close(report), screen_mgr_pop());
     expect_link(false);
 
     report = open(DF_STATUS_FILE, O_WRONLY | O_TRUNC);
     assert(report >= 0 && dprintf(report, "state=enter_pin pin=4321\n") > 0);
-    assert(!flock(report, LOCK_EX | LOCK_NB));
-    expect_link(false);
+    AFTER_OK(flock(report, LOCK_EX | LOCK_NB), expect_link(false));
     assert(!close(report) && !unlink(DF_STATUS_FILE));
-    assert(!symlink(DENEB_PRINTER_NAME_CONFIG, DF_STATUS_FILE));
-    expect_link(false);
+    AFTER_OK(symlink(DENEB_PRINTER_NAME_CONFIG, DF_STATUS_FILE), expect_link(false));
     EXPECT_RESULT(unlink(DF_STATUS_FILE), 0, !mkfifo(DF_STATUS_FILE, 0600));
     expect_link(false);
     assert(!unlink(DF_STATUS_FILE) && lookups == 3);
 
     friendly = "A very long printer name that must not overlap Digital Factory";
-    assert(!unlink(DENEB_PRINTER_NAME_CONFIG));
-    frame();
+    AFTER_OK(unlink(DENEB_PRINTER_NAME_CONFIG), frame());
     lv_area_t left = widget_bounds(printer);
     FIXTURE_RESULT(lv_area_t right, widget_bounds(cloud), left.x1 >= 0 && left.x2 < right.x1 && right.x2 < 320);
     assert(left.y1 >= 52 && left.y2 < 76);
@@ -125,6 +116,5 @@ int main(void)
 
     fb_driver_deinit();
     lv_deinit();
-    assert(!chdir("..") && !rmdir(dir));
-    return 0;
+    return finish_workdir("..", dir, NULL);
 }

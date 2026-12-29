@@ -20,8 +20,7 @@ ssize_t test_sendto(int fd, const void *buf, size_t len, int flags,
     const char *line = buf;
     assert(flags == 0 && len == 20 + (size_t)length && !memcmp(line, "<28>", 4) && line[19] == ' ');
     assert(!memcmp(line + 20, message, (size_t)length));
-    assert(write(notified[1], "!", 1) == 1);
-    return (ssize_t)len;
+    return FIXTURE_REPLY(write(notified[1], "!", 1) == 1, (ssize_t)len);
 }
 
 int main(void)
@@ -50,10 +49,8 @@ int main(void)
     EXPECT_AFTER(report_stall(now + 60000), poll(&event, 1, 0) == 0);
 
     /* Block the main thread until the real observer reports the stall. */
-    now = monotonic_ms();
-    EXPECT_AFTER(ui_watchdog_start(), poll(&event, 1, 10000) == 1);
-    assert(monotonic_ms() - now >= 3000);
-    ui_watchdog_expect(monotonic_ms());
+    EXPECT_INPUT(now, monotonic_ms(), ui_watchdog_start(), poll(&event, 1, 10000) == 1);
+    CHECK_THEN(monotonic_ms() - now >= 3000, ui_watchdog_expect(monotonic_ms()));
     EXPECT_AFTER(ui_watchdog_stop(), wake == -1);
     FIXTURE_OUTPUT(char buf[2], read(notified[0], buf, sizeof(buf)) == 1);
     close_fixture_pair(notified);

@@ -28,11 +28,8 @@ int backend_zmq_send_command(const char *cmd, const char *args)
 STUB_RESPONSE(int, deneb_status_state_has_abort_context,
     (const deneb_backend_status_state_t *s STUB_UNUSED, int inflight STUB_UNUSED),
     aborting)
-void api_http_set_body_str(http_response_t *resp STUB_UNUSED, const char *str)
-{
-    assert(strlen(str) < sizeof(data));
-    strcpy(data, str);
-}
+STUB_CALLBACK(api_http_set_body_str, (http_response_t *resp STUB_UNUSED, const char *str),
+    strlen(str) < sizeof(data), strcpy(data, str))
 
 bool deneb_sd_format_supported(void) { return supported; }
 
@@ -69,9 +66,8 @@ static int send(bool https, const char *method, const char *body)
 {
     http_request_t req = {.image_https = https, .content_type = "text/plain"};
     http_response_t resp = {.status_code = 200};
-    strcpy(req.method, method);
-    strcpy(req.body, body);
-    req.body_len = (int)strlen(body);
+    fixture_format(req.method, "%s", method);
+    req.body_len = (int)strlen(fixture_format(req.body, "%s", body));
     data[0] = 0;
     if (!strcmp(method, "POST"))
         api_admin_format_post(&req, &resp);
@@ -147,8 +143,7 @@ int main(void)
     FIXTURE_RESULT(int before, offers, send(true, "POST", "prepare") == 409 && offers == before);
     supported = true;
     EXPECT_AFTER(next_offer = 0, send(true, "POST", "prepare") == 409); /* no eligible card */
-    next_offer = 7;
-    prepare(confirm);
+    DRIVE_VALUE(next_offer, 7, prepare(confirm));
     int upload = deneb_background_action_share(LOCK);
     assert(upload >= 0 && send(true, "PUT", confirm) == 409 && outcome("rejected") && !formats);
     EXPECT_RESULT(close(upload), 0, send(true, "PUT", confirm) == 409 && !formats);
@@ -174,9 +169,8 @@ int main(void)
     {
         http_request_t req = {.image_https = true, .content_type = "text/plain", .method = "PUT"};
         http_response_t resp = {.status_code = 200};
-        strcpy(req.body, confirm);
-        req.body_len = 32;
-        api_admin_format_put(&req, &resp);
+        fixture_format(req.body, "%s", confirm);
+        DRIVE_VALUE(req.body_len, 32, api_admin_format_put(&req, &resp));
         assert(resp.admin_action == ADMIN_FORMAT && deneb_background_action_running(LOCK));
         api_admin_abandon(&resp);
         assert(!deneb_background_action_running(LOCK) && format.lock < 0 && !format.confirmed);
@@ -192,6 +186,5 @@ int main(void)
     /* A failed format reports failure, not success. */
     result = DENEB_SD_NO_VOLUME;
     EXPECT_AFTER(prepare(confirm), send(true, "PUT", confirm) == 503 && formats == 2 && held == 2);
-    assert(!unlink(LOCK) && !chdir("..") && !rmdir(root));
-    return 0;
+    return finish_workdir("..", root, LOCK);
 }

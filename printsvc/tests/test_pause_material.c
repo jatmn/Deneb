@@ -27,8 +27,7 @@ static void turn(long long ms)
     double aim = f.target[0] > 0 ? f.target[0] : 24, step = f.target[0] > 0 ? ms * 0.1 : ms * 0.002;
     if (!broken)
         f.current[0] = f.current[0] < aim ? fmin(f.current[0] + step, aim) : fmax(f.current[0] - step, aim);
-    if (f.target[1] > 0)
-        f.current[1] = f.target[1];
+    SAMPLE_WHEN(f.target[1] > 0, f.current[1], f.target[1]);
     /* Filament moves only in front of the lowered plate. */
     EXPECT_WHEN(changing && f.fed != fed, f.at[FAKE_X] == 105 && f.at[FAKE_Y] == 0 && f.at[FAKE_Z] == 205);
     /* The record of the print follows these, and stays as long as they do. */
@@ -38,13 +37,11 @@ static void turn(long long ms)
                !strcmp(svc.status.file, path));
 }
 
-#define RUN_UNTIL(condition, ms) do { \
-    for (int turns_ = 0; !(condition); turn(ms)) { \
-        FAIL_FIXTURE_IF(++turns_ > 9000, "state %d, stage %d, last \"%s\", %s\n", \
-                        (int)svc.status.state, (int)svc.park.stage, \
-                        f.count ? f.log[f.count - 1] : "", svc.status.error.detail); \
-    } \
-} while (0)
+#define RUN_UNTIL(condition, ms) \
+    POLL_UNTIL(9000, condition, turn(ms), \
+        fprintf(stderr, "line %d waiting for %s: state %d, stage %d, last \"%s\", %s\n", \
+                __LINE__, #condition, (int)svc.status.state, (int)svc.park.stage, \
+                f.count ? f.log[f.count - 1] : "", svc.status.error.detail))
 
 /* The touchscreen records a load or an unload before it asks for one. */
 static void record_change(void)
@@ -86,15 +83,13 @@ static void print(const char *job)
 /* The next job, after somebody has cleared the plate */
 static void print_next(const char *job)
 {
-    assert(deneb_plate_clear(&svc, svc.status.plate_id));
-    print(job);
+    CHECK_THEN(deneb_plate_clear(&svc, svc.status.plate_id), print(job));
 }
 
 static void start(const char *job)
 {
     fake_start(&f, &svc);
-    assert(!mkdir(settings, 0700) && deneb_plate_restore(&svc, settings));
-    print(job);
+    CHECK_THEN(!mkdir(settings, 0700) && deneb_plate_restore(&svc, settings), print(job));
 }
 
 static void end(void)
@@ -266,8 +261,7 @@ static void change(change_t kind)
         } else {
             EXPECT_AFTER(RUN_UNTIL(f.fed == fed + 180, 50), reported("\"needsLoad\":true"));
         }
-        tip = f.fed;
-        EXPECT_AFTER(RUN_UNTIL(svc.park.stage == DENEB_PARK_CLOSING, 500), !reported("needsLoad"));
+        EXPECT_INPUT(tip, f.fed, RUN_UNTIL(svc.park.stage == DENEB_PARK_CLOSING, 500), !reported("needsLoad"));
         no_resume("material change in progress", DENEB_COMMAND_CHANGING);
         EXPECT_AFTER(RUN_UNTIL(idle_change(), 500), svc.status.manual_state == DENEB_MANUAL_COMPLETE);
     }
@@ -359,8 +353,7 @@ static void test_refused(void)
     EXPECT_UNSENT(action("set", 205), "target below the one of the print");
     no_resume("material change in progress", DENEB_COMMAND_CHANGING);
     assert(!submit("PAUSE<{}") && svc.park.stage == DENEB_PARK_CHANGING);
-    assert(!action("set", 0));
-    no_resume("material change in progress", DENEB_COMMAND_CHANGING);
+    AFTER_OK(action("set", 0), no_resume("material change in progress", DENEB_COMMAND_CHANGING));
     RUN_UNTIL(idle_change(), 50);
     check_ended();
     resume();
@@ -427,8 +420,7 @@ static void complete(void)
         held_back("no material loaded", DENEB_COMMAND_CHANGING);
         change(RUN_OUT);
     }
-    assert(!reported("needsLoad"));
-    same(held(), before);
+    CHECK_THEN(!reported("needsLoad"), same(held(), before));
     finish_and_compare(false);
 }
 
@@ -477,8 +469,7 @@ static void test_stopped(void)
         EXPECT_FLAG(!svc.job_active && !svc.gcode_queue_active && !svc.status.fault, true,
             svc.status.manual_state == (moment == WAITING ? DENEB_MANUAL_COMPLETE : DENEB_MANUAL_CANCELLED));
         assert(!f.target[0] && !f.target[1] && !reported("changeTarget"));
-        assert(fake_find(&f, from, "M401") < f.count);
-        no_resume("no active print", -1);
+        CHECK_THEN(fake_find(&f, from, "M401") < f.count, no_resume("no active print", -1));
         EXPECT_UNSENT(action("set", 215), "build plate not confirmed clear");
         end();
     }
@@ -523,21 +514,17 @@ static void test_link_lost(void)
         reach(moment);
         replace_fixture_fd(open("/dev/null", O_WRONLY), svc.serial.fd);
         for (int i = 0; i < 2; ++i) {
-            fake_now_ms += 50;
-            (void)deneb_print_service_poll_motion(&svc);
+            AFTER_DELAY(fake_now_ms, 50, (void)deneb_print_service_poll_motion(&svc));
             (void)deneb_print_service_poll_job(&svc);
         }
         assert(svc.status.state == DENEB_PRINT_STATE_ERROR && !svc.job_active);
-        assert(svc.status.manual_state != DENEB_MANUAL_RUNNING);
-        end();
+        CHECK_THEN(svc.status.manual_state != DENEB_MANUAL_RUNNING, end());
 
         reach(moment);
         double fed = f.fed;
-        f.lost = UINT_MAX;
-        wait_minutes(32); /* the heat limit finds it at the latest */
+        DRIVE_VALUE(f.lost, UINT_MAX, wait_minutes(32)); /* the heat limit finds it at the latest */
         assert(svc.status.state == DENEB_PRINT_STATE_ERROR && !svc.job_active && f.fed == fed);
-        assert(svc.status.manual_state != DENEB_MANUAL_RUNNING);
-        end();
+        CHECK_THEN(svc.status.manual_state != DENEB_MANUAL_RUNNING, end());
     }
 }
 
@@ -550,8 +537,7 @@ static void test_no_replay(void)
     EXPECT_AFTER(f.lost = 1, !action("load", 230));
     RUN_UNTIL(!f.lost, 50);
     double fed = f.fed;
-    assert(!cancel());
-    fake_answer(&f, "", 'r', f.next);
+    CHECK_THEN(!cancel(), fake_answer(&f, "", 'r', f.next));
     EXPECT_AFTER(check_fault("cancelled motion resend refused"), f.fed == fed);
 }
 
@@ -589,8 +575,7 @@ static void test_lost_command(void)
         RUN_UNTIL(fake_find(&f, from, "M401") < f.count, 20);
         tip = f.fed;
         RUN_UNTIL(idle_change(), 100);
-        assert(!f.lost && !f.unheard && svc.status.manual_state == DENEB_MANUAL_COMPLETE);
-        check_ended();
+        CHECK_THEN(!f.lost && !f.unheard && svc.status.manual_state == DENEB_MANUAL_COMPLETE, check_ended());
         complete();
     }
 }
@@ -614,8 +599,7 @@ static void test_gap(void)
         broken = gaps[i].cold;
         while (fake_now_ms < f.down_until)
             turn(50);
-        if (broken)
-            f.current[0] = 200;
+        SAMPLE_WHEN(broken, f.current[0], 200);
         assert(f.fed == fed && svc.status.manual_state == DENEB_MANUAL_RUNNING);
         if (gaps[i].ends) {
             EXPECT_AFTER(RUN_UNTIL(idle_change(), 50), svc.status.manual_state == DENEB_MANUAL_ERROR && f.fed == fed);
@@ -624,8 +608,7 @@ static void test_gap(void)
             change(RUN_OUT);
         } else {
             RUN_UNTIL(f.fed == fed + 180, 50);
-            tip = f.fed;
-            EXPECT_AFTER(RUN_UNTIL(idle_change(), 500), svc.status.manual_state == DENEB_MANUAL_COMPLETE);
+            EXPECT_INPUT(tip, f.fed, RUN_UNTIL(idle_change(), 500), svc.status.manual_state == DENEB_MANUAL_COMPLETE);
             check_ended();
         }
         f.each = 0;
@@ -662,7 +645,7 @@ static void test_cold(void)
         if (late) {
             RUN_UNTIL(svc.status.material_phase == DENEB_MATERIAL_PHASE_FEED, 20);
             broken = true;
-            EXPECT_AFTER(INPUT_STEP(f.current[0], 160, RUN_STEPS(10, turn(1000))), !action("finish", 230));
+            EXPECT_INPUT(f.current[0], 160, RUN_STEPS(10, turn(1000)), !action("finish", 230));
         } else {
             svc.status.head_t_cur = 180;
         }
@@ -687,8 +670,7 @@ static void test_not_recorded(void)
         uint64_t before_id = svc.status.manual_id;
         EXPECT_UNSENT(action(names[i % 2], 230), "material change not recorded in the settings");
         EXPECT_AFTER(RUN_STEPS(20, turn(100)), svc.status.manual_id == before_id && !svc.status.needs_load);
-        assert(svc.park.stage == DENEB_PARK_CHANGING && f.target[0] == 230);
-        record_change();
+        CHECK_THEN(svc.park.stage == DENEB_PARK_CHANGING && f.target[0] == 230, record_change());
         change(RUN_OUT);
         complete();
     }
@@ -737,8 +719,7 @@ static void settle_record(void)
 static void restart_service(void)
 {
     int wire = svc.serial.fd;
-    svc.serial.fd = -1;
-    svc.serial_ready = 0;
+    SAMPLE_FIELDS(svc, serial.fd, -1, serial_ready, 0);
     deneb_print_service_close(&svc);
     init_with_controller(&svc, wire);
     svc.startup_heat_off = true; /* as main() does */
@@ -766,8 +747,7 @@ static void test_service_restart(void)
         EXPECT_UNSENT(action("set", 235), wait);
         bool feeding = moment == UNLOADING || moment == LOADING;
         double fed = f.fed;
-        f.cut = feeding ? 100 : 0;
-        EXPECT_AFTER(RUN_UNTIL(!svc.startup_heat_off, 50), fabs(f.fed - fed) == f.cut); /* the rest of the move is dropped */
+        EXPECT_INPUT(f.cut, feeding ? 100 : 0, RUN_UNTIL(!svc.startup_heat_off, 50), fabs(f.fed - fed) == f.cut); /* the rest of the move is dropped */
         f.cut = 0;
         fed = f.fed;
         assert(!f.target[0] && !f.target[1] && fake_find(&f, from, "M401") < f.count);
@@ -806,8 +786,7 @@ int main(void)
 {
     char dir[] = "./change-XXXXXX";
     signal(SIGPIPE, SIG_IGN);
-    assert(mkdtemp(dir) && !chdir(dir) && !setenv("PATH", ".", 1));
-    record_change();
+    CHECK_THEN(mkdtemp(dir) && !chdir(dir) && !setenv("PATH", ".", 1), record_change());
     test_same_print();
     test_refused();
     test_cancelled();
@@ -827,6 +806,5 @@ int main(void)
 #ifndef DENEB_IMAGE_STORAGE
     assert(!unlink(DENEB_PENDING_JOB_PATH ".lock"));
 #endif
-    assert(!unlink("uci") && !chdir("..") && !rmdir(dir));
-    return 0;
+    return finish_workdir("..", dir, "uci");
 }

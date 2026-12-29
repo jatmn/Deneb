@@ -64,8 +64,7 @@ static void test_event_wait(void)
 {
     FIXTURE_RESULT(const uint64_t now, (uint64_t)UINT32_MAX + 1, next_wait_ms(now, -1) == -1);
 
-    printer_state.connected = true;
-    printer_state.last_update_ms = (uint32_t)(now - 100);
+    SAMPLE_FIELDS(printer_state, connected, true, last_update_ms, (uint32_t)(now - 100));
     assert(next_wait_ms(now, 1) == DENEB_STATUS_STALE_MS - 100);
     upload_request_t request = { .multipart_boundary = "status-fixture",
                                  .upload_path = UPLOAD_FD_PREFIX "17" };
@@ -114,21 +113,17 @@ static void test_http_wait(void)
     EXPECT_FLAG(len > sizeof(sa_family_t) + 1 && len <= sizeof(addr), true, addr.sun_path[0] == '\0');
     assert(listen(listen_fd, 1) == 0);
     int extra = socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0);
-    assert(extra >= 0 && connect(extra, (struct sockaddr *)&addr, len) == 0);
-    handle_accept();
+    CHECK_THEN(extra >= 0 && connect(extra, (struct sockaddr *)&addr, len) == 0, handle_accept());
     FIXTURE_OUTPUT(char response[128] = {0}, read(extra, response, sizeof(response) - 1) > 0);
     assert(!strcmp(response, "HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"));
-    assert(read(extra, response, sizeof(response)) == 0);
-    close(extra);
-    close(listen_fd);
-    EXPECT_AFTER(listen_fd = -1, next_wait_ms(now, -1) == 50);
+    CHECK_THEN(read(extra, response, sizeof(response)) == 0, close(extra));
+    AFTER_OK(close(listen_fd), EXPECT_AFTER(listen_fd = -1, next_wait_ms(now, -1) == 50));
     EXPECT_AFTER(expire_http(now + 49), waiting_count == MAX_PENDING_HTTP);
     EXPECT_AFTER(expire_http(now + 50), waiting_count == MAX_PENDING_HTTP / 2);
     assert(next_wait_ms(now + 50, -1) == 50);
     EXPECT_AFTER(expire_http(now + 100), !waiting_count && next_wait_ms(now + 100, -1) == -1);
     for (int i = 0; i < MAX_PENDING_HTTP; ++i) {
-        assert(fcntl(peers[i][0], F_GETFD) == -1 && errno == EBADF);
-        close(peers[i][1]);
+        CHECK_THEN(fcntl(peers[i][0], F_GETFD) == -1 && errno == EBADF, close(peers[i][1]));
     }
 }
 
@@ -174,10 +169,9 @@ int main(void)
     }
     assert(sse_client_count == MAX_SSE_CLIENTS);
     /* An over-capacity connection must have no unowned server descriptor. */
-    assert(fcntl(peers[MAX_SSE_CLIENTS][0], F_GETFD) == -1 && errno == EBADF);
-    close(peers[MAX_SSE_CLIENTS][1]);
+    CHECK_THEN(fcntl(peers[MAX_SSE_CLIENTS][0], F_GETFD) == -1 && errno == EBADF, close(peers[MAX_SSE_CLIENTS][1]));
 
-    EXPECT_AFTER(INPUT_STEP(now, monotonic_ms(), sse_push_status(now)), snapshot_requests == 1);
+    EXPECT_INPUT(now, monotonic_ms(), sse_push_status(now), snapshot_requests == 1);
     assert_event(peers[0][1], status_event);
     for (int i = 1; i < MAX_SSE_CLIENTS; ++i)
         assert_quiet(peers[i][1]); /* These peers already received the initial revision. */
@@ -187,25 +181,21 @@ int main(void)
     for (int i = 0; i < MAX_SSE_CLIENTS; ++i)
         assert_quiet(peers[i][1]);
 
-    now += SSE_PUSH_INTERVAL_MS;
-    EXPECT_AFTER(sse_push_status(now), snapshot_requests == 2);
+    AFTER_DELAY(now, SSE_PUSH_INTERVAL_MS, EXPECT_AFTER(sse_push_status(now), snapshot_requests == 2));
     for (int i = 0; i < MAX_SSE_CLIENTS; ++i)
         assert_event(peers[i][1], status_event);
 
-    now += SSE_PUSH_INTERVAL_MS;
-    sse_push_status(now);
+    AFTER_DELAY(now, SSE_PUSH_INTERVAL_MS, sse_push_status(now));
     for (int i = 0; i < MAX_SSE_CLIENTS; ++i)
         assert_quiet(peers[i][1]);
-    now += SSE_KEEPALIVE_MS;
-    sse_push_status(now);
+    AFTER_DELAY(now, SSE_KEEPALIVE_MS, sse_push_status(now));
     for (int i = 0; i < MAX_SSE_CLIENTS; ++i)
         assert_event(peers[i][1], "event: ping\ndata: 1\n\n");
 
     ++status_revision;
     for (int i = 0; i < MAX_SSE_CLIENTS; ++i)
         close(peers[i][1]);
-    now += SSE_PUSH_INTERVAL_MS;
-    EXPECT_AFTER(sse_push_status(now), sse_client_count == 0);
+    AFTER_DELAY(now, SSE_PUSH_INTERVAL_MS, EXPECT_AFTER(sse_push_status(now), sse_client_count == 0));
     EXPECT_RANGE(int, i, 0, MAX_SSE_CLIENTS, fcntl(peers[i][0], F_GETFD) == -1 && errno == EBADF);
     /* A client that stops reading cannot retain a slot or a partial event. */
     FIXTURE_SOCKET_PAIR(slow, SOCK_STREAM);
@@ -215,26 +205,23 @@ int main(void)
     assert(errno == EAGAIN || errno == EWOULDBLOCK);
     ++status_revision;
     EXPECT_AFTER(sse_push_status(now + SSE_PUSH_INTERVAL_MS), sse_client_count == 0);
-    assert(fcntl(slow[0], F_GETFD) == -1 && errno == EBADF);
-    close(slow[1]);
+    CHECK_THEN(fcntl(slow[0], F_GETFD) == -1 && errno == EBADF, close(slow[1]));
 
     /* A failed snapshot cannot extend a dashboard's last good reading. */
     FIXTURE_SOCKET_PAIR(stale, SOCK_STREAM);
     sse_register_client(stale[0], status_revision);
     status_event[0] = '\0';
     EXPECT_AFTER(sse_push_status(now + SSE_PUSH_INTERVAL_MS + SSE_KEEPALIVE_MS), sse_client_count == 0);
-    assert(recv(stale[1], fill, 1, MSG_DONTWAIT) == 0);
-    close(stale[1]);
+    CHECK_THEN(recv(stale[1], fill, 1, MSG_DONTWAIT) == 0, close(stale[1]));
 
-    char path[108], lock[116];
-    snprintf(path, sizeof(path), "%s/api-%ld.sock", getenv("TMPDIR") ? getenv("TMPDIR") : "/tmp", (long)getpid());
-    snprintf(lock, sizeof(lock), "%s.lock", path);
+    /* A long TMPDIR could truncate both the filename and its unique suffix. */
+    char *dir = fixture_dir("sse");
+    FIXTURE_LINE(path, sizeof(((struct sockaddr_un *)0)->sun_path), "%s/api.sock", dir);
+    FIXTURE_SUFFIX(lock, path, ".lock");
     FIXTURE_RESULT(int owner, checked_fd(create_listen_socket_at(path)), create_listen_socket_at(path) < 0);
     EXPECT_PATH_INFO(path, st, S_ISSOCK(st.st_mode));
-    close(owner);
-    close(owner_lock_fd);
-    unlink(path);
-    unlink(lock);
-    close(epoll_fd);
+    CLOSE_FIXTURE_FDS(owner, owner_lock_fd);
+    CLEAN_PATHS({unlink, path}, {unlink, lock}, {rmdir, dir});
+    assert(!close(epoll_fd));
     return 0;
 }

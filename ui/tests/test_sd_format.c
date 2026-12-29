@@ -25,8 +25,7 @@ bool deneb_sd_replacement_matches(uint64_t replacement, uint64_t format)
 {
     assert(replacement_ref && format == next_token);
     bool matches = replacement_ref == replacement;
-    replacement_ref = 0;
-    return matches;
+    DRIVE_VALUE(replacement_ref, 0, return matches);
 }
 
 uint64_t deneb_sd_format_offer(deneb_sd_layout_t *layout)
@@ -68,8 +67,7 @@ deneb_sd_state_t deneb_sd_format(uint64_t token, int lock)
     SLEEP_WHILE(hold_format, 1000);
     if (lock_held_by(lock))
         ++held_during_format;
-    in_format = false;
-    return format_result;
+    DRIVE_VALUE(in_format, false, return format_result);
 }
 
 static bool status_is(const char *key)
@@ -79,10 +77,7 @@ static bool status_is(const char *key)
 
 static void settle(const char *key)
 {
-    for (int i = 0; i < 2000 && !status_is(key); ++i) {
-        usleep(1000);
-        refresh();
-    }
+    STEP_WHILE(2000, !status_is(key), poll_screen_worker(refresh));
     assert(status_is(key));
 }
 
@@ -110,14 +105,12 @@ static void close_prompt_screen(void)
 static void check_replacement(const screen_ops_t *origin)
 {
     int depth = screen_mgr_depth();
-    replacement_ref = 71;
-    sd_format_replacement(70, origin);
+    DRIVE_VALUE(replacement_ref, 71, sd_format_replacement(70, origin));
     settle("format.unavailable");
     EXPECT_CLICK(dialog.confirm, !confirm_enabled() && !formats && !replacement_ref);
     EXPECT_CLICK(dialog.cancel, screen_mgr_depth() == depth && showing(origin->name));
 
-    replacement_ref = 72;
-    sd_format_replacement(replacement_ref, origin);
+    DRIVE_VALUE(replacement_ref, 72, sd_format_replacement(replacement_ref, origin));
     EXPECT_SCREEN(settle("format.after"), !formats && !replacement_ref && confirm_enabled());
     send_click(dialog.confirm);
     settle("format.done");
@@ -130,8 +123,7 @@ static void check_replacement(const screen_ops_t *origin)
  * backend can offer Confirm. */
 static void check_warning_and_disabled(void)
 {
-    supported = false;
-    screen_mgr_push(&screen_sd_format);
+    DRIVE_VALUE(supported, false, screen_mgr_push(&screen_sd_format));
     lv_color_t red = lv_obj_get_style_text_color(dialog.warning, LV_PART_MAIN);
     assert(lv_color_to_u32(red) == lv_color_to_u32(lv_color_hex(UI_COLOR_DANGER)));
     FIXTURE_RESULT(const char *scope, lv_label_get_text(dialog.warning), !strcmp(scope, locale_get("format.scope")));
@@ -177,18 +169,15 @@ static void check_late_offer(void)
     close_prompt_screen();
 
     /* If the old check finished while closed, reopening requests new details. */
-    hold_offer = true;
-    EXPECT_OPEN(screen_sd_format, dialog.awaiting_offer && !confirm_enabled());
+    DRIVE_VALUE(hold_offer, true, EXPECT_OPEN(screen_sd_format, dialog.awaiting_offer && !confirm_enabled()));
     close_prompt_screen();
     finish_offer();
     int before = offers;
-    ++next_token;
-    EXPECT_AFTER(open_offer(), offers == before + 1 && !formats);
+    COUNT_EVENT(next_token, EXPECT_AFTER(open_offer(), offers == before + 1 && !formats));
     close_prompt_screen();
 
     /* A click queued before the details were displayed cannot confirm. */
-    hold_offer = true;
-    screen_mgr_push(&screen_sd_format);
+    DRIVE_VALUE(hold_offer, true, screen_mgr_push(&screen_sd_format));
     EXPECT_AFTER(finish_offer(), !confirm_enabled());
     EXPECT_CLICK(dialog.confirm, !dialog.formatting && !formats);
     EXPECT_SCREEN(refresh(), confirm_enabled() && status_is("format.after"));
@@ -237,12 +226,10 @@ static void check_busy(void)
 
     /* The owner found no eligible card. */
     uint64_t saved = next_token;
-    next_token = 0;
-    screen_mgr_push(&screen_sd_format);
+    DRIVE_VALUE(next_token, 0, screen_mgr_push(&screen_sd_format));
     EXPECT_SCREEN(settle("format.unavailable"), !confirm_enabled());
     close_prompt_screen();
-    next_token = saved;
-    assert(!deneb_background_action_running(LOCK));
+    DRIVE_VALUE(next_token, saved, assert(!deneb_background_action_running(LOCK)));
 }
 
 /* One Confirm calls the owner once, with the lock held from before the
@@ -253,8 +240,7 @@ static void check_confirm(deneb_sd_state_t result, const char *outcome)
     formats = held_during_format = 0;
     open_offer();
     int offered = offers;
-    hold_format = true;
-    send_click(dialog.confirm);
+    DRIVE_VALUE(hold_format, true, send_click(dialog.confirm));
     EXPECT_CLICK(dialog.confirm, status_is("format.running"));
     EXPECT_AFTER(STEP_WHILE(2000, !in_format, usleep(1000)), in_format && formats == 1);
     EXPECT_FLAG(deneb_background_action_running(LOCK), true, deneb_background_action_share(LOCK) < 0); /* no job or upload starts */
@@ -286,6 +272,5 @@ int main(void)
     check_confirm(DENEB_SD_NO_VOLUME, "format.failed");
 
     stop_graphics();
-    assert(!unlink(LOCK) && !chdir("..") && !rmdir(root));
-    return 0;
+    return finish_workdir("..", root, LOCK);
 }

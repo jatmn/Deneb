@@ -14,12 +14,9 @@ static deneb_print_service_t svc;
 static void start(unsigned next, double nozzle, double bed)
 {
     fake_start(&f, &svc);
-    f.next = next;
-    f.target[FAKE_NOZZLE] = nozzle;
-    f.target[FAKE_BED] = bed;
-    fake_heat(&f); /* a cold one stays at room temperature */
-    svc.startup_heat_off = true;
-    svc.flow.unsynced = 1;
+    SAMPLE_FIELDS(f, next, next, target[FAKE_NOZZLE], nozzle);
+    DRIVE_VALUE(f.target[FAKE_BED], bed, fake_heat(&f)); /* a cold one stays at room temperature */
+    SAMPLE_FIELDS(svc, startup_heat_off, true, flow.unsynced, 1);
     svc.plate_directory = "."; /* an interrupted print is still on the plate */
     svc.status.plate_id = 7;
     svc.startup_status_probe_pending = svc.firmware_probe_pending = 1;
@@ -138,7 +135,7 @@ static void test_start(void)
 
         /* A print was cut short and the planner is still full. */
         start(startup_numbers[i], 210, 60);
-        EXPECT_AFTER(INPUT_STEP(f.moves, 15, wait_off(2000)), f.count == 3 && !f.moves);
+        EXPECT_INPUT(f.moves, 15, wait_off(2000), f.count == 3 && !f.moves);
         check_ready_and_stop();
     }
 }
@@ -149,8 +146,7 @@ static void test_garbled_number(void)
 {
     for (unsigned i = 0; i < 6 * 8; ++i) {
         start(i / 8, i % 2 ? 210 : 0, i % 2 ? 60 : 0);
-        f.garbled = 1 + i % 8 / 2;
-        wait_off(20000);
+        DRIVE_VALUE(f.garbled, 1 + i % 8 / 2, wait_off(20000));
         check_ready_and_stop();
     }
 }
@@ -193,8 +189,7 @@ static void test_loss_at_the_limit(void)
         svc.last_status_probe_ms = 0; /* the next request is due now */
         f.bad = bad[i / 2];
         f.lost = i % 2 ? 0 : 1;
-        f.unheard = i % 2;
-        EXPECT_AFTER(fake_turn(&f, &svc, 10), !svc.heat_off.tries && f.target[FAKE_NOZZLE] == 210);
+        EXPECT_INPUT(f.unheard, i % 2, fake_turn(&f, &svc, 10), !svc.heat_off.tries && f.target[FAKE_NOZZLE] == 210);
         wait_off(20000);
         check_ready_and_stop();
     }
@@ -215,11 +210,9 @@ static void test_silent_controller(void)
 
     /* Without a link nothing is sent and nothing is accepted. */
     start(37, 210, 60);
-    svc.serial_ready = 0;
-    RUN_STEPS(100, fake_turn(&f, &svc, 250));
+    DRIVE_VALUE(svc.serial_ready, 0, RUN_STEPS(100, fake_turn(&f, &svc, 250)));
     EXPECT_AFTER(check_refused(), !svc.flow.sent_count && svc.startup_heat_off);
-    svc.serial_ready = 1;
-    wait_off(5000);
+    DRIVE_VALUE(svc.serial_ready, 1, wait_off(5000));
     fake_stop(&f, &svc);
 }
 

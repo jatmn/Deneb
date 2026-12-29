@@ -43,9 +43,7 @@ static int fixture_clock_gettime(clockid_t id, struct timespec *ts)
 {
     if (!session_ms || id != CLOCK_MONOTONIC)
         return clock_gettime(id, ts);
-    ts->tv_sec = session_ms / 1000;
-    ts->tv_nsec = session_ms % 1000 * 1000000;
-    return 0;
+    return reply_clock_ms(ts, session_ms);
 }
 
 /* The full connector loop uses only the fixture directory and in-process
@@ -206,8 +204,7 @@ static void serve_websocket(test_tls_server_t *server)
         size_t used = 0;
         while (!strstr(request, "\r\n\r\n")) {
             assert(used < sizeof(request) - 1);
-            assert(mbedtls_ssl_read(&ssl, (uint8_t *)request + used, 1) == 1);
-            request[++used] = '\0';
+            CHECK_THEN(mbedtls_ssl_read(&ssl, (uint8_t *)request + used, 1) == 1, request[++used] = '\0');
         }
         if (server->release_reply) {
             assert(!strcmp(request,
@@ -216,8 +213,7 @@ static void serve_websocket(test_tls_server_t *server)
             const uint8_t *data = (const uint8_t *)server->release_reply;
             int size = (int)strlen(server->release_reply);
             assert(mbedtls_ssl_write(&ssl, data, 10) == 10);
-            assert(mbedtls_ssl_write(&ssl, data + 10, size - 10) == size - 10);
-            assert(!mbedtls_ssl_close_notify(&ssl));
+            EXPECT_RESULT(mbedtls_ssl_write(&ssl, data + 10, size - 10), size - 10, !mbedtls_ssl_close_notify(&ssl));
             goto done;
         }
         const char key_header[] = "Sec-WebSocket-Key: ";
@@ -415,8 +411,7 @@ static void assert_session_end(ws_client_t *client, unsigned cycle)
     int rc;
     do {
         assert(monotonic_ms() < deadline);
-        assert(ws_wait_readable(client, 1000) == 1);
-        rc = ws_read_text(client, message, sizeof(message));
+        CHECK_THEN(ws_wait_readable(client, 1000) == 1, rc = ws_read_text(client, message, sizeof(message)));
     } while (rc == WS_READ_IDLE);
     assert(rc == 0 && !strcmp(message, expected));
     if (cycle > PEER_DISCONNECT_CYCLES) {
@@ -437,8 +432,7 @@ static void assert_release_command(const test_tls_server_t *server, const char *
     int result = release_command(2, args);
     assert(!release_port);
     release_ca = NULL;
-    assert(dup2(saved, STDOUT_FILENO) == STDOUT_FILENO);
-    close(saved);
+    CHECK_THEN(dup2(saved, STDOUT_FILENO) == STDOUT_FILENO, close(saved));
     char output[64];
     ssize_t count = read(channel[0], output, sizeof(output));
     close(channel[0]);
@@ -659,8 +653,7 @@ static void test_release(test_tls_server_t *server)
 
 int main(int argc, char **argv)
 {
-    assert(argc == 5);
-    fixture_length(status_path, "%s.status", argv[2]);
+    CHECK_THEN(argc == 5, fixture_length(status_path, "%s.status", argv[2]));
     const char text[] = {'o', 'k', '\r', '\n'};
     const char bytes[] = {'o', 'k', '\0', 'x'};
     assert(ws_upgrade_header_is_text(text, sizeof(text)));
@@ -679,28 +672,23 @@ int main(int argc, char **argv)
     unsigned initial = count_fd_entries(false);
     FOR_FIXTURE_ROWS(i, budgets, (const unsigned), 3 * READ_MS, 5 * READ_MS, DF_WS_PING_TIMEOUT_MS) {
         server.confirmation_ms = budgets[i];
-        server.version = MBEDTLS_SSL_VERSION_TLS1_3;
-        EXPECT_AFTER(assert_connection(&server, "localhost", argv[3]), count_fd_entries(false) == initial);
-        server.version = MBEDTLS_SSL_VERSION_TLS1_2;
+        WITH_OVERRIDE(server.version, MBEDTLS_SSL_VERSION_TLS1_3, MBEDTLS_SSL_VERSION_TLS1_2,
+            EXPECT_AFTER(assert_connection(&server, "localhost", argv[3]), count_fd_entries(false) == initial));
         EXPECT_AFTER(assert_connection(&server, "localhost", argv[3]), count_fd_entries(false) == initial);
     }
-    server.confirmation_ms = 0;
-    assert_connection(&server, "localhost", argv[3]);
+    DRIVE_VALUE(server.confirmation_ms, 0, assert_connection(&server, "localhost", argv[3]));
     WITH_OVERRIDE(server.reject_upgrade, true, false, assert_connection(&server, "localhost", argv[3]));
-    server.expect_success = false;
-    assert_connection(&server, "127.0.0.1", argv[3]);
+    DRIVE_VALUE(server.expect_success, false, assert_connection(&server, "127.0.0.1", argv[3]));
     assert_connection(&server, "localhost", argv[4]);
     server.version = MBEDTLS_SSL_VERSION_TLS1_3;
-    server.expect_success = true;
-    assert_connection(&server, "localhost", argv[3]);
+    DRIVE_VALUE(server.expect_success, true, assert_connection(&server, "localhost", argv[3]));
     /* Never run host UCI when the disconnect request clears a cluster ID. */
     assert(!setenv("PATH", "/dev/null", 1));
     /* Each retry follows a refusal. Exercise both TLS versions with peer
      * closes, transport loss and local cancellation in the same client. */
     unsigned baseline = count_fd_entries(false);
     for (unsigned i = 1; i <= PEER_DISCONNECT_CYCLES + LOCAL_DISCONNECT_CYCLES; ++i) {
-        server.cycle = i;
-        server.version = (i & 1) ? MBEDTLS_SSL_VERSION_TLS1_2 : MBEDTLS_SSL_VERSION_TLS1_3;
+        SAMPLE_FIELDS(server, cycle, i, version, (i & 1) ? MBEDTLS_SSL_VERSION_TLS1_2 : MBEDTLS_SSL_VERSION_TLS1_3);
         WITH_OVERRIDE(server.unavailable, true, false,
             EXPECT_AFTER(assert_connection(&server, "localhost", argv[3]), count_fd_entries(false) == baseline));
         EXPECT_AFTER(assert_connection(&server, "localhost", argv[3]), count_fd_entries(false) == baseline);

@@ -23,8 +23,7 @@ static off_t pread_truncate_to = -1;
 WRAP_HOST_CALL(ssize_t, pread, int fd, void *buf, size_t count, off_t offset)
 {
     if (pread_truncate_to >= 0) {
-        assert(ftruncate(fd, pread_truncate_to) == 0);
-        pread_truncate_to = -1;
+        CHECK_THEN(ftruncate(fd, pread_truncate_to) == 0, pread_truncate_to = -1);
     }
     return __real_pread(fd, buf, count, offset);
 }
@@ -42,17 +41,14 @@ int __wrap_clock_gettime(clockid_t clock_id, struct timespec *time)
 {
     assert(clock_id == CLOCK_MONOTONIC);
     time->tv_sec = fixture_seconds;
-    time->tv_nsec = 0;
-    return 0;
+    DRIVE_VALUE(time->tv_nsec, 0, return 0);
 }
 
 static void emit_fault(unsigned int line, const char *detail)
 {
     deneb_status_t status = { 0 };
-    status.job_line_number = line;
-    status.fault = 1;
-    snprintf(status.error.detail, sizeof(status.error.detail), "%s", detail);
-    deneb_diagnostics_log_status(&status, 1);
+    SAMPLE_FIELDS(status, job_line_number, line, fault, 1);
+    DRIVE_TEXT(status.error.detail, detail, deneb_diagnostics_log_status(&status, 1));
 }
 
 static struct stat log_stat(const char *path)
@@ -85,8 +81,7 @@ static void write_records(const char *path, unsigned int count, size_t width)
     FIXTURE_OUTPUT(char line[1024], width > 8 && width <= sizeof(line));
     FILE *file = fixture_stream(path, "w");
     for (unsigned int i = 0; i < count; i++) {
-        memset(line, 'x', width - 1);
-        line[width - 1] = '\n';
+        FILL_RECORD(line, 'x', width - 1, '\n');
         FIXTURE_RESULT(int n, snprintf(line, width, "L%05u ", i), n > 0 && (size_t)n < width);
         EXPECT_AFTER(line[n] = 'x', fwrite(line, 1, width, file) == width);
     }
@@ -105,8 +100,7 @@ static int first_record(const char *path)
         unsigned int index;
         if (line[0] == 'L') {
             EXPECT_RESULT(sscanf(line, "L%u ", &index), 1, (int)index > previous);
-            if (first < 0)
-                first = (int)index;
+            SAMPLE_WHEN(first < 0, first, (int)index);
             previous = (int)index;
         } else {
             assert(strncmp(line, "ts=", 3) == 0 || strncmp(line, "event=", 6) == 0);
@@ -118,8 +112,7 @@ static int first_record(const char *path)
 
 static void test_continuous_rotation(const char *path, const char *archive)
 {
-    assert(deneb_diagnostics_log_open(NULL) == 0);
-    emit_fault(0, "original fault");
+    AFTER_OK(deneb_diagnostics_log_open(NULL), emit_fault(0, "original fault"));
     ino_t previous_inode = 0;
     unsigned int rotations = 0;
     off_t high_water = 0;
@@ -130,8 +123,7 @@ static void test_continuous_rotation(const char *path, const char *archive)
         struct stat previous = log_stat(archive);
         EXPECT_FLAG(active.st_size > 0 && active.st_size <= LIMIT / 2, true, previous.st_size <= LIMIT / 2);
         FIXTURE_RESULT(off_t total, active.st_size + previous.st_size, total <= LIMIT);
-        if (total > high_water)
-            high_water = total;
+        SAMPLE_WHEN(total > high_water, high_water, total);
         if (previous.st_ino != previous_inode) {
             assert(log_contains(archive, fixture_text(64, "native.jobLine=%u ", i - 1)));
             previous_inode = previous.st_ino;
@@ -152,8 +144,7 @@ static void test_continuous_rotation(const char *path, const char *archive)
 
 static void expect_recovery(const char *path, unsigned line, const char *detail)
 {
-    fixture_seconds += 61;
-    EXPECT_AFTER(emit_fault(line, detail), log_contains(path, detail));
+    AFTER_DELAY(fixture_seconds, 61, EXPECT_AFTER(emit_fault(line, detail), log_contains(path, detail)));
 }
 
 static void test_legacy_and_external_rotation(void)
@@ -171,8 +162,7 @@ static void test_legacy_and_external_rotation(void)
     expect_recovery(PRIMARY, 1, "fault after external rename");
     assert(log_stat(PRIMARY ".external").st_size == external_bytes);
 
-    assert(truncate(PRIMARY, 0) == 0);
-    expect_recovery(PRIMARY, 2, "fault after external truncate");
+    AFTER_OK(truncate(PRIMARY, 0), expect_recovery(PRIMARY, 2, "fault after external truncate"));
     assert(!log_contains(PRIMARY, "fault after external rename"));
 
     /* Rotation tools often rename the log and create an empty replacement. */
@@ -196,8 +186,7 @@ static void test_external_truncate_near_limit(void)
     /* Keep the clock still so only the byte threshold triggers a recheck. */
     while (log_stat(PRIMARY).st_size <= LIMIT / 4)
         emit_fault(++line, "fault after external truncate");
-    assert(!log_stat(PRIMARY PREVIOUS).st_ino);
-    deneb_diagnostics_log_close();
+    CHECK_THEN(!log_stat(PRIMARY PREVIOUS).st_ino, deneb_diagnostics_log_close());
     remove_log(PRIMARY);
 }
 
@@ -207,11 +196,9 @@ static void test_clip_boundaries(void)
     const char *custom = "primary/oversized.log";
     FIXTURE_RESULT(FILE *sparse, fopen(custom, "wb"), sparse && fseek(sparse, LIMIT + 16, SEEK_SET) == 0);
     assert(fputc('\n', sparse) != EOF && fclose(sparse) == 0);
-    assert(deneb_diagnostics_log_open(custom) == 0);
-    deneb_diagnostics_log_close();
+    AFTER_OK(deneb_diagnostics_log_open(custom), deneb_diagnostics_log_close());
     FIXTURE_RESULT(off_t size, log_stat(custom).st_size, size > 0 && size < LIMIT);
-    assert(!log_stat("primary/oversized.log" PREVIOUS).st_ino);
-    remove_log(custom);
+    CHECK_THEN(!log_stat("primary/oversized.log" PREVIOUS).st_ino, remove_log(custom));
 
     /* The cut lands exactly after a newline, behind an incomplete record. */
     write_records(PRIMARY, 600, 1024);
@@ -227,8 +214,7 @@ static void test_clip_boundaries(void)
     assert(deneb_diagnostics_log_open(NULL) == 0);
     struct stat active = log_stat(PRIMARY);
     struct stat previous = log_stat(PRIMARY PREVIOUS);
-    assert(active.st_size <= LIMIT / 2 && previous.st_size <= LIMIT / 2);
-    assert(first_record(PRIMARY) == 376);
+    EXPECT_FLAG(active.st_size <= LIMIT / 2 && previous.st_size <= LIMIT / 2, true, first_record(PRIMARY) == 376);
     assert(first_record(PRIMARY PREVIOUS) == 176);
     close_primary(PRIMARY PREVIOUS);
 }
@@ -267,8 +253,7 @@ static void test_clip_failure(void)
     EXPECT_RESULT(deneb_diagnostics_log_open(NULL), 0, pread_truncate_to < 0);
     assert(!log_stat(FALLBACK).st_ino);
     EXPECT_RESULT(first_record(PRIMARY), 0, log_contains(PRIMARY, "L00255 "));
-    assert(!log_contains(PRIMARY, "L00256 "));
-    close_primary(FALLBACK);
+    CHECK_THEN(!log_contains(PRIMARY, "L00256 "), close_primary(FALLBACK));
 }
 
 static void test_oversize_in_place(void)
@@ -286,18 +271,15 @@ static void test_oversize_in_place(void)
     assert(chmod("primary", 0500) == 0);
     EXPECT_RESULT(deneb_diagnostics_log_open(NULL), 0, log_stat(PRIMARY).st_ino == before.st_ino);
     EXPECT_FLAG(log_stat(PRIMARY).st_size <= LIMIT / 2, true, log_contains(PRIMARY, "most recent complete fault"));
-    assert(!log_contains(PRIMARY, "interrupted legacy record"));
-    deneb_diagnostics_log_close();
-    assert(chmod("primary", 0700) == 0);
-    remove_log(PRIMARY);
+    CHECK_THEN(!log_contains(PRIMARY, "interrupted legacy record"), deneb_diagnostics_log_close());
+    AFTER_OK(chmod("primary", 0700), remove_log(PRIMARY));
 }
 
 static struct rlimit limit_writes(rlim_t size)
 {
     FIXTURE_OUTPUT(struct rlimit saved, getrlimit(RLIMIT_FSIZE, &saved) == 0);
     struct rlimit limit = { .rlim_cur = size, .rlim_max = saved.rlim_max };
-    assert(setrlimit(RLIMIT_FSIZE, &limit) == 0);
-    return saved;
+    return FIXTURE_REPLY(setrlimit(RLIMIT_FSIZE, &limit) == 0, saved);
 }
 
 static void test_write_failure(void)
@@ -315,16 +297,12 @@ static void test_write_failure(void)
 
     limit_writes((rlim_t)log_stat(FALLBACK).st_size);
     emit_fault(10, "fault while fallback cannot write");
-    assert(setrlimit(RLIMIT_FSIZE, &saved) == 0);
-    expect_recovery(PRIMARY, 11, "fault after storage recovers");
+    AFTER_OK(setrlimit(RLIMIT_FSIZE, &saved), expect_recovery(PRIMARY, 11, "fault after storage recovers"));
     assert(!log_contains(FALLBACK, "fault after storage recovers"));
-    assert(!log_contains(FALLBACK, "fault while fallback cannot write"));
-    deneb_diagnostics_log_close();
+    CHECK_THEN(!log_contains(FALLBACK, "fault while fallback cannot write"), deneb_diagnostics_log_close());
 
-    assert(deneb_diagnostics_log_open(NULL) == 0);
-    emit_fault(12, "fault after reopening primary");
-    assert(log_contains(PRIMARY, "fault after reopening primary"));
-    close_primary(FALLBACK);
+    AFTER_OK(deneb_diagnostics_log_open(NULL), emit_fault(12, "fault after reopening primary"));
+    CHECK_THEN(log_contains(PRIMARY, "fault after reopening primary"), close_primary(FALLBACK));
 }
 
 static void test_copytruncate_and_short_write(void)
@@ -346,8 +324,7 @@ static void test_copytruncate_and_short_write(void)
     emit_fault(6, "fault after short write and reopen");
     assert(log_contains(PRIMARY, "last complete line after truncation"));
     assert(log_contains(PRIMARY, "fault after short write and reopen"));
-    assert(!log_contains(PRIMARY, "interrupted diagnostic"));
-    close_primary(FALLBACK);
+    CHECK_THEN(!log_contains(PRIMARY, "interrupted diagnostic"), close_primary(FALLBACK));
 }
 
 static void test_custom_write_failure(void)
@@ -355,8 +332,7 @@ static void test_custom_write_failure(void)
     FIXTURE_RESULT(const char *path, "primary/custom.log", deneb_diagnostics_log_open(path) == 0);
     struct rlimit saved = limit_writes(0);
     emit_fault(1, "failed custom fault");
-    assert(setrlimit(RLIMIT_FSIZE, &saved) == 0);
-    expect_recovery(path, 2, "custom fault after recovery");
+    AFTER_OK(setrlimit(RLIMIT_FSIZE, &saved), expect_recovery(path, 2, "custom fault after recovery"));
     EXPECT_FLAG(log_stat(PRIMARY).st_ino, false, !log_stat(FALLBACK).st_ino);
     deneb_diagnostics_log_close();
     remove_log(path);
@@ -369,8 +345,7 @@ int main(void)
     EXPECT_AFTER(fixture_length(dir, "%s/deneb-log-test.XXXXXX", tmp ? tmp : "/tmp"), mkdtemp(dir));
     EXPECT_RESULT(chdir(dir), 0, mkdir("fallback", 0700) == 0);
     test_continuous_rotation(FALLBACK, FALLBACK PREVIOUS);
-    assert(mkdir("primary", 0700) == 0);
-    test_continuous_rotation(PRIMARY, PRIMARY PREVIOUS);
+    AFTER_OK(mkdir("primary", 0700), test_continuous_rotation(PRIMARY, PRIMARY PREVIOUS));
     test_legacy_and_external_rotation();
     test_oversize_in_place();
     test_write_failure();

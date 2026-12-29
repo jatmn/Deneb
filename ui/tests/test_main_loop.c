@@ -35,12 +35,9 @@ static char *statm;
 static unsigned samples;
 static int log_fd = -1;
 
-FILE *test_fopen(const char *path, const char *mode)
-{
-    assert(!strcmp(path, "/proc/self/statm") && mode[0] == 'r');
-    samples++;
-    return statm ? fmemopen(statm, strlen(statm), "r") : NULL;
-}
+CHECKED_RESPONSE(FILE *, test_fopen, (const char *path, const char *mode),
+    !strcmp(path, "/proc/self/statm") && mode[0] == 'r',
+    samples++, statm ? fmemopen(statm, strlen(statm), "r") : NULL)
 
 STUB_RESPONSE(long, test_sysconf, (int key), FIXTURE_REPLY(key == _SC_PAGESIZE, 4096))
 
@@ -81,11 +78,9 @@ static const char *logd_message(const char *line)
 static void check_log_header(void)
 {
     FIXTURE_OUTPUT(char header[64], ui_watch_log_header(header, sizeof(header), 1234, 0) == 36);
-    assert(!strcmp(header, "<28>Jan  1 00:00:00 deneb-ui[1234]: "));
-    assert(!strcmp(logd_message(header), "deneb-ui[1234]: "));
+    EXPECT_STRING(header, "<28>Jan  1 00:00:00 deneb-ui[1234]: ", !strcmp(logd_message(header), "deneb-ui[1234]: "));
     assert(ui_watch_log_header(header, sizeof(header), 12, 1767225599) > 0);
-    assert(!strcmp(header, "<28>Dec 31 23:59:59 deneb-ui[12]: "));
-    assert(!strcmp(logd_message(header), "deneb-ui[12]: "));
+    EXPECT_STRING(header, "<28>Dec 31 23:59:59 deneb-ui[12]: ", !strcmp(logd_message(header), "deneb-ui[12]: "));
     assert(strcmp(logd_message("<28>deneb-ui[1234]: slow page 300 ms"), "deneb-ui[1234]: slow page 300 ms"));
 }
 
@@ -144,8 +139,7 @@ void touch_driver_service_events(void)
     char b;
     if (test_touch_fd >= 0)
         (void)read(test_touch_fd, &b, 1);
-    touch_services++;
-    signal_handler(SIGTERM);
+    COUNT_EVENT(touch_services, signal_handler(SIGTERM));
 }
 int backend_get_status_fd(void) { return test_zmq_fd; }
 bool backend_status_readable(void) { return false; }
@@ -214,13 +208,8 @@ CHECKED_RESPONSE(bool, notice_screen_close_if_cleared, (void),
 
 COUNTED_RESPONSE(bool, notice_screen_pending, (void), notice_checks, notice_waiting)
 
-int test_clock_gettime(clockid_t id, struct timespec *ts)
-{
-    assert(id == CLOCK_MONOTONIC);
-    ts->tv_sec = (time_t)(now_ms / 1000);
-    ts->tv_nsec = (long)(now_ms % 1000) * 1000000;
-    return 0;
-}
+STUB_RESPONSE(int, test_clock_gettime, (clockid_t id, struct timespec *ts),
+    FIXTURE_REPLY(id == CLOCK_MONOTONIC, reply_clock_ms(ts, now_ms)))
 
 /* The stall observer. The loop reports to it only while it runs. */
 static bool watching;
@@ -244,8 +233,7 @@ int test_usleep(useconds_t usec)
         worker(NULL);
         return 0;
     }
-    sleeps++;
-    EXPECT_AFTER(now_ms += usec / 1000, now_ms <= stop_ms);
+    COUNT_EVENT(sleeps, EXPECT_AFTER(now_ms += usec / 1000, now_ms <= stop_ms));
     if (now_ms == stop_ms)
         signal_handler(SIGTERM);
     return 0;
@@ -257,12 +245,10 @@ uint32_t lv_timer_handler(void)
     if (iterations == 1) now_ms += first_frame_ms;
     if (conflict_prompts && !prompt_evaluated) {
         assert(now_ms == prompt_time_ms);
-        prompt_evaluated = true;
-        return 3;
+        DRIVE_VALUE(prompt_evaluated, true, return 3);
     }
     if (first_poll_cost_ms > 50 && status_polls == 1) {
-        assert(now_ms - start_ms == first_poll_cost_ms);
-        assert(sleeps == 0);
+        EXPECT_FLAG(now_ms - start_ms == first_poll_cost_ms, true, sleeps == 0);
     }
     return lvgl_delay_ms;
 }
@@ -277,16 +263,14 @@ void backend_poll(void)
             return;
         }
         now_ms += 50;
-        panel.connected = true;
-        panel.is_printing = b == 'b';
+        SAMPLE_FIELDS(panel, connected, true, is_printing, b == 'b');
         strcpy(panel.current_req, b == 's' ? DENEB_PRINT_REQ_STARTING : "");
         panel.print_interrupted = b == 'i';
         notice_waiting = panel.print_interrupted;
         conflict_waiting = b == 'c';
         return;
     }
-    assert(status_polls == 0 || now_ms - last_status_ms >= 50);
-    last_status_ms = now_ms;
+    CHECK_THEN(status_polls == 0 || now_ms - last_status_ms >= 50, last_status_ms = now_ms);
     if (status_polls++ == 0)
         now_ms += first_poll_cost_ms;
 }
@@ -311,8 +295,7 @@ void screen_mgr_push(const screen_ops_t *ops)
 {
     if (ops == &screen_notice) {
         assert(notice_waiting && notice_prompts == 0 && conflict_prompts == 0);
-        notice_prompts++;
-        return;
+        COUNT_EVENT(notice_prompts, return);
     }
     assert(ops == &screen_print_conflict && conflict_prompts == 0);
     conflict_prompts++;
@@ -374,8 +357,7 @@ int main(void)
 
     /* A visible notice gets a dismissal check when no conflict takes priority. */
     reset_fixture(4000, 50, LV_NO_TIMER_READY, 0);
-    notice_prompts = 1;
-    EXPECT_LOOP(cleared && !notice_checks && !conflict_prompts);
+    DRIVE_VALUE(notice_prompts, 1, EXPECT_LOOP(cleared && !notice_checks && !conflict_prompts));
 
     /* A busy card at startup is tried again a second later, until there is
      * an answer or no attempt is left. */
@@ -397,8 +379,7 @@ int main(void)
     card_retries = 5;
     card = DENEB_SD_UNKNOWN;
     card_attempts = 0;
-    card_slow = true;
-    EXPECT_LOOP(status_polls == 21 && conflict_checks == 2);
+    DRIVE_VALUE(card_slow, true, EXPECT_LOOP(status_polls == 21 && conflict_checks == 2));
     assert(!card_worker && card_attempts == 1 && card_retries == 4);
     card_slow = false;
     reset_fixture(4000, 50, LV_NO_TIMER_READY, 0);
@@ -441,14 +422,11 @@ int main(void)
     EXPECT_LOOP(!startup_sound && !chimes); /* No touch device. */
     test_touch_fd = pfd[0];
     for (int i = 0; i < 5; ++i) {
-        assert(write(pfd[1], "t", 1) == 1);
-        reset_fixture(5000, 6000, LV_NO_TIMER_READY, 0);
+        CHECK_THEN(write(pfd[1], "t", 1) == 1, reset_fixture(5000, 6000, LV_NO_TIMER_READY, 0));
         first_frame_ms = i == 3 ? 5000 : 0;
-        panel.connected = i != 0;
-        panel.has_error = i == 1;
+        SAMPLE_FIELDS(panel, connected, i != 0, has_error, i == 1);
         notice_waiting = i == 2;
-        startup_sound = true;
-        EXPECT_LOOP(chimes == (i == 4));
+        DRIVE_VALUE(startup_sound, true, EXPECT_LOOP(chimes == (i == 4)));
     }
     assert(!startup_sound);
     assert(write(pfd[1], "t", 1) == 1);
@@ -460,10 +438,8 @@ int main(void)
     test_touch_fd = -1;
 
     /* Event-driven mode also wakes immediately from poll() on readable ZMQ status fd. */
-    assert(write(pfd[1], "z", 1) == 1);
-    reset_fixture(6000, 5000, LV_NO_TIMER_READY, 0);
-    test_zmq_fd = pfd[0];
-    EXPECT_LOOP(status_polls == 2 && sleeps == 0);
+    CHECK_THEN(write(pfd[1], "z", 1) == 1, reset_fixture(6000, 5000, LV_NO_TIMER_READY, 0));
+    DRIVE_VALUE(test_zmq_fd, pfd[0], EXPECT_LOOP(status_polls == 2 && sleeps == 0));
 
     /* First connected report 50 ms after the initial prompt check.
      * Interrupted print, pending conflict, a busy report followed by an
@@ -484,8 +460,7 @@ int main(void)
     test_zmq_fd = -1;
     test_touch_fd = -1; /* Its number may be reused for the log. */
 
-    close(pfd[0]);
-    close(pfd[1]);
+    close_fixture_pair(pfd);
 
     /* The warnings go to a datagram logger like OpenWrt logd. */
     char dir[] = "/tmp/deneb-ui-log-XXXXXX";
@@ -533,7 +508,7 @@ int main(void)
     EXPECT_SLOW_POLL(start + 8 * 60000, samples == 9 && logged("RSS grew 2048 KiB to 10240 KiB"));
     assert(logged("slow status 250 ms") && logged(NULL));
 
-    close(log_fd);
+    assert(!close(log_fd));
     assert(!unlink("log") && !fchdir(cwd) && !rmdir(dir) && !close(cwd));
     return 0;
 }

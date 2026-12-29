@@ -23,8 +23,7 @@ int deneb_sd_acquire_ready(deneb_sd_lease_t *lease)
 {
     if (!approved)
         return -1;
-    lease->volume = open(".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-    return lease->volume < 0 ? -1 : 0;
+    DRIVE_VALUE(lease->volume, open(".", O_RDONLY | O_DIRECTORY | O_CLOEXEC), return lease->volume < 0 ? -1 : 0);
 }
 STUB_RESPONSE(bool, deneb_sd_lease_current, (const deneb_sd_lease_t *lease), approved && lease->volume >= 0)
 STUB_CALLBACK(deneb_sd_release, (deneb_sd_lease_t *lease), !close(lease->volume), lease->volume = -1)
@@ -106,8 +105,7 @@ static pid_t serve_replies(const local_reply_t *replies, size_t count)
         (void)socket_write_all(fd, reply->body, body_size);
         close(fd);
     }
-    close(server);
-    _exit(0);
+    AFTER_OK(close(server), _exit(0));
 }
 
 static void finish_replies(pid_t pid)
@@ -133,8 +131,7 @@ static void test_local_http(void)
     assert(local_api_request("GET", STATUS, NULL, out, 1) == 204 && !out[0]);
     EXPECT_RESULT(local_api_request("GET", STATUS, NULL, out, 8), 200, strcmp(out, "1234567") == 0);
     assert(local_api_request("GET", STATUS, NULL, out, 8) == -1 && !out[0]);
-    assert(local_api_request("GET", STATUS, NULL, out, sizeof(out)) == -1 && !out[0]);
-    finish_replies(pid);
+    CHECK_THEN(local_api_request("GET", STATUS, NULL, out, sizeof(out)) == -1 && !out[0], finish_replies(pid));
 }
 
 static void test_coalesced_reply(bool close_writer)
@@ -173,8 +170,7 @@ static void status_reply(char out[static 8192], const char *printers, const char
     if (fallback)
         replies[count++] = (local_reply_t){"GET", STATUS, jobs ? 200 : 503, fallback, 0, false};
     pid_t pid = serve_replies(replies, count);
-    assert(build_status_response(out, 8192));
-    finish_replies(pid);
+    CHECK_THEN(build_status_response(out, 8192), finish_replies(pid));
 }
 
 static void test_status_json(void)
@@ -217,12 +213,10 @@ static void test_plate_removal(void)
     FIXTURE_OUTPUT(char out[4096], build_status_response(out, sizeof(out)));
     assert(strstr(out, replies[0].body) && strstr(out, replies[1].body));
     assert(build_status_response(out, sizeof(out)));
-    assert(strstr(out, "\"status\":\"printing\"") && strstr(out, "\"print_jobs\":[]"));
+    EXPECT_FRAGMENTS(out, "\"status\":\"printing\"", "\"print_jobs\":[]");
     assert(!df_printer_is_idle());
-    assert(!df_printer_is_idle());
-    assert(df_printer_is_idle());
-    assert(df_printer_is_idle());
-    finish_replies(pid);
+    EXPECT_FLAG(df_printer_is_idle(), false, df_printer_is_idle());
+    CHECK_THEN(df_printer_is_idle(), finish_replies(pid));
 }
 
 static void install_command(const char *name, const char *script)
@@ -256,8 +250,7 @@ static void test_profile_fallback(void)
     assert(strstr(out, "\"guid\":\"60636bb4-518f-42e7-8237-fe77b194ebe0\""));
     assert(strstr(out, "\"material\":\"ABS\"") && strstr(out, "\"print_core_id\":\"0.25 mm\""));
 #endif
-    assert(!setenv("PATH", "/nonexistent", 1));
-    assert(!unlink("uci") && !unlink(path) && !rmdir("profiles"));
+    EXPECT_RESULT(setenv("PATH", "/nonexistent", 1), 0, !unlink("uci") && !unlink(path) && !rmdir("profiles"));
 }
 
 static uint8_t captured[65535 + 8];
@@ -266,15 +259,12 @@ static unsigned masks;
 
 static int fixture_ssl_write(mbedtls_ssl_context *ssl STUB_UNUSED, const unsigned char *buf, size_t len)
 {
-    if (len > largest_write)
-        largest_write = len;
+    SAMPLE_WHEN(len > largest_write, largest_write, len);
     if (capture_size == fail_after)
         return MBEDTLS_ERR_NET_SEND_FAILED;
     size_t count = len < 13 ? len : 13;
-    if (count > fail_after - capture_size)
-        count = fail_after - capture_size;
-    assert(count <= sizeof(captured) - capture_size);
-    memcpy(captured + capture_size, buf, count);
+    SAMPLE_WHEN(count > fail_after - capture_size, count, fail_after - capture_size);
+    CHECK_THEN(count <= sizeof(captured) - capture_size, memcpy(captured + capture_size, buf, count));
     capture_size += count;
     return (int)count;
 }
@@ -293,8 +283,7 @@ static void test_transfer_lifetime(void)
 {
     FIXTURE_CHILD(pid) {
         report_transfer(DENEB_DF_TRANSFER_RECEIVING);
-        assert(deneb_df_transfer_read() == DENEB_DF_TRANSFER_RECEIVING);
-        _exit(0); /* No normal shutdown. */
+        CHECK_THEN(deneb_df_transfer_read() == DENEB_DF_TRANSFER_RECEIVING, _exit(0)); /* No normal shutdown. */
     }
     EXPECT_AFTER(expect_child_exit(pid, 0), deneb_df_transfer_read() == DENEB_DF_TRANSFER_NONE);
     int fd = open(DENEB_DF_TRANSFER_FILE, O_WRONLY | O_CLOEXEC);
@@ -350,8 +339,7 @@ static void test_transfer(void)
         "\"job_instance_uuid\":\"" JOB_UUID "\",\"download_url\":\"https://fixture.invalid/private\"}",
         JOB_NAME_SIZE - 4, 0);
     EXPECT_AFTER(handle_print_request(&ws, message), fixture_missing("downloaded"));
-    assert(!setenv("PATH", "/nonexistent", 1) && !unlink("wget"));
-    finish_replies(pid);
+    CHECK_THEN(!setenv("PATH", "/nonexistent", 1) && !unlink("wget"), finish_replies(pid));
 }
 
 static void test_masked_frames(void)
@@ -408,8 +396,7 @@ static void check_update_rpc(void *peer)
     assert(strstr(target, "coordinator::digitalfactory::handling@execute|D") == target);
     assert(zmq_msg_recv(&message, peer, 0) > 0 && !zmq_msg_more(&message));
     mp_reader_t payload = {zmq_msg_data(&message), zmq_msg_size(&message), 0};
-    assert(!mp_skip_value(&payload) && payload.pos == payload.len);
-    assert(!zmq_msg_close(&message));
+    EXPECT_FLAG(!mp_skip_value(&payload) && payload.pos == payload.len, true, !zmq_msg_close(&message));
 }
 
 static void test_firmware_action(void)
@@ -421,7 +408,7 @@ static void test_firmware_action(void)
 #endif
     char connection[2048];
     build_connection_request(connection, sizeof(connection));
-    assert(strstr(connection, "\"rename\"") && strstr(connection, "\"print_job_action\""));
+    EXPECT_FRAGMENTS(connection, "\"rename\"", "\"print_job_action\"");
     const local_reply_t replies[] = {
         {"GET", STATUS, 200, "\"idle\"", 0, false},
         {"GET", STATUS, 200, "\"idle\"", 0, false},
@@ -443,9 +430,8 @@ static void test_firmware_action(void)
         handle_printer_action_request(pub, &ws, request);
         bool forwarded = stock && i < 2;
         const char *response = check_action_status(forwarded);
-        assert(strstr(response, "\"type\":\"printer_action_response\""));
-        assert(strstr(response, "\"action_id\":\"" JOB_UUID "\""));
-        assert(strstr(response, "\"cluster_printer_id\":\"fixture\""));
+        EXPECT_FRAGMENTS(response, "\"type\":\"printer_action_response\"", "\"action_id\":\"" JOB_UUID "\"",
+            "\"cluster_printer_id\":\"fixture\"");
         /* A marker makes an unexpected publication observable without a timeout. */
         assert(zmq_send(pub, "!", 1, 0) == 1);
         if (forwarded)
@@ -568,8 +554,7 @@ static void test_job_filename(void)
     for (size_t i = 0; i < sizeof(endings) / sizeof(endings[0]); i++) {
         for (int length = 116; length < 300; length++) {
             char in[JOB_NAME_SIZE], out[JOB_NAME_SIZE], kept[JOB_NAME_SIZE];
-            snprintf(in, sizeof(in), "%0*d%s", length, 0, endings[i][0]);
-            sanitize_filename(in, out, sizeof(out));
+            sanitize_filename(fixture_format(in, "%0*d%s", length, 0, endings[i][0]), out, sizeof(out));
             replace_file_extension(out, ".gcode", kept, sizeof(kept));
             assert(strlen(kept) <= 127 && deneb_print_job_file_listed(kept));
             assert(filename_ends_with_ci(out, endings[i][1]));
@@ -599,6 +584,5 @@ int main(void)
     test_action_confirmation();
     test_printer_rename();
     test_firmware_action();
-    assert(chdir("/") == 0 && rmdir(dir) == 0);
-    return 0;
+    return finish_workdir("/", dir, NULL);
 }

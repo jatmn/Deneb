@@ -21,8 +21,7 @@ WRAP_HOST_CALL(int, open, const char *path, int flags, ...)
     if (flags & O_DIRECTORY) return __real_open(path, flags);
     if (!strcmp(path, "/dev/input/event0")) {
         assert(flags == (O_RDONLY | O_CLOEXEC | O_NONBLOCK));
-        event_reader = dup(events[0]);
-        return event_reader;
+        DRIVE_VALUE(event_reader, dup(events[0]), return event_reader);
     }
     assert(flags == (O_RDONLY | O_CLOEXEC));
     if (!strcmp(path, "/sys/class/gpio/deneb-reset/value")) return dup(fileno(button));
@@ -58,8 +57,7 @@ static void tick(void)
 
 static void acknowledge_link(void)
 {
-    observed.flow_ack++;
-    tick();
+    COUNT_EVENT(observed.flow_ack, tick());
 }
 
 static void report(int type, int code, int value)
@@ -158,8 +156,7 @@ static void pass(int shift)
                                                                "Touch   5 / 5   within 15 px"));
     assert(label_reads(view.reading, "Reset   400 ms   /   6520 ms"));
     const char *summary = lv_label_get_text(view.detail);
-    assert(!strncmp(summary, "Link OK    |    ", 16) && strstr(summary, " MiB available"));
-    ram_checks_close();
+    CHECK_THEN(!strncmp(summary, "Link OK    |    ", 16) && strstr(summary, " MiB available"), ram_checks_close());
 }
 
 /* The lines are single and centred, so a long translation would run off the
@@ -216,15 +213,13 @@ static void check_widths(void)
             measured++;
         }
     }
-    assert(measured == 7 * (44 + 4));
-    lv_obj_delete(label);
+    CHECK_THEN(measured == 7 * (44 + 4), lv_obj_delete(label));
 }
 
 /* The screen follows the chosen language. The log line keeps the English text. */
 static void translated(void)
 {
-    assert(!locale_set("de"));
-    pin(light, false);
+    AFTER_OK(locale_set("de"), pin(light, false));
     int saved = dup(STDERR_FILENO);
     FIXTURE_RESULT(FILE *log, tmpfile(), saved >= 0 && log && dup2(fileno(log), STDERR_FILENO) >= 0);
     ram_checks_open(NULL);
@@ -236,15 +231,13 @@ static void translated(void)
     assert(label_reads(view.prompt, "Hintergrundlicht prüfen"));
     assert(label_reads(view.detail, "Vor neuem Versuch zurück zum Status"));
     lv_obj_t *back = lv_obj_get_child(view.panel, 4);
-    assert(label_reads(lv_obj_get_child(back, 0), "Zum Status"));
-    ram_checks_close();
+    CHECK_THEN(label_reads(lv_obj_get_child(back, 0), "Zum Status"), ram_checks_close());
     pin(light, true);
     pin(button, true);
     EXPECT_AFTER(ram_checks_open(NULL), view.timer && label_reads(view.stage, "CONTROLLER"));
     EXPECT_LABEL(view.prompt, "Live-Meldungen werden geprüft", label_reads(view.detail, "Drucker im Leerlauf lassen"));
     EXPECT_AFTER(acknowledge_link(), label_reads(view.stage, "BERÜHRUNG     1 / 5"));
-    assert(label_reads(view.prompt, "Goldenen Punkt antippen"));
-    ram_checks_close();
+    CHECK_THEN(label_reads(view.prompt, "Goldenen Punkt antippen"), ram_checks_close());
     pin(button, false);
     assert(!locale_set("en"));
 }
@@ -284,8 +277,7 @@ static void failures(void)
     s.flow_ack++;
     EXPECT_AFTER(c.last_ack_at = s.last_update_ms = 180000, ram_check_status(&c, &s, 180000));
 
-    bad_axis = true;
-    ram_checks_open(NULL);
+    DRIVE_VALUE(bad_axis, true, ram_checks_open(NULL));
     EXPECT_AFTER(acknowledge_link(), !view.timer && label_reads(view.prompt, "Check touch input"));
     ram_checks_close();
     bad_axis = false;
@@ -294,8 +286,7 @@ static void failures(void)
     ram_checks_close();
     pin(light, true);
     ram_checks_open(NULL);
-    view.check.step = RAM_VERIFY;
-    pin(button, true);
+    DRIVE_VALUE(view.check.step, RAM_VERIFY, pin(button, true));
     EXPECT_AFTER(acknowledge_link(), !view.timer && label_reads(view.prompt, "Reset pressed again"));
     ram_checks_close();
     pin(button, false);
@@ -313,8 +304,7 @@ int main(int argc, char **argv)
     assert(argc == 2 && !chdir(argv[1]) && !locale_init("en"));
     light = tmpfile();
     EXPECT_AFTER(button = tmpfile(), light && button && pipe(events) == 0);
-    assert(fcntl(events[0], F_SETFL, O_NONBLOCK) == 0);
-    pin(light, true);
+    AFTER_OK(fcntl(events[0], F_SETFL, O_NONBLOCK), pin(light, true));
     start_framebuffer();
     pass(15);
     pass(16);
@@ -325,8 +315,7 @@ int main(int argc, char **argv)
     locale_deinit();
     fb_driver_deinit();
     lv_deinit();
-    fclose(light);
-    fclose(button);
+    AFTER_OK(fclose(light), fclose(button));
     close_fixture_pair(events);
     return 0;
 }

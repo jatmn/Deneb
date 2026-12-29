@@ -101,8 +101,7 @@ static void linux_fixture(void)
     put("ssh-running", "");
     put("ssh-enabled", "");
     RUN_TABLE(i, overlay, put(overlay[i].file, overlay[i].text));
-    assert(!symlink("../usr/share/deneb/empty", "overlay/upper/www/deneb"));
-    put("rom/etc/shadow", ROM_SHADOW);
+    AFTER_OK(symlink("../usr/share/deneb/empty", "overlay/upper/www/deneb"), put("rom/etc/shadow", ROM_SHADOW));
     assert(!symlink("../usr/share/deneb/www", "rom/www/deneb"));
 }
 
@@ -152,8 +151,7 @@ static void check_disabled(void)
     cancel_disabled_reset();
     int depth = screen_mgr_depth();
     button(0, 100);
-    button(1, 6100);
-    EXPECT_SCREEN(button(0, 50), screen_mgr_depth() == depth + 1 && !dialog.card);
+    EXPECT_SCREEN(hold_and_release(6100), screen_mgr_depth() == depth + 1 && !dialog.card);
     cancel_disabled_reset();
     /* The steps themselves, built without a controller command, offer no
      * token and refuse the controller step even under the lock. */
@@ -178,8 +176,7 @@ bool deneb_reset_controller_fixture(bool apply)
            exists("overlay/upper/etc/shadow"));
     if (crash_in_controller)
         raise(SIGKILL);
-    ++controller_applied;
-    return controller_works;
+    COUNT_EVENT(controller_applied, return controller_works);
 }
 
 static void open_reset(uint64_t token)
@@ -203,8 +200,7 @@ static void check_no_erase_before_confirmation(void)
 
     /* The button hold opens the same prompt and confirms nothing. */
     button(0, 100);
-    button(1, 6100);
-    EXPECT_SCREEN(button(0, 50), screen_mgr_depth() == depth + 1 && dialog.card == 7 && dialog.lock < 0);
+    EXPECT_SCREEN(hold_and_release(6100), screen_mgr_depth() == depth + 1 && dialog.card == 7 && dialog.lock < 0);
     assert_untouched();
     EXPECT_CLICK(dialog.cancel, screen_mgr_depth() == depth);
 }
@@ -212,16 +208,13 @@ static void check_no_erase_before_confirmation(void)
 static void check_exclusions(void)
 {
     /* A print or a pending Stop refuses the prompt and any hold. */
-    printing = true;
-    open_reset(0);
+    DRIVE_VALUE(printing, true, open_reset(0));
     send_click(dialog.confirm);
     send_click(dialog.cancel);
     int depth = screen_mgr_depth();
-    button(1, 6100);
-    EXPECT_SCREEN(button(0, 50), screen_mgr_depth() == depth);
+    EXPECT_SCREEN(hold_and_release(6100), screen_mgr_depth() == depth);
     printing = false;
-    stopping = true;
-    open_reset(0);
+    DRIVE_VALUE(stopping, true, open_reset(0));
     send_click(dialog.cancel);
     stopping = false;
 
@@ -230,16 +223,13 @@ static void check_exclusions(void)
     int upload = checked_fd(deneb_background_action_share(DENEB_SETUP_LOCK));
     open_reset(0);
     send_click(dialog.cancel);
-    assert(!close(upload));
-    open_reset(7);
+    AFTER_OK(close(upload), open_reset(7));
     upload = checked_fd(deneb_background_action_share(DENEB_SETUP_LOCK));
     EXPECT_CLICK(dialog.confirm, !dialog.card && dialog.lock < 0);
-    assert(!close(upload));
-    send_click(dialog.cancel);
+    AFTER_OK(close(upload), send_click(dialog.cancel));
 
     /* A changed or unaccepted card has no token. */
-    card_state = DENEB_SD_CHANGED;
-    open_reset(0);
+    DRIVE_VALUE(card_state, DENEB_SD_CHANGED, open_reset(0));
     send_click(dialog.cancel);
     card_state = DENEB_SD_READY;
     assert_untouched();
@@ -309,8 +299,7 @@ static void check_guard_failure(void)
 static void check_ui_crash(void)
 {
     FIXTURE_CHILD(child) {
-        crash_in_controller = true;
-        screen_mgr_push(&screen_factory_reset);
+        DRIVE_VALUE(crash_in_controller, true, screen_mgr_push(&screen_factory_reset));
         send_click(dialog.confirm);
         _exit(1);
     }
@@ -322,8 +311,7 @@ static void check_ui_crash(void)
     /* A surviving guard is not proof of a live exclusive owner. */
     assert(!deneb_factory_reset_step(DENEB_RESET_PRINT_FILES, 7));
     EXPECT_OPEN(screen_factory_reset, !dialog.card && dialog.lock < 0 && lv_obj_is_disabled(dialog.confirm));
-    assert(label_reads(dialog.status, locale_get("reset.blocked")));
-    send_click(dialog.confirm);
+    CHECK_THEN(label_reads(dialog.status, locale_get("reset.blocked")), send_click(dialog.confirm));
     send_click(dialog.cancel);
     assert_card(true);
     assert_overlay_intact();
@@ -333,8 +321,7 @@ static void check_ui_crash(void)
  * changed, and the lock stays held until the restart. */
 static void check_failed_controller_step(void)
 {
-    controller_works = false;
-    screen_mgr_push(&screen_factory_reset);
+    DRIVE_VALUE(controller_works, false, screen_mgr_push(&screen_factory_reset));
     EXPECT_CLICK(dialog.confirm, dialog.lock >= 0 && controller_applied == 1);
     assert(label_reads(dialog.status, locale_get("reset.incomplete")));
     assert(!exists("ssh-running") && !exists("ssh-enabled"));
@@ -343,8 +330,7 @@ static void check_failed_controller_step(void)
     assert_overlay_intact();
     assert(!exists("rebooted"));
     /* Nothing new can take a card lease until the restart. */
-    assert(deneb_background_action_share(DENEB_SETUP_LOCK) < 0 && errno == EWOULDBLOCK);
-    screen_mgr_pop();
+    CHECK_AND_POP(deneb_background_action_share(DENEB_SETUP_LOCK) < 0 && errno == EWOULDBLOCK);
     assert(!close(dialog.lock));
     EXPECT_AFTER(dialog.lock = -1, deneb_background_action_share(DENEB_SETUP_LOCK) < 0 && errno == EBUSY);
     assert(!unlink(DENEB_SETUP_LOCK)); /* Fresh /tmp for the next trial. */
@@ -377,8 +363,7 @@ static void check_steps(void)
      * anything else, and goes once it would be empty. */
     assert(!stat(HOME ".deneb-usb-import/sub", &st) && S_ISDIR(st.st_mode));
     assert(!unlink(HOME ".deneb-usb-import/sub/keep.txt") && !rmdir(HOME ".deneb-usb-import/sub"));
-    assert(!unlink(HOME ".deneb-usb-import/notes.txt"));
-    put(HOME ".deneb-usb-import/job", "deneb");
+    AFTER_OK(unlink(HOME ".deneb-usb-import/notes.txt"), put(HOME ".deneb-usb-import/job", "deneb"));
     /* A failed lookup is never taken for a missing file: the step fails
      * and the staging file stays for the next attempt. */
     EXPECT_AFTER(stage_lookup_fails = true, !deneb_factory_reset_step(DENEB_RESET_PRINT_FILES, 7));
@@ -434,10 +419,8 @@ static void check_full_reset(void)
     EXPECT_CLICK(dialog.confirm, label_reads(dialog.status, locale_get("reset.restarting")));
     EXPECT_FLAG(controller_applied == 1 && exists("rebooted"), true, !exists("ssh-running") && !exists("ssh-enabled"));
     assert_card(false);
-    assert(!rmdir("overlay/upper") && !mkdir("overlay/upper", 0700));
-    screen_mgr_pop();
-    assert(!close(dialog.lock));
-    dialog.lock = -1;
+    CHECK_THEN(!rmdir("overlay/upper") && !mkdir("overlay/upper", 0700), screen_mgr_pop());
+    AFTER_OK(close(dialog.lock), dialog.lock = -1);
 }
 #endif
 

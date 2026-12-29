@@ -100,8 +100,7 @@ static void expect_edit_invalid(const char *from, const char *to)
 static void check_fixture(const char *pem, const char *openssl, uint8_t digest[32],
                           char text[TLS_FINGERPRINT_TEXT_SIZE])
 {
-    assert(from_text(pem, digest) == TLS_FINGERPRINT_OK);
-    tls_fingerprint_format(digest, text);
+    CHECK_THEN(from_text(pem, digest) == TLS_FINGERPRINT_OK, tls_fingerprint_format(digest, text));
     /* The display differs from OpenSSL's text only at the line breaks. */
     char joined[TLS_FINGERPRINT_TEXT_SIZE];
     strcpy(joined, text);
@@ -112,8 +111,7 @@ static void check_fixture(const char *pem, const char *openssl, uint8_t digest[3
 
     char *dir = fixture_dir("./tls-openssl");
     char path[64], command[160], line[160];
-    snprintf(path, sizeof(path), "%s/cert", dir);
-    write_file(path, pem, strlen(pem));
+    write_file(fixture_format(path, "%s/cert", dir), pem, strlen(pem));
     fixture_format(command, "openssl x509 -noout -fingerprint -sha256 -in %s 2>/dev/null", path);
     FIXTURE_RESULT(FILE *pipe, popen(command, "r"), pipe);
     bool got = fgets(line, sizeof(line), pipe) != NULL;
@@ -142,8 +140,7 @@ static void test_fixture(void)
     uint8_t edge[32];
     memset(edge, 0, sizeof(edge));
     edge[0] = 0x0a;
-    edge[31] = 0xf0;
-    EXPECT_AFTER(tls_fingerprint_format(edge, text), strlen(text) == TLS_FINGERPRINT_TEXT_SIZE - 1);
+    EXPECT_INPUT(edge[31], 0xf0, tls_fingerprint_format(edge, text), strlen(text) == TLS_FINGERPRINT_TEXT_SIZE - 1);
     assert(!strncmp(text, "0A:00", 5) && !strcmp(text + strlen(text) - 5, "00:F0"));
     assert(text[23] == '\n' && text[47] == '\n' && text[71] == '\n' && text[22] != ':');
 }
@@ -290,6 +287,13 @@ static void test_malformed(void)
     EXPECT_RESULT(from_text(followed, digest), TLS_FINGERPRINT_OK, memcmp(digest, fixture_digest, 32) == 0);
 }
 
+/* A failed fixture creation must never satisfy the refusal. */
+#define REFUSE_ENTRY(create, dir, file, digest) \
+    EXPECT_RESULT(create, 0, tls_fingerprint_read(dir, file, digest) == TLS_FINGERPRINT_INVALID)
+
+#define CHECK_PEM(file, data, length, digest, verdict) \
+    EXPECT_AFTER(write_file("tls/" file, data, length), tls_fingerprint_read("tls", file, digest) == (verdict))
+
 static void test_read(void)
 {
     FIXTURE_RESULT(char *dir, fixture_dir("./tls-read"), chdir(dir) == 0);
@@ -301,8 +305,8 @@ static void test_read(void)
     FIXTURE_MESSAGE(combined, sizeof(tls_fixture) + 64, len, "%s%s", tls_fixture, TLS_FIXTURE_TRAILER);
     write_file("tls/server.pem", combined, (size_t)len);
     memset(digest, 0, sizeof(digest));
-    assert(tls_fingerprint_read("tls", "server.pem", digest) == TLS_FINGERPRINT_OK);
-    assert(memcmp(digest, fixture_digest, 32) == 0);
+    EXPECT_RESULT(tls_fingerprint_read("tls", "server.pem", digest), TLS_FINGERPRINT_OK,
+                  memcmp(digest, fixture_digest, 32) == 0);
 
     /* The copy of the file, key included, is zero when the file closes,
      * also after interrupted reads. */
@@ -322,36 +326,27 @@ static void test_read(void)
     assert(tls_fingerprint_read(NULL, "server.pem", digest) == TLS_FINGERPRINT_INVALID);
 
     /* Links: the file and the directory. */
-    assert(symlink("server.pem", "tls/linked.pem") == 0);
-    assert(tls_fingerprint_read("tls", "linked.pem", digest) == TLS_FINGERPRINT_INVALID);
-    assert(symlink("tls", "tls-link") == 0);
-    assert(tls_fingerprint_read("tls-link", "server.pem", digest) == TLS_FINGERPRINT_INVALID);
-    assert(symlink("missing.pem", "tls/dangling.pem") == 0);
-    assert(tls_fingerprint_read("tls", "dangling.pem", digest) == TLS_FINGERPRINT_INVALID);
+    REFUSE_ENTRY(symlink("server.pem", "tls/linked.pem"), "tls", "linked.pem", digest);
+    REFUSE_ENTRY(symlink("tls", "tls-link"), "tls-link", "server.pem", digest);
+    REFUSE_ENTRY(symlink("missing.pem", "tls/dangling.pem"), "tls", "dangling.pem", digest);
 
     /* Not a regular file. The FIFO must not block. */
-    assert(mkdir("tls/dir.pem", 0700) == 0);
-    assert(tls_fingerprint_read("tls", "dir.pem", digest) == TLS_FINGERPRINT_INVALID);
-    assert(mkfifo("tls/fifo.pem", 0600) == 0);
-    assert(tls_fingerprint_read("tls", "fifo.pem", digest) == TLS_FINGERPRINT_INVALID);
+    REFUSE_ENTRY(mkdir("tls/dir.pem", 0700), "tls", "dir.pem", digest);
+    REFUSE_ENTRY(mkfifo("tls/fifo.pem", 0600), "tls", "fifo.pem", digest);
     write_file("plain", "x", 1);
     assert(tls_fingerprint_read("plain", "server.pem", digest) == TLS_FINGERPRINT_INVALID);
 
     /* Empty, at the size limit and one byte over it. */
-    write_file("tls/empty.pem", "", 0);
-    assert(tls_fingerprint_read("tls", "empty.pem", digest) == TLS_FINGERPRINT_INVALID);
+    CHECK_PEM("empty.pem", "", 0, digest, TLS_FINGERPRINT_INVALID);
     static char big[TLS_FINGERPRINT_MAX_FILE + 1];
     memset(big, 'x', sizeof(big));
     memcpy(big, tls_fixture, sizeof(tls_fixture) - 1);
-    write_file("tls/limit.pem", big, TLS_FINGERPRINT_MAX_FILE);
-    assert(tls_fingerprint_read("tls", "limit.pem", digest) == TLS_FINGERPRINT_OK);
-    write_file("tls/over.pem", big, sizeof(big));
-    assert(tls_fingerprint_read("tls", "over.pem", digest) == TLS_FINGERPRINT_INVALID);
+    CHECK_PEM("limit.pem", big, TLS_FINGERPRINT_MAX_FILE, digest, TLS_FINGERPRINT_OK);
+    CHECK_PEM("over.pem", big, sizeof(big), digest, TLS_FINGERPRINT_INVALID);
 
     /* A malformed file is refused, and so is an unreadable directory
      * for anyone but root. */
-    write_file("tls/bad.pem", tls_fixture, sizeof(tls_fixture) - 3);
-    assert(tls_fingerprint_read("tls", "bad.pem", digest) == TLS_FINGERPRINT_INVALID);
+    CHECK_PEM("bad.pem", tls_fixture, sizeof(tls_fixture) - 3, digest, TLS_FINGERPRINT_INVALID);
     if (geteuid() != 0) {
         EXPECT_RESULT(chmod("tls", 0), 0, tls_fingerprint_read("tls", "server.pem", digest) == TLS_FINGERPRINT_INVALID);
         assert(chmod("tls", 0700) == 0);

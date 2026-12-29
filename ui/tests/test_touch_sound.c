@@ -35,22 +35,18 @@ static int fake_open(const char *path, int flags, ...)
     if (!strcmp(path, "/tmp/deneb-startup-sound")) {
         assert(flags == (O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW));
         if (claimed) return -1;
-        claimed = true;
-        return 5;
+        DRIVE_VALUE(claimed, true, return 5);
     }
     if (!strcmp(path, "/proc/device-tree/compatible")) {
-        ++boards;
-        return 1;
+        COUNT_EVENT(boards, return 1);
     }
     assert(!strncmp(path, "/dev/gpiochip", 13) && (flags & O_NOFOLLOW));
-    ++chips;
-    return !strcmp(path, "/dev/gpiochip1") ? 3 : 2;
+    COUNT_EVENT(chips, return !strcmp(path, "/dev/gpiochip1") ? 3 : 2);
 }
 
 static ssize_t fake_read(int fd, void *buf, size_t n)
 {
-    assert(fd == 1 && n == sizeof("ultimaker,um2-connect"));
-    memcpy(buf, "ultimaker,um2-connect", n);
+    CHECK_THEN(fd == 1 && n == sizeof("ultimaker,um2-connect"), memcpy(buf, "ultimaker,um2-connect", n));
     if (other_board) ((char *)buf)[n - 1] = 'X';
     return n;
 }
@@ -69,33 +65,28 @@ static int fake_ioctl(int fd, unsigned long op, void *data)
     if (op == GPIO_GET_CHIPINFO_IOCTL) {
         struct gpiochip_info *info = data;
         info->lines = 32;
-        strcpy(info->label, fd == 3 && !other_bank ? "10000600.gpio-bank0" : "10000600.gpio-bank1");
-        return 0;
+        DRIVE_TEXT(info->label, fd == 3 && !other_bank ? "10000600.gpio-bank0" : "10000600.gpio-bank1", return 0);
     }
     if (op == GPIO_V2_GET_LINE_IOCTL) {
         FIXTURE_RESULT(struct gpio_v2_line_request *req, data, fd == 3 && req->num_lines == 1 && req->offsets[0] == 18);
         assert(req->config.flags == GPIO_V2_LINE_FLAG_OUTPUT && !req->config.num_attrs);
         ++claims;
         if (busy) return -1;
-        req->fd = 4;
-        return 0;
+        DRIVE_VALUE(req->fd, 4, return 0);
     }
     assert(fd == 4);
     if (op == GPIO_V2_LINE_SET_CONFIG_IOCTL) {
         assert(!high && ((struct gpio_v2_line_config *)data)->flags == GPIO_V2_LINE_FLAG_INPUT);
-        ++releases;
-        return 0;
+        COUNT_EVENT(releases, return 0);
     }
     assert(op == GPIO_V2_LINE_SET_VALUES_IOCTL);
     FIXTURE_RESULT(struct gpio_v2_line_values *v, data, v->mask == 1 && v->bits <= 1);
     if (logging && v->bits != high) {
-        assert(edges < (int)(sizeof(edge_at) / sizeof(edge_at[0])));
-        edge_at[edges++] = now;
+        CHECK_THEN(edges < (int)(sizeof(edge_at) / sizeof(edge_at[0])), edge_at[edges++] = now);
     }
     if (measuring && v->bits) {
         if (!notes || now - last_edge > 1000000) {
-            assert(notes < 4);
-            onset[notes++] = now;
+            CHECK_THEN(notes < 4, onset[notes++] = now);
         } else {
             interval[notes - 1] = now - last_edge;
         }
@@ -114,8 +105,7 @@ static int fake_ioctl(int fd, unsigned long op, void *data)
             EXPECT_AFTER(sem_post(&entered), !sem_wait(&resume));
         }
     } else if (highs == 1 && high) pulse = now - first;
-    high = v->bits;
-    return 0;
+    DRIVE_VALUE(high, v->bits, return 0);
 }
 
 static int fake_clock(clockid_t clock, struct timespec *ts)
@@ -149,7 +139,7 @@ static int fake_wait(clockid_t clock, int flags, const struct timespec *ts, stru
 static void check(touch_sound_t gesture, int period, int duty)
 {
     highs = 0;
-    EXPECT_AFTER(INPUT_STEP(now, 999999990, play(gesture)), second - first == period && pulse == period / duty);
+    EXPECT_INPUT(now, 999999990, play(gesture), second - first == period && pulse == period / duty);
     EXPECT_FLAG(now - first <= 80000000 && now - first > 79000000, true, releases == closed && !high);
 }
 
@@ -164,8 +154,7 @@ static void check_late_wake(int64_t delay, int64_t rise, int pulses)
     lag = delay;
     lag_wait = 2;
     logging = true;
-    now = start;
-    play(SOUND_SLIDER);
+    DRIVE_VALUE(now, start, play(SOUND_SLIDER));
     logging = false;
     lag_wait = 0;
     assert(edges == 2 * pulses && !high && closed == released + 1 && releases == closed);
@@ -183,19 +172,16 @@ static void check_startup(void)
     assert(touch_sound_claim_startup() && !touch_sound_claim_startup());
     for (int i = -1; i <= 0; ++i) {
         setting = i;
-        startup = 1;
-        play(SOUND_STARTUP);
+        DRIVE_VALUE(startup, 1, play(SOUND_STARTUP));
         setting = 1;
-        startup = i;
-        play(SOUND_STARTUP);
+        DRIVE_VALUE(startup, i, play(SOUND_STARTUP));
     }
     assert(!boards);
     measuring = true;
     for (drop = 0; drop <= 2; ++drop) {
         startup = setting = 1;
         notes = highs = 0;
-        now = 999999990;
-        EXPECT_AFTER(play(SOUND_STARTUP), !high && releases == closed && closed == drop + 1);
+        EXPECT_INPUT(now, 999999990, play(SOUND_STARTUP), !high && releases == closed && closed == drop + 1);
         if (drop) {
             assert(notes == 1);
             continue;
@@ -216,18 +202,19 @@ static void check_startup(void)
     boards = chips = claims = highs = releases = closed = setting = 0;
 }
 
+#define EXPECT_TAP_WITH(field, value, reset, effect) do { \
+    EXPECT_AFTER(INPUT_STEP(field, value, play(SOUND_TAP)), effect); \
+    (field) = (reset); \
+} while (0)
+
 int main(void)
 {
     check_startup();
     play(SOUND_TAP);
-    EXPECT_AFTER(INPUT_STEP(setting, -1, play(SOUND_TAP)), !boards);
-    setting = 1;
-    EXPECT_AFTER(INPUT_STEP(other_board, true, play(SOUND_TAP)), boards == 1 && !chips);
-    other_board = false;
-    EXPECT_AFTER(INPUT_STEP(other_bank, true, play(SOUND_TAP)), chips == 3 && !claims);
-    other_bank = false;
-    EXPECT_AFTER(INPUT_STEP(busy, true, play(SOUND_TAP)), claims == 1 && !highs && !releases);
-    busy = false;
+    EXPECT_TAP_WITH(setting, -1, 1, !boards);
+    EXPECT_TAP_WITH(other_board, true, false, boards == 1 && !chips);
+    EXPECT_TAP_WITH(other_bank, true, false, chips == 3 && !claims);
+    EXPECT_TAP_WITH(busy, true, false, claims == 1 && !highs && !releases);
     check(SOUND_TAP, 416667, 2);
     check(SOUND_SWIPE, 333333, 2);
     check(SOUND_SLIDER, 370370, 10);
@@ -241,14 +228,12 @@ int main(void)
     check_late_wake(370370 + 10000, 3 * 370370, 214);
     check_late_wake(370370 + 50000, 3 * 370370, 214);
     highs = 0;
-    EXPECT_AFTER(INPUT_STEP(late, true, play(SOUND_TAP)), highs == 1 && !high && closed == 4);
-    late = false;
-    EXPECT_AFTER(INPUT_STEP(interrupted, true, play(SOUND_TAP)), !high && closed == 5);
+    EXPECT_TAP_WITH(late, true, false, highs == 1 && !high && closed == 4);
+    EXPECT_INPUT(interrupted, true, play(SOUND_TAP), !high && closed == 5);
 
     interrupted = false;
     highs = 0;
-    pause_worker = true;
-    assert(!sem_init(&entered, 0, 0) && !sem_init(&resume, 0, 0));
+    DRIVE_VALUE(pause_worker, true, assert(!sem_init(&entered, 0, 0) && !sem_init(&resume, 0, 0)));
     EXPECT_AFTER(touch_sound_start(), running && closed == 5);
     EXPECT_AFTER(touch_sound_submit(SOUND_TAP), !sem_wait(&entered));
     for (int i = 0; i < 100; ++i) touch_sound_submit(SOUND_SWIPE);
@@ -260,8 +245,7 @@ int main(void)
     highs = 0;
     touch_sound_start();
     EXPECT_AFTER(touch_sound_submit(SOUND_STARTUP), !sem_wait(&entered));
-    atomic_store(&stopping, 1);
-    sem_post(&resume);
+    DRIVE_ATOMIC(&stopping, 1, sem_post(&resume));
     EXPECT_AFTER(touch_sound_stop(), !running && !high && highs == 1 && closed == 7 && releases == closed);
     sem_destroy(&entered);
     sem_destroy(&resume);

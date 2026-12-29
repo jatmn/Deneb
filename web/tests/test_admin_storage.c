@@ -20,8 +20,7 @@ int deneb_sd_acquire_action(deneb_sd_lease_t *lease, bool enroll)
     assert(!enroll);
     ++acquisitions;
     if (lease_result) return lease_result;
-    assert(volume < 0);
-    volume = checked_fd(open(".", O_RDONLY | O_DIRECTORY | O_CLOEXEC));
+    CHECK_THEN(volume < 0, volume = checked_fd(open(".", O_RDONLY | O_DIRECTORY | O_CLOEXEC)));
     lease->volume = volume;
     lease->lock = open(".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     return FIXTURE_REPLY(lease->lock >= 0 && !flock(lease->lock, LOCK_SH | LOCK_NB), 0);
@@ -72,15 +71,13 @@ static void inspect(const char *selection, int expected)
     acquisitions = 0;
     EXPECT_AFTER(api_admin_inspect(&req, &resp), resp.admin_action == ADMIN_INSPECT && !acquisitions);
     EXPECT_AFTER(stored_files(&resp), acquisitions == 1 && volume < 0 && resp.status_code == expected);
-    assert(resp.body && !!strstr(resp.body, "nozzle_mm") == (expected == 200));
-    free(resp.body);
+    CHECK_THEN(resp.body && !!strstr(resp.body, "nozzle_mm") == (expected == 200), free(resp.body));
 }
 
 static void select_file(http_response_t *resp)
 {
     resp->admin_action = ADMIN_FILES;
-    strcpy(resp->file_request, "0");
-    EXPECT_AFTER(stored_files(resp), resp->status_code == 200);
+    DRIVE_TEXT(resp->file_request, "0", EXPECT_AFTER(stored_files(resp), resp->status_code == 200));
     FIXTURE_RESULT(const char *id, strstr(resp->body, "\"id\":\""), id);
     snprintf(resp->file_request, sizeof(resp->file_request), "%.64s\npart.gcode", id + 6);
 }
@@ -93,13 +90,10 @@ static void check_files(void)
     assert(file >= 0 && write(file, ";test", 5) == 5 && !close(file));
     FIXTURE_INIT(http_response_t, resp, api_http_response_init);
     select_file(&resp);
-    during_read = FILE_CHANGED;
-    inspect(resp.file_request, 409);
-    during_read = NORMAL;
+    WITH_OVERRIDE(during_read, FILE_CHANGED, NORMAL, inspect(resp.file_request, 409));
     select_file(&resp);
     api_print_upload_t saved = { .volume_fd = open(".", O_RDONLY | O_DIRECTORY), .spool_fd = -1 };
-    assert(saved.volume_fd >= 0);
-    assert(api_admin_prepare_reprint(resp.file_request, &saved, &resp));
+    EXPECT_FLAG(saved.volume_fd >= 0, true, api_admin_prepare_reprint(resp.file_request, &saved, &resp));
     assert(api_upload_spool_reprint_current(&saved));
     /* The public path still reaches the same file through this alias,
      * but the spool is no longer the directory we locked by that name. */
@@ -112,19 +106,14 @@ static void check_files(void)
     EXPECT_AFTER(strcpy(saved.storage.filename, "./part.gcode"), !api_upload_spool_reprint_current(&saved));
     EXPECT_AFTER(strcpy(saved.storage.filename, "part.gcode"), api_upload_spool_reprint_current(&saved));
     int writer = open(DENEB_PRINT_JOB_SPOOL_NAME, O_RDONLY | O_DIRECTORY);
-    assert(writer >= 0 && flock(writer, LOCK_EX | LOCK_NB));
-    inspect(resp.file_request, 503);
+    CHECK_THEN(writer >= 0 && flock(writer, LOCK_EX | LOCK_NB), inspect(resp.file_request, 503));
     EXPECT_AFTER(api_print_job_release_upload(&saved), !flock(writer, LOCK_EX | LOCK_NB) && !close(writer));
-    during_read = READ_ERROR;
-    inspect(resp.file_request, 503);
-    during_read = LOST_APPROVAL;
-    inspect(resp.file_request, 409);
+    DRIVE_VALUE(during_read, READ_ERROR, inspect(resp.file_request, 503));
+    DRIVE_VALUE(during_read, LOST_APPROVAL, inspect(resp.file_request, 409));
     approved = true;
-    during_read = SPOOL_REPLACED;
-    inspect(resp.file_request, 409);
+    DRIVE_VALUE(during_read, SPOOL_REPLACED, inspect(resp.file_request, 409));
     EXPECT_RESULT(rmdir(DENEB_PRINT_JOB_SPOOL_NAME), 0, !rename("old-spool", DENEB_PRINT_JOB_SPOOL_NAME));
-    during_read = NORMAL;
-    assert(!access(path, F_OK));
+    DRIVE_VALUE(during_read, NORMAL, assert(!access(path, F_OK)));
     resp.admin_action = ADMIN_REMOVE;
     FIXTURE_RESULT(int job, open(".", O_DIRECTORY | O_RDONLY), job >= 0 && !flock(job, LOCK_SH));
     for (int attempt = 0; attempt < 3; ++attempt) {
@@ -178,8 +167,7 @@ static void check_storage(unsigned blocks, const char *expected)
         resp.status_code == 200 && !strcmp(resp.body, expected),
         resp.status_code == 503 && !strstr(resp.body, "free_bytes"));
     char *named = fixture_text(64, "\"outcome\":\"rejected\",\"reason\":\"%s\"}", reason ? reason : "");
-    assert(!strstr(resp.body, "reason") == !reason && (!reason || strstr(resp.body, named)));
-    free(resp.body);
+    CHECK_THEN(!strstr(resp.body, "reason") == !reason && (!reason || strstr(resp.body, named)), free(resp.body));
 }
 
 static printer_state_t live;
@@ -205,7 +193,7 @@ static void check_diagnostics(void)
     assert(resp.admin_action == ADMIN_DIAGNOSTICS && !resp.body && !acquisitions);
     live.flow_sent = 42;
     EXPECT_AFTER(read_diagnostics(&resp), resp.status_code == 200 && acquisitions == 1 && volume < 0);
-    assert(strstr(resp.body, "\"sent\":41,") && strstr(resp.body, "\"log\":[\n\"t1 log_open\"\n]}\n"));
+    EXPECT_FRAGMENTS(resp.body, "\"sent\":41,", "\"log\":[\n\"t1 log_open\"\n]}\n");
     free(resp.body);
     assert(!unlink(DENEB_SD_LOG_DIR "/" DENEB_SD_LOG_NAME) && !rmdir(DENEB_SD_LOG_DIR));
     assert(!chdir("..") && !rmdir(root));
@@ -230,12 +218,9 @@ int main(void)
     assert(access(LEFTOVER, F_OK) && !rmdir(DENEB_PRINT_JOB_SPOOL_NAME));
     assert(!chdir("..") && !rmdir(root));
     WITH_OVERRIDE(stat_error, true, false, check_storage(258, NULL));
-    lease_result = DENEB_SD_LEASE_ABSENT;
-    check_storage(258, NULL);
-    lease_result = DENEB_SD_LEASE_UNAVAILABLE;
-    check_storage(258, NULL);
-    lease_result = DENEB_SD_LEASE_READ_ONLY;
-    check_storage(258, NULL);
+    FOR_FIXTURE_ROWS(i, refusals, (const int),
+        DENEB_SD_LEASE_ABSENT, DENEB_SD_LEASE_UNAVAILABLE, DENEB_SD_LEASE_READ_ONLY)
+        INPUT_STEP(lease_result, refusals[i], check_storage(258, NULL));
     /* A refused reading names the card's state for the browser, but not a
      * first card, which the upload itself still accepts. */
     FOR_FIXTURE_ROWS(i, cards, (static const struct { deneb_sd_state_t state; const char *reason; }),

@@ -45,8 +45,7 @@ static void connect_while_connected(void)
     } else if (connect_phase == 3) {
         /* The pairing request lasts until the new session is confirmed. */
         assert(!access(DF_PAIR_REQUEST_FILE, F_OK));
-        if (!strcmp(state, "state=reconnecting\n"))
-            connect_phase = 4;
+        SAMPLE_WHEN(!strcmp(state, "state=reconnecting\n"), connect_phase, 4);
     }
 }
 
@@ -82,8 +81,7 @@ static void expect_message(mbedtls_ssl_context *ssl, const char *type, const cha
     EXPECT_RESULT(mbedtls_ssl_read(ssl, header, 2), 2, header[0] == 0x81 && (header[1] & 0x80));
     size_t n = header[1] & 0x7f;
     if (n == 126) {
-        assert(mbedtls_ssl_read(ssl, header, 2) == 2);
-        n = 256 * header[0] + header[1];
+        CHECK_THEN(mbedtls_ssl_read(ssl, header, 2) == 2, n = 256 * header[0] + header[1]);
     }
     assert(mbedtls_ssl_read(ssl, mask, 4) == 4);
     FIXTURE_OUTPUT(uint8_t text[1024], n < sizeof(text) && mbedtls_ssl_read(ssl, text, n) == (int)n);
@@ -126,8 +124,7 @@ static void serve_session(mbedtls_ssl_context *ssl, unsigned left)
         int listener = socket(AF_UNIX, SOCK_STREAM, 0);
         struct sockaddr_un addr = {.sun_family = AF_UNIX, .sun_path = API_SOCKET_PATH};
         assert(listener >= 0 && !bind(listener, (struct sockaddr *)&addr, sizeof(addr)));
-        assert(!listen(listener, 1));
-        send_message(ssl, "{\"type\":\"connection_response\"}");
+        CHECK_THEN(!listen(listener, 1), send_message(ssl, "{\"type\":\"connection_response\"}"));
         send_message(ssl, "{\"type\":\"printer_action_request\",\"payload\":"
                           "{\"action\":\"rename\",\"action_details\":{\"name\":\"Lab\"}}}");
         expect_message(ssl, "printer_action_response", "\"status\":\"success\"");
@@ -162,8 +159,7 @@ static void run_sessions(const char *port, unsigned count)
     assert(!mkdir("config", 0700));
     EXPECT_RANGE(size_t, i, 0, 3, !fclose(fixture_stream(saved[i], "w")));
     assert(!symlink("uci", "hostname") && !symlink("uci", "ip") && !symlink("uci", "awk"));
-    strcpy(status_path, "status");
-    EXPECT_AFTER(create_pair_request(), pair_request_is_fresh());
+    DRIVE_TEXT(status_path, "status", EXPECT_AFTER(create_pair_request(), pair_request_is_fresh()));
     session_ms = 1000;
     sessions_left = count;
     char *args[] = {"deneb-dfsvc", NULL};

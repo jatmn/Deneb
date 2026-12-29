@@ -22,14 +22,12 @@ int main(void)
     assert(upload_claim(dir, other, &duplicate) == 409);
     for (int i = 2; i <= UPLOAD_RECEIPTS; ++i)
         assert(upload_reserve(dir, other) == 0);
-    assert(upload_claim(dir, key, &duplicate) == 409);
-    assert(upload_claim(dir, other, &claim) == 0);
+    EXPECT_RESULT(upload_claim(dir, key, &duplicate), 409, upload_claim(dir, other, &claim) == 0);
     EXPECT_RESULT(upload_finish(&claim, UPLOAD_RETRYABLE), 0, upload_claim(dir, other, &duplicate) == 0);
     EXPECT_RESULT(upload_finish(&duplicate, UPLOAD_UNCONFIRMED), 0, upload_claim(dir, other, &claim) == 409);
     assert(unlinkat(dir, ".deneb-web-receipts", 0) == 0);
     EXPECT_RESULT(symlinkat("missing", dir, ".deneb-web-receipts"), 0, upload_reserve(dir, key) < 0);
-    assert(unlinkat(dir, ".deneb-web-receipts", 0) == 0);
-    close(dir);
+    AFTER_OK(unlinkat(dir, ".deneb-web-receipts", 0), close(dir));
     assert(rmdir(path) == 0);
     return 0;
 }

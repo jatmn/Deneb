@@ -36,8 +36,7 @@ static void check_light_format(const char *format, bool has_state)
 {
     const char *percent = strchr(format, '%');
     if (has_state) {
-        assert(percent && !strncmp(percent, "%s", 2));
-        percent = strchr(percent + 2, '%');
+        CHECK_THEN(percent && !strncmp(percent, "%s", 2), percent = strchr(percent + 2, '%'));
     }
     assert(percent && !strcmp(percent, "%d%%"));
 }
@@ -93,8 +92,7 @@ static void test_capacity(void)
     EXPECT_AFTER(snprintf(key, sizeof(key), "capacity.extra_%d", 0), locale_get(key) == key);
     EXPECT_AFTER(snprintf(key, sizeof(key), "capacity.extra_%d", EXTRA_SLOTS - 1), locale_get(key) == key);
     assert(strcmp(locale_get(en_defaults[0].key), "Again") != 0);
-    assert(strcmp(locale_get(en_defaults[LATE].key), en_defaults[LATE].val) == 0);
-    assert(unlink("capacity.json") == 0);
+    CHECK_AND_UNLINK("capacity.json", strcmp(locale_get(en_defaults[LATE].key), en_defaults[LATE].val) == 0);
 }
 
 static void test_overlay(void)
@@ -126,11 +124,9 @@ static void test_overlay(void)
 
     EXPECT_RESULT(locale_set("en"), 0, strcmp(locale_get("menu.settings"), "Settings") == 0);
     const char extra[] = "extra.title";
-    assert(locale_get(extra) == extra);
-    assert(unlink("fixture.custom.json") == 0);
+    CHECK_AND_UNLINK("fixture.custom.json", locale_get(extra) == extra);
 
-    assert(mkdir("nested", 0700) == 0);
-    check_rejected_locale_path("nested/custom", "nested/custom.json");
+    AFTER_OK(mkdir("nested", 0700), check_rejected_locale_path("nested/custom", "nested/custom.json"));
     check_rejected_locale_path("nested\\custom", "nested\\custom.json");
     check_rejected_locale_path("nested..custom", "nested..custom.json");
     assert(rmdir("nested") == 0);
@@ -141,14 +137,14 @@ static void test_overlay(void)
 static void check_setup_and_connections(bool english)
 {
     const char *trust = locale_get("setup.trust");
-    assert(strstr(trust, "SSH") && strstr(trust, "root") && strstr(trust, "(deneb)"));
+    EXPECT_FRAGMENTS(trust, "SSH", "root", "(deneb)");
     assert((!strcmp(locale_get("setup.next"), "Next")) == english);
     assert((!strcmp(locale_get("network.wifi_turning_off"), "Turning WiFi off...")) == english);
     assert((!strcmp(locale_get("digital_factory.unknown"), "No status available")) == english);
     FIXTURE_OUTPUT(char text[128], !locale_format_s(text, sizeof(text), "digital_factory.status_pin_fmt", "001234"));
     assert(strstr(text, "001234"));
     assert(!locale_format_ss(text, sizeof(text), "network.wifi_connected_fmt", "Test %s", "192.0.2.1"));
-    assert(strstr(text, "Test %s") && strstr(text, "192.0.2.1"));
+    EXPECT_FRAGMENTS(text, "Test %s", "192.0.2.1");
 }
 
 /* The conversions of a text in order, each from its percent sign to its
@@ -162,8 +158,7 @@ static void placeholders(const char *text, char *out, size_t size)
             continue;
         }
         do {
-            assert(used + 1 < size);
-            out[used++] = *text;
+            CHECK_THEN(used + 1 < size, out[used++] = *text);
         } while (*text && !isalpha((unsigned char)*text++));
     }
     out[used] = '\0';
@@ -178,8 +173,7 @@ static void check_catalog(const char *code)
     char *name = fixture_text(32, "%s.json", code);
     FILE *file = fixture_stream(name, "r");
     size_t size = fread(text, 1, sizeof(text), file);
-    assert(size > 0 && size < sizeof(text) && feof(file) && !fclose(file));
-    text[size] = '\0';
+    CHECK_THEN(size > 0 && size < sizeof(text) && feof(file) && !fclose(file), text[size] = '\0');
 
     int faults = 0;
     for (int i = 0; i < EN_DEFAULT_COUNT; i++) {
@@ -272,11 +266,10 @@ int main(int argc, char **argv)
         char material[128];
         assert(locale_format_s(material, sizeof(material), "material.set_fmt", "Sample PLA") == 0);
         EXPECT_FLAG(strstr(material, "Sample PLA"), true, strcmp(locale_current(), languages[i].code) == 0);
-        assert(strcmp(locale_get(key), languages[i].home) == 0);
-        check_material_guidance(english);
+        CHECK_THEN(strcmp(locale_get(key), languages[i].home) == 0, check_material_guidance(english));
         assert(strstr(locale_get("usb.busy"), locale_get("menu.print")));
         const char *archive = locale_get("print.archive");
-        assert(strstr(archive, "G-code") && strstr(archive, "USB"));
+        EXPECT_FRAGMENTS(archive, "G-code", "USB");
         const char *local = locale_get("print.local_incomplete");
         const char *usb = locale_get("update.incomplete");
         assert(*local && strcmp(local, "print.local_incomplete"));

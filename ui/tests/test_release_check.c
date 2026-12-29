@@ -104,6 +104,15 @@ static void hostile_replies(void)
     refused(edge, 40);
 }
 
+static void expect_comparison(const char *version, const char *installed, deneb_release_result_t expected)
+{
+    char reply[40], stable[DENEB_RELEASE_SIZE];
+    int n = fixture_length(reply, "%s\n200", version);
+    deneb_release_result_t result = parse(reply, (size_t)n, installed, stable);
+    FAIL_FIXTURE_IF(result != expected || strcmp(stable, version),
+                    "stable %s installed %s: %d\n", version, installed, (int)result);
+}
+
 static void comparisons(void)
 {
     FOR_FIXTURE_ROWS(i, cases, (static const struct {
@@ -135,29 +144,17 @@ static void comparisons(void)
         {"0.0.1", "0.0.2", DENEB_RELEASE_CURRENT},
         {"0.1.0", "0.0.999999", DENEB_RELEASE_NEWER},
         {"1.0.0", "0.999999.999999", DENEB_RELEASE_NEWER},
-        /* Builds without a release version cannot be ordered: the test build
-         * names of image/version.sh, a bare commit, 0.0.0 and broken text. */
-        {"1.2.3", "0.0.0-test+0123456789ab", DENEB_RELEASE_DEVELOPMENT},
-        {"1.2.3", "0.0.0-test+0123456789ab.dirty", DENEB_RELEASE_DEVELOPMENT},
-        {"1.2.3", "0.0.0-test+unknown", DENEB_RELEASE_DEVELOPMENT},
-        {"1.2.3", "0.0.0", DENEB_RELEASE_DEVELOPMENT},
-        {"1.2.3", "abcdef012345", DENEB_RELEASE_DEVELOPMENT},
-        {"1.2.3", "", DENEB_RELEASE_DEVELOPMENT},
-        {"1.2.3", "1.2", DENEB_RELEASE_DEVELOPMENT},
-        {"1.2.3", "1.2.3.4", DENEB_RELEASE_DEVELOPMENT},
-        {"1.2.3", "v1.2.3", DENEB_RELEASE_DEVELOPMENT},
-        {"1.2.3", "1.2.3-dirty", DENEB_RELEASE_DEVELOPMENT},
-        {"1.2.3", "1.2.3\n", DENEB_RELEASE_DEVELOPMENT},
-        {"1.2.3", "01.2.3", DENEB_RELEASE_DEVELOPMENT},
-        {"1.2.3", "1000000.0.0", DENEB_RELEASE_DEVELOPMENT},
-        {"0.0.1", "unknown", DENEB_RELEASE_DEVELOPMENT},
-    ) {
-        char reply[40], stable[DENEB_RELEASE_SIZE];
-        int n = fixture_length(reply, "%s\n200", cases[i].stable);
-        deneb_release_result_t result = parse(reply, (size_t)n, cases[i].installed, stable);
-        FAIL_FIXTURE_IF(result != cases[i].result || strcmp(stable, cases[i].stable),
-                        "stable %s installed %s: %d\n", cases[i].stable, cases[i].installed, (int)result);
-    }
+    )
+        expect_comparison(cases[i].stable, cases[i].installed, cases[i].result);
+
+    /* Builds without a release version cannot be ordered: the test build
+     * names of image/version.sh, a bare commit, 0.0.0 and broken text. */
+    FOR_EACH_TEXT(installed,
+        "0.0.0-test+0123456789ab", "0.0.0-test+0123456789ab.dirty", "0.0.0-test+unknown",
+        "0.0.0", "abcdef012345", "", "1.2", "1.2.3.4", "v1.2.3", "1.2.3-dirty",
+        "1.2.3\n", "01.2.3", "1000000.0.0")
+        expect_comparison("1.2.3", installed, DENEB_RELEASE_DEVELOPMENT);
+    expect_comparison("0.0.1", "unknown", DENEB_RELEASE_DEVELOPMENT);
     char stable[DENEB_RELEASE_SIZE];
     EXPECT_RESULT(parse_text("1.2.3\n200", NULL, stable), DENEB_RELEASE_DEVELOPMENT, !strcmp(stable, "1.2.3"));
 }

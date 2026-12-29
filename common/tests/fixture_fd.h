@@ -14,8 +14,7 @@ static inline void read_exact(int fd, void *data, size_t len)
         ssize_t n = read(fd, bytes + pos, len - pos);
         if (n < 0 && errno == EINTR)
             continue;
-        assert(n > 0);
-        pos += (size_t)n;
+        CHECK_THEN(n > 0, pos += (size_t)n);
     }
 }
 
@@ -26,8 +25,7 @@ static inline void write_exact(int fd, const void *data, size_t len)
         ssize_t n = write(fd, bytes + pos, len - pos);
         if (n < 0 && errno == EINTR)
             continue;
-        assert(n > 0);
-        pos += (size_t)n;
+        CHECK_THEN(n > 0, pos += (size_t)n);
     }
 }
 
@@ -44,8 +42,7 @@ static inline unsigned count_fd_entries(bool include_dot_entries)
             ++count;
     }
     assert(!errno);
-    assert(!closedir(dir));
-    return count;
+    return FIXTURE_REPLY(!closedir(dir), count);
 }
 
 static inline void put_at(int dir, const char *name, const char *text)

@@ -77,7 +77,7 @@ int main(void)
     ) {
         sample(rounded[i], true);
         FIXTURE_OUTPUT(char payload[1536], deneb_status_serialize_payload(&svc.status, payload, sizeof(payload)) > 0);
-        assert(strstr(payload, "\"headTcur\":50.0,") && strstr(payload, "\"bedTcur\":50.0,"));
+        EXPECT_FRAGMENTS(payload, "\"headTcur\":50.0,", "\"bedTcur\":50.0,");
         assert(ready() == (i == 0));
     }
     EXPECT_AFTER(sample(cold, true), ready());
@@ -108,7 +108,7 @@ int main(void)
      * usable again by the next request. */
     assert(ready());
     EXPECT_AFTER(close(wire[1]), !ready());
-    close(wire[0]);
+    assert(!close(wire[0]));
     assert(!socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0, wire));
     EXPECT_AFTER(svc.serial.fd = wire[0], !ready());
     /* A numbered reply to a probe from before a read error is too old. */
@@ -136,8 +136,7 @@ int main(void)
     const char rest[] = " runaway\n";
     assert(write(wire[1], rest, sizeof(rest) - 1) == sizeof(rest) - 1);
     EXPECT_NEGATIVE(deneb_print_service_poll_motion(&svc), svc.status.fault && !ready());
-    close(wire[1]);
-    deneb_print_service_close(&svc);
+    AFTER_OK(close(wire[1]), deneb_print_service_close(&svc));
     CLEAN_PATHS({unlink, DENEB_MAINTENANCE_LOCK}, {chdir, ".."}, {rmdir, dir});
     return 0;
 }

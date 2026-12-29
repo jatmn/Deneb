@@ -40,12 +40,8 @@ static void wait_readback(int expected, bool warning)
     bool jobs = showing("settings.job_warnings");
     lv_obj_t *off = button(jobs ? "job_warnings.warn" : "diagnostics.off");
     lv_obj_t *on = button(jobs ? "job_warnings.reject" : "diagnostics.on");
-    for (int i = 0; i < 1000 && lv_obj_is_disabled(on); ++i) {
-        usleep(1000);
-        advance_ui(101);
-    }
-    assert(!lv_obj_is_disabled(on) && !lv_obj_is_disabled(off));
-    lv_obj_update_layout(on);
+    STEP_WHILE(1000, lv_obj_is_disabled(on), tick_after_worker(1000, 101));
+    CHECK_THEN(!lv_obj_is_disabled(on) && !lv_obj_is_disabled(off), lv_obj_update_layout(on));
     visible(off);
     EXPECT_AFTER(visible(on), lv_obj_is_checked(off) == (expected == 0));
     EXPECT_FLAG(lv_obj_is_checked(on), (expected == 1), (find_label(off, LV_SYMBOL_OK) != NULL) == (expected == 0));
@@ -56,15 +52,13 @@ static void wait_readback(int expected, bool warning)
         lv_area_t text = widget_bounds(lv_obj_get_child(chosen, 0));
         FIXTURE_RESULT(lv_area_t bounds, widget_bounds(chosen), mark.x2 < text.x1 && text.x2 < bounds.x2);
     }
-    lv_obj_t *message = active_label("settings.save_unconfirmed");
-    assert((message != NULL) == warning);
+    FIXTURE_RESULT(lv_obj_t *message, active_label("settings.save_unconfirmed"), (message != NULL) == warning);
     if (message)
         visible(message);
     EXPECT_WHEN(expected == -1 && !warning, active_label("diagnostics.unknown"));
     /* The page reads the setting by itself, and its text needs no scrolling. */
     assert(!active_label("admin.refresh"));
-    lv_obj_t *page = lv_obj_get_parent(lv_obj_get_parent(on));
-    assert(!lv_obj_get_scroll_bottom(lv_obj_get_child(page, 0)));
+    assert(!lv_obj_get_scroll_bottom(lv_obj_get_child(lv_obj_get_parent(lv_obj_get_parent(on)), 0)));
     bool melody = showing("settings.startup_sound");
     assert((jobs ? deneb_reject_job_warnings() :
             melody ? deneb_startup_sound_enabled() : deneb_touch_sound_enabled()) == expected);
@@ -123,8 +117,7 @@ static void check_preference(const char *key, const char *hint, const char *lock
     visible(active_label(hint));
     int held = checked_fd(deneb_background_action_exclusive(lock));
     choose_and_check(on, 0, true);
-    assert(!close(held));
-    choose_and_check(on, 1, false);
+    AFTER_OK(close(held), choose_and_check(on, 1, false));
     if (other_sound_enabled)
         assert(other_sound_enabled() == 0);
     else
@@ -142,21 +135,17 @@ int main(int argc, char **argv)
     assert(!mkdir("tmp", 0700) && !mkdir("etc", 0700) && !mkdir("etc/deneb", 0700));
     lv_display_t *display = create_panel();
     setup_test_display(display, finish_frame);
-    assert(!locale_init("en"));
-    open_test_screen(&screen_settings);
-    EXPECT_SCREEN(open_and_check("settings.startup_sound", 0), access(STARTUP, F_OK));
-    screen_mgr_pop();
+    AFTER_OK(locale_init("en"), open_test_screen(&screen_settings));
+    EXPECT_AND_POP(open_and_check("settings.startup_sound", 0), access(STARTUP, F_OK));
     EXPECT_SCREEN(open_and_check("settings.touch_sound", 0), !writes && access(RECORD, F_OK));
 
-    hold = true;
-    EXPECT_SCREEN(tap_enabled(button("diagnostics.on")), lv_obj_is_disabled(button("diagnostics.off")));
+    EXPECT_SCREEN_WITH(hold, true, tap_enabled(button("diagnostics.on")), lv_obj_is_disabled(button("diagnostics.off")));
     send_click(button("diagnostics.off"));
     screen_mgr_pop();
     /* The pending sound write must not block or populate the other page. */
     EXPECT_SCREEN(open_and_check("settings.job_warnings", 0), access(WARNINGS, F_OK));
     choose_and_check("job_warnings.reject", 1, false);
-    EXPECT_AFTER(check_record(1), access(RECORD, F_OK));
-    screen_mgr_pop();
+    EXPECT_AND_POP(check_record(1), access(RECORD, F_OK));
     open_page("settings.touch_sound");
     EXPECT_SCREEN(INPUT_STEP(hold, false, wait_readback(1, false)), writes == 1);
 
@@ -168,17 +157,14 @@ int main(int argc, char **argv)
     reopen_page(0);
     put(RECORD, "invalid");
     reopen_page(-1);
-    EXPECT_SCREEN(choose_and_check("diagnostics.off", 0, false), writes == 4);
-    screen_mgr_pop();
+    EXPECT_AND_POP(choose_and_check("diagnostics.off", 0, false), writes == 4);
 
     /* Neither a damaged preference nor a link to Touch sounds grants consent. */
     put(STARTUP, "1\nX");
     open_and_check("settings.startup_sound", -1);
     choose_and_check("diagnostics.off", 0, false);
-    assert(!unlink(STARTUP) && !symlink("touch-sound", STARTUP));
-    choose_and_check("diagnostics.on", -1, true);
-    assert(!unlink(STARTUP) && deneb_touch_sound_enabled() == 0);
-    screen_mgr_pop();
+    CHECK_THEN(!unlink(STARTUP) && !symlink("touch-sound", STARTUP), choose_and_check("diagnostics.on", -1, true));
+    CHECK_AND_POP(!unlink(STARTUP) && deneb_touch_sound_enabled() == 0);
 
     open_and_check("settings.job_warnings", 1);
     lock = checked_fd(deneb_background_action_exclusive("tmp/deneb-maintenance.lock"));
@@ -197,8 +183,7 @@ int main(int argc, char **argv)
     assert(!unlink(WARNINGS) && !link(RECORD, WARNINGS));
     assert(deneb_reject_job_warnings() == -1 && !deneb_set_reject_job_warnings(true));
     assert(!unlink(WARNINGS) && !mkfifo(WARNINGS, 0600));
-    assert(deneb_reject_job_warnings() == -1 && !deneb_set_reject_job_warnings(true));
-    assert(!unlink(WARNINGS));
+    CHECK_AND_UNLINK(WARNINGS, deneb_reject_job_warnings() == -1 && !deneb_set_reject_job_warnings(true));
     screen_mgr_pop();
 
     FOR_FIXTURE_ROWS(i, languages, (const char *), "en", "de", "fr", "nl", "zh-Hans", "en-pirate", "en-1337") {

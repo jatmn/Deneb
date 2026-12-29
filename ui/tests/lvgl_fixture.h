@@ -9,6 +9,15 @@
 #include "screen_mgr.h"
 #include "drivers/fb_driver.h"
 
+/* Look up the container once. Diagnose an absent parent before asking
+ * LVGL to find any of its children. */
+#define WITH_WIDGET(parent, find, widget, index) \
+    FIXTURE_RESULT(lv_obj_t *parent, find, parent); \
+    FIXTURE_RESULT(lv_obj_t *widget, lv_obj_get_child(parent, index), widget)
+#define WIDGET_PAIR(parent, first, a, second, b) \
+    FIXTURE_RESULT(lv_obj_t *first, lv_obj_get_child(parent, a), first); \
+    FIXTURE_RESULT(lv_obj_t *second, lv_obj_get_child(parent, b), second)
+
 static inline void init_graphics(void)
 {
     lv_init();
@@ -82,8 +91,7 @@ static inline void assert_label(lv_obj_t *label, const char *text)
 
 static inline void finish_frame(lv_display_t *display, const lv_area_t *area, uint8_t *pixels)
 {
-    assert(area && pixels);
-    lv_display_flush_ready(display);
+    CHECK_THEN(area && pixels, lv_display_flush_ready(display));
 }
 
 static inline void advance_ui(uint32_t ms)
@@ -92,12 +100,25 @@ static inline void advance_ui(uint32_t ms)
     lv_timer_handler();
 }
 
+/* Poll a screen owner after giving its worker a millisecond to run. */
+static inline void poll_screen_worker(void (*refresh)(void))
+{
+    usleep(1000);
+    refresh();
+}
+
+/* On timer-driven pages, worker scheduling and the LVGL clock are independent. */
+static inline void tick_after_worker(unsigned delay_us, uint32_t elapsed_ms)
+{
+    usleep(delay_us);
+    advance_ui(elapsed_ms);
+}
+
 /* One 320 x 240 display per fixture. Its buffer must survive the last refresh. */
 static inline void setup_test_display(lv_display_t *display, lv_display_flush_cb_t flush)
 {
     static uint16_t buffer[320 * 40];
-    assert(display);
-    lv_display_set_color_format(display, LV_COLOR_FORMAT_RGB565);
+    CHECK_THEN(display, lv_display_set_color_format(display, LV_COLOR_FORMAT_RGB565));
     lv_display_set_buffers(display, buffer, NULL, sizeof(buffer), LV_DISPLAY_RENDER_MODE_PARTIAL);
     lv_display_set_flush_cb(display, flush);
 }
@@ -162,12 +183,16 @@ static inline lv_obj_t *visible_button(const char *text)
     return button_in(lv_screen_active(), text);
 }
 
+static inline lv_obj_t *active_button(const char *key)
+{
+    return visible_button(locale_get(key));
+}
+
 /* Some refusal tests deliberately send clicks to disabled controls. A handler
  * can replace the screen, so never inspect the target after delivery. */
 static inline void send_click(lv_obj_t *target)
 {
-    assert(target);
-    lv_obj_send_event(target, LV_EVENT_CLICKED, NULL);
+    CHECK_THEN(target, lv_obj_send_event(target, LV_EVENT_CLICKED, NULL));
 }
 
 #define EXPECT_CLICK(target, effect) do { \
@@ -181,15 +206,33 @@ static inline void send_click(lv_obj_t *target)
 
 /* A render or navigation step can replace every widget on the page.
  * Diagnose the resulting stack without keeping pointers to the old page. */
-#define EXPECT_SCREEN(action, effect) do { \
-    action; \
-    if (!(effect)) { \
+#define CHECK_SCREEN(condition, when, expected) do { \
+    if (!(condition)) { \
         const char *page_name = screen_mgr_current_name(); \
-        fprintf(stderr, "%s:%d: after %s on screen %s (depth %d), expected %s\n", \
-                __FILE__, __LINE__, #action, page_name ? page_name : "(unnamed)", \
-                screen_mgr_depth(), #effect); \
+        fprintf(stderr, "%s:%d: %s: %s on screen %s (depth %d), expected %s\n", \
+                __FILE__, __LINE__, __func__, when, page_name ? page_name : "(unnamed)", screen_mgr_depth(), expected); \
         abort(); \
     } \
+} while (0)
+#define EXPECT_SCREEN(action, effect) do { \
+    action; \
+    CHECK_SCREEN((effect), "after " #action, #effect); \
+} while (0)
+#define EXPECT_SCREEN_WITH(field, value, action, effect) \
+    EXPECT_SCREEN(INPUT_STEP(field, value, action), effect)
+#define EXPECT_SCREEN_OVERRIDE(field, value, reset, action, effect) do { \
+    EXPECT_SCREEN_WITH(field, value, action, effect); \
+    (field) = (reset); \
+} while (0)
+
+/* Check the page reached by a last interaction before leaving it. */
+#define EXPECT_AND_POP(action, effect) do { \
+    EXPECT_SCREEN(action, effect); \
+    screen_mgr_pop(); \
+} while (0)
+#define CHECK_AND_POP(check) do { \
+    CHECK_SCREEN((check), "before pop", #check); \
+    screen_mgr_pop(); \
 } while (0)
 
 #define EXPECT_LABEL(label, text, effect) EXPECT_STRING(lv_label_get_text(label), text, effect)
@@ -198,8 +241,7 @@ static inline void send_click(lv_obj_t *target)
 
 static inline void tap_enabled(lv_obj_t *button)
 {
-    assert(!lv_obj_is_disabled(button));
-    send_click(button);
+    CHECK_THEN(!lv_obj_is_disabled(button), send_click(button));
 }
 
 #endif

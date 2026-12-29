@@ -13,11 +13,9 @@ static size_t catalog_peak, fail_size;
 WRAP_HOST_CALL(void *, realloc, void *old, size_t bytes)
 {
     if (bytes == fail_size && fail_size) {
-        fail_size = 0;
-        return NULL;
+        DRIVE_VALUE(fail_size, 0, return NULL);
     }
-    if (bytes > catalog_peak)
-        catalog_peak = bytes;
+    SAMPLE_WHEN(bytes > catalog_peak, catalog_peak, bytes);
     return __real_realloc(old, bytes);
 }
 
@@ -47,8 +45,7 @@ int deneb_sd_acquire_ready(deneb_sd_lease_t *lease)
     if (!card_ready)
         return DENEB_SD_LEASE_ABSENT;
     lease->volume = checked_fd(open(".", O_RDONLY | O_DIRECTORY));
-    ++leases;
-    return 0;
+    COUNT_EVENT(leases, return 0);
 }
 
 bool deneb_sd_lease_current(const deneb_sd_lease_t *lease)
@@ -128,8 +125,7 @@ static void test_material_identity(void)
     const char *lower = "aaaaaaaa-0000-0000-0000-000000000001";
     const char *builtin = "506C9F0D-E3AA-4BD4-B2D2-23E2425B1AA9";
     const deneb_material_identity_t stock = {DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID, 47};
-    assert(!mkdir("profiles", 0700));
-    catalog_row(builtin, 99, "Other");
+    AFTER_OK(mkdir("profiles", 0700), catalog_row(builtin, 99, "Other"));
     catalog_row(upper, 4, "Old");
     catalog_row(lower, 7, "Sample");
     catalog_row(id, 5, "Invalid\200");
@@ -138,8 +134,7 @@ static void test_material_identity(void)
     /* A newer built-in one from Cura, once and with the version Cura sent */
     assert(!strcmp(response, "[{\"guid\":\"" DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID
         "\",\"version\":99},{\"guid\":\"aaaaaaaa-0000-0000-0000-000000000001\",\"version\":7}]"));
-    assert(size == strlen(response));
-    free(response);
+    CHECK_THEN(size == strlen(response), free(response));
     material_browser_t b = {0};
     EXPECT_AFTER(browser_load(&b), b.count == deneb_print_profile_material_choice_count() + 1);
     FIXTURE_RESULT(unsigned sample, find_brand(&b, "Sample"), browser_current(&b.entries[sample]));
@@ -157,11 +152,10 @@ static void test_material_identity(void)
     EXPECT_AFTER(deneb_print_profile_material_name_from_guid(upper, name, sizeof(name)), !strcmp(name, "PETG") && !leases);
     EXPECT_AFTER(deneb_print_profile_material_name_from_guid(builtin, name, sizeof(name)), !strcmp(name, "PLA"));
     EXPECT_AFTER(deneb_print_profile_material_name_from_guid(id, name, sizeof(name)), !strcmp(name, "Unknown") && !leases);
-    change_on_close = true;
-    deneb_print_profile_material_name_from_guid(upper, name, sizeof(name));
+    DRIVE_VALUE(change_on_close, true, deneb_print_profile_material_name_from_guid(upper, name, sizeof(name)));
     assert(!strcmp(name, "Unknown") && !leases && !card_current);
     change_on_close = false;
-    EXPECT_AFTER(INPUT_STEP(card_current, true, catalog_row(upper, 7, "Tie")), !browser_current(&b.entries[sample]));
+    EXPECT_INPUT(card_current, true, catalog_row(upper, 7, "Tie"), !browser_current(&b.entries[sample]));
     browser_clear(&b);
     assert(!deneb_material_catalog_lookup(lower, &details) && !strcmp(details.brand, "Tie"));
     assert(!deneb_material_catalog_build_response(NULL, 0, "profiles", &response, &size));
@@ -180,16 +174,14 @@ static void test_print_temperature(void)
     assert(!mkdir("profiles", 0700));
     EXPECT_AFTER(catalog_row(imported, 1, "Sample"), !deneb_print_profile_material_print_temp(imported)); /* from before it was kept */
     deneb_material_record_t record = {.brand="Sample", .type="ABS", .color="Red", .version=2, .print_temp_c=245};
-    snprintf(record.guid, sizeof(record.guid), "%s", imported);
-    assert(!deneb_material_catalog_store_record(&record, "profiles"));
+    DRIVE_TEXT(record.guid, imported, assert(!deneb_material_catalog_store_record(&record, "profiles")));
     assert(deneb_print_profile_material_print_temp(imported) == 245);
     assert(deneb_print_profile_material_print_temp("3EE70A86-77D8-4B87-8005-E4A1BC57D2CE") == 210);
     /* Set Material compares both kinds to keep the hotter one recorded. */
     material_browser_t b = {0};
     EXPECT_AFTER(browser_load(&b), browser_print_temp(&b, "AAAAAAAA-0000-0000-0000-000000000001") == 245);
     assert(browser_print_temp(&b, "3EE70A86-77D8-4B87-8005-E4A1BC57D2CE") == 210);
-    assert(browser_print_temp(&b, id) == INT_MAX && !leases);
-    browser_clear(&b);
+    CHECK_THEN(browser_print_temp(&b, id) == INT_MAX && !leases, browser_clear(&b));
     int writer = hold_exclusive(open("profiles", O_DIRECTORY | O_RDONLY));
     assert(deneb_print_profile_material_print_temp(imported) == -1 && !close(writer));
     EXPECT_OVERRIDE(change_on_close, true, false, deneb_print_profile_material_print_temp(imported) == -1);
@@ -222,8 +214,7 @@ static void expect_builtin_temp(int expected)
     int change = deneb_print_profile_material_print_temp(black), set = browser_print_temp(&b, black);
     if (change != expected || set != expected)
         fprintf(stderr, "%d and %d, expected %d\n", change, set, expected);
-    assert(change == expected && set == expected && !leases);
-    expect_builtin_order(&b);
+    CHECK_THEN(change == expected && set == expected && !leases, expect_builtin_order(&b));
     browser_clear(&b);
 }
 
@@ -231,16 +222,14 @@ static void save_builtin(const char *guid, int version, int temperature)
 {
     deneb_material_record_t record = {.brand="Other", .type="ABS", .color="Red", .version=version,
                                       .print_temp_c=temperature};
-    snprintf(record.guid, sizeof(record.guid), "%s", guid);
-    assert(!deneb_material_catalog_store_record(&record, "profiles"));
+    DRIVE_TEXT(record.guid, guid, assert(!deneb_material_catalog_store_record(&record, "profiles")));
 }
 
 static void test_newer_builtin(void)
 {
     const deneb_print_profile_material_choice_t *choice = deneb_print_profile_builtin_from_guid(black);
     char upper[37], path[64];
-    for (size_t i = 0; i < sizeof(upper); ++i)
-        upper[i] = (char)toupper((unsigned char)black[i]);
+    RUN_TABLE(i, upper, upper[i] = (char)toupper((unsigned char)black[i]));
     fixture_format(path, "profiles/%s.json", black);
     expect_builtin_temp(210); /* no profiles at all */
 
@@ -263,8 +252,7 @@ static void test_newer_builtin(void)
             else
                 assert(!deneb_material_catalog_parse_record_fd(fileno(file), &record) &&
                        !deneb_material_catalog_store_record(&record, "profiles"));
-            assert(!fclose(file));
-            expect_builtin_temp(thin ? 210 : 225);
+            AFTER_OK(fclose(file), expect_builtin_temp(thin ? 210 : 225));
             if (!usb || !thin)
                 clear_profiles();
         }
@@ -320,19 +308,16 @@ static void test_full_catalog(void)
     assert(!mkdir("profiles", 0700));
     char guid[64];
     for (unsigned i = 0; i < DENEB_MATERIAL_CARD_LIMIT; ++i) {
-        snprintf(guid, sizeof(guid), "%08x-0000-0000-0000-000000000001", i);
-        catalog_row(guid, 1, "Sample");
+        catalog_row(fixture_format(guid, "%08x-0000-0000-0000-000000000001", i), 1, "Sample");
     }
     material_browser_t b = {0};
     /* Refuse the first allocation and a later growth after 32 imports. */
     for (unsigned n = 32; n <= 64; n += 32) {
         fail_size = (DENEB_PRINT_PROFILE_BUILTIN_COUNT + n) * sizeof(*b.entries);
         EXPECT_AFTER(browser_load(&b), !fail_size && b.low_memory && !b.limited && !b.unavailable && !leases);
-        assert(b.entries == b.builtins);
-        expect_builtin_order(&b);
+        CHECK_THEN(b.entries == b.builtins, expect_builtin_order(&b));
     }
-    catalog_peak = 0;
-    EXPECT_AFTER(browser_load(&b), !b.low_memory && !b.limited && !b.unavailable && !leases);
+    EXPECT_INPUT(catalog_peak, 0, browser_load(&b), !b.low_memory && !b.limited && !b.unavailable && !leases);
     assert(b.count == deneb_print_profile_material_choice_count() + DENEB_MATERIAL_CARD_LIMIT);
     assert(catalog_peak == b.count * sizeof(*b.entries));
     printf("Full material catalog: %zu bytes requested, %zu bytes static browser\n",
@@ -346,31 +331,26 @@ static void test_full_catalog(void)
         FIXTURE_RESULT(material_page_t colors, browser_page(&b), colors.count && colors.count <= MATERIAL_PAGE_SIZE);
         for (unsigned i = 0; i < colors.count; ++i) {
             const deneb_material_record_t *record = &b.entries[colors.rows[i]];
-            snprintf(guid, sizeof(guid), "%08x-0000-0000-0000-000000000001", seen++);
-            assert(!strcmp(record->guid, guid));
+            assert(!strcmp(record->guid, fixture_format(guid, "%08x-0000-0000-0000-000000000001", seen++)));
             catalog_row(guid, 0, NULL);
         }
         if (++b.page[b.depth] == colors.pages)
             break;
     }
-    assert(seen == DENEB_MATERIAL_CARD_LIMIT);
-    browser_clear(&b);
+    CHECK_THEN(seen == DENEB_MATERIAL_CARD_LIMIT, browser_clear(&b));
     assert(!rmdir("profiles"));
 }
 
 static void test_catalog_guid_limit(void)
 {
     char guid[65];
-    memset(guid, 'a', 64);
-    guid[64] = '\0';
-    assert(!mkdir("profiles", 0700));
-    catalog_row(guid, 2, "Too long");
+    FILL_RECORD(guid, 'a', 64, '\0');
+    AFTER_OK(mkdir("profiles", 0700), catalog_row(guid, 2, "Too long"));
     catalog_row(guid + 1, 1, "Fits");
     char *response, expected[100];
     FIXTURE_OUTPUT(size_t size, !deneb_material_catalog_build_response(NULL, 0, "profiles", &response, &size));
     snprintf(expected, sizeof(expected), "[{\"guid\":\"%s\",\"version\":1}]", guid + 1);
-    assert(size == strlen(expected) && !strcmp(response, expected));
-    free(response);
+    CHECK_THEN(size == strlen(expected) && !strcmp(response, expected), free(response));
     catalog_row(guid, 0, NULL);
     catalog_row(guid + 1, 0, NULL);
     assert(!rmdir("profiles"));
@@ -386,8 +366,7 @@ static void read_uci_log(char *actual, size_t size)
 {
     FILE *file = fixture_stream("uci.log", "r");
     size_t n = fread(actual, 1, size, file);
-    assert(n && n < size && feof(file) && !ferror(file) && !fclose(file));
-    actual[n] = '\0';
+    CHECK_THEN(n && n < size && feof(file) && !ferror(file) && !fclose(file), actual[n] = '\0');
 }
 
 static void test_material_save(const material_browser_t *b, const deneb_material_record_t *entry)
@@ -444,8 +423,7 @@ static void test_material_save(const material_browser_t *b, const deneb_material
     /* The page still shows another selection than the stored one. */
     snprintf(selected, sizeof(selected), "%s", deneb_print_profile_material_choice(3)->guid);
     EXPECT_FLAG(browser_save(b, entry, selected, false) == MATERIAL_STALE && !leases, true, fixture_missing("uci.log"));
-    snprintf(selected, sizeof(selected), "%s", DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID);
-    create_flag("lose-card");
+    DRIVE_TEXT(selected, DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID, create_flag("lose-card"));
     assert(browser_save(b, entry, selected, false) == MATERIAL_SAVED_CARD_LOST && !leases);
     assert(!strcmp(selected, entry->guid));
     assert(!unlink("lose-card") && !unlink("card-lost") && !unlink("last_dir") && !unlink("uci.log"));
@@ -459,8 +437,7 @@ static void test_material_save(const material_browser_t *b, const deneb_material
         alarm(5);
         EXPECT_RESULT(browser_save(b, entry, selected, false), writes[i].result,
                       !strcmp(selected, writes[i].fault ? DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID : entry->guid));
-        assert(!leases);
-        alarm(0);
+        CHECK_THEN(!leases, alarm(0));
         FILE *file = fopen("last_dir", "r");
         FIXTURE_OUTPUT(char delta[128], file && fgets(delta, sizeof(delta), file) && !fclose(file));
         EXPECT_AFTER(delta[strcspn(delta, "\n")] = '\0', *delta && fixture_missing(delta));
@@ -472,8 +449,7 @@ static void test_material_save(const material_browser_t *b, const deneb_material
                                  writes[i].commit ?
                                  "-P set deneb.system.nozzle_material_guid="
                                  DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID "\n-p commit deneb\n" : "");
-        assert(!strcmp(actual, expected));
-        assert(!unlink("uci.log"));
+        CHECK_AND_UNLINK("uci.log", !strcmp(actual, expected));
         EXPECT_WHEN(writes[i].fault, !unlink(writes[i].fault));
     }
     deneb_material_record_t invalid = *entry;
@@ -483,8 +459,7 @@ static void test_material_save(const material_browser_t *b, const deneb_material
     assert(browser_save(b, &invalid, selected, false) == -1);
     EXPECT_AFTER(catalog_row(id, 0, NULL), browser_save(b, entry, selected, false) == MATERIAL_STALE && !leases);
     EXPECT_AFTER(add_material("Red"), browser_save(b, entry, selected, false) == MATERIAL_STALE && !leases);
-    assert(fixture_missing("uci.log"));
-    assert(!unlink("uci"));
+    CHECK_AND_UNLINK("uci", fixture_missing("uci.log"));
     use_path(false);
 }
 
@@ -512,13 +487,11 @@ static unsigned list_rows(material_browser_t *b, const char **text, unsigned *in
         assert(page.count == MATERIAL_PAGE_SIZE || b->page[b->depth] + 1 >= page.pages);
         for (unsigned i = 0; i < page.count; ++i) {
             const char *row = browser_row(b, page.rows[i]);
-            assert(n < MAX_ROWS && row && *row && (!n || page.rows[i] > index[n - 1]));
-            index[n] = page.rows[i];
+            CHECK_THEN(n < MAX_ROWS && row && *row && (!n || page.rows[i] > index[n - 1]), index[n] = page.rows[i]);
             text[n++] = row;
         }
     } while (++b->page[b->depth] < page.pages);
-    b->page[b->depth] = 0;
-    return n;
+    DRIVE_VALUE(b->page[b->depth], 0, return n);
 }
 
 /* Open a brand or type row; return the index of a color row. */
@@ -533,8 +506,7 @@ static unsigned open_row(material_browser_t *b, const char *name, unsigned occur
         if (b->depth == 2)
             return index[i];
         b->filter[b->depth++] = index[i];
-        b->page[b->depth] = 0;
-        return index[i];
+        DRIVE_VALUE(b->page[b->depth], 0, return index[i]);
     }
     assert(!"row not found");
     return 0;
@@ -585,8 +557,7 @@ static void save_choice(material_browser_t *b, unsigned row, deneb_material_guid
  * together, ordered by GUID. The choice is saved through Set Material. */
 static void test_grouping_and_order(void)
 {
-    assert(!mkdir("profiles", 0700));
-    label_row(0, "zeta", "PLA", "Red");
+    AFTER_OK(mkdir("profiles", 0700), label_row(0, "zeta", "PLA", "Red"));
     label_row(1, "Acme", "petg", "blue");
     label_row(2, "Acme", "PETG", "Blue");
     label_row(3, "acme", "PLA", "Black");
@@ -618,8 +589,7 @@ static void test_grouping_and_order(void)
     expect_rows(&b, "PETG", 2, (const char *const[]){"Blue", "Blue"});
     unsigned first = open_row(&b, "Blue", 0), second = open_row(&b, "Blue", 1);
     assert(!strcmp(b.entries[first].guid, "00000002-0000-0000-0000-00000000000b"));
-    assert(!strcmp(b.entries[second].guid, "00000007-0000-0000-0000-00000000000b"));
-    up_to_brands(&b);
+    CHECK_THEN(!strcmp(b.entries[second].guid, "00000007-0000-0000-0000-00000000000b"), up_to_brands(&b));
     expect_rows(&b, "acme", 1, (const char *const[]){"PLA"});
 
     /* Save the second identical Blue through the existing selection path. */
@@ -655,7 +625,7 @@ static void test_grouping_and_order(void)
     save_choice(&b, first, selected, false, NULL);
 
     /* Keep the hotter built-in until the operator confirms a load. */
-    snprintf(selected, sizeof(selected), "%s", b.entries[builtin].guid);
+    fixture_format(selected, "%s", b.entries[builtin].guid);
     put("held", DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID);
     save_choice(&b, second, selected, false, b.entries[builtin].guid);
     EXPECT_AFTER(save_choice(&b, second, selected, true, ""), !truncate("held", 0));
@@ -671,8 +641,7 @@ static void check_identity_record(const char *guid)
     char path[100], data[128] = {0}, expected[128];
     snprintf(path, sizeof(path), "profiles/%s.json", guid);
     FIXTURE_RESULT(FILE *file, fopen(path, "r"), file && fread(data, 1, sizeof(data) - 1, file) && !fclose(file));
-    snprintf(expected, sizeof(expected), "{\"guid\":\"%s\",\"version\":1}", guid);
-    assert(!strcmp(data, expected) && !leases);
+    assert(!strcmp(data, fixture_format(expected, "{\"guid\":\"%s\",\"version\":1}", guid)) && !leases);
 }
 
 static void write_incomplete(unsigned number, char suffix, const char *name)
@@ -686,8 +655,7 @@ static void write_incomplete(unsigned number, char suffix, const char *name)
  * identity-only version hides the older named one. */
 static void test_incomplete_names(void)
 {
-    assert(!mkdir("profiles", 0700));
-    label_row(0, "Acme", "PLA", "Red");
+    AFTER_OK(mkdir("profiles", 0700), label_row(0, "Acme", "PLA", "Red"));
     FOR_FIXTURE_ROWS(i, fixtures, (static const char *const),
         "<brand>Acme</brand><material>PLA</material>",
         "<brand></brand><material>PLA</material><color>Blue</color>",
@@ -730,13 +698,13 @@ static void test_many_profiles(void)
     char brand[16], color[16];
     for (unsigned i = 0; i < 40 * 3; ++i) {
         snprintf(brand, sizeof(brand), "Brand%02u", 39 - i / 3);
-        snprintf(color, sizeof(color), "Color%u", i % 3);
-        label_row(i, brand, i % 3 == 2 ? "PLA" : "ABS", color);
+        label_row(i, brand, i % 3 == 2 ? "PLA" : "ABS", fixture_format(color, "Color%u", i % 3));
     }
     material_browser_t b = {0};
     EXPECT_AFTER(browser_load(&b), !b.limited && b.count == deneb_print_profile_material_choice_count() + 120);
     FIXTURE_RESULT(material_page_t page, browser_page(&b), page.pages == 3 && page.count == MATERIAL_PAGE_SIZE);
-    EXPECT_AFTER(INPUT_STEP(b.page[0], 2, page = browser_page(&b)), page.count == 42 - 2 * MATERIAL_PAGE_SIZE);
+    b.page[0] = 2;
+    EXPECT_AFTER(page = browser_page(&b), page.count == 42 - 2 * MATERIAL_PAGE_SIZE);
     assert(!strcmp(browser_row(&b, page.rows[page.count - 1]), "Ultimaker"));
     const char *text[MAX_ROWS];
     FIXTURE_OUTPUT(unsigned index[MAX_ROWS], list_rows(&b, text, index) == 42);
@@ -750,12 +718,10 @@ static void test_many_profiles(void)
     /* More than the card limit: the browser marks the list incomplete. */
     for (unsigned i = 120; i < DENEB_MATERIAL_CARD_LIMIT + 8; ++i)
         label_row(i, "Bulk", "PLA", "Gray");
-    catalog_peak = 0;
-    EXPECT_AFTER(browser_load(&b), b.limited && !b.low_memory && !b.unavailable && !leases);
+    EXPECT_INPUT(catalog_peak, 0, browser_load(&b), b.limited && !b.low_memory && !b.unavailable && !leases);
     assert(b.count == deneb_print_profile_material_choice_count() + DENEB_MATERIAL_CARD_LIMIT);
     assert(catalog_peak == b.count * sizeof(*b.entries));
-    assert(list_rows(&b, text, index) <= 43);
-    browser_clear(&b);
+    CHECK_THEN(list_rows(&b, text, index) <= 43, browser_clear(&b));
     clear_profiles();
 }
 
@@ -775,27 +741,25 @@ int main(void)
     EXPECT_AFTER(put_format("sample.gcode", "wx", job, id), !preview_current("sample.gcode", &preview));
     assert(!unlink("sample.gcode"));
     EXPECT_RESULT(symlink("archive.ufp", "sample.gcode"), 0, !preview_current("sample.gcode", &preview));
-    close(fd);
+    assert(!close(fd));
     assert(!unlink("sample.gcode") && !unlink("archive.ufp"));
     add_material("Blue");
     material_browser_t b = {0};
     deneb_material_record_t rejected;
     const deneb_material_identity_t known = {"known", 1};
     char *stock = NULL;
-    EXPECT_AFTER(INPUT_STEP(card_ready, false, browser_load(&b)), !b.unavailable && !leases);
+    EXPECT_INPUT(card_ready, false, browser_load(&b), !b.unavailable && !leases);
     expect_builtin_order(&b);
     assert(deneb_material_catalog_lookup(id, &rejected));
     FIXTURE_OUTPUT(size_t length, !deneb_material_catalog_build_response(NULL, 0, "profiles", &stock, &length));
-    assert(!strcmp(stock, "[]") && !leases);
-    free(stock);
+    CHECK_THEN(!strcmp(stock, "[]") && !leases, free(stock));
     stock = NULL;
     card_ready = maintenance = true;
     EXPECT_AFTER(browser_load(&b), b.unavailable && !leases && b.count == deneb_print_profile_material_choice_count());
     EXPECT_NEGATIVE(deneb_material_catalog_build_response(NULL, 0, "profiles", &stock, &length), !stock && !leases);
     maintenance = false;
-    read_only = true;
-    EXPECT_AFTER(browser_load(&b), b.unavailable && !leases && b.count == deneb_print_profile_material_choice_count());
-    read_only = false;
+    WITH_OVERRIDE(read_only, true, false,
+        EXPECT_AFTER(browser_load(&b), b.unavailable && !leases && b.count == deneb_print_profile_material_choice_count()));
     EXPECT_AFTER(browser_load(&b), !b.unavailable && !leases && b.count == deneb_print_profile_material_choice_count() + 1);
     change_on_close = true;
     EXPECT_AFTER(browser_load(&b), b.unavailable && !leases && b.count == deneb_print_profile_material_choice_count());
@@ -823,8 +787,7 @@ int main(void)
     assert(strstr(command, "deneb.system.nozzle_size"));
     char *response;
     FIXTURE_OUTPUT(size_t size, !deneb_material_catalog_build_response(&known, 1, "profiles", &response, &size));
-    assert(strstr(response, id) && !strstr(response, "Blue"));
-    free(response);
+    CHECK_THEN(strstr(response, id) && !strstr(response, "Blue"), free(response));
     EXPECT_AFTER(test_material_save(&b, &b.entries[last]), !browser_current(&b.entries[last]));
     add_material("malformed\"value");
     EXPECT_AFTER(browser_load(&b), b.count == deneb_print_profile_material_choice_count());
@@ -841,6 +804,5 @@ int main(void)
     test_grouping_and_order();
     test_incomplete_names();
     test_many_profiles();
-    assert(!chdir("/") && !rmdir(directory));
-    return 0;
+    return finish_workdir("/", directory, NULL);
 }

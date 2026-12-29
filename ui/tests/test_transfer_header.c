@@ -23,12 +23,10 @@ int main(int argc, char **argv)
     assert(argc == 2 && chdir(argv[1]) == 0);
     int fd = hold_exclusive(open(DENEB_DF_TRANSFER_FILE, O_CREAT | O_TRUNC | O_WRONLY | O_NOFOLLOW, 0600));
     start_framebuffer();
-    assert(!locale_init("en"));
-    open_test_screen(&home);
+    AFTER_OK(locale_init("en"), open_test_screen(&home));
     screen_mgr_push(&status);
     lv_obj_t *bar = lv_obj_get_child(lv_screen_active(), 0);
-    lv_obj_t *back = lv_obj_get_child(bar, 0);
-    lv_obj_t *title = lv_obj_get_child(bar, 1);
+    WIDGET_PAIR(bar, back, 0, title, 1);
 
     const char *keys[] = {NULL, "digital_factory.receiving", "digital_factory.receive_failed",
                           "digital_factory.check_jobs"};
@@ -57,8 +55,7 @@ int main(int argc, char **argv)
 
     /* A job, Stop request or plate prompt suppresses even a live record. */
     EXPECT_AFTER(screen_mgr_update_transfer(false), label_reads(title, locale_get(status.name)));
-    assert(lv_obj_get_style_text_font(title, 0) == &deneb_font_14);
-    screen_mgr_update_transfer(true);
+    CHECK_THEN(lv_obj_get_style_text_font(title, 0) == &deneb_font_14, screen_mgr_update_transfer(true));
     lv_obj_send_event(back, LV_EVENT_CLICKED, NULL);
     assert(screen_mgr_depth() == 1 && label_reads(title, locale_get(home.name)));
     screen_mgr_update_transfer(true);
@@ -69,11 +66,9 @@ int main(int argc, char **argv)
     EXPECT_AFTER(screen_mgr_update_transfer(true), label_reads(title, locale_get(conflict.name)));
     screen_mgr_replace(&df);
     screen_mgr_update_transfer(true);
-    assert(strstr(lv_label_get_text(title), locale_get(keys[DENEB_DF_TRANSFER_UNCONFIRMED])));
-    assert(!close(fd));
+    FINISH_HANDLE(fd, strstr(lv_label_get_text(title), locale_get(keys[DENEB_DF_TRANSFER_UNCONFIRMED])));
     EXPECT_AFTER(screen_mgr_update_transfer(true), label_reads(title, locale_get(df.name)));
-    assert(!unlink(DENEB_DF_TRANSFER_FILE));
-    fb_driver_deinit();
+    AFTER_OK(unlink(DENEB_DF_TRANSFER_FILE), fb_driver_deinit());
     lv_deinit();
     locale_deinit();
     return 0;

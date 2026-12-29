@@ -12,8 +12,7 @@ static int keep_worker(pthread_t thread)
 {
     assert(!import_worker_running); /* One worker at a time. */
     import_worker = thread;
-    import_worker_running = true;
-    return 0;
+    DRIVE_VALUE(import_worker_running, true, return 0);
 }
 #define pthread_detach(thread) keep_worker(thread)
 #include "../src/screens/screen_set_material.c"
@@ -34,16 +33,13 @@ static const char *lost_after; /* The card is lost once this file is saved. */
 /* The reply the USB child would send. It waits until the test lets it go. */
 usb_import_result_t usb_import_materials(usb_material_import_t *result)
 {
-    assert(!pthread_equal(pthread_self(), ui_thread));
-    assert(!pthread_mutex_lock(&lock));
-    ++reads;
+    EXPECT_RESULT(pthread_equal(pthread_self(), ui_thread), 0, !pthread_mutex_lock(&lock));
+    reads++;
     reading = true;
-    assert(!pthread_cond_broadcast(&changed));
-    WAIT_WHILE_LOCKED(lock, changed, !released);
+    AFTER_OK(pthread_cond_broadcast(&changed), WAIT_WHILE_LOCKED(lock, changed, !released));
     *result = next_reply;
     reading = released = false;
-    assert(!pthread_cond_broadcast(&changed));
-    assert(!pthread_mutex_unlock(&lock));
+    EXPECT_RESULT(pthread_cond_broadcast(&changed), 0, !pthread_mutex_unlock(&lock));
     return result->status;
 }
 
@@ -53,8 +49,7 @@ int deneb_sd_acquire(deneb_sd_lease_t *lease)
     if (lease_fails)
         return -1;
     lease->volume = checked_fd(open(".", O_RDONLY | O_DIRECTORY | O_CLOEXEC));
-    ++leases;
-    return 0;
+    COUNT_EVENT(leases, return 0);
 }
 
 STUB_RESPONSE(int, deneb_sd_acquire_ready, (deneb_sd_lease_t *lease),
@@ -68,13 +63,11 @@ STUB_CALLBACK(deneb_sd_release, (deneb_sd_lease_t *lease), leases && !close(leas
 static void release_reply(void)
 {
     assert(!pthread_mutex_lock(&lock));
-    released = true;
-    assert(!pthread_cond_broadcast(&changed));
+    DRIVE_VALUE(released, true, assert(!pthread_cond_broadcast(&changed)));
     WAIT_WHILE_LOCKED(lock, changed, released);
     assert(!pthread_mutex_unlock(&lock));
     /* The reply is out, but the worker may not have moved the state yet. */
-    assert(import_worker_running && !pthread_join(import_worker, NULL));
-    import_worker_running = false;
+    CHECK_THEN(import_worker_running && !pthread_join(import_worker, NULL), import_worker_running = false);
 }
 
 static const char *shown(void)
@@ -103,10 +96,8 @@ static void import_once(const usb_material_import_t *reply)
 static deneb_material_record_t record(const char *guid, const char *brand, int version)
 {
     deneb_material_record_t r = {0};
-    snprintf(r.guid, sizeof(r.guid), "%s", guid);
-    snprintf(r.brand, sizeof(r.brand), "%s", brand);
-    snprintf(r.type, sizeof(r.type), "PETG");
-    snprintf(r.color, sizeof(r.color), "Blue");
+    SAMPLE_TEXT(r, guid, guid, brand, brand);
+    SAMPLE_TEXT(r, type, "PETG", color, "Blue");
     r.version = version;
     return r;
 }
@@ -121,11 +112,9 @@ static bool in_nozzle;
 static void review_action(bool confirm)
 {
     assert(showing("confirm.title"));
-    lv_obj_t *page = lv_obj_get_child(lv_screen_active(), -1);
-    lv_obj_t *card = lv_obj_get_child(page, 1);
+    WITH_WIDGET(page, lv_obj_get_child(lv_screen_active(), -1), card, 1);
     assert(label_reads(lv_obj_get_child(card, 0), "Sample\nPETG\n2. Blue"));
-    lv_obj_t *cancel = lv_obj_get_child(page, -2);
-    lv_obj_t *save = lv_obj_get_child(page, -1);
+    WIDGET_PAIR(page, cancel, -2, save, -1);
     lv_obj_t *row = lv_obj_get_parent(in_nozzle_switch);
     assert(lv_obj_get_y2(card) < lv_obj_get_y(row) && lv_obj_get_y2(row) < lv_obj_get_y(cancel));
     assert(lv_obj_get_x2(cancel) < lv_obj_get_x(save));
@@ -166,8 +155,7 @@ static void check_built_in_choices(void)
         for (unsigned type = 0; type < types; ++type) {
             scrolled |= lv_obj_get_scroll_bottom(screen) > 0;
             open_from_bottom(lv_obj_get_child(material_list, (int32_t)type));
-            assert(browser.depth == 2 && lv_obj_get_child_count(material_list));
-            open_from_bottom(NULL);
+            CHECK_THEN(browser.depth == 2 && lv_obj_get_child_count(material_list), open_from_bottom(NULL));
         }
         open_from_bottom(NULL);
     }
@@ -246,28 +234,23 @@ int main(void)
     send_click(lv_obj_get_child(material_list, 0));  /* PETG */
     assert(lv_obj_get_child_count(material_list) == 2);
     lv_obj_t *blue = lv_obj_get_child(material_list, 1);
-    assert(label_reads(lv_obj_get_child(blue, 0), "2. Blue"));
-    send_click(blue);
+    CHECK_THEN(label_reads(lv_obj_get_child(blue, 0), "2. Blue"), send_click(blue));
     EXPECT_AFTER(review_action(false), access("attempted", F_OK));
     send_click(blue);
-    lease_fails = true;
-    EXPECT_AFTER(review_action(true), !strcmp(shown(), locale_get("storage.unavailable")) && access("attempted", F_OK));
-    lease_fails = false;
+    WITH_OVERRIDE(lease_fails, true, false,
+        EXPECT_AFTER(review_action(true), !strcmp(shown(), locale_get("storage.unavailable")) && access("attempted", F_OK)));
     create_flag("fail");
     /* With the switch on, this names what the nozzle holds. The material
      * before it is gone. */
-    in_nozzle = true;
-    send_click(blue);
+    DRIVE_VALUE(in_nozzle, true, send_click(blue));
     EXPECT_AFTER(review_action(true), !strcmp(shown(), locale_get("settings.save_failed")) && !unlink("fail"));
     assert(!recorded_old_material());
     assert(!unlink("attempted") && access("selected", F_OK));
     /* Without it this is the next material, and the old one is still in there. */
-    in_nozzle = false;
-    send_click(blue);
+    DRIVE_VALUE(in_nozzle, false, send_click(blue));
     EXPECT_AFTER(review_action(true), recorded_old_material());
     assert(!unlink("attempted") && !access("selected", F_OK));
-    assert(!strcmp(current_guid, reply.records[1].guid) && lv_obj_is_hidden(status_label));
-    release_reply();
+    CHECK_THEN(!strcmp(current_guid, reply.records[1].guid) && lv_obj_is_hidden(status_label), release_reply());
     save_usb_materials(import_timer);
     assert(!lv_obj_is_hidden(status_label) && !strcmp(shown(), locale_get("usb.read_failed")));
     blue = lv_obj_get_child(material_list, 1);
@@ -277,8 +260,7 @@ int main(void)
     start_import(&reply);
     send_click(blue);
     review_action(true);
-    assert(!unlink("attempted"));
-    assert(lv_obj_is_hidden(status_label));
+    EXPECT_RESULT(unlink("attempted"), 0, lv_obj_is_hidden(status_label));
     /* Completion reloads the catalog behind an open confirmation. */
     send_click(lv_obj_get_child(material_list, 1));
     release_reply();
@@ -296,8 +278,7 @@ int main(void)
 
     /* Profiles the child refused, or a record the catalog refuses, make the
      * import incomplete. The valid record is still saved. */
-    reply.count = 2;
-    reply.refused = 0;
+    SAMPLE_FIELDS(reply, count, 2, refused, 0);
     reply.records[0] = record("10000000-0000-0000-0000-000000000004", "Sample", 1);
     reply.records[1] = record("../escape", "Sample", 1);
     import_once(&reply);
@@ -305,15 +286,13 @@ int main(void)
     assert(!locale_format_s(expected, sizeof(expected), "material.import_incomplete_fmt", count));
     assert(!strcmp(shown(), expected) && saved("10000000-0000-0000-0000-000000000004"));
     assert(access("escape.json", F_OK) && access("../escape.json", F_OK));
-    reply.count = 1;
-    reply.refused = 3;
+    SAMPLE_FIELDS(reply, count, 1, refused, 3);
     reply.records[0] = record("10000000-0000-0000-0000-000000000005", "Sample", 1);
     EXPECT_AFTER(import_once(&reply), !strcmp(shown(), expected) && saved("10000000-0000-0000-0000-000000000005"));
 
     /* A save that cannot be confirmed stops the import. Nothing after it is
      * written, and the message says not to retry. */
-    reply.refused = 0;
-    reply.count = 2;
+    SAMPLE_FIELDS(reply, refused, 0, count, 2);
     reply.records[0] = record("10000000-0000-0000-0000-000000000007", "Sample", 1);
     reply.records[1] = record("10000000-0000-0000-0000-000000000008", "Sample", 1);
     WITH_OVERRIDE(lost_after, "profiles/10000000-0000-0000-0000-000000000007.json", NULL, import_once(&reply));
@@ -335,8 +314,7 @@ int main(void)
     EXPECT_RANGE(size_t, i, 0, sizeof(import_reply), !((const unsigned char *)&import_reply)[i]);
 
     /* Closing after the read but before the save also drops the reply. */
-    assert(set_material_create());
-    start_import(&reply);
+    CHECK_THEN(set_material_create(), start_import(&reply));
     EXPECT_AFTER(release_reply(), atomic_load(&import_state) == IMPORT_READ);
     EXPECT_AFTER(set_material_destroy(), !import_timer && atomic_load(&import_state) == IMPORT_IDLE &&
                  !saved("10000000-0000-0000-0000-000000000006") && reads == 13);

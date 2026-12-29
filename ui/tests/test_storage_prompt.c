@@ -17,11 +17,9 @@ WRAP_HOST_CALL(int, fstatat, int fd, const char *name, struct stat *st, int flag
 {
     if (atomic_load(&pause_read)) {
         long long deadline = now_ms() + 5000;
-        atomic_store(&entered, true);
-        CHECK_DURING_WAIT(atomic_load(&pause_read), 1000, now_ms() < deadline);
+        DRIVE_ATOMIC(&entered, true, CHECK_DURING_WAIT(atomic_load(&pause_read), 1000, now_ms() < deadline));
     }
-    ++metadata_reads;
-    return __real_fstatat(fd, name, st, flags);
+    COUNT_EVENT(metadata_reads, return __real_fstatat(fd, name, st, flags));
 }
 
 WRAP_HOST_CALL(struct dirent *, readdir, DIR *dir)
@@ -32,11 +30,9 @@ WRAP_HOST_CALL(struct dirent *, readdir, DIR *dir)
         return NULL;
     }
     struct dirent *entry = __real_readdir(dir);
-    if (entry && job_type >= 0 && !strncmp(entry->d_name, "job", 3))
-        entry->d_type = job_type;
+    SAMPLE_WHEN(entry && job_type >= 0 && !strncmp(entry->d_name, "job", 3), entry->d_type, job_type);
     if (entry && remove_candidate && !strcmp(entry->d_name, "gone.gcode")) {
-        entry->d_type = DT_REG;
-        assert(!unlinkat(dirfd(dir), entry->d_name, 0));
+        DRIVE_VALUE(entry->d_type, DT_REG, assert(!unlinkat(dirfd(dir), entry->d_name, 0)));
         remove_candidate = false;
     }
     return entry;
@@ -61,15 +57,13 @@ static void check_slow_page(void)
 {
     discard_device_page();
     file_offset = MAX_FILES;
-    atomic_store(&pause_read, true);
-    queue_device_page(false);
+    DRIVE_ATOMIC(&pause_read, true, queue_device_page(false));
     FIXTURE_OUTPUT(const char *notice, !poll_device_page(&notice));
     long long deadline = now_ms() + 5000;
     CHECK_DURING_WAIT(!atomic_load(&entered), 1000, now_ms() < deadline);
     /* The UI can still refresh, leave and reopen Print during fstatat.
      * Only the new first page can be published when the read returns. */
-    assert(!poll_device_page(&notice) && !file_entries && !file_count);
-    discard_device_page();
+    CHECK_THEN(!poll_device_page(&notice) && !file_entries && !file_count, discard_device_page());
     file_offset = 0;
     EXPECT_AFTER(queue_device_page(true), !poll_device_page(&notice) && device_queued && device_running);
     EXPECT_AFTER(atomic_store(&pause_read, false), !finish_page() && file_count == MAX_FILES && more_files);
@@ -103,8 +97,7 @@ static void check_file_sources(void)
     numbered_files(jobs, 0, MAX_FILES, 0666, "", 0);
     assert(!scan_device_files(true) && file_count == MAX_FILES && !more_files);
     numbered_files(jobs, MAX_FILES, MAX_FILES + 1, 0666, "", 0);
-    assert(!scan_device_files(true) && file_count == MAX_FILES && more_files);
-    check_slow_page();
+    CHECK_THEN(!scan_device_files(true) && file_count == MAX_FILES && more_files, check_slow_page());
     print_file_entry_t first[MAX_FILES];
     memcpy(first, file_entries, sizeof(first));
     file_offset = MAX_FILES;
@@ -144,8 +137,7 @@ static void check_file_sources(void)
 int main(void)
 {
     check_file_sources();
-    assert(locale_init("en") == 0);
-    assert(!storage_prompt(DENEB_SD_READY));
+    EXPECT_RESULT(locale_init("en"), 0, !storage_prompt(DENEB_SD_READY));
     for (int state = DENEB_SD_UNKNOWN; state < DENEB_SD_READY; ++state) {
         FIXTURE_RESULT(const char *message, storage_prompt(state), message && !strstr(message, "storage."));
         if (state == DENEB_SD_MISSING || state == DENEB_SD_TOO_SMALL) {

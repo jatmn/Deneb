@@ -32,8 +32,7 @@ int main(void)
     int archive = open_job_file();
     FIXTURE_RESULT(int model, open_job_file(), archive >= 0 && model >= 0);
     FIXTURE_OUTPUT(struct stat st, fstat(model, &st) == 0 && st.st_nlink == 0);
-    assert((fcntl(archive, F_GETFD) & FD_CLOEXEC) != 0);
-    assert(write(archive, ufp, sizeof(ufp)) == sizeof(ufp));
+    EXPECT_FLAG((fcntl(archive, F_GETFD) & FD_CLOEXEC) != 0, true, write(archive, ufp, sizeof(ufp)) == sizeof(ufp));
     FIXTURE_RESULT(off_t prefix_size, write_file_metadata(model, guid, "AA 0.4"), prefix_size > 0);
     assert(download_file_with_wget("--test-invalid-url", model, prefix_size) == -1);
     assert(fstat(model, &st) == 0 && st.st_size == prefix_size);
@@ -60,7 +59,6 @@ int main(void)
     EXPECT_NONZERO(wait_for_job_writer(writer, model, prefix_size), waitpid(writer, NULL, WNOHANG) < 0 && errno == ECHILD);
     assert(local_api_upload_file(model, "job.gcode", guid, "cloud", actual,
                                  sizeof(actual)) == -1);
-    assert(fcntl(model, F_GETFD) < 0 && errno == EBADF);
-    assert(close(archive) == 0);
+    FINISH_HANDLE(archive, fcntl(model, F_GETFD) < 0 && errno == EBADF);
     return 0;
 }

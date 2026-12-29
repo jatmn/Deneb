@@ -31,8 +31,7 @@ static void read_table(const char *name, const char *header, unsigned rows,
     CHECK(f && fgets(line, sizeof(line), f) && !strcmp(line, header));
     while (fgets(line, sizeof(line), f)) {
         char *field[4];
-        ++row;
-        CHECK(row <= rows + 1);
+        COUNT_EVENT(row, CHECK(row <= rows + 1));
         char *p = line;
         for (size_t i = 0; i < 4; i++) {
             field[i] = p;
@@ -100,9 +99,8 @@ static void check_packet(char **field)
     char *ack = field[3];
     CHECK(strlen(ack) == 7 && ack[0] == 'o');
     char saved = ack[6];
-    ack[6] = saved == '0' ? '1' : '0';
-    CHECK_REPLY(&flow, ack, NULL, < 0, deneb_flow_inflight(&flow) == 1 && !flow.controller_free_space_known);
-    ack[6] = saved;
+    WITH_OVERRIDE(ack[6], saved == '0' ? '1' : '0', saved,
+        CHECK_REPLY(&flow, ack, NULL, < 0, deneb_flow_inflight(&flow) == 1 && !flow.controller_free_space_known));
     CHECK_REPLY(&flow, ack, NULL, == 1, flow.controller_free_space == 15 && deneb_flow_inflight(&flow) == 0);
     CHECK(flow.ack_count == 1);
     CHECK_REPLY(&flow, ack, NULL, == 0, flow.ack_count == 1 && deneb_flow_inflight(&flow) == 0);
@@ -230,8 +228,7 @@ static void check_flow(void)
     CHECK(deneb_flow_inflight(&flow) == 9);
     /* Before the first answer it is always the same one. */
     deneb_flow_init(&flow);
-    flow.unsynced = 1;
-    CHECK(deneb_flow_prepare_check(&flow, a, sizeof(a), &n) == 0);
+    DRIVE_VALUE(flow.unsynced, 1, CHECK(deneb_flow_prepare_check(&flow, a, sizeof(a), &n) == 0));
     CHECK(deneb_flow_prepare_check(&flow, b, sizeof(b), &m) == 0);
     CHECK(n == m && !memcmp(a, b, n) && deneb_flow_inflight(&flow) == 1);
     deneb_flow_cancel_inflight(&flow);

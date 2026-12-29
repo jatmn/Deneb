@@ -47,6 +47,12 @@ static inline void numbered_files(const char *pattern, int first, int limit,
     }
 }
 
+static inline bool on_usb_mount(int fd, const char *mismatch)
+{
+    EXPECT_FD_INFO(fd, st, S_ISREG(st.st_mode));
+    return access(mismatch, F_OK) != 0;
+}
+
 /* A small header and an optional second write model even oversized USB files. */
 static inline void store_sparse(const char *name, uint64_t size, const void *head, size_t head_length,
                                 const void *tail, size_t tail_length, uint64_t tail_offset)
@@ -92,8 +98,7 @@ static inline char *fixture_base64(const unsigned char *p, size_t n)
         *o++ = i + 1 < n ? alphabet[v >> 6 & 63] : '=';
         *o++ = i + 2 < n ? alphabet[v & 63] : '=';
     }
-    *o = '\0';
-    return out;
+    DRIVE_VALUE(*o, '\0', return out);
 }
 
 #endif

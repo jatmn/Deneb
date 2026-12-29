@@ -5,6 +5,9 @@
 #include "../../common/tests/fixture_fd.h"
 #include "binary_fixture.h"
 
+/* The sysupgrade profile uses an underscore. Signed metadata uses a comma. */
+static const char printer_profile[] = "ultimaker_um2-connect";
+
 /* Fail reads on one descriptor that reach past fail_from, to model a stick
  * that stops answering partway through a file. */
 static int fail_fd = -1;

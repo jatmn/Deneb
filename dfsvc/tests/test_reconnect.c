@@ -124,8 +124,7 @@ static void reconnect_cycles(void *input, void *output)
 int main(void)
 {
     /* The disconnect handler calls UCI by name. Never run the host's UCI. */
-    assert(!setenv("PATH", "/dev/null", 1));
-    alarm(30);
+    AFTER_OK(setenv("PATH", "/dev/null", 1), alarm(30));
     void *ctx = zmq_ctx_new();
     void *input = zmq_socket(ctx, ZMQ_PAIR);
     void *output = zmq_socket(ctx, ZMQ_PAIR);
@@ -143,8 +142,7 @@ int main(void)
     publish_request(output, bridge, CONNECT_SERVICE "@execute|D1");
     start = monotonic_ms();
     EXPECT_AFTER(wait_for_retry(input, input, 3, &want_connect, &connect_requested), monotonic_ms() - start < 2000);
-    assert(want_connect && connect_requested);
-    expect_reply(output, bridge);
+    CHECK_THEN(want_connect && connect_requested, expect_reply(output, bridge));
 
     start = monotonic_ms();
     EXPECT_AFTER(wait_for_retry(input, input, 0, &want_connect, &connect_requested), monotonic_ms() - start < 100);
@@ -197,30 +195,25 @@ int main(void)
         int64_t elapsed = monotonic_ms() - start;
         EXPECT_RESULT(pthread_join(pub_tid, NULL), 0, elapsed >= 50 && elapsed < 1000);
     }
-    assert(!want_connect && !connect_requested);
-    expect_reply(output, bridge);
+    CHECK_THEN(!want_connect && !connect_requested, expect_reply(output, bridge));
 
     /* A replacement session wins when the socket and a command are both ready.
      * Unrelated traffic must not starve the readable socket. */
-    want_connect = true;
-    assert(write(sv[1], "x", 1) == 1);
+    DRIVE_VALUE(want_connect, true, assert(write(sv[1], "x", 1) == 1));
     EXPECT_AFTER(publish_request(output, bridge, CONNECT_SERVICE "@execute|D1"),
         ws_wait_readable_or_command(&idle_ws, input, input, 500, &want_connect, &connect_requested) == 0);
-    assert(want_connect && connect_requested);
-    expect_reply(output, bridge);
+    CHECK_THEN(want_connect && connect_requested, expect_reply(output, bridge));
     connect_requested = false;
     EXPECT_AFTER(publish_request(output, bridge, "other::service"),
         ws_wait_readable_or_command(&idle_ws, input, input, 500, &want_connect, &connect_requested) == 1);
-    assert(want_connect && !connect_requested);
-    assert(read(sv[0], data, 1) == 1);
+    EXPECT_FLAG(want_connect && !connect_requested, true, read(sv[0], data, 1) == 1);
 
     /* The HTTP upgrade can also leave the first frame in the client buffer. */
     EXPECT_AFTER(idle_ws.upgrade_tail_len = 2,
         ws_wait_readable_or_command(&idle_ws, input, input, 500, &want_connect, &connect_requested) == 1);
     EXPECT_AFTER(publish_request(output, bridge, DISCONNECT_SERVICE "@execute|D1"),
         ws_wait_readable_or_command(&idle_ws, input, input, 500, &want_connect, &connect_requested) == 0);
-    assert(!want_connect && !connect_requested);
-    expect_reply(output, bridge);
+    CHECK_THEN(!want_connect && !connect_requested, expect_reply(output, bridge));
 
     mbedtls_ssl_free(&idle_ws.ssl);
     close_fixture_pair(sv);
@@ -246,8 +239,7 @@ int main(void)
         assert(!flock(report, LOCK_SH | LOCK_NB) && !close(report));
 #endif
         reconnect_cycles(input, output);
-        assert(!unlink(g_test_status_file) && !rmdir(directory));
-        g_test_status_file[0] = '\0';
+        CHECK_THEN(!unlink(g_test_status_file) && !rmdir(directory), g_test_status_file[0] = '\0');
     }
 
     zmq_close(output);

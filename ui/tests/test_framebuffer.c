@@ -89,7 +89,7 @@ static void check_display(bool swap_red_blue)
     lv_obj_set_size(box, BOX_WIDTH, BOX_HEIGHT);
     lv_obj_set_style_bg_opa(box, LV_OPA_COVER, 0);
     lv_obj_set_style_bg_color(box, lv_color_hex(0xff0000), 0);
-    EXPECT_AFTER(INPUT_STEP(flushes, 0, lv_refr_now(display)), flushes == 0);
+    EXPECT_INPUT(flushes, 0, lv_refr_now(display), flushes == 0);
     for (unsigned y = 0; y < HEIGHT; y++)
         EXPECT_RANGE(unsigned, x, 0, WIDTH, framebuffer[y][x] == 0x1234);
     EXPECT_AFTER(fb_driver_present(), flushes == 3);

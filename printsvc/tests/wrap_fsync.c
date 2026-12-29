@@ -52,8 +52,7 @@ int __wrap_fsync(int fd)
             static int interrupted_file, interrupted_dir;
             int *interrupted = S_ISDIR(st.st_mode) ? &interrupted_dir : &interrupted_file;
             if (!*interrupted) {
-                *interrupted = 1;
-                return fail_syscall(EINTR);
+                DRIVE_VALUE(*interrupted, 1, return fail_syscall(EINTR));
             }
         }
         if (S_ISREG(st.st_mode) && !strcmp(fault, "stop-after-sync"))

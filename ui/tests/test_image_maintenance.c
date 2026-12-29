@@ -74,19 +74,10 @@ static void check_release_button(void)
     assert(deneb_check_release("1.0.0", stable) == DENEB_RELEASE_FAILED);
     release_reply("1.2.3\n200");
     EXPECT_AFTER(write_fixture("fail", "", 0), deneb_check_release("1.0.0", stable) == DENEB_RELEASE_FAILED);
-    assert(!unlink("fail"));
-    write_fixture("stall", "", 0);
+    AFTER_OK(unlink("fail"), write_fixture("stall", "", 0));
     alarm(2);
-    assert(deneb_check_release("1.0.0", stable) == DENEB_RELEASE_FAILED);
-    alarm(0);
+    CHECK_THEN(deneb_check_release("1.0.0", stable) == DENEB_RELEASE_FAILED, alarm(0));
     CLEAN_PATHS({unlink, "stall"}, {unlink, "release-called"}, {unlink, "release-reply"}, {unlink, "mock-release"});
-}
-
-static void scan_and_wait(lv_obj_t *scan)
-{
-    send_click(scan);
-    EXPECT_AFTER(STEP_WHILE(1000, atomic_load(&result) == SCANNING, usleep(1000)), atomic_load(&result) != SCANNING);
-    screen_update.refresh();
 }
 
 /* The version, the result and the notice share one card, above the buttons.
@@ -133,27 +124,24 @@ static void check_usb(void)
     screen_mgr_push(&screen_update);
     EXPECT_SCREEN(screen_update.refresh(), lv_obj_is_disabled(scan_button));
     EXPECT_AFTER(scan_usb(NULL), !requested && atomic_load(&result) == SCANNING);
-    atomic_store(&result, 47);
-    EXPECT_SCREEN(screen_update.refresh(), !lv_obj_is_disabled(scan_button));
+    DRIVE_ATOMIC(&result, 47, EXPECT_SCREEN(screen_update.refresh(), !lv_obj_is_disabled(scan_button)));
     lv_obj_t *count = label, *scan = scan_button;
     assert(strstr(lv_label_get_text(count), "Insert a USB"));
-    EXPECT_SCREEN(scan_and_wait(scan), strstr(lv_label_get_text(count), "USB install files  1"));
+    EXPECT_SCREEN(scan_and_wait(scan, 1000, ALLOW_INTERRUPTED), strstr(lv_label_get_text(count), "USB install files  1"));
     check_update_text();
-    assert(!mkdir("other", 0700));
-    write_fixture("other/unrelated", "", 0);
+    AFTER_OK(mkdir("other", 0700), write_fixture("other/unrelated", "", 0));
     /* Replace the populated root with an empty one, remove it, then
      * recreate it. Each stable rescan should find zero candidates. */
     FOR_FIXTURE_ROWS(i, changes, (const enum root_change), REPLACE, REMOVE, APPEAR) {
         atomic_store(&change_usb, changes[i]);
-        EXPECT_SCREEN(scan_and_wait(scan), atomic_load(&change_usb) == UNCHANGED);
+        EXPECT_SCREEN(scan_and_wait(scan, 1000, ALLOW_INTERRUPTED), atomic_load(&change_usb) == UNCHANGED);
         EXPECT_LABEL(count, locale_get("update.incomplete"), !lv_obj_is_disabled(scan));
-        EXPECT_SCREEN(scan_and_wait(scan), strstr(lv_label_get_text(count), "USB install files  0"));
+        EXPECT_SCREEN(scan_and_wait(scan, 1000, ALLOW_INTERRUPTED), strstr(lv_label_get_text(count), "USB install files  0"));
     }
     assert(!unlink("other/unrelated") && !rmdir("other"));
     assert(!rmdir("usb") && !rename("detached", "usb"));
     assert(!unlink("usb/omega2.bin"));
-    assert(!unlink("usb/old.deneb") && !unlink("usb/link.deneb") && !unlink("usb/pipe.deneb"));
-    screen_mgr_pop();
+    CHECK_THEN(!unlink("usb/old.deneb") && !unlink("usb/link.deneb") && !unlink("usb/pipe.deneb"), screen_mgr_pop());
     EXPECT_AFTER(numbered_files("usb/%d", 0, 128, 0600, "", 0), count_candidates() == 0);
     EXPECT_AFTER(numbered_files("usb/%d", 128, 129, 0600, "", 0), count_candidates() == -1);
     numbered_files("usb/%d", 0, 129, 0, NULL, 0);
@@ -200,7 +188,7 @@ static void check_usb_kinds(void)
 
     screen_mgr_push(&screen_update);
     lv_obj_t *found = label, *scan = scan_button;
-    scan_and_wait(scan);
+    scan_and_wait(scan, 1000, ALLOW_INTERRUPTED);
     const char *text = lv_label_get_text(found);
     EXPECT_FLAG(strstr(text, "USB install files  5"), true, strstr(text, locale_get("update.refused")));
     const char *keys[] = {"update.bad_signature", "update.wrong_board", "update.openwrt", "update.legacy"};
@@ -217,8 +205,7 @@ static void check_usb_kinds(void)
         INSTALL_FILE_STOCK_ULTIMAKER, INSTALL_FILE_RAW_OPENWRT, INSTALL_FILE_LEGACY_DENEB_PACKAGE,
     )
         every |= 1 << all[i] << KIND_SHIFT;
-    assert(scan_result_valid(every));
-    atomic_store(&result, every);
+    CHECK_THEN(scan_result_valid(every), atomic_store(&result, every));
     screen_update.refresh();
     text = lv_label_get_text(found);
     char *line = fixture_text(96, "USB install files  6\n%s\n%s", locale_get("update.signed"),
@@ -229,8 +216,7 @@ static void check_usb_kinds(void)
 
     /* A read error while the UltiMaker file is hashed makes the whole scan
      * incomplete. It must not drop the warning and report the rest. */
-    atomic_store(&fail_stock_reads, true);
-    scan_and_wait(scan);
+    DRIVE_ATOMIC(&fail_stock_reads, true, scan_and_wait(scan, 1000, ALLOW_INTERRUPTED));
     atomic_store(&fail_stock_reads, false);
     EXPECT_LABEL(found, locale_get("update.incomplete"), label_reads(notice, locale_get("update.disabled")));
 
@@ -238,16 +224,13 @@ static void check_usb_kinds(void)
      * the file is unknown and the warning returns to the plain notice. */
     int changed = open("usb/firmware.img", O_WRONLY | O_CLOEXEC);
     assert(changed >= 0 && pwrite(changed, "x", 1, 100) == 1 && !close(changed));
-    scan_and_wait(scan);
+    scan_and_wait(scan, 1000, ALLOW_INTERRUPTED);
     EXPECT_AFTER(text = lv_label_get_text(found), strstr(text, "USB install files  4"));
     assert(label_reads(notice, locale_get("update.disabled")));
-    assert(lv_color_eq(lv_obj_get_style_text_color(notice, 0), lv_color_hex(UI_COLOR_WARN)));
-    screen_mgr_pop();
+    CHECK_AND_POP(lv_color_eq(lv_obj_get_style_text_color(notice, 0), lv_color_hex(UI_COLOR_WARN)));
     const char *names[] = {"update.deneb", "huge.bin", "firmware.img", "openwrt.bin", "Deneb.deneb", "notes.txt"};
     char path[32];
-    for (size_t i = 0; i < sizeof(names) / sizeof(*names); ++i) {
-        EXPECT_AFTER(snprintf(path, sizeof(path), "usb/%s", names[i]), !unlink(path));
-    }
+    RUN_TABLE(i, names, EXPECT_AFTER(snprintf(path, sizeof(path), "usb/%s", names[i]), !unlink(path)));
     assert(!rmdir("usb"));
 }
 
@@ -292,32 +275,24 @@ static bool simulate(enum reset_step step, uint64_t card)
 static void attempt_refused(void)
 {
     EXPECT_CLICK(dialog.confirm, !dialog.card && dialog.lock < 0 && next_step == SSH_OFF);
-    assert(!access(DENEB_SETUP_DIR "/setup-v1.complete", F_OK));
-    send_click(dialog.cancel);
-}
-
-static void hold_and_release(void)
-{
-    button(1, 6050);
-    button(0, 50);
+    CHECK_THEN(!access(DENEB_SETUP_DIR "/setup-v1.complete", F_OK), send_click(dialog.cancel));
 }
 
 static void check_button(void)
 {
     int depth = screen_mgr_depth();
-    hold_and_release(); /* already held at startup */
+    hold_and_release(6050); /* already held at startup */
     button(1, 6000); /* observed for only 5950 ms */
     button(0, 100);
     button(1, 5000);
     button(-1, 50);
-    hold_and_release();
+    hold_and_release(6050);
     button(1, 5000);
     lv_tick_inc(250);
-    EXPECT_SCREEN(hold_and_release(), screen_mgr_depth() == depth);
-    EXPECT_SCREEN(INPUT_STEP(printing, true, hold_and_release()), screen_mgr_depth() == depth);
-    printing = false;
-    EXPECT_SCREEN(hold_and_release(), screen_mgr_depth() == depth + 1 && dialog.card && !next_step);
-    EXPECT_SCREEN(hold_and_release(), screen_mgr_depth() == depth + 1 && !next_step);
+    EXPECT_SCREEN(hold_and_release(6050), screen_mgr_depth() == depth);
+    EXPECT_SCREEN_OVERRIDE(printing, true, false, hold_and_release(6050), screen_mgr_depth() == depth);
+    EXPECT_SCREEN(hold_and_release(6050), screen_mgr_depth() == depth + 1 && dialog.card && !next_step);
+    EXPECT_SCREEN(hold_and_release(6050), screen_mgr_depth() == depth + 1 && !next_step);
     EXPECT_CLICK(dialog.cancel, screen_mgr_depth() == depth && !dialog.card);
 }
 
@@ -327,14 +302,12 @@ static void check_refusals(void)
     lv_obj_t *card = lv_obj_get_child(visible(), 0);
     lv_obj_t *warning = lv_obj_get_child(lv_obj_get_child(card, 0), 0);
     const char *scope = lv_label_get_text(warning);
-    assert(strstr(scope, "settings") && strstr(scope, "passwords") && strstr(scope, "SD card"));
-    assert(strstr(scope, "print files") && strstr(scope, "print history") &&
-           strstr(scope, "material catalog") && strstr(scope, "logs"));
+    EXPECT_FRAGMENTS(scope, "settings", "passwords", "SD card", "print files", "print history",
+        "material catalog", "logs");
     assert(lv_color_eq(lv_obj_get_style_text_color(warning, 0), lv_color_hex(UI_COLOR_DANGER)));
     EXPECT_LAYOUT(card, !lv_obj_get_scroll_bottom(card) && lv_obj_get_y2(card) < lv_obj_get_y(dialog.status));
     assert(lv_obj_get_y2(dialog.status) < lv_obj_get_y(lv_obj_get_parent(dialog.confirm)));
-    assert(lv_obj_is_disabled(dialog.confirm));
-    attempt_refused();
+    CHECK_THEN(lv_obj_is_disabled(dialog.confirm), attempt_refused());
 
     static const struct reset_executor fake = {idle_card, simulate};
     executor = &fake;
@@ -343,14 +316,12 @@ static void check_refusals(void)
         screen_mgr_push(&screen_factory_reset);
         WITH_OVERRIDE(*blocked[i], true, false, attempt_refused());
     }
-    EXPECT_SCREEN(INPUT_STEP(busy, true, screen_mgr_push(&screen_factory_reset)), !dialog.card);
-    busy = false;
+    EXPECT_SCREEN_OVERRIDE(busy, true, false, screen_mgr_push(&screen_factory_reset), !dialog.card);
     attempt_refused();
     screen_mgr_push(&screen_factory_reset);
     WITH_OVERRIDE(busy, true, false, attempt_refused());
     screen_mgr_push(&screen_factory_reset);
-    ++generation;
-    attempt_refused();
+    COUNT_EVENT(generation, attempt_refused());
     screen_mgr_push(&screen_factory_reset);
     lv_tick_inc(30000);
     attempt_refused();
@@ -362,8 +333,7 @@ static void check_refusals(void)
     int upload = checked_fd(deneb_background_action_share(DENEB_SETUP_LOCK));
     attempt_refused();
     EXPECT_OPEN(screen_factory_reset, !dialog.card);
-    assert(!close(upload));
-    attempt_refused();
+    AFTER_OK(close(upload), attempt_refused());
 }
 
 static void check_reset_locked(const char *message)
@@ -381,8 +351,7 @@ static void check_reset_locked(const char *message)
 static void simulate_power_cycle(void)
 {
     EXPECT_AFTER(screen_mgr_pop(), deneb_background_action_share(DENEB_SETUP_LOCK) < 0 && errno == EWOULDBLOCK);
-    assert(!close(dialog.lock));
-    dialog.lock = -1;
+    AFTER_OK(close(dialog.lock), dialog.lock = -1);
     /* Losing the process is insufficient. Only a fresh /tmp admits work. */
     assert(deneb_background_action_share(DENEB_SETUP_LOCK) < 0 && errno == EBUSY);
     EXPECT_RESULT(unlink(DENEB_SETUP_LOCK), 0, !deneb_background_action_running(DENEB_SETUP_LOCK));
@@ -390,15 +359,14 @@ static void simulate_power_cycle(void)
 
 static void check_interrupted_reset(int step)
 {
-    fail_at = step;
-    screen_mgr_push(&screen_factory_reset);
+    DRIVE_VALUE(fail_at, step, screen_mgr_push(&screen_factory_reset));
     EXPECT_CLICK(dialog.confirm, (int)next_step == step + 1);
     check_reset_locked("reset.incomplete");
 
     /* Neither another button hold nor rebuilding the prompt may rearm it. */
     screen_mgr_pop();
     int depth = screen_mgr_depth();
-    EXPECT_SCREEN(hold_and_release(), screen_mgr_depth() == depth);
+    EXPECT_SCREEN(hold_and_release(6050), screen_mgr_depth() == depth);
     screen_mgr_push(&screen_factory_reset);
     check_reset_locked("reset.incomplete");
     assert((int)next_step == step + 1);
@@ -431,8 +399,7 @@ void test_image_maintenance(void)
     assert(!unlink("usign") && !unlink("update-key.pub"));
     write_fixture(DENEB_SETUP_DIR "/setup-v1.complete", "", 0);
     check_refusals();
-    assert(!mkdir("card", 0700));
-    write_fixture("card/owner", "user", 4);
+    AFTER_OK(mkdir("card", 0700), write_fixture("card/owner", "user", 4));
     for (int i = PRINT_FILES; i <= DENEB_LOGS; i++)
         write_fixture(names[i], "test", 4);
 
@@ -440,7 +407,7 @@ void test_image_maintenance(void)
         check_interrupted_reset(step);
 
     fail_at = -1;
-    EXPECT_SCREEN(hold_and_release(), dialog.card && !next_step && !access(names[PRINT_FILES], F_OK));
+    EXPECT_SCREEN(hold_and_release(6050), dialog.card && !next_step && !access(names[PRINT_FILES], F_OK));
     send_click(dialog.confirm);
     check_reset_locked("reset.restarting");
     EXPECT_AFTER(simulate_power_cycle(), next_step == RESTART + 1);

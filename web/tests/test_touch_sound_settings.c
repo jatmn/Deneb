@@ -99,6 +99,5 @@ int main(void)
 
     assert(!unlink(locks[0]) && !unlink(locks[1]) && !rmdir("tmp"));
     assert(!rmdir("etc/deneb") && !rmdir("etc"));
-    assert(!fchdir(cwd) && !close(cwd) && !rmdir(root));
-    return 0;
+    return FIXTURE_REPLY(!fchdir(cwd) && !close(cwd) && !rmdir(root), 0);
 }

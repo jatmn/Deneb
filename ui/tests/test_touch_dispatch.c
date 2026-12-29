@@ -29,8 +29,7 @@ int __wrap_open(const char *path, int flags, ...)
     EXPECT_STRING(path, TOUCH_DEVICE, flags == (O_RDONLY | O_NONBLOCK | O_CLOEXEC));
     assert(device_read >= 0);
     int fd = device_read; /* LVGL's evdev reader owns and closes it. */
-    device_read = -1;
-    return fd;
+    DRIVE_VALUE(device_read, -1, return fd);
 }
 
 WRAP_RESPONSE(int, open64, (const char *path, int flags, ...), __wrap_open(path, flags))
@@ -80,7 +79,7 @@ static void settle(void)
  * what the release submitted. Nothing may be submitted while the finger is down. */
 static unsigned gesture(lv_point_t from, lv_point_t to, int steps, touch_sound_t *sound)
 {
-    EXPECT_AFTER(INPUT_STEP(submitted, 0, report(from, true, true)), submitted == 0);
+    EXPECT_INPUT(submitted, 0, report(from, true, true), submitted == 0);
     for (int i = 1; i <= steps; i++) {
         lv_point_t at = {from.x + (to.x - from.x) * i / steps, from.y + (to.y - from.y) * i / steps};
         EXPECT_AFTER(report(at, true, false), submitted == 0);
@@ -132,16 +131,13 @@ int main(void)
     }
 
     EXPECT_RESULT(touch_driver_init(), 0, device_read == -1 && touch_driver_get_fd() == pipe_fds[0]);
-    assert(starts == 1);
-    lv_refr_now(display);
+    CHECK_THEN(starts == 1, lv_refr_now(display));
 
     touch_sound_t sound = 0;
 
     /* A tap, including jitter below the scroll limit, plays one tap. */
-    assert(gesture((lv_point_t){40, 30}, (lv_point_t){40, 30}, 0, &sound) == 1);
-    assert(sound == SOUND_TAP && clicks == 1);
-    assert(gesture((lv_point_t){40, 30}, (lv_point_t){44, 33}, 3, &sound) == 1);
-    assert(sound == SOUND_TAP && clicks == 2);
+    EXPECT_RESULT(gesture((lv_point_t){40, 30}, (lv_point_t){40, 30}, 0, &sound), 1, sound == SOUND_TAP && clicks == 1);
+    EXPECT_RESULT(gesture((lv_point_t){40, 30}, (lv_point_t){44, 33}, 3, &sound), 1, sound == SOUND_TAP && clicks == 2);
 
     /* Dragging a list row scrolls the list and plays one swipe, not a tap. */
     assert(lv_obj_get_scroll_y(list) == 0);
@@ -160,7 +156,6 @@ int main(void)
     assert(gesture((lv_point_t){60, 200}, (lv_point_t){60, 140}, 6, NULL) == 0);
 
     EXPECT_AFTER(touch_driver_deinit(), stops == 1 && touch_driver_get_fd() == -1);
-    close(device_write);
-    lv_deinit();
+    AFTER_OK(close(device_write), lv_deinit());
     return 0;
 }

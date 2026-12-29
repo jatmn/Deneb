@@ -43,8 +43,7 @@ static void test_array_copy_and_growth(void)
 static bool get_test_glyph(const lv_font_t *font STUB_UNUSED, lv_font_glyph_dsc_t *glyph,
                            uint32_t letter, uint32_t next_letter)
 {
-    glyph->adv_w = letter == 'A' && next_letter == 'V' ? 6 : 9;
-    return true;
+    DRIVE_VALUE(glyph->adv_w, letter == 'A' && next_letter == 'V' ? 6 : 9, return true);
 }
 
 static void test_measured_string_copy(void)
