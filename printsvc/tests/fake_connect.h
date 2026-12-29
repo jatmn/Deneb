@@ -387,8 +387,7 @@ static void fake_carry(fake_connect_t *f)
             size_t size = f->wire[start + 1], all = start + size + 4;
             unsigned char *packet = f->wire + start - 2;
             char line[256];
-            assert(start >= 2);
-            COPY_RECORD(line, packet + 4, size, '\0');
+            CHECK_THEN(start >= 2, COPY_RECORD(line, packet + 4, size, '\0'));
             bool lost = fake_loses(f, &f->lost, line);
             f->packets++;
             bool hit = !f->hit ? f->bad && !strcmp(line, f->bad) :
@@ -400,8 +399,7 @@ static void fake_carry(fake_connect_t *f)
                 packet[f->hit_byte % (size + 6)] ^= f->hit_bits;
             }
             size_t kept = fake_now_ms < f->down_until ? 0 : lost ? start - 2 : all;
-            assert(f->len + kept <= sizeof(f->in));
-            memcpy(f->in + f->len, f->wire, kept);
+            CHECK_THEN(f->len + kept <= sizeof(f->in), memcpy(f->in + f->len, f->wire, kept));
             f->len += kept;
             f->wired -= all;
             memmove(f->wire, f->wire + all, f->wired);

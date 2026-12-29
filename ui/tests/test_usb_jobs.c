@@ -234,8 +234,7 @@ static void check_save(void)
     char *other = fixture_text(194, "%.64s\ngear.GCODE", arg);
     put("usb/gear.GCODE", "G1 X1\n");
     request(SAVE, other, 4);
-    assert(!unlink("usb/gear.GCODE"));
-    ++disk;
+    CHECK_THEN(!unlink("usb/gear.GCODE"), ++disk);
     request(SAVE, arg, 4);
     --disk;
     WITH_OVERRIDE(foreign, true, false, request(SAVE, arg, 4));
@@ -243,8 +242,7 @@ static void check_save(void)
     request(SAVE, arg, 4);
     AFTER_OK(unlink("old"), select_job(arg, "gear.GCODE"));
     put("pending.json", "unreadable");
-    request(SAVE, arg, 3);
-    assert(!unlink("pending.json"));
+    EXPECT_AFTER(request(SAVE, arg, 3), !unlink("pending.json"));
     /* Only the Web API's reservation admits a copy. A saved print that
      * took the queue first, or a missing or foreign descriptor, is busy. */
     queue = QUEUE_ABSENT; request(SAVE, arg, 3);
@@ -293,8 +291,7 @@ static void check_save(void)
     stage_lookup_fails = true; request(SAVE, arg, 1); stage_lookup_fails = false;
     assert(strays(SPOOL, NULL, STAGE_JOB) + strays("local", NULL, NULL) == 0);
     for (size_t i = 0; i < sizeof(kept) / sizeof(*kept); ++i) {
-        EXPECT_TEXT_EQ(read_fixture_text(kept[i], reply, sizeof(reply)), "G1 X9\n");
-        assert(!unlink(kept[i]));
+        EXPECT_AFTER(EXPECT_TEXT_EQ(read_fixture_text(kept[i], reply, sizeof(reply)), "G1 X9\n"), !unlink(kept[i]));
     }
     AFTER_OK(rmdir(SPOOL "/.upload-web123"), request(SAVE, arg, 5));
     assert(!unlink("usb/Parts/青/gear.GCODE"));

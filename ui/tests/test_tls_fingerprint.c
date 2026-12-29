@@ -318,8 +318,7 @@ static void test_read(void)
     assert(closed_seen && closed_wiped && watched_len == sizeof(tls_fixture) - 1);
     /* A read error after part of the file. */
     EXPECT_AFTER(watch_reads(100, EIO, 0), tls_fingerprint_read("tls", "server.pem", digest) == TLS_FINGERPRINT_INVALID);
-    assert(closed_seen && closed_wiped && watched_len == 100);
-    watch = false;
+    CHECK_THEN(closed_seen && closed_wiped && watched_len == 100, watch = false);
 
     assert(tls_fingerprint_read("tls", "", digest) == TLS_FINGERPRINT_INVALID);
     assert(tls_fingerprint_read("tls", "../tls/server.pem", digest) == TLS_FINGERPRINT_INVALID);

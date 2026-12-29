@@ -63,8 +63,7 @@ static int macro(const char *lines)
 {
     char reply[256];
     put("range.gcode", lines);
-    (void)deneb_gcode_control_run_file(&svc, "range.gcode", TEXT_BUFFER(reply));
-    assert(!remove("range.gcode"));
+    EXPECT_AFTER((void)deneb_gcode_control_run_file(&svc, "range.gcode", TEXT_BUFFER(reply)), !remove("range.gcode"));
     run(30);
     return reply_result(reply);
 }
@@ -161,8 +160,7 @@ static void test_axis_ends(void)
     EXPECT_RESULT(command(UP), SHORT, at_position(0, 220, 0));
     /* Other parts of a shortened move stay as they are. */
     assert(command("GCODE<[\"G90\",\"G0 X500 Y12.5 Z-1 F1200\"]") == SHORT);
-    assert(at_position(223, 12.5, 0) && f.feed == 1200);
-    HOMED(0, "G28 X Y Z");
+    CHECK_THEN(at_position(223, 12.5, 0) && f.feed == 1200, HOMED(0, "G28 X Y Z"));
     assert(command("GCODE<[\"G1 Xnan\"]") == REFUSED && command("GCODE<[\"G1 Yinf\"]") == REFUSED);
     EXPECT_RESULT(jog('X', -1), 0, at_position(222, 12.5, 0));
     fake_stop(&f, &svc);
@@ -177,8 +175,7 @@ static void job(const char *lines)
     for (int i = 0; i < 2000 && svc.status.state != DENEB_PRINT_STATE_COMPLETE; ++i) {
         fake_turn(&f, &svc, 20);
         if (!strcmp(f.log[f.count - 1], "G0 X105 Y0 F9000")) {
-            assert(at_position(105, 0, 207) && !f.swept);
-            parked = true;
+            CHECK_THEN(at_position(105, 0, 207) && !f.swept, parked = true);
         }
     }
     assert(svc.status.state == DENEB_PRINT_STATE_COMPLETE && parked);
@@ -242,8 +239,7 @@ static void test_api_position(void)
     size_t from = f.count;
     EXPECT_RESULT(api("{\"x\":-0.0,\"y\":219.999,\"z\":0.05}"), 0, at_position(0, 219.999, 0.05));
     assert(api("{\"x\":123.456,\"speed\":300}") == 0 && f.feed == 18000);
-    assert(at_position(123.456, 219.999, 0.05));
-    NOT_HOMED(from);
+    CHECK_THEN(at_position(123.456, 219.999, 0.05), NOT_HOMED(from));
     fake_stop(&f, &svc);
 }
 
@@ -274,8 +270,7 @@ static void test_position_lost(void)
     assert(command("GCODE<[\"M18 X\"]") == 0 && jog('Z', -1) == 0 && jog('X', 1) == HOMES);
     /* This releases the feeder alone. */
     DRIVE_VALUE(from, f.count, assert(macro("M84 E\n") == 0 && macro("M18 E0\n") == 0));
-    assert(jog('X', 1) == 0 && jog('Z', -1) == 0);
-    NOT_HOMED(from);
+    CHECK_THEN(jog('X', 1) == 0 && jog('Z', -1) == 0, NOT_HOMED(from));
     /* A command that this service does not know. */
     assert(command("GCODE<[\"M42 P13 S0\"]") == 0 && jog('Z', -1) == HOMES);
 
@@ -388,8 +383,7 @@ static void test_macros_after_mode(void)
             memcpy(place[relative], f.at, sizeof(place[0]));
             fake_stop(&f, &svc);
         }
-        assert(!memcmp(place[0], place[1], sizeof(place[0])));
-        moving += moves;
+        CHECK_THEN(!memcmp(place[0], place[1], sizeof(place[0])), moving += moves);
     }
     assert(!closedir(dir) && moving >= 10);
 }

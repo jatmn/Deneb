@@ -177,8 +177,7 @@ static void test_interrupted_screen(void)
     };
     int cwd = open(".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     FINISH_HANDLE(cwd, cwd >= 0 && !deneb_print_record_save(cwd, DENEB_PRINT_RECORD_INTERRUPTED, &record));
-    assert(!notice_screen_pending());
-    state.print_interrupted = true;
+    CHECK_THEN(!notice_screen_pending(), state.print_interrupted = true);
     EXPECT_AFTER(state.print_interrupted_known = true, !notice_screen_pending()); /* Only with a live service. */
     EXPECT_AFTER(state.connected = true, notice_screen_pending());
 
@@ -211,8 +210,7 @@ static void test_interrupted_screen(void)
     CHECK_THEN(sends == 4 && pops == 2, destroy_page(&screen_notice, page));
 
     /* Without readable details the screen still informs. */
-    assert(!unlink(DENEB_PRINT_RECORD_INTERRUPTED));
-    state.print_interrupted = true;
+    CHECK_THEN(!unlink(DENEB_PRINT_RECORD_INTERRUPTED), state.print_interrupted = true);
     EXPECT_AFTER(page = screen_notice.create(), !strcmp(body_text(page, 0), locale_get("notice.interrupted_body")));
     destroy_page(&screen_notice, page);
     state.print_interrupted = false;
@@ -267,8 +265,7 @@ static void test_update_screen(int dir)
     lv_obj_t *page = screen_notice.create();
     char expected[256];
     locale_format_ss(expected, sizeof(expected), "notice.updated_fmt", "0.0.0-test+0123456789ab", "0.0.1-old");
-    assert(!strcmp(body_text(page, 0), expected));
-    EXPECT_CLICK(dismiss_button(page), pops == 1 && sends == 0); /* Nothing goes to the print service. */
+    CHECK_THEN(!strcmp(body_text(page, 0), expected), EXPECT_CLICK(dismiss_button(page), pops == 1 && sends == 0)); /* Nothing goes to the print service. */
     CHECK_THEN(!exists(dir, DENEB_UPDATE_NOTICE_NAME) && !notice_screen_pending(), destroy_page(&screen_notice, page));
     /* The next touchscreen start shows nothing. */
     EXPECT_AFTER(notice_screen_check_update(), !notice_screen_pending());
@@ -327,8 +324,7 @@ static void test_plate(void)
     lv_tick_inc(DENEB_STATUS_STALE_MS);
     EXPECT_CLICK(btn, !sends && pops == 1 && !state.connected);
     assert(lv_obj_is_disabled(btn));
-    msg = lv_obj_get_child(lv_obj_get_child(page, 0), 1);
-    assert(label_reads(msg, locale_get("status.wait")));
+    EXPECT_AFTER(msg = lv_obj_get_child(lv_obj_get_child(page, 0), 1), label_reads(msg, locale_get("status.wait")));
     EXPECT_CLICK(btn, !sends && !plate_screen_poll("plate.title") && pops == 1);
     state.connected = true;
     EXPECT_INPUT(state.last_update_ms, lv_tick_get(), screen_plate.refresh(), !lv_obj_is_disabled(btn));

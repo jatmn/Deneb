@@ -125,8 +125,7 @@ static void test_overlay(void)
     check_rejected_locale_path("nested\\custom", "nested\\custom.json");
     check_rejected_locale_path("nested..custom", "nested..custom.json");
     assert(rmdir("nested") == 0);
-    EXPECT_RESULT(fchdir(cwd), 0, close(cwd) == 0);
-    assert(rmdir(directory) == 0);
+    EXPECT_AFTER(EXPECT_RESULT(fchdir(cwd), 0, close(cwd) == 0), rmdir(directory) == 0);
 }
 
 static void check_setup_and_connections(bool english)
@@ -297,8 +296,7 @@ int main(int argc, char **argv)
         check_storage_and_notices(english);
         check_light_format(setting, true);
         check_light_format(saved, true);
-        check_light_format(brightness, false);
-        assert(strcmp(setting, saved));
+        EXPECT_AFTER(check_light_format(brightness, false), strcmp(setting, saved));
         assert((!strcmp(setting, "Setting: %s at %d%%")) == english);
         assert((!strcmp(saved, "Saved: %s at %d%%")) == english);
         assert((!strcmp(brightness, "Brightness: %d%%")) == english);

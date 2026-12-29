@@ -180,8 +180,7 @@ static long mock_syscall(long call, ...)
         assert(va_arg(args, int) >= 0);
         int op = va_arg(args, int);
         if (op == FSCONFIG_CMD_CREATE) {
-            assert(source_set && readonly == !writable && utf8_set && mask_set);
-            SAMPLE_WHEN(fail_create, rc, -1);
+            CHECK_THEN(source_set && readonly == !writable && utf8_set && mask_set, SAMPLE_WHEN(fail_create, rc, -1));
         } else {
             const char *key = va_arg(args, const char *);
             if (op == FSCONFIG_SET_FLAG) {
@@ -195,8 +194,7 @@ static long mock_syscall(long call, ...)
                 utf8_set = true;
             } else {
                 assert(op == FSCONFIG_SET_STRING && !strcmp(key, "umask") && !mask_set);
-                assert(!strcmp(va_arg(args, const char *), "077"));
-                mask_set = true;
+                CHECK_THEN(!strcmp(va_arg(args, const char *), "077"), mask_set = true);
             }
         }
     } else if (call == SYS_fsmount) {
@@ -646,8 +644,7 @@ static void check_publish(void)
         EXPECT_AFTER(fail_mount(i), publish_mount() && !moves);
         assert(i ? volume_fd == -1 : (expect_released(), true));
     }
-    assert(open_fds() == fds);
-    publishing = false;
+    CHECK_THEN(open_fds() == fds, publishing = false);
 
     /* With no device, an empty mount point permits local jobs. A stale
      * mount at the same path must never count as an empty mount point. */
@@ -816,8 +813,7 @@ static void check_text_import(void)
     struct sockaddr_un address = {.sun_family = AF_UNIX, .sun_path = "socket.txt"};
     assert(unix_socket >= 0 && !bind(unix_socket, (struct sockaddr *)&address, sizeof(address)) &&
            !close(unix_socket));
-    expect_text_import("socket.txt", &reply, USB_IMPORT_INVALID, 0, fds);
-    assert(!unlink("socket.txt"));
+    EXPECT_AFTER(expect_text_import("socket.txt", &reply, USB_IMPORT_INVALID, 0, fds), !unlink("socket.txt"));
 
     /* A name changed after its check: to a link to the same file, or to
      * another file of the same size. Both are refused. */
@@ -853,8 +849,7 @@ static void check_text_import(void)
     FOR_EACH_TEXT(file_entry, "wifi.txt", "eth.txt", "limit.txt", "large.txt", "../secret",
                               "outside.txt", "inside.txt", "fifo.txt")
         assert(!unlink(file_entry));
-    assert(!rmdir("folder.txt") && !close(usb_file) && !chdir("..") && !rmdir(dir));
-    import_tree = false;
+    CHECK_THEN(!rmdir("folder.txt") && !close(usb_file) && !chdir("..") && !rmdir(dir), import_tree = false);
 }
 
 #define GUID_A "506c9f0d-e3aa-4bd4-b2d2-23e2425b1aa9"
@@ -985,8 +980,7 @@ static void zip(const char *archive, const char *members)
 
 static void count_member(void *context, const unsigned char *data, size_t size)
 {
-    assert(data && size);
-    ++*(unsigned *)context;
+    CHECK_THEN(data && size, ++*(unsigned *)context);
 }
 
 static void check_archive_members(int fd, unsigned limit, int result, bool exhausted)

@@ -175,8 +175,7 @@ STUB_RESPONSE(bool, plate_screen_poll, (const char *current STUB_UNUSED),
 static unsigned stop_checks;
 bool stop_screen_close_if_over(void)
 {
-    assert(!strcmp(page, "stop.title") && !fault_checks);
-    stop_checks++;
+    CHECK_THEN(!strcmp(page, "stop.title") && !fault_checks, stop_checks++);
     page = NULL;
     return true;
 }
@@ -184,8 +183,7 @@ bool stop_screen_close_if_over(void)
 static unsigned answered_checks;
 bool print_conflict_close_if_answered(void)
 {
-    assert(!strcmp(screen_mgr_current_name(), "print_conflict.title"));
-    answered_checks++;
+    CHECK_THEN(!strcmp(screen_mgr_current_name(), "print_conflict.title"), answered_checks++);
     if (!page)
         return false;
     assert(!fault_checks);
@@ -292,8 +290,7 @@ void screen_mgr_push(const screen_ops_t *ops)
         assert(notice_waiting && notice_prompts == 0 && conflict_prompts == 0);
         COUNT_EVENT(notice_prompts, return);
     }
-    assert(ops == &screen_print_conflict && conflict_prompts == 0);
-    conflict_prompts++;
+    CHECK_THEN(ops == &screen_print_conflict && conflict_prompts == 0, conflict_prompts++);
     prompt_time_ms = now_ms;
 }
 
@@ -375,8 +372,7 @@ int main(void)
     card = DENEB_SD_UNKNOWN;
     card_attempts = 0;
     DRIVE_VALUE(card_slow, true, EXPECT_LOOP(status_polls == 21 && conflict_checks == 2));
-    assert(!card_worker && card_attempts == 1 && card_retries == 4);
-    card_slow = false;
+    CHECK_THEN(!card_worker && card_attempts == 1 && card_retries == 4, card_slow = false);
     reset_fixture(4000, 50, LV_NO_TIMER_READY, 0);
     EXPECT_LOOP(card_attempts == 2 && card_retries == 3);
     card_retries = 0;
@@ -498,8 +494,7 @@ int main(void)
      * warning still started its minute and moved the RSS baseline. */
     for (char line[2]; queued; --queued)
         assert(recv(log_fd, line, sizeof(line), MSG_DONTWAIT) == 1 && line[0] == 'x');
-    assert(logged(NULL));
-    statm = "4096 2560";
+    CHECK_THEN(logged(NULL), statm = "4096 2560");
     EXPECT_SLOW_POLL(start + 8 * 60000, samples == 9 && logged("RSS grew 2048 KiB to 10240 KiB"));
     assert(logged("slow status 250 ms") && logged(NULL));
 

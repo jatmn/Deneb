@@ -167,8 +167,7 @@ int __wrap_select(int nfds, fd_set *readfds, fd_set *writefds,
     assert(deadline > now && deadline - now <= (joined ? 5000 : 1000));
     if (query_index < sizeof(query_times) / sizeof(query_times[0]) &&
         query_times[query_index] <= deadline) {
-        assert(readfds && FD_ISSET(FIXTURE_SOCKET, readfds));
-        now = query_times[query_index];
+        CHECK_THEN(readfds && FD_ISSET(FIXTURE_SOCKET, readfds), now = query_times[query_index]);
         DRIVE_VALUE(pending_query, true, return 1);
     }
     now = deadline;

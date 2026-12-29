@@ -60,8 +60,7 @@ int main(void)
     EXPECT_SCREEN(screen_mgr_pop(), label_reads(printer, hostname) && lookups == 2);
     friendly = "West studio";
     int config = open(DENEB_PRINTER_NAME_CONFIG, O_WRONLY | O_CREAT, 0600);
-    assert(config >= 0 && !close(config));
-    EXPECT_SCREEN(frame(), label_reads(printer, friendly) && lookups == 3);
+    CHECK_THEN(config >= 0 && !close(config), EXPECT_SCREEN(frame(), label_reads(printer, friendly) && lookups == 3));
 
     int report = open(DF_STATUS_FILE, O_WRONLY | O_CREAT, 0600);
     CHECK_THEN(report >= 0 && dprintf(report, "state=connected\n") > 0, expect_link(false)); /* A stale report is insufficient. */
@@ -78,8 +77,7 @@ int main(void)
     assert(!close(report) && !unlink(DF_STATUS_FILE));
     AFTER_OK(symlink(DENEB_PRINTER_NAME_CONFIG, DF_STATUS_FILE), expect_link(false));
     EXPECT_RESULT(unlink(DF_STATUS_FILE), 0, !mkfifo(DF_STATUS_FILE, 0600));
-    expect_link(false);
-    assert(!unlink(DF_STATUS_FILE) && lookups == 3);
+    EXPECT_AFTER(expect_link(false), !unlink(DF_STATUS_FILE) && lookups == 3);
 
     friendly = "A very long printer name that must not overlap Digital Factory";
     AFTER_OK(unlink(DENEB_PRINTER_NAME_CONFIG), frame());

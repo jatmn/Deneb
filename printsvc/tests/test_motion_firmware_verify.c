@@ -675,8 +675,7 @@ static void simulate_bootloader(int fd, sim_mode_t mode, int reset_read_fd,
                             "wrong flash byte at %#zx, expected %#x\n", samples[i].address, (unsigned)samples[i].value);
     } else {
         assert(flash[0] == 0x11 && flash[1] == 0x22 && flash[2] == 0x33 && flash[3] == 0x44);
-        assert(flash[4] == 0xff);
-        EXPECT_RANGE(size_t, i, 0x100, 0x200, flash[i] == 0xff);
+        CHECK_THEN(flash[4] == 0xff, EXPECT_RANGE(size_t, i, 0x100, 0x200, flash[i] == 0xff));
         assert(flash[0x200] == 0xff && flash[0x201] == 0x55 && flash[0x202] == 0xaa);
     }
 
@@ -1143,8 +1142,7 @@ static void installed_receipt_tests(const char *binary, const char *hex, const c
     const pty_fixture_t installed = {{binary, "--verify-installed"}, hex, dir, .reset = true};
     run_pty_case(&(pty_fixture_t){{binary, "--verify-installed"}, wrong_hex, dir, .reset = true}, NULL,
                  SIM_INSTALLED_PREFLIGHT, "Expected the installed controller image\n", 3);
-    assert(symlinkat(".", root, "receipt-dir") == 0);
-    run_pty_case(&installed, NULL, SIM_INSTALLED_PREFLIGHT, refused, 14);
+    AFTER_OK(symlinkat(".", root, "receipt-dir"), run_pty_case(&installed, NULL, SIM_INSTALLED_PREFLIGHT, refused, 14));
     EXPECT_RESULT(unlinkat(root, "receipt-dir", 0), 0, mkdirat(root, "receipt-dir", 0700) == 0);
     FOR_FIXTURE_ROWS(i, unsafe, (const mode_t), 0720, 0702 ) {
         assert(fchmodat(root, "receipt-dir", unsafe[i], 0) == 0);
@@ -1166,8 +1164,7 @@ static void installed_receipt_tests(const char *binary, const char *hex, const c
      * is replaced, and what it points to stays. */
     int saved = openat(root, "receipt-dir/saved", O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
     fixture_write_fd(saved, "keep", 4);
-    assert(symlinkat("saved", root, stage) == 0);
-    run_pty_case(&installed, NULL, SIM_INSTALLED_VERIFY, readback_ok, 0);
+    AFTER_OK(symlinkat("saved", root, stage), run_pty_case(&installed, NULL, SIM_INSTALLED_VERIFY, readback_ok, 0));
     assert(lstat(path, &st) == 0 && S_ISREG(st.st_mode) && st.st_size == 65 && st.st_nlink == 1);
     assert(fstatat(root, stage, &st, AT_SYMLINK_NOFOLLOW) < 0 && errno == ENOENT);
     assert(fstatat(root, "receipt-dir/saved", &st, AT_SYMLINK_NOFOLLOW) == 0 && st.st_size == 4);
@@ -1383,8 +1380,7 @@ static void installed_repair_tests(const char *writer, const char *plain,
     /* The last one had its receipt, so nothing cleared its marks. */
     assert(count_marks(root) == 3);
     memcpy(flash, carried, sizeof(carried));
-    run_repair(&verify, NULL, none, readback_ok, 0);
-    assert(count_marks(root) == 0 && unlink(receipt) == 0);
+    EXPECT_AFTER(run_repair(&verify, NULL, none, readback_ok, 0), count_marks(root) == 0 && unlink(receipt) == 0);
 
     /* Three failed writes, each in its own way, use up the attempts. Then
      * the controller is not even reset. */
@@ -1404,8 +1400,7 @@ static void installed_repair_tests(const char *writer, const char *plain,
     /* A controller that turns out right still gets its receipt, which ends
      * the count. */
     memcpy(flash, carried, sizeof(carried));
-    run_repair(&verify, NULL, none, readback_ok, 0);
-    assert(count_marks(root) == 0 && unlink(receipt) == 0);
+    EXPECT_AFTER(run_repair(&verify, NULL, none, readback_ok, 0), count_marks(root) == 0 && unlink(receipt) == 0);
 
     EXPECT_RESULT(unlinkat(root, "receipt-dir", AT_REMOVEDIR), 0, close(root) == 0 && rmdir(dir) == 0);
 }
@@ -1626,8 +1621,7 @@ int main(int argc, char **argv)
             int flags = fcntl(writer, F_GETFL);
             EXPECT_FLAG(flags >= 0 && !(flags & O_NONBLOCK), true, !fcntl(writer, F_SETFL, flags | O_NONBLOCK));
             filled = prefill_reset_pipe(fds.reset, fault == RETRY ? 'X' : 'Y');
-            assert(queued_bytes(reader) == filled);
-            EXPECT_WHEN(fault == TIMEOUT, !fcntl(writer, F_SETFL, flags));
+            CHECK_THEN(queued_bytes(reader) == filled, EXPECT_WHEN(fault == TIMEOUT, !fcntl(writer, F_SETFL, flags)));
         }
         pid_t child = start_socket(&fds, reset_session, image_path, NULL, NO_CACHE);
         if (fault == TIMEOUT) {
@@ -1697,8 +1691,7 @@ int main(int argc, char **argv)
 
         /* Also cover absent parent directory (walks up to existing ancestor '.'). */
         AFTER_OK(rmdir(receipt_dir), run_pty_case(&retry, "1", SIM_WRITE_CACHE_FAIL, cache_failure, 14));
-        run_pty_case(&retry, "0", SIM_WRITE_OK_COMPACT, program_ok, 0);
-        assert(rmdir(probe_dir) == 0);
+        EXPECT_AFTER(run_pty_case(&retry, "0", SIM_WRITE_OK_COMPACT, program_ok, 0), rmdir(probe_dir) == 0);
     }
 
     CLEAN_PATHS({unlink, cache_path}, {unlink, image_path});

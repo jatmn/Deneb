@@ -97,8 +97,7 @@ static void tap(int i, int shift)
     static const int y[] = {25, 25, 120, 214, 214};
     EXPECT_AFTER(lv_obj_update_layout(view.panel), !lv_obj_is_hidden(view.target));
     lv_area_t dot = widget_bounds(lv_obj_get_child(view.target, 0));
-    assert((dot.x1 + dot.x2) / 2 == x[i] && (dot.y1 + dot.y2) / 2 == y[i]);
-    report(EV_ABS, ABS_MT_TRACKING_ID, i);
+    CHECK_THEN((dot.x1 + dot.x2) / 2 == x[i] && (dot.y1 + dot.y2) / 2 == y[i], report(EV_ABS, ABS_MT_TRACKING_ID, i));
     /* First contact reuses unchanged coordinates from EVIOCGABS. */
     if (i) {
         report(EV_ABS, ABS_X, y[i] - 5);
@@ -137,8 +136,7 @@ static void pass(int shift)
     sample_reset(true, 1);
     lv_tick_inc(120);
     EXPECT_AFTER(tick(), view.check.max_gap_ms == 140 && !view.check.armed && !view.check.short_ms);
-    assert(label_reads(view.reading, "Sampling gap - try again"));
-    sample_reset(false, 1);
+    CHECK_THEN(label_reads(view.reading, "Sampling gap - try again"), sample_reset(false, 1));
     sample_reset(true, 20);
     EXPECT_AFTER(sample_reset(false, 2), view.check.short_ms == 400 && view.check.step == RAM_LONG);
     EXPECT_LABEL(view.stage, "RESET     2 / 2", label_reads(view.reading, "Tap   400 ms"));
@@ -209,8 +207,7 @@ static void check_widths(void)
             if (lv_obj_get_width(label) > room)
                 fprintf(stderr, "%s %s: %d px of %d\n", languages[i], key,
                         (int)lv_obj_get_width(label), room);
-            assert(lv_obj_get_width(label) <= room);
-            measured++;
+            CHECK_THEN(lv_obj_get_width(label) <= room, measured++);
         }
     }
     CHECK_THEN(measured == 7 * (44 + 4), lv_obj_delete(label));

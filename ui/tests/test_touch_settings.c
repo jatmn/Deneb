@@ -150,8 +150,7 @@ int main(int argc, char **argv)
     EXPECT_SCREEN(INPUT_STEP(hold, false, wait_readback(1, false)), writes == 1);
 
     int lock = checked_fd(deneb_background_action_exclusive("tmp/deneb-maintenance.lock"));
-    choose_and_check("diagnostics.off", 1, true);
-    assert(!close(lock));
+    EXPECT_AFTER(choose_and_check("diagnostics.off", 1, true), !close(lock));
     external_change = true;
     EXPECT_SCREEN(choose_and_check("diagnostics.off", 1, true), __real_deneb_touch_sound_set(false));
     reopen_page(0);

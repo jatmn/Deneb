@@ -75,8 +75,7 @@ WRAP_HOST_CALL(int, getifaddrs, struct ifaddrs **result)
             interfaces[count - 1].entry.ifa_next = entry;
         count++;
     }
-    require_fixture(feof(file) && count);
-    assert(!fclose(file));
+    EXPECT_AFTER(require_fixture(feof(file) && count), !fclose(file));
     *result = &interfaces[0].entry;
     return 0;
 }

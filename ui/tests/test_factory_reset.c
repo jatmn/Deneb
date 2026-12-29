@@ -134,8 +134,7 @@ static void assert_untouched(void)
 #ifndef DENEB_RESET_CONTROLLER_FIXTURE
 static void cancel_disabled_reset(void)
 {
-    assert(label_reads(dialog.status, locale_get("reset.disabled")));
-    EXPECT_CLICK(dialog.confirm, dialog.lock < 0);
+    CHECK_THEN(label_reads(dialog.status, locale_get("reset.disabled")), EXPECT_CLICK(dialog.confirm, dialog.lock < 0));
     send_click(dialog.cancel);
 }
 
@@ -350,8 +349,7 @@ static void check_steps(void)
 
     for (int step = DENEB_RESET_PRINT_FILES; step <= DENEB_RESET_LOGS; ++step)
         assert(deneb_factory_reset_step(step, 7));
-    assert_card(false);
-    assert(!exists(HOME "deneb-uploads/link.gcode") && !exists(HOME "deneb-uploads/nested"));
+    EXPECT_AFTER(assert_card(false), !exists(HOME "deneb-uploads/link.gcode") && !exists(HOME "deneb-uploads/nested"));
     FIXTURE_OUTPUT(struct stat st, !stat(HOME "deneb-uploads", &st) && S_ISDIR(st.st_mode));
     assert(!stat(HOME "deneb-logs", &st) && S_ISDIR(st.st_mode));
     assert(!stat(HOME "deneb-materials", &st) && S_ISDIR(st.st_mode));

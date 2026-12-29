@@ -304,8 +304,7 @@ static void check_occupied_plate(void)
     }
     assert(!action("set", 0, 210));
     EXPECT_AFTER(ack(), strstr(sent_lines(), "M104 S0") && !svc.status.head_t_set);
-    assert(action("set", 210, 0) < 0 && !*sent_lines());
-    svc.plate_restore_failed = false;
+    CHECK_THEN(action("set", 210, 0) < 0 && !*sent_lines(), svc.plate_restore_failed = false);
 }
 
 /* A load ends with a short retract and a cold nozzle, at the planned end or
@@ -430,8 +429,7 @@ int main(int argc, char **argv)
             long long asked = deneb_service_context_monotonic_ms();
             assert(action(load ? "load" : "unload", 210, 210) < 0 && !svc.gcode_queue_active);
             assert(deneb_service_context_monotonic_ms() - asked < 4000);
-            assert(svc.status.manual_id == before && svc.status.head_t_set == 210);
-            measured("T0:210/210\n");
+            CHECK_THEN(svc.status.manual_id == before && svc.status.head_t_set == 210, measured("T0:210/210\n"));
         }
     }
     EXPECT_AFTER(set_nozzle(tools, "0.4"), !action("unload", 210, 210));
@@ -472,8 +470,7 @@ int main(int argc, char **argv)
         DRIVE_VALUE(svc.material_drain_ms, 1, drain());
         measured("T0:210/210\n");
     }
-    assert(!action("load", 210, 210));
-    svc.status.material_sample_ms -= DENEB_STATUS_STALE_MS;
+    CHECK_THEN(!action("load", 210, 210), svc.status.material_sample_ms -= DENEB_STATUS_STALE_MS);
     assert(deneb_gcode_control_poll(&svc) < 0 && !deneb_flow_inflight(&svc.flow));
     assert(!svc.gcode_queue_active && svc.status.manual_state == DENEB_MANUAL_ERROR);
     /* Also when only the move itself is left to send */

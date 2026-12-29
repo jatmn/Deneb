@@ -188,8 +188,7 @@ static void check_deneb(void)
     blob.data[blob.size - 1] ^= 1;
     store("bad-length.deneb");
     EXPECT_AFTER(verify_calls = 0, classify_named("bad-length.deneb", &trusted, NULL) == INSTALL_FILE_DENEB_BAD_SIGNATURE);
-    assert(verify_calls == 1);
-    blob.data[blob.size - 1] ^= 1;
+    CHECK_THEN(verify_calls == 1, blob.data[blob.size - 1] ^= 1);
     store_and_expect("bad-length.deneb", INSTALL_FILE_DENEB_UNVERIFIED, INSTALL_FILE_WRONG_BOARD_OR_LAYOUT);
 
     /* Both the verdict without a report and the reason printed by the host checkers. */

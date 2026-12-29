@@ -132,8 +132,7 @@ void lv_obj_move_to_index(lv_obj_t *obj, int32_t index) { (void)obj; (void)index
 static int32_t slider_least, slider_shown;
 void lv_slider_set_range(lv_obj_t *obj STUB_UNUSED, int32_t least, int32_t most)
 {
-    assert(most == DENEB_GCODE_MAX_NOZZLE_TEMP_C);
-    slider_least = least;
+    CHECK_THEN(most == DENEB_GCODE_MAX_NOZZLE_TEMP_C, slider_least = least);
     slider_shown = LV_MAX(slider_shown, least);
 }
 int32_t lv_slider_get_min_value(const lv_obj_t *obj) { (void)obj; return slider_least; }
@@ -178,8 +177,7 @@ static void test_level_plate(void)
     EXPECT_MOTION(INPUT_STEP(observed.plate_id, 0, finish_first_point(90)), level_sends == 1);
     observed.plate_id = 72;
     EXPECT_MOTION(level_next_cb(NULL), level_sends == 1 && !level_previous_id && !level_workflow.step_count);
-    assert(!strcmp(level_status_text(), "level.plate"));
-    observed.plate_id = 0;
+    CHECK_THEN(!strcmp(level_status_text(), "level.plate"), observed.plate_id = 0);
 }
 
 /* Every point must name its own wheel, and none may be named before the
@@ -242,8 +240,7 @@ static void test_level_restart(void)
     fail_level_timer = true;
     unsigned before = level_sends;
     EXPECT_MOTION(level_next_cb(NULL), !active_timer && !level_macro_running && level_sends == before);
-    assert(!strcmp(level_status_text(), "level.failed"));
-    fail_level_timer = false;
+    CHECK_THEN(!strcmp(level_status_text(), "level.failed"), fail_level_timer = false);
 }
 
 static void test_level_failed_abort(bool leaving_screen)
@@ -254,8 +251,7 @@ static void test_level_failed_abort(bool leaving_screen)
     unsigned before = level_sends;
     level_next_cb(NULL);
     EXPECT_MOTION(level_next_cb(NULL), level_sends == before + 1 && level_operation_id == admitted_operation);
-    assert(level_workflow.moving && active_timer);
-    macro_rc = 0;
+    CHECK_THEN(level_workflow.moving && active_timer, macro_rc = 0);
 
     observed.manual_state = DENEB_MANUAL_RUNNING;
     abort_rc = -1;
@@ -268,16 +264,14 @@ static void test_level_failed_abort(bool leaving_screen)
     assert(cancel_requested == admitted_operation);
     assert(level_workflow.state == DENEB_BUILDPLATE_LEVEL_STATE_MOVING);
     assert(level_operation_id == admitted_operation && active_timer);
-    assert(strcmp(level_status_text(), "level.cancel_unconfirmed") == 0);
-    observed.manual_id = admitted_operation;
+    AFTER_OK(strcmp(level_status_text(), "level.cancel_unconfirmed"), observed.manual_id = admitted_operation);
     EXPECT_MOTION(active_timer(NULL), level_workflow.moving && level_operation_id == admitted_operation);
 
     if (!leaving_screen) {
         /* The same token is still RUNNING: a scoped retry is available. */
         abort_rc = 0;
         EXPECT_MOTION(INPUT_STEP(cancel_requested, 0, level_cancel_cb(NULL)), cancel_requested == admitted_operation);
-        assert(strcmp(level_status_text(), "level.cancelling") == 0);
-        observed.manual_state = DENEB_MANUAL_CANCELLED;
+        AFTER_OK(strcmp(level_status_text(), "level.cancelling"), observed.manual_state = DENEB_MANUAL_CANCELLED);
     } else {
         /* The move finished after the lost Cancel; it must not advance. */
         observed.manual_state = DENEB_MANUAL_COMPLETE;
@@ -425,8 +419,7 @@ static void test_material_heat(void)
                          workflow_unload_cb, "status.wait");
     observed.material_sample_ms = lv_tick_get();
     assert(material_actions == 4 && !workflow_state.moving && !workflow_move_unconfirmed);
-    assert(!hand_steps);
-    deneb_material_workflow_edit_target(&workflow_state, 200);
+    CHECK_THEN(!hand_steps, deneb_material_workflow_edit_target(&workflow_state, 200));
     expect_response(workflow_load_cb, "material.set_target");
     EXPECT_AFTER(deneb_material_workflow_edit_target(&workflow_state, 190), material_actions == 4);
     retry_unload(91);
@@ -699,8 +692,7 @@ static void test_material_ack_requires_token(void)
         if (i) { /* a second tap on Load ends the load early */
             EXPECT_AFTER(callbacks[i](NULL), material_actions == before + 1);
         }
-        assert(observed.manual_id != request);
-        EXPECT_MOTION(workflow_stop_cb(NULL), cancel_requested == request);
+        CHECK_THEN(observed.manual_id != request, EXPECT_MOTION(workflow_stop_cb(NULL), cancel_requested == request));
         EXPECT_AFTER(report_operation(request, DENEB_MANUAL_CANCELLED), !workflow_state.moving && !workflow_state.target_sent);
         material_rc = 0;
         DRIVE_VALUE(abort_rc, -1, deneb_material_workflow_set_target(&workflow_state, 190, 1));
@@ -713,8 +705,7 @@ static void test_material_ack_requires_token(void)
         if (i == 1) {
             observed.manual_id++;
             EXPECT_MOTION(workflow_stop_cb(NULL), cancel_requested == admitted_operation);
-            assert(strcmp(shown_status, "material.stop_unconfirmed") == 0);
-            observed.manual_id = admitted_operation;
+            AFTER_OK(strcmp(shown_status, "material.stop_unconfirmed"), observed.manual_id = admitted_operation);
         }
         EXPECT_MOTION(report_motion(DENEB_MANUAL_COMPLETE), !workflow_state.moving);
     }

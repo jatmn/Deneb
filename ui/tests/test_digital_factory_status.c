@@ -105,8 +105,7 @@ static void check_connect_timeout(void)
                "test ! -e lock.unconfirmed || exit 3\n"
                "echo state=reconnecting >status\n"
                "echo 'status=error reason=timeout'\nexit 1\n");
-    assert(!chmod("bridge", 0700));
-    run_worker = true;
+    CHECK_THEN(!chmod("bridge", 0700), run_worker = true);
     for (int i = 0; i < 2; ++i) {
         EXPECT_CLICK(connect_button, !bridge_is_busy());
         lv_obj_delete(df_screen);
@@ -243,8 +242,7 @@ int main(int argc, char **argv)
 
     /* The lock can arrive after the last refresh and before the tap. */
     send_click(disconnect_button);
-    assert(mkdir(DF_LOCK_DIR, 0700) == 0);
-    EXPECT_BLOCKED_DISCONNECT(2);
+    AFTER_OK(mkdir(DF_LOCK_DIR, 0700), EXPECT_BLOCKED_DISCONNECT(2));
     write_file(DF_STATUS_FILE, "");
     send_click(cancel_button);
     expect_status(9500, false, false, locale_get("digital_factory.request_running"), 1);
@@ -261,8 +259,7 @@ int main(int argc, char **argv)
 
     /* A cached binding alone cannot authorize a disconnect. */
     send_click(disconnect_button);
-    assert(unlink("binding") == 0);
-    EXPECT_BLOCKED_DISCONNECT(2);
+    AFTER_OK(unlink("binding"), EXPECT_BLOCKED_DISCONNECT(2));
     send_click(cancel_button);
     write_file("binding", "bound");
     expect_status(25000, true, true, unknown, 6);
@@ -273,8 +270,7 @@ int main(int argc, char **argv)
     /* The refresh can already be due as the callback returns, before
      * the background API has run. The screen must publish its own marker. */
     const char *pending = locale_get("digital_factory.disconnect_requested");
-    expect_status(25000, false, false, pending, 7);
-    assert(bridge_is_busy());
+    EXPECT_AFTER(expect_status(25000, false, false, pending, 7), bridge_is_busy());
 
     /* Redirecting the command output clears the marker before UCI is updated. */
     EXPECT_REPORT("", 27000, false, false, pending, 7);

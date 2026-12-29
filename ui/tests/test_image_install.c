@@ -88,8 +88,7 @@ void usb_media_lookup_end(void) {}
 
 unsigned long long usb_media_root(const char *drive, char *path, size_t size)
 {
-    assert(!strcmp(drive, "4294967301") && size >= sizeof("usb"));
-    memcpy(path, "usb", sizeof("usb"));
+    CHECK_THEN(!strcmp(drive, "4294967301") && size >= sizeof("usb"), memcpy(path, "usb", sizeof("usb")));
     if (!access("replace-copy", F_OK)) {
         AFTER_OK(rename(DENEB_INSTALL_FILE, "install/previous"), write_text(DENEB_INSTALL_FILE, "replacement"));
     }
@@ -458,8 +457,7 @@ static int sysupgrade_calls(void)
 /* Open the installer from the scan screen and prepare the file at index. */
 static enum image_install_verdict prepare_choice(int index)
 {
-    assert(!lv_obj_is_disabled(install_button));
-    EXPECT_CLICK(install_button, showing("install.title"));
+    CHECK_THEN(!lv_obj_is_disabled(install_button), EXPECT_CLICK(install_button, showing("install.title")));
     assert(ui.count >= index + 1 && !lv_obj_is_hidden(ui.files[index]));
     CHECK_THEN(lv_obj_is_disabled(ui.confirm), send_click(ui.files[index]));
     STEP_WHILE(10000, ui.preparing, poll_screen_worker(screen_image_install.refresh));
@@ -477,8 +475,7 @@ static bool refused_with(const char *key)
 
 static void leave_installer(void)
 {
-    EXPECT_CLICK(ui.cancel, showing("maintenance.update_firmware"));
-    assert(fixture_missing(DENEB_INSTALL_FILE));
+    EXPECT_AFTER(EXPECT_CLICK(ui.cancel, showing("maintenance.update_firmware")), fixture_missing(DENEB_INSTALL_FILE));
 }
 
 static void stick_fixtures(void)
@@ -819,14 +816,12 @@ static void check_disabled(void)
     /* Only the signed version changes after discovery, at the same name
      * and size. The earlier positive verdict must not reach confirmation. */
     int update = index_of("update.deneb");
-    assert(!rename("usb/update.deneb", "scanned"));
-    write_printer_update("1.4.0");
+    CHECK_THEN(!rename("usb/update.deneb", "scanned"), write_printer_update("1.4.0"));
     assert(prepare_choice(update) == IMAGE_INSTALL_BAD_SIGNATURE);
     CHECK_THEN(file_size("checks") == 3 && refused_with("update.bad_signature") && ui.fd < 0, leave_installer());
     assert(!rename("scanned", "usb/update.deneb"));
 
-    check_copy_refusals();
-    assert(file_size("checks") == 3);
+    EXPECT_AFTER(check_copy_refusals(), file_size("checks") == 3);
 
     FOR_EACH_TEXT(change, "changed-drive", "wrong-mount", "replace-copy") {
         EXPECT_AFTER(write_text(change, ""), prepare_choice(update) == IMAGE_INSTALL_COPY_FAILED);

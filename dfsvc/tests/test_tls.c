@@ -360,8 +360,7 @@ static void check_confirmation(ws_client_t *client, unsigned budget_ms)
             !read_and_handle_ws_message(pub, client, &state, TEXT_BUFFER(pin), &status, &last_rx, &want, true));
         assert(state == DF_STATE_ENTER_PIN && last_rx == session_ms);
         /* A connected report belongs to the session until disconnect. */
-        write_status_file(DF_STATE_DISCONNECTED, "");
-        assert(!unlink(DF_STATUS_FILE));
+        EXPECT_AFTER(write_status_file(DF_STATE_DISCONNECTED, ""), !unlink(DF_STATUS_FILE));
     }
     session_ms = 0;
     client->read_deadline_ms = deadline;
@@ -398,8 +397,7 @@ static void disconnect_with_buffered_response(ws_client_t *client)
 
     publish_request(bridge, source, CONNECT_SERVICE "@execute|D1");
     EXPECT_AFTER(wait_for_retry(service, service, 1, &want, &requested), want && requested);
-    expect_reply(bridge, source);
-    assert(!zmq_close(bridge) && !zmq_close(service) && !zmq_ctx_term(ctx));
+    EXPECT_AFTER(expect_reply(bridge, source), !zmq_close(bridge) && !zmq_close(service) && !zmq_ctx_term(ctx));
 }
 
 static void assert_session_end(ws_client_t *client, unsigned cycle)

@@ -22,8 +22,7 @@ static void connect_while_connected(void)
         assert(!fclose(fp));
     }
     if (!connect_phase && !strcmp(state, "state=connected\n")) {
-        create_pair_request();
-        assert(!unlink(DF_STATUS_FILE));
+        EXPECT_AFTER(create_pair_request(), !unlink(DF_STATUS_FILE));
         publish_request(connector_pub, "deneb/df-bridge/1", CONNECT_SERVICE "@execute|D1");
         connect_phase = 1;
     } else if (connect_phase == 1 && reported) {
@@ -156,8 +155,7 @@ static void run_sessions(const char *port, unsigned count)
     assert(!fclose(uci) && !chmod("uci", 0700));
     /* A rename opens the saved files that it replaces. */
     static const char *const saved[] = {"config/ultimaker", "config/system", "config/network"};
-    assert(!mkdir("config", 0700));
-    EXPECT_RANGE(size_t, i, 0, 3, !fclose(fixture_stream(saved[i], "w")));
+    CHECK_THEN(!mkdir("config", 0700), EXPECT_RANGE(size_t, i, 0, 3, !fclose(fixture_stream(saved[i], "w"))));
     assert(!symlink("uci", "hostname") && !symlink("uci", "ip") && !symlink("uci", "awk"));
     DRIVE_TEXT(status_path, "status", EXPECT_AFTER(create_pair_request(), pair_request_is_fresh()));
     session_ms = 1000;

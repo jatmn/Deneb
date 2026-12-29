@@ -38,8 +38,7 @@ ssize_t __wrap_sendto(int fd STUB_UNUSED, const void *buf, size_t len, int flags
     assert(!memcmp((const char *)buf + 20, tag, strlen(tag)));
     COPY_RECORD(line, (const char *)buf + header, len - (size_t)header, '\0');
     assert(sscanf(line, "slow command %u ms%n", &elapsed, &end) == 1 && elapsed >= 250);
-    assert(end > 0 && !line[end]);
-    slow_commands++;
+    CHECK_THEN(end > 0 && !line[end], slow_commands++);
     return (ssize_t)len;
 }
 #endif
@@ -131,8 +130,7 @@ static void test_preview_lifetime(void *pub)
     /* Even an end and a replay of the same identity in one batch must expire it. */
     assert(zmq_send(pub, idle, sizeof(idle) - 1, 0) > 0);
     EXPECT_POSITIVE(zmq_send(pub, job, sizeof(job) - 1, 0), !backend_zmq_poll() && state.native_active);
-    expect_preview(uuid, false);
-    assert(unlink("fixture-history.json") == 0);
+    EXPECT_AFTER(expect_preview(uuid, false), unlink("fixture-history.json") == 0);
 }
 
 static void test_status_continues_after_batch(void)
@@ -365,8 +363,7 @@ static void test_jobs_after_error(void *pub)
         EXPECT_WHEN(faults[i].current, strstr(body, "\"state\":\"error\""));
         free(body);
     }
-    publish_manual_until(pub, DENEB_MANUAL_NONE);
-    assert(!unlink(DENEB_PRINT_HISTORY_PATH));
+    EXPECT_AFTER(publish_manual_until(pub, DENEB_MANUAL_NONE), !unlink(DENEB_PRINT_HISTORY_PATH));
 }
 
 /* Stop can wait for the controller. The job keeps its name until it ends,
@@ -493,8 +490,7 @@ static void test_plate_removal(void *pub)
         "\"denebActive\":false,\"plateId\":\"123456789\","
         "\"plateJobUuid\":\"22222222-2222-4333-8aaa-bbbbbbbbbbbb\"}", DENEB_MANUAL_COMPLETE);
     EXPECT_RESULT(backend_zmq_get_cleanup_job(&job), 0, !strcmp(backend_zmq_get_client_status_label(), "printing"));
-    publish_manual_until(pub, DENEB_MANUAL_NONE);
-    assert(!unlink(DENEB_PRINT_HISTORY_PATH));
+    EXPECT_AFTER(publish_manual_until(pub, DENEB_MANUAL_NONE), !unlink(DENEB_PRINT_HISTORY_PATH));
 }
 
 static void expect_missing_flags(const char *json, bool nozzle, bool bed)
@@ -798,8 +794,7 @@ static void test_worst_case_status_event(void)
     backend_zmq_get_printer_status_response(&response);
     response.profile.material_guid = DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID;
     assert(deneb_printer_status_response_format_um_root(&response, TEXT_BUFFER(rest)) > 0);
-    assert(strstr(rest, "\"job_run\":\"18446744073709551615\","));
-    state = saved;
+    CHECK_THEN(strstr(rest, "\"job_run\":\"18446744073709551615\","), state = saved);
     backend_route = saved_route;
 }
 

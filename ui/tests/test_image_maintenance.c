@@ -210,8 +210,7 @@ static void check_usb_kinds(void)
     text = lv_label_get_text(found);
     char *line = fixture_text(96, "USB install files  6\n%s\n%s", locale_get("update.signed"),
                                   locale_get("update.refused"));
-    assert(strstr(text, line));
-    EXPECT_TABLE(i, keys, strstr(text, locale_get(keys[i])));
+    CHECK_THEN(strstr(text, line), EXPECT_TABLE(i, keys, strstr(text, locale_get(keys[i]))));
     check_update_text();
 
     /* A read error while the UltiMaker file is hashed makes the whole scan
@@ -368,8 +367,7 @@ static void check_interrupted_reset(int step)
     int depth = screen_mgr_depth();
     EXPECT_SCREEN(hold_and_release(6050), screen_mgr_depth() == depth);
     screen_mgr_push(&screen_factory_reset);
-    check_reset_locked("reset.incomplete");
-    assert((int)next_step == step + 1);
+    EXPECT_AFTER(check_reset_locked("reset.incomplete"), (int)next_step == step + 1);
 
     /* Only steps strictly before the failed operation took effect. */
     assert(ssh == (step <= SSH_OFF) && controller == (step > PRINTER_DEFAULTS));

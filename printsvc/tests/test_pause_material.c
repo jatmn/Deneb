@@ -76,8 +76,7 @@ static void print(const char *job)
     put(path, job);
     snprintf(frame, sizeof(frame), "JOB<{\"file\":\"%s\",\"uuid\":\"" UUID "\"}", path);
     first = f.count;
-    assert(!submit(frame));
-    changing = opened = false;
+    CHECK_THEN(!submit(frame), changing = opened = false);
 }
 
 /* The next job, after somebody has cleared the plate */
@@ -145,8 +144,7 @@ static bool idle_change(void)
 
 static void open_change(int target)
 {
-    assert(!action("set", target));
-    changing = opened = true;
+    CHECK_THEN(!action("set", target), changing = opened = true);
 }
 
 static void heat(int target)
@@ -167,8 +165,7 @@ static void check_ended(void)
 {
     assert(svc.status.state == DENEB_PRINT_STATE_PAUSED && !svc.status.fault);
     assert(svc.park.stage == DENEB_PARK_PARKED && svc.job_active);
-    assert(!f.target[0] && !svc.status.head_t_set && f.target[1] == 60);
-    changing = false;
+    CHECK_THEN(!f.target[0] && !svc.status.head_t_set && f.target[1] == 60, changing = false);
 }
 
 
@@ -239,8 +236,7 @@ static void change(change_t kind)
     for (int i = 0; i < (kind == TWICE ? 2 : 1); ++i) {
         heat(i ? 240 : 215);
         if (kind == ONLY_HEAT) {
-            assert(!action("set", 0));
-            RUN_UNTIL(idle_change(), 50);
+            CHECK_THEN(!action("set", 0), RUN_UNTIL(idle_change(), 50));
             break;
         }
         if (kind != RUN_OUT) {
@@ -287,8 +283,7 @@ static void finish_and_compare(bool reference)
         count = f.count - from;
         memcpy(rest, f.log + from, count * sizeof(*rest));
     } else {
-        assert(f.count - from == count);
-        EXPECT_RANGE(size_t, i, 0, count, !strcmp(f.log[from + i], rest[i]));
+        CHECK_THEN(f.count - from == count, EXPECT_RANGE(size_t, i, 0, count, !strcmp(f.log[from + i], rest[i])));
     }
     end();
 }
@@ -406,8 +401,7 @@ static void reach(moment_t moment)
     RUN_UNTIL(svc.status.material_phase == DENEB_MATERIAL_PHASE_FEED, 20);
     turn(5000);
     if (moment == CLOSING) {
-        assert(!action("finish", 230));
-        tip = f.fed;
+        CHECK_THEN(!action("finish", 230), tip = f.fed);
         RUN_UNTIL(svc.park.stage == DENEB_PARK_CLOSING, 20);
     }
 }
@@ -546,8 +540,7 @@ static void test_not_in_front(void)
 {
     start_parked();
     size_t from = f.count;
-    assert(!action("set", 230));
-    RUN_UNTIL(fake_find(&f, from, "G0 X105 Y0 F9000") < f.count, 20);
+    CHECK_THEN(!action("set", 230), RUN_UNTIL(fake_find(&f, from, "G0 X105 Y0 F9000") < f.count, 20));
     f.pos[FAKE_X] = f.goal[FAKE_X] -= 1;
     size_t to = f.count;
     EXPECT_AFTER(RUN_UNTIL(svc.status.state == DENEB_PRINT_STATE_ERROR, 20), fake_find(&f, to, "M104 S230") == f.count);
@@ -594,8 +587,7 @@ static void test_gap(void)
         heat(230);
         f.each = 40; /* the answers come one after the other */
         double fed = f.fed;
-        assert(!action("load", 230));
-        f.down_until = fake_now_ms + gaps[i].seconds * 1000;
+        CHECK_THEN(!action("load", 230), f.down_until = fake_now_ms + gaps[i].seconds * 1000);
         broken = gaps[i].cold;
         while (fake_now_ms < f.down_until)
             turn(50);
@@ -629,8 +621,7 @@ static void test_heat_limit(void)
     assert(svc.status.manual_state == DENEB_MANUAL_COMPLETE);
     /* Set again as often as it takes */
     EXPECT_AFTER(heat(230), !reported("heatOffId"));
-    assert(!action("set", 0));
-    RUN_UNTIL(idle_change(), 50);
+    CHECK_THEN(!action("set", 0), RUN_UNTIL(idle_change(), 50));
     check_ended();
     complete();
 }
@@ -697,8 +688,7 @@ static void test_not_confirmed(void)
             EXPECT_AFTER(fake_settings(""), !submit("RESUME<{}"));
             record_change();
         }
-        assert(!submit("ABORT<{}"));
-        RUN_UNTIL(svc.status.state == DENEB_PRINT_STATE_IDLE, 50);
+        CHECK_THEN(!submit("ABORT<{}"), RUN_UNTIL(svc.status.state == DENEB_PRINT_STATE_IDLE, 50));
         end();
     }
 }

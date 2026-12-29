@@ -57,8 +57,7 @@ int main(int argc, char **argv)
     EXPECT_AFTER(screen_mgr_update_transfer(false), label_reads(title, locale_get(status.name)));
     CHECK_THEN(lv_obj_get_style_text_font(title, 0) == &deneb_font_14, screen_mgr_update_transfer(true));
     lv_obj_send_event(back, LV_EVENT_CLICKED, NULL);
-    assert(screen_mgr_depth() == 1 && label_reads(title, locale_get(home.name)));
-    screen_mgr_update_transfer(true);
+    CHECK_THEN(screen_mgr_depth() == 1 && label_reads(title, locale_get(home.name)), screen_mgr_update_transfer(true));
     assert(strstr(lv_label_get_text(title), locale_get(keys[DENEB_DF_TRANSFER_UNCONFIRMED])));
     assert(lv_obj_is_hidden(back));
 

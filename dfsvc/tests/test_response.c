@@ -110,8 +110,7 @@ static pid_t serve_replies(const local_reply_t *replies, size_t count)
 
 static void finish_replies(pid_t pid)
 {
-    expect_child_exit(pid, 0);
-    assert(unlink(API_SOCKET_PATH) == 0);
+    EXPECT_AFTER(expect_child_exit(pid, 0), unlink(API_SOCKET_PATH) == 0);
 }
 
 static void test_local_http(void)
@@ -145,8 +144,7 @@ static void test_coalesced_reply(bool close_writer)
     /* With the writer open, the EOF check must see EAGAIN. */
     EXPECT_WHEN(close_writer, shutdown(pair[0], SHUT_WR) == 0);
     int status = local_api_read_response(pair[1], headers, sizeof(headers), out, sizeof(out));
-    assert(status == (close_writer ? 200 : -1));
-    EXPECT_WHEN(close_writer, strcmp(out, "\"idle\"") == 0);
+    CHECK_THEN(status == (close_writer ? 200 : -1), EXPECT_WHEN(close_writer, strcmp(out, "\"idle\"") == 0));
     close_fixture_pair(pair);
 }
 
@@ -271,8 +269,7 @@ static int fixture_ssl_write(mbedtls_ssl_context *ssl STUB_UNUSED, const unsigne
 
 static psa_status_t fixture_generate_random(uint8_t *out, size_t len)
 {
-    assert(len == 4);
-    ++masks;
+    CHECK_THEN(len == 4, ++masks);
     for (size_t i = 0; i < len; i++)
         out[i] = (uint8_t)(17 * masks + 41 * i);
     return PSA_SUCCESS;
@@ -515,8 +512,7 @@ static void test_printer_rename(void)
         handle_printer_action_request(NULL, &ws, request);
         EXPECT_AFTER(check_action_status(i == 0), !strcmp(running_name, i == 0 ? EXPECTED_NAME : "Before"));
         for (int j = 0; j < 3; ++j) {
-            EXPECT_FILE_TEXT(packages[j], 8, i == 0 ? "new\n" : "old\n");
-            assert(!unlink(packages[j]));
+            EXPECT_AFTER(EXPECT_FILE_TEXT(packages[j], 8, i == 0 ? "new\n" : "old\n"), !unlink(packages[j]));
         }
         char calls[512] = "";
         FILE *log = fopen("calls", "a+");

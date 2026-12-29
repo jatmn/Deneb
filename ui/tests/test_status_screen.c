@@ -74,8 +74,7 @@ ssize_t __wrap_sendto(int fd STUB_UNUSED, const void *buf, size_t len, int flags
     if (ui_warning_is(buf, len, "slow render 250 ms"))
         slow_renders++;
     else {
-        assert(ui_warning_is(buf, len, "slow page 250 ms"));
-        slow_pages++;
+        CHECK_THEN(ui_warning_is(buf, len, "slow page 250 ms"), slow_pages++);
     }
     return (ssize_t)len;
 }
@@ -244,8 +243,7 @@ static void check_stop_question(lv_display_t *display)
             observed.has_error = true;
         else
             observed.is_printing = false;
-        assert(stop_screen_close_if_over() && !asking());
-        observed = printing;
+        CHECK_THEN(stop_screen_close_if_over() && !asking(), observed = printing);
         tick(display);
     }
 
@@ -900,8 +898,7 @@ int main(void)
 
     /* A delayed synchronous flush is part of both the transition and
      * the refresh. Timer-driven redraws have no page transition. */
-    assert(!slow_pages && !slow_renders);
-    lv_tick_inc(UINT32_MAX - 100 - lv_tick_get());
+    CHECK_THEN(!slow_pages && !slow_renders, lv_tick_inc(UINT32_MAX - 100 - lv_tick_get()));
     RUN_STEPS(2, EXPECT_SCREEN(INPUT_STEP(flush_delay, 250, screen_mgr_rebuild_stack()),
                                slow_pages == 1 && slow_renders == 1));
     lv_tick_inc(60000);

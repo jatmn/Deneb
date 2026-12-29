@@ -379,8 +379,7 @@ static void resume_job(void)
 /* A job line can arrive in the same turn that motion returns to printing. */
 static void transition(int turn, bool allow_fault)
 {
-    assert(turn < 20000);
-    now_ms += 50;
+    CHECK_THEN(turn < 20000, now_ms += 50);
     c.nozzle = toward(c.nozzle, c.nozzle_target > 0 ? c.nozzle_target : 20, 10, 2);
     (void)deneb_print_service_poll_motion(&svc);
     assert(allow_fault || svc.status.state != DENEB_PRINT_STATE_ERROR);
@@ -638,8 +637,7 @@ static void test_no_target(void)
     int moves = c.move_count;
     assert(request("RESUME", TEXT_BUFFER(reply)) < 0 && strstr(reply, "Use Stop"));
     EXPECT_AFTER(RUN_STEPS(20, step()), c.move_count == moves && svc.status.state == DENEB_PRINT_STATE_PAUSED);
-    assert(!request("ABORT", TEXT_BUFFER(reply)));
-    RUN_UNTIL(svc.status.state == DENEB_PRINT_STATE_IDLE);
+    CHECK_THEN(!request("ABORT", TEXT_BUFFER(reply)), RUN_UNTIL(svc.status.state == DENEB_PRINT_STATE_IDLE));
     CHECK_THEN(c.move_count == moves && c.stop_count && c.bed_target == 0 && c.released, end());
 }
 
@@ -845,8 +843,7 @@ static bool trouble_at(trouble_t what, bool resuming, int n)
         } else if (what == STOP) {
             assert(svc.status.state != DENEB_PRINT_STATE_PRINTING);
             int moves = c.move_count;
-            assert(!request("ABORT", TEXT_BUFFER(reply)));
-            RUN_UNTIL(svc.status.state == DENEB_PRINT_STATE_IDLE);
+            CHECK_THEN(!request("ABORT", TEXT_BUFFER(reply)), RUN_UNTIL(svc.status.state == DENEB_PRINT_STATE_IDLE));
             assert(!svc.status.fault && c.stop_count == 1 && c.released);
             EXPECT_FLAG(c.nozzle_target == 0 && c.bed_target == 0, true, c.job_lines == lines && c.move_count == moves);
             end();
@@ -919,8 +916,7 @@ static void test_parked(void)
     char reply[256];
     for (int i = 0; i < 3; i++) {
         EXPECT_AFTER(begin_fault_pause(), request("PAUSE", TEXT_BUFFER(reply)) < 0);
-        assert(request("RESUME", TEXT_BUFFER(reply)) < 0);
-        RUN_UNTIL(svc.status.state == DENEB_PRINT_STATE_PAUSED);
+        CHECK_THEN(request("RESUME", TEXT_BUFFER(reply)) < 0, RUN_UNTIL(svc.status.state == DENEB_PRINT_STATE_PAUSED));
         int lines = c.job_lines, moves = c.move_count;
         assert(!request("PAUSE", TEXT_BUFFER(reply)));
         FOR_EACH_TEXT(refused_input,

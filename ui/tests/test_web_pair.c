@@ -159,8 +159,7 @@ int main(int argc, char **argv)
     EXPECT_PATH_INFO(DENEB_WEB_PAIR_PATH, st, (st.st_mode & 0777) == 0600);
     assert(!web_pair_consume("0123456789abcdeg"));
     EXPECT_SCREEN(tick(), find_code(lv_screen_active(), other) && !strcmp(other, code));
-    assert(web_pair_consume(code));
-    EXPECT_SCREEN(check_ended(), !web_pair_consume(code));
+    CHECK_THEN(web_pair_consume(code), EXPECT_SCREEN(check_ended(), !web_pair_consume(code)));
 
     /* Each new code replaces the last one, wherever it comes from. */
     request_code(NEW_CODE, code);

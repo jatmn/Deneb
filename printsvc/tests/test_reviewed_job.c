@@ -60,8 +60,7 @@ WRAP_HOST_CALL(int, deneb_print_job_file_extract_ufp_thumbnail_fd, int source, i
     if (no_thumbnail)
         return __real_deneb_print_job_file_extract_ufp_thumbnail_fd(source, output);
     assert(write(output, "pixels", 6) == 6);
-    assert(!pthread_mutex_lock(&lock));
-    ++extracts;
+    CHECK_THEN(!pthread_mutex_lock(&lock), ++extracts);
     assert(!pthread_cond_signal(&gate));
     int block = block_decode;
     assert(!pthread_mutex_unlock(&lock));
@@ -470,14 +469,12 @@ static void check_queued_upload(void)
     assert(!deneb_pending_job_publish_start(&upload, &fd, &attempt) && !close(fd));
     deneb_print_service_poll_job(&svc);
     assert(!svc.upload.attempt.high && deneb_pending_job_file_has_pending_default());
-    assert(!deneb_pending_job_file_clear_default());
-    long_fixture("G11\n");
+    CHECK_THEN(!deneb_pending_job_file_clear_default(), long_fixture("G11\n"));
 
     /* Even the same clock sample, UUID, filename and tracker are insufficient. */
     EXPECT_AFTER(hold_deadline = 1, !deneb_pending_job_publish_start(&upload, &fd, &attempt));
     EXPECT_RESULT(submit_upload(&upload, attempt), 0, finish_check() < 0 && !close(fd));
-    assert(!deneb_pending_job_publish_start(&upload, &fd, &attempt) && !close(fd));
-    hold_deadline = 0;
+    CHECK_THEN(!deneb_pending_job_publish_start(&upload, &fd, &attempt) && !close(fd), hold_deadline = 0);
     assert(svc.upload.attempt.high != attempt.high || svc.upload.attempt.low != attempt.low);
     EXPECT_AFTER(deneb_print_service_poll_job(&svc), !deneb_pending_job_file_load_pending_default(&current));
     assert(current.tracker == upload.tracker && !strcmp(current.uuid, upload.uuid));
@@ -508,8 +505,7 @@ static void check_queued_upload(void)
         }
         deneb_print_service_poll_job(&svc);
         if (busy) {
-            assert(deneb_pending_job_file_has_pending_default() && !close(fd));
-            deneb_print_service_poll_job(&svc);
+            CHECK_THEN(deneb_pending_job_file_has_pending_default() && !close(fd), deneb_print_service_poll_job(&svc));
         }
         assert(!svc.upload.attempt.high && !svc.job_active);
         assert(deneb_pending_job_file_state_default() == DENEB_PENDING_JOB_ABSENT);
@@ -607,8 +603,7 @@ static void check_thumbnails(void)
     strcpy(cancelled, staged);
     EXPECT_AFTER(block_decode = 0, !pthread_mutex_unlock(&lock));
 
-    restart(job);
-    assert(!close(stalled[0]) && !close(stalled[1]));
+    EXPECT_AFTER(restart(job), !close(stalled[0]) && !close(stalled[1]));
     EXPECT_FLAG(fixture_missing(cancelled), true, svc.job_check && fixture_missing(active));
     EXPECT_SERVICE(&svc, !finish_check() && svc.job_active && extracts == 2, fixture_missing(staged));
     FILE *f = fopen(active, "rb");
@@ -799,12 +794,10 @@ static void check_admission(void)
     expect_refusal(job, "job policy refused M105 on line 2");
     assert(!unlinkat(root, setting, 0) && !svc.flow.sent_count);
     EXPECT_RESULT(renameat(root, "warn", root, setting), 0, !linkat(root, setting, AT_FDCWD, "alias", 0));
-    refuse(job);
-    assert(!unlink("alias") && !unlinkat(root, setting, 0) && !svc.flow.sent_count);
+    EXPECT_AFTER(refuse(job), !unlink("alias") && !unlinkat(root, setting, 0) && !svc.flow.sent_count);
     for (int explicit_off = 0; explicit_off <= 1; ++explicit_off) {
         EXPECT_WHEN(explicit_off, deneb_set_reject_job_warnings(false));
-        assert(deneb_reject_job_warnings() == 0);
-        svc.job_policy_dir = settings;
+        AFTER_OK(deneb_reject_job_warnings(), svc.job_policy_dir = settings);
         CHECK_THEN(accepted(job) && svc.job_active && strstr(svc.status.job_warning, "M105"), reset_service());
     }
     EXPECT_AFTER(svc.job_policy_dir = settings, deneb_set_reject_job_warnings(true) && deneb_reject_job_warnings() == 1);
@@ -882,8 +875,7 @@ static void check_admission(void)
     int changed = open("sample.gcode", O_WRONLY);
     FINISH_HANDLE(changed, changed >= 0 && pwrite(changed, "9", 1, original.st_size - 2) == 1);
     EXPECT_TEXT_FROM(line, 1, "G1 X1", deneb_gcode_stream_next, &svc.job_stream);
-    assert(deneb_gcode_stream_next(&svc.job_stream, TEXT_BUFFER(line)) < 0);
-    mask_times = 0;
+    CHECK_THEN(deneb_gcode_stream_next(&svc.job_stream, TEXT_BUFFER(line)) < 0, mask_times = 0);
     reset_service();
 
     EXPECT_AFTER(long_fixture("G100 ;private comment\r\n  M117 G11 M401\n;G10 M290\nG280\nM73 P5\n"
@@ -906,8 +898,7 @@ static void check_admission(void)
     int n = deneb_status_serialize_frame(&svc.status, status_frame, strlen(status_frame));
     assert(n > 0 && !strstr(status_frame, "jobRun") && strstr(status_frame, "\"jobMaterial\":\"PETG\""));
     n = deneb_status_serialize_frame(&svc.status, status_frame, (size_t)n);
-    assert(n > 0 && !strstr(status_frame, "jobMaterial"));
-    APPLY_SNAPSHOT(state, status_frame + 6, retained, 43);
+    CHECK_THEN(n > 0 && !strstr(status_frame, "jobMaterial"), APPLY_SNAPSHOT(state, status_frame + 6, retained, 43));
     assert(!state.job_material[0] && !strcmp(state.job_warning, svc.status.job_warning));
     assert(state.frame_light_pct == 90 && state.time_total == 7200);
     n = deneb_status_serialize_frame(&svc.status, status_frame, (size_t)n);
@@ -979,8 +970,7 @@ static void check_snapshot(void)
     expect_refusal(frame, "reviewed print file changed");
     assert(!truncate("sample.gcode", 2 * 1024 * 1024 + 1));
     EXPECT_AFTER(refuse(job), strstr(svc.status.error.detail, "require file lease support"));
-    assert(!svc.flow.sent_count);
-    lease_error = 0;
+    CHECK_THEN(!svc.flow.sent_count, lease_error = 0);
 }
 
 #ifdef DENEB_IMAGE_STORAGE
@@ -1001,8 +991,7 @@ static void check_saved_job(void)
     char name[128], path[256], published[256];
     assert(snprintf(name, sizeof(name), "Macro Lens %0110d.gcode", 1) == 127);
     /* A new upload may accept a first card, a saved start never does. */
-    assert(storage_enroll);
-    snprintf(path, sizeof(path), DENEB_PRINT_JOB_SPOOL_NAME "/%s", name);
+    CHECK_THEN(storage_enroll, snprintf(path, sizeof(path), DENEB_PRINT_JOB_SPOOL_NAME "/%s", name));
     assert(!deneb_print_job_file_spool_path(name, TEXT_BUFFER(published)));
     AFTER_OK(mkdir(DENEB_PRINT_JOB_SPOOL_NAME, 0700), fixture(1));
     assert(!rename("sample.gcode", path));
@@ -1018,11 +1007,9 @@ static void check_saved_job(void)
     /* The panel gave up waiting, released the queue, and a Web USB copy
      * reserved it before this delivered start was dispatched. */
     int copy = checked_fd(deneb_pending_job_file_lock_empty_default());
-    refuse(frame);
-    assert(!close(copy));
+    EXPECT_AFTER(refuse(frame), !close(copy));
     /* Dispatched first, the start wins and the copy sees a busy printer. */
-    assert(!IPC_REPLY(&svc, frame, reply));
-    copy = deneb_pending_job_file_lock_empty_default();
+    CHECK_THEN(!IPC_REPLY(&svc, frame, reply), copy = deneb_pending_job_file_lock_empty_default());
     assert(copy >= 0 && IPC_REPLY(&svc, "CHECK_IDLE<{}", reply) < 0);
     assert(!close(copy) && !unlink(DENEB_PENDING_JOB_PATH ".lock"));
     assert(!finish_check() && svc.job_active && !strcmp(svc.status.source, "SD"));
@@ -1037,8 +1024,7 @@ static void check_saved_job(void)
         TEXT_BUFFER(retained), TEXT_BUFFER(display));
     EXPECT_STRING(display, name, deneb_status_state_has_print_name(&panel, display));
     EXPECT_TEXT_FROM(line, 1, "M105", deneb_gcode_stream_next, &svc.job_stream);
-    reset_service();
-    assert(!unlink(path) && !rmdir(DENEB_PRINT_JOB_SPOOL_NAME));
+    EXPECT_AFTER(reset_service(), !unlink(path) && !rmdir(DENEB_PRINT_JOB_SPOOL_NAME));
 }
 #endif
 

@@ -32,8 +32,7 @@ static inline lv_display_t *create_panel(void)
 
 static inline void start_framebuffer(void)
 {
-    init_graphics();
-    assert(!fb_driver_init());
+    EXPECT_AFTER(init_graphics(), !fb_driver_init());
 }
 
 static inline lv_obj_t *empty_page(void)

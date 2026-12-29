@@ -47,8 +47,7 @@ static void check_job(fake_connect_t *f, deneb_print_service_t *svc, const finis
     /* Once more up to the end of the print. */
     fake_connect_t head = {.current = {200}, .feed = 1500};
     char none[128];
-    assert(i < f->count);
-    RUN_SLICE(size_t, n, f->log, 0, i + 1, fake_run(&head, f->log[n], TEXT_BUFFER(none)));
+    CHECK_THEN(i < f->count, RUN_SLICE(size_t, n, f->log, 0, i + 1, fake_run(&head, f->log[n], TEXT_BUFFER(none))));
     double x = head.at[0], y = head.at[1];
     DRIVE_VALUE(head.seconds, 0, assert(head.at[2] == 10));
     /* The queued moves of the print end while the nozzle is still hot. Then
@@ -122,8 +121,7 @@ static void check_stop(double nozzle, double cut, double flow)
             fake_turn(&f, &svc, 50);
             fake_heat(&f);
         }
-        assert(svc.finish_cleanup_pending && fabs(f.fed - 1500) < 0.001);
-        RUN_STEPS(turns, fake_turn(&f, &svc, 50));
+        CHECK_THEN(svc.finish_cleanup_pending && fabs(f.fed - 1500) < 0.001, RUN_STEPS(turns, fake_turn(&f, &svc, 50)));
         complete = svc.status.state == DENEB_PRINT_STATE_COMPLETE;
         if (!complete) {
             size_t stop = f.count;

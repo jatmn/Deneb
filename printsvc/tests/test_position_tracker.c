@@ -285,8 +285,7 @@ static bool run(const char *line)
 {
     static const float limit[] = {223, 220, TOP};
     static bool before;
-    assert(lines < (int)(sizeof(program) / sizeof(*program)));
-    DRIVE_TEXT(program[lines++], line, model_run(line));
+    CHECK_THEN(lines < (int)(sizeof(program) / sizeof(*program)), DRIVE_TEXT(program[lines++], line, model_run(line)));
     deneb_position_tracker_sent(&t, line);
 
     bool there = true, sure = m.has_feedrate && m.modes[0] && m.modes[1];

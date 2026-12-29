@@ -97,8 +97,7 @@ bool deneb_sd_lease_current(const deneb_sd_lease_t *lease)
     if (action == OTHER_WRITER) {
         /* This point is after the parent's read, before its publication. */
         FIXTURE_CHILD(child) {
-            assert(!close(lease->volume));
-            readers = 0;
+            CHECK_THEN(!close(lease->volume), readers = 0);
             deneb_print_history_entry_t other = {.name = "other.gcode"};
             _exit(deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, &other) < 0 ? 0 : 1);
         }
@@ -120,8 +119,7 @@ bool deneb_sd_lease_current(const deneb_sd_lease_t *lease)
     }
     if (swap_directory) {
         assert(!rename("card/" DENEB_MATERIAL_CATALOG_NAME, "old"));
-        assert(!mkdir("card/" DENEB_MATERIAL_CATALOG_NAME, 0700));
-        swap_directory = false;
+        CHECK_THEN(!mkdir("card/" DENEB_MATERIAL_CATALOG_NAME, 0700), swap_directory = false);
     }
     return !removed;
 }
@@ -162,8 +160,7 @@ static void scratch_failure_tests(const deneb_print_history_entry_t *entry)
             scratch_replacement = replacements[i];
             fail_stage_stat = true;
             saw_lookup_error = false;
-            assert(deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, entry) < 0);
-            failed_stage = -1;
+            CHECK_THEN(deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, entry) < 0, failed_stage = -1);
             EXPECT_FLAG(saw_lookup_error, fail_stage_lookup, !fail_stage_stat && fixture_missing(HISTORY));
             if (scratch_replacement) {
                 EXPECT_AFTER(check_file(changed_path, scratch_replacement), !unlink(changed_path));
@@ -206,8 +203,7 @@ static void history_tests(const deneb_print_history_entry_t *entry)
     put_text(STAGE "000000000000003f.tmp", "wx", "partial");
     EXPECT_TEXT_RESULT(out, DENEB_HISTORY_BLOCKED, "[]", READ_HISTORY(out));
     EXPECT_NEGATIVE(deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, entry), fixture_missing(HISTORY));
-    assert(READ_HISTORY(out) == DENEB_HISTORY_BLOCKED);
-    check_file(CORRUPT "000000000000003f", "old history");
+    CHECK_THEN(READ_HISTORY(out) == DENEB_HISTORY_BLOCKED, check_file(CORRUPT "000000000000003f", "old history"));
     check_file(STAGE "000000000000003f.tmp", "partial");
     assert(!unlink(CORRUPT "000000000000003f"));
     assert(!deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, entry));
@@ -255,16 +251,14 @@ static void history_tests(const deneb_print_history_entry_t *entry)
     assert(!unlink("alias") && !readers);
     stat_error = true;
     EXPECT_RESULT(READ_HISTORY(out), DENEB_HISTORY_UNAVAILABLE, strstr(out, entry->name));
-    assert(deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, entry) < 0);
-    stat_error = false;
+    CHECK_THEN(deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, entry) < 0, stat_error = false);
     /* Simulate repeated interrupted writes without assuming ownership of
      * any file the operator already has on the card. */
     history_slots(STAGE, ".tmp", true);
     EXPECT_FLAG(READ_HISTORY(out), true, strstr(out, entry->name));
     assert(deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, entry) < 0);
     EXPECT_OVERRIDE(removed, true, false, READ_HISTORY(out) == DENEB_HISTORY_UNAVAILABLE);
-    history_slots(STAGE, ".tmp", false);
-    assert(!READ_HISTORY(out));
+    EXPECT_AFTER(history_slots(STAGE, ".tmp", false), !READ_HISTORY(out));
     assert(!deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, entry));
     EXPECT_AFTER(history_slots(CORRUPT, "", true), !READ_HISTORY(out));
     AFTER_OK(unlink(HISTORY), put_text(HISTORY, "wx", "malformed"));
@@ -272,8 +266,7 @@ static void history_tests(const deneb_print_history_entry_t *entry)
     assert(READ_HISTORY(out) == both);
     assert(!truncate(HISTORY, DENEB_PRINT_HISTORY_MAX_BYTES + 1));
     assert(READ_HISTORY(out) == both);
-    history_slots(CORRUPT, "", false);
-    assert(READ_HISTORY(out) == DENEB_HISTORY_UNAVAILABLE);
+    EXPECT_AFTER(history_slots(CORRUPT, "", false), READ_HISTORY(out) == DENEB_HISTORY_UNAVAILABLE);
 }
 
 static int fail_sync;

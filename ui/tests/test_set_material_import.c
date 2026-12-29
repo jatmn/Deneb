@@ -62,10 +62,8 @@ STUB_CALLBACK(deneb_sd_release, (deneb_sd_lease_t *lease), leases && !close(leas
 
 static void release_reply(void)
 {
-    assert(!pthread_mutex_lock(&lock));
-    DRIVE_VALUE(released, true, assert(!pthread_cond_broadcast(&changed)));
-    WAIT_WHILE_LOCKED(lock, changed, released);
-    assert(!pthread_mutex_unlock(&lock));
+    CHECK_THEN(!pthread_mutex_lock(&lock), DRIVE_VALUE(released, true, assert(!pthread_cond_broadcast(&changed))));
+    EXPECT_AFTER(WAIT_WHILE_LOCKED(lock, changed, released), !pthread_mutex_unlock(&lock));
     /* The reply is out, but the worker may not have moved the state yet. */
     CHECK_THEN(import_worker_running && !pthread_join(import_worker, NULL), import_worker_running = false);
 }
@@ -307,8 +305,7 @@ int main(void)
     /* Closing the screen abandons the read. Nothing from it is saved, and the
      * next screen can import once the worker has finished. */
     EXPECT_AFTER(set_material_destroy(), !import_timer && atomic_load(&import_state) == IMPORT_ABANDONED);
-    release_reply();
-    assert(atomic_load(&import_state) == IMPORT_IDLE && !saved(6));
+    EXPECT_AFTER(release_reply(), atomic_load(&import_state) == IMPORT_IDLE && !saved(6));
     EXPECT_RANGE(size_t, i, 0, sizeof(import_reply), !((const unsigned char *)&import_reply)[i]);
 
     /* Closing after the read but before the save also drops the reply. */

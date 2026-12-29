@@ -654,14 +654,12 @@ static inline int fixture_descriptor(int fd, const char *operation, const char *
 /* Keep short writes visible, including on streams with injected errors. */
 static inline void fixture_write_fd(int fd, const void *bytes, size_t size)
 {
-    assert(fd >= 0);
-    FINISH_HANDLE(fd, write(fd, bytes, size) == (ssize_t)size);
+    CHECK_THEN(fd >= 0, FINISH_HANDLE(fd, write(fd, bytes, size) == (ssize_t)size));
 }
 
 static inline void replace_fixture_fd(int fd, int target)
 {
-    assert(fd >= 0);
-    FINISH_HANDLE(fd, dup2(fd, target) == target);
+    CHECK_THEN(fd >= 0, FINISH_HANDLE(fd, dup2(fd, target) == target));
 }
 
 static inline void *fixture_alloc(size_t size)

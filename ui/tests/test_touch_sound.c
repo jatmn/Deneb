@@ -54,8 +54,7 @@ static ssize_t fake_read(int fd, void *buf, size_t n)
 static int fake_close(int fd)
 {
     if (fd == 4) {
-        assert(!high && closed < releases);
-        ++closed;
+        CHECK_THEN(!high && closed < releases, ++closed);
     }
     return 0;
 }
@@ -69,8 +68,7 @@ static int fake_ioctl(int fd, unsigned long op, void *data)
     }
     if (op == GPIO_V2_GET_LINE_IOCTL) {
         FIXTURE_RESULT(struct gpio_v2_line_request *req, data, fd == 3 && req->num_lines == 1 && req->offsets[0] == 18);
-        assert(req->config.flags == GPIO_V2_LINE_FLAG_OUTPUT && !req->config.num_attrs);
-        ++claims;
+        CHECK_THEN(req->config.flags == GPIO_V2_LINE_FLAG_OUTPUT && !req->config.num_attrs, ++claims);
         if (busy) return -1;
         DRIVE_VALUE(req->fd, 4, return 0);
     }
@@ -176,8 +174,7 @@ static void check_startup(void)
         setting = 1;
         DRIVE_VALUE(startup, i, play(SOUND_STARTUP));
     }
-    assert(!boards);
-    measuring = true;
+    CHECK_THEN(!boards, measuring = true);
     for (drop = 0; drop <= 2; ++drop) {
         startup = setting = 1;
         notes = highs = 0;

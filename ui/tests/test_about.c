@@ -32,14 +32,12 @@ FILE *__wrap_popen(const char *command, const char *mode)
     else if (strstr(command, "deneb.system.guid"))
         value = deneb_guid;
     else {
-        assert(strstr(command, "/address"));
-        value = address;
+        CHECK_THEN(strstr(command, "/address"), value = address);
     }
     if (value)
         assert(fprintf(f, "%s\n", value) > 0);
     else if (strstr(command, "uci ")) {
-        assert(fputs("uci: Entry not found\n", f) >= 0);
-        command_status = 1 << 8;
+        CHECK_THEN(fputs("uci: Entry not found\n", f) >= 0, command_status = 1 << 8);
     }
     rewind(f);
     return f;

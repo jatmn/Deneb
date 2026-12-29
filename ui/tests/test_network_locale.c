@@ -36,16 +36,14 @@ static void hold_worker(void)
 {
     EXPECT_RESULT(pthread_equal(pthread_self(), ui_thread), 0, !pthread_mutex_lock(&worker_lock));
     DRIVE_VALUE(worker_waiting, true, assert(!pthread_cond_signal(&worker_cond)));
-    WAIT_WHILE_LOCKED(worker_lock, worker_cond, !worker_released);
-    assert(!pthread_mutex_unlock(&worker_lock));
+    EXPECT_AFTER(WAIT_WHILE_LOCKED(worker_lock, worker_cond, !worker_released), !pthread_mutex_unlock(&worker_lock));
 }
 
 /* The touchscreen checks for the file before starting the worker. */
 net_usb_config_result_t __wrap_net_find_usb_config(const char *filename,
                                                   char *path, int size)
 {
-    assert(pthread_equal(pthread_self(), ui_thread));
-    snprintf(path, size, "%s", filename);
+    CHECK_THEN(pthread_equal(pthread_self(), ui_thread), snprintf(path, size, "%s", filename));
     return NET_USB_CONFIG_FOUND;
 }
 
@@ -150,8 +148,7 @@ void lv_label_set_text(lv_obj_t *obj, const char *text)
     if (obj == hostname_label) {
         DRIVE_TEXT(shown_hostname, text, return);
     }
-    assert(obj == status_label);
-    snprintf(shown, sizeof(shown), "%s", text);
+    CHECK_THEN(obj == status_label, snprintf(shown, sizeof(shown), "%s", text));
 }
 
 /* Only an open page reads its labels again. */
@@ -199,10 +196,8 @@ static void expect_rename(const char *name, const char *interface)
 
 static void start(void (*event)(lv_event_t *))
 {
-    assert(!pthread_mutex_lock(&worker_lock));
-    worker_waiting = false;
-    worker_released = false;
-    assert(!pthread_mutex_unlock(&worker_lock));
+    CHECK_THEN(!pthread_mutex_lock(&worker_lock), worker_waiting = false);
+    EXPECT_AFTER(worker_released = false, !pthread_mutex_unlock(&worker_lock));
 
     EXPECT_AFTER(event(NULL), active_callback && network_busy());
     WITH_FIXTURE_LOCK(worker_lock, WAIT_WHILE_LOCKED(worker_lock, worker_cond, !worker_waiting));
@@ -518,8 +513,7 @@ int main(void)
         if (!strcmp(failure_point, "lost-commit"))
             expect_uci_call("2|commit|network\n");
         expect_no_uci_call("restart");
-        expect_no_uci_call("reload");
-        assert(!unlink(failure_point));
+        EXPECT_AFTER(expect_no_uci_call("reload"), !unlink(failure_point));
     }
 
     AFTER_OK(unlink("uci-calls"), start(reset_eth_cb));
@@ -541,8 +535,7 @@ int main(void)
     run_action(import_eth_cb, "New Ethernet 192.0.2.81");
     DRIVE_VALUE(fail_network_reload, true, run_action(reset_eth_cb, "Ethernet saved. Network restart failed."));
     EXPECT_AFTER(read_fixture_text("config/network", after, 1023), strstr(after, EXPECTED_ETH ".proto=dhcp\n"));
-    assert(!eth_setup_is_static());
-    fail_network_reload = false;
+    CHECK_THEN(!eth_setup_is_static(), fail_network_reload = false);
 
     AFTER_OK(unlink("uci-calls"), put("eth.txt", "hostname=fixture\n"));
     run_action(import_eth_cb, "Ethernet set to DHCP");

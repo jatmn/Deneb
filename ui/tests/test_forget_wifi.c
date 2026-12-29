@@ -66,8 +66,7 @@ int __wrap_getifaddrs(struct ifaddrs **all)
     list[1].ifa_addr = *unseen ? (struct sockaddr *)&address[4] : NULL;
     assert(!*unseen || inet_pton(AF_INET, unseen, &address[4].sin_addr) == 1);
     list[1].ifa_next = *wire ? &list[2] : NULL;
-    assert(!*wire || inet_pton(AF_INET, wire, &address[2].sin_addr) == 1);
-    *all = list;
+    CHECK_THEN(!*wire || inet_pton(AF_INET, wire, &address[2].sin_addr) == 1, *all = list);
     return 0;
 }
 void __wrap_freeifaddrs(struct ifaddrs *all) { assert(all); }
@@ -80,8 +79,7 @@ static void click(const char *key)
 static void await_result(const char *key)
 {
     const char *done = locale_get(key);
-    STEP_WHILE(100, !visible_label(done), tick_after_worker(10000, 210));
-    assert(visible_label(done));
+    EXPECT_AFTER(STEP_WHILE(100, !visible_label(done), tick_after_worker(10000, 210)), visible_label(done));
 }
 
 static void wait_ms(int ms)
@@ -226,8 +224,7 @@ static void test_setup_wifi(const char *locales)
     save_wpa3("settings.save_unconfirmed");
     assert(!unlink("second-iface") && access("committed-mode", F_OK) && access("reloaded", F_OK));
     put("missing-wireless", "");
-    save_wpa3("admin.unknown");
-    assert(!unlink("missing-wireless") && access("reloaded", F_OK));
+    EXPECT_AFTER(save_wpa3("admin.unknown"), !unlink("missing-wireless") && access("reloaded", F_OK));
 
     review_wifi();
     EXPECT_SCREEN(tap("Save WPA2"), lv_obj_is_disabled(lv_obj_get_parent(visible_label("Set up Wi-Fi"))));
@@ -305,8 +302,7 @@ int main(int argc, char **argv)
     click("network.disconnect_wifi");
     idle = false;
     EXPECT_AFTER(click("network.disconnect_wifi"), screen_mgr_depth() == 1 && access("committed-mode", F_OK));
-    assert(active_label("install.busy"));
-    idle = true;
+    CHECK_THEN(active_label("install.busy"), idle = true);
     EXPECT_SCREEN_OVERRIDE(shown_ssid, "Previous network", saved,
                            click("network.disconnect_wifi"), visible_label(shown_ssid));
     click("network.disconnect_wifi");
