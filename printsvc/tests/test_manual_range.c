@@ -32,6 +32,10 @@ FIXTURE_ACTION(void run(int turns), turns >= 0 && fake_link_open(),
         }
     })
 
+FIXTURE_SEQUENCE(void restart_and_poll(int turns), fake_link_open() && turns > 0,
+    fake_restart(&f),
+    run(turns))
+
 /* The controller calls any place 0/0/0 when it starts. */
 FIXTURE_SEQUENCE(void power_on(void), !fake_link_open(),
     fake_start(),
@@ -259,8 +263,7 @@ static void test_position_lost(void)
     DRIVE_VALUE(f.next, 99, run(500));
     NOT_HOMED(from);
     EXPECT_RESULT(jog('Z', -1), HOMES, jog('Z', -1) == 0);
-    fake_restart(&f);
-    EXPECT_AFTER(run(5), jog('Z', -1) == HOMES);
+    EXPECT_AFTER(restart_and_poll(5), jog('Z', -1) == HOMES);
 
     /* A job ends with the motors released. */
     job("G28\nG1 X10 Y10 Z5 F6000\n");
@@ -299,8 +302,7 @@ static void test_mode_alone(void)
             if (between == G90) {
                 assert(command("GCODE<[\"G90\"]") == 0);
             } else if (between == RESTART) {
-                fake_restart(&f);
-                run(5);
+                restart_and_poll(5);
             } else if (between == LOST) {
                 deneb_gcode_control_position_lost(&svc);
             } else if (between == JOB) {
@@ -407,8 +409,7 @@ static void test_random_requests(void)
     for (int n = 0; n < 5000; ++n) {
         double chance = fixture_sample();
         if (chance < 0.1) {
-            fake_restart(&f);
-            run(2);
+            restart_and_poll(2);
         } else if (chance < 0.2) {
             /* As a print or a Stop leaves the controller. */
             deneb_gcode_control_position_lost(&svc);
@@ -524,8 +525,7 @@ static void test_level(void)
     EXPECT_AFTER(HOMED(0, "G28 Z", "G28 X Y"), at_position(122, 216, 0.1));
     EXPECT_FLAG((id = level(DENEB_BUILDPLATE_LEVEL_STEP_2, id)), true, at_position(222, 40, 0.1));
     /* After a restart of the controller the next step is refused. */
-    fake_restart(&f);
-    run(5);
+    restart_and_poll(5);
     FIXTURE_RESULT(size_t from, f.count, !level(DENEB_BUILDPLATE_LEVEL_STEP_3, id) && f.count == from);
     assert(level(DENEB_BUILDPLATE_LEVEL_STEP_1, 0));
     HOMED(from, "G28 Z", "G28 X Y");

@@ -3,6 +3,7 @@
 // socketAddress() keeps short paths and removes its /tmp alias when the test
 // process ends, whether it exits or is stopped by a signal.
 const assert = require('node:assert/strict');
+const { once } = require('node:events');
 const { spawn } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -19,37 +20,29 @@ process.stdout.write(address.slice(0, address.lastIndexOf('/d/')) + '\\n');
 if (process.argv[3] === 'wait') setInterval(() => {}, 1000);
 `;
 
-function run(dir, mode, signal) {
-    return new Promise((resolve, reject) => {
-        const proc = spawn(process.execPath, ['-e', child, helper, dir, mode],
-            { stdio: ['ignore', 'pipe', 'inherit'] });
+async function run(dir, signal) {
+    const proc = spawn(process.execPath, ['-e', child, helper, dir, signal ? 'wait' : 'exit'],
+        {stdio: ['ignore', 'pipe', 'inherit'], timeout: 10000, killSignal: 'SIGKILL'});
+    async function published() {
         let out = '';
-        let alias = null;
-        const timer = setTimeout(() => {
-            proc.kill('SIGKILL');
-            reject(new Error(`child did not finish (${mode})`));
-        }, 10000);
-        proc.stdout.on('data', (chunk) => {
+        for await (const chunk of proc.stdout) {
             out += chunk;
-            if (alias !== null || !out.includes('\n')) return;
-            alias = out.slice(0, out.indexOf('\n'));
-            if (!signal) return;
-            try {
-                assert.ok(fs.lstatSync(path.join(alias, 'd')).isSymbolicLink(), 'alias published');
-            } catch (error) {
-                proc.kill('SIGKILL');
-                fs.rmSync(alias, { recursive: true, force: true });
-                reject(error);
-                return;
+            if (!out.includes('\n')) continue;
+            const alias = out.slice(0, out.indexOf('\n'));
+            if (signal) {
+                try {
+                    assert.ok(fs.lstatSync(path.join(alias, 'd')).isSymbolicLink(), 'alias published');
+                } catch (error) {
+                    proc.kill('SIGKILL');
+                    fs.rmSync(alias, {recursive: true, force: true});
+                    throw error;
+                }
+                proc.kill(signal);
             }
-            proc.kill(signal);
-        });
-        proc.on('error', reject);
-        proc.on('exit', (code, sig) => {
-            clearTimeout(timer);
-            resolve({ alias, code, signal: sig });
-        });
-    });
+            return alias;
+        }
+    }
+    return Promise.all([once(proc, 'exit'), published()]);
 }
 
 async function main() {
@@ -65,10 +58,10 @@ async function main() {
         fs.mkdirSync(deep, { recursive: true });
 
         for (const signal of [undefined, 'SIGTERM', 'SIGINT', 'SIGHUP']) {
-            const stopped = await run(deep, signal ? 'wait' : 'exit', signal);
-            assert.deepEqual([stopped.code, stopped.signal], signal ? [null, signal] : [0, null],
+            const [exit, alias] = await run(deep, signal);
+            assert.deepEqual(exit, signal ? [null, signal] : [0, null],
                 signal && signal + ' exit status');
-            assert.ok(stopped.alias && !fs.existsSync(stopped.alias), 'alias removed on ' + (signal || 'exit'));
+            assert.ok(alias && !fs.existsSync(alias), 'alias removed on ' + (signal || 'exit'));
         }
     } finally {
         fs.rmSync(root, { recursive: true, force: true });

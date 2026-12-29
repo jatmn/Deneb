@@ -1026,8 +1026,7 @@ int main(int argc, char **argv)
     /* Simulate exiting the scan child before starting the export child. */
     CLOSE_FIXTURE_FDS(fd, volume_fd);
     CHECK_THEN(!fclose(other) && open_fds() == before_scan && !close(usb_file), check_export());
-    check_publish();
-    check_text_import();
+    CHECK_FD_CASES(check_publish, check_text_import);
     run_material_import(fixture_workdir("./materials"), check_material_import, true);
     EXPECT_AFTER(run_material_import(fixture_workdir("./archives"), check_material_archives, false), !fclose(device));
 }

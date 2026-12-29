@@ -5,13 +5,13 @@ const {expectSettled} = require('./load_scripts.cjs');
 const fs = require('node:fs');
 const http = require('node:http');
 const {fixtureRoot, countDescriptors, expectFields, previewCertificate,
-    signalExit, unusedPort} = require('./service_fixture.cjs');
+    signalExit, startService, unusedPort} = require('./service_fixture.cjs');
 const path = require('node:path');
 const { socketAddress } = require('./socket_address.cjs');
 const tls = require('node:tls');
 const { execFileSync, spawn, spawnSync } = require('node:child_process');
 const { once } = require('node:events');
-const { setTimeout: delay } = require('node:timers/promises');
+const {waitFor, proxyConfig} = require('./image_server.cjs');
 
 const cwd = fixtureRoot('deneb-preview-');
 const socketPath = socketAddress(cwd, 'preview.sock');
@@ -59,23 +59,16 @@ async function dashboard(owner, lighttpd, openssl) {
     const port = await unusedPort();
     const cert = previewCertificate(cwd, openssl);
     fs.writeFileSync(path.join(cwd, 'server.pem'), cert + fs.readFileSync(path.join(cwd, 'key')), {mode: 0o600});
-    const config = fs.readFileSync(path.resolve(__dirname, '../../image/packages/deneb-web/files/preview.conf'), 'utf8')
-        .replace('server.port = 443', 'server.port = ' + port)
-        .replace('server.bind = "0.0.0.0"', 'server.bind = "127.0.0.1"')
-        .replace('/www/deneb', path.join(cwd, 'locales'))
-        .replace('/etc/deneb/tls/server.pem', path.join(cwd, 'server.pem'))
-        .replace('/var/run/deneb-api.sock', socketPath)
-        .replace('mod_mbedtls', 'mod_openssl');
+    const config = proxyConfig('preview.conf', cwd, path.join(cwd, 'locales'), socketPath)
+        .replace('server.port = 443', 'server.port = ' + port);
     fs.writeFileSync(path.join(cwd, 'preview.conf'), config);
     fs.mkdirSync(path.join(cwd, 'locales/legal'));
     fs.writeFileSync(path.join(cwd, 'locales/legal/README.txt'), 'notices');
-    const proxy = spawn(lighttpd, ['-D', '-f', 'preview.conf'], {cwd});
-    let log = '';
-    proxy.stderr.on('data', chunk => { log += chunk; });
+    const service = startService(lighttpd, ['-D', '-f', 'preview.conf'], cwd);
+    const proxy = service.child;
     try {
-        for (let i = 0; i < 100 && proxy.exitCode === null && !log.includes('server started'); i++)
-            await delay(20);
-        assert.match(log, /server started/);
+        await waitFor(() => proxy.exitCode !== null || service.log.includes('server started'));
+        assert.match(service.log, /server started/);
         // The startup log can precede event loop setup. Hold the first TLS
         // connection open so the proxy is ready and has exactly one client.
         // The proxy has no upstream request or closing refusal to count.
@@ -92,39 +85,35 @@ async function dashboard(owner, lighttpd, openssl) {
         await previewTls(port, cert, fs.readFileSync(path.join(cwd, 'server.pem')), openssl);
         await clients('https://127.0.0.1:' + port, cert, {hold: 100, log: () => {}});
         let apiCount, proxyCount;
-        for (let i = 0; i < 150; i++) {
+        const drained = await waitFor(() => {
             apiCount = countDescriptors(owner.pid);
             proxyCount = countDescriptors(proxy.pid);
-            if (apiCount === apiBase && proxyCount === proxyBase) break;
-            await delay(20);
-        }
-        if (apiCount === apiBase && proxyCount === proxyBase) {
-            // The licence notices are readable as text here too. Ask last:
-            // the proxy can keep a static file open for a while.
-            const [reply] = await once(http.get('http://deneb.local/legal/README.txt', {
-                createConnection: () => tls.connect({host: '127.0.0.1', port, servername: 'deneb.local', ca: cert})
-            }), 'response');
-            reply.resume();
-            expectSettled(await once(reply, 'end'), () => reply.statusCode, 200);
-            expectFields(reply.headers, {'content-type': 'text/plain; charset=utf-8', 'x-content-type-options': 'nosniff'});
-            return;
-        }
-        assert.fail(`Preview connections did not drain to idle. API had ${apiCount} descriptors, expected ${apiBase}. ` +
+            return apiCount === apiBase && proxyCount === proxyBase;
+        }, 150);
+        if (!drained) assert.fail(`Preview connections did not drain to idle. API had ${apiCount} descriptors, expected ${apiBase}. ` +
             `Proxy had ${proxyCount}, expected ${proxyBase}.`);
+        // The licence notices are readable as text here too. Ask last:
+        // the proxy can keep a static file open for a while.
+        const [reply] = await once(http.get('http://deneb.local/legal/README.txt', {
+            createConnection: () => tls.connect({host: '127.0.0.1', port, servername: 'deneb.local', ca: cert})
+        }), 'response');
+        reply.resume();
+        expectSettled(await once(reply, 'end'), () => reply.statusCode, 200);
+        expectFields(reply.headers, {'content-type': 'text/plain; charset=utf-8', 'x-content-type-options': 'nosniff'});
     } finally {
         if (proxy.exitCode === null && proxy.signalCode === null) await signalExit(proxy);
     }
 }
 
-function request(method, url, headers = {}, body = '') {
-    return new Promise((resolve, reject) => {
-        const req = http.request({socketPath, method, path: url, headers, agent: false}, res => {
-            resolve(res.statusCode);
-            res.destroy();
-        });
-        req.on('error', reject);
-        req.end(body);
-    });
+function send(method, path, headers = {}, body = '') {
+    const req = http.request({socketPath, method, path, headers, agent: false});
+    return once(req.end(body), 'response');
+}
+
+async function request(...args) {
+    const [response] = await send(...args);
+    response.destroy(); // The matrix needs only the status, even for an open event stream.
+    return response.statusCode;
 }
 
 async function test() {
@@ -149,12 +138,9 @@ esac
         fs.copyFileSync(path.resolve(__dirname, '../www/locales/en.json'), path.join(cwd, 'locales/en.json'));
         assert.equal(spawnSync(executable, ['--pair'], {cwd}).status, 2);
         child = spawn(executable, [], {cwd, stdio: 'inherit'});
-        for (let i = 0; i < 100 && !fs.existsSync(socketPath); i++) await delay(20);
-        const response = await new Promise((resolve, reject) =>
-            http.get({socketPath, path:'/api/v1/deneb/version', agent:false}, resolve).on('error', reject));
-        let payload = '';
-        for await (const chunk of response) payload += chunk;
-        const version = JSON.parse(payload);
+        await waitFor(() => fs.existsSync(socketPath));
+        const [response] = await send('GET', '/api/v1/deneb/version');
+        const version = JSON.parse(await require('node:stream/consumers').buffer(response));
         assert.ok(version.deneb_version);
         assert.match(version.image_platform, /^OpenWrt 25\.12\.6 {2}\/ {2}Linux [0-9.]+$/);
         if (process.argv[4] === '--dashboard') {

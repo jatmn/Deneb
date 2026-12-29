@@ -278,8 +278,7 @@ int main(int argc, char **argv)
     EXPECT_AFTER(button = tmpfile(), light && button && pipe(events) == 0);
     AFTER_OK(fcntl(events[0], F_SETFL, O_NONBLOCK), pin(light, true));
     start_framebuffer();
-    pass(15);
-    pass(16);
+    CHECK_FD_INPUTS(pass, int, 15, 16);
     CHECK_FD_CASES(failures, translated, check_widths, check_mapping);
     locale_deinit();
     stop_framebuffer();

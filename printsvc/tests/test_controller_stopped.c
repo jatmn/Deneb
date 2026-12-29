@@ -3,19 +3,15 @@
  * and its only message about that can get lost. The service has to notice it, must not
  * count a print or a move by hand as done then, and must never fault a controller that
  * works. */
-#define FAKE_EMPTY_QUEUE
 #define FAKE_WORK_FILE "stopped.gcode"
 #define UNTIL(condition) \
     POLL_UNTIL(5000, (stop_at_fault(), (condition)), turn(), fail(__FILE__, __LINE__, "timeout: " #condition))
 #include "fake_connect.h"
 #include "../../common/tests/fixture_fd.h"
 
-#define PREHEAT "M190 S60\nM109 S210\n"
-#define APPROACH "G0 X20 Y20 Z0.3 F9000\n"
 static const char last_line[] = "G1 X50 Y30 E4";
 static const char usual_job[] =
-    PREHEAT "M82\nG92 E0\n" APPROACH "G1 X40 Y20 E1 F1500\n"
-    "G1 X40 Y40 E2\nG1 X20 Y40 E3\nG0 X30 Y30 Z0.6 F9000\nG1 X50 Y30 E4\n";
+    WORK_OPENING "G0 X30 Y30 Z0.6 F9000\nG1 X50 Y30 E4\n";
 
 static const char *work_name;
 static bool reload_uci = true; /* reset after a swap, including faults */
@@ -51,8 +47,8 @@ FIXTURE_SEQUENCE(void turn(void), turn_ms > 0 && fake_link_open(),
     for (int i = 0; i < 2; ++i)
         SAMPLE_WHEN(f.target[i] > 0, f.current[i], f.target[i]),
     COUNT_EVENT(turns, STEP_WHEN(turns == stop_turn, fake_halt(&f)));
-    SAMPLE_WHEN(alone && fake_sent(&f, alone), svc.last_status_probe_ms, fake_now_ms);
-    SAMPLE_WHEN(changes && fake_sent(&f, changes), f.slack, 5);
+    SAMPLE_WHEN(alone && fake_sent(alone), svc.last_status_probe_ms, fake_now_ms);
+    SAMPLE_WHEN(changes && fake_sent(changes), f.slack, 5);
     fake_turn(svc.material_drain_ms ? 1000 : turn_ms); /* a load takes minutes */
     said_done |= svc.status.manual_state == DENEB_MANUAL_COMPLETE;
     hot_turns += differs() && (f.target[FAKE_NOZZLE] > 0 || f.target[FAKE_BED] > 0))
@@ -165,7 +161,7 @@ FIXTURE_PROBE(bool noticed(void),
 FIXTURE_SEQUENCE(void check_noticed(void), fake_link_open(),
     CHECK(svc.status.state == DENEB_PRINT_STATE_ERROR && svc.status.fault && noticed()),
     RUN_STEPS(100, turn());
-    CHECK(!f.target[FAKE_NOZZLE] && !f.target[FAKE_BED] && !svc.job_active))
+    CHECK(fake_heaters_off() && !svc.job_active))
 
 /* The service starts again, or its controller stopped while nothing ran. */
 static void test_stopped_before(void)
@@ -177,7 +173,7 @@ static void test_stopped_before(void)
                 fake_halt(&f);
                 DRIVE_VALUE(f.late, late, CHECK(!run_to_end(work) && !said_done));
                 check_noticed();
-                CHECK(!fake_sent(&f, "G0 X20 Y20 Z0.3 F9000")); /* the first move of the job */
+                CHECK(!fake_sent("G0 X20 Y20 Z0.3 F9000")); /* the first move of the job */
                 /* A print does not heat. Material heats until the second of two regular
                  * requests, and one comes each second. */
                 CHECK(hot_turns <= (work < MOVE ? 0 : 75));
@@ -191,16 +187,15 @@ static void test_stopped_before(void)
  * motor positions and command log are the references for all three faults. */
 static void test_stops_and_reports(void)
 {
-    static fake_log_t want;
     for (size_t work = 0; work < WORKS; ++work) {
         start(work);
         CHECK(run_to_end(work) && !noticed());
         int all = turns - TURNS_AFTER;
-        size_t count = f.count;
+        expected_count = f.count;
         unsigned reports = f.reports;
         double end[3];
         memcpy(end, f.steps, sizeof(end));
-        memcpy(want, f.log, sizeof(want));
+        memcpy(expected, f.log, sizeof(expected));
         fake_stop();
 
         /* The controller stops in any turn of the work. */
@@ -227,7 +222,7 @@ static void test_stops_and_reports(void)
             for (unsigned some = 1; some <= 4 && work != PARK && work != SWAP; some += 3) {
                 FAKE_SESSION(start(work));
                 f.lose_report = first;
-                DRIVE_VALUE(f.lose_reports, some, CHECK(run_to_end(work) && f.count == count && arrived(end)));
+                DRIVE_VALUE(f.lose_reports, some, CHECK(run_to_end(work) && f.count == expected_count && arrived(end)));
             }
         }
         for (int stopped = 0; stopped < 2; ++stopped) {
@@ -244,7 +239,7 @@ static void test_stops_and_reports(void)
         for (unsigned bad = 1; bad <= reports; bad += 1 + reports / 100) {
             FAKE_SESSION(start(work));
             DRIVE_VALUE(f.bad_report, bad, CHECK(run_to_end(work)));
-            CHECK(f.count == count && !memcmp(want, f.log, count * sizeof(want[0])));
+            CHECK(same_work());
         }
     }
 }
@@ -289,10 +284,10 @@ static void test_stops_in_the_finish(void)
                     f.count = 0;
                 }
                 start_print();
-                UNTIL(fake_sent(&f, "G28 X Y"));
+                UNTIL(fake_sent("G28 X Y"));
                 fake_halt(&f);
                 f.lose_report = f.reports + (unsigned)lost;
-                DRIVE_VALUE(f.lose_reports, lost > 0, UNTIL(fake_sent(&f, "M84")));
+                DRIVE_VALUE(f.lose_reports, lost > 0, UNTIL(fake_sent("M84")));
                 DRIVE_VALUE(before, f.reports, UNTIL(svc.status.state == DENEB_PRINT_STATE_COMPLETE));
             }
             CHECK(before <= f.reports && f.reports - before <= 2 + f.lose_reports);

@@ -524,11 +524,8 @@ static void session_tests(void)
 {
     assert(!sem_init(&first_release, 0, 0) && !sem_init(&writer_done, 0, 0));
     CHECK_THEN(deneb_diagnostics_log_open("internal.log") == -1, service_shutdown());
-    queue_recovery();
-    receiver_recovery();
-    exported_summary();
-    change_approval(true);
-    change_approval(false);
+    CHECK_FD_CASES(queue_recovery, receiver_recovery, exported_summary);
+    CHECK_FD_INPUTS(change_approval, bool, true, false);
     stalled_shutdown();
     /* Stall card I/O. A blocking send would deadlock under this load. */
     EXPECT_RESULT(pthread_mutex_lock(&gate), 0, !deneb_diagnostics_log_open(NULL));

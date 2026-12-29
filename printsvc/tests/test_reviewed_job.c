@@ -919,10 +919,8 @@ int main(void)
     char *directory = fixture_workdir("/tmp/deneb-reviewed-job");
     deneb_print_service_init(&svc);
     CHECK_FD_CASES(check_plate, check_queued_upload, check_interrupted_upload, check_thumbnails);
-    check_policy_retry(0);
-    check_policy_retry(1);
-    check_admission();
-    check_snapshot();
+    CHECK_FD_INPUTS(check_policy_retry, int, 0, 1);
+    CHECK_FD_CASES(check_admission, check_snapshot);
 #ifdef DENEB_IMAGE_STORAGE
     check_saved_job();
 #endif

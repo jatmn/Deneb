@@ -14,7 +14,6 @@ const path = require('node:path');
 const tls = require('node:tls');
 const {expectFields, expectStatus, expectJson, expectOutcome, parseJson, multipart, materialCheck} = require('./service_fixture.cjs');
 const imageServer = require('./image_server.cjs');
-const { socketAddress } = require('./socket_address.cjs');
 
 const browsers = process.argv[2] === '--browsers';
 const [api, lighttpd, px5g] = browsers
@@ -22,7 +21,7 @@ const [api, lighttpd, px5g] = browsers
     : process.argv.slice(2);
 const routeTable = fs.readFileSync(path.resolve(__dirname, '../src/api_http.c'), 'utf8');
 const server = imageServer('deneb-routes-', api, lighttpd, px5g);
-const { root } = server;
+const {root, staged} = server;
 
 // The material route allowance in lighttpd.conf, in bytes.
 const MATERIAL_LIMIT = 128 * 1024;
@@ -83,11 +82,9 @@ server.run(async function run() {
     assert.equal(identity.publicKey.asymmetricKeyDetails.namedCurve, 'prime256v1');
     assert.equal(identity.subjectAltName, 'DNS:deneb.local');
 
-    const socket = socketAddress(root, 'api.sock');
     const www = path.join(root, 'www');
     for (const name of ['tmp', 'catalog', 'spool'])
         fs.mkdirSync(path.join(root, name));
-    const staged = path.resolve(path.dirname(api), 'image-www');
     fs.cpSync(staged, www, { recursive: true });
     fs.writeFileSync(path.join(www, 'private.conf'), 'private');
     // The licence notices, linked into the static root as in the package.
@@ -104,7 +101,7 @@ server.run(async function run() {
     for (const file of [path.join(www, 'private.txt'), path.join(root, 'doc/private.txt')])
         fs.writeFileSync(file, 'private');
     fs.symlinkSync('../doc/deneb', path.join(www, 'legal'));
-    const startProxy = server.prepareProxy(dir, www, socket);
+    const startProxy = server.prepareProxy(dir, www);
     if (browsers) {
         // Open Access in the private host fixture only. No setup or job writes.
         fs.writeFileSync(path.join(root, 'web-auth.conf'), 'setup_complete=1\nauth_disabled=1\n');

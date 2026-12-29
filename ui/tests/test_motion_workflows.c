@@ -728,12 +728,9 @@ static void test_jog_rejection_feedback(void)
 int main(void)
 {
     DRIVE_VALUE(observed.connected, true, test_level_plate());
-    test_level_instructions();
-    test_level_restart();
-    test_level_failed_abort(false);
-    test_level_failed_abort(true);
-    test_material_heat();
-    test_material_heat_off();
+    CHECK_FD_CASES(test_level_instructions, test_level_restart);
+    CHECK_FD_INPUTS(test_level_failed_abort, bool, false, true);
+    CHECK_FD_CASES(test_material_heat, test_material_heat_off);
     test_material_load_end(false, false);
     test_material_load_end(true, false);
     test_material_load_end(false, true);

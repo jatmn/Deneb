@@ -1041,8 +1041,7 @@ int main(int argc, char **argv)
         mount_id = (unsigned)strtoul(argv[2], NULL, 10);
         return usb_scan_child(argv[2], argv[3], argv[4], argv[5]);
     }
-    check_failed_wait(EIO);
-    check_failed_wait(ECHILD);
+    CHECK_FD_INPUTS(check_failed_wait, int, EIO, ECHILD);
     FOR_FIXTURE_ROWS(i, names, (const char *), "x\xc2\xa2", "x\xe2\x82\xac", "x\xf0\x9f\x8c\x9f") {
         FIXTURE_RESULT(size_t length, strlen(names[i]), valid_filename_encoding(names[i], length));
         EXPECT_RANGE(size_t, cut, 2, length, !valid_filename_encoding(names[i], cut));

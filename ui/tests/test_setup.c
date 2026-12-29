@@ -463,8 +463,7 @@ static void test_setup(void)
     check_storage_message(DENEB_SD_EMPTY, "cannot prepare");
     EXPECT_SCREEN_WITH(inserted, 100, check_storage_message(DENEB_SD_CHANGED, "keep its files"), !confirmations);
     DRIVE_VALUE(supported, true, click(-1, "Next"));
-    check_setup_reformat(true);
-    check_setup_reformat(false);
+    CHECK_FD_INPUTS(check_setup_reformat, bool, true, false);
     click(-2, "Back");
     DRIVE_VALUE(supported, false, click(-1, "Next"));
     COUNT_EVENT(inserted, click(-3, "Use as is"));

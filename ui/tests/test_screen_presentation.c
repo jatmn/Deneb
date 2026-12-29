@@ -803,8 +803,7 @@ static void test_print_conflict(void)
     EXPECT_TAP("Continue Anyway", !starts && visible_label("Unable to update print. Try again."));
     EXPECT_SCREEN_WITH(allow_start, true, click("Continue Anyway"), starts == 1 && !deneb_pending_job_file_has_conflict_default());
     assert(!*confirmed_guid); /* only the nozzle was in question */
-    check_unconfirmed_conflict();
-    check_answered_elsewhere();
+    CHECK_FD_CASES(check_unconfirmed_conflict, check_answered_elsewhere);
 
     queue_with_material(pla_guid, "", 1, material, NULL);
     EXPECT_AFTER(open_conflict("Material", "Generic PLA", "PETG"), !visible_label("Nozzle"));

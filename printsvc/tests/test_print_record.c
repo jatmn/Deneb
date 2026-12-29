@@ -649,15 +649,12 @@ int main(void)
 {
     char *dir = fixture_workdir("./print-record");
     CHECK_FD_CASES(test_lifecycle, test_interrupted_notice, test_interrupted_name, test_partial_and_corrupt_records);
-    test_notice_replacement(REPLACE_JOB);
-    test_notice_replacement(RETRY_HISTORY);
-    test_history_retry(false);
-    test_history_retry(true);
+    CHECK_FD_INPUTS(test_notice_replacement, enum successor, REPLACE_JOB, RETRY_HISTORY);
+    CHECK_FD_INPUTS(test_history_retry, bool, false, true);
     test_notice_replacement(INTERRUPT_AGAIN);
     CHECK_FD_CASES(test_slow_card, test_slow_recovery, test_failure_before_change, test_no_thread, test_close,
                    test_manual_heat_not_recorded);
-    test_service_sends_nothing(false);
-    test_service_sends_nothing(true);
+    CHECK_FD_INPUTS(test_service_sends_nothing, bool, false, true);
     reset_dir();
     CLEAN_PATHS({unlink, DENEB_PENDING_JOB_PATH ".lock"}, {chdir, ".."}, {rmdir, dir});
     puts("print record tests passed");

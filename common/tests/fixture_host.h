@@ -355,13 +355,11 @@ static inline int reply_clock_ms(struct timespec *out, int64_t ms)
 
 /* Install two related readings on the same report, in order. Retain the
  * field names and check the representation of each reading separately. */
-#define SAMPLE_FIELDS_WHEN(condition, report, a, first, b, second) do { \
-    if (condition) { \
+#define SAMPLE_FIELDS_WHEN(condition, report, a, first, b, second) \
+    STEP_WHEN((condition), \
         __typeof__(&(report)) const sample_ = &(report); \
         CHECK_SAMPLE(sample_->a, first, #report " when " #condition); \
-        CHECK_SAMPLE(sample_->b, second, #report " when " #condition); \
-    } \
-} while (0)
+        CHECK_SAMPLE(sample_->b, second, #report " when " #condition))
 #define SAMPLE_FIELDS(...) SAMPLE_FIELDS_WHEN(true, __VA_ARGS__)
 
 #define AFTER_DELAY(clock, delta, event) ADVANCE_THEN(clock, delta, event)
@@ -703,11 +701,10 @@ FIXTURE_SEQUENCE(inline void expect_child_exit(pid_t pid, int code), pid > 0,
 
 /* A scripted refusal must stay negative. A stale request or missing
  * lease represented by zero would silently simulate a successful reply. */
-#define RETURN_ERROR_IF(condition, code) do { \
-    _Static_assert((code) < 0, "expected an error from " #condition); \
-    if (condition) \
-        return (code); \
-} while (0)
+#define RETURN_ERROR_IF(condition, code) \
+    STEP_WHEN((condition), \
+        _Static_assert((code) < 0, "expected an error from " #condition); \
+        return (code))
 
 /* System call doubles return -1 and expose the injected error to the caller. */
 FIXTURE_READING(inline int fail_syscall(int error),

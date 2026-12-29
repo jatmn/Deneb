@@ -15,14 +15,12 @@ const net = require('node:net');
 const path = require('node:path');
 const { digestAnswer } = require('./digest_client.cjs');
 const { handshake, refuses, PROTOCOL_VERSION } = require('./tls_probe.cjs');
-const { setTimeout: delay } = require('node:timers/promises');
 const imageServer = require('./image_server.cjs');
-const { socketAddress } = require('./socket_address.cjs');
 
 const [api, lighttpd, px5g, pages = path.resolve(path.dirname(api), 'deneb-admin-pages-fixture'),
     releaseCheck = '0'] = process.argv.slice(2);
 const server = imageServer('deneb-tls-', api, lighttpd, px5g);
-const { root } = server;
+const {root, socket, staged} = server;
 const readText = name => fs.readFileSync(path.join(root, name), 'utf8');
 const checkMarker = (name, present) => assert.equal(fs.existsSync(path.join(root, name)), present, name);
 
@@ -91,11 +89,6 @@ function bundledClient(client, port, identity, other, index) {
     console.log('PASS: bundled client fetched the dashboard and rejected wrong trust and hostname');
 }
 
-// Run in order. A later operation can change the response to an earlier one.
-function expectEach(status, ...operations) {
-    return expectReplies(status, perform => perform(), operations, String);
-}
-
 async function checkPreference({file, field, read, save}) {
     assert.equal(await read(), false);
     await expectReplies(403, tls => save('on', {}, tls), [false, null]);
@@ -144,7 +137,6 @@ server.run(async function run() {
     fs.symlinkSync(dir, path.join(root, 'link'));
     certificate(path.join(root, 'link'), false);
 
-    const socket = socketAddress(root, 'api.sock');
     const www = path.join(root, 'www/deneb');
     for (const dir of ['www', 'etc/config', 'etc/init.d', 'sbin', 'bin', 'usr/share/deneb/www', 'usr/share/deneb/empty'])
         fs.mkdirSync(path.join(root, dir), { recursive: true });
@@ -199,7 +191,6 @@ fi
 touch changed
 `);
     fs.mkdirSync(path.join(root, 'tmp'));
-    const staged = path.resolve(path.dirname(api), 'image-www');
     for (const name of ['index.html', 'maintenance.html', 'assets'])
         fs.cpSync(path.join(staged, name), path.join(www, name), {recursive: true});
     fs.writeFileSync(path.join(www, 'test.conf'), 'private');
@@ -207,7 +198,7 @@ touch changed
     fs.mkdirSync(notices, {recursive: true});
     fs.writeFileSync(path.join(notices, 'README.txt'), 'notices');
     fs.symlinkSync('../../doc/deneb', path.join(www, 'legal'));
-    const startProxy = server.prepareProxy(dir, www, socket);
+    const startProxy = server.prepareProxy(dir, www);
 
     async function startApi() {
         const child = await server.startApi();
@@ -389,13 +380,11 @@ touch changed
             assert.equal(await usbFlag(field, headers), expected, field);
     }
     const adminText = (action, method, value, secure = true, headers = {}) =>
-        request(secure, admin + '/' + action, method, value, {...web, ...headers, 'Content-Type': 'text/plain'});
-    const compareVersions = () => adminText('usb', 'POST', 'versions');
-    const usbRoot = () => adminText('usb', 'POST', '0\n');
+        request(secure, admin + '/' + action, method, value, {...web, 'Content-Type': 'text/plain', ...headers});
+    const usbRequest = feature => adminText('usb', 'POST', feature === 'jobs' ? '0\n' : feature);
     async function checkUsbRefusal(feature, status) {
-        const calls = {jobs: usbRoot, updates: () => adminText('usb', 'POST', 'updates'), versions: compareVersions};
         assert.equal(await usbFlag('usb_' + feature), undefined);
-        expectStatus(await calls[feature](), status);
+        expectStatus(await usbRequest(feature), status);
     }
     fs.mkdirSync(path.dirname(usbPanel), {recursive: true});
     fs.symlinkSync(path.resolve(pages), usbPanel);
@@ -405,9 +394,7 @@ touch changed
     const storage = admin + '/storage';
     const selectionText = file => file.id + '\n' + file.name;
     const stored = (value, method = 'POST') => adminText('files', method, value);
-    const inspect = (file, secure = true, headers = {}) =>
-        request(secure, admin + '/files/inspect', 'POST', selectionText(file),
-            { ...web, 'Content-Type': 'text/plain', ...headers });
+    const inspect = (file, secure, headers) => adminText('files/inspect', 'POST', selectionText(file), secure, headers);
     const unlisted = {id: '0'.repeat(64), name: 'sample.gcode'};
     const reprint = (key, file, secure = true) =>
         adminText('reprint', 'POST', key + '\n' + selectionText(file), secure);
@@ -420,9 +407,7 @@ touch changed
     function preference(route, field) {
         const file = path.join(root, 'etc/deneb', route);
         const read = async (headers = {}) => parseJson(await get(admin, {...web, ...headers}))[field];
-        const save = (value, headers = {}, tls = true) => request(tls, admin + '/' + route,
-            'PUT', value, {...web, 'Content-Type': 'text/plain', ...headers});
-        return {file, field, read, save};
+        return {file, field, read, save: adminAction(route)};
     }
     const policy = preference('reject-job-warnings', 'reject_job_warnings');
     const diagnostics = admin + '/diagnostics';
@@ -437,24 +422,27 @@ touch changed
     const changeSSH = adminAction('ssh');
     const sound = preference('touch-sound', 'touch_sound');
     const password = adminAction('password');
+    // A path denotes an HTTPS read. Dispatch writes only after checking the prior reply.
+    function expectEach(status, ...operations) {
+        const send = operation => typeof operation === 'string' ? get(operation) : operation();
+        return expectReplies(status, send, operations, operation => operation.name || String(operation));
+    }
+    const prepareRestart = () => adminText('restart', 'POST', 'prepare');
+    const checkRelease = headers => release('check', headers);
+    const feed = () => jog('POST', 'feed');
+    const saveWifi = headers => wifi(fixture, headers);
+    const acknowledge = headers => ack('1', headers);
+    const changePassword = headers => password('\ntest example', headers);
     // Before setup every admin operation must be refused, even over HTTPS.
-    await expectEach(403,
-        () => adminText('restart', 'POST', 'prepare'),
-        reserve,
-        () => request(true, storage),
+    await expectEach(403, prepareRestart, reserve, storage,
         () => stored('0'),
         () => inspect(unlisted),
         () => reprint('bad', {}),
         () => decision('bad', 'continue'),
-        () => release('check'),
-        () => ack('1'),
-        () => jog('POST', 'feed'),
+        checkRelease, acknowledge, feed,
         () => policy.save('on'),
         () => changeLight(level, '52'),
-        () => request(true, setupProfile),
-        () => wifi(fixture),
-        () => request(true, diagnostics),
-        () => request(true, activity));
+        setupProfile, saveWifi, diagnostics, activity);
     expectStatus(await adminText('password', 'PUT', 'test', false, {'X-Deneb-HTTPS': '1'}), 403);
     const sdFormat = (method, body, secure = true, headers = {}) => adminText('format', method, body, secure, headers);
     const confirmation = '0123456789abcdef0123456789abcdef';
@@ -463,11 +451,7 @@ touch changed
         expectStatus(await sdFormat('PUT', confirmation, secure, headers), status);
     }
     await denyFormat(403);
-    await expectEach(403,
-        () => request(true, admin),
-        () => changeSSH('on'),
-        () => sound.save('on'),
-        () => password('\ntest example'));
+    await expectEach(403, admin, () => changeSSH('on'), () => sound.save('on'), changePassword);
     const open = { auth_required: false };
     for (const options of [open, JSON.parse(body)]) assert.equal(await pair(options), 403);
     const stale = issue();
@@ -585,15 +569,15 @@ touch changed
     // The controller stub reports idle. A print already holding a shared
     // lease must still prevent commit even when the status view is stale.
     await withLock(path.join(root, 'tmp/deneb-maintenance.lock'), '-sn', async () => {
-        expectStatus(await wifi(fixture), 503);
+        expectStatus(await saveWifi(), 503);
         checkMarker('committed-mode', false);
     });
     await withFaults(['wrong-mode', 'second-iface', 'fail-commit'], async cause =>
-        expectStatus(await wifi(fixture), 503, cause));
+        expectStatus(await saveWifi(), 503, cause));
     checkMarker('committed-mode', false);
-    expectOutcome(await inject(root, 'missing-wireless', () => wifi(fixture)), 503, 'unknown');
+    expectOutcome(await inject(root, 'missing-wireless', saveWifi), 503, 'unknown');
     checkMarker('reload-called', false);
-    const applied = await afterUnlink(path.join(root, 'missing-wireless'), () => wifi(fixture));
+    const applied = await afterUnlink(path.join(root, 'missing-wireless'), saveWifi);
     assert.equal(fs.statSync(path.join(root, 'etc/config/wireless')).mode & 0o7777, 0o600);
     checkMarker('reload-called', true);
     assert.deepEqual(parseJson(applied), {saved: true, reload: true});
@@ -609,11 +593,11 @@ touch changed
     });
     for (const name of ['interfaces', 'fail-reload']) fs.unlinkSync(path.join(root, name));
     assert.equal(readText('committed-mode'), 'sae');
-    expectStatus(await ack('1'), 409);
+    expectStatus(await acknowledge(), 409);
     expectStatus(await ack('1\0'), 400);
     expectStatus(await ack('1', {}, false), 403);
     expectStatus(await jog('POST', 'load'), 400);
-    expectStatus(await jog('POST', 'feed'), 409);
+    expectStatus(await feed(), 409);
     expectStatus(await jog('PUT', '123'), 409);
     const summary = privateResult(await get(diagnostics), 200);
     assert.match(summary.time, /^20\d\d-\d\d-\d\dT\d\d:\d\d:\d\d[+-]\d{4}$/);
@@ -673,8 +657,7 @@ touch changed
     const spool = path.join(root, 'spool');
     const commands = () => fs.readFileSync(commandsFile, 'utf8');
     // Drop the peer while the preparation worker holds the claim.
-    const restart = (method, value) => adminText('restart', method, value);
-    const beforeUpload = expectStatus(await restart('POST', 'prepare'), 200);
+    const beforeUpload = expectStatus(await prepareRestart(), 200);
     const hold = writeFixture(root, 'hold-metadata', '');
     const peer = net.createConnection(socket);
     await once(peer, 'connect');
@@ -683,8 +666,8 @@ touch changed
         '\r\nContent-Type: ' + form.type + '\r\nContent-Length: ' +
         Buffer.byteLength(payload) + '\r\n\r\n' + payload);
     await until(() => !fs.existsSync(hold), 'upload never reached preparation');
-    expectStatus(await restart('PUT', parseJson(beforeUpload).confirm), 409);
-    expectStatus(await restart('POST', 'prepare'), 409);
+    expectStatus(await adminText('restart', 'PUT', parseJson(beforeUpload).confirm), 409);
+    expectStatus(await prepareRestart(), 409);
     peer.destroy();
     await once(peer, 'close');
     writeFixture(root, 'release-metadata', '');
@@ -721,7 +704,7 @@ touch changed
     const refused = expectFields(parseJson(await get('/api/v1/printer')), {has_error: true});
     assert.equal(refused.diagnostics.error_detail, 'job policy refused G28 on line 3');
     expectFields(refused, {print_start_allowed: true, manual_action_allowed: false});
-    expectStatus(await restart('POST', 'prepare'), 409);
+    expectStatus(await prepareRestart(), 409);
     expectStatus(await submit(nextKey, model, 'other.gcode'), 201);
     fs.unlinkSync(refusal);
     assert.equal(commands(), 'JOB\nJOB\n');
@@ -908,8 +891,8 @@ touch changed
     // The fixture timeout is shorter than the HTTP deadline. A stall
     // must return 503 and the next explicit request must still work.
     await withFaults(['release-fail', 'release-stall'], async mode =>
-        expectStatus(await release('check'), 503, mode));
-    expectBody(await release('check'), 200, { result: 'none', stable: '' });
+        expectStatus(await checkRelease(), 503, mode));
+    expectBody(await checkRelease(), 200, { result: 'none', stable: '' });
     assert.equal(readText('release-count'), '...');
     // Settings names the card's state from the readings the touchscreen uses.
     // Naming it never accepts a card, and maintenance is not cut short by
@@ -992,8 +975,8 @@ touch changed
     for (const visible of [false, true]) {
         assert.equal(spawnSync(pages, [visible ? 'on' : 'off'], { cwd: root }).status, 0);
         await checkUsbFlags(visible ? true : undefined);
-        if (!visible) expectStatus(await compareVersions(), 403);
-        expectStatus(await usbRoot(), visible ? 409 : 403);
+        if (!visible) expectStatus(await usbRequest('versions'), 403);
+        expectStatus(await usbRequest('jobs'), visible ? 409 : 403);
         await expectReplies(visible ? 200 : 404, page => request(true, page),
             ['/index.html', '/legal/README.txt'], String);
         assert.equal(await sound.read(), visible ? true : undefined);
@@ -1027,11 +1010,7 @@ touch changed
         }).length;
     }
     async function until(check, reason) {
-        for (let i = 0; i < 300; ++i) {
-            if (check()) return;
-            await delay(20);
-        }
-        assert.fail(reason);
+        if (!await imageServer.waitFor(check, 300)) assert.fail(reason);
     }
     const drained = () => countDescriptors(owner.pid) === base && sockets(proxy) === proxyBase;
     async function checkClients() {
@@ -1141,14 +1120,13 @@ touch changed
     expectStatus(await material(null, session, '', 6), 403);
     checkMaterial(await material(true, {Authorization: 'Bearer invalid'}, '/', 6), 403, 5);
     checkMaterial(await material(true, session, '', 6), 200, 6);
-    expectStatus(await ack('1'), 401);
-    expectStatus(await ack('1', session), 409);
-    expectStatus(await jog('POST', 'feed'), 401);
-    expectStatus(await release('check'), 401);
+    expectStatus(await acknowledge(), 401);
+    expectStatus(await acknowledge(session), 409);
+    await expectEach(401, feed, checkRelease);
     assert.equal(readText('release-count'), '...');
-    expectStatus(await release('check', session), 200);
+    expectStatus(await checkRelease(session), 200);
     assert.equal(readText('release-count'), '....');
-    expectStatus(await wifi(fixture), 401);
+    expectStatus(await saveWifi(), 401);
     await expectReplies(401, headers => policy.save('off', headers), [{}, {Authorization: 'Bearer invalid'}]);
     async function disableAfterRestart({read, save, field, file}) {
         assert.equal(await read(session), true, field + ' must survive API restart');
@@ -1157,10 +1135,7 @@ touch changed
         assert.equal(fs.readFileSync(file, 'utf8'), '0\n');
     }
     await disableAfterRestart(policy);
-    await expectEach(401,
-        () => request(true, diagnostics),
-        () => request(true, setupProfile),
-        () => inspect(selection));
+    await expectEach(401, diagnostics, setupProfile, () => inspect(selection));
     await expectEach(200,
         () => inspect(selection, true, session),
         () => request(true, setupProfile, 'GET', '', session));
@@ -1171,12 +1146,9 @@ touch changed
     assert.deepEqual(expectJson(await get(jobs, session), 200).history, saved);
     await require('./check_notices.cjs')(root, request, web, token);
     assert.doesNotMatch((await get(cluster)).data, /private\.gcode/);
-    expectStatus(await wifi(fixture, session), 200);
+    expectStatus(await saveWifi(session), 200);
     expectStatus(await get(diagnostics, session), 200);
-    await expectEach(401,
-        () => password('\ntest example'),
-        () => changeSSH('off'),
-        () => sound.save('off'));
+    await expectEach(401, changePassword, () => changeSSH('off'), () => sound.save('off'));
     await disableAfterRestart(sound);
     await denyFormat(401);
     expectStatus(await sdFormat('PUT', confirmation, true, {Authorization: 'Bearer invalid'}), 401);
@@ -1184,9 +1156,9 @@ touch changed
     const auditFile = path.join(root, 'deneb-remote.activity');
     assert.match(fs.readFileSync(auditFile, 'utf8').slice(-64), /denied settings put/);
     expectStatus(await sdFormat('POST', 'prepare', true, session), 409);
-    expectFields(expectJson(await inject(root, 'fail-worker-start', () => password('\ntest example', session)), 503),
+    expectFields(expectJson(await inject(root, 'fail-worker-start', () => changePassword(session)), 503),
         {outcome: 'rejected', pairing_consumed: undefined});
-    expectStatus(await password('\ntest example', session), 200);
+    expectStatus(await changePassword(session), 200);
     const audit = fs.readFileSync(auditFile, 'utf8');
     assert.match(audit.slice(-64), /routed settings put/);
     assert.ok(audit.length <= 8192 && audit.length % 64 === 0);

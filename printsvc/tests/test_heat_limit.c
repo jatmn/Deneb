@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 /* A heater that stays short of its target ends the job, over the serial link.
  * So does a file that can no longer be read. */
+#include "../../common/tests/fixture_fd.h"
 #include "fake_connect.h"
 #include "plate.h"
 
@@ -13,7 +14,7 @@ static deneb_backend_status_state_t seen;
 /* What the touchscreen and the Web API read from the service. */
 FIXTURE_MEASUREMENT(const char *report(void),
     static deneb_status_transition_t change,
-    fake_observe(&svc, &seen, &change),
+    fake_observe(&seen, &change),
     change.completion_label)
 
 FIXTURE_SEQUENCE(void start(const char *text, const char *targets), text && targets,
@@ -21,7 +22,7 @@ FIXTURE_SEQUENCE(void start(const char *text, const char *targets), text && targ
     put(path, text);
     fake_start();
     CHECK_THEN(!mkdir(settings, 0700) && deneb_plate_restore(&svc, settings), deneb_status_state_init(&seen));
-    fake_send_ok(&svc, fixture_format(frame, "JOB<{\"file\":\"%s\",\"uuid\":\"" JOB_UUID "\"%s}", path, targets));
+    fake_send_ok(fixture_format(frame, "JOB<{\"file\":\"%s\",\"uuid\":\"" JOB_UUID "\"%s}", path, targets));
     assert(!*report()))
 
 FIXTURE_SEQUENCE(void stop(void), fake_link_open(),
@@ -31,7 +32,7 @@ FIXTURE_SEQUENCE(void stop(void), fake_link_open(),
 
 /* Print until the controller has this command. */
 FIXTURE_ACTION(void until(const char *command), command,
-    EXPECT_AFTER(STEP_WHILE(100, !fake_sent(&f, command), fake_turn(50)), fake_sent(&f, command)))
+    EXPECT_AFTER(STEP_WHILE(100, !fake_sent(command), fake_turn(50)), fake_sent(command)))
 
 /* Print until the job waits for this heater. */
 FIXTURE_SEQUENCE(void until_wait(int heater), heater == FAKE_BED || heater == FAKE_NOZZLE,
@@ -57,15 +58,15 @@ FIXTURE_SEQUENCE(void expect_reason(const char *key, const char *category, const
             result = label;
     }
     assert(svc.status.state == DENEB_PRINT_STATE_IDLE && !svc.status.fault && !svc.job_active);
-    assert(fake_sent(&f, "M401") && !strcmp(fake_last(), "M84"));
-    assert(!f.target[0] && !f.target[1] && !fake_sent(&f, "G1 X10 Y10"));
+    assert(fake_sent("M401") && !strcmp(fake_last(), "M84"));
+    assert(fake_heaters_off() && !fake_sent("G1 X10 Y10"));
     assert(seen.has_error && !strcmp(seen.error_key, key) && !strcmp(seen.error_detail, detail));
     assert(!strcmp(seen.error_category, category) && !strcmp(result, key));
 
     /* The reason stays until the operator has looked at the plate. */
     char clear[64];
     assert(seen.plate_id && !deneb_status_state_print_start_allowed(&seen));
-    fake_send_ok(&svc, fixture_format(clear, "PLATE_CLEAR<{\"id\":\"%" PRIu64 "\"}", seen.plate_id));
+    fake_send_ok(fixture_format(clear, "PLATE_CLEAR<{\"id\":\"%" PRIu64 "\"}", seen.plate_id));
     assert(!*report());
     assert(!seen.has_error && deneb_status_state_print_start_allowed(&seen) &&
            deneb_status_state_heater_allowed(&seen));
@@ -92,7 +93,7 @@ static void test_slow_heaters(void)
     DRIVE_VALUE(f.current[FAKE_BED], 110, until_wait(FAKE_NOZZLE));
     hold(3 * MINUTE - 10 * STEP, DENEB_PRINT_STATE_PREPARING);
     DRIVE_PAIR(f.current[FAKE_BED], 60, f.current[FAKE_NOZZLE], 210, until_wait(FAKE_BED));
-    EXPECT_AFTER(hold(29 * MINUTE, DENEB_PRINT_STATE_PREPARING), !fake_sent(&f, "G1 X10 Y10"));
+    EXPECT_AFTER(hold(29 * MINUTE, DENEB_PRINT_STATE_PREPARING), !fake_sent("G1 X10 Y10"));
     DRIVE_VALUE(f.current[FAKE_BED], 110, until("G1 X10 Y10"));
     stop();
 }
@@ -108,7 +109,7 @@ static void test_job_targets(void)
 }
 
 FIXTURE_SEQUENCE(void pause_and_cool(void), fake_link_open(),
-    fake_send_ok(&svc, "PAUSE<{}"),
+    fake_send_ok("PAUSE<{}"),
     STEP_WHILE(50, svc.status.state != DENEB_PRINT_STATE_PAUSED, fake_turn(STEP));
     CHECK_THEN(svc.status.state == DENEB_PRINT_STATE_PAUSED, f.current[FAKE_NOZZLE] = 30))
 
@@ -124,14 +125,14 @@ static void test_pause(bool warm)
 {
     pause_bed_wait(5 * MINUTE);
     hold(180 * MINUTE, DENEB_PRINT_STATE_PAUSED);
-    fake_send_ok(&svc, "RESUME<{}");
+    fake_send_ok("RESUME<{}");
     RUN_STEPS(60, fake_turn(STEP));
     DRIVE_VALUE(f.current[FAKE_NOZZLE], 210, RUN_STEPS(23 * 60, fake_turn(STEP)));
-    assert(svc.job_active && !svc.status.fault && !fake_sent(&f, "G1 X10 Y10"));
+    assert(svc.job_active && !svc.status.fault && !fake_sent("G1 X10 Y10"));
     if (warm) {
         f.current[FAKE_BED] = 110;
-        EXPECT_AFTER(STEP_WHILE(20, !fake_sent(&f, "G1 X10 Y10"), fake_turn(STEP)),
-                     fake_sent(&f, "G1 X10 Y10"));
+        EXPECT_AFTER(STEP_WHILE(20, !fake_sent("G1 X10 Y10"), fake_turn(STEP)),
+                     fake_sent("G1 X10 Y10"));
         stop();
         return;
     }
@@ -143,7 +144,7 @@ static void test_pause(bool warm)
 static void test_resume_dip(void)
 {
     pause_bed_wait(30 * MINUTE - 30 * STEP);
-    fake_send_ok(&svc, "RESUME<{}");
+    fake_send_ok("RESUME<{}");
     for (int i = 0; i < 80; ++i) {
         f.current[FAKE_BED] = i < 5 || (i >= 65 && i < 70) ? 108.5 : 110;
         EXPECT_AFTER(fake_turn(STEP), svc.job_active && !svc.abort_requested && !svc.status.fault);
@@ -159,7 +160,7 @@ FIXTURE_SEQUENCE(void resume_until_late(double reached, int turns), isfinite(rea
     pause_and_cool();
     /* The time of Resume decides when the readings come. */
     RUN_STEPS(turns, fake_turn(STEP / 4));
-    fake_send_ok(&svc, "RESUME<{}");
+    fake_send_ok("RESUME<{}");
     DRIVE_VALUE(f.current[FAKE_NOZZLE], reached, hold(10 * MINUTE - LAST * STEP, DENEB_PRINT_STATE_PREPARING)))
 
 FIXTURE_SEQUENCE(void test_resume_nozzle(double reached), isfinite(reached),
@@ -211,24 +212,19 @@ static void test_lost_file(void)
     replace_fixture_fd(open(".", O_RDONLY | O_DIRECTORY | O_CLOEXEC), svc.job_stream.fd);
     STEP_WHILE(20000, svc.status.state == DENEB_PRINT_STATE_PRINTING, fake_turn(50));
     EXPECT_RESULT(svc.status.state, DENEB_PRINT_STATE_ABORTING,
-                  fake_sent(&f, "G1 X50 Y20") && !fake_sent(&f, "G1 X100 Y20"));
+                  fake_sent("G1 X50 Y20") && !fake_sent("G1 X100 Y20"));
     expect_reason("job_unreadable", "storage", "job stream read failed");
 }
 
 int main(void)
 {
     char *dir = fixture_workdir("./heat");
-    test_cold_heater(FAKE_BED);
-    test_cold_heater(FAKE_NOZZLE);
-    test_slow_heaters();
-    test_job_targets();
-    test_pause(true);
-    test_pause(false);
+    CHECK_FD_INPUTS(test_cold_heater, int, FAKE_BED, FAKE_NOZZLE);
+    CHECK_FD_CASES(test_slow_heaters, test_job_targets);
+    CHECK_FD_INPUTS(test_pause, bool, true, false);
     test_resume_dip();
-    test_resume_nozzle(30);
-    test_resume_nozzle(208.5);
-    test_resume_last_reading(false);
-    test_resume_last_reading(true);
+    CHECK_FD_INPUTS(test_resume_nozzle, double, 30, 208.5);
+    CHECK_FD_INPUTS(test_resume_last_reading, bool, false, true);
     test_lost_file();
     return finish_workdir("..", dir, NULL);
 }

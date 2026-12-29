@@ -424,22 +424,21 @@ FIXTURE_ACTION(void fake_heat(fake_connect_t *f), f,
     for (int i = 0; i < 2; ++i)
         SAMPLE_WHEN(f->target[i] > 0 && !f->stopped, f->current[i], f->target[i]))
 
-FIXTURE_READING(size_t fake_find(const fake_connect_t *f, size_t from, const char *command),
-    while (from < f->count && strcmp(f->log[from], command))
-        ++from,
-    from)
+/* A single service and peer own the link for each scenario. Never replace
+ * a running pair, even when a simulated fault interrupted the last turn. */
+static fake_connect_t f = {.fd = -1};
+static deneb_print_service_t svc;
 
-FIXTURE_PROBE(bool fake_sent(const fake_connect_t *f, const char *command),
-    fake_find(f, 0, command) < f->count)
+FIXTURE_PROBE(bool fake_link_open(void), f.fd >= 0 && f.fd != svc.serial.fd)
 
-FIXTURE_ACTION(void fake_send_ok(deneb_print_service_t *svc, const char *frame), svc && frame,
-    assert(!send_ipc_frame(svc, frame)))
+FIXTURE_ACTION(void fake_send_ok(const char *frame), fake_link_open() && frame,
+    assert(!send_ipc_frame(&svc, frame)))
 
 /* Use the same payload and transition code that the touchscreen reads. */
-FIXTURE_SEQUENCE(void fake_observe(const deneb_print_service_t *svc, deneb_backend_status_state_t *state,
-                         deneb_status_transition_t *change), svc && state,
+FIXTURE_SEQUENCE(void fake_observe(deneb_backend_status_state_t *state, deneb_status_transition_t *change),
+    fake_link_open() && state,
     deneb_backend_status_state_t before = *state,
-    FIXTURE_OUTPUT(char frame[2048], STATUS_PAYLOAD(&svc->status, frame) > 0);
+    FIXTURE_OUTPUT(char frame[2048], STATUS_PAYLOAD(&svc.status, frame) > 0);
     assert(!deneb_status_state_apply_json(state, &before, frame, NULL, 0, NULL, 1));
     EXPECT_WHEN(change, !deneb_status_state_transition_from_pair(change, &before, state)))
 
@@ -452,10 +451,15 @@ FIXTURE_SEQUENCE(void fake_settings(const char *older), older,
                older, !strcmp(older, FAKE_UNREADABLE)),
     assert(!chmod("uci", 0700)))
 
-/* A single service and peer own the link for each scenario. Never replace
- * a running pair, even when a simulated fault interrupted the last turn. */
-static fake_connect_t f = {.fd = -1};
-static deneb_print_service_t svc;
+FIXTURE_MEASUREMENT(size_t fake_find(size_t from, const char *command),
+    assert(command && from <= f.count && f.count <= sizeof(f.log) / sizeof(*f.log)),
+    while (from < f.count && strcmp(f.log[from], command))
+        ++from,
+    from)
+
+FIXTURE_PROBE(bool fake_sent(const char *command), fake_find(0, command) < f.count)
+
+FIXTURE_PROBE(inline bool fake_heaters_off(void), !f.target[FAKE_NOZZLE] && !f.target[FAKE_BED])
 
 FIXTURE_READING(inline const char *fake_last(void),
     assert(f.count && f.count <= sizeof(f.log) / sizeof(*f.log)),
@@ -474,8 +478,6 @@ FIXTURE_READING(inline const char *material_frame(char frame[static 176], const 
     FIXTURE_OUTPUT(char payload[160], !deneb_material_payload(TEXT_BUFFER(payload), action, target, previous,
                                                             deneb_manual_request_now())),
     checked_text(frame, 176, "MACRO<%s", payload))
-
-FIXTURE_PROBE(bool fake_link_open(void), f.fd >= 0 && f.fd != svc.serial.fd)
 
 /* A restart or a broken wire can interrupt a turn between the service
  * polls and the controller reading the next packet. */
@@ -510,6 +512,19 @@ static void stop_at_fault(void);
 static void fail(const char *file, int line, const char *what);
 #define CHECK(condition) do { if (!(condition)) fail(__FILE__, __LINE__, #condition); } while (0)
 
+static fake_log_t expected; /* every command of the work without any trouble */
+static size_t expected_count;
+
+/* Each run starts with zeroed rows, written once in packet order. */
+FIXTURE_PROBE(bool same_prefix(size_t count),
+    count <= expected_count && count <= f.count && !memcmp(expected, f.log, count * sizeof(*expected)))
+
+FIXTURE_PROBE(bool same_work(void), f.count == expected_count && same_prefix(f.count))
+
+#define PREHEAT "M190 S60\nM109 S210\n"
+#define APPROACH "G0 X20 Y20 Z0.3 F9000\n"
+#define WORK_OPENING PREHEAT "M82\nG92 E0\n" APPROACH "G1 X40 Y20 E1 F1500\nG1 X40 Y40 E2\nG1 X20 Y40 E3\n"
+
 /* Keep the installed job for every replay and for failure reports. */
 FIXTURE_SEQUENCE(void install_job(const char *text), text && *text,
     put(FAKE_WORK_FILE, text),
@@ -523,7 +538,7 @@ FIXTURE_SEQUENCE(void print(void), fake_link_open(),
 
 FIXTURE_SEQUENCE(void print_to_move(void), fake_link_open(),
     start_print(),
-    UNTIL(fake_sent(&f, "G1 X40 Y40 E2")))
+    UNTIL(fake_sent("G1 X40 Y40 E2")))
 
 static void pause_at_move(bool stop_before_park)
 {
@@ -538,7 +553,7 @@ FIXTURE_SEQUENCE(void resume_print(void), fake_link_open(),
     UNTIL(svc.status.state == DENEB_PRINT_STATE_COMPLETE))
 #endif
 
-#ifdef FAKE_EMPTY_QUEUE
+#if defined(FAKE_EMPTY_QUEUE) || defined(FAKE_WORK_FILE)
 /* No pending job can interfere with CHECK_COLD in these scenarios. */
 WRAP_RESPONSE(deneb_pending_job_file_state_t, deneb_pending_job_file_state_default,
               (void), DENEB_PENDING_JOB_ABSENT)

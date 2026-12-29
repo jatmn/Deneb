@@ -501,10 +501,8 @@ int main(void)
     FIXTURE_LINE(dir, 256, "%s/deneb-df-response.XXXXXX", tmp ? tmp : "/tmp");
     assert(mkdtemp(dir) && chdir(dir) == 0);
     assert(setenv("PATH", "/nonexistent", 1) == 0); /* Use built-in UCI/IP fallbacks. */
-    test_job_filename();
-    test_local_http();
-    test_coalesced_reply(false);
-    test_coalesced_reply(true);
+    CHECK_FD_CASES(test_job_filename, test_local_http);
+    CHECK_FD_INPUTS(test_coalesced_reply, bool, false, true);
     test_status_and_plate_removal();
 #ifdef DENEB_IMAGE_STORAGE
     test_transfer_lifetime();

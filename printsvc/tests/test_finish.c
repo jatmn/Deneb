@@ -18,15 +18,15 @@ FIXTURE_SEQUENCE(void finish_turn(void), fake_link_open(),
     fake_heat(&f))
 
 FIXTURE_MEASUREMENT(size_t print_job(const char *last),
-    fake_send_ok(&svc, fixture_text(128, "JOB<{\"file\":\"%s\"}", path)),
+    fake_send_ok(fixture_text(128, "JOB<{\"file\":\"%s\"}", path)),
     size_t from = f.count;
     STEP_WHILE(400, svc.status.state != DENEB_PRINT_STATE_COMPLETE, {
         finish_turn();
-        SAMPLE_WHEN(fake_find(&f, from, "M84") < f.count, f.hide_position, false); /* Complete needs it */
+        SAMPLE_WHEN(fake_find(from, "M84") < f.count, f.hide_position, false); /* Complete needs it */
         assert(svc.status.state != DENEB_PRINT_STATE_ERROR);
     });
     assert(svc.status.state == DENEB_PRINT_STATE_COMPLETE);
-    FIXTURE_RESULT(size_t end, fake_find(&f, from, last), end < f.count),
+    FIXTURE_RESULT(size_t end, fake_find(from, last), end < f.count),
     end + 1)
 
 /* Finish one job and follow each step. */
@@ -37,7 +37,7 @@ static void check_job(const finish_case_t *c)
                c->nozzle ? c->nozzle : 210, c->relative_e ? "M83" : "M82", last, c->after ? c->after : "");
     f.hide_position = c->hide_position;
     double fed = f.fed;
-    size_t i = fake_find(&f, print_job(last), "M400");
+    size_t i = fake_find(print_job(last), "M400");
     /* The next job starts with the filament where this one left it, with or
      * without a prime of its own, and nothing ran past the end of an axis. */
     assert(fabs(f.fed - fed - 1.5) < 0.001);
@@ -53,7 +53,7 @@ static void check_job(const finish_case_t *c)
      * both heaters go off before anything else moves. */
     assert(!strcmp(f.log[i + 1], "M104 S0") && !strcmp(f.log[i + 2], "M140 S0"));
     /* Then the filament comes back while the head moves aside. */
-    size_t home = fake_find(&f, i, "G28 X Y"), pull = i + 3;
+    size_t home = fake_find(i, "G28 X Y"), pull = i + 3;
     assert(home < f.count);
     while (pull < home && !strstr(f.log[pull], " E-"))
         fake_run(&head, f.log[pull++], TEXT_BUFFER(none));
@@ -76,8 +76,8 @@ static void check_job(const finish_case_t *c)
     }
     /* The file's last speed never sets the pace of the way out. */
     assert(head.seconds < 1);
-    EXPECT_FLAG(fake_find(&f, home, "G28 Z") < f.count, true, !strcmp(fake_last(), "M84") && !f.relative);
-    assert(!f.target[0] && !f.target[1]);
+    EXPECT_FLAG(fake_find(home, "G28 Z") < f.count, true, !strcmp(fake_last(), "M84") && !f.relative);
+    assert(fake_heaters_off());
 }
 
 /* The next job homes, so what the last one did to the origin is gone. */
@@ -90,7 +90,7 @@ static void check_next_job(void)
     SAMPLE_FIELDS(f, flow, -50, speed, 100);
     size_t start = f.count;
     check_job(&(finish_case_t){.x = 223, .y = 105});
-    assert(!f.speed && fake_find(&f, start, "M220 S100") < fake_find(&f, start, "G28 X Y Z"));
+    assert(!f.speed && fake_find(start, "M220 S100") < fake_find(start, "G28 X Y Z"));
 }
 
 /* Stop at any moment of the end leaves the filament where the job left it. */
@@ -107,10 +107,10 @@ static void check_stop(double nozzle, double cut, double flow)
         if (!complete) {
             size_t stop = f.count;
             f.cut = svc.finish_cleanup_pending == DENEB_FINISH_MOVE ? cut : 0;
-            pulled |= fake_find(&f, 0, "G1 X10 Y10 E-6.5 F9000") < stop;
+            pulled |= fake_find(0, "G1 X10 Y10 E-6.5 F9000") < stop;
             CHECK_THEN(!send_ipc_frame(&svc, "ABORT<{}"), STEP_WHILE(100, svc.abort_cleanup_pending, fake_turn(50)));
             assert(svc.status.state == DENEB_PRINT_STATE_IDLE && !svc.status.fault);
-            assert(fake_find(&f, stop, "M401") < f.count);
+            assert(fake_find(stop, "M401") < f.count);
             assert(!strcmp(fake_last(), "M84") && !f.relative && !f.relative_e);
         }
         EXPECT_FLAG(fabs(f.fed - 1500) < 0.001, true, !complete || !f.flow); /* the next job starts with all of it */
