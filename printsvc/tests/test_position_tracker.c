@@ -114,11 +114,9 @@ static void model_move(const char *line)
         if (!named[i])
             continue;
         to[i] = value + (moves_relative(i) ? to[i] : 0);
-        if (i < E && (!mode_known(i) || (!moves_relative(i) && !m.given[i])))
-            known = false;
+        SAMPLE_WHEN(i < E && (!mode_known(i) || (!moves_relative(i) && !m.given[i])), known, false);
     }
-    if (word(line, 'F', &value) && value > 0)
-        m.has_feedrate = true;
+    SAMPLE_WHEN(word(line, 'F', &value) && value > 0, m.has_feedrate, true);
     unsigned count = arc ? arc_lines(line, m.at, to) : 1;
     bool near = arc && (close_call(line, m.at, to, &close_lines) || !known);
     seen.skipped += !count;
@@ -160,8 +158,7 @@ static void model_move(const char *line)
 static void model_accept(void)
 {
     for (int i = X; i <= Z; i++)
-        if (m.planned[i] != m.at[i] || m.near[i])
-            m.sound[i] = false;
+        SAMPLE_WHEN(m.planned[i] != m.at[i] || m.near[i], m.sound[i], false);
     memcpy(m.planned, m.at, sizeof(m.planned));
     memset(m.near, 0, sizeof(m.near));
 }
@@ -196,8 +193,7 @@ static void model_set_position(const char *line)
         if (i == E) {
             SAMPLE_FIELDS(m, planned[E], value, near[E], false);
         } else {
-            if (!m.given[i])
-                m.sound[i] = false;
+            SAMPLE_WHEN(!m.given[i], m.sound[i], false);
             model_accept();
         }
         m.given[i] = true;
@@ -225,8 +221,7 @@ static void model_home_offset(const char *line)
         if (!word(line, "XYZ"[i], &m.offset[i]))
             continue;
         m.told[i] = true;
-        if (m.offset[i] != 0)
-            m.sound[i] = false; /* the tracker does not wait for the G28 */
+        SAMPLE_WHEN(m.offset[i] != 0, m.sound[i], false); /* the tracker does not wait for the G28 */
         seen.cleared += before != 0 && m.offset[i] == 0;
     }
 }

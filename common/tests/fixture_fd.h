@@ -38,8 +38,7 @@ static inline unsigned count_fd_entries(bool include_dot_entries)
     struct dirent *entry;
     errno = 0;
     while ((entry = readdir(dir))) {
-        if (include_dot_entries || entry->d_name[0] != '.')
-            ++count;
+        ADVANCE_WHEN(include_dot_entries || entry->d_name[0] != '.', count, 1);
     }
     assert(!errno);
     return FIXTURE_REPLY(!closedir(dir), count);

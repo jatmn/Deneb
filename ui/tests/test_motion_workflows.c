@@ -216,8 +216,7 @@ static void test_level_restart(void)
             WITH_OVERRIDE(observed.connected, false, true, level_update());
         } else if (attempt == 6 || attempt == 7) {
             observed.manual_state = DENEB_MANUAL_CANCELLED;
-            if (attempt == 7)
-                ++observed.manual_id;
+            ADVANCE_WHEN(attempt == 7, observed.manual_id, 1);
             level_update();
             assert(!strcmp(level_status_text(), attempt == 6 ? "level.cancelled" : "level.failed"));
         } else if (attempt == 4) {
@@ -363,8 +362,7 @@ static void test_material_heat(void)
     material_start(false);
     deneb_material_workflow_edit_target(&workflow_state, 190);
     expected_material = "heat";
-    material_actions = 0;
-    workflow_load_cb(NULL); /* residual heat with no accepted target */
+    DRIVE_VALUE(material_actions, 0, workflow_load_cb(NULL)); /* residual heat with no accepted target */
     WITH_OVERRIDE(observed.is_printing, true, false, workflow_set_temp_cb(NULL));
     WITH_OVERRIDE(observed.is_paused, true, false, workflow_set_temp_cb(NULL));
     assert(!material_actions);
@@ -468,8 +466,7 @@ static void test_material_heat_off(void)
         assert(!strcmp(shown_status, stage ? "material.old_hotter" : "material.choose_first"));
         /* No load was confirmed, so the old material still counts. */
         assert(nozzle_holds_other == (stage != HEATING) && !material_loads);
-        material_actions = 0;
-        workflow_stop_cb(NULL);
+        DRIVE_VALUE(material_actions, 0, workflow_stop_cb(NULL));
         EXPECT_MOTION(workflow_load_cb(NULL), !material_actions && workflow_state.target_temp_c == 190);
     }
     observed.heat_off_id = 0;

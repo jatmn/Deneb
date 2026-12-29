@@ -178,8 +178,7 @@ int deneb_settings_confirm_load(void)
     if (!*nozzle_guid)
         return 0;
     ++nozzle_saves;
-    if (!nozzle_save_result)
-        *nozzle_guid = '\0';
+    SAMPLE_WHEN(!nozzle_save_result, *nozzle_guid, '\0');
     return nozzle_save_result;
 }
 
@@ -1199,8 +1198,7 @@ static void check_material_change(void)
     EXPECT_TAP(locale_get("material.done"), nozzle_saves == 2 && active_label("settings.save_failed"));
     expect_proposal(250);
     EXPECT_SCREEN_WITH(nozzle_save_result, 0, click_key("material.done"), nozzle_saves == 3 && !*nozzle_guid);
-    assert(active_label("material.loaded"));
-    assert(lv_obj_is_disabled(active_button("material.load_short")));
+    EXPECT_FLAG(active_label("material.loaded"), true, lv_obj_is_disabled(active_button("material.load_short")));
     EXPECT_AFTER(expect_proposal(210), material_requests == 17);
 
     /* Nothing else was selected before this load. Done during it only says

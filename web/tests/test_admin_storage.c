@@ -67,8 +67,7 @@ static void inspect(const char *selection, int expected)
     http_request_t req = { .method = "POST", .image_https = 1, .content_type = "text/plain" };
     req.body_len = snprintf(req.body, sizeof(req.body), "%s", selection);
     FIXTURE_INIT(http_response_t, resp, api_http_response_init);
-    acquisitions = 0;
-    EXPECT_AFTER(api_admin_inspect(&req, &resp), resp.admin_action == ADMIN_INSPECT && !acquisitions);
+    EXPECT_INPUT(acquisitions, 0, api_admin_inspect(&req, &resp), resp.admin_action == ADMIN_INSPECT && !acquisitions);
     EXPECT_AFTER(stored_files(&resp), acquisitions == 1 && volume < 0 && resp.status_code == expected);
     CHECK_THEN(resp.body && !!strstr(resp.body, "nozzle_mm") == (expected == 200), free(resp.body));
 }

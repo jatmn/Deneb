@@ -440,8 +440,7 @@ static void check_queued_upload(void)
     DRIVE_TEXT(other.path, "other.gcode", dispatch_upload(&other, start.attempt, "invalid or expired queue start"));
     DRIVE_VALUE(fail_start, 1, dispatch_upload(&upload, start.attempt, "cannot start print file check"));
     assert(published_start_allowed(&svc.status));
-    fail_start = 0;
-    dispatch_upload(&upload, start.attempt, "invalid or expired queue start");
+    DRIVE_VALUE(fail_start, 0, dispatch_upload(&upload, start.attempt, "invalid or expired queue start"));
     EXPECT_AFTER(deneb_pending_job_file_release_claim(fd, &start), !close(fd));
     EXPECT_AFTER(deneb_print_service_poll_job(&svc), deneb_pending_job_file_has_conflict_default());
     fd = deneb_pending_job_file_lock(DENEB_PENDING_JOB_PATH);

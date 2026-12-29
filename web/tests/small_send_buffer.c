@@ -163,8 +163,7 @@ WRAP_HOST_CALL(const printer_state_t *, backend_zmq_get_state, void)
     if (!access("queued-interruption", F_OK))
         interrupted.notice_sample_ms = 1;
     else SAMPLE_WHEN(!access("next-interruption", F_OK), interrupted.notice_sample_ms, INT64_MAX);
-    if (interrupted.notice_sample_ms)
-        ++interrupted.last_update_ms;
+    ADVANCE_WHEN(interrupted.notice_sample_ms, interrupted.last_update_ms, 1);
     return &interrupted;
 }
 

@@ -226,8 +226,7 @@ static void check_exclusions(void)
     /* A changed or unaccepted card has no token. */
     DRIVE_VALUE(card_state, DENEB_SD_CHANGED, open_reset(0));
     send_click(dialog.cancel);
-    card_state = DENEB_SD_READY;
-    assert_untouched();
+    DRIVE_VALUE(card_state, DENEB_SD_READY, assert_untouched());
 }
 
 /* Each read-only precondition: refused at the prompt, and refused at

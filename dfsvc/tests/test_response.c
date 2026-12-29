@@ -421,8 +421,7 @@ static void test_firmware_action(void)
             "\"payload\":{\"cluster_printer_id\":\"fixture\",\"action_id\":\"" JOB_UUID "\","
             "\"action\":\"update_firmware\",\"action_details\":{\"type\":\"update_firmware\","
             "\"value\":{\"schedule_update\":%s}}}}", i ? "true" : "false");
-        capture_size = 0;
-        handle_printer_action_request(pub, &ws, request);
+        DRIVE_VALUE(capture_size, 0, handle_printer_action_request(pub, &ws, request));
         bool forwarded = stock && i < 2;
         const char *response = check_action_status(forwarded);
         EXPECT_FRAGMENTS(response, "\"type\":\"printer_action_response\"", "\"action_id\":\"" JOB_UUID "\"",
@@ -508,8 +507,7 @@ static void test_printer_rename(void)
         assert(!setenv("FAIL_COMMIT", i == 1 ? "system" : "", 1));
         fail_hostname = i == 2;
         strcpy(running_name, "Before");
-        capture_size = 0;
-        handle_printer_action_request(NULL, &ws, request);
+        DRIVE_VALUE(capture_size, 0, handle_printer_action_request(NULL, &ws, request));
         EXPECT_AFTER(check_action_status(i == 0), !strcmp(running_name, i == 0 ? EXPECTED_NAME : "Before"));
         for (int j = 0; j < 3; ++j) {
             EXPECT_AFTER(EXPECT_FILE_TEXT(packages[j], 8, i == 0 ? "new\n" : "old\n"), !unlink(packages[j]));

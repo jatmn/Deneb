@@ -1173,8 +1173,7 @@ static int fixture_SYS_statx(int fd, const char *path, int flags, unsigned mask,
     if (detach_case == NEW_LOG_MOUNT && unmounts == 2) {
         /* Only deneb-logs has been bind-mounted from the same filesystem. */
         FIXTURE_OUTPUT(struct stat folder, !stat(SD_DATA "/deneb-logs", &folder));
-        if (data.st_ino == folder.st_ino)
-            ++mount_id;
+        ADVANCE_WHEN(data.st_ino == folder.st_ino, mount_id, 1);
     }
     *(format_statx_t *)result = (format_statx_t){.stx_mask = mask, .stx_mnt_id = mount_id};
     return 0;
@@ -1189,8 +1188,7 @@ static int fixture_unmount(const char *path, int flags)
         return 0;
     }
     assert(unmounts == 2 && !strcmp(path, SD_DATA));
-    if (detach_case == NEW_MOUNT)
-        ++data_mount; /* same device and root inode, different mount */
+    ADVANCE_WHEN(detach_case == NEW_MOUNT, data_mount, 1); /* same device and root inode, different mount */
     if (detach_case == NEW_CARD)
         put(SD_SYS "/diskseq", "13");
     if (detach_case == OCCUPIED)

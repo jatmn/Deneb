@@ -245,8 +245,7 @@ static void history_tests(const deneb_print_history_entry_t *entry)
 
     change = LOSE_AFTER_RENAME;
     assert(deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, entry) == DENEB_HISTORY_UNCERTAIN);
-    removed = false;
-    EXPECT_AFTER(READ_HISTORY(out), strstr(out, entry->name));
+    EXPECT_INPUT(removed, false, READ_HISTORY(out), strstr(out, entry->name));
     EXPECT_RESULT(link(HISTORY, "alias"), 0, deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, entry) < 0);
     assert(!unlink("alias") && !readers);
     stat_error = true;
@@ -264,8 +263,7 @@ static void history_tests(const deneb_print_history_entry_t *entry)
     AFTER_OK(unlink(HISTORY), put_text(HISTORY, "wx", "malformed"));
     int both = DENEB_HISTORY_BLOCKED | DENEB_HISTORY_UNAVAILABLE;
     assert(READ_HISTORY(out) == both);
-    assert(!truncate(HISTORY, DENEB_PRINT_HISTORY_MAX_BYTES + 1));
-    assert(READ_HISTORY(out) == both);
+    EXPECT_FLAG(truncate(HISTORY, DENEB_PRINT_HISTORY_MAX_BYTES + 1), false, READ_HISTORY(out) == both);
     EXPECT_AFTER(history_slots(CORRUPT, "", false), READ_HISTORY(out) == DENEB_HISTORY_UNAVAILABLE);
 }
 

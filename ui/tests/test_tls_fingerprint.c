@@ -45,8 +45,7 @@ WRAP_HOST_CALL(int, close, int fd)
         closed_seen = true;
         closed_wiped = true;
         for (size_t i = 0; i < watched_len; i++)
-            if (watched_buf[i])
-                closed_wiped = false;
+            SAMPLE_WHEN(watched_buf[i], closed_wiped, false);
     }
     return __real_close(fd);
 }
@@ -105,8 +104,7 @@ static void check_fixture(const char *pem, const char *openssl, uint8_t digest[3
     char joined[TLS_FINGERPRINT_TEXT_SIZE];
     strcpy(joined, text);
     for (char *p = joined; *p; p++)
-        if (*p == '\n')
-            *p = ':';
+        SAMPLE_WHEN(*p == '\n', *p, ':');
     assert(strcmp(joined, openssl) == 0);
 
     char *dir = fixture_dir("./tls-openssl");

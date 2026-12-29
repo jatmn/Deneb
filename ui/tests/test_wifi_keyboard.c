@@ -93,8 +93,7 @@ int main(void)
             const char *label = lv_label_get_text(lv_obj_get_child(button, 0));
             if (strlen(label) != 1) continue;
             EXPECT_AFTER(lv_obj_send_event(button, LV_EVENT_CLICKED, NULL), label_reads(field, label));
-            typed[(unsigned char)*label] = true;
-            tap(panel, LV_SYMBOL_BACKSPACE);
+            DRIVE_VALUE(typed[(unsigned char)*label], true, tap(panel, LV_SYMBOL_BACKSPACE));
         }
     }
     for (unsigned i = 32; i < 127; ++i) assert(typed[i]);

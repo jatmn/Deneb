@@ -130,12 +130,10 @@ static bool fixture_upgrade_header_is_text(const char *header, size_t length)
 
 static int fixture_ssl_read(mbedtls_ssl_context *ssl, unsigned char *buf, size_t len)
 {
-    if (count_upgrade_reads)
-        ++upgrade_reads;
+    ADVANCE_WHEN(count_upgrade_reads, upgrade_reads, 1);
     if (!first_retry) {
         int n = mbedtls_ssl_read(ssl, buf, len);
-        if (session_ms && n > 0)
-            session_ms += READ_MS;
+        ADVANCE_WHEN(session_ms && n > 0, session_ms, READ_MS);
         return n;
     }
     switch (++retry_reads) {
@@ -342,8 +340,7 @@ static void check_confirmation(ws_client_t *client, unsigned budget_ms)
             !read_and_handle_ws_message(pub, client, &state, TEXT_BUFFER(pin), &status, &last_rx, &want, false));
         assert(state == DF_STATE_RECONNECTING && last_rx == 1000 && !status);
     }
-    if (budget_ms < DF_WS_PING_TIMEOUT_MS)
-        session_ms = last_rx + DF_WS_PING_TIMEOUT_MS - budget_ms;
+    SAMPLE_WHEN(budget_ms < DF_WS_PING_TIMEOUT_MS, session_ms, last_rx + DF_WS_PING_TIMEOUT_MS - budget_ms);
     int rc = read_and_handle_ws_message(pub, client, &state, TEXT_BUFFER(pin),
                                         &status, &last_rx, &want, false);
     if (budget_ms < DF_WS_PING_TIMEOUT_MS) {

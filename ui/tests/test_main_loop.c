@@ -264,8 +264,7 @@ void backend_poll(void)
         return;
     }
     CHECK_THEN(status_polls == 0 || now_ms - last_status_ms >= 50, last_status_ms = now_ms);
-    if (status_polls++ == 0)
-        now_ms += first_poll_cost_ms;
+    ADVANCE_WHEN(status_polls++ == 0, now_ms, first_poll_cost_ms);
 }
 
 STUB_RESPONSE(const char *, screen_mgr_current_name, (void),
@@ -393,13 +392,11 @@ int main(void)
     /* The Stop question closes once its job is over, before a fault page
      * can cover it. The fault then opens at once. */
     page = "stop.title";
-    fault_open = true;
-    reset_fixture(4000, 50, LV_NO_TIMER_READY, 0);
+    DRIVE_VALUE(fault_open, true, reset_fixture(4000, 50, LV_NO_TIMER_READY, 0));
     EXPECT_LOOP(stop_checks == 1 && !page && fault_checks == 1 && !notice_checks);
     /* So does the mismatch page after an answer from another client. */
     page = "print_conflict.title";
-    answered_checks = 0;
-    reset_fixture(4000, 50, LV_NO_TIMER_READY, 0);
+    DRIVE_VALUE(answered_checks, 0, reset_fixture(4000, 50, LV_NO_TIMER_READY, 0));
     EXPECT_LOOP(answered_checks == 1 && !page && fault_checks == 1 && !notice_checks);
     fault_open = false;
 
@@ -408,8 +405,7 @@ int main(void)
     /* Only a working status screen with a prompt service reply may chime.
      * The touch event ends each run, even if the backend never connects. */
     panel.connected = true;
-    startup_sound = true;
-    reset_fixture(5000, 50, LV_NO_TIMER_READY, 0);
+    DRIVE_VALUE(startup_sound, true, reset_fixture(5000, 50, LV_NO_TIMER_READY, 0));
     EXPECT_LOOP(!startup_sound && !chimes); /* No touch device. */
     test_touch_fd = pfd[0];
     for (int i = 0; i < 5; ++i) {
@@ -476,8 +472,7 @@ int main(void)
         statm = values[i];
         reset_fixture(start + (2 + i) * 60000, 1, 1, 0);
         EXPECT_LOOP(samples == i + 3);
-        assert(i != 2 || logged("RSS grew 1024 KiB to 5120 KiB"));
-        assert(logged(NULL));
+        EXPECT_FLAG(i != 2 || logged("RSS grew 1024 KiB to 5120 KiB"), true, logged(NULL));
     }
 
     /* A stalled logger: its queue is full and nobody reads it. Both

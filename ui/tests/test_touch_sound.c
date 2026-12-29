@@ -239,8 +239,7 @@ int main(void)
     /* Stop during the first pulse. The line must go low and be released. */
     pause_worker = false;
     pause_on_high = true;
-    highs = 0;
-    touch_sound_start();
+    DRIVE_VALUE(highs, 0, touch_sound_start());
     EXPECT_AFTER(touch_sound_submit(SOUND_STARTUP), !sem_wait(&entered));
     DRIVE_ATOMIC(&stopping, 1, sem_post(&resume));
     EXPECT_AFTER(touch_sound_stop(), !running && !high && highs == 1 && closed == 7 && releases == closed);

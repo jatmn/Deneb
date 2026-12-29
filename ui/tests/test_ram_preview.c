@@ -201,8 +201,7 @@ static atomic_bool clock_set = true, time_arrives;
 bool deneb_web_pages_set(bool enabled)
 {
     assert(enabled);
-    if (time_arrives)
-        clock_set = true;
+    SAMPLE_WHEN(time_arrives, clock_set, true);
     return false;
 }
 bool deneb_clock_is_set(void) { return clock_set; }
@@ -892,8 +891,7 @@ static void check_usb_review(void)
      * then gets an answer. The list does not keep its rows as if nothing
      * had happened: it says why, and reads the drive again by itself. */
     EXPECT_SCREEN(INPUT_STEP(lose_once, true, screen_review.refresh()), !lose_once && showing("menu.print"));
-    assert(!page_text("test.gcode") && retry_listing && !scanning);
-    assert(page_message("update.incomplete"));
+    EXPECT_FLAG(!page_text("test.gcode") && retry_listing && !scanning, true, page_message("update.incomplete"));
     EXPECT_SCREEN(screen_print.refresh(), scanning && !page_message("update.incomplete"));
     EXPECT_SCREEN(finish_scan(), has_text(list, "test.gcode") && !page_message("update.incomplete"));
     EXPECT_SCREEN(select_for_review(list, 0, review, false), showing("print.review"));

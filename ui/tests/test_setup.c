@@ -330,8 +330,7 @@ static void check_setup_reformat(bool swap)
     assert(label_reads(lv_obj_get_child(format, 0), locale_get("admin.format")));
     assert(lv_obj_get_width(lv_obj_get_child(format, 0)) <= lv_obj_get_width(format));
     assert(lv_obj_get_x2(format) < lv_obj_get_x(use));
-    if (swap)
-        ++inserted;
+    ADVANCE_WHEN(swap, inserted, 1);
     EXPECT_CLICK(format, deneb_setup_active() && !setup_complete() && screen_mgr_depth() == 1);
     assert(showing("admin.format") && !prompt_allowed("admin.format"));
     STEP_WHILE(2000, dialog.awaiting_offer, poll_screen_worker(refresh));
@@ -362,8 +361,7 @@ static light_page_t open_light(void)
 static void choose_light(bool success)
 {
     light_page_t page = open_light();
-    light_calls = 0;
-    lv_slider_set_value(page.slider, 63, LV_ANIM_OFF);
+    DRIVE_VALUE(light_calls, 0, lv_slider_set_value(page.slider, 63, LV_ANIM_OFF));
     lv_obj_send_event(page.slider, LV_EVENT_VALUE_CHANGED, NULL);
     EXPECT_CLICK(page.on, light_calls == (success ? 1u : 2u));
     assert(!strcmp(light_command[0], "M142 w161")); /* 63% of 255, rounded */
@@ -453,8 +451,7 @@ static void test_light_recovery(void)
 {
     FIXTURE_RESULT(light_page_t page, open_light(), lv_slider_get_value(page.slider) == 63);
     create_flag("fail-commit");
-    light_calls = 0;
-    lv_slider_set_value(page.slider, 40, LV_ANIM_OFF);
+    DRIVE_VALUE(light_calls, 0, lv_slider_set_value(page.slider, 40, LV_ANIM_OFF));
     lv_obj_send_event(page.slider, LV_EVENT_VALUE_CHANGED, NULL);
     lv_obj_send_event(page.slider, LV_EVENT_RELEASED, NULL);
     assert(light_calls == 2 && !strcmp(light_command[0], "M142 w102"));

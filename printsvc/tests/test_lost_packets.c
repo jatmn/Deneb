@@ -66,8 +66,7 @@ static void turn(void)
     if (fake_now_ms < until)
         snprintf(waited, sizeof(waited), "%s", oldest ? oldest->command : "");
     fake_turn(&f, &svc, fake_now_ms + 1000 < until ? 250 : step);
-    if (fake_now_ms < f.down_until)
-        unheard += f.packets - packets;
+    ADVANCE_WHEN(fake_now_ms < f.down_until, unheard, f.packets - packets);
     SAMPLE_WHEN(deneb_flow_inflight(&svc.flow) > most, most, deneb_flow_inflight(&svc.flow));
 }
 
@@ -721,8 +720,7 @@ static void test_damaged_refusal_of_copy(void)
             start();
             UNTIL(!deneb_flow_inflight(&svc.flow));
         } else {
-            first = 0;
-            begin();
+            DRIVE_VALUE(first, 0, begin());
         }
         SAMPLE_FIELDS(f, busy_until, fake_now_ms + (idle ? 150000 : 400), bent, 1);
         while (f.busy_until || f.bent)

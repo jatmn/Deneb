@@ -79,6 +79,13 @@ static inline double fixture_sample(void)
     event; \
 } while (0)
 
+/* Keep the overflow check on conditional packet counts and clock steps.
+ * Only evaluate the destination and delta on the matching event. */
+#define ADVANCE_WHEN(condition, field, amount) do { \
+    if (condition) \
+        ADVANCE_THEN(field, amount, (void)0); \
+} while (0)
+
 /* Keep the event count exact even when the stored counter is narrow.
  * For single-writer fixtures only. Leave rollover scenarios explicit. */
 #define COUNT_EVENT(counter, action) ADVANCE_THEN(counter, 1, action)

@@ -40,8 +40,7 @@ uint64_t deneb_sd_format_offer(deneb_sd_layout_t *layout)
 int deneb_sd_format_lock(void)
 {
     /* A print admitted just before the lock: the check under it refuses. */
-    if (print_starts_at_lock)
-        printing = true;
+    SAMPLE_WHEN(print_starts_at_lock, printing, true);
     return deneb_background_action_exclusive(LOCK);
 }
 

@@ -86,8 +86,7 @@ int __wrap_deneb_sd_acquire_action(deneb_sd_lease_t *lease, bool enroll)
 bool __wrap_deneb_sd_lease_current(const deneb_sd_lease_t *lease)
 {
     assert(lease->volume >= 0 && acquired == released + 1);
-    if (++checks == stale_at)
-        ready = false;
+    SAMPLE_WHEN(++checks == stale_at, ready, false);
     return ready;
 }
 
@@ -489,10 +488,8 @@ static void queue_recovery(void)
     /* The writer can wake between the two rejected attempts. */
     unsigned rejected = 0;
     while (fgets(line, sizeof(line), report)) {
-        if (!strcmp(line, "deneb-printsvc: diagnostics queue rejected 1 send attempt\n"))
-            ++rejected;
-        if (!strcmp(line, "deneb-printsvc: diagnostics queue rejected 2 send attempts\n"))
-            rejected += 2;
+        ADVANCE_WHEN(!strcmp(line, "deneb-printsvc: diagnostics queue rejected 1 send attempt\n"), rejected, 1);
+        ADVANCE_WHEN(!strcmp(line, "deneb-printsvc: diagnostics queue rejected 2 send attempts\n"), rejected, 2);
     }
     assert(rejected == 2 && !ferror(report) && !fclose(report));
     CHECK_AND_UNLINK(CURRENT, contains(CURRENT, "event=command") && contains(CURRENT, "event=status"));

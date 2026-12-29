@@ -101,8 +101,7 @@ int main(void)
         page = home ? "app.name" : "menu.status";
         EXPECT_AFTER(status.nozzle_temp_cur = 50, advance(180000) == 0xffff);
         EXPECT_AFTER(status.nozzle_temp_cur = 23, advance(59750) == 0xffff);
-        assert(advance(250) == first);
-        assert(advance(60000) == second);
+        EXPECT_FLAG(advance(250) == first, true, advance(60000) == second);
         assert(advance(60000) == third);
         EXPECT_AFTER(status.bed_temp_cur = 50, advance(250) == 0xffff);
         status.bed_temp_cur = 23;

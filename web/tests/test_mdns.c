@@ -233,8 +233,7 @@ ssize_t __wrap_sendto(int fd, const void *data, size_t size, int flags,
     check_ttl(bytes, size, goodbye ? 0 : 120);
     const char *name = now >= 58000 && now < 62000 ? "\x19name=Renamed (Deneb UM2C)" :
                                                    "\x19name=Fixture (Deneb UM2C)";
-    assert(memmem(bytes, size, name, strlen(name)));
-    assert(memmem(bytes, size, "\x12machine=deneb_um2c", 19));
+    EXPECT_FLAG(memmem(bytes, size, name, strlen(name)), true, memmem(bytes, size, "\x12machine=deneb_um2c", 19));
     assert(memmem(bytes, size, "\x16" "firmware_version=4.0.0", 23));
     if (now % 1000 == 0) {
         memcpy(announced.data, data, size);

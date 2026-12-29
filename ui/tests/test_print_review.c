@@ -1403,8 +1403,7 @@ static void check_pages(const char *dir)
     select_during_pause();
     EXPECT_SCREEN(click_key("print.review"), showing("print.review"));
     assert(picture.data && count_images(lv_screen_active()) == 1);
-    assert(!shows_key("print.no_preview") && !shows_key("print_conflict.title"));
-    assert(shown("~1:05:05"));
+    EXPECT_FLAG(!shows_key("print.no_preview") && !shows_key("print_conflict.title"), true, shown("~1:05:05"));
     EXPECT_BUTTON("print.start", sent_jobs == 1 && showing("menu.print"));
     assert(!picture.data && preview_fd < 0);
     check_ended_start();

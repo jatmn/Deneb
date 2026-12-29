@@ -179,16 +179,13 @@ static void test_lifecycle(void)
                r.started_at == 1700000001 && !strcmp(r.source, "USB"));
 
         /* Small steps are not written. Five percent is. */
-        status.time_left = 990;
-        settle(&t, &status, 3000, 1700000002);
+        DRIVE_VALUE(status.time_left, 990, settle(&t, &status, 3000, 1700000002));
         EXPECT_RECORD(DENEB_PRINT_RECORD_ACTIVE, r, r.progress_tenths == 0);
-        status.time_left = 900;
-        settle(&t, &status, 4000, 1700000003);
+        DRIVE_VALUE(status.time_left, 900, settle(&t, &status, 4000, 1700000003));
         EXPECT_RECORD(DENEB_PRINT_RECORD_ACTIVE, r, r.progress_tenths == 100 && r.elapsed == 100 &&
                       r.time_total == 1000 && r.updated_at == 1700000003);
         /* A slow job is still saved after the interval. */
-        status.time_left = 899;
-        settle(&t, &status, 4000 + DENEB_PRINT_RECORD_SAVE_MS, 1700000400);
+        DRIVE_VALUE(status.time_left, 899, settle(&t, &status, 4000 + DENEB_PRINT_RECORD_SAVE_MS, 1700000400));
         EXPECT_RECORD(DENEB_PRINT_RECORD_ACTIVE, r, r.progress_tenths == 101);
 
         status.state = endings[i];
@@ -432,8 +429,7 @@ WRAP_HOST_CALL(int, nanosleep, const struct timespec *wait, struct timespec *lef
         return __real_nanosleep(wait, left);
     waited_ms += wait->tv_nsec / 1000000;
     if (waited_ms >= card_answers_ms) {
-        card_answers_ms = 0;
-        end_slow_card();
+        DRIVE_VALUE(card_answers_ms, 0, end_slow_card());
     }
     return 0;
 }
@@ -545,8 +541,7 @@ static void test_slow_recovery(void)
             CHECK_THEN(!rmdir(DENEB_HISTORY_NAME), settle(&t, &status, t.history_next_ms, 1700001020));
         }
         assert(!t.notice && !t.history_pending && !t.dismiss_pending);
-        assert(!exists(DENEB_PRINT_RECORD_INTERRUPTED));
-        assert(history_count("\"state\":\"interrupted\"") == 1);
+        EXPECT_FLAG(exists(DENEB_PRINT_RECORD_INTERRUPTED), false, history_count("\"state\":\"interrupted\"") == 1);
     }
 }
 
@@ -632,8 +627,7 @@ static void test_close(void)
             end_slow_card();
         else
             card_answers_ms = card == STUCK ? 1000000 : 3000;
-        waited_ms = 0;
-        EXPECT_AFTER(deneb_print_record_tracker_close(&t, &status, 3000, 1700000002), !t.pass);
+        EXPECT_INPUT(waited_ms, 0, deneb_print_record_tracker_close(&t, &status, 3000, 1700000002), !t.pass);
         assert(card == STUCK || !t.clear_pending);
         assert(card == STUCK || exists(DENEB_PRINT_RECORD_ACTIVE) == (card == RUNNING));
         /* A card that never answers holds up the end for a limited time. */
@@ -670,8 +664,7 @@ static void test_manual_heat_not_recorded(void)
     reset_dir();
     FIXTURE_INIT(deneb_print_record_tracker_t, t, tracker);
     FIXTURE_STATUS(status);
-    status.state = DENEB_PRINT_STATE_MANUAL_HEATING;
-    status.bed_t_set = 50.0f;
+    SAMPLE_FIELDS(status, state, DENEB_PRINT_STATE_MANUAL_HEATING, bed_t_set, 50.0f);
     EXPECT_AFTER(settle(&t, &status, 1000, 1700000000), !t.tracking && !exists(DENEB_PRINT_RECORD_ACTIVE));
 }
 

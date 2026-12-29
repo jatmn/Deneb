@@ -198,8 +198,7 @@ static void execute(const char *line, char *reply, size_t size)
                  c.bed, c.bed_target);
     } else if (!strcmp(line, "M114")) {
         bool shift = c.shift_position < 0 || (c.shift_position && c.received == c.shift_position);
-        if (c.shift_position < 0)
-            c.shift_position = 0;
+        SAMPLE_WHEN(c.shift_position < 0, c.shift_position, 0);
         if (c.garble_position && c.received == c.garble_position)
             snprintf(reply, size, "X:%.2f Y:abc\n", c.logical[X]);
         else
@@ -208,9 +207,7 @@ static void execute(const char *line, char *reply, size_t size)
                      c.planned[X], c.planned[Y], c.planned[Z]);
     } else if (!strcmp(line, "M84")) {
         c.released = true;
-    } else if (!strcmp(line, "M401")) {
-        c.stop_count++;
-    }
+    } else ADVANCE_WHEN(!strcmp(line, "M401"), c.stop_count, 1);
 }
 
 static void answer(char code, uint8_t sequence)
@@ -383,8 +380,7 @@ static void transition(int turn, bool allow_fault)
     c.nozzle = toward(c.nozzle, c.nozzle_target > 0 ? c.nozzle_target : 20, 10, 2);
     (void)deneb_print_service_poll_motion(&svc);
     assert(allow_fault || svc.status.state != DENEB_PRINT_STATE_ERROR);
-    if (svc.status.state == DENEB_PRINT_STATE_PRINTING)
-        c.paused = false;
+    SAMPLE_WHEN(svc.status.state == DENEB_PRINT_STATE_PRINTING, c.paused, false);
     (void)deneb_print_service_poll_job(&svc);
     controller_run();
 }
@@ -777,8 +773,7 @@ static void test_home_offset(void)
         if (jobs[i].manual)
             send_manual(jobs[i].manual);
         c.job_lines = 0;
-        *c.log = 0;
-        send_job("", job);
+        DRIVE_VALUE(*c.log, 0, send_job("", job));
         c.lose_line = jobs[i].lost;
         EXPECT_INPUT(svc.job_prepare_index, (size_t)jobs[i].without, print_lines(3), !c.lose_line);
         CHECK_THEN(jobs[i].without || !strncmp(c.log, prepare, strlen(prepare)), PAUSE_AND_WAIT());

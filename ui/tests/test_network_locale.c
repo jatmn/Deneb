@@ -87,8 +87,7 @@ WRAP_HOST_CALL(int, system, const char *command)
     }
     if (fail_network_restart && strstr(command, "/etc/init.d/network restart"))
         return 1;
-    if (!strcmp(command, "uci set " EXPECTED_ETH ".proto='static'"))
-        ethernet_static = true;
+    SAMPLE_WHEN(!strcmp(command, "uci set " EXPECTED_ETH ".proto='static'"), ethernet_static, true);
     put_format("uci-calls", "a", "%s\n", command);
     return fail_ntp_restart && strstr(command, "/etc/init.d/sysntpd restart");
 }
@@ -190,8 +189,7 @@ static void expect_rename(const char *name, const char *interface)
         "3|commit|ultimaker\n", "3|commit|system\n", "3|commit|network\n",
         "/etc/init.d/network restart", NULL
     };
-    assert(uci_log_matches(false, calls));
-    assert(!strcmp(running_name, name) && !strcmp(shown_hostname, name));
+    EXPECT_FLAG(uci_log_matches(false, calls), true, !strcmp(running_name, name) && !strcmp(shown_hostname, name));
 }
 
 static void start(void (*event)(lv_event_t *))

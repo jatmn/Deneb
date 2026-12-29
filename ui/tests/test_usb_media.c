@@ -762,8 +762,7 @@ static void check_import_failures(unsigned fds, struct text_reply *text,
             read_materials(materials);
             assert(materials->status == expected && !materials->count && !materials->refused);
         }
-        if (loss)
-            *loss = false;
+        SAMPLE_WHEN(loss, *loss, false);
         expect_unmounted(fds, !faults[i].mount);
     }
 }

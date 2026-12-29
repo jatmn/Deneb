@@ -224,8 +224,7 @@ static void fake_run(fake_connect_t *f, const char *line, char *report, size_t s
         fake_arrive(f);
     } else if (letter == 'M' && (code == 18 || code == 84)) {
         for (int i = FAKE_X; i <= FAKE_Z; ++i)
-            if (!strpbrk(line + 1, "XYZE") || strchr(line + 1, "XYZ"[i]))
-                f->homed[i] = false;
+            SAMPLE_WHEN(!strpbrk(line + 1, "XYZE") || strchr(line + 1, "XYZ"[i]), f->homed[i], false);
     } else if (letter == 'M' && code == 105) {
         snprintf(report, size, "T0:%.1f/%.1f@%d B%.1f/%.1f@%d\n", f->current[0],
                  f->target[0], f->target[0] > 0, f->current[1], f->target[1],

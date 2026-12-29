@@ -47,8 +47,7 @@ static int test_zmq_poll(zmq_pollitem_t *items, int nitems, long timeout)
     if (g_stop_on_long_poll) {
         g_long_poll_calls++;
         g_last_poll_timeout = timeout;
-        if (g_stop_ptr)
-            *g_stop_ptr = 1;
+        SAMPLE_WHEN(g_stop_ptr, *g_stop_ptr, 1);
         return 0;
     }
     return zmq_poll(items, nitems, timeout);

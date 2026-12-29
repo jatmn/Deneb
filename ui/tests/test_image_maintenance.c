@@ -119,8 +119,7 @@ static void check_usb(void)
      * slot stays occupied, but the old count belongs to neither new view. */
     screen_mgr_push(&screen_update);
     atomic_store(&result, SCANNING);
-    requested = true;
-    screen_mgr_pop();
+    DRIVE_VALUE(requested, true, screen_mgr_pop());
     screen_mgr_push(&screen_update);
     EXPECT_SCREEN(screen_update.refresh(), lv_obj_is_disabled(scan_button));
     EXPECT_AFTER(scan_usb(NULL), !requested && atomic_load(&result) == SCANNING);

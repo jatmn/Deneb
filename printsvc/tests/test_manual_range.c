@@ -152,8 +152,7 @@ static void test_axis_ends(void)
     /* The report: Home, then +50 mm in X three times. */
     assert(jog('X', 50) == 0 && jog('X', 50) == 0);
     EXPECT_RESULT(jog('X', 50), SHORT, at_position(223, 0, 207));
-    assert(jog('X', 1) == SHORT && jog('Y', -1) == SHORT && jog('Z', 1) == SHORT);
-    assert(at_position(223, 0, 207));
+    EXPECT_FLAG(jog('X', 1) == SHORT && jog('Y', -1) == SHORT && jog('Z', 1) == SHORT, true, at_position(223, 0, 207));
     EXPECT_RANGE(int, i, 0, 4, jog('X', -50) == 0 && jog('Y', 50) == 0 && jog('Z', -50) == 0);
     assert(jog('X', -50) == SHORT && jog('Y', 50) == SHORT && jog('Z', -50) == SHORT);
     assert(at_position(0, 220, 0));
@@ -433,8 +432,7 @@ static void place_after(place_t *w, const char *line)
                 place_home(w, i);
     } else if (!strncmp(line, "M84", 3) || !strncmp(line, "M18", 3)) {
         for (int i = 0; i < 3; ++i)
-            if (named[i] || !line[3])
-                w->known[i] = false;
+            SAMPLE_WHEN(named[i] || !line[3], w->known[i], false);
     } else if (line[0] == 'G' && (named[0] || named[1] || named[2])) {
         bool head = (named[0] && !w->known[0]) || (named[1] && !w->known[1]);
         if (!w->known[2] || head)

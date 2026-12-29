@@ -230,8 +230,7 @@ int main(int argc, char **argv)
     assert(lv_obj_get_y(cancel_button) == original_y && lv_obj_get_y2(confirm_button) < original_y);
     send_click(cancel_button);
     expect_status(9000, false, true, locale_get("digital_factory.status_connected"), 1);
-    assert(!lv_obj_is_visible(confirm_button) && lv_obj_is_visible(disconnect_button));
-    assert(manual_commands == 2);
+    EXPECT_FLAG(!lv_obj_is_visible(confirm_button) && lv_obj_is_visible(disconnect_button), true, manual_commands == 2);
 
     /* A changed report invalidates the offer even if the status changes back. */
     send_click(disconnect_button);

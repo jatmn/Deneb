@@ -442,8 +442,7 @@ static void test_cancelled(void)
         EXPECT_AFTER(RUN_UNTIL(idle_change(), 50),
             svc.status.manual_state == (i == WAITING || i == CLOSING ? DENEB_MANUAL_COMPLETE : DENEB_MANUAL_CANCELLED));
         EXPECT_UNSENT(cancel(), "manual operation is not active");
-        f.cut = 0;
-        check_ended();
+        DRIVE_VALUE(f.cut, 0, check_ended());
         FIXTURE_RESULT(bool moved, moment == UNLOADING || moment == LOADING, svc.status.needs_load == moved);
         assert(!moved || fabs(f.fed - fed) == 100); /* the rest of the move is dropped */
         complete();
@@ -595,16 +594,14 @@ static void test_gap(void)
         assert(f.fed == fed && svc.status.manual_state == DENEB_MANUAL_RUNNING);
         if (gaps[i].ends) {
             EXPECT_AFTER(RUN_UNTIL(idle_change(), 50), svc.status.manual_state == DENEB_MANUAL_ERROR && f.fed == fed);
-            broken = false;
-            check_ended();
+            DRIVE_VALUE(broken, false, check_ended());
             change(RUN_OUT);
         } else {
             RUN_UNTIL(f.fed == fed + 180, 50);
             EXPECT_INPUT(tip, f.fed, RUN_UNTIL(idle_change(), 500), svc.status.manual_state == DENEB_MANUAL_COMPLETE);
             check_ended();
         }
-        f.each = 0;
-        complete();
+        DRIVE_VALUE(f.each, 0, complete());
     }
 }
 

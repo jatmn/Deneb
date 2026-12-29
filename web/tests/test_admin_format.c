@@ -53,8 +53,7 @@ deneb_sd_state_t deneb_sd_format(uint64_t token, int lock)
     CHECK_THEN(token == next_offer, ++formats);
     /* The caller's descriptor holds the lock: no job or upload starts. */
     int probe = deneb_background_action_share(LOCK);
-    if (probe < 0 && lock >= 0 && !flock(lock, LOCK_EX | LOCK_NB))
-        ++held;
+    ADVANCE_WHEN(probe < 0 && lock >= 0 && !flock(lock, LOCK_EX | LOCK_NB), held, 1);
     if (probe >= 0)
         close(probe);
     return result;

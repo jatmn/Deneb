@@ -283,8 +283,7 @@ int main(void)
     assert(!strcmp(shown(), expected) && saved(4));
     assert(access("escape.json", F_OK) && access("../escape.json", F_OK));
     SAMPLE_FIELDS(reply, count, 1, refused, 3);
-    reply.records[0] = sample(5, "Sample", 1);
-    EXPECT_AFTER(import_once(&reply), !strcmp(shown(), expected) && saved(5));
+    EXPECT_INPUT(reply.records[0], sample(5, "Sample", 1), import_once(&reply), !strcmp(shown(), expected) && saved(5));
 
     /* A save that cannot be confirmed stops the import. Nothing after it is
      * written, and the message says not to retry. */
