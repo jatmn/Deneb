@@ -485,8 +485,9 @@ checked_text(char *out, size_t size, const char *format, ...)
     _Static_assert(sizeof((array)[0]) == 1, "byte record required"); \
     const size_t used_ = (count); \
     FAIL_FIXTURE_IF(used_ >= sizeof(array), "no room after %zu bytes in %s\n", used_, #array); \
-    write_op((array), (source), used_); \
-    (array)[used_] = (last); \
+    __typeof__(&(array)[0]) const record_ = (array); \
+    write_op(record_, (source), used_); \
+    record_[used_] = (last); \
 } while (0)
 #define COPY_RECORD(array, data, size, last) FIXTURE_RECORD(memcpy, array, data, size, last)
 #define FILL_RECORD(array, byte, size, last) FIXTURE_RECORD(memset, array, byte, size, last)

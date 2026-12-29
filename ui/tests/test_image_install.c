@@ -60,9 +60,14 @@ static size_t write_update(const char *name, const char *board, const char *os)
     return payload;
 }
 
+static size_t write_printer_update(const char *version)
+{
+    return write_update("usb/update.deneb", printer_profile, version);
+}
+
 static void write_raw_openwrt(const char *name)
 {
-    sysupgrade_image("ultimaker_um2-connect");
+    sysupgrade_image(printer_profile);
     write_fixture(name, blob.data, blob.size);
 }
 
@@ -236,7 +241,7 @@ static void check_web_versions(void)
     const char *files[] = {"usb/0.1.0", "usb/same", "usb/9.9.9", "usb/3.0.0", "usb/other"};
     const char *versions[] = {"1.10.0", "1.2.0", "1.1.999999", "0.0.0", "4.0.0"};
     for (size_t i = 0; i < sizeof(files) / sizeof(*files); ++i) {
-        write_update(files[i], i == 4 ? "ultimaker_other" : "ultimaker_um2-connect", versions[i]);
+        write_update(files[i], i == 4 ? "ultimaker_other" : printer_profile, versions[i]);
     }
     web_scan(true, 0, 0, "{\"signed\":4,\"bad_signature\":0,\"wrong_board\":1,\"stock\":0,\"raw\":0,\"legacy\":0,"
                       "\"newer\":1,\"same\":1,\"older\":1,\"unordered\":1}");
@@ -260,7 +265,7 @@ static void check_web_versions(void)
 
 static void check_copy_failures(void)
 {
-    size_t payload = write_update("usb/update.deneb", "ultimaker_um2-connect", "1.3.0");
+    size_t payload = write_printer_update("1.3.0");
     int fd = image_install_private();
     FIXTURE_RESULT(int source, open("usb/update.deneb", O_RDONLY | O_CLOEXEC), fd >= 0 && source >= 0);
     /* The stick stops answering partway through. */
@@ -309,7 +314,7 @@ static void check_copy_failures(void)
 
 static void check_verdicts(void)
 {
-    write_update("usb/update.deneb", "ultimaker_um2-connect", "1.3.0");
+    write_printer_update("1.3.0");
     assert(judge("usb/update.deneb", 0, "1.2.0", "2022.4.4") == IMAGE_INSTALL_UPDATE);
     assert(judge("usb/update.deneb", 1, "1.2.0", "2022.4.4") == IMAGE_INSTALL_BAD_SIGNATURE);
     /* usign that cannot give a verdict is no verdict. */
@@ -333,7 +338,7 @@ static void check_verdicts(void)
     assert(judge("usb/update.deneb", 0, "1.2.0", "2022.4.3") == IMAGE_INSTALL_CONTROLLER);
     assert(judge("usb/update.deneb", 0, "1.2.0", "2022.4.5") == IMAGE_INSTALL_CONTROLLER);
     /* A test image signs as 0.0.0, older than every release. */
-    write_update("usb/test-build.deneb", "ultimaker_um2-connect", "0.0.0");
+    write_update("usb/test-build.deneb", printer_profile, "0.0.0");
     assert(judge("usb/test-build.deneb", 0, "0.0.1", "2022.4.4") == IMAGE_INSTALL_NOT_NEWER);
     assert(judge("usb/test-build.deneb", 0, "0.0.0-test+319359d207d3", "2022.4.4") == IMAGE_INSTALL_NO_VERSION);
     AFTER_OK(unlink("usb/test-build.deneb"), write_update("usb/other.deneb", "ultimaker_other", "1.3.0"));
@@ -371,7 +376,7 @@ static void check_verdicts(void)
 
     /* An update is cut to its signed sysupgrade payload and made
      * read-only. Any later change to the copy is detected. */
-    size_t payload = write_update("usb/update.deneb", "ultimaker_um2-connect", "1.3.0");
+    size_t payload = write_printer_update("1.3.0");
     int fd = copy_named("usb/update.deneb");
     struct image_install_plan plan;
     assert(check_with(fd, 0, "1.2.0", "2022.4.4", &plan) == IMAGE_INSTALL_UPDATE);
@@ -399,7 +404,7 @@ static void check_verdicts(void)
 /* Replace the USB file after the copy. The verdict must come from the copy. */
 static void check_swap_after_copy(void)
 {
-    size_t payload = deneb_update("ultimaker_um2-connect", "1.3.0");
+    size_t payload = deneb_update(printer_profile, "1.3.0");
     unsigned char *original = fixture_alloc(payload);
     memcpy(original, blob.data, payload);
     write_fixture("usb/update.deneb", blob.data, blob.size);
@@ -411,7 +416,7 @@ static void check_swap_after_copy(void)
     /* The other way: a raw OpenWrt copy stays refused after the stick
      * gets a valid update. */
     fd = copy_named("usb/update.deneb");
-    write_update("usb/update.deneb", "ultimaker_um2-connect", "1.3.0");
+    write_printer_update("1.3.0");
     CHECK_THEN(check_with(fd, 0, "1.2.0", "2022.4.4", &plan) == IMAGE_INSTALL_RAW_OPENWRT, image_install_discard(fd));
     free(original);
     assert(!unlink("usb/update.deneb"));
@@ -476,7 +481,7 @@ static void leave_installer(void)
 
 static void stick_fixtures(void)
 {
-    write_update("usb/update.deneb", "ultimaker_um2-connect", "1.3.0");
+    write_printer_update("1.3.0");
     stock_payload();
     write_raw_openwrt("usb/openwrt.bin");
     legacy_package("usb/old.deneb");
@@ -638,7 +643,7 @@ static void expect_install_handoff(const char *command, const unsigned char *ima
 static void check_update_install(void)
 {
     /* The stick changes after the copy. The checked copy is written. */
-    size_t payload = deneb_update("ultimaker_um2-connect", "1.3.0");
+    size_t payload = deneb_update(printer_profile, "1.3.0");
     unsigned char *original = fixture_alloc(payload);
     memcpy(original, blob.data, payload);
     EXPECT_SCREEN(INPUT_STEP(swap_after_copy, 1, check_prepared_update()), !swap_after_copy);
@@ -649,7 +654,7 @@ static void check_update_install(void)
            "test ! -f sysupgrade.fail\n");
     expect_install_handoff("call\n" DENEB_INSTALL_FILE "\n", original, payload);
     /* Restore the stick. */
-    write_update("usb/update.deneb", "ultimaker_um2-connect", "1.3.0");
+    write_printer_update("1.3.0");
     free(original);
 
     /* A failed sysupgrade keeps the locked updating state. */
@@ -677,7 +682,7 @@ static void check_recovery_install(void)
     int index = index_of("update.deneb");
     /* Use the same recorder as a normal update. Require the exact signed
      * message on the private copy, including its version metadata. */
-    size_t payload = deneb_update("ultimaker_um2-connect", "1.3.0");
+    size_t payload = deneb_update(printer_profile, "1.3.0");
     write_fixture("expected", blob.data, blob.size - 64);
     script("usign", "cmp -s expected -\n");
     EXPECT_AFTER(write_text("version", "1.3.0\n"), prepare_choice(index) == IMAGE_INSTALL_REINSTALL);
@@ -697,7 +702,7 @@ static void check_recovery_install(void)
     /* Both versions at maximum width. Keep the warning and destructive
      * action visible together at 320 x 240. */
     write_text("version", "999999.999999.999999\n");
-    payload = write_update("usb/update.deneb", "ultimaker_um2-connect", "999999.999999.999998");
+    payload = write_printer_update("999999.999999.999998");
     EXPECT_RESULT(prepare_choice(index), IMAGE_INSTALL_BAD_SIGNATURE, ui.fd < 0 && lv_obj_is_disabled(ui.confirm));
     leave_installer();
     EXPECT_AFTER(write_fixture("expected", blob.data, blob.size - 64), prepare_choice(index) == IMAGE_INSTALL_DOWNGRADE);
@@ -752,21 +757,21 @@ static void check_swap_before_copy(void)
     expect_refused_update(IMAGE_INSTALL_RAW_OPENWRT, "update.openwrt");
     /* A bad signature, a wrong board and a test image, through the screen. */
     usign_exits(1);
-    write_update("usb/update.deneb", "ultimaker_um2-connect", "1.3.0");
+    write_printer_update("1.3.0");
     expect_refused_update(IMAGE_INSTALL_BAD_SIGNATURE, "update.bad_signature");
     usign_exits(0);
     write_update("usb/update.deneb", "ultimaker_other", "1.3.0");
     expect_refused_update(IMAGE_INSTALL_WRONG_BOARD, NULL);
-    write_update("usb/update.deneb", "ultimaker_um2-connect", "1.2.0");
+    write_printer_update("1.2.0");
 #ifdef DENEB_IMAGE_INSTALL_RECOVERY
     assert(prepare_choice(index_of("update.deneb")) == IMAGE_INSTALL_REINSTALL);
     CHECK_THEN(label_reads(ui.confirm_label, "Reinstall"), leave_installer());
 #else
     expect_refused_update(IMAGE_INSTALL_NOT_NEWER, "install.not_newer");
 #endif
-    write_update("usb/update.deneb", "ultimaker_um2-connect", "0.0.0");
+    write_printer_update("0.0.0");
     expect_refused_update(IMAGE_INSTALL_NOT_NEWER, "install.not_newer");
-    write_update("usb/update.deneb", "ultimaker_um2-connect", "1.3.0");
+    write_printer_update("1.3.0");
 }
 #endif
 
@@ -798,7 +803,7 @@ static void check_disabled(void)
      * fixture. Accept only the expected signed message, on the stick and
      * again when the installer checks its private copy. */
     filesystem_padding = 6U << 20;
-    size_t payload = write_update("usb/update.deneb", "ultimaker_um2-connect", "1.3.0");
+    size_t payload = write_printer_update("1.3.0");
     write_fixture("expected", blob.data, blob.size - 64);
     script("usign", "printf . >> checks\ncmp -s expected -\n");
     EXPECT_AFTER(scan_stick(), file_size("checks") == 1);
@@ -813,7 +818,7 @@ static void check_disabled(void)
      * and size. The earlier positive verdict must not reach confirmation. */
     int update = index_of("update.deneb");
     assert(!rename("usb/update.deneb", "scanned"));
-    write_update("usb/update.deneb", "ultimaker_um2-connect", "1.4.0");
+    write_printer_update("1.4.0");
     assert(prepare_choice(update) == IMAGE_INSTALL_BAD_SIGNATURE);
     CHECK_THEN(file_size("checks") == 3 && refused_with("update.bad_signature") && ui.fd < 0, leave_installer());
     assert(!rename("scanned", "usb/update.deneb"));

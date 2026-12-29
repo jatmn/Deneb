@@ -713,29 +713,30 @@ static void check_admission(void)
     char reply[256], frame[512], line[256];
     /* Name a refused opcode. A second opcode, parenthesis, bad line number
      * or rewrite refusal is not named, even beside a refused opcode. */
+    static const char malformed[] = "unsupported or malformed G-code on line 3";
     const char *bad[][2] = {
         {"G10", "unsupported G-code G10 on line 3"},
         {"g011", "unsupported G-code G11 on line 3"},
         {"N3G10*4", "unsupported G-code G10 on line 3"},
-        {"G1 X1G11", "unsupported or malformed G-code on line 3"},
-        {"G11 M11", "unsupported or malformed G-code on line 3"},
-        {"G11 (x)", "unsupported or malformed G-code on line 3"},
-        {"N G10", "unsupported or malformed G-code on line 3"},
+        {"G1 X1G11", malformed},
+        {"G11 M11", malformed},
+        {"G11 (x)", malformed},
+        {"N G10", malformed},
         {"G11 ;(x) M11", "unsupported G-code G11 on line 3"},
         /* Admission refuses "G 1" too: a blank after the letter is the fault. */
-        {"G 11", "unsupported or malformed G-code on line 3"},
+        {"G 11", malformed},
         {"M302 S0", "unsupported G-code M302 on line 3"},
         {"M92 X40", "unsupported G-code M92 on line 3"},
         {"N7m0092Z800*9", "unsupported G-code M92 on line 3"},
-        {"M920e-1 X40", "unsupported or malformed G-code on line 3"},
+        {"M920e-1 X40", malformed},
         {"N7m00290Z0.1*9", "unsupported G-code M290 on line 3"},
         {"M401", "unsupported G-code M401 on line 3"},
         {"m0405S1", "unsupported G-code M405 on line 3"},
         {"M406 ; comment", "unsupported G-code M406 on line 3"},
         {"N42 M407 S0", "unsupported G-code M407 on line 3"},
-        {"M401 G1", "unsupported or malformed G-code on line 3"},
-        {"M4011e-1", "unsupported or malformed G-code on line 3"},
-        {" G280 S777 ;test", "unsupported or malformed G-code on line 3"}
+        {"M401 G1", malformed},
+        {"M4011e-1", malformed},
+        {" G280 S777 ;test", malformed}
     };
     for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); ++i) {
         const char *expected = bad[i][1];

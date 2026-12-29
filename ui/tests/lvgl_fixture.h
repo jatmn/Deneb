@@ -183,6 +183,11 @@ static inline lv_obj_t *visible_button(const char *text)
     return button_in(lv_screen_active(), text);
 }
 
+static inline lv_obj_t *active_button(const char *key)
+{
+    return visible_button(locale_get(key));
+}
+
 /* Some refusal tests deliberately send clicks to disabled controls. A handler
  * can replace the screen, so never inspect the target after delivery. */
 static inline void send_click(lv_obj_t *target)
