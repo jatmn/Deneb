@@ -3,6 +3,7 @@
  * is the same job with the same pause and no change: the controller has to get
  * the same commands from Resume on, and to be in the same state before it. */
 #include "fake_connect.h"
+#include "../../common/tests/fixture_fd.h"
 #include "plate.h"
 
 static const char path[] = "change.gcode", settings[] = "change-settings";
@@ -728,22 +729,9 @@ int main(void)
     char dir[] = "./change-XXXXXX";
     signal(SIGPIPE, SIG_IGN);
     CHECK_THEN(mkdtemp(dir) && !chdir(dir) && !setenv("PATH", ".", 1), record_change());
-    test_same_print();
-    test_refused();
-    test_cancelled();
-    test_stopped();
-    test_next_job();
-    test_link_lost();
-    test_no_replay();
-    test_not_in_front();
-    test_lost_command();
-    test_gap();
-    test_heat_limit();
-    test_cold();
-    test_not_recorded();
-    test_not_confirmed();
-    test_service_restart();
-    test_inherited_limit();
+    CHECK_FD_CASES(test_same_print, test_refused, test_cancelled, test_stopped, test_next_job, test_link_lost,
+                   test_no_replay, test_not_in_front, test_lost_command, test_gap, test_heat_limit, test_cold,
+                   test_not_recorded, test_not_confirmed, test_service_restart, test_inherited_limit);
 #ifndef DENEB_IMAGE_STORAGE
     assert(!unlink(DENEB_PENDING_JOB_PATH ".lock"));
 #endif

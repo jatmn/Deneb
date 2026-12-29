@@ -56,6 +56,25 @@ static inline void format_sync_line(char code, uint8_t seq, uint8_t space, char 
     memcpy(out + 7, "\n", 2);
 }
 
+static inline int open_controller_peer(int *service_fd)
+{
+    FIXTURE_SOCKET_PAIR(wire, SOCK_STREAM | SOCK_NONBLOCK);
+    DRIVE_VALUE(*service_fd, wire[0], return wire[1]);
+}
+
+/* One nonblocking read. A short fragment belongs to the caller, only
+ * an empty receive queue is silence. EOF means the link was lost. */
+FIXTURE_READING(inline size_t controller_read(int fd, void *buf, size_t capacity),
+    FIXTURE_RESULT(ssize_t n, read(fd, buf, capacity), n > 0 || (n < 0 && errno == EAGAIN)),
+    n > 0 ? (size_t)n : 0)
+
+FIXTURE_ACTION(inline void controller_report(int fd, const char *line), fd >= 0 && line,
+    assert(write(fd, line, strlen(line)) == (ssize_t)strlen(line)))
+
+FIXTURE_SEQUENCE(inline void close_controller_pair(deneb_print_service_t *svc, int *peer), svc && peer,
+    EXPECT_AFTER(deneb_print_service_close(svc), svc->serial.fd < 0 && !svc->serial_ready && svc->job_stream.fd < 0),
+    if (*peer >= 0) AFTER_OK(close(*peer), *peer = -1))
+
 /* A borrowed endpoint may survive a service reset. The caller chooses
  * whether to initialize the service or keep the current job and state. */
 FIXTURE_ACTION(inline void attach_controller(deneb_print_service_t *svc, int fd), svc && fd >= 0,

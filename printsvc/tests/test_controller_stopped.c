@@ -8,6 +8,7 @@
 #define UNTIL(condition) \
     POLL_UNTIL(5000, (stop_at_fault(), (condition)), turn(), fail(__FILE__, __LINE__, "timeout: " #condition))
 #include "fake_connect.h"
+#include "../../common/tests/fixture_fd.h"
 
 #define PREHEAT "M190 S60\nM109 S210\n"
 #define APPROACH "G0 X20 Y20 Z0.3 F9000\n"
@@ -439,14 +440,8 @@ int main(void)
     char *folder = fixture_workdir("/tmp/deneb-stopped");
     prepend_tools(folder, getenv("PATH"));
     install_job(usual_job);
-    test_stopped_before();
-    test_stops_and_reports();
-    test_stops_in_a_pause();
-    test_stops_in_the_finish();
-    test_damaged_reports();
-    test_short_moves();
-    test_no_false_alarm();
-    test_works_again();
+    CHECK_FD_CASES(test_stopped_before, test_stops_and_reports, test_stops_in_a_pause, test_stops_in_the_finish,
+                   test_damaged_reports, test_short_moves, test_no_false_alarm, test_works_again);
     assert(!unlink("uci") && !unlink(FAKE_WORK_FILE) && !chdir("/") && !rmdir(folder));
     puts("test_controller_stopped: OK");
     return 0;

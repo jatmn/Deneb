@@ -665,10 +665,7 @@ int main(int argc, char **argv)
     test_confirmation_race();
     init_graphics();
     EXPECT_RESULT(locale_init("en"), 0, !fb_driver_init());
-    test_boot();
-    test_setup();
-    test_invalid_marker();
-    test_continue_once();
+    CHECK_FD_CASES(test_boot, test_setup, test_invalid_marker, test_continue_once);
     AFTER_OK(unlink("uci"), stop_graphics());
     assert(!unlink("deneb-settings.lock") && !unlink(DENEB_SETUP_LOCK) && !rmdir(DENEB_SETUP_DIR));
     return finish_workdir("..", tmp, NULL);

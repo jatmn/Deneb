@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-#include "../../common/tests/fixture_host.h"
+#include "../../common/tests/fixture_fd.h"
 #include "lvgl.h"
 #include "misc/lv_array.h"
 #include "misc/lv_text_private.h"
@@ -73,10 +73,8 @@ static void test_text_prefix_kerning(void)
 int main(void)
 {
     lv_init();
-    test_memory_paths();
-    test_array_copy_and_growth();
-    test_measured_string_copy();
-    test_text_prefix_kerning();
+    CHECK_FD_CASES(test_memory_paths, test_array_copy_and_growth, test_measured_string_copy,
+                   test_text_prefix_kerning);
     lv_deinit();
     return 0;
 }

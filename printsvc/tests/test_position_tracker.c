@@ -2,7 +2,7 @@
 /* Compares the position tracker with a small model of the published Connect
  * controller source: get_coordinates(), prepare_move(), mc_arc(),
  * plan_set_position(), G28, G92, M84 and M206. */
-#include "../../common/tests/fixture_host.h"
+#include "../../common/tests/fixture_fd.h"
 #include "connect_arc.h"
 #include "gcode_rewrite.h"
 #include "position_tracker.h"
@@ -655,12 +655,7 @@ static void test_tracker(void)
 
 int main(void)
 {
-    test_arcs();
-    test_tracker();
-    test_leftover_filament();
-    test_feed_and_retract();
-    test_tiny_amounts();
-    test_prime();
-    test_random_programs();
+    CHECK_FD_CASES(test_arcs, test_tracker, test_leftover_filament, test_feed_and_retract, test_tiny_amounts,
+                   test_prime, test_random_programs);
     return 0;
 }

@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MPL-2.0
 'use strict';
 const assert = require('node:assert/strict');
-const {reportFailure, expectFields} = require('./service_fixture.cjs');
+const {runChecks, expectFields} = require('./service_fixture.cjs');
 const loadScripts = require('./load_scripts.cjs');
-const {element, atRoute, asyncRoute, delayedRequest, pendingReply, nextTurn,
+const {element, atRoute, asyncRoute, delayedRequest, nextTurn,
     expectNow, expectSettled, expectSequence, expectMatch} = loadScripts;
 const { Blob } = require('node:buffer');
 
@@ -365,8 +365,7 @@ async function run() {
         const result = field(id + '-result'), button = field(id + '-read');
         assert.match(client.controls(), new RegExp('role="status" id="' + id + '-result"'));
         assert.equal(field(id + '-card').hidden, false);
-        let signal;
-        const response = delayedRequest(abort => { signal = abort; });
+        const response = delayedRequest();
         context.Deneb.api.get = atRoute('/deneb/admin/' + route, response);
         async function refresh(data) {
             const task = read();
@@ -380,11 +379,11 @@ async function run() {
         }
         async function checkLate(sample, fresh) {
             const timeout = read();
-            expectNow(() => advance(10000), () => signal.aborted);
+            expectNow(() => advance(10000), () => response.signal.aborted);
             response.resolve(sample);
             expectSettled(await timeout, () => result.textContent, 'web.' + id + '.failed');
             const stale = read(), late = response.resolve;
-            expectNow(() => client.show(false), () => signal.aborted && field(id + '-card').hidden && !button.disabled);
+            expectNow(() => client.show(false), () => response.signal.aborted && field(id + '-card').hidden && !button.disabled);
             assert.equal(read(), undefined);
             assert.equal(result.textContent, '');
             client.show(true);
@@ -640,8 +639,7 @@ async function run() {
         'aria-expanded': 'false'});
     assert(info.hidden);
     const pageFiles = context.Deneb.api.post;
-    let readingSignal;
-    const inspection = delayedRequest(abort => { readingSignal = abort; });
+    const inspection = delayedRequest();
     context.Deneb.api.post = atRoute('/deneb/admin/files/inspect', (body, abort) => {
         assert.equal(body, item.id + '\n' + item.name);
         return inspection(abort);
@@ -651,7 +649,7 @@ async function run() {
     const firstResult = inspection.resolve;
     assert.equal(inspect['aria-expanded'], 'true');
     assert.equal(info.textContent, 'web.files.busy');
-    expectNow(() => inspect.onclick(), () => readingSignal.aborted && info.hidden);
+    expectNow(() => inspect.onclick(), () => inspection.signal.aborted && info.hidden);
     async function inspectFile(reply) {
         const task = inspect.onclick();
         inspection.resolve(reply);
@@ -691,7 +689,7 @@ async function run() {
         assert.equal(await inspectFile({...sampleFile, ...bad}), 'web.files.inspect_failed');
     }
     const stalledRead = inspect.onclick();
-    expectNow(() => advance(10000), () => readingSignal.aborted);
+    expectNow(() => advance(10000), () => inspection.signal.aborted);
     inspection.resolve(sampleFile);
     expectSettled(await stalledRead, () => info.textContent, 'web.files.inspect_failed');
     inspect.onclick();
@@ -826,16 +824,15 @@ async function run() {
     await usbFolderRefresh(dir, seen, copies);
     await client.usb(0, dir.name);
     // Exercise the production PUT helper all the way to the fetch boundary.
-    let saveSignal;
+    const savingCopy = delayedRequest(null, 'timeout');
     context.fetch = atRoute('/api/v1/deneb/admin/usb', options => {
         assert.equal(options.method, 'PUT');
-        saveSignal = options.signal;
-        return pendingReply(saveSignal, 'timeout');
+        return savingCopy(options.signal);
     });
     loadScripts(context, 'api');
-    const stalled = expectNow(() => usbAction().onclick(), () => saveSignal);
-    expectNow(() => advance(29999), () => saveSignal.aborted, false);
-    expectNow(() => advance(1), () => saveSignal.aborted, true);
+    const stalled = expectNow(() => usbAction().onclick(), () => savingCopy.signal);
+    expectNow(() => advance(29999), () => savingCopy.signal.aborted, false);
+    expectNow(() => advance(1), () => savingCopy.signal.aborted, true);
     expectSettled(await stalled, () => result.textContent, 'web.usb.unknown');
     assert.equal(timers.size, 0);
     context.Deneb.api.post = delayedRequest();
@@ -846,4 +843,4 @@ async function run() {
     expectSettled(await delayed, () => result.textContent, 'new visit');
 }
 
-run().then(closedUploads).catch(reportFailure);
+runChecks(run, closedUploads);

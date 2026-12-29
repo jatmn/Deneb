@@ -1,5 +1,8 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-#include "../../common/tests/fixture_host.h"
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
+#include "../../common/tests/fixture_fd.h"
 #include "usb_import.h"
 #include "usb_media.h"
 #include "sd_card.h"
@@ -7,7 +10,7 @@
 #include "usb_stage_fixture.h"
 #include "fat_fixture.h"
 #include "pending_job_file.h"
-#include <dirent.h>
+#include <ftw.h>
 #include <sys/statvfs.h>
 
 /* Stand in for the detached mount and approved card. The child has no
@@ -129,23 +132,20 @@ static void check_list(void)
     char too_long[132] = "0\n";
     memset(too_long + 2, 'a', 128);
     DRIVE_VALUE(too_long[130], 0, request(LIST, too_long, 4));
-    put("usb/wifi.json", "secret");
-    put("usb/notes.txt", "private");
-    put("usb/.private.gcode", "private");
-    put("usb/x\377.ufp", "?");
-    put("usb/no.gcode.bak", "private");
-    put("usb/home_and_center_head.gcode", "internal");
-    put("usb/MOVE_BUILDPLATE_DOWN.ufp", "internal");
-    put("usb/empty.gcode", "");
+    FOR_FIXTURE_ROWS(i, excluded, (const struct { const char *name, *text; }),
+        {"usb/wifi.json", "secret"}, {"usb/notes.txt", "private"}, {"usb/.private.gcode", "private"},
+        {"usb/x\377.ufp", "?"}, {"usb/no.gcode.bak", "private"},
+        {"usb/home_and_center_head.gcode", "internal"}, {"usb/MOVE_BUILDPLATE_DOWN.ufp", "internal"},
+        {"usb/empty.gcode", ""})
+        put(excluded[i].name, excluded[i].text);
     assert(!symlink("Parts", "usb/link") && !symlink("wifi.json", "usb/link.gcode"));
     AFTER_OK(mkfifo("usb/pipe.gcode", 0600), request(LIST, "0\n", 0));
     assert(!strcmp(reply, "{\"files\":[{\"name\":\"Parts\",\"folder\":true}],\"more\":false}"));
     request(LIST, "0\nlink", 4);
     request(LIST, "0\nParts", 0);
     assert(!strcmp(reply, "{\"files\":[{\"name\":\"青\",\"folder\":true}],\"more\":false}"));
-    EXPECT_EACH_TEXT(file, !unlink(file), "usb/wifi.json","usb/notes.txt","usb/.private.gcode","usb/x\377.ufp",
-        "usb/home_and_center_head.gcode","usb/MOVE_BUILDPLATE_DOWN.ufp",
-        "usb/no.gcode.bak","usb/empty.gcode","usb/link","usb/link.gcode","usb/pipe.gcode");
+    EXPECT_TABLE(i, excluded, !unlink(excluded[i].name));
+    EXPECT_EACH_TEXT(file, !unlink(file), "usb/link", "usb/link.gcode", "usb/pipe.gcode");
 
     /* The touchscreen list agrees: a .ufp counts by its saved .gcode
      * name. One folder and seven ordinary names fill exactly one page. */
@@ -183,23 +183,21 @@ static void check_list(void)
  * The paths checked below must account for the whole tree. */
 #define SPOOL DENEB_PRINT_JOB_SPOOL_DIR
 #define STAGED "local/" DENEB_PRINT_JOB_USB_STAGE_NAME "/" DENEB_PRINT_JOB_USB_STAGE_FILE
+
+static unsigned card_count;
+static int count_entry(const char *name, const struct stat *st, int type, struct FTW *path)
+{
+    FAIL_FIXTURE_IF(strlen(name) >= 256 || !(type == FTW_D || (path->level && type == FTW_F && S_ISREG(st->st_mode))),
+                    "unexpected card entry %s (type %d)\n", name, type);
+    if (path->level)
+        ++card_count;
+    return 0;
+}
+
 static unsigned card_entries(const char *folder)
 {
-    FIXTURE_RESULT(DIR *dir, opendir(folder), dir);
-    unsigned count = 0;
-    errno = 0;
-    for (struct dirent *entry; (entry = readdir(dir));) {
-        if (!strcmp(entry->d_name, ".") || !strcmp(entry->d_name, ".."))
-            continue;
-        FIXTURE_LINE(name, 256, "%s/%s", folder, entry->d_name);
-        FIXTURE_OUTPUT(struct stat st, !lstat(name, &st));
-        assert(S_ISDIR(st.st_mode) || S_ISREG(st.st_mode));
-        ++count;
-        if (S_ISDIR(st.st_mode))
-            count += card_entries(name);
-        errno = 0;
-    }
-    return FIXTURE_REPLY(!errno && !closedir(dir), count);
+    card_count = 0;
+    return FIXTURE_REPLY(!nftw(folder, count_entry, 4, FTW_PHYS), card_count);
 }
 
 static void check_save(void)
@@ -312,9 +310,7 @@ int main(void)
     request(LIST, "0\n", 3);
     assert(!mkdir("local", 0700) && !mkdir("usb/Parts", 0700) && !mkdir("usb/Parts/青", 0700));
     WITH_OVERRIDE(busy, true, false, request(LIST, "0\n", 3));
-    check_list();
-    check_save();
-    check_root();
+    CHECK_FD_CASES(check_list, check_save, check_root);
     CLEAN_PATHS({unlink, "receipt"}, {unlink, "pending.json.lock"}, {rmdir, "local"}, {rmdir, "usb"},
                 {chdir, ".."}, {rmdir, dir});
     return 0;

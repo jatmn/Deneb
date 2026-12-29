@@ -259,7 +259,7 @@ static void fake_write(fake_connect_t *f, const char *text)
         CHECK_THEN(f->on_way < sizeof(f->way) / sizeof(f->way[0]), f->way[f->on_way].due = fake_now_ms + f->late);
         DRIVE_TEXT(f->way[f->on_way++].text, text, return);
     }
-    assert(write(f->fd, text, strlen(text)) == (ssize_t)strlen(text));
+    controller_report(f->fd, text);
 }
 
 static void fake_answer(fake_connect_t *f, const char *report, char code, unsigned number)
@@ -370,9 +370,9 @@ static void fake_byte(fake_connect_t *f, unsigned char byte)
 /* Carry the packets of the service to it, except for what gets lost. */
 static void fake_carry(fake_connect_t *f)
 {
-    ssize_t n;
-    while ((n = read(f->fd, f->wire + f->wired, sizeof(f->wire) - f->wired)) > 0) {
-        f->wired += (size_t)n;
+    size_t n;
+    while ((n = controller_read(f->fd, f->wire + f->wired, sizeof(f->wire) - f->wired))) {
+        f->wired += n;
         for (;;) {
             size_t start = 0;
             while (start < f->wired && f->wire[start] == 0xff)
@@ -380,9 +380,9 @@ static void fake_carry(fake_connect_t *f)
             if (f->wired < start + 2 || f->wired < start + f->wire[start + 1] + 4u)
                 break;
             size_t size = f->wire[start + 1], all = start + size + 4;
-            unsigned char *packet = f->wire + start - 2;
+            unsigned char *packet = FIXTURE_REPLY(start >= 2, f->wire + start - 2);
             char line[256];
-            CHECK_THEN(start >= 2, COPY_RECORD(line, packet + 4, size, '\0'));
+            COPY_RECORD(line, packet + 4, size, '\0');
             bool lost = fake_loses(f, &f->lost, line);
             f->packets++;
             bool hit = !f->hit ? f->bad && !strcmp(line, f->bad) :
@@ -400,7 +400,6 @@ static void fake_carry(fake_connect_t *f)
             memmove(f->wire, f->wire + all, f->wired);
         }
     }
-    assert(n < 0 && errno == EAGAIN);
 }
 
 /* Like the published firmware: with a hot nozzle or plate and no command for five
@@ -422,7 +421,7 @@ static void fake_serve(fake_connect_t *f)
     if (f->moving && fake_now_ms >= f->arrives)
         fake_arrive(f);
     while (f->on_way && fake_now_ms >= f->way[0].due) {
-        assert(write(f->fd, f->way[0].text, strlen(f->way[0].text)) > 0);
+        CHECK_THEN(*f->way[0].text, controller_report(f->fd, f->way[0].text));
         memmove(f->way, f->way + 1, --f->on_way * sizeof(f->way[0]));
     }
     fake_carry(f);
@@ -450,7 +449,7 @@ static void fake_serve(fake_connect_t *f)
 static void fake_restart(fake_connect_t *f)
 {
     static const char started[] = "echo:Marlin started\n";
-    while (read(f->fd, f->wire, sizeof(f->wire)) > 0) {
+    while (controller_read(f->fd, f->wire, sizeof(f->wire))) {
     }
     f->wired = 0;
     memset(f->pos, 0, sizeof(f->pos));
@@ -518,9 +517,9 @@ static void fake_start(void)
     f = (fake_connect_t){.current = {24, 24}, .feed = 1500, .feeder_limit = 45,
                          .flushed = 127, .heard_ms = fake_now_ms};
     deneb_print_service_init(&svc);
-    FIXTURE_SOCKET_PAIR(wire, SOCK_STREAM | SOCK_NONBLOCK);
-    attach_controller(&svc, wire[0]);
-    f.fd = wire[1];
+    int fd;
+    f.fd = open_controller_peer(&fd);
+    attach_controller(&svc, fd);
 }
 
 FIXTURE_PROBE(bool fake_link_open(void), f.fd >= 0 && f.fd != svc.serial.fd)
@@ -535,9 +534,7 @@ FIXTURE_SEQUENCE(void fake_turn(long long ms), fake_link_open(),
     fake_poll(ms),
     fake_serve(&f))
 
-FIXTURE_SEQUENCE(void fake_stop(void), fake_link_open(),
-    EXPECT_AFTER(deneb_print_service_close(&svc), svc.serial.fd < 0 && !svc.serial_ready && svc.job_stream.fd < 0),
-    AFTER_OK(close(f.fd), f.fd = -1))
+FIXTURE_ACTION(void fake_stop(void), fake_link_open(), close_controller_pair(&svc, &f.fd))
 
 /* A replay owns one service and peer until its block ends, including on
  * continue. Keep explicit stops when switching peers within one replay. */

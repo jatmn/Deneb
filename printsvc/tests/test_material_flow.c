@@ -26,7 +26,7 @@ static int action(const char *action, int target, int previous)
 static void sample(const char *line)
 {
     FIXTURE_OUTPUT(deneb_motion_runtime_t runtime, !deneb_service_context_motion_runtime(&svc, &runtime));
-    EXPECT_RESULT(write(wire[1], line, strlen(line)), (ssize_t)strlen(line), deneb_motion_runtime_poll(&runtime) > 0);
+    EXPECT_AFTER(controller_report(wire[1], line), deneb_motion_runtime_poll(&runtime) > 0);
 }
 
 static void ack(void)
@@ -79,9 +79,8 @@ FIXTURE_MEASUREMENT(int panel_phase(void),
 static const char *sent_lines(void)
 {
     static char buf[2048];
-    ssize_t n = read(wire[1], buf, sizeof(buf) - 1);
-    if (n < 0) n = 0;
-    for (ssize_t i = 0; i < n; i++)
+    size_t n = controller_read(wire[1], buf, sizeof(buf) - 1);
+    for (size_t i = 0; i < n; i++)
         if (!buf[i]) buf[i] = ' ';
     DRIVE_VALUE(buf[n], 0, return buf);
 }

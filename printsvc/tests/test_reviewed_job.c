@@ -202,6 +202,10 @@ static deneb_backend_status_state_t published_status(const deneb_status_t *statu
 FIXTURE_READING(deneb_backend_status_state_t observe(void),
     deneb_print_service_refresh_diagnostics(&svc), published_status(&svc.status))
 
+#define EXPECT_HIDDEN_REFUSAL(id, field, value, reset) \
+    WITH_OVERRIDE(svc.status.field, value, reset, \
+        EXPECT_TRANSITION(!observe().file_refusal_id, acknowledge(id, DENEB_COMMAND_STALE), svc.status.field == (value)))
+
 static void check_file_refusal(const char *job)
 {
     char frame[1536], reply[128];
@@ -227,15 +231,9 @@ static void check_file_refusal(const char *job)
     assert(deneb_status_serialize_frame(&svc.status, frame, n) > 0);
     assert(!strstr(frame, "fileRefusalId") && strstr(frame, "command_fault"));
 
-    EXPECT_AFTER(svc.status.fault = true, !observe().file_refusal_id);
-    EXPECT_AFTER(acknowledge(id, DENEB_COMMAND_STALE), svc.status.fault);
-    svc.status.fault = false;
-    EXPECT_AFTER(svc.status.head_t_set = 175, !observe().file_refusal_id);
-    EXPECT_AFTER(acknowledge(id, DENEB_COMMAND_STALE), svc.status.head_t_set == 175);
-    svc.status.head_t_set = 0;
-    EXPECT_AFTER(svc.status.manual_state = DENEB_MANUAL_RUNNING, !observe().file_refusal_id);
-    EXPECT_AFTER(acknowledge(id, DENEB_COMMAND_STALE), svc.status.manual_state == DENEB_MANUAL_RUNNING);
-    svc.status.manual_state = DENEB_MANUAL_NONE;
+    EXPECT_HIDDEN_REFUSAL(id, fault, true, false);
+    EXPECT_HIDDEN_REFUSAL(id, head_t_set, 175, 0);
+    EXPECT_HIDDEN_REFUSAL(id, manual_state, DENEB_MANUAL_RUNNING, DENEB_MANUAL_NONE);
     EXPECT_INPUT(svc.heater_wait.active, 1, acknowledge(id, DENEB_COMMAND_STALE), svc.heater_wait.active);
     SAMPLE_FIELDS(svc, heater_wait.active, 0, status.state, DENEB_PRINT_STATE_COMPLETE);
     strcpy(svc.status.req, DENEB_PRINT_REQ_COMPLETE);
@@ -647,13 +645,11 @@ static void check_policy_retry(int deferred)
     }
     assert(published_start_allowed(&svc.status));
     FIXTURE_RESULT(uint64_t previous, observe().file_refusal_id, previous);
-    deneb_status_t blocked = svc.status;
-    EXPECT_AFTER(blocked.fault = 1, !published_start_allowed(&blocked));
-    blocked = svc.status;
-    EXPECT_AFTER(blocked.state = DENEB_PRINT_STATE_ERROR, !published_start_allowed(&blocked));
-    blocked = svc.status;
-    blocked.error = deneb_error_make(DENEB_ERROR_COMMAND, svc.status.error.detail);
-    assert(!published_start_allowed(&blocked));
+    deneb_status_t blocked;
+    EXPECT_INPUT(blocked, svc.status, blocked.fault = 1, !published_start_allowed(&blocked));
+    EXPECT_INPUT(blocked, svc.status, blocked.state = DENEB_PRINT_STATE_ERROR, !published_start_allowed(&blocked));
+    EXPECT_INPUT(blocked, svc.status, blocked.error = deneb_error_make(DENEB_ERROR_COMMAND, svc.status.error.detail),
+                 !published_start_allowed(&blocked));
 
     put("sample.gcode", "G1 X1\n");
     char frame[512];
@@ -973,10 +969,7 @@ int main(void)
 {
     char *directory = fixture_workdir("/tmp/deneb-reviewed-job");
     deneb_print_service_init(&svc);
-    check_plate();
-    check_queued_upload();
-    check_interrupted_upload();
-    check_thumbnails();
+    CHECK_FD_CASES(check_plate, check_queued_upload, check_interrupted_upload, check_thumbnails);
     check_policy_retry(0);
     check_policy_retry(1);
     check_admission();

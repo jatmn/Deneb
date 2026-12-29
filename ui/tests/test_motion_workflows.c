@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-#include "../../common/tests/fixture_host.h"
+#include "../../common/tests/fixture_fd.h"
 #include "../src/screens/screen_level.c"
 /* The lookup of the selected material is done at once here. */
 static int run_lookup(pthread_t *thread STUB_UNUSED, const void *attributes STUB_UNUSED,
@@ -779,11 +779,8 @@ int main(void)
     test_material_load_end(false, false);
     test_material_load_end(true, false);
     test_material_load_end(false, true);
-    test_material_paused();
-    test_material_paused_suggestion();
-    test_material_leave_paused();
-    test_material_pause_ended();
-    test_material_ack_requires_token();
+    CHECK_FD_CASES(test_material_paused, test_material_paused_suggestion, test_material_leave_paused,
+                   test_material_pause_ended, test_material_ack_requires_token);
     test_material_stop_race(STOP_RETRY);
     test_material_stop_race(LEAVE_AFTER_COMPLETE);
     test_material_stop_race(LEAVE_BEFORE_COMPLETE);

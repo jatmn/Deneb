@@ -3,9 +3,9 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
-const {reportFailure, expectFields} = require('./service_fixture.cjs');
+const {runChecks, expectFields} = require('./service_fixture.cjs');
 const loadScripts = require('./load_scripts.cjs');
-const {atRoute, asyncRoute, delayedRequest, pendingReply, nextTurn, expectNow, expectList,
+const {atRoute, asyncRoute, delayedRequest, nextTurn, expectNow, expectList,
     expectSettled, expectSequence, expectMatch} = loadScripts;
 
 const context = {};
@@ -397,7 +397,7 @@ context.Deneb.network = priorNetwork;
 delete fields['jobs-pending'];
 
 const nativeTimers = {setTimeout, clearTimeout};
-async function conflictRefresh() {
+runChecks(async function conflictRefresh() {
     const list = element();
     const app = loadScripts({
         window: {AbortController, location: {protocol: 'https:'}}, confirm: () => true,
@@ -430,10 +430,9 @@ async function conflictRefresh() {
     app.api.put.reject(Error('old reply'));
     expectSettled(await cancel, () => message(), '');
     assert.ok(buttons().every(button => !button.disabled));
-}
-conflictRefresh().catch(reportFailure);
+});
 
-async function jobsReadFailure() {
+runChecks(async function jobsReadFailure() {
     const pending = element(), history = element();
     const reads = [];
     let expire;
@@ -447,7 +446,9 @@ async function jobsReadFailure() {
         fetch(url, {method, signal}) {
             assert.equal(url, '/api/v1/deneb/print_jobs');
             assert.equal(method, 'GET');
-            return pendingReply(signal, 'aborted', resolve => reads.push(json => resolve({ok: true, json})));
+            const response = delayedRequest(null, 'aborted');
+            reads.push(json => response.resolve({ok: true, json}));
+            return response(signal);
         },
         Deneb: {i18n: {t: key => key}}
     }, 'api', 'ui', 'app');
@@ -468,8 +469,7 @@ async function jobsReadFailure() {
     reads[2](async () => ({pending: [], history: []}));
     expectSettled(await nextTurn(), () => history.firstChild.getAttribute('data-i18n'), 'web.jobs.no_history');
     assert.equal(expire, null);
-}
-jobsReadFailure().catch(reportFailure);
+});
 
 function renderHistory(data) {
     ui.updateJobsPage({history: [], ...data});
@@ -773,7 +773,7 @@ async function checkRecovery(app) {
     let expire;
     context.setTimeout = (fn, ms) => { assert.equal(ms, 10000); expire = fn; return 42; };
     context.clearTimeout = id => assert.equal(id, 42);
-    app.api.request = (method, path, action, signal) => pendingReply(signal, 'deadline');
+    app.api.request = delayedRequest((method, path, action, signal) => signal, 'deadline');
     const stalled = app.cmd('pause');
     expire();
     expectTranslation(await stalled, feedback, app, 'web.control.pause_unknown');
@@ -786,10 +786,10 @@ async function checkRecovery(app) {
     expirePause();
     expectSettled(await superseded, () => feedback.textContent, '');
     const stops = [];
-    app.api.request = (method, path, action, signal) => {
+    app.api.request = delayedRequest((method, path, action, signal) => {
         stops.push({method, path, action, signal});
-        return pendingReply(signal, 'deadline');
-    };
+        return signal;
+    }, 'deadline');
     const aborting = app.cmdAbort();
     assert.ok(fields['abort-print-btn'].disabled && fields['pause-print-btn'].disabled);
     ui.currentPage = 'status';
@@ -880,7 +880,7 @@ async function checkRecovery(app) {
     stepField.value = '07';
     expectNow(() => app.motion.setStepFromInput(), () => stepField.value, '7');
     expectList(() => app.jog('X', -1), () => commands.splice(8), [['X', 1], ['X', -7]]);
-    await new Promise(setImmediate);
+    await nextTurn();
     app.setMotionStep(10);
     removeFields('error-text', 'error-notice', 'motion-distance', 'motion-step-input');
 
@@ -901,8 +901,8 @@ async function checkRecovery(app) {
     }
     app.api.jog = jog;
     fields['bed-val'].value = '62';
-    let finishHeat;
-    const heating = new Promise(resolve => { finishHeat = resolve; });
+    const heatRequest = delayedRequest();
+    const heating = heatRequest();
     app.api.put = async (route, body) => {
         if (body.temperature === 62) return heating;
         if (route.includes('bed')) return {message: 'OK'};
@@ -913,7 +913,7 @@ async function checkRecovery(app) {
     const off = fields['bed-result'].textContent;
     assert.match(off, /0 °C/);
     assert.equal(fields['nozzle-result'].textContent, '0 °C · ' + app.i18n.t('web.heat.unknown'));
-    finishHeat({message: 'OK'});
+    heatRequest.resolve({message: 'OK'});
     expectSettled(await pendingHeat, () => fields['bed-result'].textContent, off);
 
     // Readings describe the controls without renaming them on every live event.
@@ -1231,10 +1231,7 @@ async function settings() {
     assert.equal(sounds.length, soundWrites, 'changing the warning policy never saves sound');
     let expirePreference;
     context.window.setTimeout = (fn, ms) => { assert.equal(ms, 10000); expirePreference = fn; };
-    app.api.get = (url, signal) => new Promise((resolve, reject) => {
-        assert.equal(url, '/deneb/admin');
-        signal.addEventListener('abort', reject);
-    });
+    app.api.get = delayedRequest(atRoute('/deneb/admin', signal => signal), true);
     const stalledPreference = app.saveJobPolicy();
     expectSettled(await nextTurn(), () => policy.card.hidden, false);
     assert.equal(policy.button['aria-disabled'], 'true');
@@ -1378,19 +1375,20 @@ async function liveJobs(app) {
 
 async function fileRefusal(app, error) {
     const original = context.window;
-    let expire, answer, reads = 0, reconnects = 0;
+    let expire, reads = 0, reconnects = 0;
     context.window = {...original, location: {protocol: 'https:', hash: '#/jobs'}, AbortController,
         setTimeout(fn, ms) { assert.equal(ms, 10000); expire = fn; }, clearTimeout() { expire = null; }};
     const [box, result] = addFields(['jobs-refusal', 'jobs-refusal-result'], element, jobsPage);
     const sent = [];
+    const answer = delayedRequest((body, signal) => {
+        sent.push(body);
+        return signal;
+    }, 'no reply');
     app.network = null;
     app.api = {
         sseHasSnapshot: true, connectSSE() { reconnects++; }, pollStatus() {},
         async get(path) { assert.equal(path, '/deneb/print_jobs'); reads++; return {pending: [], history: []}; },
-        post: atRoute('/deneb/admin/ack-file-refusal', (body, signal) => {
-            sent.push(body);
-            return pendingReply(signal, 'no reply', resolve => { answer = resolve; });
-        })
+        post: atRoute('/deneb/admin/ack-file-refusal', answer)
     };
     ui.currentPage = 'jobs';
     ui.lastStatus = error;
@@ -1434,14 +1432,14 @@ async function fileRefusal(app, error) {
     ]) {
         expectNow(() => app.liveStatus({...refusal}), () => !button.disabled);
         const request = button.onclick();
-        answer(typeof reply === 'function' ? reply() : reply);
+        answer.resolve(typeof reply === 'function' ? reply() : reply);
         expectTranslation(await request, result, app, 'web.jobs.' + key);
     }
     expectNow(() => app.liveStatus({...refusal}), () => button.disabled && !expire);
     app.liveStatus({...refusal, file_refusal_id: '8'});
     const later = box.firstChild.onclick();
     app.liveStatus({...refusal, file_refusal_id: '9'});
-    answer({acknowledged: true});
+    answer.resolve({acknowledged: true});
     expectSettled(await later, () => !box.firstChild.disabled && !result.textContent);
     const before = reads;
     expectNow(() => app.liveStatus(idle), () => !box.firstChild && fields['jobs-fault'].hidden);
@@ -1635,7 +1633,7 @@ async function firmwareSettings(app) {
     await checkScan({rejected: true, reason: 'busy'}, 'web.firmware.busy');
     let deadline;
     context.window.setTimeout = (fn, ms) => { assert.equal(ms, 28000); deadline = fn; };
-    answer = signal => new Promise((resolve, reject) => signal.addEventListener('abort', reject));
+    answer = delayedRequest(null, true);
     const stalled = app.scanFirmware();
     deadline();
     expectTranslation(await stalled, result.firstChild.firstChild, app, 'web.firmware.failed');
@@ -1744,10 +1742,10 @@ async function language() {
     delete fields['jobs-pending'];
     ui.currentPage = 'status';
 }
-settings().then(language).then(() => console.log('Dashboard checks passed')).catch(reportFailure);
+runChecks(settings, language, () => console.log('Dashboard checks passed'));
 
 // A bookmarked control route must stay read-only even before version returns.
-async function previewNavigation() {
+runChecks(async function previewNavigation() {
     const links = ['status', 'jobs', 'control', 'settings', 'about'].map(page =>
         ({dataset: {page}, remove() { this.removed = true; }}));
     const pages = [];
@@ -1805,10 +1803,9 @@ async function previewNavigation() {
         preview.Deneb.route();
     }
     assert.deepEqual(pages, ['status', 'status', 'status', 'status', 'status', 'about']);
-}
-previewNavigation().catch(reportFailure);
+});
 
-async function profileRead() {
+runChecks(async function profileRead() {
     const rendered = {'profile-read': {disabled: true}, 'profile-result': {textContent: ''}};
     let expire;
     const browser = {
@@ -1821,11 +1818,8 @@ async function profileRead() {
     const view = Deneb.ui;
     const {'profile-result': result, 'profile-read': button} = rendered;
     Deneb.i18n = {t: key => key};
-    let accept, signal;
-    Deneb.api = {get: atRoute('/deneb/admin/profile', abort => {
-        signal = abort;
-        return pendingReply(signal, 'aborted', resolve => { accept = resolve; });
-    })};
+    const reading = delayedRequest(null, 'aborted');
+    Deneb.api = {get: atRoute('/deneb/admin/profile', reading)};
     const connected = () => view.updateProfileButton(view.lastStatus = idle);
     const profile = {brand: '<Studio>', material: 'PETG', color: 'Sea blue', nozzle_mm: '0.6'};
     assert.match(view.pages.status(), /id="profile-read"/);
@@ -1836,37 +1830,36 @@ async function profileRead() {
     let pending = expectNow(() => view.readProfile(), () => button.disabled);
     assert.equal(view.readProfile(), undefined);
     assert.equal(result.textContent, 'web.profile.reading');
-    accept(profile);
+    reading.resolve(profile);
     expectMatch(await pending, () => result.textContent, /0\.6 mm[\s\S]*<Studio>[\s\S]*PETG[\s\S]*Sea blue/);
     assert.ok(!button.disabled && !expire);
     for (const bad of [{}, {...profile, nozzle_mm: '9'}, {...profile, color: {}}]) {
         pending = view.readProfile();
-        accept(bad);
+        reading.resolve(bad);
         expectSettled(await pending, () => result.textContent, 'web.profile.failed');
     }
     pending = view.readProfile();
     expire();
-    expectSettled(await pending, () => signal.aborted && !button.disabled);
+    expectSettled(await pending, () => reading.signal.aborted && !button.disabled);
     assert.equal(result.textContent, 'web.profile.failed');
     pending = view.readProfile();
-    accept(profile);
-    expectNow(() => view.updateProfileButton({connected: false}), () => signal.aborted && button.disabled);
+    reading.resolve(profile);
+    expectNow(() => view.updateProfileButton({connected: false}), () => reading.signal.aborted && button.disabled);
     connected();
     const next = view.readProfile();
     expectSettled(await pending, () => result.textContent, 'web.profile.reading');
     assert.ok(button.disabled);
-    accept(profile);
+    reading.resolve(profile);
     await next;
     browser.window.location.protocol = 'http:';
     expectNow(() => view.updateProfileButton(idle), () => result.textContent, '');
     assert.ok(button.disabled);
     assert.equal(view.readProfile(), undefined);
-}
-profileRead().catch(reportFailure);
+});
 
 const answer = (status, data) => ({status, ok: status === 200, json: async () => data});
 
-async function jobsLogin() {
+runChecks(async function jobsLogin() {
     const location = {protocol: 'https:', hash: '#/jobs'};
     // An offline printer's clock can be months behind the browser.
     const day = 86400;
@@ -2055,12 +2048,11 @@ async function jobsLogin() {
     browser += 30 * day;
     expectNow(() => reload(), () => stored.has('deneb_token'), false);
     assert.equal(streams.at(-1), '/api/v1/deneb/events');
-}
-jobsLogin().catch(reportFailure);
+});
 
 // Drive the real Settings and setup handlers. Each password message uses the
 // page language and follows a switch while it shows.
-async function passwordMessages() {
+runChecks(async function passwordMessages() {
     // The error is outside the pages and stays on every one.
     const notice = {hidden: true, style: {}}, error = loadScripts.element('<span>');
     const shown = () => notice.hidden || notice.style.visibility ? [] : [error.textContent];
@@ -2184,5 +2176,4 @@ async function passwordMessages() {
         assert.equal(client.document.activeElement, focused);
         assert.equal(inPage, page);
     }
-}
-passwordMessages().catch(reportFailure);
+});

@@ -5,6 +5,7 @@
  * itself, with its single-use token and re-acceptance, is covered by the
  * storage fixture in printsvc/tests/test_sd_card.c. */
 #include "maintenance_fixture.h"
+#include "../../common/tests/fixture_fd.h"
 #include "../src/screens/screen_sd_format.c"
 #include "../../common/tests/sd_format_fixture.h"
 
@@ -215,10 +216,7 @@ int main(void)
     next_token = 41;
     start_maintenance_ui();
 
-    check_warning_and_disabled();
-    check_cancel();
-    check_late_offer();
-    check_busy();
+    CHECK_FD_CASES(check_warning_and_disabled, check_cancel, check_late_offer, check_busy);
     check_replacement(&home);
     check_confirm(DENEB_SD_READY, "format.done");
     check_confirm(DENEB_SD_NO_VOLUME, "format.failed");

@@ -2,7 +2,7 @@
 #define main deneb_api_main
 #include "../src/main.c"
 #undef main
-#include "../../common/tests/fixture_host.h"
+#include "../../common/tests/fixture_fd.h"
 
 static char status_event[1200];
 static uint64_t status_revision = 1;
@@ -151,9 +151,7 @@ int main(void)
     int peers[MAX_SSE_CLIENTS + 1][2];
     epoll_fd = checked_fd(epoll_create1(0));
     signal(SIGPIPE, SIG_IGN);
-    test_event_wait();
-    test_http_wait();
-    test_upload_status_pending();
+    CHECK_FD_CASES(test_event_wait, test_http_wait, test_upload_status_pending);
     uint64_t now = monotonic_ms();
     EXPECT_AFTER(sse_push_status(now), snapshot_requests == 0);
     assert(snprintf(status_event, sizeof(status_event), "data: {\"filename\":\"%1100s\"}\n\n", "changed") > 1056);

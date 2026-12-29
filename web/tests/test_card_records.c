@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #include "material_catalog.h"
+#include "../../common/tests/fixture_fd.h"
 #include "api_cluster.h"
 #include "print_history.h"
 #include "print_profile.h"
@@ -155,11 +156,10 @@ FIXTURE_MEASUREMENT(int append_history(enum history_change action, const deneb_p
 
 static void scratch_failure_tests(const deneb_print_history_entry_t *entry)
 {
-    const char *const replacements[] = { NULL, "", "unrelated" };
     for (int creation = 0; creation < 2; ++creation) {
         fail_at_creation = creation;
-        for (size_t i = 0; i < sizeof(replacements) / sizeof(replacements[0]); ++i) {
-            scratch_replacement = replacements[i];
+        FOR_EACH_TEXT(replacement, NULL, "", "unrelated") {
+            scratch_replacement = replacement;
             SAMPLE_PAIR(fail_stage_stat, true, saw_lookup_error, false);
             CHECK_THEN(append_history(NORMAL, entry) < 0, failed_stage = -1);
             EXPECT_FLAG(saw_lookup_error, fail_stage_lookup, !fail_stage_stat && fixture_missing(HISTORY));
@@ -319,15 +319,13 @@ static void catalog_response_tests(void)
 
 static void profile_label_tests(void)
 {
-    const char *bad[][3] = {
+    FOR_FIXTURE_ROWS(i, bad, (const struct { const char *brand, *type, *color; }),
         {"Bad\",\"version\":99,\"brand\":\"", "PLA", "Blue"},
         {"Sample", "P\\LA", "Blue"},
-        {"Sample", "PLA", "B\nlue"}
-    };
-    for (size_t i = 0; i < sizeof(bad) / sizeof(*bad); ++i) {
+        {"Sample", "PLA", "B\nlue"}) {
         EXPECT_AFTER(put_format("upload", "wx", "<GUID>" GUID "</GUID><version>2</version>"
                                 "<brand>%s</brand><material>%s</material><color>%s</color>",
-                                bad[i][0], bad[i][1], bad[i][2]), !store_upload(2));
+                                bad[i].brand, bad[i].type, bad[i].color), !store_upload(2));
         check_file(RECORD, "{\"guid\":\"" GUID "\",\"version\":2}");
     }
 }
@@ -437,14 +435,14 @@ static void profile_quota_tests(void)
 
 static void profile_publication_tests(void)
 {
-    fail_sync = 1; /* temporary file */
-    CHECK_THEN(save_profile(3) < 0 && !fail_sync, check_file(RECORD, "{\"guid\":\"" GUID "\",\"version\":2}"));
-    fail_sync = 2; /* catalog directory */
-    assert(save_profile(3) == DENEB_MATERIAL_UNCONFIRMED && !fail_sync);
-    check_file(RECORD, "{\"guid\":\"" GUID "\",\"version\":3}");
-    fail_sync = 3; /* card root */
-    assert(save_profile(4) == DENEB_MATERIAL_UNCONFIRMED && !fail_sync);
-    check_file(RECORD, "{\"guid\":\"" GUID "\",\"version\":4}");
+    /* The temporary file sync precedes rename. Catalog and card root syncs follow it. */
+    FOR_FIXTURE_ROWS(i, syncs, (const struct { int upload, visible; }), {3, 2}, {3, 3}, {4, 4}) {
+        fail_sync = (int)i + 1;
+        int rc = save_profile(syncs[i].upload);
+        FAIL_FIXTURE_IF((i ? rc != DENEB_MATERIAL_UNCONFIRMED : rc >= 0) || fail_sync,
+                        "catalog sync %zu returned %d, remaining %d\n", i + 1, rc, fail_sync);
+        check_file(RECORD, fixture_text(128, "{\"guid\":\"" GUID "\",\"version\":%d}", syncs[i].visible));
+    }
     EXPECT_AFTER(change = LOSE_AFTER_RENAME, save_profile(5) == DENEB_MATERIAL_UNCONFIRMED && removed);
     removed = false;
     check_file(RECORD, "{\"guid\":\"" GUID "\",\"version\":5}");
@@ -515,10 +513,7 @@ int main(void)
     assert(strstr(out, "\"finished_at\":\"1970-01-01T00:01:01Z\""));
     check_file(RECORD, "{\"guid\":\"" GUID "\",\"version\":1}");
     assert(!append_history(NORMAL, &entry));
-    profile_version_tests();
-    profile_quota_tests();
-    profile_label_tests();
-    profile_settings_tests();
+    CHECK_FD_CASES(profile_version_tests, profile_quota_tests, profile_label_tests, profile_settings_tests);
     CHECK_THEN(!unlink(RECORD) && !save_profile(2), profile_publication_tests());
     EXPECT_AFTER(swap_directory = true, save_profile(7) < 0 && !swap_directory);
     EXPECT_RESULT(rmdir("card/" DENEB_MATERIAL_CATALOG_NAME), 0, !rename("old", "card/" DENEB_MATERIAL_CATALOG_NAME));

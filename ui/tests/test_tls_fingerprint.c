@@ -320,10 +320,7 @@ static void test_read(void)
 
 int main(void)
 {
-    test_fixture();
-    test_synthetic_sequences();
-    test_malformed();
-    test_read();
+    CHECK_FD_CASES(test_fixture, test_synthetic_sequences, test_malformed, test_read);
     printf("tls fingerprint tests passed\n");
     return 0;
 }

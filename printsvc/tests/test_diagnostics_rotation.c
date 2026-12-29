@@ -325,14 +325,9 @@ int main(void)
     EXPECT_RESULT(chdir(dir), 0, mkdir("fallback", 0700) == 0);
     test_continuous_rotation(FALLBACK, FALLBACK PREVIOUS);
     AFTER_OK(mkdir("primary", 0700), test_continuous_rotation(PRIMARY, PRIMARY PREVIOUS));
-    test_legacy_and_external_rotation();
-    test_oversize_in_place();
-    test_write_failure();
-    test_copytruncate_and_short_write();
-    test_custom_write_failure();
-    test_external_truncate_near_limit();
-    test_clip_boundaries();
-    test_clip_failure();
+    CHECK_FD_CASES(test_legacy_and_external_rotation, test_oversize_in_place, test_write_failure,
+                   test_copytruncate_and_short_write, test_custom_write_failure, test_external_truncate_near_limit,
+                   test_clip_boundaries, test_clip_failure);
     CLEAN_PATHS({rmdir, "primary"}, {rmdir, "fallback"});
     EXPECT_RESULT(chdir("/"), 0, rmdir(dir) == 0);
     return 0;

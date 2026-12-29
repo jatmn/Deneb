@@ -6,6 +6,7 @@
  * UltiMaker identity for a made-up one. No device is touched.
  */
 #include "sysupgrade_fixture.h"
+#include "../../common/tests/fixture_fd.h"
 
 static void after_copy(void);
 #define INSTALL_AFTER_COPY() after_copy()
@@ -906,20 +907,14 @@ int main(int argc, char **argv)
 #ifdef DENEB_USB_MEDIA
     check_web_versions();
 #endif
-    check_copy_failures();
-    check_verdicts();
-    check_swap_after_copy();
-    check_offer();
-    check_installed_version();
+    CHECK_FD_CASES(check_copy_failures, check_verdicts, check_swap_after_copy, check_offer, check_installed_version);
 #ifdef DENEB_IMAGE_INSTALL
     check_refusals();
     check_update_install();
 #ifdef DENEB_IMAGE_INSTALL_RECOVERY
     check_recovery_install();
 #endif
-    check_stock_install();
-    check_swap_before_copy();
-    check_copy_refusals();
+    CHECK_FD_CASES(check_stock_install, check_swap_before_copy, check_copy_refusals);
     screen_mgr_pop();
 #else
     check_disabled();

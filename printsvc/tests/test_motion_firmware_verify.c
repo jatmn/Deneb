@@ -83,7 +83,7 @@ enum exchange {
     REPAIR
 };
 
-enum reset_source { NO_RESET, RESET_LINE, RESET_READ_ONLY, RESET_PIPE };
+enum reset_source { NO_RESET, RESET_LINE, RESET_READ_ONLY, RESET_PIPE, RESET_FILE };
 enum cache_source { NO_CACHE, CACHE_FILE, CACHE_READ_ONLY, CACHE_PIPE };
 
 typedef struct {
@@ -768,7 +768,7 @@ static pid_t start_verifier(verifier_fds_t *fds, const verifier_t *test, peer_ca
     int ready[2];
     if (fds->slave_name) {
         EXPECT_RESULT(pipe(fds->output), 0, pipe2(ready, O_CLOEXEC) == 0);
-        if (test->reset)
+        if (fds->reset_mode == RESET_LINE)
             open_reset_line(fds->reset);
     }
     EXPECT_WHEN(test->receipt == CACHE_PIPE, pipe(fds->receipt) == 0);
@@ -781,8 +781,10 @@ static pid_t start_verifier(verifier_fds_t *fds, const verifier_t *test, peer_ca
             select_fault("DENEB_TEST_FOREIGN_DIR", fault == FOREIGN_DIR ? "1" : NULL);
             select_fault("DENEB_TEST_FAIL_DIR_FSYNC", fsync_fault);
             select_fault("DENEB_TEST_FAIL_UART_RESTORE", fault == UART_FAILURE ? "1" : NULL);
-            int mode = test->read_only ? O_RDONLY : O_RDWR;
-            fds->peer[1] = open(fds->slave_name, mode | O_NOCTTY);
+            if (fds->peer[1] < 0) {
+                int mode = test->read_only ? O_RDONLY : O_RDWR;
+                fds->peer[1] = open(fds->slave_name, mode | O_NOCTTY);
+            }
         }
         connect_verifier(fds->peer[1], fds->output[1], test->image);
         if (fds->reset_mode == NO_RESET) {
@@ -790,7 +792,8 @@ static pid_t start_verifier(verifier_fds_t *fds, const verifier_t *test, peer_ca
         } else {
             /* A read-only fd 4 is intentionally invalid for reset output. */
             int end = fds->reset_mode != RESET_READ_ONLY;
-            AFTER_OK(close(fds->reset[!end]), move_fd(fds->reset[end], reset_input));
+            EXPECT_WHEN(fds->reset_mode != RESET_FILE, !close(fds->reset[!end]));
+            move_fd(fds->reset[end], reset_input);
         }
         if (test->receipt == CACHE_PIPE) {
             /* Non-regular writable pipe on fd 5 (invalid). */
@@ -804,7 +807,7 @@ static pid_t start_verifier(verifier_fds_t *fds, const verifier_t *test, peer_ca
     }
     if (fds->slave_name) {
         CLOSE_FIXTURE_FDS(fds->output[1], ready[1]);
-        EXPECT_WHEN(test->reset, close(fds->reset[1]) == 0);
+        EXPECT_WHEN(fds->reset_mode != NO_RESET, close(fds->reset[1]) == 0);
         expect_eof_and_close(ready[0]);
     } else {
         CLOSE_FIXTURE_FDS(fds->peer[1], fds->output[1]);
@@ -833,12 +836,12 @@ static void run_socket(verifier_t test, peer_case_t fault, const char *expected,
     collect_child(child, fds.output[0], expected, code, !test.substring);
 }
 
-static int open_test_pty(const char **slave_name, int *shared_slave)
+static verifier_fds_t open_test_pty(enum reset_source reset, bool shared)
 {
     int master = checked_fd(posix_openpt(O_RDWR | O_NOCTTY));
     EXPECT_RESULT(grantpt(master), 0, unlockpt(master) == 0);
-    EXPECT_AFTER(*slave_name = ptsname(master), *slave_name != NULL);
-    int slave = checked_fd(open(*slave_name, O_RDWR | O_NOCTTY));
+    FIXTURE_RESULT(const char *slave_name, ptsname(master), slave_name);
+    int slave = checked_fd(open(slave_name, O_RDWR | O_NOCTTY));
     FIXTURE_OUTPUT(struct termios2 tio, ioctl(slave, TCGETS2, &tio) == 0);
     tio.c_iflag &= ~(tcflag_t)(IGNBRK | BRKINT | PARMRK | ISTRIP |
                                INLCR | IGNCR | ICRNL | IXON);
@@ -851,28 +854,24 @@ static int open_test_pty(const char **slave_name, int *shared_slave)
     tio.c_cflag &= ~(tcflag_t)(CSIZE | PARENB | CBAUD | CIBAUD);
     tio.c_cflag |= (tcflag_t)(CS8 | B19200 | (B9600 << IBSHIFT));
     EXPECT_INPUT(tio.c_ispeed, 9600, tio.c_ospeed = 19200, ioctl(slave, TCSETS2, &tio) == 0);
-    if (shared_slave)
-        *shared_slave = slave;
-    else
-        assert(close(slave) == 0);
-    return master;
+    EXPECT_WHEN(!shared, !close(slave));
+    return (verifier_fds_t){.peer = {master, shared ? slave : -1}, .slave_name = slave_name,
+                            .reset = {-1, -1}, .reset_mode = reset};
 }
 
 static void run_pty_case(const verifier_t *peer, const char *fail_dir_fsync,
                          peer_case_t fault, const char *expected, int exit_code)
 {
-    const char *slave_name;
-    bool uart_failure = fault == UART_FAILURE;
-    int master = open_test_pty(&slave_name, NULL);
+    verifier_fds_t fds = open_test_pty(peer->reset, false);
+    int master = fds.peer[0];
 
     deneb_serial_transport_t held_serial;
     if (peer->busy) {
-        assert(deneb_serial_open(&held_serial, slave_name, 250000) == 0);
+        assert(deneb_serial_open(&held_serial, fds.slave_name, 250000) == 0);
         /* A second deneb_serial_open on the same TTY must also fail closed. */
-        FIXTURE_OUTPUT(deneb_serial_transport_t second_serial, deneb_serial_open(&second_serial, slave_name, 250000) != 0);
+        FIXTURE_OUTPUT(deneb_serial_transport_t second_serial, deneb_serial_open(&second_serial, fds.slave_name, 250000) != 0);
     }
 
-    verifier_fds_t fds = {.peer = {master}, .reset = {-1, -1}, .reset_mode = peer->reset, .slave_name = slave_name};
     pid_t child = start_verifier(&fds, peer, fault, fail_dir_fsync);
     repair.verifier = child;
     EXPECT_WHEN(fault == OUTPUT_CLOSED, close(fds.output[0]) == 0);
@@ -894,9 +893,9 @@ static void run_pty_case(const verifier_t *peer, const char *fail_dir_fsync,
 
     /* Verify original TTY termios2 settings were restored before exit. */
     if (!peer->busy && master >= 0 && exit_code != POWER_CUT) {
-        int slave_check = checked_fd(open(slave_name, O_RDWR | O_NOCTTY));
+        int slave_check = checked_fd(open(fds.slave_name, O_RDWR | O_NOCTTY));
         FIXTURE_OUTPUT(struct termios2 tio, ioctl(slave_check, TCGETS2, &tio) == 0);
-        EXPECT_BRANCH(uart_failure,
+        EXPECT_BRANCH(fault == UART_FAILURE,
             tio.c_ispeed == 250000 && tio.c_ospeed == 250000,
             tio.c_ispeed == 9600 && tio.c_ospeed == 19200 && (tio.c_lflag & ECHOK));
         /* Every session configured the port, so none may leave it echoing. */
@@ -942,49 +941,34 @@ static const char cache_failure[] = "Firmware cache receipt invalidation failed\
  * would not exclude the contender. */
 static void check_verifier_lock(const char *binary, const char *image_path, const char *reset_dir)
 {
-    const char *slave_name;
-    int shared_slave = -1;
-    int master = open_test_pty(&slave_name, reset_dir ? NULL : &shared_slave);
+    verifier_fds_t fds = open_test_pty(reset_dir ? RESET_FILE : NO_RESET, !reset_dir);
     char reset_file[4096];
-    int rfd = -1;
     if (reset_dir) {
         fixture_length(reset_file, "%s/deneb-reset-XXXXXX", reset_dir);
-        rfd = checked_fd(mkstemp(reset_file));
+        fds.reset[1] = checked_fd(mkstemp(reset_file));
     }
-
-    int output[2], ready[2];
-    EXPECT_RESULT(pipe(output), 0, pipe2(ready, O_CLOEXEC) == 0);
-    FIXTURE_CHILD(owner) {
-        CLOSE_FIXTURE_FDS(master, output[0], ready[0]);
-        int slave = reset_dir ? open(slave_name, O_RDWR | O_NOCTTY) : shared_slave;
-        connect_verifier(slave, output[1], image_path);
-        if (reset_dir)
-            move_fd(rfd, reset_input);
-        exec_verifier((const char *[]){binary, reset_dir ? "--reset" : NULL, NULL});
-    }
-    CLOSE_FIXTURE_FDS(output[1], ready[1]);
-    EXPECT_WHEN(reset_dir, close(rfd) == 0);
-    expect_eof_and_close(ready[0]);
+    const verifier_t test = {{binary, reset_dir ? "--reset" : NULL}, image_path};
+    pid_t owner = start_verifier(&fds, &test, PEER_MATCH, NULL);
 
     /* CMD_SIGN_ON follows reset and acquisition of both locks. */
-    controller_t peer = {.fd = master};
+    controller_t peer = {.fd = fds.peer[0]};
     expect_command(&peer, 0x01, PEER_MATCH, 0);
     if (!reset_dir) {
         FIXTURE_PIPE(other);
         FIXTURE_CHILD(contender) {
-            CLOSE_FIXTURE_FDS(master, output[0], other[0]);
-            connect_verifier(shared_slave, other[1], image_path);
+            CLOSE_FIXTURE_FDS(fds.peer[0], fds.output[0], other[0]);
+            connect_verifier(fds.peer[1], other[1], image_path);
             exec_verifier((const char *[]){binary, NULL});
         }
         AFTER_OK(close(other[1]), collect_child(contender, other[0], "Controller serial device is busy\n", 11, true));
     }
 
     /* The owner's lock and STK500v2 session must both remain intact. */
-    FIXTURE_OUTPUT(deneb_serial_transport_t blocked, deneb_serial_open(&blocked, slave_name, 250000) != 0);
+    FIXTURE_OUTPUT(deneb_serial_transport_t blocked, deneb_serial_open(&blocked, fds.slave_name, 250000) != 0);
     expect_command(&peer, 0x10, PEER_MATCH, 0);
     expect_identity(&peer, PEER_MATCH);
     expect_compact_readback(&peer, 0, PEER_MATCH);
-    collect_child(owner, output[0], readback_ok, 0, true);
+    collect_child(owner, fds.output[0], readback_ok, 0, true);
 
     if (reset_dir) {
         /* Seekable reset file must have been rewritten at offset 0 with released level '1'. */
@@ -994,15 +978,16 @@ static void check_verifier_lock(const char *binary, const char *image_path, cons
         EXPECT_RESULT(close(check_fd), 0, unlink(reset_file) == 0);
 
         /* After programmer exits, deneb_serial_open must succeed again. */
-        FIXTURE_OUTPUT(deneb_serial_transport_t reopened, deneb_serial_open(&reopened, slave_name, 250000) == 0);
+        FIXTURE_OUTPUT(deneb_serial_transport_t reopened, deneb_serial_open(&reopened, fds.slave_name, 250000) == 0);
         deneb_serial_close(&reopened);
     } else {
-        /* Termios2 must be restored on shared_slave after the verifier exits. */
+        /* Termios2 must be restored on the shared slave after the verifier exits. */
+        int shared_slave = fds.peer[1];
         struct termios2 tio;
         EXPECT_RESULT(ioctl(shared_slave, TCGETS2, &tio), 0, tio.c_ispeed == 9600 && tio.c_ospeed == 19200);
         FINISH_HANDLE(shared_slave, (tio.c_lflag & (ECHO | ECHONL | ECHOK)) == ECHOK);
     }
-    assert(close(master) == 0);
+    assert(close(fds.peer[0]) == 0);
 }
 
 static void installed_receipt_tests(const char *binary, const char *hex, const char *wrong_hex)

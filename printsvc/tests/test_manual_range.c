@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 /* Manual moves over the serial link: from a known place, inside the machine. */
 #include "fake_connect.h"
+#include "../../common/tests/fixture_fd.h"
 #include "buildplate_level.h"
 #include "gcode_command.h"
 #include "macro_registry.h"
@@ -566,18 +567,8 @@ static void test_level(void)
 
 int main(void)
 {
-    test_unknown_position();
-    test_axis_ends();
-    test_head_homing();
-    test_plate_first();
-    test_api_position();
-    test_offset_before_job();
-    test_position_lost();
-    test_mode_alone();
-    test_macros_after_mode();
-    test_random_requests();
-    test_restart_during_move();
-    test_lines();
-    test_level();
+    CHECK_FD_CASES(test_unknown_position, test_axis_ends, test_head_homing, test_plate_first, test_api_position,
+                   test_offset_before_job, test_position_lost, test_mode_alone, test_macros_after_mode,
+                   test_random_requests, test_restart_during_move, test_lines, test_level);
     return 0;
 }

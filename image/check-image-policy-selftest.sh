@@ -386,8 +386,14 @@ hostapd-common - 2025.08.26-r6
 wpa-supplicant-mbedtls - 2025.08.26-r6
 EOF
 
+# Each program needs its own inode because later cases change individual binaries.
+clean_programs() {
+    tee "$@" < "$tmp/wpa_clean" >/dev/null
+    chmod --reference="$tmp/wpa_clean" "$@"
+}
+
 build_rootfs() {
-    local dir=$1 exe data
+    local dir=$1 data
     mkdir -p "$dir"/etc/{config,rc.d,init.d,uci-defaults,deneb/locales} "$dir"/lib/{upgrade/keep.d,apk/packages} \
         "$dir"/usr/{bin,sbin,lib/lighttpd,share/deneb/www,libexec} "$dir/www/deneb"
     cp "$script_dir/files/lib/upgrade/keep.d/deneb" "$dir/lib/upgrade/keep.d/"
@@ -396,10 +402,8 @@ build_rootfs() {
     echo /etc/shadow > "$dir/lib/upgrade/keep.d/base-files-essential"
     cp "$script_dir"/files/etc/config/{dropbear,network,wireless} "$dir/etc/config/"
     install -m0600 "$script_dir/files/etc/shadow" "$dir/etc/shadow"
-    for exe in etc/init.d/{lighttpd,deneb-api,deneb-mdns,deneb-web,deneb-dfsvc,deneb-ui,deneb-printsvc} \
-               usr/sbin/{wpa_supplicant,dropbear,lighttpd,px5g} usr/bin/deneb-{printsvc,ui,api,mdns,dfsvc} usr/bin/usign; do
-        cp "$tmp/wpa_clean" "$dir/$exe"
-    done
+    clean_programs "$dir/etc/init.d"/{lighttpd,deneb-api,deneb-mdns,deneb-web,deneb-dfsvc,deneb-ui,deneb-printsvc} \
+        "$dir/usr/sbin"/{wpa_supplicant,dropbear,lighttpd,px5g} "$dir/usr/bin"/{deneb-{printsvc,ui,api,mdns,dfsvc},usign}
     ln -s ../init.d/deneb-ui "$dir/etc/rc.d/S96deneb-ui"
     ln -s ../init.d/deneb-printsvc "$dir/etc/rc.d/S94deneb-printsvc"
     cp "$script_dir/packages/deneb-printsvc/files/deneb-printsvc.init" "$dir/etc/init.d/deneb-printsvc"
@@ -511,10 +515,8 @@ reject_wired() { expect_fail "$1" "$2" "$wired" "$imf" "${@:3}"; }
 cp -a "$preview" "$wired"
 rm "$preview/usr/bin/deneb-sample-services"
 mkdir -p "$wired"/{bin,sbin,lib/preinit,lib/netifd/proto}
-for program in bin/busybox sbin/netifd sbin/swconfig etc/init.d/network \
-               lib/netifd/proto/dhcp.sh lib/netifd/dhcp.script; do
-    cp "$tmp/wpa_clean" "$wired/$program"
-done
+clean_programs "$wired"/{bin/busybox,sbin/netifd,sbin/swconfig,etc/init.d/network} \
+    "$wired/lib/netifd"/{proto/dhcp.sh,dhcp.script}
 ln -s ../bin/busybox "$wired/sbin/udhcpc"
 ln -s ../init.d/network "$wired/etc/rc.d/S20network"
 preinit="$wired/lib/preinit/00_preinit.conf"
@@ -530,7 +532,7 @@ rc_dir="$installed/etc/rc.d"
 reject_installed() { expect_fail "$1" "$2" "$installed" "$imf" "${@:3}"; }
 reject_installed "preview as installed" "expected installed print service"
 rm "$installed"/usr/bin/deneb-{storage-session,sample-services}
-for tool in uci wifi; do cp "$tmp/wpa_clean" "$installed/sbin/$tool"; done
+clean_programs "$installed/sbin"/{uci,wifi}
 ln -s ../init.d/deneb-web "$rc_dir/S98deneb-web"
 ln -s ../init.d/deneb-mdns "$rc_dir/S99deneb-mdns"
 cp "$script_dir/packages/deneb-ui/files/deneb.config" "$installed/etc/config/deneb"

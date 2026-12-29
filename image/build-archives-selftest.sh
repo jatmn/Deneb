@@ -76,7 +76,7 @@ splash_dir="$tmp/splash/image/patches"
 cp "$script_dir/patches/006-ili9341-deneb-splash.patch" "$splash_dir/"
 inputs=(image/splash/deneb-{splash,activity}.h image/splash/prepare.sh tools/png-to-rgb565.c
         assets/branding/deneb-boot-320x240.png assets/branding/deneb-splash.rgb565.sha256 common/lodepng/lodepng.{c,h})
-for input in "${inputs[@]}"; do touch "$tmp/splash/$input"; done
+touch "${inputs[@]/#/"$tmp"/splash/}"
 splash_host=$(archive_host_patches_sha256 "$splash_dir")
 for input in "${inputs[@]}"; do
     before=$(archive_patches_sha256 "$splash_dir")

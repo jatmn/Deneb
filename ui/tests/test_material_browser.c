@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #include "material_browser.h"
+#include "../../common/tests/fixture_fd.h"
 #include "print_preview.h"
 #include "sd_card.h"
 #include "settings_fixture.h"
@@ -730,13 +731,7 @@ int main(void)
     EXPECT_RESULT(unlink(record), 0, !symlink("../fixture.xml", record));
     FIXTURE_OUTPUT(deneb_material_record_t item, deneb_material_catalog_lookup(id, &item));
     assert(!unlink(record) && !rmdir("profiles") && !unlink("fixture.xml"));
-    test_material_identity();
-    test_print_temperature();
-    test_newer_builtin();
-    test_full_catalog();
-    test_catalog_guid_limit();
-    test_grouping_and_order();
-    test_incomplete_names();
-    test_many_profiles();
+    CHECK_FD_CASES(test_material_identity, test_print_temperature, test_newer_builtin, test_full_catalog,
+                   test_catalog_guid_limit, test_grouping_and_order, test_incomplete_names, test_many_profiles);
     return finish_workdir("/", directory, NULL);
 }

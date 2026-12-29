@@ -4,6 +4,7 @@
  * the print itself: each job line must start and end at the same place, with
  * the same filament and speed, as in a run without a pause. */
 #include "connect_arc.h"
+#include "../../common/tests/fixture_fd.h"
 #include "service_fixture.h"
 #include "motion_policy.h"
 #include "position_tracker.h"
@@ -56,7 +57,6 @@ static struct {
 } c;
 
 static deneb_print_service_t svc;
-static int wire[2];
 static trace_t paused[LINES], reference[LINES];
 static const char pattern[] = "/tmp/deneb-pause-XXXXXX.gcode";
 static char path[sizeof(pattern)];
@@ -230,9 +230,10 @@ static void check_shutdown(const char *line)
 
 static void controller_run(void)
 {
-    ssize_t n;
-    while (c.fd >= 0 && (n = read(c.fd, c.rx + c.rx_len, sizeof(c.rx) - c.rx_len)) > 0)
-        c.rx_len += (size_t)n;
+    size_t n;
+    while (c.fd >= 0 && c.rx_len < sizeof(c.rx) &&
+           (n = controller_read(c.fd, c.rx + c.rx_len, sizeof(c.rx) - c.rx_len)))
+        c.rx_len += n;
     while (c.rx_len >= 6) {
         if (c.rx[0] != 0xff || c.rx[1] != 0xff || (c.rx[2] == 0xff && c.rx_len > 1)) {
             memmove(c.rx, c.rx + 1, --c.rx_len); /* start mark of a resend */
@@ -271,7 +272,7 @@ static void controller_run(void)
         }
         c.expected = (uint8_t)((sequence + 1) % 255);
         execute(line, report, sizeof(report));
-        assert(write(c.fd, report, strlen(report)) == (ssize_t)strlen(report));
+        controller_report(c.fd, report);
         if (c.received != c.lose_reply)
             answer('o', sequence);
     }
@@ -321,20 +322,16 @@ static void start_service(void)
     c.job = paused;
     c.nozzle = c.bed = 20;
     SAMPLE_FIELDS(c, flow, 1, released, true);
-    AFTER_OK(socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0, wire), c.fd = wire[1]);
-    init_with_controller(&svc, wire[0]);
+    int fd;
+    c.fd = open_controller_peer(&fd);
+    init_with_controller(&svc, fd);
 }
 
 FIXTURE_SEQUENCE(void replay(void), *path,
     start_service(),
     send_job("", NULL))
 
-static void end(void)
-{
-    deneb_print_service_close(&svc);
-    if (c.fd >= 0)
-        close(c.fd);
-}
+FIXTURE_ACTION(void end(void), c.fd != svc.serial.fd || c.fd < 0, close_controller_pair(&svc, &c.fd))
 
 #define RUN_UNTIL(condition) \
     POLL_UNTIL(20000, condition, step(NORMAL), \
@@ -916,19 +913,10 @@ int main(void)
     test_every_line(absolute, 1);
     test_every_line(relative_e, 1);
     test_every_line(relative_all, 1);
-    test_prime();
-    test_lift();
-    test_cold_nozzle();
-    test_flow();
-    test_no_target();
-    test_hold();
-    test_home_offset();
-    test_skipped_arc();
+    CHECK_FD_CASES(test_prime, test_lift, test_cold_nozzle, test_flow, test_no_target, test_hold, test_home_offset,
+                   test_skipped_arc);
     print_reference(FAULT_JOB);
-    test_trouble();
-    test_deadlines();
-    test_parked();
-    test_lost_line();
+    CHECK_FD_CASES(test_trouble, test_deadlines, test_parked, test_lost_line);
     assert(!unlink(path));
     return 0;
 }

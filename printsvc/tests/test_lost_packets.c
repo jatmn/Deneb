@@ -6,6 +6,7 @@
 #define UNTIL(condition) \
     POLL_UNTIL(100000, condition, (stop_at_fault(), turn()), fail(__FILE__, __LINE__, "timeout: " #condition))
 #include "fake_connect.h"
+#include "../../common/tests/fixture_fd.h"
 
 static fake_log_t expected; /* every command of the work without any trouble */
 static size_t expected_count;
@@ -755,19 +756,12 @@ static void test_lost_count(size_t work)
 
 static void test_interrupted_print(void)
 {
-    test_limit();
-    test_shutdown_after_loss();
-    test_fault_in_long_command();
-    test_silence_when_idle();
-    test_start_without_answers();
-    test_damaged_refusal_of_copy();
-    test_unknown_number();
+    CHECK_FD_CASES(test_limit, test_shutdown_after_loss, test_fault_in_long_command, test_silence_when_idle,
+                   test_start_without_answers, test_damaged_refusal_of_copy, test_unknown_number);
     trouble.work = works[0].name;
     test_fault();
     trouble.work = works[0].name;
-    test_fault_while_busy();
-    test_shutdown_with_late_answers();
-    test_shutdown_gives_up();
+    CHECK_FD_CASES(test_fault_while_busy, test_shutdown_with_late_answers, test_shutdown_gives_up);
 }
 
 int main(void)

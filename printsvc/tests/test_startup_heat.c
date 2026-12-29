@@ -5,6 +5,7 @@
  * confirmed that the heaters are off. */
 #define FAKE_EMPTY_QUEUE
 #include "fake_connect.h"
+#include "../../common/tests/fixture_fd.h"
 
 
 /* As main() starts it, with a controller that has counted this far. */
@@ -222,11 +223,7 @@ static void test_fault(void)
 
 int main(void)
 {
-    test_start();
-    test_garbled_number();
-    test_trouble();
-    test_loss_at_the_limit();
-    test_silent_controller();
-    test_fault();
+    CHECK_FD_CASES(test_start, test_garbled_number, test_trouble, test_loss_at_the_limit, test_silent_controller,
+                   test_fault);
     return 0;
 }

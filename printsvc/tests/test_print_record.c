@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #define _GNU_SOURCE
 #include "../../common/tests/fixture_file.h"
+#include "../../common/tests/fixture_fd.h"
 #include "service_fixture.h"
 #include "print_record.h"
 #include "print_record_tracker.h"
@@ -683,21 +684,14 @@ static void test_service_sends_nothing(bool reviewed)
 int main(void)
 {
     char *dir = fixture_workdir("./print-record");
-    test_lifecycle();
-    test_interrupted_notice();
-    test_interrupted_name();
-    test_partial_and_corrupt_records();
+    CHECK_FD_CASES(test_lifecycle, test_interrupted_notice, test_interrupted_name, test_partial_and_corrupt_records);
     test_notice_replacement(REPLACE_JOB);
     test_notice_replacement(RETRY_HISTORY);
     test_history_retry(false);
     test_history_retry(true);
     test_notice_replacement(INTERRUPT_AGAIN);
-    test_slow_card();
-    test_slow_recovery();
-    test_failure_before_change();
-    test_no_thread();
-    test_close();
-    test_manual_heat_not_recorded();
+    CHECK_FD_CASES(test_slow_card, test_slow_recovery, test_failure_before_change, test_no_thread, test_close,
+                   test_manual_heat_not_recorded);
     test_service_sends_nothing(false);
     test_service_sends_nothing(true);
     reset_dir();

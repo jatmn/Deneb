@@ -3,6 +3,7 @@
  * substitutes a made-up size and digest for the recorded release values.
  */
 #include "sysupgrade_fixture.h"
+#include "../../common/tests/fixture_fd.h"
 
 #define pread test_pread
 #include "../../common/print/install_file.c"
@@ -543,16 +544,8 @@ static void check_usign(void)
 int main(void)
 {
     char *directory = fixture_workdir("./install-file");
-    check_crc();
-    check_deneb();
-    check_openwrt();
-    check_stock();
-    check_packages();
-    check_unknown();
-    check_change();
-    check_report();
-    check_profile();
-    check_usign();
+    CHECK_FD_CASES(check_crc, check_deneb, check_openwrt, check_stock, check_packages, check_unknown, check_change,
+                   check_report, check_profile, check_usign);
     free(blob.data);
     assert(!system("rm -rf -- \"$PWD\""));
     printf("PASS: install file classifier\n");

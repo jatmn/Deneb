@@ -8,29 +8,25 @@ set -euo pipefail
 
 repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 scratch=$(mktemp -d)
+scratch=$(cd -- "$scratch" && pwd)
 trap 'rm -rf "$scratch"' EXIT
 fixture="$scratch/repo"
 build="$scratch/cross"
 mkdir -p "$fixture"/{tools,ui,web,printsvc,dfsvc} "$scratch/bin" "$scratch/evidence with spaces"
-cp "$repo_root"/tools/*.sh "$fixture/tools/"
-cp "$repo_root/ui/build-package.sh" "$fixture/ui/"
-cp "$repo_root/web/lighttpd.conf" "$fixture/web/"
-for component in web printsvc dfsvc; do
-    cp -r "$repo_root/$component/init" "$fixture/$component/"
-done
+(cd "$repo_root" && cp -rH --parents tools/*.sh ui/build-package.sh web/lighttpd.conf \
+    {web,printsvc,dfsvc}/init "$fixture")
 mkdir -p "$build/toolchain-mipsel_24kc_gcc-14.3.0_musl/bin" \
     "$build/zeromq-4.3.5/build-musl/lib" "$build/zeromq-4.3.5/include" \
     "$build/lighttpd-1.4.85/src" "$build/lighttpd-1.4.85/build-musl-static/build" \
     "$fixture"/{ui,web,printsvc,dfsvc}/build-musl-openwrt
 touch "$build/zeromq-4.3.5/build-musl/lib/libzmq.a"
-for binary in "$build/toolchain-mipsel_24kc_gcc-14.3.0_musl/bin/mipsel-openwrt-linux-musl-gcc" \
-    "$build/lighttpd-1.4.85/build-musl-static/build/lighttpd" \
-    "$fixture/ui/build-musl-openwrt/deneb-ui" "$fixture/web/build-musl-openwrt/deneb-api" \
-    "$fixture/web/build-musl-openwrt/deneb-mdns" "$fixture/printsvc/build-musl-openwrt/deneb-printsvc" \
-    "$fixture/dfsvc/build-musl-openwrt/deneb-dfsvc" "$scratch/bin/cmake" "$scratch/bin/make"; do
-    printf '#!/bin/sh\nexit 0\n' > "$binary"
-    chmod +x "$binary"
-done
+binaries=("$build/toolchain-mipsel_24kc_gcc-14.3.0_musl/bin/mipsel-openwrt-linux-musl-gcc"
+          "$build/lighttpd-1.4.85/build-musl-static/build/lighttpd"
+          "$fixture/ui/build-musl-openwrt/deneb-ui" "$fixture/web/build-musl-openwrt/deneb-api"
+          "$fixture/web/build-musl-openwrt/deneb-mdns" "$fixture/printsvc/build-musl-openwrt/deneb-printsvc"
+          "$fixture/dfsvc/build-musl-openwrt/deneb-dfsvc" "$scratch/bin/cmake" "$scratch/bin/make")
+printf '#!/bin/sh\nexit 0\n' | tee "${binaries[@]}" >/dev/null
+chmod +x "${binaries[@]}"
 
 cat > "$fixture/tools/deneb-printsvc-smoke-verify.sh" <<'EOF'
 #!/bin/sh

@@ -97,7 +97,7 @@ INTERCEPT_CALL(int, upload_finish, (upload_receipt_t *claim, upload_result_t res
 
 FAIL_WORKER_START_WHEN(unlink("fail-worker-start") == 0)
 
-/* Use the same idle check for external commands and for the backend's
+/* The backend stub calls this for both external idle checks and its
  * own pending cancellation, which bypasses linker wrapping. */
 int test_pending_idle(void)
 {
@@ -160,10 +160,18 @@ WRAP_HOST_CALL(const printer_state_t *, backend_zmq_get_state, void)
 
 WRAP_HOST_CALL(int, backend_zmq_send_command, const char *cmd, const char *args)
 {
-    if (!strcmp(cmd, DENEB_COMMAND_VERB_CHECK_IDLE) && !access("usb-test", F_OK)) {
+    bool cold = !strcmp(cmd, DENEB_COMMAND_VERB_CHECK_COLD);
+    if (cold || (!strcmp(cmd, DENEB_COMMAND_VERB_CHECK_IDLE) && !access("usb-test", F_OK))) {
         require_fixture(!strcmp(args, "{}"));
-        if (!unlink("usb-busy")) return DENEB_COMMAND_STALE;
-        if (!unlink("usb-lost")) return DENEB_COMMAND_UNCONFIRMED;
+        if (cold)
+            require_fixture(deneb_pending_job_file_lock(DENEB_PENDING_JOB_PATH) < 0 &&
+                            deneb_background_action_share("./tmp/deneb-maintenance.lock") < 0);
+        RETURN_ERROR_IF(!unlink(cold ? "cold-busy" : "usb-busy"), DENEB_COMMAND_STALE);
+        RETURN_ERROR_IF(!unlink(cold ? "cold-lost" : "usb-lost"), DENEB_COMMAND_UNCONFIRMED);
+        if (cold) {
+            require_fixture(!rename("cold-reply-ms", "restart-clock-ms") || errno == ENOENT);
+            return 0;
+        }
         /* After this idle reply, a touchscreen saved print tries to start
          * under the queue lock. It must not slip in before the copy. */
         int start = deneb_pending_job_file_lock_empty_default();
@@ -174,23 +182,12 @@ WRAP_HOST_CALL(int, backend_zmq_send_command, const char *cmd, const char *args)
         }
         return 0;
     }
-    if (!strcmp(cmd, DENEB_COMMAND_VERB_CHECK_COLD)) {
-        require_fixture(!strcmp(args, "{}") && deneb_pending_job_file_lock(DENEB_PENDING_JOB_PATH) < 0 &&
-                        deneb_background_action_share("./tmp/deneb-maintenance.lock") < 0);
-        if (!unlink("cold-busy")) return DENEB_COMMAND_STALE;
-        if (!unlink("cold-lost")) return DENEB_COMMAND_UNCONFIRMED;
-        require_fixture(!rename("cold-reply-ms", "restart-clock-ms") || errno == ENOENT);
-        return 0;
-    }
     if (!strcmp(cmd, DENEB_COMMAND_VERB_DISMISS_NOTICE) && !access("interrupted", F_OK)) {
         FILE *log = fopen("notice-command", "a");
         require_fixture(log && fprintf(log, "%s\n", args) >= 0 && !fclose(log));
         RETURN_ERROR_IF(!unlink("lose-dismissal"), DENEB_COMMAND_UNCONFIRMED);
         /* Reply now. The test publishes the new status separately. */
         return 0;
-    }
-    if (!strcmp(cmd, DENEB_COMMAND_VERB_CHECK_IDLE)) {
-        return test_pending_idle();
     }
     return __real_backend_zmq_send_command(cmd, args);
 }

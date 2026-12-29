@@ -102,20 +102,15 @@ module.exports.asyncRoute = (route, reply) => {
     return async (...args) => handle(...args);
 };
 
-// A held request gets a fresh promise on every call. Keep the earlier
-// resolver explicitly when a newer call must finish first.
-module.exports.delayedRequest = function delayedRequest(onSend) {
+// Return the signal from onSend to track cancellation. Abort can reject with
+// its event or a named error. Otherwise even a late reply can be delivered.
+module.exports.delayedRequest = function delayedRequest(onSend, abort) {
     return function send(...args) {
         return new Promise((resolve, reject) => {
-            if (onSend) onSend(...args);
+            const signal = onSend ? onSend(...args) : args[0];
             Object.assign(send, {resolve, reject});
+            send.signal = signal instanceof AbortSignal ? signal : undefined;
+            if (abort) signal.addEventListener('abort', abort === true ? reject : () => reject(Error(abort)));
         });
     };
-};
-
-module.exports.pendingReply = function pendingReply(signal, message, ready) {
-    return new Promise((resolve, reject) => {
-        if (ready) ready(resolve);
-        signal.addEventListener('abort', () => reject(Error(message)));
-    });
 };

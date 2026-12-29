@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 /* Heaters that somebody set by hand and then forgot, over the serial link. */
 #include "fake_connect.h"
+#include "../../common/tests/fixture_fd.h"
 
 enum { MINUTE = 60000, STEP = 1000 };
 
@@ -265,11 +266,6 @@ int main(void)
     FIXTURE_OUTPUT(char dir[] = "./manual-XXXXXX", mkdtemp(dir) && !chdir(dir) && !setenv("PATH", ".", 1));
     /* The touchscreen has recorded the unload in the settings. */
     fake_settings(DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID);
-    test_targets();
-    test_confirmation();
-    test_commands();
-    test_material();
-    test_restart();
-    test_job();
+    CHECK_FD_CASES(test_targets, test_confirmation, test_commands, test_material, test_restart, test_job);
     return finish_workdir("..", dir, "uci");
 }

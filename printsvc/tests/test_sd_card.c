@@ -319,23 +319,17 @@ FIXTURE_MEASUREMENT(int fixture_current(int fd, const char *name, struct stat *s
     SAMPLE_WHEN(!result && mounted && fixture_at(st, SD_DATA), st->st_dev, mounted),
     result)
 
-static int fixture_sync(int fd)
+static void replace_identity(int *pending, const char *path)
 {
-    if (swap_during_write) {
-        swap_during_write = 0;
-        identity(CID, 'b');
-    }
-    return fsync(fd);
+    if (*pending)
+        DRIVE_VALUE(*pending, 0, identity(path, 'b'));
 }
 
-static int fixture_link(int from, const char *name, int to, const char *target, int flags)
-{
-    if (competing_writer) {
-        competing_writer = 0;
-        identity(SD_RECEIPT, 'b');
-    }
-    return linkat(from, name, to, target, flags);
-}
+FIXTURE_READING(int fixture_sync(int fd),
+    replace_identity(&swap_during_write, CID), fsync(fd))
+
+FIXTURE_READING(int fixture_link(int from, const char *name, int to, const char *target, int flags),
+    replace_identity(&competing_writer, SD_RECEIPT), linkat(from, name, to, target, flags))
 
 /* A reader records its PID when it reaches the simulated card. A late
  * worker can drop the request after its caller stops waiting. Only a
@@ -1300,6 +1294,9 @@ static void check_stalled_request(struct format_context *ctx)
     assert(ctx->failed);
 }
 
+FIXTURE_PROBE(struct format_context locked_format(void),
+    ((struct format_context){.lock = checked_fd(deneb_sd_format_lock()), .published = -1}))
+
 static void check_format_timeout(void)
 {
     deneb_sd_info_t info = {.sectors = 7812500};
@@ -1309,8 +1306,8 @@ static void check_format_timeout(void)
         put(SD_DEVICE, "ordinary");
         io_test->refreshes = io_test->formatted = 0;
         io_test->stalled = io_test->release = false;
-        struct format_context ctx = {.lock = deneb_sd_format_lock(), .published = -1};
-        CHECK_THEN(ctx.lock >= 0, alarm(20));
+        struct format_context ctx = locked_format();
+        alarm(20);
         if (stall == SCAN) {
             FIXTURE_OUTPUT(format_card_t card, format_snapshot(&card));
             EXPECT_AFTER(ctx.first = &card, !format_ext4(&ctx, SD_CHECK_ZERO, 12, &layout));
@@ -1342,8 +1339,8 @@ static void check_format_timeout(void)
     }
     stall = NO_STALL;
     io_test->refreshes = io_test->formatted = 0;
-    struct format_context ctx = {.lock = deneb_sd_format_lock(), .published = -1};
-    assert(ctx.lock >= 0 && format_ext4(&ctx, SD_DETACH, 12, &layout));
+    struct format_context ctx = locked_format();
+    assert(format_ext4(&ctx, SD_DETACH, 12, &layout));
     assert(format_ext4(&ctx, SD_PARTITION, 12, &layout));
     assert(request_io(&ctx, IO_LOGS, makedev(179, 1), DENEB_MKFS_TIMEOUT_MS));
     assert(request_io(&ctx, IO_DATA, makedev(179, 2), DENEB_MKFS_TIMEOUT_MS));
@@ -1364,8 +1361,7 @@ static void check_marker_reread(void)
     CHECK_THEN(!rename("./partition1", P1) && !rename("./partition2", P2), set_split_geometry());
     assert(!mkdir(volume_path[1], 0700) && !mkdir(volume_path[2], 0700));
     assert(format_snapshot(&proposed) && !proposed.saved[0]);
-    struct format_context ctx = {.lock = deneb_sd_format_lock(), .published = -1};
-    assert(ctx.lock >= 0);
+    struct format_context ctx = locked_format();
     EXPECT_AFTER(alarm(20), format_ext4(&ctx, SD_DETACH, 12, &layout));
     CHECK_THEN(format_ext4(&ctx, SD_PARTITION, 12, &layout), atomic_store(marker_gate, -1));
     FIXTURE_CLOCK(start, CLOCK_MONOTONIC);
@@ -1383,8 +1379,8 @@ static void check_marker_reread(void)
     EXPECT_AFTER(SLEEP_WHILE(!format_io_idle(), 1000), !deneb_background_action_running(SD_LOCK));
 
     /* The mount step must not read the card, even when the card stalls. */
-    ctx = (struct format_context){.lock = deneb_sd_format_lock(), .published = -1};
-    assert(ctx.lock >= 0 && format_ext4(&ctx, SD_DETACH, 12, &layout));
+    ctx = locked_format();
+    assert(format_ext4(&ctx, SD_DETACH, 12, &layout));
     EXPECT_FLAG(format_ext4(&ctx, SD_PARTITION, 12, &layout), true, format_ext4(&ctx, SD_FINISH_IO, 12, &layout));
     EXPECT_AFTER(atomic_store(marker_gate, -1), format_ext4(&ctx, SD_MOUNT_BOTH, 12, &layout));
     assert(atomic_exchange(marker_gate, 0) == -1);
@@ -1441,9 +1437,7 @@ static void check_first_setup(void)
     fake_disk = 1;
     EXPECT_AFTER(io_test = mmap(NULL, sizeof(*io_test), PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0),
         io_test != MAP_FAILED);
-    check_format_timeout();
-    check_marker_reread();
-    check_accept_stall();
+    CHECK_FD_CASES(check_format_timeout, check_marker_reread, check_accept_stall);
     io_test->scanning = false;
     field_t saved;
     int fd = open(SD_DEVICE, O_RDWR | O_TRUNC);
@@ -1644,17 +1638,8 @@ int main(void)
     CHECK_THEN(marker_gate != MAP_FAILED, atomic_init(marker_gate, 0));
     marker_reads = marker_gate + 1;
     atomic_init(marker_reads, 0);
-    check_scan();
-    check_inventory();
-    check_partition_table();
-    check_mkfs_wait();
-    check_acceptance();
-    check_job();
-    check_replacement();
-    check_maintenance();
-    check_mount();
-    check_removed_card();
-    check_format();
+    CHECK_FD_CASES(check_scan, check_inventory, check_partition_table, check_mkfs_wait, check_acceptance, check_job,
+                   check_replacement, check_maintenance, check_mount, check_removed_card, check_format);
     EXPECT_AFTER(check_confirmed_format(), !munmap(marker_gate, 2 * sizeof(*marker_gate)));
     assert(!chdir("..") && !nftw(tmp, clean, 8, FTW_DEPTH | FTW_PHYS));
     return 0;

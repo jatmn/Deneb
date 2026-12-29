@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #include "../../common/tests/fixture_file.h"
+#include "../../common/tests/fixture_fd.h"
 #include "backend_comm.h"
 #include "command_format.h"
 #include "gcode_command.h"
@@ -1729,18 +1730,11 @@ int main(int argc, char **argv)
     screen_mgr_pop();
     EXPECT_SCREEN(screen_mgr_pop(), screen_mgr_depth() == 1);
     assert(material_requests == 10);
-    check_material_change();
-    check_material_orders();
-    check_resume_question();
-    check_change_taken_over();
+    CHECK_FD_CASES(check_material_change, check_material_orders, check_resume_question, check_change_taken_over);
     AFTER_OK(locale_set("en"), check_change_before_start());
-    check_unload_without_save();
-    test_print_conflict();
-    check_temperature_readings();
+    CHECK_FD_CASES(check_unload_without_save, test_print_conflict, check_temperature_readings);
     RUN_TABLE(i, panel_languages, AFTER_OK(locale_set(panel_languages[i]), check_temperature_actions()));
-    check_diagnostics_usb_export();
-    check_stale_mount();
-    check_print_mount_on_close();
+    CHECK_FD_CASES(check_diagnostics_usb_export, check_stale_mount, check_print_mount_on_close);
     CHECK_THEN(!pending_move.action && material_sends == material_requests, close_panel(display));
     return 0;
 }

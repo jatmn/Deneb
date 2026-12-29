@@ -46,4 +46,40 @@ FIXTURE_ACTION(inline void put_at(int dir, const char *name, const char *text),
 /* Compare descriptor counts before and after releasing a volume or job. */
 FIXTURE_PROBE(inline unsigned open_fds(void), count_fd_entries(true))
 
+/* A job may finish before its last service poll. Check for a lost
+ * storage lease, open stream or controller endpoint before the next
+ * fixture can reuse it. Keep the probe from changing a caller's errno. */
+static inline unsigned fixture_fd_count(void)
+{
+    int previous = errno;
+    unsigned count = open_fds();
+    errno = previous;
+    return count;
+}
+
+/* Only split the list of function names on failure. */
+static inline void report_case_fds(const char *tests, size_t index, unsigned expected, unsigned after)
+{
+    for (size_t i = 0; i < index; ++i) {
+        const char *next = strchr(tests, ',');
+        if (!next) break;
+        tests = next + 1;
+    }
+    tests += strspn(tests, " ");
+    fprintf(stderr, "%.*s left %u descriptors, expected %u\n",
+            (int)strcspn(tests, ","), tests, after, expected);
+}
+
+typedef void (*fixture_case_t)(void);
+#define CHECK_FD_CASES(...) do { \
+    const unsigned initial_ = fixture_fd_count(); \
+    FOR_FIXTURE_ROWS(i_, cases_, (static const fixture_case_t), __VA_ARGS__) { \
+        cases_[i_](); \
+        const unsigned after_ = fixture_fd_count(); \
+        if (after_ != initial_) \
+            report_case_fds(#__VA_ARGS__, i_, initial_, after_); \
+        assert(after_ == initial_); \
+    } \
+} while (0)
+
 #endif

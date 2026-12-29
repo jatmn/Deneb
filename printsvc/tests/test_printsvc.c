@@ -82,6 +82,14 @@ WRAP_RESPONSE(long long, deneb_service_context_monotonic_ms, (void),
     test_monotonic_ms >= 0 ? test_monotonic_ms :
         __real_deneb_service_context_monotonic_ms())
 
+/* Only files created by the scenario and needed through its last step.
+ * Paths deliberately removed while still open have explicit teardown. */
+FIXTURE_ACTION(void remove_scratch_file(const char *const *path), path && *path,
+    FAIL_FIXTURE_IF(remove(*path), "removing %s: %s\n", *path, strerror(errno)))
+
+#define SCRATCH_FILE(name, location) \
+    const char *const name __attribute__((cleanup(remove_scratch_file))) = (location)
+
 #define write_text_fixture(path, text) put_text(path, "wb", text)
 #define write_fixture(path, ...) put_format(path, "wb", __VA_ARGS__)
 
@@ -833,14 +841,6 @@ static void create_job_file(char *path, const char *gcode)
     assert(close(fd) == 0);
 }
 
-/* A job can finish here without the last service poll. Its storage lease
- * must still be released before the next fixture reuses the service. */
-#define CHECK_JOB_FIXTURE(run) do { \
-    const unsigned initial_fds = open_fds(); \
-    run(); \
-    CHECK_FIXTURE(open_fds() == initial_fds, #run, "no outstanding job descriptors"); \
-} while (0)
-
 static void test_job_name(void)
 {
     char folder[] = "/tmp/deneb-job-name-XXXXXX";
@@ -907,7 +907,7 @@ static void prepare_job(deneb_command_t *cmd, const char *path, const char *fiel
 
 static void test_job_control_policy(void)
 {
-    const char *path = "/tmp/deneb-printsvc-job-control-test.gcode";
+    SCRATCH_FILE(path, "/tmp/deneb-printsvc-job-control-test.gcode");
     deneb_command_t cmd;
     char reply[256];
 
@@ -1014,7 +1014,6 @@ static void test_job_control_policy(void)
     EXPECT_STATE_AFTER(&svc, !svc.heater_wait.active, ERROR);
     assert(svc.status.error.code == DENEB_ERROR_SERIAL);
 
-    remove(path);
 }
 
 static int open_test_stream(deneb_print_service_t *svc, const char *path)
@@ -1050,7 +1049,7 @@ static void start_timed_stream(deneb_print_service_t *svc, const char *path, con
 
 static void test_job_streamer_policy(void)
 {
-    const char *path = "/tmp/deneb-printsvc-job-streamer-test.gcode";
+    SCRATCH_FILE(path, "/tmp/deneb-printsvc-job-streamer-test.gcode");
     deneb_job_streamer_t streamer;
 
     write_text_fixture(path, ";LAYER:0\nG1 X1\n");
@@ -1165,7 +1164,6 @@ static void test_job_streamer_policy(void)
 
 #undef STREAM_WITH
 #undef EXPECT_STREAM
-    remove(path);
 }
 
 static void write_padded_fixture(const char *path, const char *prefix,
@@ -1189,7 +1187,7 @@ static void expect_prime(deneb_gcode_stream_t *stream, char line[static DENEB_PR
 
 static void test_gcode_stream_rewrite_policy(void)
 {
-    const char *path = "/tmp/deneb-printsvc-gcode-rewrite-test.gcode";
+    SCRATCH_FILE(path, "/tmp/deneb-printsvc-gcode-rewrite-test.gcode");
     deneb_gcode_stream_t stream;
     char line[DENEB_PRINTSVC_MAX_GCODE_LINE];
     int wait_bed = 0;
@@ -1277,7 +1275,6 @@ static void test_gcode_stream_rewrite_policy(void)
     EXPECT_AFTER(deneb_gcode_stream_close(&stream), deneb_gcode_stream_open(&stream, path) == 0);
     EXPECT_RESULT(close(stream.fd), 0, deneb_gcode_stream_next(&stream, TEXT_BUFFER(line)) < 0);
     stream.fd = -1;
-    remove(path);
 }
 
 /* What the controller sends for a packet with a number it does not expect. */
@@ -1634,7 +1631,7 @@ static int macro_runner_fake_heater_wait(void *ctx, int bed, int nozzle, float t
 
 static void test_macro_runner_policy(void)
 {
-    const char *path = "/tmp/deneb-printsvc-macro-runner-test.gcode";
+    SCRATCH_FILE(path, "/tmp/deneb-printsvc-macro-runner-test.gcode");
     macro_script_t script;
     const deneb_macro_runner_io_t io = {
         &script, macro_runner_fake_abort, macro_runner_fake_wait, macro_runner_fake_send,
@@ -1664,7 +1661,7 @@ static void test_macro_runner_policy(void)
         EXPECT_ROW(i, deneb_macro_runner_run_file(path, &io) == runs[i].result, *script.next == DONE);
     }
     assert(deneb_macro_runner_run_file(path, NULL) < 0);
-    CHECK_THEN(deneb_macro_runner_run_macro("../bad.gcode", &io) < 0, remove(path));
+    assert(deneb_macro_runner_run_macro("../bad.gcode", &io) < 0);
 }
 
 static void test_macro_control_policy(void)
@@ -2948,8 +2945,7 @@ static void test_json_string_helpers(void)
 {
     char value[64];
 
-    deneb_json_escape_string("cube\"one\\two.gcode", TEXT_BUFFER(value));
-    assert(strcmp(value, "cube\\\"one\\\\two.gcode") == 0);
+    EXPECT_TEXT_AFTER(value, "cube\\\"one\\\\two.gcode", deneb_json_escape_string, "cube\"one\\two.gcode");
 
     EXPECT_TEXT_AFTER(value, "linebreak", deneb_json_escape_string, "line\nbreak");
 
@@ -3190,8 +3186,7 @@ static void test_print_profile_helpers(void)
         {"5b890432-a9f1-45e4-aad7-a73995600276", "Ultimaker PLA", 18, 210},
         {"E2409626-B5A0-4025-B73E-B58070219259", "Generic CPE+", 50, 260},
     ) {
-        assert(!deneb_print_profile_material_full_name(known[i].guid, TEXT_BUFFER(value)));
-        assert(!strcmp(value, known[i].label));
+        EXPECT_TEXT(value, known[i].label, deneb_print_profile_material_full_name, known[i].guid);
         assert(deneb_print_profile_builtin_from_guid(known[i].guid)->version == known[i].version);
         assert(deneb_print_profile_material_print_temp(known[i].guid) == known[i].temp);
     }
@@ -3225,8 +3220,7 @@ static void test_print_profile_helpers(void)
     fixture_format(value, "0.6");
     EXPECT_TEXT_AFTER(value, "0.6 mm", deneb_print_profile_normalize_nozzle_id, value);
     EXPECT_TEXT_AFTER(value, "0.8 mm", deneb_print_profile_normalize_nozzle_id, "0.8 mm");
-    deneb_print_profile_normalize_nozzle_id("", TEXT_BUFFER(value));
-    assert(strcmp(value, DENEB_PRINT_PROFILE_DEFAULT_NOZZLE_ID) == 0);
+    EXPECT_TEXT_AFTER(value, DENEB_PRINT_PROFILE_DEFAULT_NOZZLE_ID, deneb_print_profile_normalize_nozzle_id, "");
     EXPECT_TEXT(value, "0.6", deneb_print_profile_normalize_nozzle_size, "0.60");
     EXPECT_TEXT(value, "0.8", deneb_print_profile_normalize_nozzle_size, " 0.80 ");
     EXPECT_TEXT(value, "0.25", deneb_print_profile_normalize_nozzle_size, " 0.25000 ");
@@ -3235,11 +3229,9 @@ static void test_print_profile_helpers(void)
     EXPECT_NONZERO(deneb_print_profile_normalize_nozzle_size("1.2", TEXT_BUFFER(value)),
         strcmp(value, DENEB_PRINT_PROFILE_DEFAULT_NOZZLE_SIZE) == 0);
 
-    deneb_print_profile_material_name_from_guid(
-        DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID, TEXT_BUFFER(value));
-    assert(strcmp(value, DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_TYPE) == 0);
-    deneb_print_profile_material_name_from_guid("custom-guid", TEXT_BUFFER(value));
-    assert(strcmp(value, "Unknown") == 0);
+    EXPECT_TEXT_AFTER(value, DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_TYPE,
+                      deneb_print_profile_material_name_from_guid, DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID);
+    EXPECT_TEXT_AFTER(value, "Unknown", deneb_print_profile_material_name_from_guid, "custom-guid");
 }
 
 static void test_printer_identity_helpers(void)
@@ -3247,15 +3239,12 @@ static void test_printer_identity_helpers(void)
     char value[64];
 
     assert(strcmp(DENEB_PRINTER_UNAVAILABLE_ID, "Unavailable") == 0);
-    EXPECT_AFTER(deneb_printer_identity_copy_line_or_default("um2c-lab\n",
-            DENEB_PRINTER_DEFAULT_HOSTNAME,
-            TEXT_BUFFER(value)), strcmp(value, "um2c-lab") == 0);
-    deneb_printer_identity_copy_line_or_default("  \t",
-                                                DENEB_PRINTER_DEFAULT_HOSTNAME,
-                                                TEXT_BUFFER(value));
-    assert(strcmp(value, DENEB_PRINTER_DEFAULT_HOSTNAME) == 0);
-    EXPECT_AFTER(deneb_printer_identity_copy_line_or_default(NULL, DENEB_PRINTER_DEFAULT_GUID, TEXT_BUFFER(value)),
-        strcmp(value, DENEB_PRINTER_DEFAULT_GUID) == 0);
+    EXPECT_TEXT_AFTER(value, "um2c-lab", deneb_printer_identity_copy_line_or_default,
+                      "um2c-lab\n", DENEB_PRINTER_DEFAULT_HOSTNAME);
+    EXPECT_TEXT_AFTER(value, DENEB_PRINTER_DEFAULT_HOSTNAME, deneb_printer_identity_copy_line_or_default,
+                      "  \t", DENEB_PRINTER_DEFAULT_HOSTNAME);
+    EXPECT_TEXT_AFTER(value, DENEB_PRINTER_DEFAULT_GUID, deneb_printer_identity_copy_line_or_default,
+                      NULL, DENEB_PRINTER_DEFAULT_GUID);
 }
 
 static void test_print_backend_route_contract(void)
@@ -3616,14 +3605,11 @@ static void test_pending_job_upload_default_check(void)
 static void test_nondefault_nozzle_registration(void)
 {
     char dir[] = "/tmp/deneb-registration-nozzle-XXXXXX";
-    char uci[sizeof(dir) + sizeof("/uci")];
-    char path[sizeof(dir) + sizeof("/test.gcode")];
     deneb_pending_job_registration_t registration;
     assert(getenv("PATH"));
-    char *old_path = strdup(getenv("PATH"));
-
-    CHECK_THEN(old_path && mkdtemp(dir), fixture_format(uci, "%s/uci", dir));
-    fixture_format(path, "%s/test.gcode", dir);
+    FIXTURE_RESULT(char *old_path, strdup(getenv("PATH")), old_path && mkdtemp(dir));
+    FIXTURE_SUFFIX(uci, dir, "/uci");
+    FIXTURE_SUFFIX(path, dir, "/test.gcode");
     write_fixture(uci, "#!/bin/sh\n[ \"$2\" = show ] && echo \"$3=section\"\n"
                        "[ \"$3\" != " DENEB_PROFILE_SECTION "nozzle_size ] || echo 0.6\n");
     EXPECT_RESULT(chmod(uci, 0700), 0, setenv("PATH", dir, 1) == 0);
@@ -3668,8 +3654,8 @@ static void test_nondefault_nozzle_registration(void)
      * recover its last digit, so this is still an unknown requirement. */
     const char *prefix = ";EXTRUDER_TRAIN.0.NOZZLE.DIAMETER:0.6";
     write_fixture(path, "%*s%s1\n", DENEB_METADATA_SCAN_LIMIT - (int)strlen(prefix), "", prefix);
-    assert(!deneb_pending_job_registration_prepare(path, NULL, NULL, NULL, 124, &registration));
-    assert(!registration.should_start_immediately && registration.job.print_core_change_required);
+    EXPECT_REGISTRATION(path, 124, registration,
+        !registration.should_start_immediately && registration.job.print_core_change_required);
 
     /* Two materials of one type. The question before the print must tell
      * them apart. */
@@ -3761,8 +3747,7 @@ static void test_unconfirmed_material_registration(void)
             write_fixture("test.gcode", "G28\n");
         for (size_t answer = 0; answer < sizeof(answers) / sizeof(answers[0]); ++answer) {
             deneb_pending_job_registration_t job;
-            assert(!deneb_pending_job_registration_prepare("test.gcode", NULL, NULL, NULL, 321, &job));
-            assert(job.should_start_immediately == (jobs[i].asks == STARTS));
+            EXPECT_REGISTRATION("test.gcode", 321, job, job.should_start_immediately == (jobs[i].asks == STARTS));
             assert(job.job.material_change_required == (jobs[i].asks != STARTS));
             assert(!strcmp(job.job.material_guid, *jobs[i].file ? jobs[i].file : jobs[i].selected));
             if (jobs[i].asks == STARTS)
@@ -3785,8 +3770,7 @@ static void test_unconfirmed_material_registration(void)
             assert(!strcmp(older_material(), settled ? "" : jobs[i].older));
             if (!answers[answer].saved)
                 EXPECT_FILE_TEXT(DENEB_PROFILE_MATERIAL_KEY, 64, jobs[i].selected);
-            assert(!deneb_pending_job_registration_prepare("test.gcode", NULL, NULL, NULL, 322, &job));
-            assert(job.should_start_immediately == settled);
+            EXPECT_REGISTRATION("test.gcode", 322, job, job.should_start_immediately == settled);
         }
     }
 
@@ -3796,8 +3780,7 @@ static void test_unconfirmed_material_registration(void)
     int lock = -1;
     write_fixture("test.gcode", "; material_guid=%s\nG28\n", pla);
     write_fixture(DENEB_PROFILE_NOZZLE_MATERIAL_KEY, "%s\n", abs);
-    assert(!deneb_pending_job_registration_prepare("test.gcode", NULL, NULL, NULL, 323, &job));
-    assert(!deneb_pending_job_registration_write_default(&job, &lock));
+    EXPECT_REGISTRATION("test.gcode", 323, job, !deneb_pending_job_registration_write_default(&job, &lock));
     write_fixture(DENEB_PROFILE_MATERIAL_KEY, "%s\n", petg);
     fake = material;
     fake.tracker = 323;
@@ -3819,8 +3802,7 @@ static void test_unconfirmed_material_registration(void)
     write_fixture("test.gcode", "; material_guid=%s\nG28\n", pla);
     EXPECT_REGISTRATION("test.gcode", 325, job, job.should_start_immediately);
     write_text_fixture("unreadable", "");
-    assert(!deneb_pending_job_registration_prepare("test.gcode", NULL, NULL, NULL, 326, &job));
-    assert(job.job.material_change_required && !*job.job.origin_material_guid);
+    EXPECT_REGISTRATION("test.gcode", 326, job, job.job.material_change_required && !*job.job.origin_material_guid);
     write_text_fixture(DENEB_PROFILE_NOZZLE_MATERIAL_KEY, abs);
     deneb_settings_confirm_material(pla);
     assert(deneb_settings_unconfirm_material() && deneb_settings_confirm_load());
@@ -4225,7 +4207,7 @@ static void test_material_catalog_helpers(void)
 
 static void test_material_catalog_scan_boundaries(void)
 {
-    const char *path = "/tmp/deneb-material-scan.xml";
+    SCRATCH_FILE(path, "/tmp/deneb-material-scan.xml");
     char parsed_guid[64];
     char fields[96];
     int version;
@@ -4269,7 +4251,6 @@ static void test_material_catalog_scan_boundaries(void)
     }
     EXPECT_AFTER(write_fixture(path, "<GUID>%s</GUID>%c<version>7</version>", sample_profile_guid, 0),
         deneb_material_catalog_parse_file(path, TEXT_BUFFER(parsed_guid), &version) != 0);
-    assert(remove(path) == 0);
 }
 
 static void test_macro_safety(void)
@@ -4316,8 +4297,7 @@ static void test_system_language_helpers(void)
     EXPECT_FLAG(deneb_system_language_code_is_valid("en"), true, deneb_system_language_code_is_valid("en-1337"));
     EXPECT_FLAG(deneb_system_language_code_is_valid(""), false, !deneb_system_language_code_is_valid("en;reboot"));
     EXPECT_TEXT_AFTER(value, "de", deneb_system_language_copy_or_default, "de\n");
-    deneb_system_language_copy_or_default("missing", TEXT_BUFFER(value));
-    assert(strcmp(value, DENEB_SYSTEM_LANGUAGE_DEFAULT) == 0);
+    EXPECT_TEXT_AFTER(value, DENEB_SYSTEM_LANGUAGE_DEFAULT, deneb_system_language_copy_or_default, "missing");
     EXPECT_RESULT(deneb_system_language_format_save_command("fr", TEXT_BUFFER(cmd)), 0,
         strstr(cmd, "deneb.system.language='fr'") != NULL);
     assert(deneb_system_language_format_save_command("fr", cmd, 12) != 0);
@@ -4333,7 +4313,7 @@ static void test_system_language_helpers(void)
 
 static void test_diagnostics_log_side_by_side_fields(void)
 {
-    const char *path = "/tmp/deneb-printsvc-diagnostics-test.log";
+    SCRATCH_FILE(path, "/tmp/deneb-printsvc-diagnostics-test.log");
     deneb_command_t cmd;
     char buf[4096];
 
@@ -4367,12 +4347,11 @@ static void test_diagnostics_log_side_by_side_fields(void)
         "native.commandLatencyMs=7", "native.plannerStarvation=4",
         "native.positionReports=5", "native.finishDrainTicks=6", "native.finishStableReports=2",
         "event=command", "command.verb=\"PAUSE\"");
-    remove(path);
 }
 
 static void test_diagnostics_log_throttles_hot_path_counters(void)
 {
-    const char *path = "/tmp/deneb-printsvc-diagnostics-throttle-test.log";
+    SCRATCH_FILE(path, "/tmp/deneb-printsvc-diagnostics-throttle-test.log");
     char buf[8192];
 
     FIXTURE_JOB_LOG(path, status, "long-print.gcode");
@@ -4401,7 +4380,6 @@ static void test_diagnostics_log_throttles_hot_path_counters(void)
     FIXTURE_RESULT(const char *second, strstr(first + strlen(marker), marker), second);
     assert(!strstr(second + strlen(marker), marker));
     EXPECT_FRAGMENTS(buf, "serial.ack=1", "serial.ack=201", "serial.resend=1");
-    remove(path);
 }
 
 static void test_latched_abort_uses_service_cleanup(void)
@@ -4550,7 +4528,8 @@ static void test_ipc_frame_policy(void)
                                            TEXT_BUFFER(reply)) < 0);
 }
 
-/* The service can reopen this file during preparation. */
+/* The service can reopen this file during preparation. Keep it until the
+ * owning service closes at the end of the scenario. */
 static const char stream_path[] = "./stream.gcode";
 
 static void begin_stream(deneb_print_service_t *svc, job_request_t *job,
@@ -4568,7 +4547,7 @@ FIXTURE_ACTION(void end_stream(deneb_print_service_t *svc), svc,
     EXPECT_AFTER(deneb_print_service_close(svc), !unlink(stream_path)))
 
 #define STREAM_FIXTURE(service, request, gcode, preheat) \
-    deneb_print_service_t service; \
+    deneb_print_service_t service __attribute__((cleanup(end_stream))); \
     job_request_t request; \
     begin_stream(&(service), &(request), (gcode), (preheat))
 
@@ -4608,7 +4587,6 @@ static void test_job_poll_streams_after_preheat(void)
     EXPECT_SERVICE(&svc, deneb_print_service_poll_job(&svc) == 1, svc.status.time_left == 231);
     expect_sent(&svc.flow, 12, 1, "G1 X2 Y2");
     test_monotonic_ms = -1;
-    end_stream(&svc);
 }
 
 static void test_job_completion_waits_for_finish_cleanup(void)
@@ -4646,7 +4624,6 @@ static void test_job_completion_waits_for_finish_cleanup(void)
     EXPECT_SERVICE(&svc, svc.status.bed_t_set == 0.0f, svc.status.head_t_set == 0.0f);
     AFTER_OK(close(peer), detach_controller(&svc));
 
-    end_stream(&svc);
 }
 
 /* Optional Linux host measurement. Read only aggregate counters. */
@@ -5409,10 +5386,10 @@ static void expect_pause_refused(deneb_print_service_t *svc)
  * could be paused there, but never resumed. Pause waits for the target. */
 static void test_pause_waits_for_nozzle_target(void)
 {
-    const char *path = "/tmp/deneb-printsvc-pause-before-target-test.gcode";
+    SCRATCH_FILE(path, "/tmp/deneb-printsvc-pause-before-target-test.gcode");
     write_build_volume_fixture(path, "G90\nM190 S60\nM104 S210\nM109 S210\nG1 X20 Y20 F3000\nG1 X30\n");
     bool moving = false;
-    deneb_print_service_t svc;
+    deneb_print_service_t svc __attribute__((cleanup(deneb_print_service_close)));
     job_request_t job;
 
     CHECK_THEN(start_service_job(&svc, &job, path, false) == 0, expect_pause_refused(&svc));
@@ -5439,17 +5416,16 @@ static void test_pause_waits_for_nozzle_target(void)
     /* Resume heats first. It cannot be paused until it has finished. */
     EXPECT_SERVICE(&svc, RESUME_JOB(&svc, job.reply) == 0, RESUME_HELD(svc));
     EXPECT_AFTER(expect_pause_refused(&svc), ABORT_JOB(&svc, job.reply) == 0);
-    CHECK_THEN(!published_state(&svc).pause_unavailable, deneb_print_service_close(&svc));
-    remove(path);
+    assert(!published_state(&svc).pause_unavailable);
 }
 
 /* Only the first preparation holds Pause back. A print that turns its nozzle
  * off and waits for the plate again can pause there. The next job starts over. */
 static void test_pause_works_in_a_later_plate_wait(void)
 {
-    const char *path = "/tmp/deneb-printsvc-pause-later-plate-test.gcode";
+    SCRATCH_FILE(path, "/tmp/deneb-printsvc-pause-later-plate-test.gcode");
     write_build_volume_fixture(path, "M104 S210\nM109 S210\nG1 X20 Y20 F3000\nM104 S0\nM190 S90\nG1 X30\n");
-    deneb_print_service_t svc;
+    deneb_print_service_t svc __attribute__((cleanup(deneb_print_service_close)));
     job_request_t job;
 
     AFTER_OK(start_service_job(&svc, &job, path, false), SAMPLE_FIELDS(svc.status, bed_t_cur, 20, head_t_cur, 210));
@@ -5463,8 +5439,6 @@ static void test_pause_works_in_a_later_plate_wait(void)
     svc.job_had_nozzle_target = true;
     write_build_volume_fixture(path, "M190 S60\nM104 S210\nM109 S210\nG1 X20 Y20 F3000\n");
     CHECK_THEN(send_job_request(&svc, &job) == 0, expect_pause_refused(&svc));
-    deneb_print_service_close(&svc);
-    remove(path);
 }
 
 FIXTURE_READING(int poll_motion_at(deneb_print_service_t *svc, long long ms),
@@ -5649,7 +5623,6 @@ static void test_pause_gates_active_job_streaming(void)
     assert(svc.job_stream.line_number == 2);
     EXPECT_SERVICE(&svc, poll_job_after_drain(&svc) == 1, deneb_flow_inflight(&svc.flow) == 0);
     EXPECT_FLAG(svc.finish_cleanup_pending, true, svc.job_stream.line_number == 2);
-    end_stream(&svc);
 }
 
 static void test_pause_during_preheat_resumes_to_preparing(void)
@@ -5694,7 +5667,6 @@ static void test_pause_during_preheat_resumes_to_preparing(void)
     EXPECT_SERVICE(&svc, deneb_print_service_poll_job(&svc) == 0, svc.job_prepare_stage == 4); /* STARTUP */
     drive_service_job_prepare(&svc);
     EXPECT_SERVICE(&svc, deneb_print_service_poll_job(&svc) == 1, svc.job_stream.line_number == 1);
-    end_stream(&svc);
 }
 
 static void test_status_parser(void)
@@ -6450,7 +6422,7 @@ static void test_pending_job_file_contract(void)
 
 static void test_print_history_array_reader(void)
 {
-    const char *path = "/tmp/deneb-print-history-test.json";
+    SCRATCH_FILE(path, "/tmp/deneb-print-history-test.json");
     char buf[2048];
     deneb_print_history_entry_t entry;
 
@@ -6486,7 +6458,7 @@ static void test_print_history_array_reader(void)
     entry.uuid = "uuid-two";
     EXPECT_AFTER(entry.state = "stopped", deneb_print_history_append_entry(path, &entry) == 0);
     EXPECT_AFTER(deneb_json_file_read_array_or_empty(path, TEXT_BUFFER(buf)), strstr(buf, "\"second.gcode\"") != NULL);
-    CHECK_THEN(strstr(buf, "\"cube\\\"one.gcode\"") != NULL, remove(path));
+    assert(strstr(buf, "\"cube\\\"one.gcode\""));
 }
 
 static void test_build_volume_validation(void)
@@ -6562,14 +6534,13 @@ static void test_build_volume_validation(void)
          BOUNDS_FROM_ZERO("223", "abc", "205"), 0x2f, 1, 223, "invalid"},
         {"/tmp/deneb-build-volume-partial-test.gcode", partial_bounds, 0x19, 0, 200, "incomplete"},
     ) {
-        const char *path = invalid_headers[i].path;
+        SCRATCH_FILE(path, invalid_headers[i].path);
         ASSERT_ROW(i, load_header_fixture(path, &meta, invalid_headers[i].header) == 0);
         ASSERT_ROW(i, meta.has_bounds && meta.bounds_field_mask == invalid_headers[i].mask);
         ASSERT_ROW(i, meta.bounds_invalid == invalid_headers[i].malformed);
         ASSERT_ROW(i, meta.max_x == invalid_headers[i].max_x);
         EXPECT_ROW(i, deneb_print_job_file_check_build_volume(&meta, TEXT_BUFFER(err)) != 0,
                    strstr(err, invalid_headers[i].reason));
-        remove(path);
     }
 
     /* The names in the header that Cura writes for this printer. The size
@@ -6582,7 +6553,7 @@ static void test_build_volume_validation(void)
          "model exceeds build volume: Z max 205 mm, got 300 mm"},
         {";PRINT.SIZE.MAX.X:200\n", -1, "model build-volume metadata is incomplete"},
     ) {
-        const char *path = "/tmp/deneb-build-volume-cura-test.gcode";
+        SCRATCH_FILE(path, "/tmp/deneb-build-volume-cura-test.gcode");
         write_fixture(path, ";START_OF_HEADER\n;FLAVOR:Griffin\n"
                             ";EXTRUDER_TRAIN.0.MATERIAL.GUID:506c9f0d-e3aa-4bd4-b2d2-23e2425b1aa9\n"
                             ";EXTRUDER_TRAIN.0.NOZZLE.DIAMETER:0.4\n;PRINT.TIME:72\n;PRINT.GROUPS:1\n"
@@ -6591,7 +6562,7 @@ static void test_build_volume_validation(void)
         deneb_print_job_file_metadata_init(&meta);
         EXPECT_RESULT(deneb_print_job_file_metadata_load(path, &meta), 0, meta.has_bounds && meta.min_x == 9.5f);
         assert(deneb_print_job_file_check_build_volume(&meta, TEXT_BUFFER(err)) == cura[i].result);
-        CHECK_THEN(!cura[i].reason || !strcmp(err, cura[i].reason), remove(path));
+        ASSERT_ROW(i, !cura[i].reason || !strcmp(err, cura[i].reason));
     }
 }
 static void expect_material_target(const deneb_material_workflow_t *wf, int selected, int accepted)
@@ -7116,91 +7087,41 @@ int main(int argc, char **argv)
         return 0;
     }
     char *dir = fixture_workdir("./printsvc");
-    test_manual_operation_boundaries();
-    test_manual_controller_failure();
-    test_manual_cancel_never_replays_motion();
-    test_scoped_manual_cancel();
-    test_oversized_manual_payload();
-    test_operation_observation();
-    test_fault_never_replays_motion();
-    test_pause_preparation_and_timeout();
-    test_live_heater_adjustment_keeps_heat_wait_owner();
-    test_background_action_ownership();
-    test_command_parse();
-    test_command_format_round_trip();
-    test_command_dispatch_policy();
-    test_standalone_heat();
-    test_frame_light_status();
-    test_line_reading();
-    test_gcode_control_policy();
-    test_pause_resume_control_policy();
-    test_command_audit_policy();
-    test_error_mapping();
-    test_print_control_contract();
-    test_job_lifecycle_policy();
-    CHECK_JOB_FIXTURE(test_job_name);
-    CHECK_JOB_FIXTURE(test_job_control_policy);
-    test_job_streamer_policy();
-    test_gcode_stream_rewrite_policy();
-    test_motion_sender_policy();
-    test_native_reply_acceptance();
-    test_motion_observer_policy();
-    test_serial_transport_buffers_partial_lines();
-    test_serial_transport_preserves_replies_after_long_line();
-    test_serial_transport_retries_nonblocking_writes();
-    test_motion_runtime_policy();
-    test_macro_runner_policy();
-    test_macro_control_policy();
-    test_print_state_rules();
-    test_print_job_summary();
-    test_printer_status_response();
-    test_json_field_helpers();
-    test_status_payload_filename_resolution();
-    test_media_filename();
-    test_status_payload_pending_file_opens();
-    test_gcode_command_helpers();
-    test_frame_light_helpers();
-    test_parse_int_helpers();
-    test_diagnostics_export_helpers();
-    test_diagnostics_export_redaction_and_bound();
-    test_diagnostics_log_extract();
-    test_manual_motion_helpers();
-    test_material_workflow_helpers();
-    test_json_string_helpers();
-    test_status_payload_helpers();
-    test_status_state_helpers();
-    test_print_profile_helpers();
-    test_printer_identity_helpers();
-    test_print_backend_route_contract();
-    test_pending_job_metadata();
-    test_pending_job_metadata_write_file();
-    test_pending_job_dispatch_helpers();
-    test_pending_job_upload_default_check();
-    test_nondefault_nozzle_registration();
-    test_unconfirmed_material_registration();
-    test_pending_job_registration_policy();
-    test_print_job_file_metadata();
-    test_slicer_estimate();
-    test_material_catalog_helpers();
-    test_material_catalog_scan_boundaries();
-    test_first_temperature_reports();
-    test_status_frame();
-    test_status_frame_job_run_limit();
-    test_macro_safety();
-    test_system_language_helpers();
-    test_diagnostics_log_side_by_side_fields();
-    test_diagnostics_log_throttles_hot_path_counters();
-    CHECK_JOB_FIXTURE(test_abort_clears_status);
-    test_latched_abort_uses_service_cleanup();
-    test_service_context_policy();
-    test_ipc_frame_policy();
-    CHECK_JOB_FIXTURE(test_job_poll_streams_after_preheat);
-    CHECK_JOB_FIXTURE(test_job_completion_waits_for_finish_cleanup);
+    CHECK_FD_CASES(test_manual_operation_boundaries, test_manual_controller_failure,
+                   test_manual_cancel_never_replays_motion, test_scoped_manual_cancel, test_oversized_manual_payload,
+                   test_operation_observation, test_fault_never_replays_motion, test_pause_preparation_and_timeout,
+                   test_live_heater_adjustment_keeps_heat_wait_owner, test_background_action_ownership,
+                   test_command_parse, test_command_format_round_trip, test_command_dispatch_policy,
+                   test_standalone_heat, test_frame_light_status, test_line_reading, test_gcode_control_policy,
+                   test_pause_resume_control_policy, test_command_audit_policy, test_error_mapping,
+                   test_print_control_contract, test_job_lifecycle_policy, test_job_name, test_job_control_policy,
+                   test_job_streamer_policy, test_gcode_stream_rewrite_policy, test_motion_sender_policy,
+                   test_native_reply_acceptance, test_motion_observer_policy,
+                   test_serial_transport_buffers_partial_lines,
+                   test_serial_transport_preserves_replies_after_long_line,
+                   test_serial_transport_retries_nonblocking_writes, test_motion_runtime_policy,
+                   test_macro_runner_policy, test_macro_control_policy, test_print_state_rules,
+                   test_print_job_summary, test_printer_status_response, test_json_field_helpers,
+                   test_status_payload_filename_resolution, test_media_filename,
+                   test_status_payload_pending_file_opens, test_gcode_command_helpers, test_frame_light_helpers,
+                   test_parse_int_helpers, test_diagnostics_export_helpers,
+                   test_diagnostics_export_redaction_and_bound, test_diagnostics_log_extract,
+                   test_manual_motion_helpers, test_material_workflow_helpers, test_json_string_helpers,
+                   test_status_payload_helpers, test_status_state_helpers, test_print_profile_helpers,
+                   test_printer_identity_helpers, test_print_backend_route_contract, test_pending_job_metadata,
+                   test_pending_job_metadata_write_file, test_pending_job_dispatch_helpers,
+                   test_pending_job_upload_default_check, test_nondefault_nozzle_registration,
+                   test_unconfirmed_material_registration, test_pending_job_registration_policy,
+                   test_print_job_file_metadata, test_slicer_estimate, test_material_catalog_helpers,
+                   test_material_catalog_scan_boundaries, test_first_temperature_reports, test_status_frame,
+                   test_status_frame_job_run_limit, test_macro_safety, test_system_language_helpers,
+                   test_diagnostics_log_side_by_side_fields, test_diagnostics_log_throttles_hot_path_counters,
+                   test_abort_clears_status, test_latched_abort_uses_service_cleanup, test_service_context_policy,
+                   test_ipc_frame_policy, test_job_poll_streams_after_preheat,
+                   test_job_completion_waits_for_finish_cleanup);
     test_repeated_jobs_release_terminal_state(0, 0);
     test_repeated_jobs_release_terminal_state(0, 1);
-    test_standalone_heat_stop_and_fault();
-    test_manual_material_stop();
-    test_shutdown_once_per_fault();
+    CHECK_FD_CASES(test_standalone_heat_stop_and_fault, test_manual_material_stop, test_shutdown_once_per_fault);
     timed_controller(test_faulted_temperatures_stay_live);
     timed_controller(test_fault_after_silence_hides_old_readings);
     timed_controller(test_unconfirmed_shutdown_stays_quiet);
@@ -7208,41 +7129,26 @@ int main(int argc, char **argv)
     timed_controller(test_startup_fault_reports_temperatures);
     timed_controller(test_stationary_pause_wire_protocol);
     timed_controller(test_resume_requires_fresh_heat_confirmation);
-    test_rejected_pause_position();
-    test_resume_latches_position_change();
-    test_pause_after_nozzle_off();
+    CHECK_FD_CASES(test_rejected_pause_position, test_resume_latches_position_change, test_pause_after_nozzle_off);
     timed_controller(test_cancelled_print_never_replays);
     timed_controller(test_pause_rejects_periodic_position_report);
-    test_pause_drains_before_capturing_position();
-    test_pause_handshake_yields_to_abort_and_fault();
-    CHECK_JOB_FIXTURE(test_pause_gates_active_job_streaming);
-    CHECK_JOB_FIXTURE(test_pause_during_preheat_resumes_to_preparing);
-    test_pause_waits_for_nozzle_target();
-    test_pause_works_in_a_later_plate_wait();
-    test_status_parser();
-    test_home_distance_parser();
-    test_flow_control();
+    CHECK_FD_CASES(test_pause_drains_before_capturing_position, test_pause_handshake_yields_to_abort_and_fault,
+                   test_pause_gates_active_job_streaming, test_pause_during_preheat_resumes_to_preparing,
+                   test_pause_waits_for_nozzle_target, test_pause_works_in_a_later_plate_wait, test_status_parser,
+                   test_home_distance_parser, test_flow_control);
     timed_controller(test_service_startup_status_probe);
-    test_service_firmware_probe_retries_until_bounded();
-    test_controller_identity_states();
+    CHECK_FD_CASES(test_service_firmware_probe_retries_until_bounded, test_controller_identity_states);
     timed_controller(test_service_late_m115_updates_identity);
     timed_controller(test_service_idle_status_probe_ignores_rpc_wakes);
     timed_controller(test_service_active_and_heating_status_probes);
     timed_controller(test_service_status_probe_waits_for_busy_flow);
     timed_controller(test_service_slow_status_probes_allow_job_progress);
     timed_controller(test_service_slow_status_probes_allow_cold_job_homing_drain);
-    test_service_desync_ends_active_job();
-    test_heater_wait();
-    test_sha256();
-    test_motion_policy();
-    test_motion_firmware_cache();
-    test_pending_job_structure();
-    test_pending_job_file_contract();
-    test_print_history_array_reader();
-    test_build_volume_validation();
-    test_material_workflow_state_machine();
-    test_buildplate_level_workflow();
-    test_fault_auto_abort_policy();
+    CHECK_FD_CASES(test_service_desync_ends_active_job, test_heater_wait, test_sha256, test_motion_policy,
+                   test_motion_firmware_cache, test_pending_job_structure, test_pending_job_file_contract,
+                   test_print_history_array_reader, test_build_volume_validation,
+                   test_material_workflow_state_machine, test_buildplate_level_workflow,
+                   test_fault_auto_abort_policy);
     CLEAN_PATHS({unlink, DENEB_PENDING_JOB_PATH ".lock"}, {chdir, ".."}, {rmdir, dir});
     puts("deneb-printsvc tests passed");
     return 0;

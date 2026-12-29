@@ -471,16 +471,15 @@ if [ "$RUN_JOB" = "1" ] && [ "$RUN_PAUSE_RESUME" = "1" ] &&
     exit 2
 fi
 
-if { [ "$RUN_JOB" = "1" ] && fixture_has_representative_geometry "$JOB_PATH"; } ||
-   { [ "$RUN_CURA_JOB" = "1" ] && fixture_has_representative_geometry "$CURA_JOB_PATH"; } ||
-   { [ "$RUN_ACTIVE_ABORT" = "1" ] && fixture_has_representative_geometry "$ACTIVE_ABORT_PATH"; } ||
-   { [ "$RUN_COMPLETE_JOB" = "1" ] && fixture_has_representative_geometry "$COMPLETE_JOB_PATH"; }; then
-    if [ "$PREHOME_ACTION" != "home" ]; then
+# Only upload options set these paths. A preheat run can also be given
+# an XYZ file even though the generated preheat fixture has no such moves.
+for upload_path in "$JOB_PATH" "$CURA_JOB_PATH" "$PREHEAT_ABORT_PATH" "$ACTIVE_ABORT_PATH" "$COMPLETE_JOB_PATH"; do
+    if fixture_has_representative_geometry "$upload_path" && [ "$PREHOME_ACTION" != home ]; then
         say "ERROR: representative XYZ fixture moves X/Y; use --prehome-action home"
         summary "phase=representative-fixture-safety-gate rc=2 reason=requires_all_axis_home"
         exit 2
     fi
-fi
+done
 
 if [ "$PHYSICAL_PHASE_COUNT" -gt 1 ] && [ "$PHYSICAL_BUNDLE_OK" != "1" ]; then
     say "ERROR: multiple physical printer phases requested without --physical-bundle-ok"

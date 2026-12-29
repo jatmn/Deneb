@@ -540,11 +540,7 @@ int main(void)
 #ifdef DENEB_IMAGE_STORAGE
     test_transfer_lifetime();
 #endif
-    test_profile_fallback();
-    test_masked_frames();
-    test_transfer();
-    test_action_confirmation();
-    test_printer_rename();
-    test_firmware_action();
+    CHECK_FD_CASES(test_profile_fallback, test_masked_frames, test_transfer, test_action_confirmation,
+                   test_printer_rename, test_firmware_action);
     return finish_workdir("/", dir, NULL);
 }
