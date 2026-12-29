@@ -1,7 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #include "sd_card.h"
 #include <fcntl.h>
-#include <unistd.h>
 
 /* Host job/CLI fixtures use a temporary local file and have no MMC hardware.
  * The production release path still owns and closes these descriptors.

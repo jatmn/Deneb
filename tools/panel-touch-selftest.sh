@@ -79,12 +79,22 @@ press="$zero 01 00 4a 01 01 00 00 00"
 release="$zero 01 00 4a 01 00 00 00 00"
 report="$zero 00 00 00 00 00 00 00 00"
 
-# Compare every event, including the press and release reports, for each tap.
+# Compare every event in order. A vertical drag moves raw X and keeps raw Y fixed.
+check_events() {
+    local action=$1 raw_x=$2 raw_y=$3 step
+    shift 3
+    {
+        printf '%s\n' "$zero 03 00 00 00 $raw_x" "$zero 03 00 01 00 $raw_y" "$press" "$report"
+        for step; do
+            printf '%s\n' "$zero 03 00 00 00 $step 00 00 00" "$zero 03 00 01 00 $raw_y" "$report"
+        done
+        printf '%s\n' "$release" "$report"
+    } > "$work_dir/expected"
+    events | diff -u "$work_dir/expected" - || fail "$shell: wrong events for $action"
+}
 check_tap() {
     run "$shell" panel_tap "$1" "$2"
-    printf '%s\n' "$zero 03 00 00 00 $3" "$zero 03 00 01 00 $4" \
-        "$press" "$report" "$release" "$report" > "$work_dir/expected"
-    events | diff -u "$work_dir/expected" - || fail "$shell: wrong events for a tap at $1 $2"
+    check_events "a tap at $1 $2" "$3" "$4"
 }
 
 for shell in "${shells[@]}"; do
@@ -116,17 +126,9 @@ for shell in "${shells[@]}"; do
     if run "$shell" panel_drag 10 10 320 10 2>/dev/null; then fail "$shell: accepted a drag off the screen"; fi
     [[ ! -s $work_dir/events ]] || fail "$shell: wrote events for a refused drag"
 
-    # A drag presses at its start, moves in steps of at most 12 pixels and
-    # releases only after reaching its end.
-    run "$shell" panel_drag 160 225 160 93
-    mapfile -t lines < <(events)
-    [[ ${lines[0]} == "$zero 03 00 00 00 dc 00 00 00" && ${lines[2]} == "$press" ]] ||
-        fail "$shell: a drag does not start with a press at its first point"
-    [[ ${lines[-2]} == "$release" && ${lines[-1]} == "$report" ]] || fail "$shell: a drag does not end with a release"
-    [[ $(printf '%s\n' "${lines[@]}" | grep -c "^$press\$") == 1 ]] || fail "$shell: a drag presses more than once"
     # Twelve moves from raw 220 down to raw 88, eleven pixels apart.
-    moves=$(printf '%s\n' "${lines[@]}" | awk '$9 == "03" && $11 == "00" { print $13 }' | tr '\n' ' ')
-    [[ $moves == "dc d1 c6 bb b0 a5 9a 8f 84 79 6e 63 58 " ]] || fail "$shell: unexpected drag positions: $moves"
+    run "$shell" panel_drag 160 225 160 93
+    check_events 'a drag' 'dc 00 00 00' 'a0 00 00 00' d1 c6 bb b0 a5 9a 8f 84 79 6e 63 58
 done
 
 # Pasteable: short lines, and every line a complete command on its own.

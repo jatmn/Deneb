@@ -96,5 +96,4 @@ int main(void)
     assert(bridge_action_complete("disconnect", true, true, true, DF_STATE_DISCONNECTED, ""));
     assert(bridge_action_complete("status", false, false, true, DF_STATE_CONNECTED, ""));
     test_action_messages();
-    return 0;
 }

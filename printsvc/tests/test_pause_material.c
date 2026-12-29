@@ -19,8 +19,7 @@ static size_t first;  /* command of this job in the log */
 /* The nozzle needs some time to heat and longer to cool. */
 static void turn(long long ms)
 {
-    double fed = f.fed;
-    fake_turn(ms);
+    SNAPSHOT_BEFORE(fed, f.fed, fake_turn(ms));
     double aim = f.target[0] > 0 ? f.target[0] : 24, step = f.target[0] > 0 ? ms * 0.1 : ms * 0.002;
     if (!broken)
         f.current[0] = f.current[0] < aim ? fmin(f.current[0] + step, aim) : fmax(f.current[0] - step, aim);
@@ -205,8 +204,7 @@ static void change(change_t kind)
             assert(svc.park.stage == DENEB_PARK_CHANGING && reported("\"needsLoad\":true"));
         }
         /* The person pushes the new filament in up to the nozzle. */
-        double fed = f.fed;
-        assert(!action("load", (int)svc.status.head_t_set));
+        SNAPSHOT_BEFORE(fed, f.fed, assert(!action("load", (int)svc.status.head_t_set)));
         if (kind == EARLY) {
             RUN_UNTIL(svc.status.material_phase == DENEB_MATERIAL_PHASE_FEED, 50);
             RUN_STEPS(40, turn(500));
@@ -233,8 +231,7 @@ static void finish_and_compare(bool reference)
 {
     static fake_log_t rest;
     static size_t count;
-    size_t from = f.count;
-    resume();
+    SNAPSHOT_BEFORE(from, f.count, resume());
     pause_after("G0 X77");
     FIXTURE_RESULT(double z, f.at[FAKE_Z], f.at[FAKE_X] == 5 && f.at[FAKE_Y] == 10 && z < 30); /* it parks again */
     resume();
@@ -385,8 +382,7 @@ static void test_cancelled(void)
     for (int i = OPENING; i <= MOMENTS; ++i) {
         moment_t moment = i == MOMENTS ? WAITING : (moment_t)i;
         reach(moment);
-        double fed = f.fed;
-        f.cut = 100;
+        SNAPSHOT_BEFORE(fed, f.fed, f.cut = 100);
         if (moment != WAITING) {
             EXPECT_UNSENT(action("set", 0), "busy");
             no_resume("material change in progress", DENEB_COMMAND_CHANGING);
@@ -446,8 +442,7 @@ static void check_fault(const char *detail)
     RUN_UNTIL(svc.status.state == DENEB_PRINT_STATE_ERROR, 50);
     FAIL_FIXTURE_IF(detail && strcmp(svc.status.error.detail, detail),
                     "expected \"%s\": %s\n", detail, svc.status.error.detail);
-    double fed = f.fed;
-    EXPECT_AFTER(RUN_STEPS(20, turn(100)), f.fed == fed && !f.target[0]);
+    SNAPSHOT_BEFORE(fed, f.fed, EXPECT_AFTER(RUN_STEPS(20, turn(100)), f.fed == fed && !f.target[0]));
     EXPECT_FLAG(!svc.job_active && !svc.gcode_queue_active, true,
         svc.status.manual_state != DENEB_MANUAL_RUNNING && svc.status.manual_state != DENEB_MANUAL_CANCELLING);
     no_resume("no active print", -1);
@@ -469,8 +464,7 @@ static void test_link_lost(void)
         CHECK_THEN(svc.status.manual_state != DENEB_MANUAL_RUNNING, end());
 
         reach(moment);
-        double fed = f.fed;
-        DRIVE_VALUE(f.lost, UINT_MAX, wait_minutes(32)); /* the heat limit finds it at the latest */
+        SNAPSHOT_BEFORE(fed, f.fed, DRIVE_VALUE(f.lost, UINT_MAX, wait_minutes(32))); /* the heat limit finds it at the latest */
         assert(svc.status.state == DENEB_PRINT_STATE_ERROR && !svc.job_active && f.fed == fed);
         CHECK_THEN(svc.status.manual_state != DENEB_MANUAL_RUNNING, end());
     }
@@ -482,8 +476,7 @@ static void test_no_replay(void)
     start_parked(230);
     EXPECT_INPUT(f.bad, "G1 E180 F60", f.lost = 1, !action("load", 230));
     RUN_UNTIL(!f.lost, 50);
-    double fed = f.fed;
-    CHECK_THEN(!cancel(), fake_answer(&f, "", 'r', f.next));
+    SNAPSHOT_BEFORE(fed, f.fed, CHECK_THEN(!cancel(), fake_answer(&f, "", 'r', f.next)));
     EXPECT_AFTER(check_fault("cancelled motion resend refused"), f.fed == fed);
 }
 
@@ -585,8 +578,7 @@ static void test_cold(void)
         } else {
             svc.status.head_t_cur = 180;
         }
-        double fed = f.fed;
-        RUN_UNTIL(idle_change(), 50);
+        SNAPSHOT_BEFORE(fed, f.fed, RUN_UNTIL(idle_change(), 50));
         broken = false;
         EXPECT_FLAG(svc.status.manual_state == DENEB_MANUAL_ERROR && f.fed == fed, true, svc.status.needs_load == late);
         check_ended();
@@ -649,8 +641,7 @@ static void settle_record(void)
 /* Only the service starts again. The controller keeps what it had. */
 static void restart_service(void)
 {
-    int wire = svc.serial.fd;
-    SAMPLE_FIELDS(svc, serial.fd, -1, serial_ready, 0);
+    SNAPSHOT_BEFORE(wire, svc.serial.fd, SAMPLE_FIELDS(svc, serial.fd, -1, serial_ready, 0));
     deneb_print_service_close(&svc);
     init_with_controller(&svc, wire);
     svc.startup_heat_off = true; /* as main() does */

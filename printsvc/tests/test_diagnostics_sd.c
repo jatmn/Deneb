@@ -367,7 +367,8 @@ static void service_shutdown(void)
     EXPECT_AFTER(fail_queue = true, service_main(3, program) == 2 && !receipt_checks && !starts);
     /* The settings directory is missing. Stop before checking firmware,
      * opening motion or serving a status that would report a clear plate. */
-    EXPECT_GIVEN(service_main(1, argv) == 1 && !deneb_sd_log_running(), !receipt_checks && !motion_opens && !status_runs);
+    assert(service_main(1, argv) == 1 && !deneb_sd_log_running());
+    assert(!receipt_checks && !motion_opens && !status_runs);
     assert(!fflush(stderr) && contains("startup", "build plate record unavailable"));
     EXPECT_RESULT(mkdir("settings", 0700), 0, !close(open("settings/plate-occupied", O_CREAT | O_EXCL | O_WRONLY, 0600)));
     blocked_reason = "Controller firmware verification unavailable";
@@ -452,8 +453,7 @@ static void queue_recovery(void)
     EXPECT_AFTER(fail_queue = true, deneb_diagnostics_log_open(NULL) < 0);
     deneb_diagnostics_log_close();
     fail_queue = false;
-    unsigned before_retry = starts;
-    test_time += 120;
+    SNAPSHOT_BEFORE(before_retry, starts, test_time += 120);
     EXPECT_AFTER(deneb_diagnostics_log_status(&status, 0), !deneb_sd_log_running() && starts == before_retry);
     test_time = 0;
 }
@@ -484,8 +484,7 @@ static void receiver_recovery(void)
 
 static void change_approval(bool first_use)
 {
-    int before = acquired;
-    EXPECT_WHEN(first_use, !unlink("approval"));
+    SNAPSHOT_BEFORE(before, acquired, EXPECT_WHEN(first_use, !unlink("approval")));
     DRIVE_VALUE(notify_release, true, EXPECT_RESULT(pthread_mutex_lock(&gate), 0, !deneb_diagnostics_log_open(NULL)));
     deneb_diag_event_t old = {.text = "previous job\n", .length = 13};
     deneb_sd_log_enqueue(&old);
@@ -500,8 +499,7 @@ static void stalled_shutdown(void)
 {
     /* The writer cannot finish log_open until after close returns. It
      * still owns its queue and must drain it before a new writer starts. */
-    int before = acquired;
-    EXPECT_RESULT(pthread_mutex_lock(&gate), 0, !deneb_diagnostics_log_open(NULL));
+    SNAPSHOT_BEFORE(before, acquired, EXPECT_RESULT(pthread_mutex_lock(&gate), 0, !deneb_diagnostics_log_open(NULL)));
     /* Count the requested sleep budget while the writer is pinned. */
     EXPECT_AFTER(WITH_OVERRIDE(measure_drain, true, false, deneb_diagnostics_log_close()), drain_ns == 200000000);
     EXPECT_RESULT(deneb_sd_log_running(), 0, deneb_diagnostics_log_open(NULL) == -1);
@@ -664,8 +662,7 @@ int main(void)
         /* A valid record still must not authorize writing a second name. */
         put("retained", opening);
         off_t before = bytes("retained");
-        assert(!rename("retained", slots[i]));
-        int dir = open(LOGS, O_RDONLY | O_DIRECTORY);
+        int dir = FIXTURE_REPLY(!rename("retained", slots[i]), open(LOGS, O_RDONLY | O_DIRECTORY));
         int fd = open(slots[i], O_RDONLY);
         struct stat st;
         EXPECT_FLAG(dir >= 0 && fd >= 0 && !fstat(fd, &st), true, deneb_sd_log_file_valid(dir, fd, &st, false));

@@ -76,5 +76,4 @@ int main(void)
     CHECK_FD_CASES(test_memory_paths, test_array_copy_and_growth, test_measured_string_copy,
                    test_text_prefix_kerning);
     lv_deinit();
-    return 0;
 }

@@ -3,7 +3,7 @@
 #include "admin_settings.h"
 #include "background_action.h"
 #include "ui_theme.h"
-#include "settings_fixture.h"
+#include "../../common/tests/fixture_file.h"
 
 extern const screen_ops_t screen_settings;
 const screen_ops_t screen_about, screen_admin, screen_digital_factory, screen_factory_reset,
@@ -171,7 +171,8 @@ int main(int argc, char **argv)
     screen_mgr_pop();
 
     FOR_FIXTURE_ROWS(i, languages, (const char *), "en", "de", "fr", "nl", "zh-Hans", "en-pirate", "en-1337") {
-        EXPECT_GIVEN(!locale_set(languages[i]), !strcmp(locale_get("settings.touch_sound"), "Touch sounds") == (i == 0));
+        assert(!locale_set(languages[i]));
+        assert(!strcmp(locale_get("settings.touch_sound"), "Touch sounds") == (i == 0));
         assert(!strcmp(locale_get("settings.startup_sound"), "Startup melody") == (i == 0));
         assert(!strcmp(locale_get("settings.job_warnings"), "G-code warnings") == (i == 0));
         screen_mgr_rebuild_stack();
@@ -185,5 +186,4 @@ int main(int argc, char **argv)
     CLEAN_PATHS({unlink, RECORD}, {unlink, STARTUP}, {unlink, WARNINGS}, {rmdir, "etc/deneb"}, {rmdir, "etc"},
                 {unlink, "tmp/deneb-maintenance.lock"}, {unlink, "tmp/deneb-admin.lock"}, {rmdir, "tmp"},
                 {unlink, "locales"}, {chdir, ".."}, {rmdir, dir});
-    return 0;
 }

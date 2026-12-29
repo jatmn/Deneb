@@ -429,18 +429,11 @@ FIXTURE_SEQUENCE(void tap_and_finish_scan(lv_obj_t *button), button,
     send_click(button),
     finish_scan())
 
-static void finish_delayed_scan(void)
-{
-    EXPECT_SCREEN(finish_scan(), page_message("usb.waiting"));
-    EXPECT_SCREEN(screen_print.refresh(), page_message("usb.waiting"));
-    EXPECT_AFTER(RELEASE_READER(page_message("usb.waiting")), page_message("update.incomplete"));
-}
-
 FIXTURE_ACTION(void refresh_print_with(usb_lookup_t lookup), screen_print.refresh,
     DRIVE_VALUE(identity, lookup, screen_print.refresh()))
 
 FIXTURE_ACTION(void scan_with_held_reader(lv_obj_t *button), button,
-    DRIVE_ATOMIC(&delay_reap, true, tap_and_finish_scan(button)))
+    EXPECT_SCREEN(DRIVE_ATOMIC(&delay_reap, true, tap_and_finish_scan(button)), scan.pending > 0))
 
 #define EXPECT_SCAN(button, effect) EXPECT_SCREEN(tap_and_finish_scan(button), effect)
 #define EXPECT_REFRESH(lookup, effect) EXPECT_SCREEN(refresh_print_with(lookup), effect)
@@ -479,7 +472,8 @@ static void fail_next_page_lookup(lv_obj_t *overflow)
     EXPECT_USB_TAP(LATE, row_item(overflow, 0, -1),
                    has_text(overflow, locale_get("update.scanning")));
     EXPECT_REFRESH(LOST, retry_listing && !scanning && file_offset == MAX_FILES);
-    EXPECT_GIVEN(has_text(overflow, locale_get("update.incomplete")), !has_text(overflow, locale_get("update.scanning")));
+    assert(has_text(overflow, locale_get("update.incomplete")));
+    assert(!has_text(overflow, locale_get("update.scanning")));
 }
 
 FIXTURE_PROBE(bool scanning_notice(void),
@@ -536,8 +530,9 @@ static void check_usb_review(void)
     assert(!unlink("hold-scan") && !unlink("reading"));
     /* Keep waitpid pending past the worker's cleanup budget. No tap
      * should be needed to clear the waiting notice after the child exits. */
-    DRIVE_ATOMIC(&delay_reap, true, send_click(refresh));
-    finish_delayed_scan();
+    EXPECT_SCREEN(scan_with_held_reader(refresh), page_message("usb.waiting"));
+    EXPECT_SCREEN(screen_print.refresh(), page_message("usb.waiting"));
+    EXPECT_AFTER(RELEASE_READER(page_message("usb.waiting")), page_message("update.incomplete"));
     EXPECT_SCREEN(scan_with_held_reader(refresh), page_message("usb.waiting"));
     EXPECT_CLICK(refresh, page_message("usb.waiting"));
     EXPECT_SCREEN(RELEASE_READER(!page_text("test.gcode")), page_text("test.gcode") && !page_message("usb.waiting"));
@@ -1142,7 +1137,8 @@ int main(int argc, char **argv)
     screen_mgr_pop();
     EXPECT_SCREEN(select_row(7, 6, "menu.settings"), !page_message("settings.touch_sound"));
     EXPECT_FLAG(page_message("settings.startup_sound"), false, !page_message("settings.job_warnings"));
-    EXPECT_AFTER(select_row(9, 2, "settings.network"), page_text("Connecting to Fixture...") && page_text("not connected"));
+    select_row(9, 2, "settings.network");
+    assert(page_text("Connecting to Fixture...") && page_text("not connected"));
     FIXTURE_RESULT(const char *cert_title, locale_get("network.web_cert_label"), page_pair(cert_title, "Not created yet"));
     DRIVE_VALUE(link_up, true, select_row(8, 2, "settings.network"));
     assert(page_text("Connected to Fixture (radio)") && page_text("192.0.2.42 (static)"));

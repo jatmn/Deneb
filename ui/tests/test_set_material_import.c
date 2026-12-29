@@ -212,8 +212,7 @@ int main(void)
     start_import(&(usb_material_import_t){.status = USB_IMPORT_FAILED});
     send_click(child_at(material_list, 1)); /* Sample, after Generic */
     send_click(child_at(material_list, 0));  /* PETG */
-    assert(lv_obj_get_child_count(material_list) == 2);
-    lv_obj_t *blue = child_at(material_list, 1);
+    lv_obj_t *blue = FIXTURE_REPLY(lv_obj_get_child_count(material_list) == 2, child_at(material_list, 1));
     CHECK_THEN(label_reads(caption_of(blue), "2. Blue"), send_click(blue));
     EXPECT_AFTER(review_action(false), access("attempted", F_OK));
     send_click(blue);
@@ -263,8 +262,10 @@ int main(void)
         .guid = "../escape", .brand = "Sample", .type = "PETG", .color = "Blue", .version = 1,
     };
     import_once(&reply);
-    FIXTURE_RESULT(char count[], "1", !locale_format_s(expected, sizeof(expected), "material.import_incomplete_fmt", count));
-    EXPECT_GIVEN(!strcmp(shown(), expected) && saved(4), access("escape.json", F_OK) && access("../escape.json", F_OK));
+    char count[] = "1";
+    assert(!locale_format_s(expected, sizeof(expected), "material.import_incomplete_fmt", count));
+    assert(!strcmp(shown(), expected) && saved(4));
+    assert(access("escape.json", F_OK) && access("../escape.json", F_OK));
     SAMPLE_FIELDS(reply, count, 1, refused, 3);
     EXPECT_INPUT(reply.records[0], sample(5, "Sample", 1), import_once(&reply), !strcmp(shown(), expected) && saved(5));
 
@@ -299,5 +300,4 @@ int main(void)
     assert(!unlink("maintenance.lock") && !unlink("deneb-settings.lock"));
     assert(!unlink(".uci/deneb") && !rmdir(".uci"));
     assert(!system("/bin/rm -rf profiles") && !fchdir(original) && !close(original) && !rmdir(directory));
-    return 0;
 }

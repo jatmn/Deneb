@@ -3,9 +3,7 @@
 #include "../../common/tests/fixture_host.h"
 #ifdef TEST_PANEL_FINGERPRINT
 #include "tls_fingerprint.h"
-#endif
 
-#ifdef TEST_PANEL_FINGERPRINT
 static volatile sig_atomic_t cancelled;
 
 static void cancel_copy(int signal_number STUB_UNUSED)

@@ -223,5 +223,4 @@ int main(void)
         reason = cards[i].reason;
         check_storage(258, NULL);
     }
-    return 0;
 }

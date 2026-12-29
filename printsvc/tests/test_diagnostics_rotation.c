@@ -321,5 +321,4 @@ int main(void)
                    test_clip_boundaries, test_clip_failure);
     CLEAN_PATHS({rmdir, "primary"}, {rmdir, "fallback"});
     EXPECT_RESULT(chdir("/"), 0, rmdir(dir) == 0);
-    return 0;
 }

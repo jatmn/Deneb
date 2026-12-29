@@ -15,7 +15,6 @@
 #include "../../ui/src/backend_comm.c"
 #endif
 #include "../../common/tests/fixture_file.h"
-#include <float.h>
 
 #define READ_STATUS_SNAPSHOT(name) \
     deneb_printer_status_response_t name; \
@@ -318,7 +317,8 @@ static void test_jobs_after_error(void *pub)
     EXPECT_FLAG(strstr(body, "\"history\":[{\"name\":\"bench.gcode\""), true, strstr(body, "\"state\":\"error\""));
     free(body);
     EXPECT_RESULT(unlink(DENEB_PRINT_HISTORY_PATH), 0, state.has_error && !strcmp(state.error_key, "command_fault"));
-    EXPECT_GIVEN(!backend_zmq_print_start_allowed() && !backend_zmq_manual_action_allowed(), backend_zmq_has_active_job()); /* Shared client/command semantics. */
+    assert(!backend_zmq_print_start_allowed() && !backend_zmq_manual_action_allowed());
+    assert(backend_zmq_has_active_job()); /* Shared client/command semantics. */
 
     const char no_job[] = "\"denebActive\":false,\"denebErrorKey\":\"controller_unavailable\"";
     FOR_EACH_TEXT(fields, no_job, "\"denebActive\":false," UPLOAD_ID_FIELD,
@@ -376,8 +376,7 @@ static void test_plate_removal(void *pub)
     publish_manual_until(pub, DENEB_MANUAL_COMPLETE);
     publish_until(pub, active, DENEB_MANUAL_NONE);
     EXPECT_AFTER(backend_zmq_get_job_summary(&job), job.active && job.created_at > 0);
-    long long started = job.created_at;
-    publish_until(pub, complete, DENEB_MANUAL_COMPLETE);
+    SNAPSHOT_BEFORE(started, job.created_at, publish_until(pub, complete, DENEB_MANUAL_COMPLETE));
     EXPECT_AFTER(publish_until(pub, complete, DENEB_MANUAL_COMPLETE), !backend_zmq_has_active_job());
     EXPECT_RESULT(strcmp(backend_zmq_get_client_status_label(), "printing"), 0, backend_zmq_get_cleanup_job(&job));
     assert(job.created_at == started && job.time_elapsed == 120 && job.started);
@@ -465,7 +464,8 @@ static void expect_part_routes(bool nozzle, bool bed)
     FOR_FIXTURE_ROWS(i, routes, (static const route_handler_t),
         api_printer_bed_get, api_printer_bed_temp_get, api_printer_hotend_temp_get) {
         http_response_t part = {.status_code = 200};
-        EXPECT_AFTER(routes[i](NULL, &part), part.status_code == 200 && strstr(part.body, "\"current\":0.0,\"target\":0.0"));
+        routes[i](NULL, &part);
+        assert(part.status_code == 200 && strstr(part.body, "\"current\":0.0,\"target\":0.0"));
         expect_missing_flags(part.body, i == 2 && nozzle, i < 2 && bed);
         free(part.body);
     }
@@ -577,7 +577,8 @@ static void test_long_status_event(struct status_stream *s)
     FIXTURE_RESULT(const char *json, next_event(&s->revision, __func__), strlen("data: ") + strlen(json) > 1056);
     expect_string(json, "filename", 128, filename);
     expect_string(json, "firmware", 128, firmware);
-    EXPECT_AFTER(expect_string(json, "machine_type", 128, machine), strstr(json, "\"controller_identity\":\"complete\","));
+    expect_string(json, "machine_type", 128, machine);
+    assert(strstr(json, "\"controller_identity\":\"complete\","));
 
     /* Escaped diagnostics and both missing flags must fit the REST fallback. */
     EXPECT_FRAGMENTS(json, "\"diagnostics\":{\"error_key\":\"controller_unavailable\"",
@@ -791,7 +792,8 @@ static void test_start_admission(struct status_stream *s)
         EXPECT_AFTER(publish_until(s->pub, frame, DENEB_MANUAL_NONE), backend_zmq_print_start_allowed() == allowed);
         const char *event = read_views(s, REST_FIRST, __func__);
         const char *flag = allowed ? "\"plate_waiting\":false" : "\"plate_waiting\":true";
-        EXPECT_GIVEN(strstr(event, flag) && strstr(s->rest, flag), !strstr(event, PLATE_ID) && !strstr(s->rest, PLATE_ID));
+        assert(strstr(event, flag) && strstr(s->rest, flag));
+        assert(!strstr(event, PLATE_ID) && !strstr(s->rest, PLATE_ID));
         assert(!strstr(event, "plateId") && !strstr(s->rest, "plateId"));
     }
 }
@@ -862,7 +864,8 @@ static void test_cluster_faults(void *pub)
         assert(deneb_print_is_job_uuid(fault->uuid) && strcmp(fault->uuid, previous));
         assert(*fault->timestamp && !fault->timestamp[strspn(fault->timestamp, "0123456789")]);
         memcpy(previous, fault->uuid, sizeof(previous));
-        EXPECT_AFTER(publish_until(pub, frame, DENEB_MANUAL_NONE), !strcmp(backend_zmq_get_cluster_fault()->uuid, previous));
+        publish_until(pub, frame, DENEB_MANUAL_NONE);
+        assert(!strcmp(backend_zmq_get_cluster_fault()->uuid, previous));
     }
     /* No intervening cluster GET is needed to observe a recovery. */
     EXPECT_AFTER(publish_manual_until(pub, DENEB_MANUAL_NONE), !backend_zmq_get_cluster_fault());
@@ -947,9 +950,7 @@ static void test_status_projections(void)
     FIXTURE_RESULT(const char *event, next_event(&stream.revision, __func__), strstr(event, "\"connected\":false"));
     assert(unlink("fixture-history.json") == 0 || errno == ENOENT);
 }
-#endif
-
-#ifndef TEST_WEB_BACKEND
+#else
 static const struct command_reply tracked[] = {
     {"{\"status\":\"ok\",\"operation\":\"18446744073709551615\"}", 0},
     {"{\"status\":\"error\"}", -1},
@@ -1099,7 +1100,8 @@ static void test_pending_recovery(void)
         char request[1024];
         int len = zmq_recv(peer, request, sizeof(request), ZMQ_DONTWAIT);
         if (attempt == 0) {
-            CHECK_THEN(len > 4 && (size_t)len < sizeof(request) && memcmp(request, "JOB<", 4) == 0, request[len] = '\0');
+            assert(len > 4 && (size_t)len < sizeof(request) && memcmp(request, "JOB<", 4) == 0);
+            request[len] = '\0';
             FIXTURE_RESULT(const char *start, strstr(request, "\"deneb_start\":\"0000007b"), start);
             start += strlen("\"deneb_start\":\"0000007b");
             assert(strspn(start, "0123456789abcdef") == 32 && start[32] == '"');

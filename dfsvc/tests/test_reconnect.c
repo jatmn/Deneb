@@ -98,7 +98,8 @@ static void reconnect_cycles(void *input, void *output)
         publish_request(output, cycle_bridge, DISCONNECT_SERVICE "@execute|D1");
         EXPECT_AFTER(wait_for_retry(input, input, 1, &want, &requested), !want && !requested);
         expect_reply(output, cycle_bridge);
-        EXPECT_AFTER(check_status_write(DF_STATE_DISCONNECTED, "state=disconnected\n"), count_fd_entries(false) == baseline);
+        check_status_write(DF_STATE_DISCONNECTED, "state=disconnected\n");
+        assert(count_fd_entries(false) == baseline);
     }
 }
 
@@ -159,8 +160,7 @@ int main(void)
     {
         pthread_t pub_tid;
         AFTER_OK(pthread_create(&pub_tid, NULL, delayed_disconnect, output), start = monotonic_ms());
-        assert(ws_wait_readable_or_command(&idle_ws, input, input, 5000,
-                                           &want_connect, &connect_requested) == 0);
+        CHECK_RETURN(ws_wait_readable_or_command(&idle_ws, input, input, 5000, &want_connect, &connect_requested), ==, 0);
         int64_t elapsed = monotonic_ms() - start;
         EXPECT_RESULT(pthread_join(pub_tid, NULL), 0, elapsed >= 50 && elapsed < 1000);
     }
@@ -215,5 +215,4 @@ int main(void)
     zmq_close(input);
     zmq_ctx_term(ctx);
     alarm(0);
-    return 0;
 }

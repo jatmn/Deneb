@@ -115,5 +115,4 @@ int main(void)
     EXPECT_AFTER(lv_obj_delete(owner), !editor && callbacks == 3 && !lv_obj_get_child_count(parent));
     fb_driver_deinit();
     lv_deinit();
-    return 0;
 }

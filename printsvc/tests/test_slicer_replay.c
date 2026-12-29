@@ -90,5 +90,4 @@ int main(void)
 {
     RUN_TABLE(i, samples, replay(&samples[i], false));
     replay(&samples[0], true);
-    return 0;
 }

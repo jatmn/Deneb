@@ -113,8 +113,7 @@ static inline void append_base64(fixture_buffer_t *b, const unsigned char *p, si
 {
     static const char alphabet[] =
         "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    assert(width && n <= (SIZE_MAX / 4) * 3);
-    size_t length = (n + 2) / 3 * 4;
+    size_t length = FIXTURE_REPLY(width && n <= (SIZE_MAX / 4) * 3, (n + 2) / 3 * 4);
     char *out = fixture_alloc(length + 1), *o = out;
     for (size_t i = 0; i < n; i += 3) {
         uint32_t v = (uint32_t)p[i] << 16 | (i + 1 < n ? (uint32_t)p[i + 1] << 8 : 0) |

@@ -2,10 +2,9 @@
 #include "lvgl_fixture.h"
 #include "admin_settings.h"
 #include "background_action.h"
-#include "drivers/fb_driver.h"
 #include "wifi_setup.h"
 #include <arpa/inet.h>
-#include "settings_fixture.h"
+#include "../../common/tests/fixture_file.h"
 #include <ifaddrs.h>
 
 extern const screen_ops_t screen_network;
@@ -52,7 +51,8 @@ int __wrap_getifaddrs(struct ifaddrs **all)
     const char *ips[] = {"127.0.0.1", unseen, "198.51.100.7", wire, "198.51.100.8"};
     const int count = *wire ? 5 : 2;
     for (int i = 0; i < count; ++i) {
-        EXPECT_AFTER(address[i].sin_family = AF_INET, !*ips[i] || inet_pton(AF_INET, ips[i], &address[i].sin_addr) == 1);
+        address[i].sin_family = AF_INET;
+        assert(!*ips[i] || inet_pton(AF_INET, ips[i], &address[i].sin_addr) == 1);
         interfaces[i] = (struct ifaddrs){
             .ifa_name = i == 0 ? "lo" : i == 1 ? "wlan0" : "eth0",
             .ifa_addr = *ips[i] ? (struct sockaddr *)&address[i] : NULL,
@@ -209,8 +209,7 @@ static void test_setup_wifi(const char *locales)
     CHECK_THEN(!unlink("reloaded") && !rename("sbin/wifi", "sbin/off"), save_wpa3("network.wifi_reload"));
     EXPECT_AFTER(saved_mode("sae"), access("reloaded", F_OK) && !rename("sbin/off", "sbin/wifi"));
     AFTER_OK(unlink("committed-mode"), screen_mgr_replace(&screen_network));
-    unsigned reads = uci_reads;
-    EXPECT_SCREEN(wait_ms(5000), uci_reads == reads);
+    SNAPSHOT_BEFORE(reads, uci_reads, EXPECT_SCREEN(wait_ms(5000), uci_reads == reads));
 }
 
 /* The guide's time-sync examples. A Wi-Fi import reaches the time-sync
@@ -218,8 +217,7 @@ static void test_setup_wifi(const char *locales)
  * shows Wi-Fi on and saved. An Ethernet import leaves Wi-Fi as it was. */
 static void check_time_sync_examples(void)
 {
-    unsigned reads = uci_reads;
-    screen_network_set_catalog_placeholder_mode(1);
+    SNAPSHOT_BEFORE(reads, uci_reads, screen_network_set_catalog_placeholder_mode(1));
     for (int ethernet = 0; ethernet <= 1; ethernet++) {
         screen_mgr_replace(ethernet ? &screen_eth_time_sync_example : &screen_wifi_time_sync_example);
         lv_refr_now(NULL);
@@ -233,8 +231,7 @@ static void check_time_sync_examples(void)
         /* The warning stays inside the scrolled page, below the header. */
         lv_obj_t *warning = find_label(root, locale_get(ethernet ? "network.eth_ntp_restart_failed" :
                                                                    "network.wifi_ntp_restart_failed"));
-        assert(warning);
-        lv_area_t shown = widget_bounds(warning);
+        lv_area_t shown = FIXTURE_REPLY(warning, widget_bounds(warning));
         FIXTURE_RESULT(lv_area_t page, widget_bounds(lv_obj_get_parent(warning)),
                        shown.y1 >= page.y1 && shown.y2 <= page.y2);
     }
@@ -288,9 +285,9 @@ int main(int argc, char **argv)
     saved_mode("removed");
     fb_driver_deinit();
     lv_deinit();
-    EXPECT_GIVEN(!unlink("reloaded") && !unlink("sbin/wifi"), deneb_wifi_forget(saved) == 1 && !unlink("committed-mode"));
+    assert(!unlink("reloaded") && !unlink("sbin/wifi"));
+    assert(deneb_wifi_forget(saved) == 1 && !unlink("committed-mode"));
     assert(!unlink("etc/config/wireless") && !rmdir("etc/config") && !rmdir("etc"));
     assert(!unlink("tmp/deneb-admin.lock") && !unlink("tmp/deneb-maintenance.lock"));
     assert(!rmdir("tmp") && !rmdir("sbin") && !chdir("..") && !rmdir(root));
-    return 0;
 }

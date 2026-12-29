@@ -186,5 +186,4 @@ int main(void)
         run_level_step(&svc, i, svc.status.manual_id, false);
     EXPECT_TRANSITION(!svc.next_level_step, svc.status.head_t_set = 100, step(&svc, 0, 0) < 0);
     AFTER_OK(close(fd[0]), deneb_print_service_close(&svc));
-    return 0;
 }

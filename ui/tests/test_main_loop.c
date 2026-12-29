@@ -19,7 +19,7 @@ int test_clock_gettime(clockid_t id, struct timespec *ts);
 #define DENEB_IMAGE_STORAGE
 #define pthread_create test_pthread_create
 #define pthread_detach test_pthread_detach
-#include "../../common/tests/fixture_host.h"
+#include "log_fixture.h"
 #define main deneb_main
 #include "../src/main.c"
 #undef main
@@ -30,7 +30,6 @@ int test_clock_gettime(clockid_t id, struct timespec *ts);
 #undef sysconf
 #undef fopen
 #undef clock_gettime
-#include "log_fixture.h"
 
 static char *statm;
 static unsigned samples;
@@ -452,8 +451,7 @@ int main(void)
         assert(++queued < 100000);
     assert(queued > 0);
     statm = "4096 2048";
-    double before = real_ms();
-    EXPECT_SLOW_POLL(start + 7 * 60000, real_ms() - before < 1000 && samples == 8);
+    SNAPSHOT_BEFORE(before, real_ms(), EXPECT_SLOW_POLL(start + 7 * 60000, real_ms() - before < 1000 && samples == 8));
 
     /* Once the logger catches up, the next warnings arrive. A dropped
      * warning still started its minute and moved the RSS baseline. */
@@ -464,5 +462,4 @@ int main(void)
     assert(logged("slow status 250 ms") && logged(NULL));
 
     EXPECT_RESULT(close(log_fd), 0, !unlink("log") && !fchdir(cwd) && !rmdir(dir) && !close(cwd));
-    return 0;
 }

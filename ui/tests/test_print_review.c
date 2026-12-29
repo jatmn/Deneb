@@ -172,12 +172,11 @@ FIXTURE_SEQUENCE(void put_block(fixture_buffer_t *b, const fixture_buffer_t *png
 static unsigned char *read_preview(const fixture_buffer_t *b)
 {
     FILE *f = fixture_scratch();
-    int fd = dup(fileno(f));
-    FINISH_HANDLE(f, fd >= 0 && (b->size == 0 || write(fd, b->data, b->size) == (ssize_t)b->size));
+    FIXTURE_RESULT(int fd, fileno(f), fd >= 0 && (!b->size || write(fd, b->data, b->size) == (ssize_t)b->size));
     FIXTURE_RESULT(off_t offset, lseek(fd, 3, SEEK_SET), offset == 3);
     unsigned char *pixels = deneb_print_job_file_read_gcode_thumbnail_fd(fd);
     /* The reader borrows the descriptor and leaves its offset alone. */
-    FINISH_HANDLE(fd, lseek(fd, 0, SEEK_CUR) == 3);
+    FINISH_HANDLE(f, lseek(fd, 0, SEEK_CUR) == 3);
     return pixels;
 }
 
@@ -355,7 +354,8 @@ static void check_reader(void)
     }
     free(scratch);
     /* Some damage misses the blocks, and the small preview is a fallback. */
-    CHECK_THEN(decoded > 0 && decoded < 1500, printf("Damaged headers: %u of 1500 still gave a preview\n", decoded));
+    assert(decoded > 0 && decoded < 1500);
+    printf("Damaged headers: %u of 1500 still gave a preview\n", decoded);
     free(valid.data);
     memmove(red.data + red.size - 1024, red.data + red.size - 12, 12);
     ADVANCE_THEN(red.size, -1012, reject_block(&red, 116, 0, 78));
@@ -615,8 +615,7 @@ static void wait_for_estimate(void)
 static void change_material_first(const char *file, const char *before, const char *after)
 {
     int depth = screen_mgr_depth();
-    unsigned sent = sent_jobs;
-    click_key("print.start");
+    SNAPSHOT_BEFORE(sent, sent_jobs, click_key("print.start"));
     EXPECT_SCREEN(click_key("material.change"), showing("menu.material"));
     CHECK_THEN(screen_mgr_depth() == depth + 1 && preview_fd < 0, put("material", after));
     EXPECT_SCREEN(click(LV_SYMBOL_LEFT), showing("print.review") && !strcmp(selected_path, file));
@@ -791,7 +790,8 @@ static void check_usb_names(void)
     for (int i = 0; i < 30; ++i)
         fixture_format(wanted[i + 3], "part%02d.gcode", i);
     for (int page = 0; page < 2; ++page) {
-        EXPECT_GIVEN(file_offset == (unsigned)page * MAX_FILES && more_files == !page, file_count == (page ? 1 : MAX_FILES));
+        assert(file_offset == (unsigned)page * MAX_FILES && more_files == !page);
+        assert(file_count == (page ? 1 : MAX_FILES));
         for (int i = 0; i < file_count; ++i) {
             const print_file_entry_t *entry = &file_entries[i];
             size_t row = 0;
@@ -810,7 +810,8 @@ static void check_usb_names(void)
     numbered_files(parts_pattern, 0, 30, 0, NULL, 0);
     EXPECT_TABLE(i, macros, !unlink(fixture_text(64, "usb/Lenses/%s", macros[i])));
     assert(!unlink("usb/Lenses/Macro Lens Cap.ufp") && !unlink("usb/Lenses/Macro Lens Cap.gcode"));
-    EXPECT_AFTER(hidden_folder = hidden_file = 0, !rmdir("usb/Lenses/Hidden folder") && !unlink("usb/Lenses/hidden.gcode"));
+    hidden_folder = hidden_file = 0;
+    assert(!rmdir("usb/Lenses/Hidden folder") && !unlink("usb/Lenses/hidden.gcode"));
     assert(!rmdir("usb/Lenses/move_buildplate_up.ufp") && !rmdir("usb/Lenses"));
 }
 
@@ -1198,8 +1199,7 @@ static void check_delete(unsigned before, unsigned checks)
      * and the page cannot be left. */
     put(BRACKET, "G1 X1\n");
     click_and_wait_for_files(LV_SYMBOL_REFRESH);
-    unsigned files = open_fds();
-    ask_to_delete("Bracket.gcode");
+    SNAPSHOT_BEFORE(files, open_fds(), ask_to_delete("Bracket.gcode"));
     DRIVE_ATOMIC(&hold_sync, WORK_REQUESTED, press("print.delete"));
     STEP_WHILE(5000, hold_sync != WORK_PAUSED, usleep(1000));
     EXPECT_SCREEN(run_timers(), hold_sync == WORK_PAUSED && shows_key("print.deleting"));
@@ -1311,8 +1311,7 @@ static void check_pages(const char *dir)
     assert(!picture.data && preview_fd < 0);
     FOR_FIXTURE_ROWS(i, starts, (const struct { void (*check)(printer_state_t); unsigned calls; }),
         {check_ended_start, 17}, {check_drive_of_start, 3}) {
-        unsigned before = sent_jobs;
-        starts[i].check(observed);
+        SNAPSHOT_BEFORE(before, sent_jobs, starts[i].check(observed));
         CHECK_THEN(showing("menu.print") && sent_jobs == before + starts[i].calls, sent_jobs = before);
     }
 
@@ -1503,5 +1502,4 @@ int main(int argc, char **argv)
     assert(!chdir("..") && !rmdir(dir));
 
     close_panel(display);
-    return 0;
 }

@@ -6,10 +6,9 @@
 #ifdef DENEB_RESET_CONTROLLER_FIXTURE
 #define DENEB_FACTORY_RESET
 #endif
-#include "../../common/tests/fixture_host.h"
+#include "../../common/tests/fixture_file.h"
 #include "../src/screens/screen_image_reset.c"
 #include "maintenance_fixture.h"
-#include "settings_fixture.h"
 #include "sd_card.h"
 #include "usb_stage_fixture.h"
 
@@ -114,8 +113,7 @@ static void check_disabled(void)
 {
     EXPECT_OPEN(screen_factory_reset, !dialog.card && lv_obj_is_disabled(dialog.confirm));
     cancel_disabled_reset();
-    int depth = screen_mgr_depth();
-    button(0, 100);
+    SNAPSHOT_BEFORE(depth, screen_mgr_depth(), button(0, 100));
     EXPECT_SCREEN(hold_and_release(6100), screen_mgr_depth() == depth + 1 && !dialog.card);
     cancel_disabled_reset();
     /* The steps themselves, built without a controller command, offer no
@@ -152,8 +150,7 @@ static void open_reset(uint64_t token)
 /* Every refusal path leaves the card, SSH, overlay and setup untouched. */
 static void check_no_erase_before_confirmation(void)
 {
-    int depth = screen_mgr_depth();
-    open_reset(7);
+    SNAPSHOT_BEFORE(depth, screen_mgr_depth(), open_reset(7));
     EXPECT_CLICK(dialog.cancel, screen_mgr_depth() == depth);
     assert_untouched();
 
@@ -176,8 +173,7 @@ static void check_exclusions(void)
     DRIVE_VALUE(printing, true, open_reset(0));
     send_click(dialog.confirm);
     send_click(dialog.cancel);
-    int depth = screen_mgr_depth();
-    EXPECT_SCREEN(hold_and_release(6100), screen_mgr_depth() == depth);
+    SNAPSHOT_BEFORE(depth, screen_mgr_depth(), EXPECT_SCREEN(hold_and_release(6100), screen_mgr_depth() == depth));
     DRIVE_PAIR(printing, false, stopping, true, open_reset(0));
     send_click(dialog.cancel);
     stopping = false;

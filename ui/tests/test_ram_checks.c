@@ -64,8 +64,7 @@ static void report(int type, int code, int value)
  * configuration, including every raw value on each axis and edge clipping. */
 static void check_mapping(void)
 {
-    assert(touch_driver_init() == 0);
-    lv_indev_t *pointer = lv_indev_get_next(NULL);
+    lv_indev_t *pointer = FIXTURE_REPLY(touch_driver_init() == 0, lv_indev_get_next(NULL));
     assert(pointer && lv_indev_get_type(pointer) == LV_INDEV_TYPE_POINTER);
     for (int i = 0; i < 320; i++) {
         int raw_x = i % 240, raw_y = 319 - i;
@@ -274,7 +273,8 @@ static void failures(void)
     pin(button, false);
     ram_checks_open(NULL);
     EXPECT_AFTER(acknowledge_link(), view.touch_fd >= 0);
-    EXPECT_AFTER(send_click(child_at(view.panel, 4)), !view.panel && !view.timer && view.touch_fd < 0 && view.button_fd < 0);
+    send_click(child_at(view.panel, 4));
+    assert(!view.panel && !view.timer && view.touch_fd < 0 && view.button_fd < 0);
 }
 
 int main(int argc, char **argv)
@@ -296,5 +296,4 @@ int main(int argc, char **argv)
     lv_deinit();
     AFTER_OK(fclose(light), fclose(button));
     close_fixture_pair(events);
-    return 0;
 }

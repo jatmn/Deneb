@@ -235,7 +235,8 @@ static void check_report(void)
     payload(printer_profile);
     FIXTURE_LINE(duplicate, 512, "{\"os\":\"1.0.0\",%s", metadata_for(printer_board, "1.10.0", "2022.4.4") + 1);
     envelope_with(duplicate, NULL);
-    EXPECT_AFTER(store("duplicate.deneb"), !strcmp(classify_reason("duplicate.deneb", &report), "invalid update metadata"));
+    store("duplicate.deneb");
+    assert(!strcmp(classify_reason("duplicate.deneb", &report), "invalid update metadata"));
 
     reset();
     append_bytes(&blob, "x", 1);
@@ -524,5 +525,4 @@ int main(void)
     free(blob.data);
     assert(!system("rm -rf -- \"$PWD\""));
     printf("PASS: install file classifier\n");
-    return 0;
 }

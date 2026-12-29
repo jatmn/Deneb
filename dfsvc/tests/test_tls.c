@@ -2,7 +2,7 @@
 #include <mbedtls/ssl.h>
 #include <mbedtls/net_sockets.h>
 #include <mbedtls/x509_crt.h>
-#include "../../common/tests/fixture_host.h"
+#include "../../common/tests/fixture_fd.h"
 #include <zmq.h>
 #include "digital_factory_service.h"
 #include "../src/ws_upgrade_header.h"
@@ -93,7 +93,6 @@ static void *fixture_socket(void *ctx, int type)
 #include <mbedtls/pk.h>
 #include <mbedtls/ssl_ticket.h>
 #include <psa/crypto_extra.h>
-#include "../../common/tests/fixture_fd.h"
 #include "bridge_fixture.h"
 
 enum { PEER_DISCONNECT_CYCLES = 32, LOCAL_DISCONNECT_CYCLES = 16 };
@@ -654,5 +653,4 @@ int main(int argc, char **argv)
     server.sessions = DF_TEST_SESSIONS;
     EXPECT_AFTER(assert_connection(&server, "localhost", "../trusted"), count_fd_entries(false) == baseline);
     mbedtls_psa_crypto_free();
-    return 0;
 }

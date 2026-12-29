@@ -155,7 +155,8 @@ static void expect_reply(int fd, const char *status)
 static void settle_card(void)
 {
     atomic_store(&shared->delay_ms, 0);
-    FIXTURE_RESULT(int lock, open(SD_MARKER_LOCK, O_RDONLY | O_CLOEXEC), lock >= 0 && !flock(lock, LOCK_EX) && !close(lock));
+    int lock = open(SD_MARKER_LOCK, O_RDONLY | O_CLOEXEC);
+    assert(lock >= 0 && !flock(lock, LOCK_EX) && !close(lock));
 }
 
 /* Send one job and return the print service's decision, 0 if it was not

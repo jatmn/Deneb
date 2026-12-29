@@ -4,8 +4,6 @@
 #include "fake_connect.h"
 #include "plate.h"
 
-#include <fcntl.h>
-
 enum { MINUTE = 60000, STEP = 1000, LAST = 5 };
 #define JOB_UUID "12345678-1234-4123-8123-123456789abc"
 

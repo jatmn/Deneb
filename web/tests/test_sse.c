@@ -104,8 +104,7 @@ static void test_http_wait(void)
     assert(listen_fd >= 0 && bind(listen_fd, (struct sockaddr *)&addr, len) == 0);
     EXPECT_AFTER(len = sizeof(addr), getsockname(listen_fd, (struct sockaddr *)&addr, &len) == 0);
     EXPECT_FLAG(len > sizeof(sa_family_t) + 1 && len <= sizeof(addr), true, addr.sun_path[0] == '\0');
-    assert(listen(listen_fd, 1) == 0);
-    int extra = socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0);
+    int extra = FIXTURE_REPLY(listen(listen_fd, 1) == 0, socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0));
     CHECK_THEN(extra >= 0 && connect(extra, (struct sockaddr *)&addr, len) == 0, handle_accept());
     FIXTURE_OUTPUT(char response[128] = {0}, read(extra, response, sizeof(response) - 1) > 0);
     assert(!strcmp(response, "HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"));
@@ -201,5 +200,4 @@ int main(void)
     CLOSE_FIXTURE_FDS(owner, owner_lock_fd);
     CLEAN_PATHS({unlink, path}, {unlink, lock}, {rmdir, dir});
     assert(!close(epoll_fd));
-    return 0;
 }

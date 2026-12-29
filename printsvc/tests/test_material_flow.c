@@ -167,7 +167,8 @@ static void check_park(const char *dir)
     EXPECT_FLAG(svc.status.head_t_set, false, !deneb_gcode_control_poll(&svc));
     ack(); /* G90 */
     EXPECT_RANGE(int, i, 0, 4, !deneb_gcode_control_poll(&svc));
-    FIXTURE_RESULT(const char *sent, sent_lines(), strstr(sent, "G28 Z") && !strstr(sent, "G28 X") && !strstr(sent, "M104"));
+    const char *sent = sent_lines();
+    assert(strstr(sent, "G28 Z") && !strstr(sent, "G28 X") && !strstr(sent, "M104"));
     EXPECT_TRANSITION(panel_phase() == DENEB_MATERIAL_PHASE_PARK, cancel(true), !panel_phase());
     EXPECT_AFTER(sent = sent_lines(), strstr(sent, "M401") && strstr(sent, "M104 S0") && !strstr(sent, "M104 S210"));
     assert(!strstr(sent, "G28 X"));
@@ -202,8 +203,7 @@ static void check_park(const char *dir)
         for (int i = 0; i < 5; ++i) {
             /* The controller reports nothing while it homes. */
             EXPECT_AFTER(svc.status.material_sample_ms -= DENEB_STATUS_STALE_MS, !deneb_gcode_control_poll(&svc));
-            assert(panel_phase() == (svc.material_parked_ms ? DENEB_MATERIAL_PHASE_NONE :
-                                                              DENEB_MATERIAL_PHASE_PARK));
+            CHECK_RETURN(panel_phase(), ==, (svc.material_parked_ms ? DENEB_MATERIAL_PHASE_NONE : DENEB_MATERIAL_PHASE_PARK));
             CHECK_THEN(action("finish", 210, 210) < 0, ack());
         }
         assert(!deneb_gcode_control_poll(&svc) && svc.material_parked_ms);
@@ -459,5 +459,4 @@ int main(int argc, char **argv)
     EXPECT_RESULT(action("set", 0, 210), 0, !svc.status.head_t_set);
     close_fixture_pair(wire);
     assert(!unlink(fixture_text(64, "%s/uci", tools)) && !rmdir(tools));
-    return 0;
 }

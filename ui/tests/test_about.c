@@ -1,5 +1,4 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-#include "../../common/tests/fixture_fd.h"
 #include "lvgl_fixture.h"
 #include "image_platform.h"
 #include "printer_identity.h"
@@ -58,7 +57,8 @@ static void check_id(const char *id, bool expect_code)
     }
     lv_obj_t *cert = child_at(card, -1);
     lv_obj_scroll_to_view_recursive(cert, LV_ANIM_OFF);
-    CHECK_THEN(lv_obj_is_visible(cert) && strstr(lv_label_get_text(cert), "R-R-UVB-2PC"), destroy_page(&screen_about, page));
+    assert(lv_obj_is_visible(cert) && strstr(lv_label_get_text(cert), "R-R-UVB-2PC"));
+    destroy_page(&screen_about, page);
 }
 
 static void check(const char *content, const char *prefix)
@@ -109,8 +109,7 @@ static void check_notices(const char *catalogs)
 
 int main(int argc, char **argv)
 {
-    assert(argc == 2);
-    char *tmp = fixture_workdir("about");
+    char *tmp = FIXTURE_REPLY(argc == 2, fixture_workdir("about"));
     FIXTURE_RESULT(lv_display_t *display, create_panel(), display && !locale_init("en"));
     lv_display_set_color_format(display, LV_COLOR_FORMAT_RGB565);
     lv_display_set_buffers(display, pixels, NULL, sizeof(pixels), LV_DISPLAY_RENDER_MODE_FULL);

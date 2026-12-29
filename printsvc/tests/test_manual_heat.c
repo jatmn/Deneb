@@ -28,8 +28,7 @@ WRAP_HOST_CALL(int, deneb_serial_write_all, deneb_serial_transport_t *t, const u
 static void run(long long ms)
 {
     for (; ms > 0; ms -= STEP) {
-        uint64_t notice = svc.status.heat_off_id;
-        fake_heat(&f);
+        SNAPSHOT_BEFORE(notice, svc.status.heat_off_id, fake_heat(&f));
         fake_turn(STEP);
         /* A new notice is a promise about the printer. */
         assert(svc.status.heat_off_id == notice || !svc.status.heat_off_id ||
@@ -68,8 +67,7 @@ static void expect_off(long long idle, double nozzle, double bed)
 {
     run(30 * MINUTE - 10 * STEP - idle);
     EXPECT_STATE_AFTER(&svc, f.target[0] == nozzle && f.target[1] == bed && !report().heat_off_id, MANUAL_HEATING);
-    size_t from = f.count;
-    EXPECT_AFTER(run(20 * STEP), !f.target[0] && !f.target[1] && f.count == from + 2);
+    SNAPSHOT_BEFORE(from, f.count, EXPECT_AFTER(run(20 * STEP), !f.target[0] && !f.target[1] && f.count == from + 2));
     assert(!strcmp(f.log[from], "M104 S0") && !strcmp(f.log[from + 1], "M140 S0"));
     assert(svc.status.state == DENEB_PRINT_STATE_IDLE && !svc.status.fault);
     deneb_backend_status_state_t seen = report();
@@ -210,8 +208,7 @@ static void test_material(void)
      * with the nozzle off, so there is nothing to tell later. */
     run(30 * MINUTE - 15 * STEP);
     from = f.count;
-    double fed = f.fed;
-    material("load", 210, 210);
+    SNAPSHOT_BEFORE(fed, f.fed, material("load", 210, 210));
     EXPECT_AFTER(run(MINUTE), svc.gcode_queue_active && f.target[0] == 210);
     ADVANCE_WHILE(fake_now_ms, svc.gcode_queue_active, run(STEP));
     assert(svc.status.manual_state == DENEB_MANUAL_COMPLETE && !f.target[0]);

@@ -2,7 +2,6 @@
 #include "lvgl_fixture.h"
 #include "idle_display.h"
 #include "backend_comm.h"
-#include "screen_mgr.h"
 
 static printer_state_t status = {.connected = true, .current_req = "Idle"};
 static const char *page = "menu.status";

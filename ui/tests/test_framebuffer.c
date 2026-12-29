@@ -68,8 +68,7 @@ static void check_display(bool swap_red_blue)
     for (unsigned y = 0; y < HEIGHT; y++)
         for (unsigned x = 0; x < WIDTH; x++)
             framebuffer[y][x] = 0x1234;
-    assert(fb_driver_init() == 0);
-    lv_display_t *display = lv_display_get_default();
+    lv_display_t *display = FIXTURE_REPLY(fb_driver_init() == 0, lv_display_get_default());
     assert(lv_display_get_color_format(display) == LV_COLOR_FORMAT_RGB565);
     const lv_draw_buf_t *buf = lv_display_get_buf_active(display);
     assert(buf && buf->data_size == 80 * lv_draw_buf_width_to_stride(WIDTH, LV_COLOR_FORMAT_RGB565));
@@ -113,5 +112,4 @@ int main(void)
     check_display(false);
     check_display(true);
     lv_deinit();
-    return 0;
 }

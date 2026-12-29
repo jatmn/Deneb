@@ -361,6 +361,12 @@ static inline int reply_clock_ms(struct timespec *out, int64_t ms)
 #define EXPECT_SAMPLES(a, first, b, second, effect) \
     EXPECT_AFTER(SAMPLE_PAIR(a, first, b, second), effect)
 
+/* Preserve a baseline across a simulated event. Use the observation's
+ * exact type, even when a counter grows wider than an unsigned int. */
+#define SNAPSHOT_BEFORE(saved, reading, event) \
+    const __auto_type saved = (reading); \
+    event
+
 /* Install two related readings on the same report, in order. Retain the
  * field names and check the representation of each reading separately. */
 #define SAMPLE_FIELDS_WHEN(condition, report, a, first, b, second) do { \
@@ -429,17 +435,23 @@ static inline int reply_clock_ms(struct timespec *out, int64_t ms)
 #define EXPECT_POSITIVE(call, effect) EXPECT_RETURN((call), >, 0, (effect))
 #define EXPECT_NONZERO(call, effect) EXPECT_RETURN((call), !=, 0, (effect))
 
-#define EXPECT_RETURN(call, op, expected, effect) do { \
+#define CHECK_RETURN(call, op, expected) CHECK_RETURN_OF(call, op, expected, #call)
+#define CHECK_RETURN_OF(call, op, expected, name) do { \
     const long long fixture_result = (call); \
     const long long fixture_expected = (expected); \
     if (!(fixture_result op fixture_expected)) \
         fprintf(stderr, "%s:%d: %s: %s returned %lld, expected %s\n", \
-                __FILE__, __LINE__, __func__, #call, fixture_result, #op " " #expected); \
+                __FILE__, __LINE__, __func__, name, fixture_result, #op " " #expected); \
     assert(fixture_result op fixture_expected); \
+} while (0)
+
+#define EXPECT_RETURN(call, op, expected, effect) do { \
+    const long long observed_return_ = (call); \
+    CHECK_RETURN_OF(observed_return_, op, expected, #call); \
     const bool fixture_effect = !!(effect); \
     if (!fixture_effect) \
         fprintf(stderr, "%s:%d: %s: %s returned %lld, expected %s\n", \
-                __FILE__, __LINE__, __func__, #call, fixture_result, #effect); \
+                __FILE__, __LINE__, __func__, #call, observed_return_, #effect); \
     assert(fixture_effect); \
 } while (0)
 
@@ -558,7 +570,7 @@ FIXTURE_READING(inline bool fixture_entry(int dir, const char *name),
     struct stat st, fixture_found(fstatat(dir, name, &st, AT_SYMLINK_NOFOLLOW)))
 
 FIXTURE_ACTION(inline void expect_presence(const char *path, bool present), path,
-    assert(fixture_found(access(path, F_OK)) == present))
+    assert(fixture_found(access(path, F_OK)) == present && (present || !fixture_entry(AT_FDCWD, path))))
 
 /* Compare the host device as well as the inode, before applying a
  * simulated mount number. A missing or inaccessible path is no match. */
@@ -666,8 +678,7 @@ static inline int fixture_count(int length, size_t size)
 /* PATH can exceed the fixed-size buffers used for individual filenames. */
 static inline void prepend_tools(const char *dir, const char *path)
 {
-    assert(path);
-    size_t size = strlen(dir) + strlen(path) + 2;
+    size_t size = FIXTURE_REPLY(path, strlen(dir) + strlen(path) + 2);
     FIXTURE_RESULT(char *search, malloc(size), search);
     EXPECT_AFTER(checked_text(search, size, "%s:%s", dir, path), !setenv("PATH", search, 1));
     free(search);

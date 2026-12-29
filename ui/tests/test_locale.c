@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-#include "settings_fixture.h"
+#include "../../common/tests/fixture_file.h"
 #include "../src/locale.c"
 
 #include <ctype.h>
@@ -191,7 +191,8 @@ static void check_catalog(const char *code)
     locale_catalog_t *loaded = load_catalog(name);
     for (int i = 0; loaded && i < loaded->extra_count; i++, faults++)
         fprintf(stderr, "%s: %s has no built-in text\n", name, loaded->strings + loaded->extra_keys[i]);
-    EXPECT_AFTER(free(loaded), !faults);
+    free(loaded);
+    assert(!faults);
 }
 
 /* The RAM preview and test image text follows the language like the rest. */
@@ -299,9 +300,9 @@ int main(int argc, char **argv)
         }
     }
 
-    FIXTURE_OUTPUT(char formatted[128], locale_format_s(formatted, sizeof(formatted), "print.selected_fmt", "A.gcode") == 0);
+    char formatted[128];
+    assert(locale_format_s(formatted, sizeof(formatted), "print.selected_fmt", "A.gcode") == 0);
     assert(strcmp(formatted, "已选择\nA.gcode\n\n开始前请检查材料/喷嘴。") == 0);
     EXPECT_RESULT(locale_set("missing"), 0, strcmp(locale_get(key), "Home") == 0);
     EXPECT_AFTER(locale_deinit(), locale_get(key) == key);
-    return 0;
 }

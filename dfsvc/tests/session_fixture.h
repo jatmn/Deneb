@@ -138,8 +138,7 @@ static void serve_session(mbedtls_ssl_context *ssl, unsigned left)
 
 static void run_sessions(const char *port, unsigned count)
 {
-    assert(!setenv("PATH", ".", 1));
-    FILE *uci = fixture_stream("uci", "w");
+    FILE *uci = FIXTURE_REPLY(!setenv("PATH", ".", 1), fixture_stream("uci", "w"));
     fprintf(uci, "#!/bin/sh\ncase \"$3\" in\n"
             "ultimaker.option.digitalfactory_url) echo wss://localhost:%s/ ;;\n"
             "ultimaker.option.cluster_id) if [ \"$2\" = delete ]; then : > unpaired;\n"

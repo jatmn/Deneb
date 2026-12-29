@@ -13,7 +13,7 @@
 set -euo pipefail
 
 fail() {
-    if (( $# > 1 )); then cat "$2" >&2; fi
+    if (( $# > 1 )); then cat "${@:2}" >&2; fi
     printf 'FAIL: %s\n' "$1" >&2
     exit 1
 }
@@ -69,6 +69,8 @@ reject_in_clean() {
     expect_fail "$1" "$2"
 }
 
+write_line() { printf '%s\n' "$1" > "$2"; }
+
 # Stripped host executables for the policy and no-Python scans. Only the
 # fixed marker strings differ between these small binaries.
 marker_elf() {
@@ -122,15 +124,12 @@ workflow_mode() {
 expect_mode() {
     local field
     for field; do
-        grep -Fxq "$field" "$tmp/outputs"
+        grep -Fxq "$field" "$tmp/outputs" || fail "workflow mode lacks $field" "$tmp/outputs"
     done
 }
-for event in pull_request push workflow_dispatch; do
-    workflow_mode EVENT_NAME="$event"
-    expect_mode installed_rootfs=false installed_layout=false install_image=false
-    incremental=false
-    if [[ $event == pull_request ]]; then incremental=true; fi
-    expect_mode "incremental=$incremental"
+for event in pull_request:true push:false workflow_dispatch:false; do
+    workflow_mode EVENT_NAME="${event%:*}"
+    expect_mode installed_rootfs=false installed_layout=false install_image=false "incremental=${event#*:}"
 done
 workflow_mode INSTALLED_ROOTFS=true
 expect_mode installed_rootfs=true installed_layout=false
@@ -397,25 +396,22 @@ clean_programs() {
 
 build_rootfs() {
     local dir=$1 data
-    mkdir -p "$dir"/etc/{config,rc.d,init.d,uci-defaults,deneb/locales} "$dir"/lib/{upgrade/keep.d,apk/packages} \
+    mkdir -p "$dir"/etc/{rc.d,init.d,deneb/locales} "$dir/lib/apk/packages" \
         "$dir"/usr/{bin,sbin,lib/lighttpd,share/deneb/www,libexec} "$dir/www/deneb"
-    cp "$script_dir/files/lib/upgrade/keep.d/deneb" "$dir/lib/upgrade/keep.d/"
-    printf '%s\n' /etc/config/ /etc/dropbear/ > "$dir/lib/upgrade/keep.d/base-files"
-    cp "$script_dir/files/etc/uci-defaults/20-deneb-identity" "$dir/etc/uci-defaults/"
-    echo /etc/shadow > "$dir/lib/upgrade/keep.d/base-files-essential"
-    cp "$script_dir"/files/etc/config/{dropbear,network,wireless} "$dir/etc/config/"
+    (cd "$script_dir/files" && cp --parents lib/upgrade/keep.d/deneb etc/uci-defaults/20-deneb-identity \
+        etc/config/{dropbear,network,wireless} "$dir/")
     install -m0600 "$script_dir/files/etc/shadow" "$dir/etc/shadow"
-    clean_programs "$dir/etc/init.d"/{lighttpd,deneb-api,deneb-mdns,deneb-web,deneb-dfsvc,deneb-ui,deneb-printsvc} \
+    printf '%s\n' /etc/config/ /etc/dropbear/ > "$dir/lib/upgrade/keep.d/base-files"
+    echo /etc/shadow > "$dir/lib/upgrade/keep.d/base-files-essential"
+    clean_programs "$dir/etc/init.d"/{lighttpd,deneb-api,deneb-mdns,deneb-dfsvc,deneb-ui} \
         "$dir/usr/sbin"/{wpa_supplicant,dropbear,lighttpd,px5g} "$dir/usr/bin"/{deneb-{printsvc,ui,api,mdns,dfsvc},usign}
     ln -s ../init.d/deneb-ui "$dir/etc/rc.d/S96deneb-ui"
     ln -s ../init.d/deneb-printsvc "$dir/etc/rc.d/S94deneb-printsvc"
-    cp "$script_dir/packages/deneb-printsvc/files/deneb-printsvc.init" "$dir/etc/init.d/deneb-printsvc"
-    chmod +x "$dir/etc/init.d/deneb-printsvc"
+    install -m0755 "$script_dir/packages/deneb-printsvc/files/deneb-printsvc.init" "$dir/etc/init.d/deneb-printsvc"
     printf '%s\n' /usr/sbin/deneb-motion-firmware-verify > "$dir/lib/apk/packages/deneb-avr.list"
     cp "$tmp/inspect" "$dir/usr/sbin/deneb-motion-firmware-verify"
     echo mod_redirect >> "$dir/usr/sbin/lighttpd"
-    echo 'Deneb RAM test - status only' >> "$dir/usr/bin/deneb-ui"
-    echo 'ram-check result=' >> "$dir/usr/bin/deneb-ui"
+    printf '%s\n' 'Deneb RAM test - status only' 'ram-check result=' >> "$dir/usr/bin/deneb-ui"
     echo '--status-only controller status only' >> "$dir/usr/bin/deneb-printsvc"
     for data in etc/deneb/locales/en.json www/deneb/index.html usr/lib/lighttpd/mod_{proxy,mbedtls}.so; do
         echo test > "$dir/$data"
@@ -424,7 +420,7 @@ build_rootfs() {
     local web="$script_dir/packages/deneb-web/files"
     cp "$web/lighttpd.conf" "$dir/etc/deneb/"
     cp "$web/deneb-web-certificate" "$dir/usr/libexec/"
-    cp "$web/deneb-web.init" "$dir/etc/init.d/deneb-web"
+    install -m0755 "$web/deneb-web.init" "$dir/etc/init.d/deneb-web"
     (cd "$script_dir/.." && cp --parents motion-controller/stock/{cygnus-marlin.hex,README.md} LICENSES/GPL-3.0-or-later.txt "$dir/usr/share/deneb/")
     cp "$tmp/test-key.pub" "$dir/usr/share/deneb/update-key.pub"
     printf '%s\n' /usr/bin/usign /usr/share/deneb/update-key.pub >> "$dir/usr/bin/deneb-ui"
@@ -457,11 +453,12 @@ use_image() {
 check_image() {
     bash "$checker" "${profile_args[@]}" --rootfs "$root" --manifest "$packages"
 }
-expect_pass() { check_pass "$1" check_image; }
+expect_pass() {
+    "${@:2}"
+    check_pass "$1" check_image
+}
 expect_fail() {
-    if (( $# > 2 )); then
-        "${@:3}"
-    fi
+    "${@:3}"
     check_rejection "$1" "$2" check_image
 }
 
@@ -475,7 +472,6 @@ reject_missing_package() {
 
 # Apply just one edit, preserving a file, a link or its absence between cases.
 # The command receives the destination last, including for new entries.
-write_line() { printf '%s\n' "$1" > "$2"; }
 append_line() { printf '%s\n' "$1" >> "$2"; }
 reject_path() {
     local path=$1 saved="$tmp/path.saved"
@@ -550,10 +546,8 @@ clean_programs "$wired"/{bin/busybox,sbin/netifd,sbin/swconfig,etc/init.d/networ
 ln -s ../bin/busybox "$wired/sbin/udhcpc"
 ln -s ../init.d/network "$wired/etc/rc.d/S20network"
 preinit="$wired/lib/preinit/00_preinit.conf"
-echo 'pi_preinit_no_failsafe=""' > "$preinit"
-expect_fail "wired preinit router address" "preinit failsafe networking"
-echo 'pi_preinit_no_failsafe="y"' > "$preinit"
-expect_pass "wired preview with DHCP after preinit"
+expect_fail "wired preinit router address" "preinit failsafe networking" write_line 'pi_preinit_no_failsafe=""' "$preinit"
+expect_pass "wired preview with DHCP after preinit" write_line 'pi_preinit_no_failsafe="y"' "$preinit"
 # The installed profile starts the full print service and Web stack.
 installed="$tmp/installed"
 use_image "$installed" "$imf" --installed-rootfs
@@ -693,8 +687,7 @@ cp "$tmp/repair" "$installed_verifier"
 expect_fail "repair image without the notice" "missing panel notice for the controller repair"
 expect_fail "repair notice missing from its package" "$avr_error" cp "$tmp/notice/controller-update.rgb565" "$notice"
 cp "$avr_list" "$tmp/avr.saved"
-echo /usr/share/deneb/controller-update.rgb565 >> "$avr_list"
-expect_pass "controller repair test image"
+expect_pass "controller repair test image" append_line /usr/share/deneb/controller-update.rgb565 "$avr_list"
 grep -Fq 'NOTE: test image: its first boot can write the motion controller' "$tmp/out.log"
 : > "$installed/etc/deneb/.motion-controller-write.1"
 expect_fail "write attempt in the image" "preinstalled owner state: .motion-controller-write.1"
@@ -726,9 +719,7 @@ for missing in 'usr/bin/deneb-ui|"schema":2' 'usr/bin/deneb-ui|--usb-export' \
     reject_missing_marker "$installed/${missing%%|*}" "${missing#*|}" \
         "installed ${missing%%|*} without ${missing#*|}" "missing installed diagnostics export"
 done
-mv "$installed/www/deneb/assets" "$tmp/diagnostics.assets"
-expect_fail "installed Web UI without assets" "missing installed diagnostics export"
-mv "$tmp/diagnostics.assets" "$installed/www/deneb/assets"
+reject_path "$installed/www/deneb/assets" "installed Web UI without assets" "missing installed diagnostics export" rm -r
 expect_pass "installed diagnostics export restored"
 # Each part of the release check fails the default image on its own.
 release_parts=(
@@ -901,9 +892,8 @@ expect_pass "every notice file linked"
 expect_fail "notice file that links outside the folder" "$index" ln -sf /etc/shadow "$notices/notices/unlisted-1.0.txt"
 expect_fail "missing notices index" "$index" rm "$notices/notices/unlisted-1.0.txt" "$notices/index.html"
 write_notices "$root" "$manifest"
-ln -sfn ../../doc "$root/usr/share/deneb/www/legal"
-expect_fail "Web link to more than the notices" "the Web pages do not link the licence notices"
-ln -sfn ../../doc/deneb "$root/usr/share/deneb/www/legal"
+reject_path "$root/usr/share/deneb/www/legal" "Web link to more than the notices" \
+    "the Web pages do not link the licence notices" ln -sfn ../../doc
 reject_path "$root/lib/upgrade/keep.d/deneb" "changed backup paths" "changed Deneb upgrade settings list" append_line /home/3D/
 reject_path "$root/lib/upgrade/keep.d/base-files-essential" "no password retention" "upgrade selection missing /etc/shadow" rm
 for helper in ubus jsonfilter; do
@@ -915,16 +905,14 @@ verifier="$root/usr/sbin/deneb-motion-firmware-verify"
 reject_path "$verifier" "receipt writer in RAM" "unexpected installed controller verifier" cp "$tmp/verify"
 profile_args=(--avr-probe)
 expect_fail "offline verifier in probe" "missing readback-only controller probe"
-cp "$tmp/probe" "$verifier"
-expect_pass "manual AVR readback"
+expect_pass "manual AVR readback" cp "$tmp/probe" "$verifier"
 "$verifier" --inspect 3<"$hex" | grep -q '^Offline HEX:'
 for forbidden in --write-flash --cache-fd --baud --reset --session --inspect --program-stock --recover-stock; do
     reject_verifier "$verifier" 2 "Usage: $verifier --inspect or --probe (readback only)" --probe "$forbidden" 3<"$hex"
 done
 profile_args=(--avr-program)
 expect_fail "probe in programmer build" "missing pinned stock programmer"
-cp "$tmp/program" "$verifier"
-expect_pass "supervised stock programmer"
+expect_pass "supervised stock programmer" cp "$tmp/program" "$verifier"
 "$verifier" --inspect 3<"$hex" | grep -q '^Offline HEX: 71816 data bytes, 281 pages, exclusive end 0x11900$'
 # Swap two data bytes without changing addresses, length or record checksum.
 sed -E '1s/^(:10000000)(..)(..)/\1\3\2/' "$hex" > "$tmp/changed.hex"
@@ -1007,22 +995,18 @@ reject_path "$root/etc/dropbear/dropbear_ed25519_host_key" \
 # The APK key directory holds OpenWrt's release keys and no key of the
 # build, under any other name or as a link.
 mkdir -p "$root/etc/apk/keys"
-: > "$root/etc/apk/keys/openwrt-25.12.pem"
-expect_pass 'OpenWrt release key'
+expect_pass 'OpenWrt release key' touch "$root/etc/apk/keys/openwrt-25.12.pem"
 reject_path "$root/etc/apk/keys/public-key.pem" \
     'package key of the build' 'package signing key of the build in the image: /etc/apk/keys/public-key.pem' touch
 reject_path "$root/etc/apk/keys/openwrt-local.pem" \
     'linked package key' 'package signing key of the build in the image: /etc/apk/keys/openwrt-local.pem' ln -s /tmp/key
-rm "$root/etc/apk/keys/openwrt-25.12.pem"
-rmdir "$root/etc/apk/keys"
-# A linked directory would keep its files out of the scan.
-mkdir "$tmp/linked-keys"
-: > "$tmp/linked-keys/public-key.pem"
-reject_path "$root/etc/apk/keys" 'linked package key directory' 'linked package key directory: /etc/apk/keys' ln -s "$tmp/linked-keys"
-rmdir "$root/etc/apk"
+# Hide the same forbidden key behind a link to the directory or its parent.
 mkdir "$tmp/linked-apk"
-mv "$tmp/linked-keys" "$tmp/linked-apk/keys"
-reject_path "$root/etc/apk" 'linked package manager directory' 'linked package key directory: /etc/apk/keys' ln -s "$tmp/linked-apk"
+mv "$root/etc/apk/keys" "$tmp/linked-apk/"
+mv "$tmp/linked-apk/keys"/{openwrt-25.12,public-key}.pem
+reject_link "$tmp/linked-apk/keys" "$root/etc/apk/keys" 'linked package key directory' 'linked package key directory: /etc/apk/keys'
+rmdir "$root/etc/apk"
+reject_link "$tmp/linked-apk" "$root/etc/apk" 'linked package manager directory' 'linked package key directory: /etc/apk/keys'
 expect_fail 'replaced HTTPS config' 'changed HTTPS service' write_line test "$root/etc/deneb/lighttpd.conf"
 reject_in_clean "missing redirect" "missing built-in Web redirect" cp "$tmp/wpa_clean" "$root/usr/sbin/lighttpd"
 reject_in_clean 'absent TLS module' 'missing Web TLS runtime' rm "$root/usr/lib/lighttpd/mod_mbedtls.so"

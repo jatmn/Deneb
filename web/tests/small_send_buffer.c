@@ -213,8 +213,7 @@ WRAP_HOST_CALL(int, accept4, int fd, struct sockaddr *addr, socklen_t *addrlen, 
 
     const int size = 4096;
     if (setsockopt(client, SOL_SOCKET, SO_SNDBUF, &size, sizeof(size)) < 0) {
-        int error = errno;
-        close(client);
+        SNAPSHOT_BEFORE(error, errno, close(client));
         return fail_syscall(error);
     }
     return client;

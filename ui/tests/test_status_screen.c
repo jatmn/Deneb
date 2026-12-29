@@ -359,7 +359,8 @@ static void check_seen_reports(lv_display_t *display)
     /* The ID can also arrive while the fault page shows the refusal. */
     report("command_fault", "command", "M207 on line 4", 0);
     open_details("error.title");
-    EXPECT_AFTER(observed.file_refusal_id = 10, poll_fault(display) && showing("refusal.title") && screen_mgr_depth() == 2);
+    observed.file_refusal_id = 10;
+    assert(poll_fault(display) && showing("refusal.title") && screen_mgr_depth() == 2);
     EXPECT_SCREEN(screen_mgr_pop(), !poll_fault(display) && screen_mgr_depth() == 1);
 
     /* A lost link, not the operator, closes this one. */
@@ -373,8 +374,7 @@ static void check_fault_poll(lv_display_t *display)
 {
     static const screen_ops_t below = {.name = "below", .create = empty_page, .show_back = true};
     printer_state_t idle = observed;
-    unsigned sent = acknowledgements;
-    EXPECT_OPEN(below, !poll_fault(display) && showing("below"));
+    SNAPSHOT_BEFORE(sent, acknowledgements, EXPECT_OPEN(below, !poll_fault(display) && showing("below")));
 
     /* A fault without any text is still a fault. */
     EXPECT_HANDLED(display, "", "", "", 0, showing("error.title") && screen_mgr_depth() == 3);
@@ -545,7 +545,8 @@ static void check_fault_updates(lv_display_t *display)
     ) {
         fault_kind(reports[i].key, reports[i].category);
         DRIVE_TEXT(observed.error_detail, reports[i].detail, EXPECT_TICK_LABEL(display, er_code_label, reports[i].heading));
-        CHECK_THEN(!lv_obj_get_scroll_y(lv_obj_get_parent(er_desc_label)), assert_label(er_desc_label, reports[i].detail));
+        assert(!lv_obj_get_scroll_y(lv_obj_get_parent(er_desc_label)));
+        assert_label(er_desc_label, reports[i].detail);
         assert_label(er_action_label, reports[i].advice);
     }
     DRIVE_VALUE(observed.connected, false, EXPECT_TICK_LABEL(display, er_code_label, "status.lost"));
@@ -777,9 +778,7 @@ int main(void)
     EXPECT_TICK_LABEL(display, state_label, "status.error");
 #else
     EXPECT_TICK_LABEL(display, state_label, "error.details");
-#endif
 
-#ifndef DENEB_STATUS_ONLY
     /* Queue cleanup failed independently of aborting the print. Keep the
      * warning through idle, then retire it for the next job. */
     observed = (printer_state_t){.connected = true};
@@ -840,5 +839,4 @@ int main(void)
     locale_deinit();
     lv_display_delete(display);
     lv_deinit();
-    return 0;
 }

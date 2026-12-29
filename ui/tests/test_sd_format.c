@@ -15,8 +15,7 @@ static atomic_int hold_format;
 
 bool deneb_sd_replacement_matches(uint64_t replacement, uint64_t format)
 {
-    assert(replacement_ref && format == next_token);
-    bool matches = replacement_ref == replacement;
+    bool matches = FIXTURE_REPLY(replacement_ref && format == next_token, replacement_ref == replacement);
     DRIVE_VALUE(replacement_ref, 0, return matches);
 }
 
@@ -173,8 +172,7 @@ static void check_busy(void)
     close_prompt_screen();
 
     /* The owner found no eligible card. */
-    uint64_t saved = next_token;
-    DRIVE_VALUE(next_token, 0, screen_mgr_push(&screen_sd_format));
+    SNAPSHOT_BEFORE(saved, next_token, DRIVE_VALUE(next_token, 0, screen_mgr_push(&screen_sd_format)));
     EXPECT_SCREEN(settle("format.unavailable"), !confirm_enabled());
     close_prompt_screen();
     DRIVE_VALUE(next_token, saved, assert(!deneb_background_action_running(LOCK)));

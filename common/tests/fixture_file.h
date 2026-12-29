@@ -40,8 +40,7 @@ typedef struct { const char *text; bool absent, found; } fixture_marker_t;
 
 static inline bool fixture_contains(const char *path, bool require_newline, fixture_marker_t *markers)
 {
-    assert(markers->text);
-    FILE *file = fixture_stream(path, "r");
+    FILE *file = FIXTURE_REPLY(markers->text, fixture_stream(path, "r"));
     char line[2048];
     while (fgets(line, sizeof(line), file)) {
         EXPECT_WHEN(require_newline, line[0] && line[strlen(line) - 1] == '\n');

@@ -135,7 +135,8 @@ static void stage(int pair[2])
     FIXTURE_RESULT(upload_t *upload, find_upload(pair[0]), upload && upload->preparation_order);
     upload->request->storage.volume = storage_fd;
     EXPECT_AFTER(start_print_preparation(), preparation.upload == upload && !pthread_join(preparation.thread, NULL));
-    EXPECT_GIVEN(confirmed_enroll && preparation.prepared == !consume_space, !access(preparation.files.staged_gcode, F_OK));
+    assert(confirmed_enroll && preparation.prepared == !consume_space);
+    assert(!access(preparation.files.staged_gcode, F_OK));
 #ifdef DENEB_IMAGE_ADMIN
     /* A refused stage already saved its retryable result. Successful
      * preparation must hold the claim until the event loop collects it. */
@@ -493,13 +494,11 @@ int main(void)
         FOR_FIXTURE_ROWS(j, unavailable, (const deneb_sd_state_t),
             DENEB_SD_MISSING, DENEB_SD_CHANGED, DENEB_SD_READ_ONLY) {
             storage = unavailable[j];
-            unsigned before = ready_attempts;
-            assert(start_upload(pair[0], &req, "partial", 7) == -2);
+            SNAPSHOT_BEFORE(before, ready_attempts, assert(start_upload(pair[0], &req, "partial", 7) == -2));
             assert(!enroll_attempts && ready_attempts == before + 1 && !find_upload(pair[0]));
         }
         storage = DENEB_SD_READY;
-        unsigned before = ready_attempts;
-        assert(!start_upload(pair[0], &req, "partial", 7));
+        SNAPSHOT_BEFORE(before, ready_attempts, assert(!start_upload(pair[0], &req, "partial", 7)));
         upload_t *upload = find_upload(pair[0]);
         assert(upload && upload->request->storage.lock >= 0 && deneb_background_action_running("lock"));
         assert(!enroll_attempts && ready_attempts == before + 1);

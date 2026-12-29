@@ -1,7 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-#include "../../common/tests/fixture_host.h"
-#include "../src/screens/screen_network.c"
 #include "settings_fixture.h"
+#include "../src/screens/screen_network.c"
 
 static pthread_t ui_thread;
 static pthread_mutex_t worker_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -314,8 +313,7 @@ static void check_file_reads(void)
            length == NET_CONFIG_MAX_FILE && !text[length]);
     EXPECT_AFTER(put("large.txt", big),
         net_read_config_file("large.txt", text, sizeof(text), &length) == NET_USB_CONFIG_INVALID && !length && !text[0]);
-    assert(net_read_config_file("limit.txt", text, NET_CONFIG_MAX_FILE, &length) ==
-           NET_USB_CONFIG_FAILED);
+    CHECK_RETURN(net_read_config_file("limit.txt", text, NET_CONFIG_MAX_FILE, &length), ==, NET_USB_CONFIG_FAILED);
     assert(!symlink("limit.txt", "link.txt") && !mkfifo("fifo.txt", 0600));
     EXPECT_EACH_TEXT(path, net_read_config_file(path, text, sizeof(text), &length) == NET_USB_CONFIG_INVALID,
                      "link.txt", "fifo.txt");

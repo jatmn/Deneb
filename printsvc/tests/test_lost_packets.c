@@ -463,14 +463,12 @@ static void test_shutdown_gives_up(void)
     static const char *const never[] = {"M401", "M104 S0", "M140 S0", "M105", NULL};
     for (size_t i = 0; i < 2 * sizeof(never) / sizeof(never[0]); ++i) {
         FAKE_SESSION(DRIVE_VALUE(step, 50, reach_line(0)));
-        unsigned before = f.packets;
-        f.bad = never[i / 2];
+        SNAPSHOT_BEFORE(before, f.packets, f.bad = never[i / 2]);
         damage_packets(f.bad ? 1000000 : 0, i % 2 ? 5 : 0, i % 2 ? 0x04 : 0);
         svc.status.state = DENEB_PRINT_STATE_ERROR;
         long long began = fake_now_ms, last_one = 0;
         while (!f.stopped) {
-            unsigned packets = f.packets;
-            turn();
+            SNAPSHOT_BEFORE(packets, f.packets, turn());
             SAMPLE_WHEN(f.packets != packets, last_one, fake_now_ms);
             SAMPLE_WHEN(!f.bad && !f.stopped, f.target[FAKE_NOZZLE], 210);
             CHECK(fake_now_ms < began + 480000);
@@ -758,8 +756,7 @@ int main(void)
      * duration and packet counts apply to all faults on that work. */
     for (size_t work = 0; work < WORKS; ++work) {
         unsigned packets = learn(work);
-        unsigned answers = f.taken;
-        test_packets(work, packets);
+        SNAPSHOT_BEFORE(answers, f.taken, test_packets(work, packets));
         test_every_answer(work, answers);
         test_silence(work);
         test_full_planner(work);
@@ -771,5 +768,4 @@ int main(void)
     }
     test_long_commands();
     assert(!unlink(FAKE_WORK_FILE));
-    return 0;
 }

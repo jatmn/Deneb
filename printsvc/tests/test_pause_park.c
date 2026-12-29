@@ -6,10 +6,6 @@
 #include "connect_arc.h"
 #include "../../common/tests/fixture_fd.h"
 #include "service_fixture.h"
-#include "motion_policy.h"
-#include "position_tracker.h"
-
-#include <math.h>
 
 enum { X, Y, Z, E };
 #define UUID "11111111-2222-4333-8444-555555555555"
@@ -106,8 +102,7 @@ static void move(const char *line)
     EXPECT_AFTER(machine(to), !c.released);
     assert(to[X] >= 0 && to[X] <= 223 && to[Y] >= 0 && to[Y] <= 220 && to[Z] >= 0 && to[Z] <= 205);
     if (!c.paused) {
-        assert(c.job_lines < LINES);
-        trace_t *t = &c.job[c.job_lines++];
+        trace_t *t = FIXTURE_REPLY(c.job_lines < LINES, &c.job[c.job_lines++]);
         fixture_format(t->command, "%s", line);
         memcpy(t->from, from, sizeof(from));
         memcpy(t->to, to, sizeof(to));
@@ -599,8 +594,7 @@ static void test_no_target(void)
     print_lines(3);
     PAUSE_AND_WAIT();
     EXPECT_AFTER(check_pause(15, 0), svc.status.resume_needs_stop);
-    int moves = c.move_count;
-    assert(request("RESUME", TEXT_BUFFER(reply)) < 0 && strstr(reply, "Use Stop"));
+    SNAPSHOT_BEFORE(moves, c.move_count, assert(request("RESUME", TEXT_BUFFER(reply)) < 0 && strstr(reply, "Use Stop")));
     EXPECT_AFTER(RUN_STEPS(20, step(NORMAL)), c.move_count == moves && svc.status.state == DENEB_PRINT_STATE_PAUSED);
     CHECK_THEN(!request("ABORT", TEXT_BUFFER(reply)), RUN_UNTIL(svc.status.state == DENEB_PRINT_STATE_IDLE));
     CHECK_THEN(c.move_count == moves && c.stop_count && c.bed_target == 0 && c.released, end());
@@ -755,8 +749,7 @@ static void check_fault(int job_lines)
     assert(svc.status.state == DENEB_PRINT_STATE_ERROR);
     if (c.fd >= 0) {
         /* The stop goes out even if the open command never got a reply. */
-        int moves = c.move_count;
-        c.lose_reply = c.lose_command = 0;
+        SNAPSHOT_BEFORE(moves, c.move_count, c.lose_reply = c.lose_command = 0);
         EXPECT_AFTER(RUN_STEPS(20, step(NORMAL)), c.shutdown == 3 && c.move_count == moves);
         assert(c.stop_count == 1 && c.nozzle_target == 0 && c.bed_target == 0);
     }

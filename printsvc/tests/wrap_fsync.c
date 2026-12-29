@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #define _GNU_SOURCE
-#include "../../common/tests/fixture_fd.h"
+#include "../../common/tests/fixture_host.h"
 
 #ifdef DENEB_CONTROLLER_REPAIR
 /* The power goes at one step of the receipt's publication. */

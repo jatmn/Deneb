@@ -93,7 +93,8 @@ static void request_code(enum code_request request, char code[17])
         EXPECT_SCREEN(tap("admin.pair"), showing("admin.pair"));
     else
         tap("pair.new");
-    EXPECT_AFTER(STEP_WHILE(2000, lv_obj_is_disabled(button("pair.new")), tick()), !lv_obj_is_disabled(button("pair.new")));
+    STEP_WHILE(2000, lv_obj_is_disabled(button("pair.new")), tick());
+    assert(!lv_obj_is_disabled(button("pair.new")));
     bool found = find_code(lv_screen_active(), code);
     CHECK_THEN(found == shows_key("pair.hint") && found == !shows_key("pair.failed"), check_layout());
 }

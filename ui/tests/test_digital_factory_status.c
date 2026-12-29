@@ -135,11 +135,11 @@ static void check_stale_connected_report(void)
     const char *connected = locale_get("digital_factory.status_connected");
     int commands = manual_commands;
     FIXTURE_OUTPUT(struct stat calls, !stat("uci-calls", &calls));
-    off_t lookups = calls.st_size;
-    put("binding", "bound");
+    SNAPSHOT_BEFORE(lookups, calls.st_size, put("binding", "bound"));
     launch_result = 0;
     write_live_report();
-    EXPECT_AFTER(expect_status(tick += DF_BINDING_REFRESH_MS, false, true, connected, lookups), digital_factory_link_live());
+    expect_status(tick += DF_BINDING_REFRESH_MS, false, true, connected, lookups);
+    assert(digital_factory_link_live());
 
     /* That report still confirms an earlier request that timed out. */
     AFTER_OK(mkdir(DF_CONNECT_FAILED, 0700), release_live_report());
@@ -174,7 +174,8 @@ int main(int argc, char **argv)
     lv_init();
     lv_tick_set_cb(read_tick);
     deneb_font_16 = lv_font_montserrat_16;
-    FIXTURE_RESULT(lv_display_t *display, lv_display_create(320, 240), display && locale_init("en") == 0 && df_create());
+    lv_display_t *display = lv_display_create(320, 240);
+    assert(display && locale_init("en") == 0 && df_create());
     const char *unknown = locale_get("digital_factory.unknown");
     expect_status(1000, true, false, unknown, 1);
     EXPECT_REPORT("old_state=connected\n", 1100, true, false, unknown, 1);
@@ -281,7 +282,8 @@ int main(int argc, char **argv)
     refresh_status();
     EXPECT_CLICK(connect_button, manual_commands == 5 && !bridge_is_busy());
     EXPECT_AFTER(refresh_status(), label_reads(status_label, "Request unconfirmed"));
-    EXPECT_GIVEN(!lv_obj_is_disabled(disconnect_button), unlink("binding") == 0 && access(DF_STATUS_FILE, F_OK) != 0);
+    assert(!lv_obj_is_disabled(disconnect_button));
+    assert(unlink("binding") == 0 && access(DF_STATUS_FILE, F_OK) != 0);
 
 #ifdef DENEB_IMAGE_ADMIN
     check_stale_connected_report();

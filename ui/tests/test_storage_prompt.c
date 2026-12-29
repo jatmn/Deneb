@@ -110,12 +110,14 @@ static void check_file_sources(void)
     numbered_files(jobs, 0, MAX_FILES * 2, 0600, "", 0);
     assert(!scan_device_files(true) && file_count == MAX_FILES && more_files);
     EXPECT_RESULT(mkdir("usb", 0700), 0, !close(open("usb/new.gcode", O_WRONLY | O_CREAT | O_EXCL, 0600)));
-    EXPECT_AFTER(file_offset = MAX_FILES, !scan_device_files(false) && file_count == MAX_FILES && more_files && local_files);
+    file_offset = MAX_FILES;
+    assert(!scan_device_files(false) && file_count == MAX_FILES && more_files && local_files);
     EXPECT_AFTER(file_offset += MAX_FILES, !scan_device_files(false) && file_count == 1 && !more_files && local_files);
     CHECK_THEN(!strncmp(file_entries[0].path, "local/", 6), file_offset = 0);
     assert(!scan_device_files(true) && file_count == 1 && !strcmp(file_entries[0].name, "new.gcode"));
     CHECK_THEN(!unlink("usb/new.gcode") && !rmdir("usb"), numbered_files(jobs, 0, MAX_FILES * 2, 0, NULL, 0));
-    EXPECT_AFTER(fail_read = true, !strcmp(scan_device_files(true), "print.local_incomplete") && !file_count && !fail_read);
+    fail_read = true;
+    assert(!strcmp(scan_device_files(true), "print.local_incomplete") && !file_count && !fail_read);
     assert(!unlink("local/saved.gcode") && !rmdir("local"));
     CHECK_THEN(!fchdir(cwd) && !close(cwd) && !rmdir(tmp), discard_device_page());
 }
@@ -139,5 +141,4 @@ int main(void)
         if (state == DENEB_SD_READ_ONLY || state == DENEB_SD_NO_VOLUME)
             assert(strstr(message, "another microSD card"));
     }
-    return 0;
 }

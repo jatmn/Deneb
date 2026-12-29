@@ -30,7 +30,8 @@ static void test_file_refusal(void)
     EXPECT_OVERRIDE(state.connected, false, true, acknowledge(id) == 409);
     EXPECT_OVERRIDE(state.native_active, true, false, acknowledge(id) == 409 && !calls);
     EXPECT_AFTER(refusal_reply = DENEB_COMMAND_STALE, acknowledge(id) == 409 && calls == 1 && strstr(data, "rejected"));
-    EXPECT_AFTER(refusal_reply = DENEB_COMMAND_UNCONFIRMED, acknowledge(id) == 503 && calls == 2 && strstr(data, "unknown"));
+    refusal_reply = DENEB_COMMAND_UNCONFIRMED;
+    assert(acknowledge(id) == 503 && calls == 2 && strstr(data, "unknown"));
     EXPECT_AFTER(refusal_reply = 0, acknowledge(id) == 200 && calls == 3 && strstr(data, "acknowledged"));
     assert(!strcmp(frame, id) && state.has_error && state.file_refusal_id == UINT64_MAX);
     state = (printer_state_t){0};
@@ -57,5 +58,4 @@ int main(void)
         EXPECT_AFTER(lost = i, submit_jog(id) == (lost ? 503 : 200));
         EXPECT_FLAG(!strcmp(frame, expected) && calls == i + 1, true, submit_jog(id) == 409 && calls == i + 1);
     }
-    return 0;
 }

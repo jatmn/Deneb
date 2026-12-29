@@ -281,7 +281,8 @@ static void check_copy_failures(void)
 
 static void check_verdicts(void)
 {
-    EXPECT_AFTER(write_printer_update("1.3.0"), judge("usb/update.deneb", 0, "1.2.0", "2022.4.4") == IMAGE_INSTALL_UPDATE);
+    write_printer_update("1.3.0");
+    assert(judge("usb/update.deneb", 0, "1.2.0", "2022.4.4") == IMAGE_INSTALL_UPDATE);
     assert(judge("usb/update.deneb", 1, "1.2.0", "2022.4.4") == IMAGE_INSTALL_BAD_SIGNATURE);
     /* usign that cannot give a verdict is no verdict. */
     assert(judge("usb/update.deneb", 2, "1.2.0", "2022.4.4") == IMAGE_INSTALL_CHECK_ERROR);
@@ -352,7 +353,8 @@ static void check_verdicts(void)
     EXPECT_RESULT(pwrite(fd, "x", 1, 0), 1, !image_install_unchanged(fd, &plan));
     EXPECT_AFTER(image_install_discard(fd), fixture_missing(DENEB_INSTALL_FILE));
     /* The name must still be the checked copy. */
-    EXPECT_AFTER(fd = copy_named("usb/update.deneb"), check_with(fd, 0, "1.2.0", "2022.4.4", &plan) == IMAGE_INSTALL_UPDATE);
+    fd = copy_named("usb/update.deneb");
+    assert(check_with(fd, 0, "1.2.0", "2022.4.4", &plan) == IMAGE_INSTALL_UPDATE);
     AFTER_OK(rename(DENEB_INSTALL_FILE, "install/moved"), write_fixture(DENEB_INSTALL_FILE, blob.data, payload));
     EXPECT_RESULT(chmod(DENEB_INSTALL_FILE, 0400), 0, !image_install_unchanged(fd, &plan));
     AFTER_OK(unlink("install/moved"), image_install_discard(fd));

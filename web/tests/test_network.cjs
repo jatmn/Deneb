@@ -92,6 +92,10 @@ const client = loadScripts(context, 'ui', 'network').network;
 const {pages} = context.Deneb.ui;
 loadScripts.mountPage(fields, pages.jobs() + pages.settings() + pages.control(), tag =>
     / id="(usb-list|stored-list|upload-result)"/.test(tag) ? Object.assign(element(), {hidden: true}) : {hidden: true});
+for (const list of [field('usb-list'), field('stored-list')]) {
+    Object.defineProperty(list, 'textContent', {get: () => '',
+        set(value) { assert.equal(value, ''); list.childNodes.length = 0; }});
+}
 
 function recordPost(route, requests, respond) {
     context.Deneb.api.post = asyncRoute('/deneb/admin/' + route, body => {
@@ -120,9 +124,6 @@ async function usbFolderRefresh(dir, seen, copies) {
     const focusable = target => { target.focus = () => { context.document.activeElement = target; }; return target; };
     context.document.createElement = tag => focusable(element(tag));
     for (const id of ['usb-read', 'usb-up', 'usb-reload']) focusable(field(id));
-    const previous = Object.getOwnPropertyDescriptor(usbList, 'textContent');
-    Object.defineProperty(usbList, 'textContent', {configurable: true, get: () => '',
-        set(value) { assert.equal(value, ''); rows.length = 0; }});
     usbList.querySelector = selector => (assert.equal(selector, 'button'), rows.length ? primary(rows[0]) : null);
     context.document.body = {};
     card.contains = target => target === context.document.body || Object.values(fields).includes(target) ||
@@ -185,7 +186,6 @@ async function usbFolderRefresh(dir, seen, copies) {
     drive = 'c';
     const count = copies.length;
     expectSettled(await refresh(), () => copies.length, count);
-    Object.defineProperty(usbList, 'textContent', previous);
     delete usbList.querySelector;
     delete card.contains;
     delete context.document.activeElement;

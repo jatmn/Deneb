@@ -396,7 +396,8 @@ static void profile_settings_tests(void)
     /* The same names exist for 1.75 mm. Known to Cura, but not offered. */
     save_settings("<diameter>1.75</diameter>", TEMP("240"), "");
     save_settings("<diameter>3.0</diameter>", TEMP("240"), LABELS_AT(240));
-    FIXTURE_OUTPUT(deneb_material_record_t saved, !deneb_material_catalog_lookup(GUID, &saved) && saved.print_temp_c == 240);
+    deneb_material_record_t saved;
+    assert(!deneb_material_catalog_lookup(GUID, &saved) && saved.print_temp_c == 240);
     CHECK_AND_UNLINK(RECORD, deneb_print_profile_material_print_temp(GUID) == 240);
     put_text(RECORD, "wx", "{\"guid\":\"" GUID "\",\"version\":2" LABELS_AT(2400) "}");
     assert(deneb_material_catalog_lookup(GUID, &saved));

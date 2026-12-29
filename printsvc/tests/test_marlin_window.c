@@ -103,5 +103,4 @@ int main(void)
     backpressure();
     resend();
     boundaries();
-    return 0;
 }

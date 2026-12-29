@@ -68,14 +68,14 @@ write_le32() { write_word "$1" 0 8 16 24; }
 
 # Read the exact DTS byte count, including its trailing whitespace.
 make_dtb() {
-    local LC_ALL=C size dts
-    size=$(stat -c '%s' -- "$2")
-    IFS= read -r -N "$size" dts < "$2"
+    local LC_ALL=C dts
+    mapfile -d '' -t dts < "$2"
+    [[ ${#dts[@]} == 1 ]]
     {
         printf '\xd0\x0d\xfe\xed'
-        write_be32 "$((40 + size))"
+        write_be32 "$((40 + ${#dts[0]}))"
         printf '\0%.0s' {1..32}
-        printf '%s' "$dts"
+        printf '%s' "${dts[0]}"
     } > "$1"
     if (( $# == 3 )); then
         cat -- "$clean_kernel" "$1" > "$3"
@@ -95,7 +95,7 @@ mutate_board() {
 #   0x0408 onward: synthetic driver strings, four-byte aligned
 make_raw_kernel() {
     local entry_word=${1:-0x08000104} delay_word=${2:-0x00000000}
-    dd if=/dev/zero bs=1024 count=1 2>/dev/null
+    printf '\0%.0s' {1..1024}
     write_le32 "$((entry_word))"
     write_le32 "$((delay_word))"
     printf '\0fb_ili9341\0ilitek,ili9341\0\0'

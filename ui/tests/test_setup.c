@@ -9,7 +9,6 @@
 #include "../src/screens/screen_setup.c"
 #include "../src/screens/screen_sd_format.c"
 #include "print_profile.h"
-#include "system_language.h"
 #include "frame_light.h"
 #include "command_format.h"
 #include "settings_store.h"
@@ -268,8 +267,7 @@ int fb_driver_init(void)
 /* The page is a column: title, text, storage choices if any, buttons. */
 static lv_obj_t *setup_page(void)
 {
-    assert(showing("setup.title"));
-    lv_obj_t *root = layout_page();
+    lv_obj_t *root = FIXTURE_REPLY(showing("setup.title"), layout_page());
     FIXTURE_RESULT(int parts, lv_obj_get_child_count(root), parts == 3 || parts == 4);
     int above = -1;
     for (int i = 0; i < parts; ++i) {
@@ -281,8 +279,7 @@ static lv_obj_t *setup_page(void)
     lv_obj_t *buttons = child_at(root, -1), *text = child_at(root, 1);
     /* Without the 8 px at the edges, the parts fill the page. */
     assert(!lv_obj_get_y(child_at(root, 0)) && lv_obj_get_y2(buttons) == UI_SCREEN_H - 16);
-    assert(!lv_obj_get_scroll_bottom(text));
-    lv_obj_t *left = child_at(buttons, 0);
+    lv_obj_t *left = FIXTURE_REPLY(!lv_obj_get_scroll_bottom(text), child_at(buttons, 0));
     FIXTURE_RESULT(lv_obj_t *right, child_at(buttons, 1), lv_obj_get_x2(left) < lv_obj_get_x(right));
     assert(lv_obj_get_width(caption_of(left)) <= lv_obj_get_width(left));
     return FIXTURE_REPLY(lv_obj_get_width(caption_of(right)) <= lv_obj_get_width(right), root);
@@ -410,7 +407,8 @@ static void test_lost_light_command(void)
             check_light_warning(page, "Light unknown. Choose On or Off.");
             lv_slider_set_value(page.slider, 40, LV_ANIM_OFF);
             lv_obj_send_event(page.slider, LV_EVENT_RELEASED, NULL);
-            FIXTURE_OUTPUT(deneb_frame_light_state_t saved, light_calls == 1 && !deneb_frame_light_read_saved_state(&saved));
+            deneb_frame_light_state_t saved;
+            assert(light_calls == 1 && !deneb_frame_light_read_saved_state(&saved));
             CHECK_THEN(saved.enabled && saved.brightness == 63, lv_slider_set_value(page.slider, 63, LV_ANIM_OFF));
         }
         EXPECT_CLICK_WITH(page.on, lost_light_call, 0, light_calls == 2 && !strcmp(light_command[1], "M142 w161"));
@@ -440,7 +438,8 @@ static void test_light_recovery(void)
     lv_slider_set_value(page.slider, 47, LV_ANIM_OFF);
     SAMPLE_PAIR(light_calls, 0, lose_status, 4); /* section, enabled, brightness, commit */
     EXPECT_CLICK(page.off, !lose_status && light_calls == 1 && !strcmp(light_command[0], "M142 w0"));
-    EXPECT_AFTER(check_light_warning(page, "Save unconfirmed. Choose On or Off."), lv_slider_get_value(page.slider) == 63);
+    check_light_warning(page, "Save unconfirmed. Choose On or Off.");
+    assert(lv_slider_get_value(page.slider) == 63);
     deneb_frame_light_state_t saved;
     CHECK_AND_POP(!deneb_frame_light_read_saved_state(&saved) && !saved.enabled && saved.brightness == 47);
 }

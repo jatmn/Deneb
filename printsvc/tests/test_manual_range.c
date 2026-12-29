@@ -6,8 +6,6 @@
 #include "gcode_command.h"
 #include "macro_registry.h"
 
-#include <dirent.h>
-
 enum { HOMES = DENEB_COMMAND_HOMES_FIRST, SHORT = DENEB_COMMAND_SHORTENED, REFUSED = -1 };
 
 #define UP "MACRO<{\"macro\":\"move_buildplate_up.gcode\"}"
@@ -47,8 +45,7 @@ static void power_on(void)
 static int command(const char *frame)
 {
     char reply[256];
-    size_t from = f.count;
-    (void)IPC_REPLY(&svc, frame, reply);
+    SNAPSHOT_BEFORE(from, f.count, (void)IPC_REPLY(&svc, frame, reply));
     int result = reply_result(reply);
     EXPECT_AFTER(run(30), result >= 0 || f.count == from);
     assert(!svc.status.fault && svc.status.state != DENEB_PRINT_STATE_ERROR);
@@ -197,8 +194,7 @@ static void test_plate_first(void)
         size_t request = i / 2;
         power_on();
         DRIVE_VALUE(f.at[2], 5, EXPECT_WHEN(i % 2, command("GCODE<[\"G90\",\"G1 X50 Y60 Z5 F6000\"]") == HOMES));
-        size_t from = f.count;
-        assert(command(frames[request]) == (request == 2 ? HOMES : 0));
+        SNAPSHOT_BEFORE(from, f.count, assert(command(frames[request]) == (request == 2 ? HOMES : 0)));
         if (request == 2)
             HOMED(from, "G28 Z", "G28");
         else
@@ -215,8 +211,7 @@ static void test_api_position(void)
     FAKE_SESSION(EXPECT_AFTER(power_on(), api("{\"z\":10}") == HOMES));
     EXPECT_AFTER(HOMED(0, "G28 Z"), at_position(100, 120, 10) && f.feed == 9000);
     assert(api("{\"x\":105.25,\"y\":12.345,\"z\":100.004,\"speed\":12.5}") == HOMES);
-    assert(at_position(105.25, 12.345, 100.004) && f.feed == 750);
-    size_t from = f.count;
+    size_t from = FIXTURE_REPLY(at_position(105.25, 12.345, 100.004) && f.feed == 750, f.count);
     EXPECT_RESULT(api("{\"x\":-0.0,\"y\":219.999,\"z\":0.05}"), 0, at_position(0, 219.999, 0.05));
     assert(api("{\"x\":123.456,\"speed\":300}") == 0 && f.feed == 18000);
     CHECK_THEN(at_position(123.456, 219.999, 0.05), NOT_HOMED(from));

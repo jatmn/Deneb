@@ -390,7 +390,8 @@ static void test_material_save(const material_browser_t *b, const deneb_material
     CHECK_THEN(fixture_missing("uci.log"), change_on_close = false);
     EXPECT_AFTER(card_current = true, !strcmp(selected, DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID));
     /* What the nozzle holds is not known without the settings. */
-    EXPECT_AFTER(put("unreadable", ""), browser_save(b, entry, selected, false) == -1 && !leases && !unlink("unreadable"));
+    put("unreadable", "");
+    assert(browser_save(b, entry, selected, false) == -1 && !leases && !unlink("unreadable"));
     put("stall-show", "");
     EXPECT_AFTER(alarm(5), browser_save(b, entry, selected, false) == -1 && !leases && !unlink("stall-show"));
     /* More than a pipe holds must not count as a complete answer. */
@@ -603,7 +604,8 @@ static void test_incomplete_names(void)
         deneb_material_record_t record;
         assert(fd >= 0 && !deneb_material_catalog_parse_record_fd(fd, &record) && !close(fd));
         assert(!record.brand[0] && !record.type[0] && !record.color[0]);
-        CHECK_THEN(!deneb_material_catalog_store_record(&record, "profiles") && !leases, check_identity_record(record.guid));
+        assert(!deneb_material_catalog_store_record(&record, "profiles") && !leases);
+        check_identity_record(record.guid);
     }
     assert(!unlink("fixture.xml"));
     /* The same GUID in another case: version 2 has no names. */

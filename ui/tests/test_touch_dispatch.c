@@ -8,7 +8,6 @@
 #include "lvgl_fixture.h"
 #include "drivers/touch_driver.h"
 #include "drivers/touch_sound.h"
-#include "lvgl.h"
 
 #include <linux/input.h>
 
@@ -26,8 +25,7 @@ STUB_CALLBACK(touch_sound_submit, (touch_sound_t gesture), submitted < MAX_SOUND
 int __wrap_open(const char *path, int flags, ...)
 {
     EXPECT_STRING(path, TOUCH_DEVICE, flags == (O_RDONLY | O_NONBLOCK | O_CLOEXEC));
-    assert(device_read >= 0);
-    int fd = device_read; /* LVGL's evdev reader owns and closes it. */
+    int fd = FIXTURE_REPLY(device_read >= 0, device_read); /* LVGL's evdev reader owns and closes it. */
     DRIVE_VALUE(device_read, -1, return fd);
 }
 
@@ -144,5 +142,4 @@ int main(void)
 
     EXPECT_AFTER(touch_driver_deinit(), stops == 1 && touch_driver_get_fd() == -1);
     AFTER_OK(close(device_write), lv_deinit());
-    return 0;
 }

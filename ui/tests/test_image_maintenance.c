@@ -1,6 +1,5 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #include "../../common/tests/fixture_fd.h"
-#include "binary_fixture.h"
 static struct dirent *scan_readdir(DIR *dir);
 #define readdir scan_readdir
 #define DENEB_USB_ROOTS "usb", "other"
@@ -81,7 +80,8 @@ static void check_update_text(void)
     EXPECT_AFTER(lv_obj_update_layout(page), lv_obj_get_child_count(page) == 2 && !lv_obj_get_scroll_bottom(text));
     assert(lv_obj_get_y2(text) < lv_obj_get_y(child_at(page, 1)));
     EXPECT_AFTER(text = child_at(text, 0), strstr(lv_label_get_text(child_at(text, 0)), "Version"));
-    EXPECT_GIVEN(child_at(text, 1) == label && child_at(text, 2) == notice, lv_obj_get_y2(label) < lv_obj_get_y(notice));
+    assert(child_at(text, 1) == label && child_at(text, 2) == notice);
+    assert(lv_obj_get_y2(label) < lv_obj_get_y(notice));
 }
 
 static void check_usb(void)
@@ -345,8 +345,7 @@ static void check_interrupted_reset(int step)
 
     /* Neither another button hold nor rebuilding the prompt may rearm it. */
     screen_mgr_pop();
-    int depth = screen_mgr_depth();
-    EXPECT_SCREEN(hold_and_release(6050), screen_mgr_depth() == depth);
+    SNAPSHOT_BEFORE(depth, screen_mgr_depth(), EXPECT_SCREEN(hold_and_release(6050), screen_mgr_depth() == depth));
     screen_mgr_push(&screen_factory_reset);
     EXPECT_AFTER(check_reset_locked("reset.incomplete"), (int)next_step == step + 1);
 
@@ -375,7 +374,8 @@ void test_image_maintenance(void)
     write_fixture("update-key.pub", trusted_key, sizeof(trusted_key) - 1);
     check_usb();
     check_usb_kinds();
-    CHECK_THEN(!unlink("usign") && !unlink("update-key.pub"), write_fixture(DENEB_SETUP_DIR "/setup-v1.complete", "", 0));
+    assert(!unlink("usign") && !unlink("update-key.pub"));
+    write_fixture(DENEB_SETUP_DIR "/setup-v1.complete", "", 0);
     check_refusals();
     AFTER_OK(mkdir("card", 0700), write_fixture("card/owner", "user", 4));
     for (int i = PRINT_FILES; i <= DENEB_LOGS; i++)

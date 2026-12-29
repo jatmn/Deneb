@@ -74,7 +74,8 @@ static void test_reconnect(void)
     replace_fixture_fd(open("/dev/null", O_WRONLY), svc.serial.fd);
     AFTER_OK(close(peer), deneb_status_monitor_poll(&monitor, &svc, 23300, false));
     EXPECT_AFTER(expect_offline(&svc), !svc.serial_ready && svc.serial.fd == -1);
-    CHECK_THEN(deneb_flow_inflight(&svc.flow) == 0 && svc.status.head_t_cur == 0, peer = open_controller_peer(&next_fd));
+    assert(deneb_flow_inflight(&svc.flow) == 0 && svc.status.head_t_cur == 0);
+    peer = open_controller_peer(&next_fd);
     EXPECT_MONITOR(&monitor, &svc, 24299, false, !svc.serial_ready);
     EXPECT_MONITOR(&monitor, &svc, 24300, false, svc.serial_ready);
     expect_offline(&svc);
@@ -97,8 +98,7 @@ static void test_reconnect(void)
     controller_report(peer, "Error:Thermal runaway\n");
     EXPECT_MONITOR(&monitor, &svc, 32500, true, !svc.serial_ready && svc.status.fault);
     expect_fault_snapshot(&svc.status, true, true);
-    unsigned before = opens;
-    assert(!deneb_status_monitor_poll(&monitor, &svc, 60000, false));
+    SNAPSHOT_BEFORE(before, opens, assert(!deneb_status_monitor_poll(&monitor, &svc, 60000, false)));
     CHECK_THEN(opens == before && svc.status.error.code == DENEB_ERROR_THERMAL, assert(!close(peer)));
 }
 
@@ -179,5 +179,4 @@ int main(void)
     expect_quiet(wire[1]);
     deneb_print_service_close(&svc);
     close(wire[1]);
-    return 0;
 }

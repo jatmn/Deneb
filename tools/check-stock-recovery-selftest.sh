@@ -6,15 +6,22 @@ here=$(cd "$(dirname "$0")" && pwd)
 source "$here/check-stock-recovery.sh"
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
+# Distinguish missing fields (usage) from malformed data and execution errors.
 reject() {
-    if ( "$@" ) 2>/dev/null; then fail "accepted invalid input to $1"; fi
+    local status=0 expected=$1 reason=$2
+    shift 2
+    ( "$@" ) 2>"$tmp/error" || status=$?
+    if [[ $status != "$expected" ]] || ! grep -Fq -- "$reason" "$tmp/error"; then
+        cat "$tmp/error" >&2
+        fail "expected exit $expected with $reason (got $status) from: $*"
+    fi
 }
 printf abc > "$tmp/data"
 sha=ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad
 check_file "$tmp/data" 3 "$sha"
-reject check_file "$tmp/data" 4 "$sha"
+reject 1 'wrong file length' check_file "$tmp/data" 4 "$sha"
 printf abd > "$tmp/data"
-reject check_file "$tmp/data" 3 "$sha"
+reject 1 'SHA-256 mismatch' check_file "$tmp/data" 3 "$sha"
 printf abc > "$tmp/data"
 cp "$tmp/data" "$tmp/omega2.bin"
 tar -C "$tmp" -czf "$tmp/test.img" ./omega2.bin
@@ -26,16 +33,8 @@ verify_archive "${ram[@]}" 0x3 0x352441C2 "${sha^^}"
 # Change only the expected archive digest. The member and its CRC still match.
 bad_digest=("${fixture[@]}")
 bad_digest[2]=$(printf '%064d' 0)
-reject verify_archive "${bad_digest[@]}" 352441c2 "$tmp/test.img"
-# Distinguish missing fields (usage) from a rejection by check_ram.
-reject_archive() {
-    local status=0 expected=$1 reason=$2 error=$3 message=$4
-    ( verify_archive "${@:5}" ) 2>"$error" || status=$?
-    if [[ $status != "$expected" ]] || ! grep -Fq "$reason" "$error"; then
-        fail "${message:-expected verifier exit $expected with $reason (got $status)}"
-    fi
-}
-reject_ram() { reject_archive "$1" "$2" "$tmp/error" '' "${ram[@]}" "${@:3}"; }
+reject 1 'SHA-256 mismatch' verify_archive "${bad_digest[@]}" 352441c2 "$tmp/test.img"
+reject_ram() { reject "$1" "$2" verify_archive "${ram[@]}" "${@:3}"; }
 reject_ram 2 'usage:' 352441c2 "$sha"
 reject_ram 2 'usage:' 3 352441c2
 reject_ram 2 'usage:' 3 352441c2 "$sha" extra
@@ -47,18 +46,18 @@ reject_ram 1 'exact full-length RAM CRC' 3 352441c3 "$sha"
 for digest in "0${sha:1}" "${sha:1}" "${sha}0"; do
     reject_ram 1 'RAM SHA-256 mismatch' 3 352441c2 "$digest"
 done
-reject verify_archive "${fixture[@]}" 352441c3 "$tmp/test.img"
-reject verify_archive "${fixture[@]}" 352441c2 "$tmp/test.img" "$tmp/test.img"
+reject 1 'payload length or CRC-32 differs' verify_archive "${fixture[@]}" 352441c3 "$tmp/test.img"
+reject 1 'wrong file length' verify_archive "${fixture[@]}" 352441c2 "$tmp/test.img" "$tmp/test.img"
 cp "$tmp/data" "$tmp/abc"
 ln -s abc "$tmp/link"
-reject check_file "$tmp/link" 3 "$sha"
-reject bash "$here/check-stock-recovery.sh" "$tmp/data"
+reject 1 'expected a regular file' check_file "$tmp/link" 3 "$sha"
+reject 1 'wrong file length' bash "$here/check-stock-recovery.sh" "$tmp/data"
 truncate -s 21263973 "$tmp/data"
-reject bash "$here/check-stock-recovery.sh" "$tmp/data"
+reject 1 'SHA-256 mismatch' bash "$here/check-stock-recovery.sh" "$tmp/data"
 check_ram 0x14400B3 458213e4 "$sha" 14400b3 458213e4 "$sha"
-reject check_ram 14400b2 458213e4 "$sha" 14400b3 458213e4 "$sha"
+reject 1 'exact full-length RAM CRC' check_ram 14400b2 458213e4 "$sha" 14400b3 458213e4 "$sha"
 for crc in 458213e 458213e5 458213e4extra; do
-    reject check_ram 14400b3 "$crc" "$sha" 14400b3 458213e4 "$sha"
+    reject 1 'exact full-length RAM CRC' check_ram 14400b3 "$crc" "$sha" 14400b3 458213e4 "$sha"
 done
 echo 'PASS: recovery file and exact CRC-32 and SHA-256 checks'
 
@@ -88,18 +87,14 @@ put_byte before.bin $((0x1490000)) B
 verify_archive "${flash[@]}" > log
 [[ $(tail -n1 log) == 'prefix=unchanged Stock already matched. No write shown.' ]]
 
-reject_dump() {
-    if ( compare_flash "$tmp" before.bin after.bin "$2" ) 2>error; then fail "$2 accepted $1"; fi
-    grep -Fq "$1" error || { cat error >&2; fail "expected $1"; }
-}
+compare=(compare_flash "$tmp" before.bin after.bin)
+sequence=("${compare[@]}" --compare-sequence stock preboot.bin)
 reject_both() {
-    reject_dump "$1" --compare-flash
-    reject_dump "${2:-$1}" --compare-preboot
+    reject 1 "$1" "${compare[@]}" --compare-flash
+    reject 1 "${2:-$1}" "${compare[@]}" --compare-preboot
 }
-compare_sequence() { compare_flash "$tmp" before.bin after.bin --compare-sequence stock preboot.bin; }
 reject_sequence() {
-    if ( compare_sequence ) > log 2>error; then fail "sequence accepted $1"; fi
-    grep -Fq "$1" error || { cat error >&2; fail "expected $1"; }
+    reject 1 "$1" "${sequence[@]}" > log
     if grep -Eq 'trailer=|payload=' log; then fail 'reported a rejected sequence'; fi
 }
 
@@ -117,7 +112,7 @@ verify_archive "${preboot[@]}" > log
 
 # Changing only the last trailer byte leaves the stock prefix intact.
 put_byte before.bin $((0x1490000 + 178)) X
-compare_flash "$tmp" before.bin after.bin --compare-preboot > log
+"${compare[@]}" --compare-preboot > log
 [[ $(tail -n1 log) == "$trailer_only" ]]
 # A failed read must never be classified as a change.
 (
@@ -126,7 +121,7 @@ compare_flash "$tmp" before.bin after.bin --compare-preboot > log
         command cmp "$@"
     }
     error_length=21233664
-    reject_dump 'cannot compare the previous firmware prefix' --compare-preboot > log
+    reject 1 'cannot compare the previous firmware prefix' "${compare[@]}" --compare-preboot > log
     if grep -q '^payload=' log; then fail 'claimed a result on a prefix read error'; fi
     cp after.bin preboot.bin
     error_length=179
@@ -137,15 +132,15 @@ compare_flash "$tmp" before.bin after.bin --compare-preboot > log
 put_byte before.bin $((0x1490000 - 1)) X
 for marker in X Z; do
     put_byte before.bin $((0x1490000 + 178)) "$marker"
-    compare_flash "$tmp" before.bin after.bin --compare-preboot > log
+    "${compare[@]}" --compare-preboot > log
     [[ $(tail -n1 log) == 'payload=changed_to_stock Previous firmware payload differed. Boot unverified.' ]]
 done
 put_byte before.bin $((0x1490000 - 1)) K
 cp before.bin after.bin
 for offset in 0 89 178; do
     put_byte after.bin "$((0x1490000 + offset))" X
-    reject_dump 'readback firmware payload differs' --compare-preboot
-    compare_flash "$tmp" before.bin after.bin --compare-flash > log
+    reject 1 'readback firmware payload differs' "${compare[@]}" --compare-preboot
+    "${compare[@]}" --compare-flash > log
     [[ $(tail -n1 log) == 'prefix=unchanged Stock already matched. No write shown.' ]]
     restore_byte before.bin after.bin "$((0x1490000 + offset))"
 done
@@ -162,15 +157,15 @@ grep -Fxq 'PREBOOT to AFTER  trailer=changed overlay_tail=unchanged' log
 restore_byte preboot.bin before.bin $((0x148ffff))
 put_byte before.bin $((0x1490000 + 178)) X
 put_byte after.bin $((0x1f80000 - 1)) X
-compare_sequence > log
+"${sequence[@]}" > log
 grep -Fxq 'PREBOOT to AFTER  trailer=changed overlay_tail=changed' log
 [[ $(tail -n1 log) == "$trailer_only" ]]
 restore_byte preboot.bin before.bin $((0x1490000 + 178))
 cp preboot.bin after.bin
-compare_sequence > log
+"${sequence[@]}" > log
 grep -Fxq 'PREBOOT to AFTER  trailer=unchanged overlay_tail=unchanged' log
 put_byte after.bin $((0x1490000 + 179)) X
-compare_sequence > log
+"${sequence[@]}" > log
 grep -Fxq 'PREBOOT to AFTER  trailer=unchanged overlay_tail=changed' log
 [[ $(tail -n1 log) == 'payload=unchanged Stock already matched. No write shown.' ]]
 
@@ -222,13 +217,13 @@ for mode in --compare-flash --compare-preboot --compare-sequence; do
     expected=2
     if [[ $mode == --compare-sequence ]]; then expected=3; fi
     for count in "$((expected - 1))" "$((expected + 1))"; do
-        reject_archive 2 'usage:' error "$mode expected usage for $count dump arguments" \
+        reject 2 'usage:' verify_archive \
             "${stock[@]}" "$mode" stock.img "${dumps[@]:0:count}"
     done
 done
 for mode in --compare-flash --compare-preboot; do
-    reject compare_flash "$tmp" before.bin before.bin "$mode"
-    reject compare_flash "$tmp" before.bin same.bin "$mode"
-    reject compare_flash "$tmp" short.bin before.bin "$mode"
+    reject 1 'separate before and after dumps' compare_flash "$tmp" before.bin before.bin "$mode"
+    reject 1 'separate before and after dumps' compare_flash "$tmp" before.bin same.bin "$mode"
+    reject 1 '32 MiB before dump' compare_flash "$tmp" short.bin before.bin "$mode"
 done
 echo 'PASS: offline protected regions, restored stock prefix and overlay boundary'

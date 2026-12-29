@@ -73,7 +73,8 @@ FILE *__wrap_fopen(const char *path, const char *mode)
     } else if (!strcmp(path, "/sys/class/net/eth0/address")) {
         contents = mac;
     } else {
-        CHECK_THEN(!strcmp(path, "/proc/sys/kernel/hostname"), contents = now >= 56500 && now < 58500 ? renamed : hostname);
+        assert(!strcmp(path, "/proc/sys/kernel/hostname"));
+        contents = now >= 56500 && now < 58500 ? renamed : hostname;
     }
     return fmemopen(contents, strlen(contents), mode);
 }
@@ -240,5 +241,4 @@ int main(void)
     assert(interface_sets == 10 && builds == interface_sets + 2); /* Two goodbyes. */
     /* Polling for a new name starts no process. */
     assert(name_reads == 3);
-    return 0;
 }

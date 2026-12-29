@@ -49,5 +49,4 @@ int main(void)
     EXPECT_AFTER(ui_watchdog_stop(), wake == -1);
     FIXTURE_OUTPUT(char buf[2], read(notified[0], buf, sizeof(buf)) == 1);
     close_fixture_pair(notified);
-    return 0;
 }

@@ -443,5 +443,4 @@ int main(void)
                    test_damaged_reports, test_short_moves, test_no_false_alarm, test_works_again);
     assert(!unlink("uci") && !unlink(FAKE_WORK_FILE) && !chdir("/") && !rmdir(folder));
     puts("test_controller_stopped: OK");
-    return 0;
 }

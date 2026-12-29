@@ -1155,7 +1155,8 @@ static void installed_repair_tests(const char *writer, const char *plain,
         run_repair(&writer_peer, NULL, cuts[i].fault, "", POWER_CUT);
         EXPECT_FLAG(fixture_missing(receipt), true, count_marks(root) == 1);
         if (cuts[i].differs) {
-            EXPECT_AFTER(run_repair(&verify, NULL, none, cuts[i].differs, 10), repair.leaves == 0 && count_marks(root) == 1);
+            run_repair(&verify, NULL, none, cuts[i].differs, 10);
+            assert(repair.leaves == 0 && count_marks(root) == 1);
             run_repair(&writer_peer, NULL, none, program_ok, 0);
             assert(repair.resets == 6 && repair.programs == REPAIR_PAGES + 1);
         } else {
@@ -1226,8 +1227,7 @@ int main(int argc, char **argv)
         installed_repair_tests(argv[2], argv[3], argv[4], argv[5]);
         return 0;
     }
-    assert(argc >= 2 && argc <= 7);
-    const char *binary = argv[1];
+    const char *binary = FIXTURE_REPLY(argc >= 2 && argc <= 7, argv[1]);
     const char *fsync_probe = (argc >= 3) ? argv[2] : NULL;
     const char *tmp = getenv("TMPDIR");
     if (!tmp || !*tmp)

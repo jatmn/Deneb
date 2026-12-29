@@ -222,5 +222,4 @@ int main(void)
 {
     CHECK_FD_CASES(test_start, test_garbled_number, test_trouble, test_loss_at_the_limit, test_silent_controller,
                    test_fault);
-    return 0;
 }

@@ -52,5 +52,4 @@ int main(void)
     EXPECT_FLAG(ufp_thumbnail_sizes_valid(8, 0, 1), false, !ufp_thumbnail_sizes_valid(8, 1, 0));
     assert(ufp_thumbnail_sizes_valid(0, preview_limit, preview_limit));
     assert(!ufp_thumbnail_sizes_valid(0, preview_limit, preview_limit - 1));
-    return 0;
 }

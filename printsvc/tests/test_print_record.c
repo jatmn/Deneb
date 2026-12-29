@@ -6,7 +6,6 @@
 #include "print_record.h"
 #include "print_record_tracker.h"
 #include "print_state_rules.h"
-#include "record_file.h"
 
 #define EXPECT_RECORD(path, record, effect) \
     EXPECT_RESULT(deneb_print_record_load(AT_FDCWD, (path), &(record)), 1, (effect))
@@ -443,7 +442,8 @@ static void test_slow_card(void)
         tracker(&t);
         deneb_status_init(&status);
         if (event) {
-            EXPECT_AFTER(settle(&t, &status, 1000, 1700001000), t.notice && t.history_pending && !rmdir(DENEB_HISTORY_NAME));
+            settle(&t, &status, 1000, 1700001000);
+            assert(t.notice && t.history_pending && !rmdir(DENEB_HISTORY_NAME));
         }
         atomic_store(&slow_card, true);
         deneb_print_record_tracker_poll(&t, &status, event ? 17000 : 1000, event ? 1700001016 : 1700001000);
@@ -509,7 +509,8 @@ static void test_failure_before_change(void)
         /* The first save, before an idle poll, confirms the file and folder once each. */
         atomic_store(&confirmed, 0);
         printing(&status, "cube.gcode", first_id, 1000, 1000);
-        EXPECT_AFTER(settle(&t, &status, 1000, 1700000000), atomic_load(&confirmed) == 2 && !t.dirty && !t.dismiss_pending);
+        settle(&t, &status, 1000, 1700000000);
+        assert(atomic_load(&confirmed) == 2 && !t.dirty && !t.dismiss_pending);
         assert(exists(DENEB_PRINT_RECORD_ACTIVE));
         if (event == REMOVAL) {
             /* The removal has failed. The end of the service is its last try. */
@@ -688,5 +689,4 @@ int main(void)
     reset_dir();
     CLEAN_PATHS({unlink, DENEB_PENDING_JOB_PATH ".lock"}, {chdir, ".."}, {rmdir, dir});
     puts("print record tests passed");
-    return 0;
 }

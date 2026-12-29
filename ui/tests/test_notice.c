@@ -322,5 +322,4 @@ int main(void)
     FINISH_HANDLE(dir, !unlinkat(dir, DENEB_BOOTED_VERSION_NAME, 0) && !unlinkat(dir, DENEB_IMAGE_VERSION_NAME, 0));
     assert(!rmdir(DENEB_UPDATE_NOTICE_DIR) && !chdir("..") && !rmdir(tmp));
     puts("notice tests passed");
-    return 0;
 }

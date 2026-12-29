@@ -2,12 +2,11 @@
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif
-#include "../../common/tests/fixture_fd.h"
+#include "usb_stage_fixture.h"
 #include "usb_import.h"
 #include "usb_media.h"
 #include "sd_card.h"
 #include "print_job_file.h"
-#include "usb_stage_fixture.h"
 #include "fat_fixture.h"
 #include "pending_job_file.h"
 #include <ftw.h>
@@ -308,5 +307,4 @@ int main(void)
     CHECK_FD_CASES(check_list, check_save, check_root);
     CLEAN_PATHS({unlink, "receipt"}, {unlink, "pending.json.lock"}, {rmdir, "local"}, {rmdir, "usb"},
                 {chdir, ".."}, {rmdir, dir});
-    return 0;
 }
