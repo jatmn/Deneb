@@ -282,8 +282,7 @@ static void failures(void)
 int main(int argc, char **argv)
 {
     /* Before any language is loaded a key is shown as it is, as on the other screens. */
-    const char unloaded[] = "check.reports";
-    assert(locale_get(unloaded) == unloaded);
+    FIXTURE_RESULT(const char unloaded[], "check.reports", locale_get(unloaded) == unloaded);
     assert(argc == 2 && !chdir(argv[1]) && !locale_init("en"));
     light = tmpfile();
     EXPECT_AFTER(button = tmpfile(), light && button && pipe(events) == 0);

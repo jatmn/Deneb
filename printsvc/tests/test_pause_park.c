@@ -80,9 +80,7 @@ static void plan_line(const float end[4])
     if (c.nozzle >= 170) /* the controller drops cold extrusion but counts it */
         c.filament += (end[E] - c.planned[E]) * c.flow;
     memcpy(c.planned, end, sizeof(c.planned));
-    if (c.filament > c.fed + 0.001f) {
-        SAMPLE_FIELDS(c, fed, c.filament, printed, fmaxf(c.printed, z));
-    }
+    SAMPLE_FIELDS_WHEN(c.filament > c.fed + 0.001f, c, fed, c.filament, printed, fmaxf(c.printed, z));
 }
 
 static void move(const char *line)
@@ -288,8 +286,7 @@ static void step(enum turn_kind kind)
 {
     now_ms += 50;
     c.nozzle = toward(c.nozzle, c.nozzle_target > 0 ? c.nozzle_target : 20, 10, 2);
-    if (kind == NORMAL)
-        c.bed = toward(c.bed, c.bed_target > 0 ? c.bed_target : 20, 5, 1);
+    SAMPLE_WHEN(kind == NORMAL, c.bed, toward(c.bed, c.bed_target > 0 ? c.bed_target : 20, 5, 1));
     (void)deneb_print_service_poll_motion(&svc);
     if (kind != NORMAL) {
         assert(kind == EXPECT_TROUBLE || svc.status.state != DENEB_PRINT_STATE_ERROR);

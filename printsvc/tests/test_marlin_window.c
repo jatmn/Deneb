@@ -92,8 +92,7 @@ static void boundaries(void)
     deneb_marlin_window_t w = deneb_marlin_window_begin(0);
     expect(&w, DENEB_PROBE_M114, "");
     w = deneb_marlin_window_begin(INT32_MAX);
-    char tiny[8] = "old";
-    assert(!deneb_marlin_window_frame(&w, DENEB_PROBE_M115, TEXT_BUFFER(tiny)) && !tiny[0]);
+    FIXTURE_RESULT(char tiny[8], "old", !deneb_marlin_window_frame(&w, DENEB_PROBE_M115, TEXT_BUFFER(tiny)) && !tiny[0]);
     expect(&w, (deneb_probe_t)105, "");
     expect(&w, DENEB_PROBE_M115, "N2147483647 M115*28\n");
     EXPECT_AFTER_REPLIES(w, DENEB_PROBE_M115, "", "ok N2147483647 P15 B3"); /* No implicit wrap or line reset. */

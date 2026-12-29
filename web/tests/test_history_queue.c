@@ -39,9 +39,8 @@ bool deneb_sd_approval_current(int pin)
 {
     struct stat pinned, current;
     assert(held && !fstat(pin, &pinned) && !fstat(fileno(receipt), &current));
-    if (pinned.st_dev == current.st_dev && pinned.st_ino == current.st_ino) {
-        DRIVE_VALUE(approved_volume, held->volume, return true);
-    }
+    DRIVE_WHEN(pinned.st_dev == current.st_dev && pinned.st_ino == current.st_ino,
+        approved_volume, held->volume, return true);
     /* Allow shutdown to race a failed approval check deterministically. */
     EXPECT_RESULT(pthread_mutex_lock(&card_gate), 0, !pthread_mutex_unlock(&card_gate));
     return false;

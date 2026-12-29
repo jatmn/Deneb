@@ -24,22 +24,20 @@ CHECKED_RESPONSE(int, backend_send_command, (const char *cmd, const char *args_j
 
 void screen_mgr_pop(void) { pops++; }
 
-static void expect_booted(int dir, const char *version)
-{
-    char text[DENEB_RECORD_FILE_MAX + 1], value[64];
-    assert(deneb_record_file_read(dir, DENEB_BOOTED_VERSION_NAME, text, sizeof(text)) > 0);
-    EXPECT_TEXT_FROM(value, 0, version, deneb_record_file_field, text, "version");
-}
+FIXTURE_SEQUENCE(void expect_booted(int dir, const char *version), version && *version,
+    FIXTURE_OUTPUT(char text[DENEB_RECORD_FILE_MAX + 1],
+                   deneb_record_file_read(dir, DENEB_BOOTED_VERSION_NAME, TEXT_BUFFER(text)) > 0),
+    char value[64];
+    EXPECT_TEXT_FROM(value, 0, version, deneb_record_file_field, text, "version"))
 
 /* The image's version file, as image/build.sh writes it. */
 FIXTURE_ACTION(void running(int dir, const char *version), (dir == AT_FDCWD || dir >= 0) && version,
     put_at(dir, DENEB_IMAGE_VERSION_NAME, fixture_text(128, "%s\n", version)))
 
-static void expect_update(int dir, const char *version, deneb_update_notice_t *n, const char *previous)
-{
-    EXPECT_AFTER(running(dir, version), deneb_update_notice_check(dir, n) == (previous != NULL));
-    EXPECT_WHEN(previous, !strcmp(n->version, version) && !strcmp(n->previous, previous));
-}
+FIXTURE_SEQUENCE(void expect_update(int dir, const char *version, deneb_update_notice_t *n, const char *previous),
+    version && n && (!previous || strcmp(version, previous)),
+    EXPECT_AFTER(running(dir, version), deneb_update_notice_check(dir, n) == (previous != NULL)),
+    EXPECT_WHEN(previous, !strcmp(n->version, version) && !strcmp(n->previous, previous)))
 
 FIXTURE_READING(int notice_for(int dir, const char *version, deneb_update_notice_t *n),
     running(dir, version), deneb_update_notice_read(dir, n))
@@ -198,8 +196,7 @@ static void test_heat_off_screen(void)
     EXPECT_AFTER(sends = pops = 0, !notice_screen_pending());
     EXPECT_INPUT(state.heat_off_id, 1000, state.connected = false, !notice_screen_pending());
     EXPECT_AFTER(state.connected = true, notice_screen_pending());
-    lv_obj_t *page = screen_notice.create();
-    assert(!strcmp(body_text(page, 0), locale_get("notice.heat_off_body")));
+    FIXTURE_RESULT(lv_obj_t *page, screen_notice.create(), !strcmp(body_text(page, 0), locale_get("notice.heat_off_body")));
     EXPECT_AFTER(state.connected = false, !notice_screen_close_if_cleared());
     EXPECT_AFTER(state.connected = true, !notice_screen_close_if_cleared());
 

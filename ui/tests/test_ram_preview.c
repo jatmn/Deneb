@@ -73,9 +73,8 @@ WRAP_HOST_CALL(struct dirent *, readdir, DIR *dir)
     bool fail_read = !access("fail-read", F_OK);
     errno = 0;
     struct dirent *entry = __real_readdir(dir);
-    if (entry && !strcmp(entry->d_name, "gone.gcode")) {
-        DRIVE_VALUE(entry->d_type, DT_REG, assert(!unlinkat(dirfd(dir), entry->d_name, 0)));
-    }
+    DRIVE_WHEN(entry && !strcmp(entry->d_name, "gone.gcode"),
+        entry->d_type, DT_REG, assert(!unlinkat(dirfd(dir), entry->d_name, 0)));
     if (!entry && fail_read)
         errno = EIO;
     return entry;
@@ -963,14 +962,11 @@ FIXTURE_SEQUENCE(void check_update_scan(lv_obj_t *scan, const char *expected), s
 
 /* Every fixture carries only the Deneb envelope marker, and the stand-in
  * usign refuses its signature. */
-static const char *deneb_found(int count)
-{
-    static char text[160];
+FIXTURE_READING(const char *deneb_found(int count),
+    static char text[160],
     fixture_format(text, "%s  %d\n%s%s", locale_get("update.count"), count,
-                         locale_get("update.refused"),
-                         locale_get("update.bad_signature"));
-    return text;
-}
+                   locale_get("update.refused"),
+                   locale_get("update.bad_signature")))
 
 static void check_update_info(void)
 {
@@ -1158,8 +1154,7 @@ int main(int argc, char **argv)
     EXPECT_FLAG(page_message("settings.startup_sound"), false, !page_message("settings.job_warnings"));
     select_row(9, 2, "settings.network");
     assert(page_text("Connecting to Fixture...") && page_text("not connected"));
-    const char *cert_title = locale_get("network.web_cert_label");
-    assert(page_pair(cert_title, "Not created yet"));
+    FIXTURE_RESULT(const char *cert_title, locale_get("network.web_cert_label"), page_pair(cert_title, "Not created yet"));
     DRIVE_VALUE(link_up, true, select_row(8, 2, "settings.network"));
     assert(page_text("Connected to Fixture (radio)") && page_text("192.0.2.42 (static)"));
     EXPECT_SCREEN(INPUT_STEP(wired_dhcp, true, select_row(8, 2, "settings.network")), page_text("192.0.2.42 (DHCP)"));

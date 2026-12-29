@@ -162,7 +162,9 @@ checkStatusText(fault,
 const advices = new Set(Array.from(fs.readFileSync(
     path.join(__dirname, '../../common/print/controller_fault.h'), 'utf8').matchAll(/"error\.(\w+)"/g), match => match[1]));
 assert.ok(advices.has('nozzle') && advices.has('other'));
+const catalogs = new Map();
 for (const name of fs.readdirSync(locales)) {
+    if (name.endsWith('.json')) catalogs.set(name, fs.readFileSync(path.join(locales, name), 'utf8'));
     const strings = context.Deneb.i18n.strings = require(path.join(locales, name));
     const seen = new Set();
     for (const advice of advices) {
@@ -235,14 +237,13 @@ for (const change of [{job_warning: undefined}, {connected: false}, {status: 'er
     checkStatusText([warned, {...warned, ...change}], {'job-warning-text': ''}, {'job-warning': true});
 }
 // Render with the exact Web resources served by the locale endpoint.
-const catalogs = fs.readdirSync(locales).filter(name => name.endsWith('.json'));
-assert.ok(catalogs.includes('en.json'));
+assert.ok(catalogs.has('en.json'));
 const rules = fs.readFileSync(path.join(__dirname, '../../common/print/print_state_rules.c'), 'utf8')
     .split('*deneb_print_status_label_with_req(')[1].split('\n}\n')[0];
 const states = new Set(Array.from(rules.matchAll(/return "(\w+)"/g), match => match[1]).concat('heating', 'pre_print'));
 assert.ok(states.size === 9 && states.has('pausing') && states.has('aborting'));
-for (const name of catalogs) {
-    const strings = JSON.parse(fs.readFileSync(path.join(locales, name), 'utf8'));
+for (const [name, source] of catalogs) {
+    const strings = JSON.parse(source);
     assert.ok(strings['status.heating'] && strings['web.setup.pair'] && strings['web.settings.retry'], name);
     assert.deepEqual(Object.keys(strings).sort(), Object.keys(english).sort());
     if (!name.startsWith('en')) {
@@ -1273,8 +1274,8 @@ async function settings() {
     const problem = fields['sd-problem'];
     const spoken = app.i18n.strings;
     assert.ok(problem.hidden && !problem.textContent);
-    for (const name of catalogs) {
-        app.i18n.strings = JSON.parse(fs.readFileSync(path.join(locales, name), 'utf8'));
+    for (const [name, source] of catalogs) {
+        app.i18n.strings = JSON.parse(source);
         // A newer printer may name a state this page has no text for.
         const known = ['missing', 'too_small', 'changed', 'read_only', 'no_volume', 'unavailable'];
         for (cardProblem of [...known, 'worn_out', 'constructor']) {

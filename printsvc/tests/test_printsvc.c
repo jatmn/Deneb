@@ -1226,8 +1226,7 @@ static void test_gcode_stream_rewrite_policy(void)
     EXPECT_NEGATIVE(deneb_gcode_stream_next(&stream, TEXT_BUFFER(long_line)), stream.line_number == 3);
     EXPECT_TEXT_FROM(line, 1, "G0 Z2 F9000", deneb_gcode_stream_next, &stream);
     /* A short output must leave the next rewrite intact for an exact fit. */
-    char next[sizeof("G92 E0")] = "intact";
-    assert(deneb_gcode_stream_next(&stream, next, sizeof(next) - 1) < 0);
+    FIXTURE_RESULT(char next[sizeof("G92 E0")], "intact", deneb_gcode_stream_next(&stream, next, sizeof(next) - 1) < 0);
     assert(strcmp(next, "intact") == 0 && stream.pending_index == 1);
     EXPECT_TEXT_FROM(next, 1, "G92 E0", deneb_gcode_stream_next, &stream);
 
@@ -2603,9 +2602,7 @@ static void test_frame_light_helpers(void)
         ASSERT_ROW(i, deneb_frame_light_output_brightness(&state) == cases[i].output);
     }
     for (int off = 0; off <= 1; ++off) {
-        if (off) {
-            SAMPLE_FIELDS(state, enabled, 0, brightness, 37);
-        }
+        SAMPLE_FIELDS_WHEN(off, state, enabled, 0, brightness, 37);
         assert(!deneb_frame_light_format_save_command(&state, TEXT_BUFFER(command)));
         assert(strstr(command, off ? "deneb.frame_light.enabled='0'" : "deneb.frame_light.enabled='1'"));
         assert(strstr(command, off ? "deneb.frame_light.brightness='37'" : "deneb.frame_light.brightness='100'"));
@@ -2650,8 +2647,7 @@ static void test_diagnostics_export_helpers(void)
         THERMAL_FAULT("null") ","
         "\"text\":\"Error:HEATER_ERROR:0\"},\n\"log\":null}\n";
     const int length = sizeof(expected) - 1;
-    static char buffer[DENEB_DIAGNOSTICS_SUMMARY_SIZE];
-    assert(DIAGNOSTIC_TEXT(buffer, &state, &facts) == length);
+    FIXTURE_OUTPUT(static char buffer[DENEB_DIAGNOSTICS_SUMMARY_SIZE], DIAGNOSTIC_TEXT(buffer, &state, &facts) == length);
     EXPECT_STRING(buffer, expected, deneb_diagnostics_summary(&state, &facts, buffer, length) < 0 && !buffer[0]);
     assert(deneb_diagnostics_summary(NULL, &facts, TEXT_BUFFER(buffer)) < 0);
     assert(deneb_diagnostics_summary(&state, NULL, TEXT_BUFFER(buffer)) < 0);
@@ -5548,9 +5544,7 @@ static void test_pause_handshake_yields_to_abort_and_fault(void)
         for (int interrupt = first; interrupt <= DESYNC; ++interrupt) {
             CONTROLLER_LINK(svc, peer, close_quiet_link, start_controller(&svc, ACTIVE_JOB));
             bool lost_drain = interrupt == ABORT_TIMEOUT || interrupt == ABORT_DESYNC;
-            if (lost_drain) {
-                SAMPLE_FIELDS(svc.status, bed_t_set, 50.0f, head_t_set, 195.0f);
-            }
+            SAMPLE_FIELDS_WHEN(lost_drain, svc.status, bed_t_set, 50.0f, head_t_set, 195.0f);
             EXPECT_RESULT(send_ipc_frame(&svc, "PAUSE<{}"), 0, deneb_print_service_poll_motion(&svc) == 0);
             EXPECT_RANGE(int, i, DRAIN, stage, answer_command(&svc, peer, commands[i], NULL) > 0);
             uint8_t pending = expect_controller_command(peer, commands[stage]);
@@ -7051,8 +7045,7 @@ static void test_background_action_ownership(void)
     assert(deneb_background_action_start(lock, "exit 0", log, &other) < 0);
     assert(write(gate[1], "\n", 1) == 1 && !close(gate[1]));
     CHECK_AND_UNLINK(log, action_result(&pid) == 1 && !deneb_background_action_running(lock));
-    int saved = open(retained, O_RDWR | O_CREAT | O_EXCL, 0600);
-    assert(saved >= 0 && write(saved, "keep", 4) == 4);
+    FIXTURE_RESULT(int saved, open(retained, O_RDWR | O_CREAT | O_EXCL, 0600), saved >= 0 && write(saved, "keep", 4) == 4);
     EXPECT_RESULT(symlink("retained.log", log), 0, deneb_background_action_start(lock, "exit 0", log, &pid) < 0);
     EXPECT_FD_INFO(saved, st, st.st_size == 4);
     FIXTURE_OUTPUT(char contents[4], pread(saved, contents, sizeof(contents), 0) == sizeof(contents));
@@ -7122,28 +7115,23 @@ int main(int argc, char **argv)
     test_repeated_jobs_release_terminal_state(0, 0);
     test_repeated_jobs_release_terminal_state(0, 1);
     CHECK_FD_CASES(test_standalone_heat_stop_and_fault, test_manual_material_stop, test_shutdown_once_per_fault);
-    timed_controller(test_faulted_temperatures_stay_live);
-    timed_controller(test_fault_after_silence_hides_old_readings);
-    timed_controller(test_unconfirmed_shutdown_stays_quiet);
-    timed_controller(test_shutdown_needs_a_report);
-    timed_controller(test_startup_fault_reports_temperatures);
-    timed_controller(test_stationary_pause_wire_protocol);
-    timed_controller(test_resume_requires_fresh_heat_confirmation);
+    CHECK_FD_CASES_WITH(timed_controller, test_faulted_temperatures_stay_live,
+        test_fault_after_silence_hides_old_readings, test_unconfirmed_shutdown_stays_quiet,
+        test_shutdown_needs_a_report, test_startup_fault_reports_temperatures, test_stationary_pause_wire_protocol,
+        test_resume_requires_fresh_heat_confirmation);
     CHECK_FD_CASES(test_rejected_pause_position, test_resume_latches_position_change, test_pause_after_nozzle_off);
-    timed_controller(test_cancelled_print_never_replays);
-    timed_controller(test_pause_rejects_periodic_position_report);
+    CHECK_FD_CASES_WITH(timed_controller, test_cancelled_print_never_replays,
+        test_pause_rejects_periodic_position_report);
     CHECK_FD_CASES(test_pause_drains_before_capturing_position, test_pause_handshake_yields_to_abort_and_fault,
                    test_pause_gates_active_job_streaming, test_pause_during_preheat_resumes_to_preparing,
                    test_pause_waits_for_nozzle_target, test_pause_works_in_a_later_plate_wait, test_status_parser,
                    test_home_distance_parser, test_flow_control);
-    timed_controller(test_service_startup_status_probe);
+    CHECK_FD_CASES_WITH(timed_controller, test_service_startup_status_probe);
     CHECK_FD_CASES(test_service_firmware_probe_retries_until_bounded, test_controller_identity_states);
-    timed_controller(test_service_late_m115_updates_identity);
-    timed_controller(test_service_idle_status_probe_ignores_rpc_wakes);
-    timed_controller(test_service_active_and_heating_status_probes);
-    timed_controller(test_service_status_probe_waits_for_busy_flow);
-    timed_controller(test_service_slow_status_probes_allow_job_progress);
-    timed_controller(test_service_slow_status_probes_allow_cold_job_homing_drain);
+    CHECK_FD_CASES_WITH(timed_controller, test_service_late_m115_updates_identity,
+        test_service_idle_status_probe_ignores_rpc_wakes, test_service_active_and_heating_status_probes,
+        test_service_status_probe_waits_for_busy_flow, test_service_slow_status_probes_allow_job_progress,
+        test_service_slow_status_probes_allow_cold_job_homing_drain);
     CHECK_FD_CASES(test_service_desync_ends_active_job, test_heater_wait, test_sha256, test_motion_policy,
                    test_motion_firmware_cache, test_pending_job_structure, test_pending_job_file_contract,
                    test_print_history_array_reader, test_build_volume_validation,

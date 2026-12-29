@@ -59,20 +59,16 @@ static void watch_reads(size_t budget, int error, int interruptions)
 FIXTURE_PROBE(tls_fingerprint_result_t from_text(const char *pem, uint8_t digest[32]),
     tls_fingerprint_from_pem(pem, strlen(pem), digest))
 
-static void write_file(const char *path, const char *data, size_t len)
-{
-    fixture_write_fd(open(path, O_WRONLY | O_CREAT | O_TRUNC, 0600), data, len);
-}
+FIXTURE_ACTION(void write_file(const char *path, const char *data, size_t len), path && (data || !len),
+    fixture_write_fd(open(path, O_WRONLY | O_CREAT | O_TRUNC, 0600), data, len))
 
 /* Replace the first occurrence of from with to in the tls_fixture. */
 static void expect_edit_invalid(const char *from, const char *to)
 {
     FIXTURE_RESULT(const char *at, strstr(tls_fixture, from), at);
-    size_t head = (size_t)(at - tls_fixture), from_len = strlen(from), to_len = strlen(to);
-    char *pem = fixture_alloc(sizeof(tls_fixture) - from_len + to_len);
-    memcpy(pem, tls_fixture, head);
-    memcpy(pem + head, to, to_len);
-    strcpy(pem + head + to_len, at + from_len);
+    size_t size = sizeof(tls_fixture) - strlen(from) + strlen(to);
+    char *pem = fixture_alloc(size);
+    checked_text(pem, size, "%.*s%s%s", (int)(at - tls_fixture), tls_fixture, to, at + strlen(from));
     uint8_t digest[32];
     FAIL_FIXTURE_IF(from_text(pem, digest) != TLS_FINGERPRINT_INVALID,
                     "accepted edit %s -> %s\n", from, to);

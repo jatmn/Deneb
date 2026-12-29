@@ -292,8 +292,7 @@ static int fixture_SYS_move_mount(int from, const char *src, int to, const char 
     for (unsigned i = 1; i <= 2; ++i)
         SAMPLE_WHEN(fixture_at(&st, volume_path[i]), part, i);
     assert(part);
-    if (mounted)
-        assert(mounted == makedev(179, 2) && part == 1 && !logs);
+    EXPECT_WHEN(mounted, mounted == makedev(179, 2) && part == 1 && !logs);
     const char *path = mounted ? SD_DATA "/deneb-logs" : SD_DATA;
     dev_t *device = mounted ? &logs : &mounted;
     assert(fixture_at(&target, path));
@@ -1339,8 +1338,7 @@ static void check_format_timeout(void)
     }
     stall = NO_STALL;
     io_test->refreshes = io_test->formatted = 0;
-    struct format_context ctx = locked_format();
-    assert(format_ext4(&ctx, SD_DETACH, 12, &layout));
+    FIXTURE_RESULT(struct format_context ctx, locked_format(), format_ext4(&ctx, SD_DETACH, 12, &layout));
     assert(format_ext4(&ctx, SD_PARTITION, 12, &layout));
     assert(request_io(&ctx, IO_LOGS, makedev(179, 1), DENEB_MKFS_TIMEOUT_MS));
     assert(request_io(&ctx, IO_DATA, makedev(179, 2), DENEB_MKFS_TIMEOUT_MS));

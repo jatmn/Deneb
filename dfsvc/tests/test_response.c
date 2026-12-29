@@ -230,7 +230,7 @@ static void test_profile_fallback(void)
 }
 
 static uint8_t captured[65535 + 8];
-static size_t capture_size, largest_write, fail_after;
+static size_t capture_size, largest_write, fail_after = sizeof(captured);
 static unsigned masks;
 
 static int fixture_ssl_write(mbedtls_ssl_context *ssl STUB_UNUSED, const unsigned char *buf, size_t len)
@@ -272,17 +272,23 @@ static void test_transfer_lifetime(void)
 }
 #endif
 
-/* Each simulated peer consumes one complete text frame. Leave the wire
- * header intact for the per-case mask and write-size checks. */
-static char *capture_payload(size_t length)
+/* Compare the unmasked bytes without modifying the captured frame. */
+static void expect_frame(const char *expected, size_t length)
 {
     FIXTURE_RESULT(size_t mask, length < 126 ? 2 : 4, capture_size == length + mask + 4 && captured[0] == 0x81);
     assert(captured[1] == (0x80 | (length < 126 ? length : 126)));
     EXPECT_WHEN(length >= 126, ((size_t)captured[2] << 8 | captured[3]) == length);
-    uint8_t *payload = captured + mask + 4;
-    for (size_t i = 0; i < length; ++i)
-        payload[i] ^= captured[mask + i % 4];
-    return (char *)payload;
+    EXPECT_RANGE(size_t, i, 0, length,
+        (captured[mask + 4 + i] ^ captured[mask + i % 4]) == (uint8_t)expected[i]);
+}
+
+/* Each command gets one complete response, including the correct action or job identity. */
+static void expect_response(const char *type, const char *identity, const char *status)
+{
+    FIXTURE_MESSAGE(expected, 256, n, "{\"payload\":{%s,\"status\":\"%s\"},\"type\":\"%s_response\"}",
+                    identity, status, type);
+    EXPECT_WHEN(!strcmp(type, "print"), n < 126);
+    expect_frame(expected, n);
 }
 
 static void test_transfer(void)
@@ -299,7 +305,6 @@ static void test_transfer(void)
     ws_client_t ws = {0};
     pid_t pid = serve_replies(replies, sizeof(replies) / sizeof(*replies));
     install_command("wget", "#!/bin/sh\n>downloaded\ntest -z \"$FAIL_DOWNLOAD\" || exit 1\necho ';TIME:1'\n");
-    fail_after = sizeof(captured);
     FOR_FIXTURE_ROWS(i, expected, (const deneb_df_transfer_t),
         DENEB_DF_TRANSFER_NONE, DENEB_DF_TRANSFER_FAILED,
         DENEB_DF_TRANSFER_UNCONFIRMED, DENEB_DF_TRANSFER_NONE
@@ -308,11 +313,7 @@ static void test_transfer(void)
         capture_size = 0;
         handle_print_request(&ws, "{\"job_id\":\"fixture\",\"job_name\":\"private.gcode\","
             "\"job_instance_uuid\":\"" JOB_UUID "\",\"download_url\":\"https://fixture.invalid/private\"}");
-        FIXTURE_MESSAGE(reply, 128, n, "{\"payload\":{\"job_id\":\"fixture\","
-            "\"status\":\"%s\"},\"type\":\"print_response\"}", i == 3 ? "queued" : "failed");
-        assert(n < 126);
-        char *payload = capture_payload(n);
-        EXPECT_RANGE(int, j, 0, n, payload[j] == reply[j]);
+        expect_response("print", "\"job_id\":\"fixture\"", i == 3 ? "queued" : "failed");
 #ifdef DENEB_IMAGE_STORAGE
         assert(deneb_df_transfer_read() == expected[i]);
 #else
@@ -326,7 +327,9 @@ static void test_transfer(void)
         "{\"job_id\":\"fixture\",\"job_name\":\"%0*d.ufp\","
         "\"job_instance_uuid\":\"" JOB_UUID "\",\"download_url\":\"https://fixture.invalid/private\"}",
         JOB_NAME_SIZE - 4, 0);
+    capture_size = 0;
     EXPECT_AFTER(handle_print_request(&ws, message), fixture_missing("downloaded"));
+    expect_response("print", "\"job_id\":\"fixture\"", "failed");
     CHECK_THEN(!setenv("PATH", "/nonexistent", 1) && !unlink("wget"), finish_replies(pid));
 }
 
@@ -334,29 +337,20 @@ static void test_masked_frames(void)
 {
     ws_client_t ws = {0};
     static char text[65537];
-    fail_after = sizeof(captured);
     FOR_FIXTURE_ROWS(i, lengths, (const size_t), 0, 125, 126, 8191, 65535) {
         size_t length = lengths[i];
         RUN_SLICE(size_t, j, text, 0, length, text[j] = (char)('a' + j % 26));
         text[length] = '\0';
         EXPECT_AFTER(capture_size = largest_write = 0, ws_send_text(&ws, text) == 0);
-        assert(!memcmp(capture_payload(length), text, length) && largest_write <= 1024);
+        EXPECT_AFTER(expect_frame(text, length), largest_write <= 1024);
         assert(masks == i + 1 && captured[length < 126 ? 2 : 4] == (uint8_t)(17 * masks));
     }
 
     text[65535] = 'x';
     EXPECT_AFTER(capture_size = 0, ws_send_text(&ws, text) == -1 && !capture_size && masks == 5);
     text[8191] = '\0';
-    EXPECT_AFTER(fail_after = 1555, ws_send_text(&ws, text) == -1 && capture_size == fail_after && masks == 6);
-}
-
-static const char *check_action_status(bool success)
-{
-    assert(capture_size > 6);
-    FIXTURE_RESULT(size_t len, capture_size - (captured[1] == 0xfe ? 8 : 6), len < 256);
-    char *response = capture_payload(len);
-    EXPECT_AFTER(response[len] = 0, strstr(response, success ? "\"status\":\"success\"" : "\"status\":\"failed\""));
-    return response;
+    EXPECT_OVERRIDE(fail_after, 1555, sizeof(captured),
+        ws_send_text(&ws, text) == -1 && capture_size == fail_after && masks == 6);
 }
 
 static void check_update_rpc(void *peer)
@@ -392,7 +386,6 @@ static void test_firmware_action(void)
     void *pub = zmq_socket(ctx, ZMQ_PAIR), *peer = zmq_socket(ctx, ZMQ_PAIR);
     EXPECT_FLAG(pub && peer && !zmq_bind(pub, "inproc://update"), true, !zmq_connect(peer, "inproc://update"));
     ws_client_t ws = {0};
-    fail_after = sizeof(captured);
     for (int i = 0; i < 3; ++i) {
         char *request = fixture_text(512,
             "{\"type\":\"printer_action_request\","
@@ -401,9 +394,8 @@ static void test_firmware_action(void)
             "\"value\":{\"schedule_update\":%s}}}}", i ? "true" : "false");
         DRIVE_VALUE(capture_size, 0, handle_printer_action_request(pub, &ws, request));
         bool forwarded = stock && i < 2;
-        const char *response = check_action_status(forwarded);
-        EXPECT_FRAGMENTS(response, "\"type\":\"printer_action_response\"", "\"action_id\":\"" JOB_UUID "\"",
-            "\"cluster_printer_id\":\"fixture\"");
+        expect_response("printer_action", "\"cluster_printer_id\":\"fixture\",\"action_id\":\"" JOB_UUID "\"",
+                        forwarded ? "success" : "failed");
         /* A marker makes an unexpected publication observable without a timeout. */
         assert(zmq_send(pub, "!", 1, 0) == 1);
         if (forwarded)
@@ -428,11 +420,10 @@ static void test_action_confirmation(void)
     ws_client_t ws = {0};
     size_t count = sizeof(replies) / sizeof(replies[0]);
     pid_t pid = serve_replies(replies, count);
-    fail_after = sizeof(captured);
     for (size_t i = 0; i < count; ++i) {
         capture_size = 0;
         handle_print_job_action_request(&ws, "{\"cluster_job_id\":\"" JOB_UUID "\",\"action\":\"resume\"}");
-        check_action_status(i == 0);
+        expect_response("print_job_action", "\"cluster_job_id\":\"" JOB_UUID "\"", i ? "failed" : "success");
     }
     finish_replies(pid);
 }
@@ -476,7 +467,6 @@ static void test_printer_rename(void)
         "case $2 in\n"
         "commit) test \"$3\" != \"$FAIL_COMMIT\" && echo new > new && /bin/mv new config/$3;;\n"
         "import) /bin/cat > new && /bin/mv new config/$3;;\nesac\n");
-    fail_after = sizeof(captured);
     /* Success, a failure after the first package was saved, then a failed
      * live hostname change. */
     for (int i = 0; i < 3; ++i) {
@@ -485,7 +475,8 @@ static void test_printer_rename(void)
         fail_hostname = i == 2;
         strcpy(running_name, "Before");
         DRIVE_VALUE(capture_size, 0, handle_printer_action_request(NULL, &ws, request));
-        EXPECT_AFTER(check_action_status(i == 0), !strcmp(running_name, i == 0 ? EXPECTED_NAME : "Before"));
+        expect_response("printer_action", "\"cluster_printer_id\":\"\"", i ? "failed" : "success");
+        assert(!strcmp(running_name, i == 0 ? EXPECTED_NAME : "Before"));
         for (int j = 0; j < 3; ++j) {
             EXPECT_AFTER(EXPECT_FILE_TEXT(packages[j], 8, i == 0 ? "new\n" : "old\n"), !unlink(packages[j]));
         }

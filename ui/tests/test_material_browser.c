@@ -13,9 +13,7 @@ static size_t catalog_peak, fail_size;
 
 WRAP_HOST_CALL(void *, realloc, void *old, size_t bytes)
 {
-    if (bytes == fail_size && fail_size) {
-        DRIVE_VALUE(fail_size, 0, return NULL);
-    }
+    DRIVE_WHEN(bytes == fail_size && fail_size, fail_size, 0, return NULL);
     SAMPLE_WHEN(bytes > catalog_peak, catalog_peak, bytes);
     return __real_realloc(old, bytes);
 }
@@ -609,8 +607,7 @@ static void test_incomplete_names(void)
         "<brand>Acme</brand><material></material><color>Blue</color>",
     ) {
         write_incomplete(i, 'c', fixtures[i]);
-        deneb_material_record_t saved;
-        assert(!store_xml(&saved));
+        FIXTURE_OUTPUT(deneb_material_record_t saved, !store_xml(&saved));
         check_identity_record(saved.guid);
         /* The installed USB import parses in a child and stores the record. */
         write_incomplete(i, 'd', fixtures[i]);

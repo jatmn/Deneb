@@ -215,8 +215,7 @@ static void check_preview_text(bool english)
     }
     /* The log needs the English text whatever language is shown. */
     assert(!strcmp(locale_english("check.timeout"), "Check timed out"));
-    const char unknown[] = "check.unknown";
-    assert(locale_english(unknown) == unknown);
+    FIXTURE_RESULT(const char unknown[], "check.unknown", locale_english(unknown) == unknown);
     FIXTURE_OUTPUT(char line[64], !locale_format_ss(line, sizeof(line), "check.touch_stage_fmt", "2", "5"));
     assert(strstr(line, "2 / 5"));
     EXPECT_RESULT(locale_format_s(line, sizeof(line), "network.hostname_fmt", "deneb"), 0, strstr(line, "deneb"));
@@ -234,8 +233,7 @@ int main(int argc, char **argv)
         {"nl", "Startpagina", "Pagina", "als de printer vrij is"},
         {"zh-Hans", "状态", "#", "空闲"},
     };
-    const char key[] = "menu.status";
-    assert(locale_get(key) == key);
+    FIXTURE_RESULT(const char key[], "menu.status", locale_get(key) == key);
     test_overlay();
 
     EXPECT_RESULT(argc, 2, chdir(argv[1]) == 0);

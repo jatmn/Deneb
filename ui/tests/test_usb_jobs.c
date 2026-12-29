@@ -189,8 +189,7 @@ static int count_entry(const char *name, const struct stat *st, int type, struct
 {
     FAIL_FIXTURE_IF(strlen(name) >= 256 || !(type == FTW_D || (path->level && type == FTW_F && S_ISREG(st->st_mode))),
                     "unexpected card entry %s (type %d)\n", name, type);
-    if (path->level)
-        ++card_count;
+    ADVANCE_WHEN(path->level, card_count, 1);
     return 0;
 }
 

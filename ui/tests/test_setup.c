@@ -86,9 +86,7 @@ WRAP_HOST_CALL(int, fsync, int fd)
     if (interrupt_sync && (st.st_mode & S_IFMT) == interrupt_sync)
         _exit(0); /* Lose the UI process before it can roll back the marker. */
     if (fail_sync && (st.st_mode & S_IFMT) == fail_sync) {
-        if (skip_first_sync) {
-            DRIVE_VALUE(skip_first_sync, false, return __real_fsync(fd));
-        }
+        DRIVE_WHEN(skip_first_sync, skip_first_sync, false, return __real_fsync(fd));
         DRIVE_VALUE(fail_sync, 0, return fail_syscall(EIO));
     }
     return __real_fsync(fd);
@@ -384,8 +382,7 @@ static void check_restored_settings(const char *nozzle_size, const char *command
 static const char *restart_mode;
 void backend_poll(void)
 {
-    bool defaults = !strcmp(restart_mode, "--defaults");
-    assert(!strcmp(locale_current(), defaults ? "en" : "nl"));
+    FIXTURE_RESULT(bool defaults, !strcmp(restart_mode, "--defaults"), !strcmp(locale_current(), defaults ? "en" : "nl"));
     if (defaults || !strcmp(restart_mode, "--unfinished")) {
         CHECK_THEN(deneb_setup_active() && screen_mgr_depth() == 1, check_message(locale_get("setup.intro")));
     } else if (!strcmp(restart_mode, "--finished")) {

@@ -280,8 +280,7 @@ int main(void)
     reply.records[0] = sample(7, "Sample", 1);
     reply.records[1] = sample(8, "Sample", 1);
     WITH_OVERRIDE(lost_after, "profiles/10000000-0000-0000-0000-000000000007.json", NULL, import_once(&reply));
-    char none[] = "0";
-    assert(!locale_format_s(expected, sizeof(expected), "material.import_stopped_fmt", none));
+    FIXTURE_RESULT(char none[], "0", !locale_format_s(expected, sizeof(expected), "material.import_stopped_fmt", none));
     assert(!strcmp(shown(), expected) && !saved(8));
 
     /* One import at a time. */

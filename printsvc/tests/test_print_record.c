@@ -395,9 +395,7 @@ WRAP_HOST_CALL(int, nanosleep, const struct timespec *wait, struct timespec *lef
     if (!card_answers_ms)
         return __real_nanosleep(wait, left);
     waited_ms += wait->tv_nsec / 1000000;
-    if (waited_ms >= card_answers_ms) {
-        DRIVE_VALUE(card_answers_ms, 0, end_slow_card());
-    }
+    DRIVE_WHEN(waited_ms >= card_answers_ms, card_answers_ms, 0, end_slow_card());
     return 0;
 }
 

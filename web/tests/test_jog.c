@@ -7,8 +7,7 @@ static int calls, lost, refusal_reply;
 
 int backend_zmq_send_command(const char *verb, const char *payload)
 {
-    bool ack = !strcmp(verb, "ACK_FILE_REJECT");
-    assert(ack || !strcmp(verb, "MACRO"));
+    FIXTURE_RESULT(bool ack, !strcmp(verb, "ACK_FILE_REJECT"), ack || !strcmp(verb, "MACRO"));
     CHECK_THEN(strlen(payload) < sizeof(frame), strcpy(frame, payload));
     calls++;
     if (ack) return refusal_reply;

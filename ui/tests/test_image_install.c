@@ -6,7 +6,7 @@
  * UltiMaker identity for a made-up one. No device is touched.
  */
 #include "sysupgrade_fixture.h"
-#include "../../common/tests/fixture_fd.h"
+#include "../../common/tests/fixture_file.h"
 
 static void after_copy(void);
 #define INSTALL_AFTER_COPY() after_copy()
@@ -33,21 +33,19 @@ static ssize_t test_pwrite(int fd, const void *buffer, size_t length, off_t offs
 
 static unsigned filesystem_padding;
 
-static size_t sysupgrade_image(const char *board)
-{
-    return payload_profile(fixture_text(256, "{\"metadata_version\":\"1.1\",\"compat_version\":\"1.0\","
+FIXTURE_PROBE(size_t sysupgrade_image(const char *board),
+    payload_profile(fixture_text(256, "{\"metadata_version\":\"1.1\",\"compat_version\":\"1.0\","
         "\"supported_devices\":[\"ultimaker,um2-connect\"],"
-        "\"version\":{\"target\":\"ramips/mt76x8\",\"board\":\"%s\"}}", board), filesystem_padding);
-}
+        "\"version\":{\"target\":\"ramips/mt76x8\",\"board\":\"%s\"}}", board), filesystem_padding))
 
 /* A signed Deneb update. The stand-in usign decides the signature, so it
  * is 64 zero bytes, which also passes the group-order check. */
 static size_t deneb_update(const char *board, const char *os)
 {
     size_t payload = sysupgrade_image(board);
-    char metadata[512], digits[17];
-    CHECK_THEN(!install_file_metadata(os, "2022.4.4", metadata, sizeof(metadata)), append_text(&blob, metadata));
-    append_bytes(&blob, fixture_format(digits, "%08zuDENEB002", strlen(metadata)), 16);
+    FIXTURE_OUTPUT(char metadata[512], !install_file_metadata(os, "2022.4.4", TEXT_BUFFER(metadata)));
+    assert(memchr(metadata, 0, sizeof(metadata)));
+    append_envelope(metadata, NULL);
     static const unsigned char signature[64];
     append_bytes(&blob, signature, sizeof(signature));
     return payload;
@@ -66,7 +64,7 @@ static size_t write_printer_update(const char *version)
 }
 
 FIXTURE_SEQUENCE(void write_raw_openwrt(const char *name), name,
-    sysupgrade_image(printer_profile),
+    FIXTURE_RESULT(size_t payload, sysupgrade_image(printer_profile), payload && payload == blob.size),
     write_fixture(name, blob.data, blob.size))
 
 FIXTURE_ACTION(void write_text(const char *name, const char *text), name && text,
@@ -134,20 +132,16 @@ static void stock_payload(void)
 FIXTURE_READING(off_t file_size(const char *name),
     struct stat st, stat(name, &st) ? -1 : st.st_size)
 
-static void memory(unsigned long long kib)
-{
-    write_text("meminfo", fixture_text(96, "MemTotal: 123456 kB\nMemFree: 1 kB\nMemAvailable: %llu kB\n", kib));
-}
+FIXTURE_ACTION(void memory(unsigned long long kib), kib <= 123456,
+    write_text("meminfo", fixture_text(96, "MemTotal: 123456 kB\nMemFree: 1 kB\nMemAvailable: %llu kB\n", kib)))
 
 /* ---- The copy and the decision on it ---- */
 
-static int copy_named(const char *name)
-{
-    int fd = checked_fd(image_install_private());
+FIXTURE_MEASUREMENT(int copy_named(const char *name),
+    int fd = checked_fd(image_install_private()),
     int source = checked_fd(open(name, O_RDONLY | O_CLOEXEC));
-    FINISH_HANDLE(source, image_install_copy(source, fd, NULL) == IMAGE_INSTALL_COPIED);
-    return fd;
-}
+    FINISH_HANDLE(source, image_install_copy(source, fd, NULL) == IMAGE_INSTALL_COPIED),
+    fd)
 
 static enum image_install_verdict check_with(int fd, int usign_status, const char *os, const char *controller,
                                              struct image_install_plan *plan)
@@ -159,15 +153,13 @@ static enum image_install_verdict check_with(int fd, int usign_status, const cha
     return plan->verdict;
 }
 
-static enum image_install_verdict judge(const char *name, int usign_status, const char *os,
-                                        const char *controller)
-{
-    int fd = copy_named(name);
+FIXTURE_MEASUREMENT(enum image_install_verdict judge(const char *name, int usign_status, const char *os,
+                                                     const char *controller),
+    int fd = copy_named(name),
     struct image_install_plan plan;
     enum image_install_verdict verdict = check_with(fd, usign_status, os, controller, &plan);
-    EXPECT_AFTER(image_install_discard(fd), fixture_missing(DENEB_INSTALL_FILE));
-    return verdict;
-}
+    EXPECT_AFTER(image_install_discard(fd), fixture_missing(DENEB_INSTALL_FILE)),
+    verdict)
 
 #define FIXTURE_BUILD "0.0.0-test+319359d207d3"
 
@@ -380,10 +372,9 @@ static void check_verdicts(void)
 /* Replace the USB file after the copy. The verdict must come from the copy. */
 static void check_swap_after_copy(void)
 {
-    size_t payload = deneb_update(printer_profile, "1.3.0");
+    size_t payload = write_printer_update("1.3.0");
     unsigned char *original = fixture_alloc(payload);
     memcpy(original, blob.data, payload);
-    write_fixture("usb/update.deneb", blob.data, blob.size);
     int fd = copy_named("usb/update.deneb");
     struct image_install_plan plan;
     write_raw_openwrt("usb/update.deneb");
@@ -417,14 +408,12 @@ static void scan_stick(void)
 
 static int sysupgrade_calls(void)
 {
-    if (file_size("sysupgrade.log") <= 0)
+    if (fixture_missing("sysupgrade.log"))
         return 0;
     char text[512];
-    int fd = open("sysupgrade.log", O_RDONLY | O_CLOEXEC);
-    FIXTURE_RESULT(ssize_t n, read(fd, text, sizeof(text) - 1), fd >= 0 && n >= 0 && !close(fd));
-    text[n] = 0;
+    const char *p = read_fixture_text("sysupgrade.log", TEXT_BUFFER(text));
     int calls = 0;
-    for (const char *p = text; (p = strstr(p, "call\n")); p += 5)
+    for (; (p = strstr(p, "call\n")); p += 5)
         ++calls;
     return calls;
 }
@@ -871,8 +860,8 @@ static void check_install_locales(void)
         check_confirmation(IMAGE_INSTALL_UPDATE, "install.confirm", ui.plan.os, ui.plan.controller);
 #ifdef DENEB_IMAGE_INSTALL_RECOVERY
         check_confirmation(IMAGE_INSTALL_REINSTALL, "install.confirm_reinstall", ui.plan.os, ui.plan.controller);
-        strcpy(ui.plan.installed_os, "999999.999999.999999");
-        check_confirmation(IMAGE_INSTALL_DOWNGRADE, "install.confirm_downgrade", ui.plan.installed_os, ui.plan.os);
+        DRIVE_TEXT(ui.plan.installed_os, "999999.999999.999999",
+                   check_confirmation(IMAGE_INSTALL_DOWNGRADE, "install.confirm_downgrade", ui.plan.installed_os, ui.plan.os));
 #endif
         check_confirmation(IMAGE_INSTALL_STOCK, "install.confirm_stock", NULL, NULL);
         refuse("install.not_started");

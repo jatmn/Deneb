@@ -953,8 +953,7 @@ static void test_first_subscription(struct status_stream *s)
 static void test_status_projections(void)
 {
     backend_route = deneb_print_backend_route_detect();
-    void *pub = zmq_socket(zmq_ctx, ZMQ_PUB);
-    assert(pub && zmq_bind(pub, "inproc://deneb-status-regression") == 0);
+    FIXTURE_RESULT(void *pub, zmq_socket(zmq_ctx, ZMQ_PUB), pub && zmq_bind(pub, "inproc://deneb-status-regression") == 0);
     EXPECT_AFTER(status_sock = zmq_socket(zmq_ctx, ZMQ_SUB), status_sock);
     configure_status_socket(status_sock);
     assert(zmq_connect(status_sock, "inproc://deneb-status-regression") == 0);

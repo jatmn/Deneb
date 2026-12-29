@@ -49,9 +49,7 @@ net_usb_config_result_t __wrap_net_read_usb_config(const char *filename, char *t
                                                   size_t size, size_t *length)
 {
     CHECK_THEN(!pthread_equal(pthread_self(), ui_thread), hold_worker());
-    if (worker_usb_result != NET_USB_CONFIG_FOUND) {
-        DRIVE_VALUE(*length, 0, return worker_usb_result);
-    }
+    DRIVE_WHEN(worker_usb_result != NET_USB_CONFIG_FOUND, *length, 0, return worker_usb_result);
 #ifdef NET_USB_IMPORT_CHILD
     /* The installed reader runs in a child: see deneb-usb-tests. */
     int fd = checked_fd(open(filename, O_RDONLY));

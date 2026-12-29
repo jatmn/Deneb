@@ -49,9 +49,7 @@ WRAP_HOST_CALL(int, fsync, int fd)
             /* Interrupt both the file sync and the directory sync once. */
             static int interrupted_file, interrupted_dir;
             int *interrupted = S_ISDIR(st.st_mode) ? &interrupted_dir : &interrupted_file;
-            if (!*interrupted) {
-                DRIVE_VALUE(*interrupted, 1, return fail_syscall(EINTR));
-            }
+            DRIVE_WHEN(!*interrupted, *interrupted, 1, return fail_syscall(EINTR));
         }
         if (S_ISREG(st.st_mode) && !strcmp(fault, "stop-after-sync"))
             _exit(__real_fsync(fd) == 0 ? 99 : 98);

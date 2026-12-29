@@ -37,8 +37,7 @@ FIXTURE_READING(inline lv_obj_t *caption_of(lv_obj_t *control),
 
 static inline lv_obj_t *fitted_caption(lv_obj_t *button)
 {
-    lv_obj_t *caption = caption_of(button);
-    assert(lv_obj_get_width(caption) <= lv_obj_get_content_width(button));
+    FIXTURE_RESULT(lv_obj_t *caption, caption_of(button), lv_obj_get_width(caption) <= lv_obj_get_content_width(button));
     return FIXTURE_REPLY(lv_obj_get_height(caption) <= lv_obj_get_content_height(button), caption);
 }
 

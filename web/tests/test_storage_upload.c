@@ -106,8 +106,7 @@ static void expect_status(int fd, const char *status)
 {
     /* Collection has already written the complete status line. */
     FIXTURE_MESSAGE(line, 1024, n, "HTTP/1.1 %s\r\n", status);
-    char buf[sizeof(line)];
-    assert(recv(fd, buf, n, MSG_WAITALL | MSG_DONTWAIT) == n && !memcmp(buf, line, n));
+    FIXTURE_OUTPUT(char buf[sizeof(line)], recv(fd, buf, n, MSG_WAITALL | MSG_DONTWAIT) == n && !memcmp(buf, line, n));
     EXPECT_RESULT(close(fd), 0, !deneb_background_action_running("lock"));
 }
 

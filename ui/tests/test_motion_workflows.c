@@ -78,7 +78,7 @@ STUB_RESPONSE(int, deneb_print_profile_material_print_temp, (const char *guid),
 int deneb_print_profile_material_full_name(const char *guid, char *out, size_t size)
 {
     bool known = !strcmp(guid, loaded_guid);
-    snprintf(out, size, "%s", known ? "Generic PLA" : "");
+    checked_text(out, size, "%s", known ? "Generic PLA" : "");
     return known ? 0 : -1;
 }
 
@@ -106,10 +106,7 @@ void lv_obj_add_state(lv_obj_t *obj, lv_state_t state) { (void)obj; (void)state;
 void lv_obj_remove_state(lv_obj_t *obj, lv_state_t state) { (void)obj; (void)state; }
 bool lv_obj_has_state(const lv_obj_t *obj, lv_state_t state) { (void)obj; (void)state; return false; }
 char *lv_label_get_text(const lv_obj_t *obj) { (void)obj; return NULL; }
-void lv_label_set_text(lv_obj_t *obj STUB_UNUSED, const char *text)
-{
-    shown_status = text;
-}
+STUB_CALLBACK(lv_label_set_text, (lv_obj_t *obj STUB_UNUSED, const char *text), text, shown_status = text)
 static char shown_format[96];
 void lv_label_set_text_fmt(lv_obj_t *obj STUB_UNUSED, const char *fmt, ...)
 {
@@ -146,10 +143,8 @@ STUB_CALLBACK(lv_timer_delete, (lv_timer_t *timer), timer == (lv_timer_t *)&time
                     #action, (unsigned)tick, (uint64_t)observed.manual_id, (int)observed.manual_state, #effect); \
 } while (0)
 
-static void observe_operation(uint64_t id, deneb_manual_state_t state)
-{
-    SAMPLE_FIELDS(observed, manual_id, id, manual_state, state);
-}
+FIXTURE_ACTION(void observe_operation(uint64_t id, deneb_manual_state_t state), id,
+    SAMPLE_FIELDS(observed, manual_id, id, manual_state, state))
 
 static void finish_first_point(uint64_t operation)
 {
@@ -317,20 +312,17 @@ static void start_move(material_tap_t move, uint64_t operation, int first_save)
     EXPECT_MOTION(move.tap(NULL), workflow_state.moving && !hand_steps && material_actions == before + 1);
 }
 
-static void report_motion(deneb_manual_state_t state)
-{
-    DRIVE_VALUE(observed.manual_state, state, workflow_update());
-}
+FIXTURE_SEQUENCE(void report_operation(uint64_t id, deneb_manual_state_t state), workflow_status_label,
+    observe_operation(id, state),
+    workflow_update())
 
-static void report_operation(uint64_t id, deneb_manual_state_t state)
-{
-    DRIVE_VALUE(observed.manual_id, id, report_motion(state));
-}
+FIXTURE_ACTION(void report_motion(deneb_manual_state_t state), observed.manual_id == workflow_operation_id,
+    report_operation(observed.manual_id, state))
 
+/* Two successive taps can produce identical feedback. Require a fresh write. */
 FIXTURE_SEQUENCE(void expect_response(lv_event_cb_t tap, const char *message), tap && message,
-    tap(NULL),
-    FAIL_FIXTURE_IF(strcmp(shown_status, message),
-                    "Button: expected %s, got %s\n", message, shown_status))
+    INPUT_STEP(shown_status, NULL, tap(NULL)),
+    CHECK_THEN(shown_status, EXPECT_TEXT_EQ(shown_status, message)))
 
 /* The simulated status or admission result is visible to this tap and
  * remains in effect for later taps until the next report. */
@@ -413,6 +405,14 @@ static void test_material_heat(void)
     EXPECT_MOTION(INPUT_STEP(material_rc, 0, workflow_stop_cb(NULL)), !workflow_state.target_sent);
 }
 
+/* A fresh sample one second after the head reaches the front. */
+static void publish_hot_nozzle(void)
+{
+    SAMPLE_FIELDS(observed, nozzle_temp_set, 190, nozzle_temp_cur, 190);
+    ADVANCE_THEN(tick, 1000, observed.material_sample_ms = lv_tick_get());
+    EXPECT_MOTION(workflow_update(), workflow_state.target_sent && !workflow_state.moving);
+}
+
 /* The service turned the unused nozzle off. The page must not wait for its
  * old target, and an ID that was there before Set says nothing about it. */
 static void test_material_heat_off(void)
@@ -426,12 +426,9 @@ static void test_material_heat_off(void)
         EXPECT_MOTION(request_heat(70 + stage), material_actions == 1 && workflow_state.target_sent);
         EXPECT_AFTER(report_operation(admitted_operation, DENEB_MANUAL_RUNNING), workflow_state.target_sent && workflow_state.moving);
         observed.heat_off_id = 0;
-        observed.nozzle_temp_set = observed.nozzle_temp_cur = 190;
         strcpy(observed.current_req, DENEB_PRINT_REQ_MANUAL_HEATING);
         observed.manual_state = DENEB_MANUAL_COMPLETE;
-        tick += 1000;
-        observed.material_sample_ms = lv_tick_get();
-        EXPECT_MOTION(workflow_update(), workflow_state.target_sent && !workflow_state.moving);
+        publish_hot_nozzle();
         SAMPLE_PAIR(nozzle_holds_other, stage != HEATING, hotter_target, nozzle_holds_other ? 190 : 0);
         EXPECT_AFTER_IF(stage != HEATING,
             workflow_load_cb(NULL), hand_steps == DENEB_MATERIAL_WORKFLOW_OP_LOAD && material_actions == 1);
@@ -530,10 +527,7 @@ static void heat_in_pause(uint64_t operation)
     observed.material_phase = DENEB_MATERIAL_PHASE_PARK;
     EXPECT_MOTION(workflow_update(), !strcmp(shown_status, "material.parking"));
     SAMPLE_FIELDS(observed, material_phase, DENEB_MATERIAL_PHASE_NONE, manual_state, DENEB_MANUAL_COMPLETE);
-    observed.nozzle_temp_set = observed.nozzle_temp_cur = 190;
-    tick += 1000;
-    observed.material_sample_ms = lv_tick_get();
-    EXPECT_MOTION(workflow_update(), !workflow_state.moving && workflow_state.target_sent);
+    publish_hot_nozzle();
     assert(!strcmp(shown_status, "material.ready_to_move"));
 }
 
@@ -686,10 +680,8 @@ static void stop_or_leave(bool leave)
         workflow_stop_cb(NULL);
 }
 
-static void expect_cooldown(void)
-{
-    EXPECT_STRING(sent_gcode, "M104 S0", !workflow_state.target_sent);
-}
+FIXTURE_ACTION(void expect_cooldown(void), !strcmp(expected_material, "cool"),
+    EXPECT_STRING(sent_gcode, "M104 S0", !workflow_state.target_sent))
 
 /* Stop reaches the backend after completion. The rejected scoped cancel
  * did not cool the nozzle. Leaving before the reply must still cool it. */

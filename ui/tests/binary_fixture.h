@@ -65,11 +65,23 @@ FIXTURE_READING(inline bool on_usb_mount(int fd, const char *mismatch),
 static inline void store_sparse(const char *name, uint64_t size, const void *head, size_t head_length,
                                 const void *tail, size_t tail_length, uint64_t tail_offset)
 {
+    assert(head_length <= size && tail_offset <= size && tail_length <= size - tail_offset);
     int fd = open(name, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0600);
     assert(fd >= 0 && write(fd, head, head_length) == (ssize_t)head_length);
     assert(!ftruncate(fd, (off_t)size));
     EXPECT_WHEN(tail, pwrite(fd, tail, tail_length, (off_t)tail_offset) == (ssize_t)tail_length);
     assert(!close(fd));
+}
+
+/* Both the one-script UI archive and the classifier's multi-member tar
+ * use these fields. Never let a name or size spill into the next field. */
+static inline void tar_fields(unsigned char header[512], const char *name, char type, size_t size, bool gnu)
+{
+    CHECK_THEN(strlen(name) <= 100, memcpy(header, name, strlen(name)));
+    checked_text((char *)header + 100, 8, "%07o", 0644);
+    checked_text((char *)header + 124, 12, "%011zo", size);
+    header[156] = (unsigned char)type;
+    memcpy(header + 257, gnu ? "ustar  " : "ustar\00000", 8);
 }
 
 static inline void tar_checksum(unsigned char *header, unsigned error)
@@ -78,7 +90,7 @@ static inline void tar_checksum(unsigned char *header, unsigned error)
     unsigned sum = 0;
     for (size_t i = 0; i < 512; ++i)
         sum += header[i];
-    snprintf((char *)header + 148, 8, "%06o", sum + error);
+    checked_text((char *)header + 148, 8, "%06o", sum + error);
 }
 
 /* Independent bitwise CRC-32, so the classifier's table is checked too. */

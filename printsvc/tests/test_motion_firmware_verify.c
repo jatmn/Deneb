@@ -171,8 +171,7 @@ static const uint8_t *expect_request(controller_t *peer, uint8_t command)
      * The repair peer learns the command from the incoming frame. */
     uint8_t *frame = peer->frame;
     assert(command < sizeof(format) / sizeof(*format));
-    size_t limit = command ? format[command].size + 6 : 5;
-    assert(limit <= sizeof(peer->frame));
+    FIXTURE_RESULT(size_t limit, command ? format[command].size + 6 : 5, limit <= sizeof(peer->frame));
     FIXTURE_RESULT(ssize_t n, TEMP_FAILURE_RETRY(read(peer->fd, frame, limit)), n > 0);
     if (n < 5)
         read_exact(peer->fd, frame + n, 5 - (size_t)n);
@@ -823,8 +822,7 @@ static void run_socket(verifier_t test, peer_case_t fault, const char *expected,
     pid_t child = start_verifier(&fds, &test, fault, NULL);
     if (test.reset == RESET_LINE)
         assert(close(fds.reset[1]) == 0);
-    else if (test.reset == RESET_READ_ONLY)
-        assert(close(fds.reset[0]) == 0);
+    else EXPECT_WHEN(test.reset == RESET_READ_ONLY, close(fds.reset[0]) == 0);
     simulate_bootloader(fds.peer[0], test.reset == RESET_LINE ? fds.reset[0] : -1, &test, fault);
 
     /* A different or unexpected extra command fails, including on bad HEX. */

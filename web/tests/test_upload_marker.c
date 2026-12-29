@@ -42,9 +42,7 @@ static ssize_t card_read(int fd, void *buf, size_t size)
 
 static void show_card(struct stat *st)
 {
-    if (fixture_at(st, "./dev/mmcblk0")) {
-        SAMPLE_FIELDS(*st, st_mode, S_IFBLK | 0600, st_rdev, makedev(179, 0));
-    }
+    SAMPLE_FIELDS_WHEN(fixture_at(st, "./dev/mmcblk0"), *st, st_mode, S_IFBLK | 0600, st_rdev, makedev(179, 0));
     SAMPLE_WHEN(fixture_at(st, "card") || fixture_at(st, DENEB_PRINT_JOB_SPOOL_DIR), st->st_dev, makedev(179, 1));
 }
 

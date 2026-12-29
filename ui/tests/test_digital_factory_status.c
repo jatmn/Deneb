@@ -20,8 +20,7 @@ WRAP_HOST_CALL(int, system, const char *command)
 {
     assert(bridge_is_busy());
     REJECT_FRAGMENTS(command, " enable", " start", "deneb-df-pair-request");
-    const char *api = strstr(command, "/usr/bin/deneb-api");
-    assert(api && !strstr(api + 1, "/usr/bin/deneb-api"));
+    FIXTURE_RESULT(const char *api, strstr(command, "/usr/bin/deneb-api"), api && !strstr(api + 1, "/usr/bin/deneb-api"));
     if (strstr(command, "/usr/bin/deneb-api digital-factory connect ")) {
         REJECT_FRAGMENTS(command, "uci", "/etc/init.d/", "digital-factory disconnect ");
         EXPECT_TEXT_EQ(api, "/usr/bin/deneb-api digital-factory connect --timeout 35; then mkdir lock.unconfirmed; fi) &");

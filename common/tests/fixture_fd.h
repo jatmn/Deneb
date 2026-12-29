@@ -58,7 +58,7 @@ static inline unsigned fixture_fd_count(void)
 }
 
 /* Only split the list of function names on failure. */
-static inline void report_case_fds(const char *tests, size_t index, unsigned expected, unsigned after)
+static inline void fail_case_fds(const char *tests, size_t index, unsigned expected, unsigned after)
 {
     for (size_t i = 0; i < index; ++i) {
         const char *next = strchr(tests, ',');
@@ -68,17 +68,20 @@ static inline void report_case_fds(const char *tests, size_t index, unsigned exp
     tests += strspn(tests, " ");
     fprintf(stderr, "%.*s left %u descriptors, expected %u\n",
             (int)strcspn(tests, ","), tests, after, expected);
+    abort();
 }
 
 typedef void (*fixture_case_t)(void);
-#define CHECK_FD_CASES(...) do { \
+#define CHECK_FD_CASES(...) CHECK_FD_CASES_WITH(run_fixture_case, __VA_ARGS__)
+static inline void run_fixture_case(fixture_case_t run) { run(); }
+
+#define CHECK_FD_CASES_WITH(invoke, ...) do { \
     const unsigned initial_ = fixture_fd_count(); \
     FOR_FIXTURE_ROWS(i_, cases_, (static const fixture_case_t), __VA_ARGS__) { \
-        cases_[i_](); \
+        invoke(cases_[i_]); \
         const unsigned after_ = fixture_fd_count(); \
         if (after_ != initial_) \
-            report_case_fds(#__VA_ARGS__, i_, initial_, after_); \
-        assert(after_ == initial_); \
+            fail_case_fds(#__VA_ARGS__, i_, initial_, after_); \
     } \
 } while (0)
 

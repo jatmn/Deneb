@@ -608,9 +608,7 @@ int main(void)
         {true, true}, {true, false}, {false, true}, {false, false},
     ) {
         SAMPLE_FIELDS(observed, nozzle_temp_missing, gaps[i].nozzle, bed_temp_missing, gaps[i].bed);
-        if (!gaps[i].nozzle && !gaps[i].bed) {
-            SAMPLE_FIELDS(observed, has_error, false, error_key[0], 0);
-        }
+        SAMPLE_FIELDS_WHEN(!gaps[i].nozzle && !gaps[i].bed, observed, has_error, false, error_key[0], 0);
         expect_readings(display, NULL, NULL, gaps[i].nozzle ? missing : "21 / 0 \u00b0C",
                         gaps[i].bed ? missing : "0 / 0 \u00b0C");
         if (!i)

@@ -65,9 +65,7 @@ static void model_line(const float to[], bool arc)
     seen.close += !path && !m.vague && fed > 0 && m.may_fed == m.most_fed &&
                   fabs(m.fed - m.most_fed - 0.001 * m.flow / 100) < 0.0002;
     SAMPLE_WHEN(fresh || some || m.vague || m.near[E], m.may_fed, fmax(m.may_fed, m.fed));
-    if (fresh) {
-        SAMPLE_FIELDS(m, most_fed, m.fed, printed, fmax(m.printed, top));
-    }
+    SAMPLE_FIELDS_WHEN(fresh, m, most_fed, m.fed, printed, fmax(m.printed, top));
     m.vague = !fresh && (m.vague || m.near[E]);
     memcpy(m.planned, to, sizeof(m.planned));
     memset(m.near, 0, sizeof(m.near));
@@ -223,9 +221,7 @@ static void model_flow(const char *line)
 {
     float value = (float)m.flow;
     (void)word(line, 'S', &value);
-    if (!m.told_flow || (int)value != m.flow) {
-        SAMPLE_FIELDS(m, vague, true, may_fed, fmax(m.may_fed, m.fed));
-    }
+    SAMPLE_FIELDS_WHEN(!m.told_flow || (int)value != m.flow, m, vague, true, may_fed, fmax(m.may_fed, m.fed));
     m.told_flow |= strchr(line, 'S') != NULL;
     m.flow = (int)value;
 }

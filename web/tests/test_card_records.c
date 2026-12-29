@@ -112,9 +112,7 @@ bool deneb_sd_lease_current(const deneb_sd_lease_t *lease)
             fixture_format(changed_path, CORRUPT "%016llx", suffix);
         }
         put_text(changed_path, "wx", "occupied");
-    } else if (action == LOSE_AFTER_RENAME) {
-        DRIVE_VALUE(removed, true, return true);
-    }
+    } else DRIVE_WHEN(action == LOSE_AFTER_RENAME, removed, true, return true);
     if (swap_directory) {
         assert(!rename("card/" DENEB_MATERIAL_CATALOG_NAME, "old"));
         CHECK_THEN(!mkdir("card/" DENEB_MATERIAL_CATALOG_NAME, 0700), swap_directory = false);

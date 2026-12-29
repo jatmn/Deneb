@@ -307,6 +307,15 @@ static inline int reply_clock_ms(struct timespec *out, int64_t ms)
         CHECK_SAMPLE(field, value, "case " #condition); \
 } while (0)
 
+/* One-shot injections clear the trigger before invoking the callback.
+ * Keep the original branch name in diagnostics even after that change. */
+#define DRIVE_WHEN(condition, field, value, event) do { \
+    if (condition) { \
+        CHECK_SAMPLE(field, value, "when " #condition ", before " #event); \
+        event; \
+    } \
+} while (0)
+
 #define DRIVE_VALUE(field, value, event) do { \
     CHECK_SAMPLE(field, value, #event); \
     event; \
@@ -335,11 +344,14 @@ static inline int reply_clock_ms(struct timespec *out, int64_t ms)
 
 /* Install two related readings on the same report, in order. Retain the
  * field names and check the representation of each reading separately. */
-#define SAMPLE_FIELDS(report, a, first, b, second) do { \
-    __typeof__(&(report)) const sample_ = &(report); \
-    CHECK_SAMPLE(sample_->a, first, #report); \
-    CHECK_SAMPLE(sample_->b, second, #report); \
+#define SAMPLE_FIELDS_WHEN(condition, report, a, first, b, second) do { \
+    if (condition) { \
+        __typeof__(&(report)) const sample_ = &(report); \
+        CHECK_SAMPLE(sample_->a, first, #report " when " #condition); \
+        CHECK_SAMPLE(sample_->b, second, #report " when " #condition); \
+    } \
 } while (0)
+#define SAMPLE_FIELDS(...) SAMPLE_FIELDS_WHEN(true, __VA_ARGS__)
 
 #define AFTER_DELAY(clock, delta, event) ADVANCE_THEN(clock, delta, event)
 

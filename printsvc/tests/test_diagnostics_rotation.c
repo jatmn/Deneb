@@ -42,8 +42,8 @@ static void emit_fault(unsigned int line, const char *detail)
 FIXTURE_READING(struct stat log_stat(const char *path),
     FIXTURE_OUTPUT(struct stat st = {0}, !stat(path, &st) || errno == ENOENT), st)
 
-FIXTURE_PROBE(int log_contains(const char *path, const char *fragment),
-    fixture_contains(path, fragment, true))
+#define LOG_RECORDS(path, ...) fixture_contains((path), true, (fixture_marker_t[]){__VA_ARGS__, {0}})
+FIXTURE_PROBE(int log_contains(const char *path, const char *fragment), LOG_RECORDS(path, {fragment}))
 
 static void remove_log(const char *path)
 {
@@ -78,7 +78,7 @@ static int first_record(const char *path)
     int first = -1;
     int previous = -1;
     while (fgets(line, sizeof(line), file)) {
-        assert(line[strlen(line) - 1] == '\n');
+        assert(line[0] && line[strlen(line) - 1] == '\n');
         unsigned int index;
         if (line[0] == 'L') {
             EXPECT_RESULT(sscanf(line, "L%u ", &index), 1, (int)index > previous);
@@ -115,8 +115,9 @@ static void test_continuous_rotation(const char *path, const char *archive)
     assert(rotations >= 3);
     EXPECT_FLAG(log_contains(path, "native.jobLine=4000 "), true, !log_contains(archive, "original fault"));
     EXPECT_AFTER(deneb_diagnostics_log_close(), deneb_diagnostics_log_open(NULL) == 0);
-    EXPECT_AFTER(emit_fault(4001, "fault after restart"), log_contains(path, "native.jobLine=4000 "));
-    EXPECT_FLAG(log_contains(path, "fault after restart"), true, log_stat(archive).st_ino == previous_inode);
+    emit_fault(4001, "fault after restart");
+    assert(LOG_RECORDS(path, {"native.jobLine=4000 "}, {"fault after restart"}));
+    assert(log_stat(archive).st_ino == previous_inode);
     deneb_diagnostics_log_close();
     printf("%s: rotations=%u peak_managed_bytes=%lld\n",
            path, rotations, (long long)high_water);
@@ -232,8 +233,8 @@ static void test_clip_failure(void)
     pread_truncate_to = 256 * 1000;
     EXPECT_RESULT(deneb_diagnostics_log_open(NULL), 0, pread_truncate_to < 0);
     assert(!log_stat(FALLBACK).st_ino);
-    EXPECT_RESULT(first_record(PRIMARY), 0, log_contains(PRIMARY, "L00255 "));
-    CHECK_THEN(!log_contains(PRIMARY, "L00256 "), close_primary(FALLBACK));
+    EXPECT_RESULT(first_record(PRIMARY), 0, LOG_RECORDS(PRIMARY, {"L00255 "}, {"L00256 ", .absent = true}));
+    close_primary(FALLBACK);
 }
 
 static void test_oversize_in_place(void)
@@ -249,8 +250,9 @@ static void test_oversize_in_place(void)
     /* An existing writable file can be compacted without a directory entry. */
     assert(chmod("primary", 0500) == 0);
     EXPECT_RESULT(deneb_diagnostics_log_open(NULL), 0, log_stat(PRIMARY).st_ino == before.st_ino);
-    EXPECT_FLAG(log_stat(PRIMARY).st_size <= LIMIT / 2, true, log_contains(PRIMARY, "most recent complete fault"));
-    CHECK_THEN(!log_contains(PRIMARY, "interrupted legacy record"), deneb_diagnostics_log_close());
+    assert(log_stat(PRIMARY).st_size <= LIMIT / 2);
+    CHECK_THEN(LOG_RECORDS(PRIMARY, {"most recent complete fault"}, {"interrupted legacy record", .absent = true}),
+               deneb_diagnostics_log_close());
     AFTER_OK(chmod("primary", 0700), remove_log(PRIMARY));
 }
 
@@ -277,8 +279,8 @@ static void test_write_failure(void)
     limit_writes((rlim_t)log_stat(FALLBACK).st_size);
     emit_fault(10, "fault while fallback cannot write");
     AFTER_OK(setrlimit(RLIMIT_FSIZE, &saved), expect_recovery(PRIMARY, 11, "fault after storage recovers"));
-    assert(!log_contains(FALLBACK, "fault after storage recovers"));
-    CHECK_THEN(!log_contains(FALLBACK, "fault while fallback cannot write"), deneb_diagnostics_log_close());
+    CHECK_THEN(LOG_RECORDS(FALLBACK, {"fault after storage recovers", .absent = true},
+                           {"fault while fallback cannot write", .absent = true}), deneb_diagnostics_log_close());
 
     AFTER_OK(deneb_diagnostics_log_open(NULL), emit_fault(12, "fault after reopening primary"));
     CHECK_THEN(log_contains(PRIMARY, "fault after reopening primary"), close_primary(FALLBACK));
@@ -301,9 +303,8 @@ static void test_copytruncate_and_short_write(void)
     /* A stopped process may have left part of an event on an earlier run. */
     EXPECT_AFTER(put_text(PRIMARY, "a", "interrupted diagnostic"), deneb_diagnostics_log_open(NULL) == 0);
     emit_fault(6, "fault after short write and reopen");
-    assert(log_contains(PRIMARY, "last complete line after truncation"));
-    assert(log_contains(PRIMARY, "fault after short write and reopen"));
-    CHECK_THEN(!log_contains(PRIMARY, "interrupted diagnostic"), close_primary(FALLBACK));
+    CHECK_THEN(LOG_RECORDS(PRIMARY, {"last complete line after truncation"}, {"fault after short write and reopen"},
+                           {"interrupted diagnostic", .absent = true}), close_primary(FALLBACK));
 }
 
 static void test_custom_write_failure(void)
