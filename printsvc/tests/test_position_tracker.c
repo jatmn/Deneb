@@ -69,8 +69,7 @@ static void model_line(const float to[], bool arc)
         SAMPLE_FIELDS(m, most_fed, m.fed, printed, fmax(m.printed, top));
     }
     m.vague = !fresh && (m.vague || m.near[E]);
-    memcpy(m.planned, to, sizeof(m.planned));
-    memset(m.near, 0, sizeof(m.near));
+    AFTER_COPY(m.planned, 0, to, sizeof(m.planned), memset(m.near, 0, sizeof(m.near)));
 }
 
 static bool moves_relative(int axis)
@@ -141,8 +140,7 @@ static void model_move(const char *line)
     bool unsettled[4];
     memcpy(unsettled, m.near, sizeof(unsettled));
     float end[4], before[4];
-    memcpy(end, m.at, sizeof(end));
-    memcpy(before, m.planned, sizeof(before));
+    AFTER_COPY(end, 0, m.at, sizeof(end), memcpy(before, m.planned, sizeof(before)));
     for (unsigned n = 1; n < count; n++) {
         arc_line(m.at, to, count, end);
         model_line(end, true);
@@ -162,8 +160,7 @@ static void model_accept(void)
     for (int i = X; i <= Z; i++)
         if (m.planned[i] != m.at[i] || m.near[i])
             m.sound[i] = false;
-    memcpy(m.planned, m.at, sizeof(m.planned));
-    memset(m.near, 0, sizeof(m.near));
+    AFTER_COPY(m.planned, 0, m.at, sizeof(m.planned), memset(m.near, 0, sizeof(m.near)));
 }
 
 static void model_home(const char *line)
@@ -213,8 +210,7 @@ static void model_release(const char *line)
         m.loose[i] |= all || strchr(line, "XYZ"[i]);
         m.sound[i] = false; /* the tracker takes any of them for all */
     }
-    memset(m.given, 0, sizeof(m.given));
-    m.most_fed = m.may_fed = m.fed; /* somebody may have pushed filament in by hand */
+    AFTER_FILL(m.given, 0, 0, sizeof(m.given), m.most_fed = m.may_fed = m.fed); /* somebody may have pushed filament in by hand */
 }
 
 /* Nothing moves, and no position changes before the next G28. */
@@ -286,8 +282,7 @@ static bool run(const char *line)
     static const float limit[] = {223, 220, TOP};
     static bool before;
     assert(lines < (int)(sizeof(program) / sizeof(*program)));
-    snprintf(program[lines++], sizeof(program[0]), "%s", line);
-    model_run(line);
+    DRIVE_TEXT(program[lines++], line, model_run(line));
     deneb_position_tracker_sent(&t, line);
 
     bool there = true, sure = m.has_feedrate && m.modes[0] && m.modes[1];

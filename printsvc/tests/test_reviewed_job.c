@@ -533,8 +533,7 @@ static void check_interrupted_upload(void)
     deneb_start_attempt_t attempt;
     int fd;
     deneb_pending_job_init(&upload, "sample.gcode");
-    strcpy(upload.uuid, "5b0c2f5e-7c1d-4c64-9d7a-0a8c1e6f2b31");
-    upload.tracker = 100;
+    DRIVE_TEXT(upload.uuid, "5b0c2f5e-7c1d-4c64-9d7a-0a8c1e6f2b31", upload.tracker = 100);
     long_fixture("G1 X3\n");
     restart_service();
     for (int kind = 0; kind < CASES; ++kind) {
@@ -572,8 +571,7 @@ static void check_interrupted_upload(void)
         upload.tracker = other.tracker;
         AFTER_OK(deneb_pending_job_file_clear_default(), restart_service());
     }
-    assert(!unlink(DENEB_PENDING_JOB_PATH ".lock"));
-    unlink(DENEB_PRINT_RECORD_INTERRUPTED);
+    AFTER_OK(unlink(DENEB_PENDING_JOB_PATH ".lock"), unlink(DENEB_PRINT_RECORD_INTERRUPTED));
     unlink(DENEB_PRINT_RECORD_ACTIVE);
     unlink("deneb-print-history.json");
 }
@@ -599,8 +597,7 @@ static void check_thumbnails(void)
     EXPECT_AFTER(WAIT_WHILE_LOCKED(lock, gate, !extracts), svc.job_check && !access(staged, F_OK));
     EXPECT_ACCEPTED(&svc, "ABORT<{}", reply, !svc.job_active && fixture_missing(active));
     char cancelled[sizeof(staged)];
-    strcpy(cancelled, staged);
-    EXPECT_AFTER(block_decode = 0, !pthread_mutex_unlock(&lock));
+    DRIVE_TEXT(cancelled, staged, EXPECT_AFTER(block_decode = 0, !pthread_mutex_unlock(&lock)));
 
     restart(job);
     assert(!close(stalled[0]) && !close(stalled[1]));
@@ -636,8 +633,7 @@ static void check_plate(void)
     long_fixture("G11\n");
     EXPECT_AFTER(refuse(job), !svc.status.plate_id && access("settings/plate-occupied", F_OK));
     /* A valid file with no writable settings must not reach preparation. */
-    assert(!rmdir("settings"));
-    fixture(1);
+    AFTER_OK(rmdir("settings"), fixture(1));
     EXPECT_AFTER(refuse(job), svc.status.error.code == DENEB_ERROR_STORAGE && !svc.flow.sent_count);
     assert(!mkdir("settings", 0700));
     EXPECT_AFTER(long_fixture("M105\n"), !IPC_REPLY(&svc, job, reply));
@@ -838,8 +834,7 @@ static void check_admission(void)
     /* Keep the cancelled reader in cleanup until a real Continue has
      * been refused, released its claim and survived the idle poll. */
     FIXTURE_PENDING_JOB(queued, "sample.gcode");
-    strcpy(queued.uuid, "86ab818f-15e4-42e8-9dc7-16e18d2c2880");
-    queued.tracker = 123;
+    DRIVE_TEXT(queued.uuid, "86ab818f-15e4-42e8-9dc7-16e18d2c2880", queued.tracker = 123);
     deneb_pending_job_file_t current;
     deneb_pending_job_action_plan_t plan;
     int fd = claim_continue(&queued, &current, &plan);
@@ -991,8 +986,7 @@ static void check_saved_job(void)
     char name[128], path[256], published[256];
     assert(snprintf(name, sizeof(name), "Macro Lens %0110d.gcode", 1) == 127);
     /* A new upload may accept a first card, a saved start never does. */
-    assert(storage_enroll);
-    snprintf(path, sizeof(path), DENEB_PRINT_JOB_SPOOL_NAME "/%s", name);
+    CHECK_THEN(storage_enroll, snprintf(path, sizeof(path), DENEB_PRINT_JOB_SPOOL_NAME "/%s", name));
     assert(!deneb_print_job_file_spool_path(name, published, sizeof(published)));
     AFTER_OK(mkdir(DENEB_PRINT_JOB_SPOOL_NAME, 0700), fixture(1));
     assert(!rename("sample.gcode", path));

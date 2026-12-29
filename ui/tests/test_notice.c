@@ -265,8 +265,7 @@ static void test_update_screen(int dir)
     locale_format_ss(expected, sizeof(expected), "notice.updated_fmt", "0.0.0-test+0123456789ab", "0.0.1-old");
     assert(!strcmp(body_text(page, 0), expected));
     EXPECT_CLICK(dismiss_button(page), pops == 1 && sends == 0); /* Nothing goes to the print service. */
-    assert(!exists(dir, DENEB_UPDATE_NOTICE_NAME) && !notice_screen_pending());
-    destroy_page(&screen_notice, page);
+    CHECK_THEN(!exists(dir, DENEB_UPDATE_NOTICE_NAME) && !notice_screen_pending(), destroy_page(&screen_notice, page));
     /* The next touchscreen start shows nothing. */
     EXPECT_AFTER(notice_screen_check_update(), !notice_screen_pending());
     expect_booted(dir, "0.0.0-test+0123456789ab");
@@ -305,8 +304,7 @@ static void test_plate(void)
     assert(label_reads(msg, locale_get("status.wait")));
     WITH_OVERRIDE(state.nozzle_temp_cur, 180, 37,
         EXPECT_AFTER(screen_plate.refresh(), label_reads(msg, locale_get("plate.cool"))));
-    strcpy(state.current_req, DENEB_PRINT_REQ_IDLE);
-    EXPECT_AFTER(screen_plate.refresh(), !lv_obj_is_disabled(btn));
+    DRIVE_TEXT(state.current_req, DENEB_PRINT_REQ_IDLE, EXPECT_AFTER(screen_plate.refresh(), !lv_obj_is_disabled(btn)));
     assert(label_reads(msg, locale_get("plate.inspect")));
     /* A new service, heater target or loss of status between refresh and tap. */
     WITH_OVERRIDE(state.connected, false, true, send_click(btn));

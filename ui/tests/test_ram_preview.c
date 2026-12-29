@@ -72,8 +72,7 @@ FAIL_WORKER_START_WHEN(fail_worker)
 WRAP_HOST_CALL(struct dirent *, readdir, DIR *dir)
 {
     if (!access("hold-scan", F_OK)) {
-        assert(!close(open("reading", O_WRONLY | O_CREAT, 0600)));
-        sleep(20);
+        AFTER_OK(close(open("reading", O_WRONLY | O_CREAT, 0600)), sleep(20));
     }
     bool fail_read = !access("fail-read", F_OK);
     errno = 0;
@@ -150,8 +149,7 @@ unsigned long long usb_media_id(int fd)
         if (fstat(fd, &st))
             return 0;
         if (S_ISREG(st.st_mode) && !access("hold-file", F_OK)) {
-            assert(!close(open("reading-file", O_CREAT | O_WRONLY, 0600)));
-            sleep(20);
+            AFTER_OK(close(open("reading-file", O_CREAT | O_WRONLY, 0600)), sleep(20));
         }
         if (!access(S_ISDIR(st.st_mode) ? "wrong-directory" : "wrong-file", F_OK) ||
             (live_checks == 2 && !access("swap-during-scan", F_OK)))
@@ -416,8 +414,7 @@ static void check_material_pages(void)
     for (unsigned i = 0; i <= 32; ++i) {
         EXPECT_AFTER(snprintf(path, sizeof(path), "profiles/%08x-0000-0000-0000-000000000001.json", i), !unlink(path));
     }
-    assert(!rmdir("profiles"));
-    screen_mgr_pop();
+    AFTER_OK(rmdir("profiles"), screen_mgr_pop());
 }
 
 /* Network reads the certificate again each time it opens. */
@@ -465,8 +462,7 @@ static long long test_ms(void)
 
 static void wait_step(long long deadline, const screen_ops_t *screen)
 {
-    assert(test_ms() < deadline);
-    usleep(2000);
+    CHECK_THEN(test_ms() < deadline, usleep(2000));
     if (screen)
         screen->refresh();
 }
@@ -681,8 +677,7 @@ static void check_usb_review(void)
     assert(lv_obj_get_child_count(overflow) == 34 && has_text(overflow, "Page 1"));
     EXPECT_FLAG(has_text(overflow, locale_get("update.incomplete")), false, file_count == MAX_FILES && more_files);
     print_file_entry_t first[MAX_FILES];
-    memcpy(first, file_entries, sizeof(first));
-    EXPECT_CLICK(file_buttons[0], selected_idx == 0);
+    AFTER_COPY(first, 0, file_entries, sizeof(first), EXPECT_CLICK(file_buttons[0], selected_idx == 0));
     FIXTURE_RESULT(lv_obj_t *pager, lv_obj_get_child(overflow, -1), lv_obj_is_disabled(lv_obj_get_child(pager, 0)));
     /* Even if Next itself meets a failed lookup, retain the page without
      * reading a directory until a fresh identity matches the disk. The
@@ -728,12 +723,10 @@ static void check_usb_review(void)
     EXPECT_REFRESH(LOST, scan.pending && retry_listing && file_offset == MAX_FILES);
     assert(has_text(overflow, locale_get("usb.waiting")));
     EXPECT_REFRESH(USB_LOOKUP_READY, scan.pending && !scanning && has_text(overflow, locale_get("usb.waiting")));
-    assert(!unlink("usb/extra.gcode"));
-    RELEASE_READER(retry_listing);
+    AFTER_OK(unlink("usb/extra.gcode"), RELEASE_READER(retry_listing));
     finish_scan();
     assert(!file_count && has_text(overflow, "Page 2") && has_text(overflow, locale_get("print.no_files")));
-    assert(!has_text(overflow, locale_get("update.incomplete")));
-    add_entry("usb/extra.gcode");
+    CHECK_THEN(!has_text(overflow, locale_get("update.incomplete")), add_entry("usb/extra.gcode"));
     tap_and_finish_scan(lv_obj_get_child(lv_obj_get_child(overflow, 0), 0));
     assert(file_count == MAX_FILES && more_files && !file_offset);
     /* Never continue a page walk on a replacement mount. */
@@ -822,8 +815,7 @@ static void check_usb_review(void)
         EXPECT_SCREEN_WITH(second_drive, 999, screen_print.refresh(),
                            scanning && !discard_scan && kept_drive == mount_id);
         EXPECT_USB_TAP(late ? LATE : USB_LOOKUP_READY, refresh, scanning && discard_scan && !kept_drive);
-        assert(!unlink("hold-scan") && !unlink("reading"));
-        identity = USB_LOOKUP_READY;
+        CHECK_THEN(!unlink("hold-scan") && !unlink("reading"), identity = USB_LOOKUP_READY);
         EXPECT_SCREEN(finish_scan(), listed_drive == second_drive && has_text(list, "test.gcode"));
         /* The first drive appears again once this one has gone. */
         DRIVE_VALUE(second_drive, 0, screen_print.refresh());
@@ -843,8 +835,7 @@ static void check_usb_review(void)
     assert(has_text(status_msg, locale_get("update.scanning")));
     EXPECT_REFRESH(LOST, !retry_review && !scanning && !has_text(list, "test.gcode"));
     assert(has_text(status_msg, locale_get("update.incomplete")));
-    assert(has_text(list, locale_get("update.incomplete")) && retry_listing);
-    refresh_print_with(USB_LOOKUP_READY);
+    CHECK_THEN(has_text(list, locale_get("update.incomplete")) && retry_listing, refresh_print_with(USB_LOOKUP_READY));
     EXPECT_AFTER(expect_test_listing(list), listed_drive == mount_id);
     second_drive = 0;
     /* A replacement drive drops it as well: its list appears instead. */
@@ -938,8 +929,7 @@ static void check_usb_review(void)
     /* Windows marks System Volume Information hidden, and a job can be
      * hidden too. Neither is listed. The attribute decides, not the name:
      * without it both are ordinary entries. */
-    assert(!mkdir("usb/System Volume Information", 0700));
-    add_entry("usb/hidden.gcode");
+    AFTER_OK(mkdir("usb/System Volume Information", 0700), add_entry("usb/hidden.gcode"));
     EXPECT_SCAN_WITH("usb/shown.gcode", refresh,
                      file_count == 2 && has_text(list, "Parts") && has_text(list, "shown.gcode"));
     assert(!has_text(list, "System Volume Information") && !has_text(list, "hidden.gcode"));
@@ -991,8 +981,7 @@ static bool pause_publication;
 static void thumbnail_published(void)
 {
     if (pause_publication) {
-        assert(!sem_post(&published));
-        WAIT_FOR_READER(sem_trywait(&resume_worker), EAGAIN);
+        AFTER_OK(sem_post(&published), WAIT_FOR_READER(sem_trywait(&resume_worker), EAGAIN));
     }
 }
 
@@ -1009,8 +998,7 @@ static void check_thumbnail_exit(void)
     memcpy(scan.name, "job.ufp", sizeof("job.ufp"));
     assert(!sem_init(&published, 0, 0) && !sem_init(&resume_worker, 0, 0));
     assert(send(pair[0], &data, sizeof(data), 0) == sizeof(data));
-    assert(send(pair[0], pixels, sizeof(pixels), 0) == sizeof(pixels));
-    scanning = pause_publication = true;
+    CHECK_THEN(send(pair[0], pixels, sizeof(pixels), 0) == sizeof(pixels), scanning = pause_publication = true);
     atomic_store(&scan.cancel, false);
     FIXTURE_OUTPUT(pthread_t worker, !pthread_create(&worker, NULL, receive_thumbnail, &pair[1]));
     EXPECT_AFTER(WAIT_FOR_READER(sem_trywait(&published), EAGAIN), atomic_load(&scan.pixels) && !atomic_load(&scan.cancel));
@@ -1030,8 +1018,7 @@ static void check_thumbnail_exit(void)
         EXPECT_FLAG(read_result(pair[1]), true, (atomic_load(&scan.pixels) != NULL) == (pass == 0));
         if (pass != 1)
             print_destroy();
-        assert(!atomic_load(&scan.pixels));
-        scanning = false;
+        CHECK_THEN(!atomic_load(&scan.pixels), scanning = false);
     }
     assert(!close(pair[0]) && !close(pair[1]));
 }
@@ -1200,8 +1187,7 @@ int main(int argc, char **argv)
     if ((argc == 5 || argc == 6) && !strcmp(argv[1], "--scan-usb")) {
         /* Check the real spawn environment before substituting the fixture. */
         assert(getenv("PATH") && !strcmp(getenv("PATH"), "/sbin:/usr/sbin:/bin:/usr/bin"));
-        assert(!setenv("PATH", ".", 1));
-        usb_present = true;
+        AFTER_OK(setenv("PATH", ".", 1), usb_present = true);
         mount_id = (unsigned)strtoul(argv[2], NULL, 10);
         return usb_scan_child(argv[2], argv[3], argv[4], argv[5]);
     }
@@ -1211,8 +1197,7 @@ int main(int argc, char **argv)
         FIXTURE_RESULT(size_t length, strlen(names[i]), valid_filename_encoding(names[i], length));
         EXPECT_RANGE(size_t, cut, 2, length, !valid_filename_encoding(names[i], cut));
     }
-    assert(argc == 2);
-    locale_dir = open(argv[1], O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    CHECK_THEN(argc == 2, locale_dir = open(argv[1], O_RDONLY | O_DIRECTORY | O_CLOEXEC));
     FIXTURE_OUTPUT(char tmp[] = "./preview-XXXXXX", mkdtemp(tmp) && !chdir(tmp) && !mkdir(DENEB_SETUP_DIR, 0700));
     EXPECT_AFTER(work_dir = open(".", O_RDONLY | O_DIRECTORY | O_CLOEXEC), locale_dir >= 0 && work_dir >= 0);
     init_graphics();
@@ -1302,8 +1287,7 @@ int main(int argc, char **argv)
     select_row(7, -1, "settings.admin");
     EXPECT_AFTER(wait_for_storage(web, locale_get("admin.card_missing")), !page_message("admin.unknown"));
     CHECK_THEN(!page_message("admin.clock_unset"), check_admin_text());
-    assert(!close(locale_dir) && !close(work_dir));
-    stop_graphics();
+    CHECK_THEN(!close(locale_dir) && !close(work_dir), stop_graphics());
     assert(!unlink(DENEB_SETUP_DIR "/" SETUP_MARKER) && !unlink(DENEB_SETUP_LOCK));
     assert(!rmdir(DENEB_SETUP_DIR) && !chdir("..") && !rmdir(tmp));
     return 0;

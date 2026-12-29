@@ -135,8 +135,7 @@ static void test_fixture(void)
 
     /* Lowercase and uppercase nibbles at both ends. */
     uint8_t edge[32];
-    memset(edge, 0, sizeof(edge));
-    edge[0] = 0x0a;
+    AFTER_FILL(edge, 0, 0, sizeof(edge), edge[0] = 0x0a);
     EXPECT_INPUT(edge[31], 0xf0, tls_fingerprint_format(edge, text), strlen(text) == TLS_FINGERPRINT_TEXT_SIZE - 1);
     assert(!strncmp(text, "0A:00", 5) && !strcmp(text + strlen(text) - 5, "00:F0"));
     assert(text[23] == '\n' && text[47] == '\n' && text[71] == '\n' && text[22] != ':');
@@ -310,8 +309,7 @@ static void test_read(void)
     assert(closed_seen && closed_wiped && watched_len == sizeof(tls_fixture) - 1);
     /* A read error after part of the file. */
     EXPECT_AFTER(watch_reads(100, EIO, 0), tls_fingerprint_read("tls", "server.pem", digest) == TLS_FINGERPRINT_INVALID);
-    assert(closed_seen && closed_wiped && watched_len == 100);
-    watch = false;
+    CHECK_THEN(closed_seen && closed_wiped && watched_len == 100, watch = false);
 
     assert(tls_fingerprint_read("tls", "", digest) == TLS_FINGERPRINT_INVALID);
     assert(tls_fingerprint_read("tls", "../tls/server.pem", digest) == TLS_FINGERPRINT_INVALID);
@@ -331,8 +329,7 @@ static void test_read(void)
     /* Empty, at the size limit and one byte over it. */
     CHECK_PEM("empty.pem", "", 0, digest, TLS_FINGERPRINT_INVALID);
     static char big[TLS_FINGERPRINT_MAX_FILE + 1];
-    memset(big, 'x', sizeof(big));
-    memcpy(big, tls_fixture, sizeof(tls_fixture) - 1);
+    AFTER_FILL(big, 0, 'x', sizeof(big), memcpy(big, tls_fixture, sizeof(tls_fixture) - 1));
     CHECK_PEM("limit.pem", big, TLS_FINGERPRINT_MAX_FILE, digest, TLS_FINGERPRINT_OK);
     CHECK_PEM("over.pem", big, sizeof(big), digest, TLS_FINGERPRINT_INVALID);
 

@@ -105,8 +105,7 @@ static void check_connect_timeout(void)
                "test ! -e lock.unconfirmed || exit 3\n"
                "echo state=reconnecting >status\n"
                "echo 'status=error reason=timeout'\nexit 1\n");
-    assert(!chmod("bridge", 0700));
-    run_worker = true;
+    AFTER_OK(chmod("bridge", 0700), run_worker = true);
     for (int i = 0; i < 2; ++i) {
         EXPECT_CLICK(connect_button, !bridge_is_busy());
         lv_obj_delete(df_screen);
@@ -248,16 +247,14 @@ int main(int argc, char **argv)
     write_file(DF_STATUS_FILE, "");
     send_click(cancel_button);
     expect_status(9500, false, false, locale_get("digital_factory.request_running"), 1);
-    assert(rmdir(DF_LOCK_DIR) == 0);
-    write_file(DF_STATUS_FILE, "state=disconnected\n");
+    AFTER_OK(rmdir(DF_LOCK_DIR), write_file(DF_STATUS_FILE, "state=disconnected\n"));
     const char *offline = locale_get("digital_factory.status_disconnected");
     expect_status(10000, true, true, offline, 2);
 
     /* Keep the offline status unchanged when the binding is removed. */
     AFTER_OK(unlink("binding"), expect_status(14000, true, true, offline, 2));
     expect_status(15000, true, false, offline, 3);
-    assert(unlink(DF_STATUS_FILE) == 0);
-    write_file("binding", "bound");
+    AFTER_OK(unlink(DF_STATUS_FILE), write_file("binding", "bound"));
     expect_status(19000, true, false, unknown, 3);
     expect_status(20000, true, true, unknown, 4);
 
@@ -281,8 +278,7 @@ int main(int argc, char **argv)
     /* Redirecting the command output clears the marker before UCI is updated. */
     EXPECT_REPORT("", 27000, false, false, pending, 7);
 
-    assert(unlink("binding") == 0);
-    write_file(DF_STATUS_FILE, "state=disconnected\n");
+    AFTER_OK(unlink("binding"), write_file(DF_STATUS_FILE, "state=disconnected\n"));
     AFTER_OK(rmdir(DF_LOCK_DIR), expect_status(28000, true, false, offline, 8));
 
     /* A shell launch failure cannot strand a lock or a pending status. */

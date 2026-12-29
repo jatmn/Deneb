@@ -101,8 +101,7 @@ static void linux_fixture(void)
     put("ssh-running", "");
     put("ssh-enabled", "");
     RUN_TABLE(i, overlay, put(overlay[i].file, overlay[i].text));
-    assert(!symlink("../usr/share/deneb/empty", "overlay/upper/www/deneb"));
-    put("rom/etc/shadow", ROM_SHADOW);
+    AFTER_OK(symlink("../usr/share/deneb/empty", "overlay/upper/www/deneb"), put("rom/etc/shadow", ROM_SHADOW));
     assert(!symlink("../usr/share/deneb/www", "rom/www/deneb"));
 }
 
@@ -227,8 +226,7 @@ static void check_exclusions(void)
     AFTER_OK(close(upload), open_reset(7));
     upload = checked_fd(deneb_background_action_share(DENEB_SETUP_LOCK));
     EXPECT_CLICK(dialog.confirm, !dialog.card && dialog.lock < 0);
-    assert(!close(upload));
-    send_click(dialog.cancel);
+    AFTER_OK(close(upload), send_click(dialog.cancel));
 
     /* A changed or unaccepted card has no token. */
     DRIVE_VALUE(card_state, DENEB_SD_CHANGED, open_reset(0));
@@ -364,8 +362,7 @@ static void check_steps(void)
      * anything else, and goes once it would be empty. */
     assert(!stat(HOME ".deneb-usb-import/sub", &st) && S_ISDIR(st.st_mode));
     assert(!unlink(HOME ".deneb-usb-import/sub/keep.txt") && !rmdir(HOME ".deneb-usb-import/sub"));
-    assert(!unlink(HOME ".deneb-usb-import/notes.txt"));
-    put(HOME ".deneb-usb-import/job", "deneb");
+    AFTER_OK(unlink(HOME ".deneb-usb-import/notes.txt"), put(HOME ".deneb-usb-import/job", "deneb"));
     /* A failed lookup is never taken for a missing file: the step fails
      * and the staging file stays for the next attempt. */
     EXPECT_AFTER(stage_lookup_fails = true, !deneb_factory_reset_step(DENEB_RESET_PRINT_FILES, 7));
@@ -421,10 +418,8 @@ static void check_full_reset(void)
     EXPECT_CLICK(dialog.confirm, label_reads(dialog.status, locale_get("reset.restarting")));
     EXPECT_FLAG(controller_applied == 1 && exists("rebooted"), true, !exists("ssh-running") && !exists("ssh-enabled"));
     assert_card(false);
-    assert(!rmdir("overlay/upper") && !mkdir("overlay/upper", 0700));
-    screen_mgr_pop();
-    assert(!close(dialog.lock));
-    dialog.lock = -1;
+    CHECK_THEN(!rmdir("overlay/upper") && !mkdir("overlay/upper", 0700), screen_mgr_pop());
+    AFTER_OK(close(dialog.lock), dialog.lock = -1);
 }
 #endif
 

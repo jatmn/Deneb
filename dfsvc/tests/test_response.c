@@ -316,8 +316,7 @@ static void test_transfer(void)
         DENEB_DF_TRANSFER_NONE, DENEB_DF_TRANSFER_FAILED,
         DENEB_DF_TRANSFER_UNCONFIRMED, DENEB_DF_TRANSFER_NONE
     ) {
-        assert(!setenv("FAIL_DOWNLOAD", i == 1 ? "1" : "", 1));
-        capture_size = 0;
+        AFTER_OK(setenv("FAIL_DOWNLOAD", i == 1 ? "1" : "", 1), capture_size = 0);
         handle_print_request(&ws, "{\"job_id\":\"fixture\",\"job_name\":\"private.gcode\","
             "\"job_instance_uuid\":\"" JOB_UUID "\",\"download_url\":\"https://fixture.invalid/private\"}");
         FIXTURE_MESSAGE(reply, 128, n, "{\"payload\":{\"job_id\":\"fixture\","
@@ -338,8 +337,7 @@ static void test_transfer(void)
         "\"job_instance_uuid\":\"" JOB_UUID "\",\"download_url\":\"https://fixture.invalid/private\"}",
         JOB_NAME_SIZE - 4, 0);
     EXPECT_AFTER(handle_print_request(&ws, message), fixture_missing("downloaded"));
-    assert(!setenv("PATH", "/nonexistent", 1) && !unlink("wget"));
-    finish_replies(pid);
+    CHECK_THEN(!setenv("PATH", "/nonexistent", 1) && !unlink("wget"), finish_replies(pid));
 }
 
 static void test_masked_frames(void)
@@ -474,8 +472,7 @@ int __wrap_sethostname(const char *name, size_t len)
     assert(len == strlen(name) && len < sizeof(running_name));
     if (fail_hostname)
         return -1;
-    memcpy(running_name, name, len + 1);
-    return 0;
+    AFTER_COPY(running_name, 0, name, len + 1, return 0);
 }
 
 static void test_printer_rename(void)
@@ -508,10 +505,8 @@ static void test_printer_rename(void)
     for (int i = 0; i < 3; ++i) {
         for (int j = 0; j < 3; ++j)
             put(packages[j], "old\n");
-        assert(!setenv("FAIL_COMMIT", i == 1 ? "system" : "", 1));
-        fail_hostname = i == 2;
-        strcpy(running_name, "Before");
-        capture_size = 0;
+        AFTER_OK(setenv("FAIL_COMMIT", i == 1 ? "system" : "", 1), fail_hostname = i == 2);
+        DRIVE_TEXT(running_name, "Before", capture_size = 0);
         handle_printer_action_request(NULL, &ws, request);
         EXPECT_AFTER(check_action_status(i == 0), !strcmp(running_name, i == 0 ? EXPECTED_NAME : "Before"));
         for (int j = 0; j < 3; ++j) {

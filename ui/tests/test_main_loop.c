@@ -263,13 +263,11 @@ void backend_poll(void)
         }
         now_ms += 50;
         SAMPLE_FIELDS(panel, connected, true, is_printing, b == 'b');
-        strcpy(panel.current_req, b == 's' ? DENEB_PRINT_REQ_STARTING : "");
-        panel.print_interrupted = b == 'i';
+        DRIVE_TEXT(panel.current_req, b == 's' ? DENEB_PRINT_REQ_STARTING : "", panel.print_interrupted = b == 'i');
         SAMPLE_INPUTS(notice_waiting, panel.print_interrupted, conflict_waiting, b == 'c');
         return;
     }
-    assert(status_polls == 0 || now_ms - last_status_ms >= 50);
-    last_status_ms = now_ms;
+    CHECK_THEN(status_polls == 0 || now_ms - last_status_ms >= 50, last_status_ms = now_ms);
     if (status_polls++ == 0)
         now_ms += first_poll_cost_ms;
 }
@@ -374,8 +372,7 @@ int main(void)
     SAMPLE_INPUTS(card_retries, 5, card, DENEB_SD_UNKNOWN);
     card_attempts = 0;
     DRIVE_VALUE(card_slow, true, EXPECT_LOOP(status_polls == 21 && conflict_checks == 2));
-    assert(!card_worker && card_attempts == 1 && card_retries == 4);
-    card_slow = false;
+    CHECK_THEN(!card_worker && card_attempts == 1 && card_retries == 4, card_slow = false);
     reset_fixture(4000, 50, LV_NO_TIMER_READY, 0);
     EXPECT_LOOP(card_attempts == 2 && card_retries == 3);
     card_retries = 0;
@@ -415,8 +412,7 @@ int main(void)
     EXPECT_LOOP(!startup_sound && !chimes); /* No touch device. */
     test_touch_fd = pfd[0];
     for (int i = 0; i < 5; ++i) {
-        assert(write(pfd[1], "t", 1) == 1);
-        reset_fixture(5000, 6000, LV_NO_TIMER_READY, 0);
+        CHECK_THEN(write(pfd[1], "t", 1) == 1, reset_fixture(5000, 6000, LV_NO_TIMER_READY, 0));
         first_frame_ms = i == 3 ? 5000 : 0;
         SAMPLE_FIELDS(panel, connected, i != 0, has_error, i == 1);
         notice_waiting = i == 2;
@@ -430,8 +426,7 @@ int main(void)
     test_touch_fd = -1;
 
     /* Event-driven mode also wakes immediately from poll() on readable ZMQ status fd. */
-    assert(write(pfd[1], "z", 1) == 1);
-    reset_fixture(6000, 5000, LV_NO_TIMER_READY, 0);
+    CHECK_THEN(write(pfd[1], "z", 1) == 1, reset_fixture(6000, 5000, LV_NO_TIMER_READY, 0));
     DRIVE_VALUE(test_zmq_fd, pfd[0], EXPECT_LOOP(status_polls == 2 && sleeps == 0));
 
     /* First connected report 50 ms after the initial prompt check.

@@ -65,8 +65,7 @@ int __wrap_getifaddrs(struct ifaddrs **all)
     list[1].ifa_addr = *unseen ? (struct sockaddr *)&address[4] : NULL;
     assert(!*unseen || inet_pton(AF_INET, unseen, &address[4].sin_addr) == 1);
     list[1].ifa_next = *wire ? &list[2] : NULL;
-    assert(!*wire || inet_pton(AF_INET, wire, &address[2].sin_addr) == 1);
-    *all = list;
+    CHECK_THEN(!*wire || inet_pton(AF_INET, wire, &address[2].sin_addr) == 1, *all = list);
     return 0;
 }
 void __wrap_freeifaddrs(struct ifaddrs *all) { assert(all); }
@@ -238,8 +237,7 @@ static void test_setup_wifi(const char *locales)
     saved_mode("psk2");
     CHECK_THEN(!unlink("reloaded") && !rename("sbin/wifi", "sbin/off"), save_wpa3("network.wifi_reload"));
     EXPECT_AFTER(saved_mode("sae"), access("reloaded", F_OK) && !rename("sbin/off", "sbin/wifi"));
-    assert(!unlink("committed-mode"));
-    screen_mgr_replace(&screen_network);
+    AFTER_OK(unlink("committed-mode"), screen_mgr_replace(&screen_network));
     unsigned reads = uci_reads;
     EXPECT_SCREEN(wait_ms(5000), uci_reads == reads);
 }
@@ -295,8 +293,7 @@ int main(int argc, char **argv)
     }
     radio_off = station_off = "1";
     start_framebuffer();
-    assert(!locale_init("en"));
-    ui_thread = pthread_self();
+    AFTER_OK(locale_init("en"), ui_thread = pthread_self());
     open_test_screen(&screen_network);
     check_time_sync_examples();
     test_setup_wifi(argv[1]);

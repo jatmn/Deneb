@@ -79,8 +79,7 @@ static int heater_result;
 static uint64_t cooldown_id;
 int backend_send_gcode(const char *gcode)
 {
-    snprintf(heater_lines, sizeof(heater_lines), "%s", gcode);
-    return heater_result;
+    DRIVE_TEXT(heater_lines, gcode, return heater_result);
 }
 
 CHECKED_RESPONSE(int, backend_send_gcodes, (const char *const *gcodes, size_t count), count == 3,
@@ -125,8 +124,7 @@ static void finish_lookups(void)
 /* The late-answer scenarios require a worker still pending at release. */
 static void release_selection(void)
 {
-    assert(atomic_load(&hold_selection) && atomic_load(&workers));
-    atomic_store(&hold_selection, false);
+    CHECK_THEN(atomic_load(&hold_selection) && atomic_load(&workers), atomic_store(&hold_selection, false));
 }
 
 /* What the settings hold. Every page reads it again, also after a restart. */
@@ -151,8 +149,7 @@ int __wrap_deneb_print_profile_read_materials(deneb_print_profile_materials_t *o
 {
     check_reader();
     SAMPLE_TEXT(*out, selected, selected_guid, older, nozzle_guid);
-    snprintf(out->confirmed, sizeof(out->confirmed), "%s", *nozzle_guid ? "" : selected_guid);
-    atomic_fetch_add(&selections, 1);
+    DRIVE_TEXT(out->confirmed, *nozzle_guid ? "" : selected_guid, atomic_fetch_add(&selections, 1));
     SLEEP_WHILE(atomic_load(&hold_selection), 1000);
     return atomic_load(&settings_unreadable) ? deneb_print_profile_parse_materials(NULL, out) : 0;
 }
@@ -500,8 +497,7 @@ static void check_print_mount_on_close(void)
     STEP_WHILE(400, mount_state(&busy) || busy, usleep(5000));
     assert(!mount_state(&busy) && !busy);
 
-    assert(!pthread_mutex_lock(&mount_lock));
-    hold_publish = true;
+    AFTER_OK(pthread_mutex_lock(&mount_lock), hold_publish = true);
     unsigned before = publishes;
     AFTER_OK(pthread_mutex_unlock(&mount_lock), screen_mgr_push(&screen_print));
     for (int i = 0; i < 400 && !busy; i++) {
@@ -514,8 +510,7 @@ static void check_print_mount_on_close(void)
 
     WITH_FIXTURE_LOCK(mount_lock, EXPECT_AFTER(hold_publish = false, !pthread_cond_broadcast(&mount_moved)));
     STEP_WHILE(400, mount_state(&busy) || busy, usleep(5000));
-    assert(!mount_state(&busy) && !busy);
-    tick_count(8);
+    CHECK_THEN(!mount_state(&busy) && !busy, tick_count(8));
     usleep(50000);
     assert(!mount_state(NULL) && publishes == before + 1);
 }
@@ -649,11 +644,9 @@ static void check_temperature_actions(void)
 
     EXPECT_OVERRIDE(observed.manual_state, DENEB_MANUAL_RUNNING, DENEB_MANUAL_COMPLETE,
         !heater_tap(nozzle, "") && !heater_tap(bed, "") && !heater_tap(cooldown, ""));
-    snprintf(observed.current_req, sizeof(observed.current_req), "Printing");
-    observed.is_printing = true;
+    DRIVE_TEXT(observed.current_req, "Printing", observed.is_printing = true);
     assert(!heater_tap(nozzle, "") && !heater_tap(bed, "") && !heater_tap(cooldown, ""));
-    snprintf(observed.current_req, sizeof(observed.current_req), DENEB_PRINT_REQ_IDLE);
-    observed.is_printing = false;
+    DRIVE_TEXT(observed.current_req, DENEB_PRINT_REQ_IDLE, observed.is_printing = false);
     /* A visit to Status while the queue already reports zero must not
      * erase a choice or make it look like an acknowledged command. */
     const int choices[] = {175, 45};
@@ -774,8 +767,7 @@ static const char *const panel_languages[] = {"de", "fr", "nl", "zh-Hans", "en-p
 static void check_unconfirmed_conflict(void)
 {
     /* The question about it fits between the longest list and the buttons. */
-    snprintf(nozzle_guid, sizeof(nozzle_guid), "%s", selected_guid);
-    queue_fixture(5, nozzle, unconfirmed_pla);
+    DRIVE_TEXT(nozzle_guid, selected_guid, queue_fixture(5, nozzle, unconfirmed_pla));
     for (unsigned i = 0; i < sizeof(panel_languages) / sizeof(*panel_languages); ++i) {
         AFTER_OK(locale_set(panel_languages[i]), screen_mgr_push(&screen_print_conflict));
         lv_obj_t *hint = active_label("print_conflict.check_loaded");
@@ -799,8 +791,7 @@ static void check_unconfirmed_conflict(void)
             lv_obj_get_coords(item, &above);
             lv_obj_get_coords(label, &text);
             assert(text.x1 > above.x1 && text.x2 < above.x2 && text.y1 > above.y1 && text.y2 < above.y2);
-            assert(!n || above.x1 > below.x2);
-            below = above;
+            CHECK_THEN(!n || above.x1 > below.x2, below = above);
             /* No word is cut in two. */
             char *words = fixture_text(64, "%s", lv_label_get_text(label));
             for (char *w = strtok(words, " "); w; w = strtok(NULL, " ")) {
@@ -1335,8 +1326,7 @@ static void check_resume_question(void)
     SAMPLE_FIELDS(observed, nozzle_temp_set, 0, bed_temp_set, 60);
     SAMPLE_FIELDS(observed, plate_id, 7, change_target, 210);
     observed.manual_state = DENEB_MANUAL_NONE;
-    strcpy(observed.current_req, "Paused");
-    resume_result = DENEB_COMMAND_MATERIAL;
+    DRIVE_TEXT(observed.current_req, "Paused", resume_result = DENEB_COMMAND_MATERIAL);
     for (int visit = 0; visit < 3; ++visit) {
         /* Twice the selected material, then one selected after another */
         settings_hold(visit < 2 ? pla_guid : abs_guid, pla_guid);

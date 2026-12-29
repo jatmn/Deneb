@@ -50,8 +50,7 @@ int main(void)
 
     /* Block the main thread until the real observer reports the stall. */
     EXPECT_INPUT(now, monotonic_ms(), ui_watchdog_start(), poll(&event, 1, 10000) == 1);
-    assert(monotonic_ms() - now >= 3000);
-    ui_watchdog_expect(monotonic_ms());
+    CHECK_THEN(monotonic_ms() - now >= 3000, ui_watchdog_expect(monotonic_ms()));
     EXPECT_AFTER(ui_watchdog_stop(), wake == -1);
     FIXTURE_OUTPUT(char buf[2], read(notified[0], buf, sizeof(buf)) == 1);
     close_fixture_pair(notified);

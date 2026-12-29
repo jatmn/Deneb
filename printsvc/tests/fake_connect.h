@@ -220,8 +220,7 @@ static void fake_run(fake_connect_t *f, const char *line, char *report, size_t s
         f->moves = 0;
         if (f->stopped)
             memcpy(f->pos, f->steps, sizeof(f->steps));
-        memcpy(f->goal, f->pos, sizeof(f->goal));
-        fake_arrive(f);
+        AFTER_COPY(f->goal, 0, f->pos, sizeof(f->goal), fake_arrive(f));
     } else if (letter == 'M' && (code == 18 || code == 84)) {
         for (int i = FAKE_X; i <= FAKE_Z; ++i)
             if (!strpbrk(line + 1, "XYZE") || strchr(line + 1, "XYZ"[i]))
@@ -260,10 +259,8 @@ static void fake_write(fake_connect_t *f, const char *text)
     if (fake_now_ms < f->down_until || fake_now_ms < f->quiet_until)
         return;
     if (f->late) {
-        assert(f->on_way < sizeof(f->way) / sizeof(f->way[0]));
-        f->way[f->on_way].due = fake_now_ms + f->late;
-        snprintf(f->way[f->on_way++].text, sizeof(f->way[0].text), "%s", text);
-        return;
+        CHECK_THEN(f->on_way < sizeof(f->way) / sizeof(f->way[0]), f->way[f->on_way].due = fake_now_ms + f->late);
+        DRIVE_TEXT(f->way[f->on_way++].text, text, return);
     }
     assert(write(f->fd, text, strlen(text)) == (ssize_t)strlen(text));
 }
@@ -389,8 +386,7 @@ static void fake_carry(fake_connect_t *f)
             unsigned char *packet = f->wire + start - 2;
             char line[256];
             assert(start >= 2);
-            memcpy(line, packet + 4, size);
-            line[size] = '\0';
+            COPY_RECORD(line, packet + 4, size, '\0');
             bool lost = fake_loses(f, &f->lost, line);
             f->packets++;
             bool hit = !f->hit ? f->bad && !strcmp(line, f->bad) :
@@ -403,8 +399,7 @@ static void fake_carry(fake_connect_t *f)
             }
             size_t kept = fake_now_ms < f->down_until ? 0 : lost ? start - 2 : all;
             assert(f->len + kept <= sizeof(f->in));
-            memcpy(f->in + f->len, f->wire, kept);
-            f->len += kept;
+            AFTER_COPY(f->in, f->len, f->wire, kept, f->len += kept);
             f->wired -= all;
             memmove(f->wire, f->wire + all, f->wired);
         }
@@ -460,8 +455,7 @@ static void fake_start(fake_connect_t *f, deneb_print_service_t *svc)
     *f = (fake_connect_t){.current = {24, 24}, .feed = 1500, .flushed = 127,
                           .heard_ms = fake_now_ms};
     deneb_print_service_init(svc);
-    assert(!socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0, wire));
-    attach_controller(svc, wire[0]);
+    AFTER_OK(socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0, wire), attach_controller(svc, wire[0]));
     f->fd = wire[1];
 }
 
@@ -479,12 +473,9 @@ static void fake_restart(fake_connect_t *f)
     while (read(f->fd, f->wire, sizeof(f->wire)) > 0) {
     }
     f->wired = 0;
-    memset(f->pos, 0, sizeof(f->pos));
-    memset(f->goal, 0, sizeof(f->goal));
-    memset(f->steps, 0, sizeof(f->steps));
-    memset(f->offset, 0, sizeof(f->offset));
-    memset(f->homed, 0, sizeof(f->homed));
-    f->relative = f->relative_e = f->stopped = f->moving = false;
+    AFTER_FILL(f->pos, 0, 0, sizeof(f->pos), memset(f->goal, 0, sizeof(f->goal)));
+    AFTER_FILL(f->steps, 0, 0, sizeof(f->steps), memset(f->offset, 0, sizeof(f->offset)));
+    AFTER_FILL(f->homed, 0, 0, sizeof(f->homed), f->relative = f->relative_e = f->stopped = f->moving = false);
     f->heard_ms = fake_now_ms;
     f->len = f->got = f->next = f->moves = 0;
     f->busy_until = 0;

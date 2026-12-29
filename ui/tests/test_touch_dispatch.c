@@ -130,8 +130,7 @@ int main(void)
     }
 
     EXPECT_RESULT(touch_driver_init(), 0, device_read == -1 && touch_driver_get_fd() == pipe_fds[0]);
-    assert(starts == 1);
-    lv_refr_now(display);
+    CHECK_THEN(starts == 1, lv_refr_now(display));
 
     touch_sound_t sound = 0;
 

@@ -99,8 +99,7 @@ static void expect(const char *name, enum install_file_kind identified, enum ins
     enum install_file_kind kind = identify_from(name, -1);
     if (kind != identified)
         fprintf(stderr, "%s: identified %s\n", name, install_file_kind_name(kind));
-    assert(kind == identified);
-    kind = classify_named(name, &trusted, NULL);
+    CHECK_THEN(kind == identified, kind = classify_named(name, &trusted, NULL));
     if (kind != final)
         fprintf(stderr, "%s: classified %s\n", name, install_file_kind_name(kind));
     assert(kind == final);
@@ -127,8 +126,7 @@ static void tar_member(const char *name, char type, size_t size, bool gnu, bool 
     snprintf((char *)header + 124, 12, "%011zo", size);
     snprintf((char *)header + 136, 12, "%011o", 0);
     header[156] = (unsigned char)type;
-    memcpy(header + 257, gnu ? "ustar  " : "ustar\00000", 8);
-    tar_checksum(header, corrupt);
+    AFTER_COPY(header, 257, gnu ? "ustar  " : "ustar\00000", 8, tar_checksum(header, corrupt));
     append_bytes(&blob, header, sizeof(header));
     unsigned char block[512] = {0};
     for (size_t left = size; left; left -= left < 512 ? left : 512)
@@ -183,8 +181,7 @@ static void check_deneb(void)
     blob.data[blob.size - 1] ^= 1;
     store("bad-length.deneb");
     EXPECT_AFTER(verify_calls = 0, classify_named("bad-length.deneb", &trusted, NULL) == INSTALL_FILE_DENEB_BAD_SIGNATURE);
-    assert(verify_calls == 1);
-    blob.data[blob.size - 1] ^= 1;
+    CHECK_THEN(verify_calls == 1, blob.data[blob.size - 1] ^= 1);
     store_and_expect("bad-length.deneb", INSTALL_FILE_DENEB_UNVERIFIED, INSTALL_FILE_WRONG_BOARD_OR_LAYOUT);
 
     /* Both the verdict without a report and the reason printed by the host checkers. */
@@ -464,8 +461,7 @@ static char *slurp(const char *name, size_t *length)
     int fd = open(name, O_RDONLY | O_CLOEXEC);
     FIXTURE_OUTPUT(struct stat st, fd >= 0 && !fstat(fd, &st));
     char *text = malloc((size_t)st.st_size + 1);
-    assert(text && read(fd, text, (size_t)st.st_size) == st.st_size && !close(fd));
-    text[st.st_size] = '\0';
+    CHECK_THEN(text && read(fd, text, (size_t)st.st_size) == st.st_size && !close(fd), text[st.st_size] = '\0');
     SAMPLE_WHEN(length, *length, (size_t)st.st_size);
     return text;
 }
@@ -510,8 +506,7 @@ static void check_usign(void)
     }
     store("signed.bin");
     uint8_t signature[64];
-    memset(signature, 'r', 32);
-    memset(signature + 32, 1, 32);
+    AFTER_FILL(signature, 0, 'r', 32, memset(signature + 32, 1, 32));
     FIXTURE_OUTPUT(bool error, usign_run("0", signature, &error) && !error);
     size_t length;
     char *text = slurp("usign-args", NULL);

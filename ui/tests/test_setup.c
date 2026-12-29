@@ -50,8 +50,7 @@ static char light_command[2][32];
 int backend_send_gcode(const char *gcode)
 {
     assert(light_calls < 2 && gcode && strlen(gcode) < sizeof(light_command[0]));
-    memcpy(light_command[light_calls], gcode, strlen(gcode) + 1);
-    ++light_calls;
+    AFTER_COPY(light_command[light_calls], 0, gcode, strlen(gcode) + 1, ++light_calls);
     if (light_calls == lost_light_call)
         return DENEB_COMMAND_UNCONFIRMED;
     return light_calls == reject_light_call ? -1 : 0;
@@ -289,8 +288,7 @@ static lv_obj_t *setup_page(void)
         lv_obj_t *part = lv_obj_get_child(root, i);
         if (lv_obj_has_flag(part, LV_OBJ_FLAG_HIDDEN))
             continue; /* A used storage choice */
-        assert(above < lv_obj_get_y(part));
-        above = lv_obj_get_y2(part);
+        CHECK_THEN(above < lv_obj_get_y(part), above = lv_obj_get_y2(part));
     }
     lv_obj_t *buttons = lv_obj_get_child(root, -1), *text = lv_obj_get_child(root, 1);
     /* Without the 8 px at the edges, the parts fill the page. */
@@ -568,8 +566,7 @@ static void test_setup(void)
     int lock = hold_exclusive(open(DENEB_SETUP_LOCK, O_CREAT | O_RDWR, 0600));
     EXPECT_SCREEN(click(-1, "Finish"), !setup_complete() && deneb_setup_active());
     check_message("Try again");
-    assert(!close(lock));
-    fail_retry(S_IFREG);
+    AFTER_OK(close(lock), fail_retry(S_IFREG));
     interrupt_retry(S_IFREG);
     interrupt_retry(S_IFDIR); /* Interrupted again while repairing the first attempt. */
     fail_retry(S_IFDIR);
@@ -587,8 +584,7 @@ static void test_setup(void)
      * preference. Neither operation may publish the failed transaction. */
     create_flag("fail-light");
     choose_light(false);
-    assert(!unlink("fail-light"));
-    create_flag("fail-commit");
+    AFTER_OK(unlink("fail-light"), create_flag("fail-commit"));
     choose_light(false);
     screen_mgr_push(&screen_nozzle_size);
     lv_obj_t *nozzle = lv_obj_get_child(lv_screen_active(), -1);
@@ -683,8 +679,7 @@ int main(int argc, char **argv)
         return FIXTURE_REPLY(deneb_settings_save_group(petg) == (argv[1][8] ? 0 : -1), 0);
     }
     if (argc > 1) {
-        assert(argc == 2);
-        restart_mode = argv[1];
+        CHECK_THEN(argc == 2, restart_mode = argv[1]);
         char *args[] = {"deneb-ui", NULL}; /* procd respawns without --lang. */
         alarm(3);
         return FIXTURE_REPLY(!deneb_main(1, args) && !restart_mode, 0);
@@ -703,8 +698,7 @@ int main(int argc, char **argv)
     test_setup();
     test_invalid_marker();
     test_continue_once();
-    assert(!unlink("uci"));
-    stop_graphics();
+    AFTER_OK(unlink("uci"), stop_graphics());
     assert(!unlink("deneb-settings.lock") && !unlink(DENEB_SETUP_LOCK) && !rmdir(DENEB_SETUP_DIR));
     return finish_workdir("..", tmp, NULL);
 }

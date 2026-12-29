@@ -191,8 +191,7 @@ static void expect_page_reply(int fd, uint8_t sequence, uint32_t word,
         assert(nanosleep(&delay, NULL) == 0);
     }
     uint8_t response[256 + 3] = { 0x14, 0 };
-    memcpy(response + 2, payload, count);
-    response[2 + count] = trailing_status;
+    AFTER_COPY(response, 2, payload, count, response[2 + count] = trailing_status);
     reply(fd, (uint8_t)(sequence + 1), response, count + 3, PEER_MATCH);
 }
 
@@ -250,8 +249,7 @@ static void expect_sign_on(int fd, uint8_t *seq, const char *sig, bool with_nois
     uint8_t resp[3 + 32];
     SAMPLE_INPUTS(resp[0], 0x01, resp[1], 0x00);
     resp[2] = (uint8_t)sig_len;
-    memcpy(resp + 3, sig, sig_len);
-    reply(fd, *seq, resp, 3 + sig_len, PEER_MATCH);
+    AFTER_COPY(resp, 3, sig, sig_len, reply(fd, *seq, resp, 3 + sig_len, PEER_MATCH));
     ++*seq;
 }
 
@@ -421,8 +419,7 @@ static void simulate_repair(int fd, int reset_fd)
                 assert(stopped && memcmp(flash, stop, sizeof(stop)) == 0);
                 assert(address == (uint32_t)++pages * 256);
             } else if (memcmp(body + 10, stop, sizeof(stop)) == 0) {
-                assert(pages == 0);
-                stopped = false;
+                CHECK_THEN(pages == 0, stopped = false);
             } else {
                 assert(pages == REPAIR_PAGES - 1 && verified == REPAIR_PAGES - 1);
                 assert(memcmp(flash + 256, repair.carried + 256, REPAIR_BYTES - 256) == 0);
@@ -564,8 +561,7 @@ static void simulate_bootloader(int fd, sim_mode_t mode, int reset_read_fd,
 
     if (mode >= SIM_INSTALLED_VERIFY) {
         /* Model the installed application's final page for each readback. */
-        memset(flash + 71816, mode == SIM_INSTALLED_BAD_PADDING ? 0xff : 0, 120);
-        expect_readback(fd, &seq, 281);
+        AFTER_FILL(flash, 71816, mode == SIM_INSTALLED_BAD_PADDING ? 0xff : 0, 120, expect_readback(fd, &seq, 281));
         if (mode == SIM_INSTALLED_RACE || mode == SIM_INSTALLED_STAGE_RACE) {
             /* Install a competing entry before the verifier can publish. */
             int dir = checked_fd(open(cache_path, O_RDONLY | O_DIRECTORY));
@@ -650,8 +646,7 @@ static void simulate_bootloader(int fd, sim_mode_t mode, int reset_read_fd,
             memcpy(flash + byte_addr, body + 10, 128);
             return;
         }
-        memcpy(flash + byte_addr, body + 10, 256);
-        reply(fd, seq, (uint8_t[]){ 0x13, 0x00 }, 2, PEER_MATCH);
+        AFTER_COPY(flash, byte_addr, body + 10, 256, reply(fd, seq, (uint8_t[]){ 0x13, 0x00 }, 2, PEER_MATCH));
         ++seq;
     }
 
@@ -1411,8 +1406,7 @@ static void installed_repair_tests(const char *writer, const char *plain,
     }
     /* The last one had its receipt, so nothing cleared its marks. */
     assert(count_marks(root) == 3);
-    memcpy(flash, carried, sizeof(carried));
-    run_repair(binary, verify, hex, dir, NULL, none, readback_ok, 0);
+    AFTER_COPY(flash, 0, carried, sizeof(carried), run_repair(binary, verify, hex, dir, NULL, none, readback_ok, 0));
     assert(count_marks(root) == 0 && unlink(receipt) == 0);
 
     /* Three failed writes, each in its own way, use up the attempts. Then
@@ -1432,8 +1426,7 @@ static void installed_repair_tests(const char *writer, const char *plain,
 
     /* A controller that turns out right still gets its receipt, which ends
      * the count. */
-    memcpy(flash, carried, sizeof(carried));
-    run_repair(binary, verify, hex, dir, NULL, none, readback_ok, 0);
+    AFTER_COPY(flash, 0, carried, sizeof(carried), run_repair(binary, verify, hex, dir, NULL, none, readback_ok, 0));
     assert(count_marks(root) == 0 && unlink(receipt) == 0);
 
     EXPECT_RESULT(unlinkat(root, "receipt-dir", AT_REMOVEDIR), 0, close(root) == 0 && rmdir(dir) == 0);

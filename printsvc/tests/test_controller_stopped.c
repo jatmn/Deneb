@@ -279,8 +279,7 @@ static void test_stops_and_reports(void)
         unsigned reports = f.reports;
         double end[3];
         memcpy(end, f.steps, sizeof(end));
-        memcpy(want, f.log, sizeof(want));
-        fake_stop(&f, &svc);
+        AFTER_COPY(want, 0, f.log, sizeof(want), fake_stop(&f, &svc));
 
         /* The controller stops in any turn of the work. */
         unsigned found = 0;

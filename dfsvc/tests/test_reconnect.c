@@ -123,8 +123,7 @@ static void reconnect_cycles(void *input, void *output)
 int main(void)
 {
     /* The disconnect handler calls UCI by name. Never run the host's UCI. */
-    assert(!setenv("PATH", "/dev/null", 1));
-    alarm(30);
+    AFTER_OK(setenv("PATH", "/dev/null", 1), alarm(30));
     void *ctx = zmq_ctx_new();
     void *input = zmq_socket(ctx, ZMQ_PAIR);
     void *output = zmq_socket(ctx, ZMQ_PAIR);
@@ -185,8 +184,7 @@ int main(void)
             .target = DISCONNECT_SERVICE "@execute|D1",
             .delay_ms = 80,
         };
-        assert(pthread_create(&pub_tid, NULL, delayed_publish_thread, &pub_ctx) == 0);
-        start = monotonic_ms();
+        AFTER_OK(pthread_create(&pub_tid, NULL, delayed_publish_thread, &pub_ctx), start = monotonic_ms());
         assert(ws_wait_readable_or_command(&idle_ws, input, input, 5000,
                                            &want_connect, &connect_requested) == 0);
         int64_t elapsed = monotonic_ms() - start;

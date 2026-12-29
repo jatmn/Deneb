@@ -27,8 +27,7 @@ static void start(const char *text, const char *targets)
     char frame[192];
     put(path, text);
     fake_start(&f, &svc);
-    assert(!mkdir(settings, 0700) && deneb_plate_restore(&svc, settings));
-    deneb_status_state_init(&seen);
+    CHECK_THEN(!mkdir(settings, 0700) && deneb_plate_restore(&svc, settings), deneb_status_state_init(&seen));
     fake_send_ok(&svc, fixture_format(frame, "JOB<{\"file\":\"%s\",\"uuid\":\"" JOB_UUID "\"%s}", path, targets));
     (void)report();
 }

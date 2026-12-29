@@ -25,8 +25,7 @@ static const screen_ops_t home = {.name = "home", .create = home_create};
 static inline void start_maintenance_ui(void)
 {
     init_graphics();
-    assert(!locale_init("en"));
-    setup_test_display(lv_display_create(320, 240), finish_frame);
+    AFTER_OK(locale_init("en"), setup_test_display(lv_display_create(320, 240), finish_frame));
     open_test_screen(&home);
 }
 

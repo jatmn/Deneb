@@ -36,8 +36,7 @@ ssize_t __wrap_sendto(int fd STUB_UNUSED, const void *buf, size_t len, int flags
     assert(!flags && len > (size_t)header && len - (size_t)header < sizeof(line));
     assert(!memcmp(buf, "<28>", 4) && ((const char *)buf)[19] == ' ');
     assert(!memcmp((const char *)buf + 20, tag, strlen(tag)));
-    memcpy(line, (const char *)buf + header, len - (size_t)header);
-    line[len - (size_t)header] = '\0';
+    COPY_RECORD(line, (const char *)buf + header, len - (size_t)header, '\0');
     assert(sscanf(line, "slow command %u ms%n", &elapsed, &end) == 1 && elapsed >= 250);
     CHECK_THEN(end > 0 && !line[end], slow_commands++);
     return (ssize_t)len;
@@ -110,8 +109,7 @@ static void test_preview_lifetime(void *pub)
     const char idle[] = "10001<{\"denebActive\":false}";
     FIXTURE_RESULT(struct cura_preview *image, calloc(1, sizeof(*image)), image);
     SAMPLE_TEXT(*image, uuid, uuid, path, "spool/model.gcode");
-    strcpy(image->source, "Cura");
-    DRIVE_VALUE(image->tracker, 7, publish_preview(image));
+    DRIVE_TEXT(image->source, "Cura", DRIVE_VALUE(image->tracker, 7, publish_preview(image)));
     put_format(DENEB_PENDING_JOB_PATH, "w",
                "[{\"deneb_tracker\":7,\"uuid\":\"%s\",\"path\":\"%s\"}]", uuid, image->path);
     expect_preview(uuid, true);
@@ -985,8 +983,7 @@ static void test_cluster_faults(void *pub)
         assert(!strncmp(fault->message, reports[i].er, 5) && !strstr(fault->message, "private"));
         assert(deneb_print_is_job_uuid(fault->uuid) && strcmp(fault->uuid, previous));
         assert(*fault->timestamp && !fault->timestamp[strspn(fault->timestamp, "0123456789")]);
-        memcpy(previous, fault->uuid, sizeof(previous));
-        publish_until(pub, frame, DENEB_MANUAL_NONE);
+        AFTER_COPY(previous, 0, fault->uuid, sizeof(previous), publish_until(pub, frame, DENEB_MANUAL_NONE));
         assert(!strcmp(backend_zmq_get_cluster_fault()->uuid, previous));
     }
     /* No intervening cluster GET is needed to observe a recovery. */

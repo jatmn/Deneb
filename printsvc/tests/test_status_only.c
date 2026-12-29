@@ -88,8 +88,7 @@ static void test_reconnect(void)
     FIXTURE_RESULT(int sink, open("/dev/null", O_WRONLY), sink >= 0 && dup2(sink, svc.serial.fd) == svc.serial.fd);
     AFTER_OK(close(sink), EXPECT_AFTER(close(peer), deneb_status_monitor_poll(&monitor, &svc, 23300, false)));
     EXPECT_AFTER(expect_offline(&svc), !svc.serial_ready && svc.serial.fd == -1);
-    assert(deneb_flow_inflight(&svc.flow) == 0 && svc.status.head_t_cur == 0);
-    peer = prepare_link();
+    CHECK_THEN(deneb_flow_inflight(&svc.flow) == 0 && svc.status.head_t_cur == 0, peer = prepare_link());
     EXPECT_MONITOR(&monitor, &svc, 24299, false, !svc.serial_ready);
     EXPECT_MONITOR(&monitor, &svc, 24300, false, svc.serial_ready);
     expect_offline(&svc);

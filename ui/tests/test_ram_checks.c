@@ -302,8 +302,7 @@ int main(int argc, char **argv)
     const char unloaded[] = "check.reports";
     CHECK_THEN(locale_get(unloaded) == unloaded, assert(argc == 2 && !chdir(argv[1]) && !locale_init("en")));
     EXPECT_INPUT(light, tmpfile(), button = tmpfile(), light && button && pipe(events) == 0);
-    assert(fcntl(events[0], F_SETFL, O_NONBLOCK) == 0);
-    pin(light, true);
+    AFTER_OK(fcntl(events[0], F_SETFL, O_NONBLOCK), pin(light, true));
     start_framebuffer();
     pass(15);
     pass(16);

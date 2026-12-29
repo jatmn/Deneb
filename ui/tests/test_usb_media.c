@@ -147,8 +147,7 @@ static int mock_fstat(int fd, struct stat *st)
     int rc = mock_stat(path, st);
     /* Reuse the validated descriptor number before BLKGETDISKSEQ. */
     if (substitute_fd >= 0) {
-        assert(dup2(substitute_fd, fd) == fd);
-        substitute_fd = -1;
+        CHECK_THEN(dup2(substitute_fd, fd) == fd, substitute_fd = -1);
     }
     return rc;
 }
@@ -186,8 +185,7 @@ static long mock_syscall(long call, ...)
         } else {
             const char *key = va_arg(args, const char *);
             if (op == FSCONFIG_SET_FLAG) {
-                assert(!readonly && !strcmp(key, "ro"));
-                readonly = 1;
+                CHECK_THEN(!readonly && !strcmp(key, "ro"), readonly = 1);
             } else if (!strcmp(key, "source")) {
                 assert(op == FSCONFIG_SET_STRING && !source_set);
                 assert(!strcmp(va_arg(args, const char *), fixture_text(48, "/proc/self/fd/%d", source_fd)));
@@ -197,8 +195,7 @@ static long mock_syscall(long call, ...)
                 utf8_set = true;
             } else {
                 assert(op == FSCONFIG_SET_STRING && !strcmp(key, "umask") && !mask_set);
-                assert(!strcmp(va_arg(args, const char *), "077"));
-                mask_set = true;
+                CHECK_THEN(!strcmp(va_arg(args, const char *), "077"), mask_set = true);
             }
         }
     } else if (call == SYS_fsmount) {
@@ -289,8 +286,7 @@ static void expect_identity_with(unsigned long long in_use, unsigned long long e
     long long until = usb_milliseconds() + 5000;
     usb_lookup_t lookup;
     while ((lookup = usb_media_lookup(&current)) != USB_LOOKUP_READY) {
-        assert(lookup == USB_LOOKUP_PENDING && !current && usb_milliseconds() < until);
-        usleep(10000);
+        CHECK_THEN(lookup == USB_LOOKUP_PENDING && !current && usb_milliseconds() < until, usleep(10000));
         current = in_use;
     }
     assert(current == expected);
@@ -351,8 +347,7 @@ static void check_slow_replies(unsigned delay_ms, unsigned period_ms)
         /* The first lookup of a scan cannot have an answer yet. */
         assert(lookup == USB_LOOKUP_PENDING);
         while (lookup != USB_LOOKUP_READY) {
-            assert(lookup == USB_LOOKUP_PENDING && !current && identity_pid == pid);
-            usleep(period_ms * 1000);
+            CHECK_THEN(lookup == USB_LOOKUP_PENDING && !current && identity_pid == pid, usleep(period_ms * 1000));
             lookup = usb_media_lookup(&current);
         }
         assert(current == (round % 2 ? 100 : 101) && late_since < 0 && !late_reply);
@@ -515,8 +510,7 @@ static void check_identity_timeout(void)
     AFTER_OK(unlink("absent"), expect_identity_with(7, 7));
     AFTER_OK(unlink("earlier"), expect_identity_with(7, 100));
     AFTER_OK(close(identity_fd), expect_child_exit(identity_pid, 0));
-    assert(!chdir("..") && !rmdir(dir));
-    alarm(0);
+    CHECK_THEN(!chdir("..") && !rmdir(dir), alarm(0));
 }
 
 /* Only the hidden bit hides an entry, alone or with others. A read that
@@ -606,8 +600,7 @@ static void check_export(void)
     /* Only the redacted summary shape is written. It is never mounted. */
     static char longest[DENEB_DIAGNOSTICS_SUMMARY_SIZE + 1];
     memset(longest, 'a', sizeof(longest) - 1);
-    memcpy(longest, "{\"schema\":2,", 12);
-    longest[sizeof(longest) - 2] = '\n';
+    AFTER_COPY(longest, 0, "{\"schema\":2,", 12, longest[sizeof(longest) - 2] = '\n');
     FOR_EACH_TEXT(bad_input, "", "{}", "{\"schema\":2,", "{\"ip\":\"192.0.2.1\"}\n", "/x\n",
                              "{\"schema\":2,\"file\":\"/home/3D/part\"}\n", "{\"schema\":2,\"text\":\"\\\"\"}\n",
                              "{\"schema\":2,\"text\":\"\xc3\xa9\"}\n", longest) {
@@ -625,8 +618,7 @@ static void check_export(void)
     CHECK_AND_UNLINK(DENEB_DIAGNOSTICS_FILENAME, usb_media_export(summary) == DENEB_EXPORT_EXISTS && !export_pending);
     CHECK_AND_UNLINK(DENEB_DIAGNOSTICS_FILENAME, usb_media_export(longest) == DENEB_EXPORT_SAVED && !export_pending);
     assert(usb_media_export("{}") == DENEB_EXPORT_FAILED && !export_pending);
-    assert(!chdir("..") && !close(usb_file) && !rmdir(dir));
-    writable = false;
+    CHECK_THEN(!chdir("..") && !close(usb_file) && !rmdir(dir), writable = false);
 }
 
 static void check_publish(void)
@@ -646,8 +638,7 @@ static void check_publish(void)
         EXPECT_AFTER(fail_mount(i), publish_mount() && !moves);
         assert(i ? volume_fd == -1 : (expect_released(), true));
     }
-    assert(open_fds() == fds);
-    publishing = false;
+    CHECK_THEN(open_fds() == fds, publishing = false);
 
     /* With no device, an empty mount point permits local jobs. A stale
      * mount at the same path must never count as an empty mount point. */
@@ -793,8 +784,7 @@ static void check_text_import(void)
 
     /* Exactly the limit, then one byte more. */
     char big[USB_IMPORT_TEXT_MAX + 1];
-    memset(big, '#', sizeof(big));
-    put("limit.txt", big, USB_IMPORT_TEXT_MAX);
+    AFTER_FILL(big, 0, '#', sizeof(big), put("limit.txt", big, USB_IMPORT_TEXT_MAX));
     put("large.txt", big, sizeof(big));
     expect_text_import("limit.txt", &reply, USB_IMPORT_OK, USB_IMPORT_TEXT_MAX, fds);
     expect_text_import("large.txt", &reply, USB_IMPORT_INVALID, 0, fds);
@@ -851,8 +841,7 @@ static void check_text_import(void)
     FOR_EACH_TEXT(file_entry, "wifi.txt", "eth.txt", "limit.txt", "large.txt", "../secret",
                               "outside.txt", "inside.txt", "fifo.txt")
         assert(!unlink(file_entry));
-    assert(!rmdir("folder.txt") && !close(usb_file) && !chdir("..") && !rmdir(dir));
-    import_tree = false;
+    CHECK_THEN(!rmdir("folder.txt") && !close(usb_file) && !chdir("..") && !rmdir(dir), import_tree = false);
 }
 
 #define GUID_A "506c9f0d-e3aa-4bd4-b2d2-23e2425b1aa9"
@@ -1143,8 +1132,7 @@ int main(int argc, char **argv)
     EXPECT_RESULT(close(alternate_mount), 0, !usb_media_root("101", path, sizeof(path)));
     EXPECT_AFTER(sequence_text = NULL, !usb_media_id(fd) && !disk_sequence());
     EXPECT_AFTER(sequence_text = "102\n", !usb_media_id(fd) && disk_sequence() == 102);
-    assert(!close(fd) && !close(usb_file) && !fclose(other));
-    check_export();
+    CHECK_THEN(!close(fd) && !close(usb_file) && !fclose(other), check_export());
     check_publish();
     check_text_import();
     check_material_import();

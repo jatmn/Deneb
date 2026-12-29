@@ -83,8 +83,7 @@ static void test_event_wait(void)
     assert(pthread_join(preparation.thread, NULL) == 0 && preparation.prepared);
 
     EXPECT_AFTER(signal_handler(SIGTERM), !running && epoll_wait(epoll_fd, &ready, 1, 0) == 1 && ready.data.fd == fd);
-    assert(close(atomic_exchange(&wake_fd, -1)) == 0);
-    running = true;
+    AFTER_OK(close(atomic_exchange(&wake_fd, -1)), running = true);
     preparation.upload = NULL;
     uploads[0] = (upload_t){0};
     printer_state = (printer_state_t){0};

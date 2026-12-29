@@ -450,8 +450,7 @@ static void test_material_heat_off(void)
         EXPECT_AFTER(report_operation(admitted_operation, DENEB_MANUAL_RUNNING), workflow_state.target_sent && workflow_state.moving);
         observed.heat_off_id = 0;
         observed.nozzle_temp_set = observed.nozzle_temp_cur = 190;
-        strcpy(observed.current_req, DENEB_PRINT_REQ_MANUAL_HEATING);
-        observed.manual_state = DENEB_MANUAL_COMPLETE;
+        DRIVE_TEXT(observed.current_req, DENEB_PRINT_REQ_MANUAL_HEATING, observed.manual_state = DENEB_MANUAL_COMPLETE);
         tick += 1000;
         observed.material_sample_ms = lv_tick_get();
         EXPECT_MOTION(workflow_update(), workflow_state.target_sent && !workflow_state.moving);
@@ -701,8 +700,7 @@ static void test_material_ack_requires_token(void)
         if (i == 1) {
             observed.manual_id++;
             EXPECT_MOTION(workflow_stop_cb(NULL), cancel_requested == admitted_operation);
-            assert(strcmp(shown_status, "material.stop_unconfirmed") == 0);
-            observed.manual_id = admitted_operation;
+            AFTER_OK(strcmp(shown_status, "material.stop_unconfirmed"), observed.manual_id = admitted_operation);
         }
         EXPECT_MOTION(report_motion(DENEB_MANUAL_COMPLETE), !workflow_state.moving);
     }

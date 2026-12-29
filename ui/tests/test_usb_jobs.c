@@ -125,8 +125,7 @@ static void check_list(void)
         request(LIST, bad_input, 4);
     request(SAVE, "no-id\ngear.gcode", 4);
     char too_long[132] = "0\n";
-    memset(too_long + 2, 'a', 128);
-    DRIVE_VALUE(too_long[130], 0, request(LIST, too_long, 4));
+    AFTER_FILL(too_long, 2, 'a', 128, DRIVE_VALUE(too_long[130], 0, request(LIST, too_long, 4)));
     put("usb/wifi.json", "secret");
     put("usb/notes.txt", "private");
     put("usb/.private.gcode", "private");
@@ -241,8 +240,7 @@ static void check_save(void)
     WITH_OVERRIDE(foreign, true, false, request(SAVE, arg, 4));
     AFTER_OK(rename("receipt", "old"), put("receipt", "replacement"));
     request(SAVE, arg, 4);
-    assert(!unlink("old"));
-    select_job(arg, "gear.GCODE");
+    AFTER_OK(unlink("old"), select_job(arg, "gear.GCODE"));
     put("pending.json", "unreadable");
     request(SAVE, arg, 3);
     assert(!unlink("pending.json"));
@@ -257,12 +255,10 @@ static void check_save(void)
     DIR *spool = opendir(DENEB_PRINT_JOB_SPOOL_DIR);
     for (struct dirent *entry; spool && (entry = readdir(spool));)
         assert(!strcmp(entry->d_name, ".") || !strcmp(entry->d_name, ".."));
-    assert(!spool || !closedir(spool));
-    WITH_OVERRIDE(no_space, true, false, request(SAVE, arg, 6));
+    CHECK_THEN(!spool || !closedir(spool), WITH_OVERRIDE(no_space, true, false, request(SAVE, arg, 6)));
     int lock = hold_exclusive(open(DENEB_PRINT_JOB_SPOOL_DIR, O_RDONLY | O_DIRECTORY));
     request(SAVE, arg, 3);
-    assert(!close(lock));
-    WITH_OVERRIDE(short_write, true, false, request(SAVE, arg, 1));
+    AFTER_OK(close(lock), WITH_OVERRIDE(short_write, true, false, request(SAVE, arg, 1)));
     FOR_FIXTURE_ROWS(i, lost, (bool *const), &cancel, &swap_drive, &swap_card)
         WITH_OVERRIDE(*lost[i], true, false, request(SAVE, arg, 4));
     assert(!rename("old", "receipt") && !rmdir(DENEB_PRINT_JOB_SPOOL_DIR));
@@ -314,8 +310,7 @@ static void check_save(void)
 
 static void check_root(void)
 {
-    assert(!rmdir("usb/Parts/青") && !rmdir("usb/Parts"));
-    put("usb/a\"b.gcode", "G1 X7\n");
+    CHECK_THEN(!rmdir("usb/Parts/青") && !rmdir("usb/Parts"), put("usb/a\"b.gcode", "G1 X7\n"));
     EXPECT_AFTER(request(LIST, "0\n", 0), strstr(reply, "\"name\":\"a\\\"b.gcode\""));
     const char *id = strstr(reply, "\"id\":\"");
     FIXTURE_OUTPUT(char arg[194], id && snprintf(arg, sizeof(arg), "%.64s\na\"b.gcode", id + 6) < sizeof(arg));
@@ -331,8 +326,7 @@ int main(void)
     AFTER_OK(mkdir("usb", 0700), request(LIST, "0\n", 3));
     put("receipt", "approved");
     request(LIST, "0\n", 3);
-    assert(!mkdir("local", 0700) && !mkdir("usb/Parts", 0700) && !mkdir("usb/Parts/青", 0700));
-    busy = true; request(LIST, "0\n", 3); busy = false;
+    CHECK_THEN(!mkdir("local", 0700) && !mkdir("usb/Parts", 0700) && !mkdir("usb/Parts/青", 0700), busy = true); request(LIST, "0\n", 3); busy = false;
     check_list();
     check_save();
     check_root();

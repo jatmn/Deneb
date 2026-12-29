@@ -87,12 +87,10 @@ static void add_material(const char *color)
     int version;
     if (!card_ready) {
         assert(deneb_material_catalog_store_file("fixture.xml", "profiles", guid, sizeof(guid), &version) < 0);
-        assert(!leases && fixture_missing("profiles"));
-        card_ready = true;
+        CHECK_THEN(!leases && fixture_missing("profiles"), card_ready = true);
         /* A card change before publication leaves neither record nor staging file. */
         assert(deneb_material_catalog_store_file("fixture.xml", "profiles", guid, sizeof(guid), &version) < 0);
-        assert(!leases && !rmdir("profiles"));
-        card_current = true;
+        CHECK_THEN(!leases && !rmdir("profiles"), card_current = true);
     }
     assert(!deneb_material_catalog_store_file("fixture.xml", "profiles", guid, sizeof(guid), &version));
     assert(!leases && !strcmp(guid, id) && version == 1);
@@ -152,8 +150,7 @@ static void test_material_identity(void)
     EXPECT_AFTER(deneb_print_profile_material_name_from_guid(builtin, name, sizeof(name)), !strcmp(name, "PLA"));
     EXPECT_AFTER(deneb_print_profile_material_name_from_guid(id, name, sizeof(name)), !strcmp(name, "Unknown") && !leases);
     DRIVE_VALUE(change_on_close, true, deneb_print_profile_material_name_from_guid(upper, name, sizeof(name)));
-    assert(!strcmp(name, "Unknown") && !leases && !card_current);
-    change_on_close = false;
+    CHECK_THEN(!strcmp(name, "Unknown") && !leases && !card_current, change_on_close = false);
     EXPECT_INPUT(card_current, true, catalog_row(upper, 7, "Tie"), !browser_current(&b.entries[sample]));
     browser_clear(&b);
     assert(!deneb_material_catalog_lookup(lower, &details) && !strcmp(details.brand, "Tie"));
@@ -343,8 +340,7 @@ static void test_full_catalog(void)
 static void test_catalog_guid_limit(void)
 {
     char guid[65];
-    memset(guid, 'a', 64);
-    guid[64] = '\0';
+    FILL_RECORD(guid, 'a', 64, '\0');
     AFTER_OK(mkdir("profiles", 0700), catalog_row(guid, 2, "Too long"));
     catalog_row(guid + 1, 1, "Fits");
     char *response, expected[100];
@@ -366,8 +362,7 @@ static void read_uci_log(char *actual, size_t size)
 {
     FILE *file = fixture_stream("uci.log", "r");
     size_t n = fread(actual, 1, size, file);
-    assert(n && n < size && feof(file) && !ferror(file) && !fclose(file));
-    actual[n] = '\0';
+    CHECK_THEN(n && n < size && feof(file) && !ferror(file) && !fclose(file), actual[n] = '\0');
 }
 
 static void test_material_save(const material_browser_t *b, const deneb_material_record_t *entry)
@@ -422,8 +417,7 @@ static void test_material_save(const material_browser_t *b, const deneb_material
     /* The page still shows another selection than the stored one. */
     snprintf(selected, sizeof(selected), "%s", deneb_print_profile_material_choice(3)->guid);
     EXPECT_FLAG(browser_save(b, entry, selected, false) == MATERIAL_STALE && !leases, true, fixture_missing("uci.log"));
-    snprintf(selected, sizeof(selected), "%s", DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID);
-    create_flag("lose-card");
+    DRIVE_TEXT(selected, DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID, create_flag("lose-card"));
     assert(browser_save(b, entry, selected, false) == MATERIAL_SAVED_CARD_LOST && !leases);
     assert(!strcmp(selected, entry->guid));
     assert(!unlink("lose-card") && !unlink("card-lost") && !unlink("last_dir") && !unlink("uci.log"));
@@ -437,8 +431,7 @@ static void test_material_save(const material_browser_t *b, const deneb_material
         alarm(5);
         EXPECT_RESULT(browser_save(b, entry, selected, false), writes[i].result,
                       !strcmp(selected, writes[i].fault ? DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID : entry->guid));
-        assert(!leases);
-        alarm(0);
+        CHECK_THEN(!leases, alarm(0));
         FILE *file = fopen("last_dir", "r");
         FIXTURE_OUTPUT(char delta[128], file && fgets(delta, sizeof(delta), file) && !fclose(file));
         EXPECT_AFTER(delta[strcspn(delta, "\n")] = '\0', *delta && fixture_missing(delta));
@@ -488,8 +481,7 @@ static unsigned list_rows(material_browser_t *b, const char **text, unsigned *in
         assert(page.count == MATERIAL_PAGE_SIZE || b->page[b->depth] + 1 >= page.pages);
         for (unsigned i = 0; i < page.count; ++i) {
             const char *row = browser_row(b, page.rows[i]);
-            assert(n < MAX_ROWS && row && *row && (!n || page.rows[i] > index[n - 1]));
-            index[n] = page.rows[i];
+            CHECK_THEN(n < MAX_ROWS && row && *row && (!n || page.rows[i] > index[n - 1]), index[n] = page.rows[i]);
             text[n++] = row;
         }
     } while (++b->page[b->depth] < page.pages);
@@ -627,8 +619,7 @@ static void test_grouping_and_order(void)
     save_choice(&b, first, selected, false, NULL);
 
     /* Keep the hotter built-in until the operator confirms a load. */
-    snprintf(selected, sizeof(selected), "%s", b.entries[builtin].guid);
-    put("held", DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID);
+    DRIVE_TEXT(selected, b.entries[builtin].guid, put("held", DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID));
     save_choice(&b, second, selected, false, b.entries[builtin].guid);
     EXPECT_AFTER(save_choice(&b, second, selected, true, ""), !truncate("held", 0));
     save_choice(&b, builtin, selected, true, NULL);

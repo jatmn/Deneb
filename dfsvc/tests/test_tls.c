@@ -426,8 +426,7 @@ static void assert_release_command(const test_tls_server_t *server, const char *
     close(channel[1]);
     char *args[] = {"deneb-dfsvc", "--check-release", NULL};
     int result = release_command(2, args);
-    assert(!release_port);
-    release_ca = NULL;
+    CHECK_THEN(!release_port, release_ca = NULL);
     CHECK_THEN(dup2(saved, STDOUT_FILENO) == STDOUT_FILENO, close(saved));
     char output[64];
     ssize_t count = read(channel[0], output, sizeof(output));
@@ -606,12 +605,10 @@ static void test_release_framing(void)
     size_t fill = RELEASE_HEADER_LIMIT - strlen(head) - 4;
     for (size_t extra = 0; extra < 2; ++extra) {
         size_t size = 0;
-        memcpy(big, head, strlen(head));
-        size += strlen(head);
+        AFTER_COPY(big, 0, head, strlen(head), size += strlen(head));
         memset(big + size, 'a', fill + extra);
         size += fill + extra;
-        memcpy(big + size, tail, strlen(tail));
-        size += strlen(tail);
+        AFTER_COPY(big, size, tail, strlen(tail), size += strlen(tail));
         FIXTURE_RESULT(int result, release_fixture(big, size, output), extra ? result < 0 : result == 9);
     }
 }

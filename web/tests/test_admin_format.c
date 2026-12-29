@@ -102,8 +102,7 @@ static void prepare(char confirm[33])
 int main(void)
 {
     char root[] = "./admin-format-XXXXXX", confirm[33], other[33];
-    assert(mkdtemp(root) && !chdir(root));
-    state.connected = true;
+    CHECK_THEN(mkdtemp(root) && !chdir(root), state.connected = true);
 
     /* Plain HTTP and an unpaired printer are refused before anything runs. */
     assert(send(false, "POST", "prepare") == 403 && !offers);

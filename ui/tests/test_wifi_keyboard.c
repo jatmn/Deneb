@@ -113,8 +113,7 @@ int main(void)
     assert(lv_obj_is_disabled(find(panel, LV_SYMBOL_OK)));
     EXPECT_AFTER(tap(panel, ""), !lv_obj_is_disabled(find(panel, LV_SYMBOL_OK)));
     tap(panel, "#+=");
-    memset(expected, 'x', 7);
-    expected[7] = ' ';
+    FILL_RECORD(expected, 'x', 7, ' ');
     memset(expected + 8, '&', 55);
     for (int i = 0; i < 56; ++i) tap(panel, "&");
     bounds(panel);

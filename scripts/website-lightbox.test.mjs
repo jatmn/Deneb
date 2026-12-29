@@ -118,18 +118,20 @@ class FakeElement {
   querySelectorAll(sel) { return [...this.descendants()].filter(node => node.matches(sel)); }
   querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
 
+  // The preview has static tags, double-quoted attributes and a single void tag, img.
+  // Use its own controls so a missing title or navigation button breaks the test.
   set innerHTML(html) {
     this.children = [];
-    if (html.includes('deneb-zoom-shell')) {
-      const shell = this.appendChild(new FakeElement('div', { class: 'deneb-zoom-shell' }));
-      shell.appendChild(new FakeElement('span', { class: 'deneb-zoom-title' }));
-      shell.appendChild(new FakeElement('span', { class: 'deneb-zoom-count' }));
-      shell.appendChild(new FakeElement('img'));
-      shell.appendChild(new FakeElement('p', { class: 'deneb-zoom-caption' }));
-      const nav = shell.appendChild(new FakeElement('div', { class: 'deneb-zoom-nav' }));
-      nav.appendChild(new FakeElement('button', { 'data-step': '-1' }));
-      nav.appendChild(new FakeElement('button', { 'data-step': '1' }));
+    const stack = [this];
+    for (const [, end, tag, source] of html.matchAll(/<(\/?)(\w+)([^>]*)>/g)) {
+      if (end) assert.equal(stack.pop().tagName, tag.toUpperCase());
+      else {
+        const child = stack.at(-1).appendChild(new FakeElement(tag, attributes(source)));
+        if (tag !== 'img') stack.push(child);
+      }
     }
+    assert.equal(stack.length, 1);
+    assert.ok(this.querySelector('.deneb-zoom-shell'));
   }
 
   select() {}
@@ -194,53 +196,49 @@ function createHarness({ clipboard, hash = '', readyState = 'complete' } = {}) {
   return { body: document.body, document, window, boot, flushTimers, downloads, execCalls };
 }
 
+function attributes(source) {
+  return Object.fromEntries(Array.from(source.matchAll(/(?:^|\s)([\w-]+)="([^"]*)"/g), ([, key, value]) => [key, value]));
+}
+
 function gallery(published = false) {
   const { body, boot } = createHarness();
   const bar = body.appendChild(new FakeElement('div', { 'data-screen-filters': '' }));
+  const groups = published ? Array.from(guide.matchAll(/data-filter="([^"]+)"/g), ([, name]) => [name, name])
+    : [['all', 'All', 'is-active'], ['printing', 'Printing'], ['settings', 'Settings']];
   const buttons = {};
-  function filter(group, label, attrs = {}) {
-    buttons[group] = bar.appendChild(new FakeElement('button', { 'data-filter': group, ...attrs }, label));
-  }
-  if (published) {
-    for (const [, group] of guide.matchAll(/data-filter="([^"]+)"/g)) filter(group, group);
-  } else {
-    filter('all', 'All', { class: 'is-active' });
-    filter('printing', 'Printing');
-    filter('settings', 'Settings');
+  for (const [group, label, active] of groups) {
+    buttons[group] = bar.appendChild(new FakeElement('button', { 'data-filter': group, class: active }, label));
   }
   const search = bar.appendChild(new FakeElement('input', { 'data-screen-search': '' }));
   const count = body.appendChild(new FakeElement('span', { 'data-screen-count': '' }));
   const empty = !published && body.appendChild(new FakeElement('p', { 'data-screen-empty': '', hidden: true }));
   const catalog = body.appendChild(new FakeElement('div', { class: 'deneb-catalog' }));
-  const cards = [];
-  function addCard(category, href, title, caption, zoomText, after) {
+  const articles = /<article class="deneb-screen" data-category="([^"]+)">([\s\S]*?)<\/article>/g;
+  const screens = published ? Array.from(guide.matchAll(articles), ([, category, inner]) => {
+    const [, source, zoom, after] = inner.match(/<a class="deneb-zoom" ([^>]*)>([\s\S]*?)<\/a>([\s\S]*)/);
+    const { href, 'data-title': title, 'data-caption': caption } = attributes(source);
+    assert.ok(href && title !== undefined && caption !== undefined, source);
+    // Only visible text participates in search. Keep attributes separate.
+    return [category, href, title, caption, visibleText(zoom), visibleText(after)];
+  }) : [
+    ['printing', '/images/screens/home.png', 'Home', 'Root menu'],
+    ['printing', '/images/screens/status.png', 'Status', 'Print progress'],
+    ['settings', '/images/screens/network.png', 'Network', 'Wi-Fi import'],
+  ];
+  const cards = screens.map(([category, href, title, caption, zoomText, after]) => {
     const card = catalog.appendChild(new FakeElement('article', { class: 'deneb-screen', 'data-category': category }));
     const link = card.appendChild(new FakeElement('a', {
       class: 'deneb-zoom', href, 'data-title': title, 'data-caption': caption,
     }, zoomText));
     link.appendChild(new FakeElement('img'));
     if (published) {
-      // Only visible text participates in search. Keep attributes separate.
       card.appendChild(new FakeElement('div', {}, after));
     } else {
       card.appendChild(new FakeElement('h3', {}, title));
       card.appendChild(new FakeElement('p', {}, caption));
     }
-    cards.push({ card, link, href });
-  }
-  if (published) {
-    const articles = /<article class="deneb-screen" data-category="([^"]+)">([\s\S]*?)<\/article>/g;
-    for (const [, category, inner] of guide.matchAll(articles)) {
-      const [, attrs, zoomInner] = inner.match(/<a class="deneb-zoom" ([^>]*)>([\s\S]*?)<\/a>/);
-      const attr = name => attrs.match(new RegExp(name + '="([^"]*)"'))[1];
-      addCard(category, attr('href'), attr('data-title'), attr('data-caption'),
-        visibleText(zoomInner), visibleText(inner.slice(inner.indexOf('</a>') + 4)));
-    }
-  } else {
-    addCard('printing', '/images/screens/home.png', 'Home', 'Root menu');
-    addCard('printing', '/images/screens/status.png', 'Status', 'Print progress');
-    addCard('settings', '/images/screens/network.png', 'Network', 'Wi-Fi import');
-  }
+    return { card, link, href };
+  });
   boot();
   const dialog = body.children.find(c => c.tagName === 'DIALOG');
   assert.ok(dialog);

@@ -226,8 +226,7 @@ static void check_versions(void)
     assert(!install_file_read_version("version", version));
     CHECK_THEN(!unlink("version") && !mkdir("version", 0700), assert(!install_file_read_version("version", version)));
     EXPECT_RESULT(rmdir("version"), 0, !install_file_read_version("version", version));
-    assert(!unlink("release"));
-    write_text("version", "1.2.0\n");
+    AFTER_OK(unlink("release"), write_text("version", "1.2.0\n"));
 }
 
 #ifdef DENEB_USB_MEDIA
@@ -337,8 +336,7 @@ static void check_verdicts(void)
     write_update("usb/test-build.deneb", "ultimaker_um2-connect", "0.0.0");
     assert(judge("usb/test-build.deneb", 0, "0.0.1", "2022.4.4") == IMAGE_INSTALL_NOT_NEWER);
     assert(judge("usb/test-build.deneb", 0, "0.0.0-test+319359d207d3", "2022.4.4") == IMAGE_INSTALL_NO_VERSION);
-    assert(!unlink("usb/test-build.deneb"));
-    write_update("usb/other.deneb", "ultimaker_other", "1.3.0");
+    AFTER_OK(unlink("usb/test-build.deneb"), write_update("usb/other.deneb", "ultimaker_other", "1.3.0"));
     assert(judge("usb/other.deneb", 0, "1.2.0", "2022.4.4") == IMAGE_INSTALL_WRONG_BOARD);
     assert(judge("usb/other.deneb", 0, "1.10.0", "2022.4.4") == IMAGE_INSTALL_WRONG_BOARD);
     write_raw_openwrt("usb/openwrt.bin");
@@ -727,8 +725,7 @@ static void check_recovery_install(void)
 
     assert(prepare_choice(index) == IMAGE_INSTALL_DOWNGRADE);
     expect_install_handoff("call\n-n\n" DENEB_INSTALL_FILE "\n", blob.data, payload);
-    assert(!unlink("expected"));
-    write_text("version", "1.2.0\n");
+    AFTER_OK(unlink("expected"), write_text("version", "1.2.0\n"));
     usign_exits(0);
 }
 #endif
@@ -939,15 +936,13 @@ int main(int argc, char **argv)
     if (argc == 5 && !strcmp(argv[1], "--copy-usb-install"))
         return usb_install_copy_child(argv[2], argv[3], argv[4]);
 #endif
-    assert(argc == 2);
-    start_maintenance_ui();
+    CHECK_THEN(argc == 2, start_maintenance_ui());
     FIXTURE_RESULT(int cwd, open(".", O_RDONLY | O_DIRECTORY), cwd >= 0 && !chdir(argv[1]));
     check_install_locales();
     assert(!fchdir(cwd) && !close(cwd));
 
     char *root = fixture_workdir("./image-install");
-    assert(!mkdir("usb", 0700));
-    write_text("update-key.pub", trusted_key);
+    AFTER_OK(mkdir("usb", 0700), write_text("update-key.pub", trusted_key));
     write_text("version", "1.2.0\n");
     memory(65536);
 

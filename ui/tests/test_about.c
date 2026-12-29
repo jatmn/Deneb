@@ -32,14 +32,12 @@ FILE *__wrap_popen(const char *command, const char *mode)
     else if (strstr(command, "deneb.system.guid"))
         value = deneb_guid;
     else {
-        assert(strstr(command, "/address"));
-        value = address;
+        CHECK_THEN(strstr(command, "/address"), value = address);
     }
     if (value)
         assert(fprintf(f, "%s\n", value) > 0);
     else if (strstr(command, "uci ")) {
-        assert(fputs("uci: Entry not found\n", f) >= 0);
-        command_status = 1 << 8;
+        CHECK_THEN(fputs("uci: Entry not found\n", f) >= 0, command_status = 1 << 8);
     }
     rewind(f);
     return f;
@@ -138,8 +136,7 @@ int main(int argc, char **argv)
     put_text("locales/fr.json", "wx", "{\"about.description\":\"Description en français\"}");
     EXPECT_RESULT(locale_set("fr"), 0, !strcmp(locale_get("about.description"), "Description en français"));
     check("DISTRIB_RELEASE='25.12.6'\n", "OpenWrt 25.12.6  /  Linux ");
-    assert(!unlink("locales/fr.json") && !rmdir("locales"));
-    check_notices(argv[1]);
+    CHECK_THEN(!unlink("locales/fr.json") && !rmdir("locales"), check_notices(argv[1]));
     address = "02:11:22:33:44:55";
     deneb_guid = "F10DB942-D39B-4666-B2B1-6302C7CD58F9";
     WITH_OVERRIDE(host_guid, "00000000-0000-0000-0000-021122334455", NULL, check_id(host_guid, true));

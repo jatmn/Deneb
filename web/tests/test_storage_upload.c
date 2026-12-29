@@ -616,8 +616,7 @@ int main(void)
      * The commit wrapper aborts if any attempt reaches the print service. */
     consume_space = true;
     DRIVE_VALUE(free_blocks, RESERVE_BLOCKS + 1, stage(pair));
-    snprintf(partial, sizeof(partial), "%s", preparation.upload->request->upload_path);
-    collect();
+    DRIVE_TEXT(partial, preparation.upload->request->upload_path, collect());
     EXPECT_AFTER(expect_status(pair[1], "507 Insufficient Storage"), fixture_missing(partial));
     assert(!rmdir(DENEB_PRINT_JOB_SPOOL_DIR));
 

@@ -74,8 +74,7 @@ static void check_release_button(void)
     assert(deneb_check_release("1.0.0", stable) == DENEB_RELEASE_FAILED);
     release_reply("1.2.3\n200");
     EXPECT_AFTER(write_fixture("fail", "", 0), deneb_check_release("1.0.0", stable) == DENEB_RELEASE_FAILED);
-    assert(!unlink("fail"));
-    write_fixture("stall", "", 0);
+    AFTER_OK(unlink("fail"), write_fixture("stall", "", 0));
     alarm(2);
     CHECK_THEN(deneb_check_release("1.0.0", stable) == DENEB_RELEASE_FAILED, alarm(0));
     CLEAN_PATHS({unlink, "stall"}, {unlink, "release-called"}, {unlink, "release-reply"}, {unlink, "mock-release"});
@@ -98,8 +97,7 @@ static void check_usb(void)
     assert(count_candidates() == 0);
     EXPECT_RESULT(mkdir("usb", 0700), 0, count_candidates() == 0);
     char image[100] = "test";
-    memcpy(image + sizeof(image) - 72, "DENEB002", 8);
-    write_fixture("usb/omega2.bin", image, sizeof(image));
+    AFTER_COPY(image, sizeof(image) - 72, "DENEB002", 8, write_fixture("usb/omega2.bin", image, sizeof(image)));
     image[sizeof(image) - 72] = '?';
     EXPECT_AFTER(write_fixture("usb/old.deneb", image, sizeof(image)), !symlink("omega2.bin", "usb/link.deneb"));
     assert(!mkfifo("usb/pipe.deneb", 0600));
@@ -141,8 +139,7 @@ static void check_usb(void)
     }
     CHECK_THEN(!unlink("other/unrelated") && !rmdir("other"), assert(!rmdir("usb") && !rename("detached", "usb")));
     assert(!unlink("usb/omega2.bin"));
-    assert(!unlink("usb/old.deneb") && !unlink("usb/link.deneb") && !unlink("usb/pipe.deneb"));
-    screen_mgr_pop();
+    CHECK_THEN(!unlink("usb/old.deneb") && !unlink("usb/link.deneb") && !unlink("usb/pipe.deneb"), screen_mgr_pop());
     EXPECT_AFTER(numbered_files("usb/%d", 0, 128, 0600, "", 0), count_candidates() == 0);
     EXPECT_AFTER(numbered_files("usb/%d", 128, 129, 0600, "", 0), count_candidates() == -1);
     numbered_files("usb/%d", 0, 129, 0, NULL, 0);
@@ -166,8 +163,7 @@ static void check_usb_kinds(void)
 {
     assert(!mkdir("usb", 0700));
     char deneb[100] = "test";
-    memcpy(deneb + sizeof(deneb) - 72, "DENEB002", 8);
-    write_fixture("usb/update.deneb", deneb, sizeof(deneb));
+    AFTER_COPY(deneb, sizeof(deneb) - 72, "DENEB002", 8, write_fixture("usb/update.deneb", deneb, sizeof(deneb)));
     store_sparse("usb/huge.bin", 0x1f30000 + 1, "x", 1, "DENEB002", 8, 0x1f30000 + 1 - 72);
     static const unsigned char gzip[] = {0x1f, 0x8b, 0x08};
     /* This target swaps in a synthetic UltiMaker identity: the size and
@@ -184,8 +180,7 @@ static void check_usb_kinds(void)
     /* An old package under the new update name. */
     legacy_package("usb/Deneb.deneb");
     char notes[120];
-    memset(notes, 'n', sizeof(notes));
-    write_fixture("usb/notes.txt", notes, sizeof(notes));
+    AFTER_FILL(notes, 0, 'n', sizeof(notes), write_fixture("usb/notes.txt", notes, sizeof(notes)));
 
     screen_mgr_push(&screen_update);
     lv_obj_t *found = label, *scan = scan_button;
@@ -351,8 +346,7 @@ static void check_reset_locked(const char *message)
 static void simulate_power_cycle(void)
 {
     EXPECT_AFTER(screen_mgr_pop(), deneb_background_action_share(DENEB_SETUP_LOCK) < 0 && errno == EWOULDBLOCK);
-    assert(!close(dialog.lock));
-    dialog.lock = -1;
+    AFTER_OK(close(dialog.lock), dialog.lock = -1);
     /* Losing the process is insufficient. Only a fresh /tmp admits work. */
     assert(deneb_background_action_share(DENEB_SETUP_LOCK) < 0 && errno == EBUSY);
     EXPECT_RESULT(unlink(DENEB_SETUP_LOCK), 0, !deneb_background_action_running(DENEB_SETUP_LOCK));
@@ -416,6 +410,5 @@ void test_image_maintenance(void)
         assert(fixture_missing(names[i]));
     int owner = open("card/owner", O_RDONLY);
     FIXTURE_OUTPUT(char data[4], owner >= 0 && read(owner, data, 4) == 4 && !memcmp(data, "user", 4) && !close(owner));
-    assert(!unlink("card/owner") && !rmdir("card") && !unlink(DENEB_RESET_INPUT));
-    executor = NULL;
+    CHECK_THEN(!unlink("card/owner") && !rmdir("card") && !unlink(DENEB_RESET_INPUT), executor = NULL);
 }

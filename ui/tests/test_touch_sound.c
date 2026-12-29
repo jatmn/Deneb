@@ -65,8 +65,7 @@ static int fake_ioctl(int fd, unsigned long op, void *data)
     if (op == GPIO_GET_CHIPINFO_IOCTL) {
         struct gpiochip_info *info = data;
         info->lines = 32;
-        strcpy(info->label, fd == 3 && !other_bank ? "10000600.gpio-bank0" : "10000600.gpio-bank1");
-        return 0;
+        DRIVE_TEXT(info->label, fd == 3 && !other_bank ? "10000600.gpio-bank0" : "10000600.gpio-bank1", return 0);
     }
     if (op == GPIO_V2_GET_LINE_IOCTL) {
         FIXTURE_RESULT(struct gpio_v2_line_request *req, data, fd == 3 && req->num_lines == 1 && req->offsets[0] == 18);
@@ -83,13 +82,11 @@ static int fake_ioctl(int fd, unsigned long op, void *data)
     assert(op == GPIO_V2_LINE_SET_VALUES_IOCTL);
     FIXTURE_RESULT(struct gpio_v2_line_values *v, data, v->mask == 1 && v->bits <= 1);
     if (logging && v->bits != high) {
-        assert(edges < (int)(sizeof(edge_at) / sizeof(edge_at[0])));
-        edge_at[edges++] = now;
+        CHECK_THEN(edges < (int)(sizeof(edge_at) / sizeof(edge_at[0])), edge_at[edges++] = now);
     }
     if (measuring && v->bits) {
         if (!notes || now - last_edge > 1000000) {
-            assert(notes < 4);
-            onset[notes++] = now;
+            CHECK_THEN(notes < 4, onset[notes++] = now);
         } else {
             interval[notes - 1] = now - last_edge;
         }

@@ -14,8 +14,7 @@ static inline void read_exact(int fd, void *data, size_t len)
         ssize_t n = read(fd, bytes + pos, len - pos);
         if (n < 0 && errno == EINTR)
             continue;
-        assert(n > 0);
-        pos += (size_t)n;
+        CHECK_THEN(n > 0, pos += (size_t)n);
     }
 }
 
@@ -26,8 +25,7 @@ static inline void write_exact(int fd, const void *data, size_t len)
         ssize_t n = write(fd, bytes + pos, len - pos);
         if (n < 0 && errno == EINTR)
             continue;
-        assert(n > 0);
-        pos += (size_t)n;
+        CHECK_THEN(n > 0, pos += (size_t)n);
     }
 }
 

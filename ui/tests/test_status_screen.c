@@ -74,8 +74,7 @@ ssize_t __wrap_sendto(int fd STUB_UNUSED, const void *buf, size_t len, int flags
     /* Priority, the 16-byte timestamp logd drops, then the tag. */
     assert(!memcmp(buf, "<28>", 4) && ((const char *)buf)[19] == ' ');
     assert(!memcmp((const char *)buf + 20, prefix, (size_t)tag));
-    memcpy(line, (const char *)buf + header, len - (size_t)header);
-    line[len - (size_t)header] = '\0';
+    COPY_RECORD(line, (const char *)buf + header, len - (size_t)header, '\0');
     if (!strcmp(line, "slow render 250 ms"))
         slow_renders++;
     else {
@@ -191,8 +190,7 @@ static void check_pause_buttons(lv_display_t *display)
             lv_area_t text = widget_bounds(lv_obj_get_child(buttons[b], 0));
             assert(lv_obj_is_visible(buttons[b]) && button.x1 > end && button.x2 < 320);
             assert(text.x1 >= button.x1 + 6 && text.x2 <= button.x2 - 6);
-            assert(!lv_obj_is_disabled(buttons[b]));
-            end = button.x2;
+            CHECK_THEN(!lv_obj_is_disabled(buttons[b]), end = button.x2);
         }
     }
     unsigned before = resumes;
@@ -665,8 +663,7 @@ int main(void)
     observed.has_error = true;
     strcpy(observed.error_key, "controller_unavailable");
     expect_readings(display, "status.offline", NULL, "-- / --", "-- / --");
-    strcpy(observed.error_key, "thermal_fault");
-    observed.bed_temp_cur = 19.2f;
+    DRIVE_TEXT(observed.error_key, "thermal_fault", observed.bed_temp_cur = 19.2f);
     expect_readings(display, "status.error", "preview.last_temps", "21 / 0 \u00b0C", "19 / 0 \u00b0C");
     assert_steady(display);
     SAMPLE_FIELDS(observed, has_error, false, error_key[0], 0);

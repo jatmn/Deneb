@@ -311,8 +311,7 @@ static void test_position_lost(void)
     HOMED(from, "G28 Z");
 
     /* A restarted service knows nothing about the controller's position. */
-    assert(jog('Z', -1) == 0);
-    init_with_controller(&svc, svc.serial.fd);
+    AFTER_OK(jog('Z', -1), init_with_controller(&svc, svc.serial.fd));
     run(500); /* the first probe agrees on the packet number again */
     assert(jog('Z', -1) == HOMES);
 
@@ -383,8 +382,7 @@ static void test_macros_after_mode(void)
             for (; from < f.count; ++from)
                 moves |= deneb_manual_position_needed(f.log[from]);
             assert(!moves || (!f.relative && !svc.manual_position.relative));
-            memcpy(place[relative], f.at, sizeof(place[0]));
-            fake_stop(&f, &svc);
+            AFTER_COPY(place[relative], 0, f.at, sizeof(place[0]), fake_stop(&f, &svc));
         }
         CHECK_THEN(!memcmp(place[0], place[1], sizeof(place[0])), moving += moves);
     }

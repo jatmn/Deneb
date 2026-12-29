@@ -80,8 +80,7 @@ static void write_records(const char *path, unsigned int count, size_t width)
     FIXTURE_OUTPUT(char line[1024], width > 8 && width <= sizeof(line));
     FILE *file = fixture_stream(path, "w");
     for (unsigned int i = 0; i < count; i++) {
-        memset(line, 'x', width - 1);
-        line[width - 1] = '\n';
+        FILL_RECORD(line, 'x', width - 1, '\n');
         FIXTURE_RESULT(int n, snprintf(line, width, "L%05u ", i), n > 0 && (size_t)n < width);
         EXPECT_AFTER(line[n] = 'x', fwrite(line, 1, width, file) == width);
     }
@@ -259,8 +258,7 @@ static void test_clip_failure(void)
 static void test_oversize_in_place(void)
 {
     char line[1000];
-    memset(line, 'x', sizeof(line));
-    line[sizeof(line) - 1] = '\n';
+    AFTER_FILL(line, 0, 'x', sizeof(line), line[sizeof(line) - 1] = '\n');
     FILE *legacy = fixture_stream(PRIMARY, "w");
     EXPECT_RANGE(unsigned int, i, 0, 1200, fwrite(line, 1, sizeof(line), legacy) == sizeof(line));
     memcpy(line, "most recent complete fault", sizeof("most recent complete fault") - 1);
@@ -344,8 +342,7 @@ int main(void)
     EXPECT_AFTER(fixture_length(dir, "%s/deneb-log-test.XXXXXX", tmp ? tmp : "/tmp"), mkdtemp(dir));
     EXPECT_RESULT(chdir(dir), 0, mkdir("fallback", 0700) == 0);
     test_continuous_rotation(FALLBACK, FALLBACK PREVIOUS);
-    assert(mkdir("primary", 0700) == 0);
-    test_continuous_rotation(PRIMARY, PRIMARY PREVIOUS);
+    AFTER_OK(mkdir("primary", 0700), test_continuous_rotation(PRIMARY, PRIMARY PREVIOUS));
     test_legacy_and_external_rotation();
     test_oversize_in_place();
     test_write_failure();

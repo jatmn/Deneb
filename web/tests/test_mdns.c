@@ -236,8 +236,7 @@ ssize_t __wrap_sendto(int fd, const void *data, size_t size, int flags,
     assert(memmem(bytes, size, "\x12machine=deneb_um2c", 19));
     assert(memmem(bytes, size, "\x16" "firmware_version=4.0.0", 23));
     if (now % 1000 == 0) {
-        memcpy(announced.data, data, size);
-        announced.len = size;
+        AFTER_COPY(announced.data, 0, data, size, announced.len = size);
     } else {
         assert(size == announced.len && memcmp(data, announced.data, size) == 0);
     }

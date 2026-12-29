@@ -208,8 +208,7 @@ static void expect_probe_failure(unsigned failed_sync, const char *expected)
     FILE *result = tmpfile();
     assert(saved >= 0 && result && dup2(fileno(result), STDOUT_FILENO) == STDOUT_FILENO);
     assert(session_main(2, args) == 1 && !fflush(stdout));
-    assert(dup2(saved, STDOUT_FILENO) == STDOUT_FILENO && !close(saved));
-    rewind(result);
+    CHECK_THEN(dup2(saved, STDOUT_FILENO) == STDOUT_FILENO && !close(saved), rewind(result));
     FIXTURE_OUTPUT(char line[160], fgets(line, sizeof(line), result));
     FIXTURE_RESULT(const char *status, strstr(line, "log_probe="), status && !strcmp(status, expected));
     EXPECT_RESULT(fclose(result), 0, !failed_sync || syncs == failed_sync);
@@ -504,8 +503,7 @@ static void receiver_recovery(void)
     unsigned descriptors = open_fds(), before = starts;
     deneb_status_t status = {0};
     SAMPLE_INPUTS(test_time, 300, fail_receive, 2); /* Lose the status after receiving log_open. */
-    assert(!deneb_diagnostics_log_open(NULL));
-    test_time = 355; /* An unchanged status would normally be suppressed until 415. */
+    CHECK_THEN(!deneb_diagnostics_log_open(NULL), test_time = 355); /* An unchanged status would normally be suppressed until 415. */
     deneb_diagnostics_log_status(&status, 0);
     EXPECT_AFTER(wait_for(&writer_done), !fail_receive && !deneb_sd_log_running());
     assert(contains(CURRENT, "event=log_open") && !contains(CURRENT, "event=status"));
@@ -589,8 +587,7 @@ static void exported_summary(void)
     assert(json && count == (int)strlen(json) && acquired == before + 1 && acquired == released);
     assert(!strstr(json, "Private") && !strstr(json, "gcode\"") && !strchr(json, '/'));
     /* The status names the fault. The newest one in the log is another. */
-    assert(strstr(json, "\"last_fault\":{\"time\":null,\"key\":\"thermal_fault\",\"code\":\"ER202\""));
-    free(json);
+    CHECK_THEN(strstr(json, "\"last_fault\":{\"time\":null,\"key\":\"thermal_fault\",\"code\":\"ER202\""), free(json));
     shown.connected = false;
     EXPECT_AFTER(json = deneb_diagnostics_report(&shown, "v1", &count),
         json && strstr(json, "\"last_fault\":{\"time\":\"20") && strstr(json, "\"text\":\"Error:Unknown command: \"}"));
@@ -686,8 +683,7 @@ int main(void)
     umask(0077);
     char *tmp = fixture_workdir("/tmp/deneb-log-sd");
     assert(!mkdir("card", 0700) && !mkdir(LOGS, 0700));
-    assert(!close(open("approval", O_CREAT | O_EXCL | O_RDWR, 0600)));
-    session_tests();
+    AFTER_OK(close(open("approval", O_CREAT | O_EXCL | O_RDWR, 0600)), session_tests());
     recover_first_record();
 
     EXPECT_OVERRIDE(ready, false, true, !attempt() && access(CURRENT, F_OK));

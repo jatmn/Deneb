@@ -462,6 +462,35 @@ checked_text(char *out, size_t size, const char *format, ...)
     return FIXTURE_REPLY(length >= 0 && (size_t)length < size, out);
 }
 
+/* A malformed packet can be intentional. Writing past the end of the
+ * fixture that holds it is always a test failure. Offsets are in bytes. */
+#define WRITE_FIXTURE_BYTES(write_op, array, offset, source, count, event) do { \
+    REQUIRE_FIXTURE_ARRAY(array); \
+    const size_t start_ = (offset); \
+    const size_t length_ = (count); \
+    FAIL_FIXTURE_IF(start_ > sizeof(array) || length_ > sizeof(array) - start_, \
+                    "%s: %zu bytes at %zu exceed %zu before %s\n", \
+                    #array, length_, start_, sizeof(array), #event); \
+    write_op((unsigned char *)(array) + start_, (source), length_); \
+    event; \
+} while (0)
+#define AFTER_COPY(array, offset, data, size, event) \
+    WRITE_FIXTURE_BYTES(memcpy, array, offset, data, size, event)
+#define AFTER_FILL(array, offset, byte, size, event) \
+    WRITE_FIXTURE_BYTES(memset, array, offset, byte, size, event)
+
+/* Reserve a final byte for a terminator or delimiter before writing it. */
+#define FIXTURE_RECORD(write_op, array, source, count, last) do { \
+    REQUIRE_FIXTURE_ARRAY(array); \
+    _Static_assert(sizeof((array)[0]) == 1, "byte record required"); \
+    const size_t used_ = (count); \
+    FAIL_FIXTURE_IF(used_ >= sizeof(array), "no room after %zu bytes in %s\n", used_, #array); \
+    write_op((array), (source), used_); \
+    (array)[used_] = (last); \
+} while (0)
+#define COPY_RECORD(array, data, size, last) FIXTURE_RECORD(memcpy, array, data, size, last)
+#define FILL_RECORD(array, byte, size, last) FIXTURE_RECORD(memset, array, byte, size, last)
+
 /* Scratch text lives until the end of the calling block. Use fixture_format
  * for existing arrays, including fields that must be updated in place. */
 #define fixture_text(size, ...) checked_text((char[size]){0}, (size), __VA_ARGS__)

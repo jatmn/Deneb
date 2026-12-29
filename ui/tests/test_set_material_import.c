@@ -35,8 +35,7 @@ usb_import_result_t usb_import_materials(usb_material_import_t *result)
 {
     EXPECT_RESULT(pthread_equal(pthread_self(), ui_thread), 0, !pthread_mutex_lock(&lock));
     COUNT_EVENT(reads, reading = true);
-    assert(!pthread_cond_broadcast(&changed));
-    WAIT_WHILE_LOCKED(lock, changed, !released);
+    AFTER_OK(pthread_cond_broadcast(&changed), WAIT_WHILE_LOCKED(lock, changed, !released));
     *result = next_reply;
     reading = released = false;
     EXPECT_RESULT(pthread_cond_broadcast(&changed), 0, !pthread_mutex_unlock(&lock));
@@ -67,8 +66,7 @@ static void release_reply(void)
     WAIT_WHILE_LOCKED(lock, changed, released);
     assert(!pthread_mutex_unlock(&lock));
     /* The reply is out, but the worker may not have moved the state yet. */
-    assert(import_worker_running && !pthread_join(import_worker, NULL));
-    import_worker_running = false;
+    CHECK_THEN(import_worker_running && !pthread_join(import_worker, NULL), import_worker_running = false);
 }
 
 static const char *shown(void)

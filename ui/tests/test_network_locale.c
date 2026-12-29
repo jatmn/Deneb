@@ -147,8 +147,7 @@ STUB_RESPONSE(bool, lv_obj_has_state, (const lv_obj_t *obj, lv_state_t state),
 void lv_label_set_text(lv_obj_t *obj, const char *text)
 {
     if (obj == hostname_label) {
-        snprintf(shown_hostname, sizeof(shown_hostname), "%s", text);
-        return;
+        DRIVE_TEXT(shown_hostname, text, return);
     }
     CHECK_THEN(obj == status_label, snprintf(shown, sizeof(shown), "%s", text));
 }
@@ -259,8 +258,7 @@ static void check_parsers(void)
            !strcmp(wifi.country, "US"));
     assert(parse_wifi("ssid=Three\npassword=x\nencryption=wpa3\n", &wifi) == WIFI_OK &&
            !strcmp(wifi.encryption, "sae"));
-    memcpy(text, "ssid=x\npsk=", 11);
-    memset(text + 11, 'A', 64);
+    AFTER_COPY(text, 0, "ssid=x\npsk=", 11, memset(text + 11, 'A', 64));
     EXPECT_AFTER(strcpy(text + 75, "\n"), parse_wifi(text, &wifi) == WIFI_OK && strlen(wifi.password) == 64);
     assert(parse_wifi("ssid=Old\npassword=abcde\nencryption=wep\n", &wifi) == WIFI_OK);
     assert(parse_wifi("ssid=12345678901234567890123456789012\n", &wifi) == WIFI_OK);
@@ -301,8 +299,7 @@ static void check_parsers(void)
 
     /* A line of 255 bytes fits. One more byte is refused, never split
      * into a second setting. */
-    memset(text, '#', 255);
-    EXPECT_AFTER(strcpy(text + 255, "\nssid=x\n"), parse_wifi(text, &wifi) == WIFI_OK);
+    AFTER_FILL(text, 0, '#', 255, EXPECT_AFTER(strcpy(text + 255, "\nssid=x\n"), parse_wifi(text, &wifi) == WIFI_OK));
     memset(text, '#', 250);
     EXPECT_AFTER(strcpy(text + 250, "ssid=y\nssid=x\n"), parse_wifi(text, &wifi) == WIFI_ERR_PARSE);
     memset(text, 'x', 73);
@@ -342,8 +339,7 @@ static void check_file_reads(void)
 {
     char text[NET_CONFIG_MAX_FILE + 1], big[NET_CONFIG_MAX_FILE + 2];
     size_t length;
-    memset(big, 'x', sizeof(big) - 1);
-    big[sizeof(big) - 1] = '\0';
+    FILL_RECORD(big, 'x', sizeof(big) - 1, '\0');
     put("limit.txt", big + 1);
     assert(net_read_config_file("limit.txt", text, sizeof(text), &length) == NET_USB_CONFIG_FOUND &&
            length == NET_CONFIG_MAX_FILE && !text[length]);

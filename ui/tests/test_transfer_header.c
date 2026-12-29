@@ -68,8 +68,7 @@ int main(int argc, char **argv)
     screen_mgr_update_transfer(true);
     FINISH_HANDLE(fd, strstr(lv_label_get_text(title), locale_get(keys[DENEB_DF_TRANSFER_UNCONFIRMED])));
     EXPECT_AFTER(screen_mgr_update_transfer(true), label_reads(title, locale_get(df.name)));
-    assert(!unlink(DENEB_DF_TRANSFER_FILE));
-    fb_driver_deinit();
+    AFTER_OK(unlink(DENEB_DF_TRANSFER_FILE), fb_driver_deinit());
     lv_deinit();
     locale_deinit();
     return 0;

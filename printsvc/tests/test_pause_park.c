@@ -104,14 +104,12 @@ static void move(const char *line)
     }
     if (lines)
         plan_line(next);
-    memcpy(c.logical, next, sizeof(next));
-    EXPECT_AFTER(machine(to), !c.released);
+    AFTER_COPY(c.logical, 0, next, sizeof(next), EXPECT_AFTER(machine(to), !c.released));
     assert(to[X] >= 0 && to[X] <= 223 && to[Y] >= 0 && to[Y] <= 220 && to[Z] >= 0 && to[Z] <= 205);
     if (!c.paused) {
         assert(c.job_lines < LINES);
         trace_t *t = &c.job[c.job_lines++];
-        snprintf(t->command, sizeof(t->command), "%s", line);
-        memcpy(t->from, from, sizeof(from));
+        DRIVE_TEXT(t->command, line, memcpy(t->from, from, sizeof(from)));
         memcpy(t->to, to, sizeof(to));
         DRIVE_VALUE(t->feedrate, c.feedrate, return);
     }
@@ -251,8 +249,7 @@ static void controller_run(void)
             return;
         char line[256], report[128];
         uint8_t sequence = c.rx[2];
-        memcpy(line, c.rx + 4, len);
-        line[len] = 0;
+        COPY_RECORD(line, c.rx + 4, len, 0);
         if (c.drain_ms && sequence == c.expected && !strcmp(line, "M400")) {
             SAMPLE_WHEN(!c.busy_until, c.busy_until, now_ms + c.drain_ms);
             if (now_ms < c.busy_until)
@@ -415,8 +412,7 @@ static void print_reference(const char *job)
 {
     start(job);
     print_rest();
-    memcpy(reference, c.job, sizeof(reference));
-    memcpy(reference_log, c.log, sizeof(reference_log));
+    AFTER_COPY(reference, 0, c.job, sizeof(reference), memcpy(reference_log, c.log, sizeof(reference_log)));
     reference_lines = c.job_lines;
     end();
 }
@@ -782,8 +778,7 @@ static void test_home_offset(void)
         send_job("", job);
         c.lose_line = jobs[i].lost;
         EXPECT_INPUT(svc.job_prepare_index, (size_t)jobs[i].without, print_lines(3), !c.lose_line);
-        assert(jobs[i].without || !strncmp(c.log, prepare, strlen(prepare)));
-        PAUSE_AND_WAIT();
+        CHECK_THEN(jobs[i].without || !strncmp(c.log, prepare, strlen(prepare)), PAUSE_AND_WAIT());
         check_pause(jobs[i].parks ? 15 : 0, 16.5f);
         resume_and_wait();
         print_rest();
@@ -854,8 +849,7 @@ static bool trouble_at(trouble_t what, bool resuming, int n)
         }
     }
     if (svc.status.state == DENEB_PRINT_STATE_ERROR) {
-        assert(what > CORRUPT && what != STOP);
-        check_fault(lines);
+        CHECK_THEN(what > CORRUPT && what != STOP, check_fault(lines));
     } else if (c.fd < 0) {
         /* Closed right after the last reply: the step itself is complete,
          * and the next command finds out. */

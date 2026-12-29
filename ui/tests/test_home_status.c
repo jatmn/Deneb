@@ -68,8 +68,7 @@ int main(void)
     AFTER_OK(fchmod(report, 0666), expect_link(false));
     AFTER_OK(fchmod(report, 0600), expect_link(true));
     EXPECT_CLICK(lv_obj_get_parent(cloud), showing("settings.digital_factory"));
-    assert(!close(report));
-    screen_mgr_pop();
+    AFTER_OK(close(report), screen_mgr_pop());
     expect_link(false);
 
     report = open(DF_STATUS_FILE, O_WRONLY | O_TRUNC);

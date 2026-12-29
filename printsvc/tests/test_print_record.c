@@ -93,8 +93,7 @@ static void printing(deneb_status_t *status, const char *file, const char *uuid,
     deneb_status_init(status);
     status->state = DENEB_PRINT_STATE_PRINTING;
     SAMPLE_TEXT(*status, file, file, uuid, uuid);
-    snprintf(status->source, sizeof(status->source), "%s", "USB");
-    SAMPLE_FIELDS(*status, time_total, total, time_left, left);
+    DRIVE_TEXT(status->source, "USB", SAMPLE_FIELDS(*status, time_total, total, time_left, left));
 }
 
 static void tracker(deneb_print_record_tracker_t *t)

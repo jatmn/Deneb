@@ -82,8 +82,7 @@ int main(void)
                     &status.nozzle_temp_missing, &status.bed_temp_missing) {
         assert(advance(60000) == first);
         EXPECT_AFTER(*busy[i] = true, advance(250) == 0xffff);
-        assert(advance(180000) == 0xffff);
-        *busy[i] = false;
+        CHECK_THEN(advance(180000) == 0xffff, *busy[i] = false);
     }
     assert(advance(60000) == first);
     EXPECT_OVERRIDE(status.connected, false, true, advance(250) == 0xffff);

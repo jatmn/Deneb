@@ -91,8 +91,7 @@ static inline void assert_label(lv_obj_t *label, const char *text)
 
 static inline void finish_frame(lv_display_t *display, const lv_area_t *area, uint8_t *pixels)
 {
-    assert(area && pixels);
-    lv_display_flush_ready(display);
+    CHECK_THEN(area && pixels, lv_display_flush_ready(display));
 }
 
 static inline void advance_ui(uint32_t ms)
@@ -119,8 +118,7 @@ static inline void tick_after_worker(unsigned delay_us, uint32_t elapsed_ms)
 static inline void setup_test_display(lv_display_t *display, lv_display_flush_cb_t flush)
 {
     static uint16_t buffer[320 * 40];
-    assert(display);
-    lv_display_set_color_format(display, LV_COLOR_FORMAT_RGB565);
+    CHECK_THEN(display, lv_display_set_color_format(display, LV_COLOR_FORMAT_RGB565));
     lv_display_set_buffers(display, buffer, NULL, sizeof(buffer), LV_DISPLAY_RENDER_MODE_PARTIAL);
     lv_display_set_flush_cb(display, flush);
 }
@@ -189,8 +187,7 @@ static inline lv_obj_t *visible_button(const char *text)
  * can replace the screen, so never inspect the target after delivery. */
 static inline void send_click(lv_obj_t *target)
 {
-    assert(target);
-    lv_obj_send_event(target, LV_EVENT_CLICKED, NULL);
+    CHECK_THEN(target, lv_obj_send_event(target, LV_EVENT_CLICKED, NULL));
 }
 
 #define EXPECT_CLICK(target, effect) do { \
@@ -239,8 +236,7 @@ static inline void send_click(lv_obj_t *target)
 
 static inline void tap_enabled(lv_obj_t *button)
 {
-    assert(!lv_obj_is_disabled(button));
-    send_click(button);
+    CHECK_THEN(!lv_obj_is_disabled(button), send_click(button));
 }
 
 #endif

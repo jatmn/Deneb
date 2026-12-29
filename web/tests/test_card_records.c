@@ -211,8 +211,7 @@ static void history_tests(const deneb_print_history_entry_t *entry)
     assert(!deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, entry));
     EXPECT_RESULT(deneb_print_history_read_default_array_or_empty(out, sizeof(out)), 0, strstr(out, entry->name));
     check_file(STAGE "000000000000003f.tmp", "partial");
-    assert(!unlink(STAGE "000000000000003f.tmp") && !unlink(HISTORY));
-    scratch_failure_tests(entry);
+    CHECK_THEN(!unlink(STAGE "000000000000003f.tmp") && !unlink(HISTORY), scratch_failure_tests(entry));
     WITH_OVERRIDE(fail_stage_lookup, true, false, scratch_failure_tests(entry));
     EXPECT_AFTER(change = ADD_FILE, deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, entry) < 0);
     check_file(HISTORY, "[]");
@@ -543,15 +542,13 @@ int main(void)
     profile_quota_tests();
     profile_label_tests();
     profile_settings_tests();
-    assert(!unlink(RECORD) && !save_profile(2));
-    profile_publication_tests();
+    CHECK_THEN(!unlink(RECORD) && !save_profile(2), profile_publication_tests());
     EXPECT_AFTER(swap_directory = true, save_profile(7) < 0 && !swap_directory);
     EXPECT_RESULT(rmdir("card/" DENEB_MATERIAL_CATALOG_NAME), 0, !rename("old", "card/" DENEB_MATERIAL_CATALOG_NAME));
     EXPECT_AFTER(put(RECORD, "foreign"), save_profile(3));
     EXPECT_AFTER(check_file(RECORD, "foreign"), !unlink(RECORD) && !rmdir("card/" DENEB_MATERIAL_CATALOG_NAME));
     EXPECT_RESULT(symlink("../flash", "card/" DENEB_MATERIAL_CATALOG_NAME), 0, save_profile(3));
-    assert(!unlink("card/" DENEB_MATERIAL_CATALOG_NAME));
-    history_tests(&entry);
+    AFTER_OK(unlink("card/" DENEB_MATERIAL_CATALOG_NAME), history_tests(&entry));
     assert(!unlink(HISTORY) && !mkfifo(HISTORY, 0600));
     assert(deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, &entry));
     assert(!unlink(HISTORY) && !symlink("../flash/target", HISTORY));

@@ -958,10 +958,9 @@ async function checkRecovery(app) {
     assert.match(light, /aria-labelledby="light-label"/);
     assert.match(light, /aria-describedby="light-target-label light-target"/);
     assert.match(light, /aria-valuetext="50%"/);
-    const lamp = fields['light-card'] = {};
-    const slider = fields['light-slider'] = Object.assign(element(), {dataset: {}, value: '50'});
-    const [lightSet, lightOff, value, target, result] =
-        addFields(['light-set', 'light-off', 'light-value', 'light-target', 'light-result']);
+    renderLights(fields.content, control);
+    const [lamp, slider, lightSet, lightOff, value, target, result] =
+        ['card', 'slider', 'set', 'off', 'value', 'target', 'result'].map(name => fields['light-' + name]);
     const level = {...idle, frame_light_pct: 25};
     const writes = [];
     const lightWrite = app.api.put = delayedRequest((path, body) => writes.push([path, body]));
@@ -999,13 +998,14 @@ async function checkRecovery(app) {
     assert.equal(slider.value, '70');
     assert.equal(slider.getAttribute('aria-valuetext'), '70%');
     assert.equal(value.textContent, '70%');
-    // Navigation replaces the entire card, including its live result.
-    const render = ui.setTrustedStaticHtml;
-    ui.setTrustedStaticHtml = (content, html) => {
+    // The first load and subsequent navigation both replace the entire card.
+    function renderLights(content, html) {
         for (const id of Object.keys(fields)) if (id.startsWith('light-')) delete fields[id];
-        for (const [, id] of html.matchAll(/id="(light-[^"]+)"/g)) fields[id] = element();
+        for (const [, id] of html.matchAll(/\sid="(light-[^"]+)"/g)) fields[id] = element();
         if (fields['light-slider']) Object.assign(fields['light-slider'], {dataset: {}, value: '50'});
-    };
+    }
+    const render = ui.setTrustedStaticHtml;
+    ui.setTrustedStaticHtml = renderLights;
     for (const [percent, error, key, away] of [
         [70, null, 'web.light.accepted'],
         [0, {rejected: true}, 'web.light.rejected'],

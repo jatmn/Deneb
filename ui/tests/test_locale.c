@@ -36,8 +36,7 @@ static void check_light_format(const char *format, bool has_state)
 {
     const char *percent = strchr(format, '%');
     if (has_state) {
-        assert(percent && !strncmp(percent, "%s", 2));
-        percent = strchr(percent + 2, '%');
+        CHECK_THEN(percent && !strncmp(percent, "%s", 2), percent = strchr(percent + 2, '%'));
     }
     assert(percent && !strcmp(percent, "%d%%"));
 }
@@ -159,8 +158,7 @@ static void placeholders(const char *text, char *out, size_t size)
             continue;
         }
         do {
-            assert(used + 1 < size);
-            out[used++] = *text;
+            CHECK_THEN(used + 1 < size, out[used++] = *text);
         } while (*text && !isalpha((unsigned char)*text++));
     }
     out[used] = '\0';
@@ -175,8 +173,7 @@ static void check_catalog(const char *code)
     char *name = fixture_text(32, "%s.json", code);
     FILE *file = fixture_stream(name, "r");
     size_t size = fread(text, 1, sizeof(text), file);
-    assert(size > 0 && size < sizeof(text) && feof(file) && !fclose(file));
-    text[size] = '\0';
+    CHECK_THEN(size > 0 && size < sizeof(text) && feof(file) && !fclose(file), text[size] = '\0');
 
     int faults = 0;
     for (int i = 0; i < EN_DEFAULT_COUNT; i++) {

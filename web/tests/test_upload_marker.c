@@ -196,8 +196,7 @@ static int upload(bool answers, const char *status, const char *next_card)
 
     expect_reply(pair[1], status);
     SLEEP_WHILE(prepared && !next_card && !atomic_load(&shared->job), 1000);
-    assert(!deneb_background_action_running(SD_LOCK));
-    settle_card();
+    CHECK_THEN(!deneb_background_action_running(SD_LOCK), settle_card());
     return atomic_load(&shared->job);
 }
 
@@ -246,8 +245,7 @@ static void check_other_requests(void)
     SLEEP_WHILE(!atomic_load(&shared->job), 1000);
     assert(atomic_load(&shared->job) == JOB_STARTED && !access(JOB, F_OK));
     EXPECT_AFTER(signal_handler(SIGTERM), !pthread_join(api, NULL) && !deneb_background_action_running(SD_LOCK));
-    assert(!unlink(DENEB_API_SOCKET_PATH ".lock"));
-    settle_card();
+    AFTER_OK(unlink(DENEB_API_SOCKET_PATH ".lock"), settle_card());
 }
 
 static void forget_job(void)
@@ -310,8 +308,7 @@ int main(void)
     EXPECT_RESULT(upload(false, "503", NULL), 0, fixture_missing(JOB));
 
     job_card = NULL;
-    assert(!close(epoll_fd));
-    check_other_requests();
+    AFTER_OK(close(epoll_fd), check_other_requests());
     forget_job();
 
     assert(!close(service) && waitpid(child, &result, 0) == child && !result);
