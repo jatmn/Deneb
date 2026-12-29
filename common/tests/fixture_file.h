@@ -22,8 +22,7 @@ put_format(const char *path, const char *mode, const char *format, ...)
     va_start(args, format);
     int written = vfprintf(f, format, args);
     va_end(args);
-    assert(written > 0);
-    assert(fclose(f) == 0);
+    FINISH_HANDLE(f, written > 0);
 }
 
 /* Scan to EOF even on a match so a torn later line cannot escape detection. */

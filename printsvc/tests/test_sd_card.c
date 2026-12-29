@@ -824,8 +824,7 @@ static void check_maintenance(void)
     assert(deneb_sd_acquire(&job) < 0 && job.lock == -1 && job.volume == -1);
     EXPECT_RESULT(deneb_sd_acquire_ready(&upload), DENEB_SD_LEASE_UNAVAILABLE, upload.lock == -1 && upload.volume == -1);
     assert(deneb_background_action_start(SD_LOCK, ":", "./tmp/test-log", &child) < 0);
-    assert(!child && deneb_background_action_running(SD_LOCK));
-    assert(!unlink(SD_LOCK)); /* Simulate a fresh /tmp. */
+    CHECK_AND_UNLINK(SD_LOCK, !child && deneb_background_action_running(SD_LOCK)); /* Simulate a fresh /tmp. */
     assert(deneb_sd_report() == DENEB_SD_READY && !deneb_background_action_running(SD_LOCK));
     assert(!deneb_sd_acquire(&job) && !deneb_sd_acquire_ready(&upload));
     deneb_sd_release(&job);
@@ -1588,8 +1587,7 @@ static void check_first_setup(void)
     int fd = open(SD_DEVICE, O_RDWR | O_TRUNC);
     FINISH_HANDLE(fd, fd >= 0 && !ftruncate(fd, 1024) && pwrite(fd, "x", 1, 1023) == 1);
     EXPECT_AFTER(identity(SD_RECEIPT, 'a'), deneb_sd_prepare() == DENEB_SD_NO_VOLUME); /* even a matching receipt */
-    assert(!execute_layout(0, true, format_fixture, &model) && !model.calls);
-    assert(!unlink(SD_RECEIPT));
+    CHECK_AND_UNLINK(SD_RECEIPT, !execute_layout(0, true, format_fixture, &model) && !model.calls);
     int reader = deneb_background_action_share(SD_LOCK);
     assert(reader >= 0 && deneb_sd_prepare() == DENEB_SD_UNKNOWN && !close(reader));
     put(SD_SYS "/diskseq", "10");

@@ -401,8 +401,7 @@ static void check_queued_upload(void)
         EXPECT_WHEN(!busy, !close(fd));
         assert(finish_check() < 0 && !svc.job_active && !svc.flow.sent_count);
         if (busy) {
-            assert(deneb_pending_job_file_has_pending_default());
-            assert(!close(fd));
+            FINISH_HANDLE(fd, deneb_pending_job_file_has_pending_default());
             deneb_print_service_poll_job(&svc);
         }
         assert(deneb_pending_job_file_state_default() == DENEB_PENDING_JOB_ABSENT);
@@ -535,8 +534,7 @@ static void check_queued_upload(void)
     reset_service();
     EXPECT_AFTER(deneb_print_service_poll_job(&svc), deneb_pending_job_file_has_pending_default());
     dispatch_upload(&upload, attempt, "invalid or expired queue start");
-    assert(!deneb_pending_job_file_clear_if_idle(upload.uuid, confirm_idle));
-    assert(!unlink(DENEB_PENDING_JOB_PATH ".lock"));
+    CHECK_AND_UNLINK(DENEB_PENDING_JOB_PATH ".lock", !deneb_pending_job_file_clear_if_idle(upload.uuid, confirm_idle));
 }
 
 static void restart_service(void)
@@ -971,8 +969,7 @@ static void check_admission(void)
     EXPECT_AFTER(stopped.plate_id = 0, published_start_allowed(&stopped));
     FIXTURE_OUTPUT(char payload[4096], deneb_status_serialize_payload(&svc.status, payload, sizeof(payload)) > 0);
     assert(strstr(payload, "\"denebErrorDetail\":\"print job lost write protection\""));
-    assert(!strstr(payload, "jobWarning"));
-    assert(!close(wire[0]));
+    FINISH_HANDLE(wire[0], !strstr(payload, "jobWarning"));
     reset_service();
 
     /* The host's immediate cleanup reports the same cause. Starting a new

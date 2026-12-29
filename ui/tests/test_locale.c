@@ -93,8 +93,7 @@ static void test_capacity(void)
     EXPECT_AFTER(snprintf(key, sizeof(key), "capacity.extra_%d", 0), locale_get(key) == key);
     EXPECT_AFTER(snprintf(key, sizeof(key), "capacity.extra_%d", EXTRA_SLOTS - 1), locale_get(key) == key);
     assert(strcmp(locale_get(en_defaults[0].key), "Again") != 0);
-    assert(strcmp(locale_get(en_defaults[LATE].key), en_defaults[LATE].val) == 0);
-    assert(unlink("capacity.json") == 0);
+    CHECK_AND_UNLINK("capacity.json", strcmp(locale_get(en_defaults[LATE].key), en_defaults[LATE].val) == 0);
 }
 
 static void test_overlay(void)
@@ -126,8 +125,7 @@ static void test_overlay(void)
 
     EXPECT_RESULT(locale_set("en"), 0, strcmp(locale_get("menu.settings"), "Settings") == 0);
     const char extra[] = "extra.title";
-    assert(locale_get(extra) == extra);
-    assert(unlink("fixture.custom.json") == 0);
+    CHECK_AND_UNLINK("fixture.custom.json", locale_get(extra) == extra);
 
     assert(mkdir("nested", 0700) == 0);
     check_rejected_locale_path("nested/custom", "nested/custom.json");

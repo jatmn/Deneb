@@ -313,9 +313,8 @@ static void test_plate(void)
     strcpy(state.current_req, DENEB_PRINT_REQ_STARTING);
     EXPECT_CLICK(btn, !sends && lv_obj_is_disabled(btn));
     assert(label_reads(msg, locale_get("status.wait")));
-    state.nozzle_temp_cur = 180;
-    EXPECT_AFTER(screen_plate.refresh(), label_reads(msg, locale_get("plate.cool")));
-    state.nozzle_temp_cur = 37;
+    WITH_OVERRIDE(state.nozzle_temp_cur, 180, 37,
+        EXPECT_AFTER(screen_plate.refresh(), label_reads(msg, locale_get("plate.cool"))));
     strcpy(state.current_req, DENEB_PRINT_REQ_IDLE);
     EXPECT_AFTER(screen_plate.refresh(), !lv_obj_is_disabled(btn));
     assert(label_reads(msg, locale_get("plate.inspect")));

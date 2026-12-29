@@ -132,11 +132,7 @@ usb_lookup_t usb_media_lookup(unsigned long long *drive)
 /* Each screen that polls reports its close exactly once. */
 static int lookups_ended;
 void usb_media_lookup_end(void) { ++lookups_ended; }
-bool usb_media_on_mount(int fd)
-{
-    EXPECT_FD_INFO(fd, st, S_ISREG(st.st_mode));
-    return access("wrong-file", F_OK) != 0;
-}
+STUB_RESPONSE(bool, usb_media_on_mount, (int fd), on_usb_mount(fd, "wrong-file"))
 /* The FAT attributes of the fixture. The drive marks two entries hidden
  * until a marker clears the bit, and cannot read those of a third. */
 int usb_media_hidden(int fd)
@@ -794,8 +790,7 @@ static void check_usb_review(void)
     EXPECT_SCAN(refresh, lv_obj_get_child_count(page_child(1)) == 32);
     assert(!more_files && !file_offset);
     EXPECT_SCAN_WITH("fail-read", refresh, !page_text("test.gcode") && page_message("update.incomplete"));
-    assert(lv_obj_get_child_count(page_child(1)) == 1);
-    assert(!unlink("fail-read"));
+    CHECK_AND_UNLINK("fail-read", lv_obj_get_child_count(page_child(1)) == 1);
     numbered_files(jobs, 1, 32, 0, NULL, 0);
     tap_and_finish_scan(refresh);
     lv_obj_t *list = page_child(1);

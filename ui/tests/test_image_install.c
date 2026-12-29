@@ -99,11 +99,7 @@ unsigned long long usb_media_id(int fd)
     return access("changed-drive", F_OK) ? disk : disk + 1;
 }
 
-bool usb_media_on_mount(int fd)
-{
-    EXPECT_FD_INFO(fd, st, S_ISREG(st.st_mode));
-    return access("wrong-mount", F_OK) != 0;
-}
+STUB_RESPONSE(bool, usb_media_on_mount, (int fd), on_usb_mount(fd, "wrong-mount"))
 
 static int web_media, held_root = -1;
 
@@ -448,17 +444,10 @@ static void after_copy(void)
     write_raw_openwrt("usb/update.deneb");
 }
 
-static void rescan_stick(void)
-{
-    send_click(scan_button);
-    EXPECT_AFTER(STEP_WHILE(5000, atomic_load(&result) == SCANNING, usleep(1000)), atomic_load(&result) >= 0);
-    screen_update.refresh();
-}
-
 static void scan_stick(void)
 {
     screen_mgr_push(&screen_update);
-    rescan_stick();
+    scan_and_wait(scan_button, 5000, REQUIRE_COUNT);
 }
 
 static int sysupgrade_calls(void)
@@ -483,10 +472,7 @@ static enum image_install_verdict prepare_choice(int index)
     assert(ui.count >= index + 1 && !lv_obj_is_hidden(ui.files[index]));
     assert(lv_obj_is_disabled(ui.confirm));
     send_click(ui.files[index]);
-    for (int i = 0; i < 10000 && ui.preparing; i++) {
-        usleep(1000);
-        screen_image_install.refresh();
-    }
+    STEP_WHILE(10000, ui.preparing, poll_screen_worker(screen_image_install.refresh));
     assert(!ui.preparing && atomic_load(&worker_state) == IDLE);
     EXPECT_RANGE(int, i, 0, ui.count, lv_obj_is_hidden(ui.files[i]));
     EXPECT_WHEN(!image_install_offered(ui.plan.verdict), ui.fd < 0 && lv_obj_is_disabled(ui.confirm));
@@ -527,7 +513,7 @@ static void check_offer(void)
     /* A refused signature offers nothing. */
     usign_exits(1);
     assert(!unlink("usb/omega2.bin"));
-    EXPECT_AFTER(rescan_stick(), offered_count == 0 && lv_obj_is_disabled(install_button));
+    EXPECT_AFTER(scan_and_wait(scan_button, 5000, REQUIRE_COUNT), offered_count == 0 && lv_obj_is_disabled(install_button));
     screen_mgr_pop();
     usign_exits(0);
     stock_payload();
@@ -873,8 +859,7 @@ static void check_disabled(void)
 
     FOR_EACH_TEXT(change, "changed-drive", "wrong-mount", "replace-copy") {
         EXPECT_AFTER(write_text(change, ""), prepare_choice(update) == IMAGE_INSTALL_COPY_FAILED);
-        assert(file_size("checks") == 3 && ui.fd < 0 && lv_obj_is_disabled(ui.confirm));
-        assert(!unlink(change));
+        CHECK_AND_UNLINK(change, file_size("checks") == 3 && ui.fd < 0 && lv_obj_is_disabled(ui.confirm));
         if (!strcmp(change, "replace-copy")) {
             /* The child must not write the replacement, and the parent
              * must not discard a name it no longer owns. */

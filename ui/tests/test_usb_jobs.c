@@ -316,8 +316,7 @@ static void check_save(void)
     request(SAVE, arg, 5);
     assert(!unlink("usb/Parts/青/gear.GCODE"));
     FILE *file = fopen(saved, "r");
-    assert(file && fgets(reply, sizeof(reply), file) && !strcmp(reply, "G1 X2\n") && !fclose(file));
-    assert(!unlink(saved));
+    CHECK_AND_UNLINK(saved, file && fgets(reply, sizeof(reply), file) && !strcmp(reply, "G1 X2\n") && !fclose(file));
     assert(!mkdir("3D", 0700));
     put("3D/model.gcode", "G1 X3\n");
     assert(!system("\"" DENEB_TEST_CMAKE "\" -E tar cf usb/Parts/青/Macro-Lens.ufp --format=zip 3D/model.gcode"));

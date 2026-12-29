@@ -151,6 +151,18 @@ static inline double fixture_sample(void)
 } while (0)
 #define RUN_STEPS(count, action) STEP_WHILE(count, true, action)
 
+/* Unlike STEP_WHILE, a completion deadline must inspect the result of
+ * the last allowed step. A pending operation then fails without advancing. */
+#define POLL_UNTIL(limit, done, step, timeout) do { \
+    for (int fixture_turn = 0; !(done); ++fixture_turn) { \
+        if (fixture_turn >= (limit)) { \
+            timeout; \
+            abort(); \
+        } \
+        step; \
+    } \
+} while (0)
+
 /* A failed wait is not a wakeup. Test the predicate under the same lock
  * after each notification. Only use fall-through steps in WITH_FIXTURE_LOCK. */
 #define WAIT_WHILE_LOCKED(lock, condition, pending) do { \
@@ -469,6 +481,16 @@ static inline int fixture_descriptor(int fd, const char *operation, const char *
     CHECK_FIXTURE((check), "before closing " #handle, #check); \
     if (_Generic((handle), int: close, FILE *: fclose)(handle) != 0) { \
         perror(__FILE__ ": closing " #handle " after " #check); \
+        abort(); \
+    } \
+} while (0)
+
+/* Inspect a result while its fixture still exists. Report which check
+ * owned the file if removing it fails. */
+#define CHECK_AND_UNLINK(path, check) do { \
+    CHECK_FIXTURE((check), "before unlinking " #path, #check); \
+    if (unlink(path) != 0) { \
+        perror(__FILE__ ": unlinking " #path " after " #check); \
         abort(); \
     } \
 } while (0)

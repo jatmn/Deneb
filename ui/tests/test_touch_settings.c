@@ -40,10 +40,7 @@ static void wait_readback(int expected, bool warning)
     bool jobs = showing("settings.job_warnings");
     lv_obj_t *off = button(jobs ? "job_warnings.warn" : "diagnostics.off");
     lv_obj_t *on = button(jobs ? "job_warnings.reject" : "diagnostics.on");
-    for (int i = 0; i < 1000 && lv_obj_is_disabled(on); ++i) {
-        usleep(1000);
-        advance_ui(101);
-    }
+    STEP_WHILE(1000, lv_obj_is_disabled(on), tick_after_worker(1000, 101));
     assert(!lv_obj_is_disabled(on) && !lv_obj_is_disabled(off));
     lv_obj_update_layout(on);
     visible(off);
@@ -197,8 +194,7 @@ int main(int argc, char **argv)
     assert(!unlink(WARNINGS) && !link(RECORD, WARNINGS));
     assert(deneb_reject_job_warnings() == -1 && !deneb_set_reject_job_warnings(true));
     assert(!unlink(WARNINGS) && !mkfifo(WARNINGS, 0600));
-    assert(deneb_reject_job_warnings() == -1 && !deneb_set_reject_job_warnings(true));
-    assert(!unlink(WARNINGS));
+    CHECK_AND_UNLINK(WARNINGS, deneb_reject_job_warnings() == -1 && !deneb_set_reject_job_warnings(true));
     screen_mgr_pop();
 
     FOR_FIXTURE_ROWS(i, languages, (const char *), "en", "de", "fr", "nl", "zh-Hans", "en-pirate", "en-1337") {

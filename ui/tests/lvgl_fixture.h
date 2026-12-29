@@ -92,6 +92,20 @@ static inline void advance_ui(uint32_t ms)
     lv_timer_handler();
 }
 
+/* Poll a screen owner after giving its worker a millisecond to run. */
+static inline void poll_screen_worker(void (*refresh)(void))
+{
+    usleep(1000);
+    refresh();
+}
+
+/* On timer-driven pages, worker scheduling and the LVGL clock are independent. */
+static inline void tick_after_worker(unsigned delay_us, uint32_t elapsed_ms)
+{
+    usleep(delay_us);
+    advance_ui(elapsed_ms);
+}
+
 /* One 320 x 240 display per fixture. Its buffer must survive the last refresh. */
 static inline void setup_test_display(lv_display_t *display, lv_display_flush_cb_t flush)
 {

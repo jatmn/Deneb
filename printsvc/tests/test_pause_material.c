@@ -38,13 +38,11 @@ static void turn(long long ms)
                !strcmp(svc.status.file, path));
 }
 
-#define RUN_UNTIL(condition, ms) do { \
-    for (int turns_ = 0; !(condition); turn(ms)) { \
-        FAIL_FIXTURE_IF(++turns_ > 9000, "state %d, stage %d, last \"%s\", %s\n", \
-                        (int)svc.status.state, (int)svc.park.stage, \
-                        f.count ? f.log[f.count - 1] : "", svc.status.error.detail); \
-    } \
-} while (0)
+#define RUN_UNTIL(condition, ms) \
+    POLL_UNTIL(9000, condition, turn(ms), \
+        fprintf(stderr, "line %d waiting for %s: state %d, stage %d, last \"%s\", %s\n", \
+                __LINE__, #condition, (int)svc.status.state, (int)svc.park.stage, \
+                f.count ? f.log[f.count - 1] : "", svc.status.error.detail))
 
 /* The touchscreen records a load or an unload before it asks for one. */
 static void record_change(void)

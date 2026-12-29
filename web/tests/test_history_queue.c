@@ -17,12 +17,13 @@ static int writes, result, last_pin, pins;
 static pthread_mutex_t card_gate = PTHREAD_MUTEX_INITIALIZER;
 static atomic_bool appending;
 
+#define WAIT_HISTORY(done) \
+    POLL_UNTIL(2000, done, nanosleep(&(struct timespec){ .tv_nsec = 1000000 }, NULL), \
+               fprintf(stderr, "line %d waiting for %s\n", __LINE__, #done))
+
 static void wait_writer(void)
 {
-    for (int i = 0; history_queue_flushing(); ++i) {
-        assert(i < 2000);
-        nanosleep(&(struct timespec){ .tv_nsec = 1000000 }, NULL);
-    }
+    WAIT_HISTORY(!history_queue_flushing());
 }
 
 /* Replacing the receipt leaves old pins open on the previous inode. */
@@ -118,10 +119,7 @@ static void stalled_writer(deneb_print_history_entry_t *job)
     result = DENEB_HISTORY_UNCERTAIN;
     int before = writes;
     int pin = queue_job(job);
-    for (int i = 0; !atomic_load(&appending); ++i) {
-        assert(i < 2000);
-        nanosleep(&(struct timespec){ .tv_nsec = 1000000 }, NULL);
-    }
+    WAIT_HISTORY(atomic_load(&appending));
     assert(history_queue_flushing() && history_queue_pending() == 1);
     for (int i = 0; i < 16; ++i) {
         history_queue_retry(200 + i * 5);

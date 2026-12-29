@@ -19,11 +19,23 @@ static pthread_cond_t card_answers = PTHREAD_COND_INITIALIZER;
 static atomic_bool slow_card;
 static atomic_int confirming, confirmed;
 static atomic_bool fail_next;
+
+/* After a shutdown timeout the detached writer can still hold the lease.
+ * Its exit, not the rename between the two syncs, ends the scenario. */
+static pthread_key_t writer_exit;
+static atomic_bool waiting_for_exit;
+static void writer_done(void *pending)
+{
+    atomic_store((atomic_bool *)pending, false);
+}
+
 WRAP_HOST_CALL(int, fsync, int fd)
 {
     /* One pass at a time, or an older record could replace a newer one. */
     assert(atomic_fetch_add(&confirming, 1) == 0);
     WITH_FIXTURE_LOCK(card_lock, WAIT_WHILE_LOCKED(card_lock, card_answers, atomic_load(&slow_card)));
+    if (atomic_load(&waiting_for_exit))
+        assert(!pthread_setspecific(writer_exit, &waiting_for_exit));
     int rc = __real_fsync(fd);
     atomic_fetch_add(&confirmed, 1);
     if (atomic_exchange(&fail_next, false)) {
@@ -628,9 +640,12 @@ static void test_close(void)
         assert(card != STUCK || (waited_ms > 3000 && waited_ms < 5000));
     }
     card_answers_ms = 0;
+    assert(!pthread_key_create(&writer_exit, writer_done));
+    atomic_store(&waiting_for_exit, true);
     end_slow_card();
-    SLEEP_WHILE(atomic_load(&confirming) || !exists(DENEB_PRINT_RECORD_ACTIVE), 200);
-    usleep(20000);
+    SLEEP_WHILE(atomic_load(&waiting_for_exit), 200);
+    assert(!atomic_load(&confirming) && exists(DENEB_PRINT_RECORD_ACTIVE));
+    assert(!pthread_key_delete(writer_exit));
 
     /* The end of the service includes this. */
     reset_dir();

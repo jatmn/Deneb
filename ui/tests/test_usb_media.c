@@ -316,8 +316,7 @@ static pid_t pause_lookup(void)
     pid_t pid;
     CHECK_DURING_WAIT(!(pid = waitpid(identity_pid, &status, WNOHANG | WUNTRACED)), 1000,
                       usb_milliseconds() < until);
-    assert(pid == identity_pid && WIFSTOPPED(status));
-    assert(!unlink("stall"));
+    CHECK_AND_UNLINK("stall", pid == identity_pid && WIFSTOPPED(status));
     return pid;
 }
 
@@ -649,10 +648,8 @@ static void check_export(void)
     EXPECT_RESULT(chdir(dir), 0, usb_media_export(summary) == DENEB_EXPORT_SAVED && !export_pending);
     expect_summary(DENEB_DIAGNOSTICS_FILENAME);
     assert(!close(open(DENEB_DIAGNOSTICS_FILENAME, O_CREAT | O_EXCL | O_WRONLY, 0600)));
-    assert(usb_media_export(summary) == DENEB_EXPORT_EXISTS && !export_pending);
-    assert(!unlink(DENEB_DIAGNOSTICS_FILENAME));
-    assert(usb_media_export(longest) == DENEB_EXPORT_SAVED && !export_pending);
-    assert(!unlink(DENEB_DIAGNOSTICS_FILENAME));
+    CHECK_AND_UNLINK(DENEB_DIAGNOSTICS_FILENAME, usb_media_export(summary) == DENEB_EXPORT_EXISTS && !export_pending);
+    CHECK_AND_UNLINK(DENEB_DIAGNOSTICS_FILENAME, usb_media_export(longest) == DENEB_EXPORT_SAVED && !export_pending);
     assert(usb_media_export("{}") == DENEB_EXPORT_FAILED && !export_pending);
     assert(!chdir("..") && !close(usb_file) && !rmdir(dir));
     writable = false;

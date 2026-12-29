@@ -444,8 +444,7 @@ static void profile_settings_tests(void)
     save_settings("<diameter>3.0</diameter>", TEMP("240"), NAMES ",\"print_temp\":240");
     deneb_material_record_t saved;
     assert(!deneb_material_catalog_lookup(GUID, &saved) && saved.print_temp_c == 240);
-    assert(deneb_print_profile_material_print_temp(GUID) == 240);
-    assert(!unlink(RECORD));
+    CHECK_AND_UNLINK(RECORD, deneb_print_profile_material_print_temp(GUID) == 240);
     put_text(RECORD, "wx", "{\"guid\":\"" GUID "\",\"version\":2" NAMES ",\"print_temp\":2400}");
     assert(deneb_material_catalog_lookup(GUID, &saved));
 }

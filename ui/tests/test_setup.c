@@ -190,8 +190,7 @@ static void test_delayed_commit(void)
     assert(!unlink("delay"));
     expect_child_exit(delayed, 0);
     alarm(0);
-    assert(!flock(delta, LOCK_EX | LOCK_NB) && !close(delta));
-    assert(!unlink("deneb.system.language"));
+    CHECK_AND_UNLINK("deneb.system.language", !flock(delta, LOCK_EX | LOCK_NB) && !close(delta));
     FIXTURE_RESULT(int idle, deneb_background_action_exclusive(DENEB_SETUP_LOCK), idle >= 0 && !close(idle));
     fresh_process("--available");
     assert(!unlink("deneb.system.nozzle_size"));
@@ -346,10 +345,7 @@ static void check_setup_reformat(bool swap)
         ++inserted;
     EXPECT_CLICK(format, deneb_setup_active() && !setup_complete() && screen_mgr_depth() == 1);
     assert(showing("admin.format") && !prompt_allowed("admin.format"));
-    for (int i = 0; i < 2000 && dialog.awaiting_offer; ++i) {
-        usleep(1000);
-        refresh();
-    }
+    STEP_WHILE(2000, dialog.awaiting_offer, poll_screen_worker(refresh));
     assert(!dialog.awaiting_offer && lv_obj_is_disabled(dialog.confirm) == swap);
     if (swap)
         send_click(dialog.confirm);
@@ -642,8 +638,7 @@ static void test_setup(void)
     send_click(lv_obj_get_child(lv_obj_get_child(lv_screen_active(), -1), -1));
     char live[8];
     deneb_print_profile_read_loaded_nozzle_size(live, sizeof(live));
-    assert(!strcmp(live, "0.8") && label_reads(label, "Save failed"));
-    assert(!unlink("deneb.system.nozzle_size"));
+    CHECK_AND_UNLINK("deneb.system.nozzle_size", !strcmp(live, "0.8") && label_reads(label, "Save failed"));
     screen_mgr_pop();
     screen_mgr_push(&screen_nozzle_size);
     nozzle = lv_obj_get_child(lv_screen_active(), -1);
@@ -689,8 +684,7 @@ static void test_invalid_marker(void)
     struct stat foreign = st;
     EXPECT_AFTER(foreign.st_uid ^= 1, classify_marker(&foreign) == MARKER_UNSAFE);
     EXPECT_RESULT(link(path, "second-name"), 0, !setup_complete() && !save_setup());
-    assert(!stat(path, &st) && st.st_size == 1 && st.st_nlink == 2);
-    assert(!unlink("second-name"));
+    CHECK_AND_UNLINK("second-name", !stat(path, &st) && st.st_size == 1 && st.st_nlink == 2);
     EXPECT_RESULT(chmod(path, 0666), 0, !setup_complete() && !save_setup());
     assert(!stat(path, &st) && st.st_size == 1);
     assert(!chmod(path, 0600));

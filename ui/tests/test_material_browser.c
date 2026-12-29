@@ -472,8 +472,7 @@ static void test_material_save(const material_browser_t *b, const deneb_material
                                  writes[i].commit ?
                                  "-P set deneb.system.nozzle_material_guid="
                                  DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID "\n-p commit deneb\n" : "");
-        assert(!strcmp(actual, expected));
-        assert(!unlink("uci.log"));
+        CHECK_AND_UNLINK("uci.log", !strcmp(actual, expected));
         EXPECT_WHEN(writes[i].fault, !unlink(writes[i].fault));
     }
     deneb_material_record_t invalid = *entry;
@@ -793,9 +792,8 @@ int main(void)
     EXPECT_AFTER(browser_load(&b), b.unavailable && !leases && b.count == deneb_print_profile_material_choice_count());
     EXPECT_NEGATIVE(deneb_material_catalog_build_response(NULL, 0, "profiles", &stock, &length), !stock && !leases);
     maintenance = false;
-    read_only = true;
-    EXPECT_AFTER(browser_load(&b), b.unavailable && !leases && b.count == deneb_print_profile_material_choice_count());
-    read_only = false;
+    WITH_OVERRIDE(read_only, true, false,
+        EXPECT_AFTER(browser_load(&b), b.unavailable && !leases && b.count == deneb_print_profile_material_choice_count()));
     EXPECT_AFTER(browser_load(&b), !b.unavailable && !leases && b.count == deneb_print_profile_material_choice_count() + 1);
     change_on_close = true;
     EXPECT_AFTER(browser_load(&b), b.unavailable && !leases && b.count == deneb_print_profile_material_choice_count());

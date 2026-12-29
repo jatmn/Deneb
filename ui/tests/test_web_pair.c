@@ -43,8 +43,7 @@ WRAP_HOST_CALL(ssize_t, getrandom, void *buffer, size_t size, unsigned flags)
 
 static void tick(void)
 {
-    usleep(1000);
-    advance_ui(251);
+    tick_after_worker(1000, 251);
 }
 
 static bool says(const char *key) { return active_label(key) != NULL; }

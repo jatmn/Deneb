@@ -52,6 +52,12 @@ static inline void button(int value, unsigned elapsed)
         sample_reset(NULL);
     }
 }
+
+static inline void hold_and_release(unsigned duration_ms)
+{
+    button(1, duration_ms);
+    button(0, 50);
+}
 #endif
 
 #endif

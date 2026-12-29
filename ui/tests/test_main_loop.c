@@ -35,12 +35,9 @@ static char *statm;
 static unsigned samples;
 static int log_fd = -1;
 
-FILE *test_fopen(const char *path, const char *mode)
-{
-    assert(!strcmp(path, "/proc/self/statm") && mode[0] == 'r');
-    samples++;
-    return statm ? fmemopen(statm, strlen(statm), "r") : NULL;
-}
+CHECKED_RESPONSE(FILE *, test_fopen, (const char *path, const char *mode),
+    !strcmp(path, "/proc/self/statm") && mode[0] == 'r',
+    samples++, statm ? fmemopen(statm, strlen(statm), "r") : NULL)
 
 STUB_RESPONSE(long, test_sysconf, (int key), FIXTURE_REPLY(key == _SC_PAGESIZE, 4096))
 

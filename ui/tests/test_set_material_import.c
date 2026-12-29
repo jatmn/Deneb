@@ -250,9 +250,8 @@ int main(void)
     send_click(blue);
     EXPECT_AFTER(review_action(false), access("attempted", F_OK));
     send_click(blue);
-    lease_fails = true;
-    EXPECT_AFTER(review_action(true), !strcmp(shown(), locale_get("storage.unavailable")) && access("attempted", F_OK));
-    lease_fails = false;
+    WITH_OVERRIDE(lease_fails, true, false,
+        EXPECT_AFTER(review_action(true), !strcmp(shown(), locale_get("storage.unavailable")) && access("attempted", F_OK)));
     create_flag("fail");
     /* With the switch on, this names what the nozzle holds. The material
      * before it is gone. */

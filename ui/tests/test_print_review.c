@@ -499,15 +499,9 @@ static void write_job(const char *name, const char *guid, const char *nozzle, co
     free(b.data);
 }
 
-static void poll_file_worker(void (*refresh)(void))
-{
-    usleep(1000);
-    refresh();
-}
-
 static void wait_for_files(void)
 {
-    STEP_WHILE(5000, device_running || device_queued, poll_file_worker(screen_print.refresh));
+    STEP_WHILE(5000, device_running || device_queued, poll_screen_worker(screen_print.refresh));
     assert(!device_running && !device_queued);
 }
 
@@ -954,7 +948,7 @@ static void begin_copy(bool pause)
 static void finish_copy(const char *message)
 {
     atomic_store(&hold_copy, false);
-    STEP_WHILE(5000, copying, poll_file_worker(refresh_copy));
+    STEP_WHILE(5000, copying, poll_screen_worker(refresh_copy));
     assert(!copying && (!message || shown(locale_get(message))));
     if (message && !imported) {
         assert(shown(locale_get("print.start")) == shown("Parts/Macro Lens Cap.gcode"));
@@ -991,9 +985,7 @@ static void check_import(void)
     click_and_wait_for_files(LV_SYMBOL_REFRESH);
     click_and_wait_for_files("Parts");
 
-    free_blocks = 256;
-    copy_and_expect("print.space");
-    free_blocks = 257;
+    WITH_OVERRIDE(free_blocks, 256, 257, copy_and_expect("print.space"));
     write_text(DENEB_PENDING_JOB_PATH, "pending");
     copy_and_expect("material.busy");
     assert(!unlink(DENEB_PENDING_JOB_PATH));
@@ -1038,8 +1030,7 @@ static void check_import(void)
     click(LV_SYMBOL_LEFT);
     EXPECT_SCREEN(finish_copy(NULL), showing("menu.print") && sent_jobs == before);
     assert(fcntl(reader, F_GETFD) < 0 && errno == EBADF);
-    assert(fcntl(volume, F_GETFD) < 0 && errno == EBADF);
-    assert(!unlink(path));
+    CHECK_AND_UNLINK(path, fcntl(volume, F_GETFD) < 0 && errno == EBADF);
 
     /* The new copy is a saved job, so it can go. The drive keeps its file. */
     copy_and_expect("print.start");

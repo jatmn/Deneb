@@ -167,8 +167,7 @@ static const http_request_t request = { .method = "POST", .path = "/api/v1/print
 static void expect_reply(int fd, const char *status)
 {
     FIXTURE_OUTPUT(char reply[256] = {0}, recv(fd, reply, sizeof(reply) - 1, 0) > 0 && !strncmp(reply, "HTTP/1.1 ", 9));
-    assert(!status || !strncmp(reply + 9, status, strlen(status)));
-    assert(!close(fd));
+    FINISH_HANDLE(fd, !status || !strncmp(reply + 9, status, strlen(status)));
 }
 
 /* Let the card answer at once, and wait until no read is left in it. */

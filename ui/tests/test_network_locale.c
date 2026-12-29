@@ -250,21 +250,14 @@ static eth_result_t parse_eth(const char *text, eth_config_t *cfg)
     return eth_setup_parse_text(text, strlen(text), cfg);
 }
 
-static bool cleared(const void *data, size_t size)
-{
-    const unsigned char *bytes = data;
-    for (size_t i = 0; i < size; ++i)
-        if (bytes[i])
-            return false;
-    return true;
-}
-
 /* Files from the drive are untrusted. Every bound is exact: a value is
  * accepted whole or the file is refused, never shortened or split. */
 static void check_parsers(void)
 {
     wifi_config_t wifi;
     eth_config_t eth;
+    static const unsigned char empty_wifi[sizeof(wifi)] = {0};
+    static const unsigned char empty_eth[sizeof(eth)] = {0};
     char text[NET_CONFIG_MAX_FILE + 64];
 
     /* A byte order mark, CRLF endings, comments, aliases and unknown keys. */
@@ -287,7 +280,7 @@ static void check_parsers(void)
 
     /* No SSID, or only spaces. */
     FOR_EACH_TEXT(blank, "", "ssid=   \npassword=12345678\n")
-        assert(parse_wifi(blank, &wifi) == WIFI_ERR_NO_SSID && cleared(&wifi, sizeof(wifi)));
+        assert(parse_wifi(blank, &wifi) == WIFI_ERR_NO_SSID && !memcmp(&wifi, empty_wifi, sizeof(wifi)));
 
     /* Refused, and nothing from the file is kept. */
     FOR_EACH_TEXT(invalid_wifi,
@@ -311,7 +304,7 @@ static void check_parsers(void)
         "ssid=x\npassword=1234\x7f" "5678\n"
     ) {
         memset(&wifi, 0xa5, sizeof(wifi));
-        assert(parse_wifi(invalid_wifi, &wifi) == WIFI_ERR_PARSE && cleared(&wifi, sizeof(wifi)));
+        assert(parse_wifi(invalid_wifi, &wifi) == WIFI_ERR_PARSE && !memcmp(&wifi, empty_wifi, sizeof(wifi)));
     }
     /* A NUL byte ends nothing early: the whole length is checked. */
     assert(wifi_setup_parse_text("ssid=x\n\0ssid=y\n", 15, &wifi) == WIFI_ERR_PARSE);
@@ -337,7 +330,7 @@ static void check_parsers(void)
         "hostname=a b\n", "ip=192.0.2.80 \x01\n", "gateway\n"
     ) {
         memset(&eth, 0xa5, sizeof(eth));
-        assert(parse_eth(invalid_eth, &eth) == ETH_ERR_PARSE && cleared(&eth, sizeof(eth)));
+        assert(parse_eth(invalid_eth, &eth) == ETH_ERR_PARSE && !memcmp(&eth, empty_eth, sizeof(eth)));
     }
 
     /* The example files in the source tree stay importable. */

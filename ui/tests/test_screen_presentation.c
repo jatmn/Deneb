@@ -85,12 +85,8 @@ int backend_send_gcode(const char *gcode)
     return heater_result;
 }
 
-int backend_send_gcodes(const char *const *gcodes, size_t count)
-{
-    assert(count == 3);
-    snprintf(heater_lines, sizeof(heater_lines), "%s|%s|%s", gcodes[0], gcodes[1], gcodes[2]);
-    return heater_result;
-}
+CHECKED_RESPONSE(int, backend_send_gcodes, (const char *const *gcodes, size_t count), count == 3,
+    snprintf(heater_lines, sizeof(heater_lines), "%s|%s|%s", gcodes[0], gcodes[1], gcodes[2]), heater_result)
 
 OUTPUT_RESPONSE(int, backend_send_tracked_gcodes, (const char *const *gcodes, size_t count, uint64_t *operation),
     *operation, heater_result ? 0 : ++cooldown_id, backend_send_gcodes(gcodes, count))
@@ -441,15 +437,13 @@ static void check_diagnostics_usb_export(void)
     EXPECT_SCREEN(tick_count(3), visible_label("Cura API DELETE"));
     assert(visible_label("Job POST"));
     assert(active_label("lan.denied"));
-    assert(active_label("lan.routed"));
-    assert(!unlink(DENEB_ACTIVITY_PATH));
+    CHECK_AND_UNLINK(DENEB_ACTIVITY_PATH, active_label("lan.routed"));
     EXPECT_SCREEN(tick_count(3), !visible_label("Job POST"));
     check_lan_heights();
     EXPECT_SCREEN(screen_mgr_pop(), active_label("diagnostics.message"));
     assert(!active_label("diagnostics.web_only"));
     lv_obj_t *button = visible_button(locale_get("diagnostics.export_logs"));
-    assert(!lv_obj_is_disabled(button));
-    send_click(button);
+    tap_enabled(button);
     STEP_WHILE(200, !active_label("diagnostics.usb_required"), wait_for_panel_worker(2));
     assert(active_label("diagnostics.usb_required"));
     assert(!lv_obj_is_disabled(button));

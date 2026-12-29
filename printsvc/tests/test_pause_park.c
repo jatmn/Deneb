@@ -356,19 +356,10 @@ static void end(void)
     remove_job();
 }
 
-static void stuck(int line)
-{
-    fprintf(stderr, "line %d: state %d, %d job lines, error %s\n", line, (int)svc.status.state,
-            c.job_lines, svc.status.error.detail);
-    abort();
-}
-
-#define RUN_UNTIL(condition) do { \
-    for (int steps_ = 0; !(condition); step()) { \
-        if (++steps_ > 20000) \
-            stuck(__LINE__); \
-    } \
-} while (0)
+#define RUN_UNTIL(condition) \
+    POLL_UNTIL(20000, condition, step(), \
+        fprintf(stderr, "line %d waiting for %s: state %d, %d job lines, error %s\n", \
+                __LINE__, #condition, (int)svc.status.state, c.job_lines, svc.status.error.detail))
 
 /* The first moves belong to preparation: "G0 X105 Y0" and "G0 F9000". */
 static void print_lines(int lines)

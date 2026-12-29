@@ -380,8 +380,7 @@ static void check_failed_restore(bool during_publish)
     /* A card that refuses every rename leaves the staging name. */
     const char *name = during_publish ? "job" : "previous";
     int fd = openat(stage, name, O_RDONLY);
-    assert(fd >= 0 && read(fd, data, 4) == 4 && !close(fd) && !memcmp(data, "kept", 4));
-    assert(!close(spool));
+    FINISH_HANDLE(spool, fd >= 0 && read(fd, data, 4) == 4 && !close(fd) && !memcmp(data, "kept", 4));
     storage = DENEB_SD_READY;
     /* The next upload leaves the copy kept on purpose. Without that name it
      * clears the leftover, and the job's name has the complete new file. */

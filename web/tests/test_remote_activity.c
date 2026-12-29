@@ -31,8 +31,7 @@ static void check_history(void)
         assert(deneb_remote_history(rows) == cases[i].count);
     }
     FIXTURE_CLOCK(now, CLOCK_MONOTONIC);
-    assert(deneb_remote_history(rows) == 1 && rows[0].age >= now.tv_sec);
-    assert(!close(fd));
+    FINISH_HANDLE(fd, deneb_remote_history(rows) == 1 && rows[0].age >= now.tv_sec);
     assert(!rename(DENEB_ACTIVITY_PATH, "old") && !symlink("../old", DENEB_ACTIVITY_PATH));
     assert(!deneb_remote_history(rows));
     assert(!unlink(DENEB_ACTIVITY_PATH) && !unlink("old"));

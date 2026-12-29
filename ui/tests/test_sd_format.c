@@ -79,10 +79,7 @@ static bool status_is(const char *key)
 
 static void settle(const char *key)
 {
-    for (int i = 0; i < 2000 && !status_is(key); ++i) {
-        usleep(1000);
-        refresh();
-    }
+    STEP_WHILE(2000, !status_is(key), poll_screen_worker(refresh));
     assert(status_is(key));
 }
 

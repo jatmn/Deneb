@@ -97,8 +97,7 @@ void __wrap_deneb_sd_release(deneb_sd_lease_t *lease)
 {
     if (lease->volume == -1 && lease->lock == -1)
         return; /* The idle service also closes its unused job lease. */
-    assert(acquired == released + 1);
-    assert(!close(lease->volume));
+    FINISH_HANDLE(lease->volume, acquired == released + 1);
     ++released;
 #ifndef DENEB_STORAGE_SESSION
     if (notify_release) {
@@ -486,8 +485,7 @@ static void service_shutdown(void)
     wait_for(&writer_done);
     assert(!fflush(stderr) && dup2(saved, STDERR_FILENO) >= 0 && !close(saved));
     assert(contains("startup", "microSD diagnostics writable") && !unlink("startup"));
-    assert(contains(CURRENT, "event=log_open") && contains(CURRENT, "event=log_close"));
-    assert(!unlink(CURRENT));
+    CHECK_AND_UNLINK(CURRENT, contains(CURRENT, "event=log_open") && contains(CURRENT, "event=log_close"));
 }
 
 static void queue_recovery(void)
@@ -529,8 +527,7 @@ static void queue_recovery(void)
             rejected += 2;
     }
     assert(rejected == 2 && !ferror(report) && !fclose(report));
-    assert(contains(CURRENT, "event=command") && contains(CURRENT, "event=status"));
-    assert(!unlink(CURRENT));
+    CHECK_AND_UNLINK(CURRENT, contains(CURRENT, "event=command") && contains(CURRENT, "event=status"));
     EXPECT_AFTER(fail_queue = true, deneb_diagnostics_log_open(NULL) < 0);
     deneb_diagnostics_log_close();
     fail_queue = false;
@@ -597,8 +594,7 @@ static void stalled_shutdown(void)
 
     EXPECT_AFTER(wait_for(&writer_done), !deneb_diagnostics_log_open(NULL));
     EXPECT_AFTER(finish_writer(), acquired == before + 4 && acquired == released);
-    assert(contains(CURRENT, "event=log_close"));
-    assert(!unlink(CURRENT));
+    CHECK_AND_UNLINK(CURRENT, contains(CURRENT, "event=log_close"));
 }
 
 static bool attempt(void)
@@ -682,8 +678,7 @@ static void session_tests(void)
         deneb_diagnostics_log_status(&status, 1);
     assert(!pthread_mutex_unlock(&gate));
     EXPECT_AFTER(finish_writer(), acquired > 0 && acquired < 5000 && acquired == released);
-    assert(contains(CURRENT, "event=log_open"));
-    assert(!unlink(CURRENT));
+    CHECK_AND_UNLINK(CURRENT, contains(CURRENT, "event=log_open"));
     /* Each event checks its own lease, including lifecycle events. */
     FIXTURE_RESULT(int before, acquired, attempt() && acquired == before + 3);
     assert(contains(CURRENT, "event=log_close"));
@@ -709,8 +704,7 @@ static void recover_first_record(void)
         assert(!fclose(file));
     }
     int dir = hold_exclusive(open(LOGS, O_RDONLY | O_DIRECTORY));
-    assert(!attempt() && access(CURRENT, F_OK) && contains(path, "recovered=yes"));
-    assert(!close(dir));
+    FINISH_HANDLE(dir, !attempt() && access(CURRENT, F_OK) && contains(path, "recovered=yes"));
 #ifdef DENEB_STORAGE_SESSION
     /* A pre-rename failure keeps the stage. A failure syncing the rename
      * leaves only the recovered record, without appending the new probe. */
@@ -822,8 +816,7 @@ int main(void)
     for (size_t i = 0; i < 2; ++i) {
         assert(bytes(slots[i]) <= GENERATION);
         EXPECT_FLAG(contains(slots[i], DENEB_SD_LOG_HEADER), true, contains(slots[i], "retained record"));
-        assert(contains(slots[i], "last complete record") && !contains(slots[i], "partial"));
-        assert(!unlink(slots[i]));
+        CHECK_AND_UNLINK(slots[i], contains(slots[i], "last complete record") && !contains(slots[i], "partial"));
     }
 
     /* A full current file rotates on the next event, even after restart. */
@@ -831,8 +824,7 @@ int main(void)
     assert(full && fputs(DENEB_SD_LOG_HEADER "event=log_open component=deneb-printsvc\n", full) >= 0);
     EXPECT_RESULT(fseek(full, GENERATION - 1, SEEK_SET), 0, fputc('\n', full) >= 0 && !fclose(full));
     assert(!close(open(PREVIOUS, O_WRONLY | O_CREAT | O_EXCL, 0600)));
-    assert(!attempt() && bytes(CURRENT) == GENERATION && !bytes(PREVIOUS));
-    assert(!unlink(PREVIOUS));
+    CHECK_AND_UNLINK(PREVIOUS, !attempt() && bytes(CURRENT) == GENERATION && !bytes(PREVIOUS));
 #ifdef DENEB_STORAGE_SESSION
     /* At the pre-rotation sync, swap a valid-looking file into each slot.
      * Cover both an absent backup and one that passed the initial check. */

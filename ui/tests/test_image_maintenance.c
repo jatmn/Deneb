@@ -82,13 +82,6 @@ static void check_release_button(void)
     CLEAN_PATHS({unlink, "stall"}, {unlink, "release-called"}, {unlink, "release-reply"}, {unlink, "mock-release"});
 }
 
-static void scan_and_wait(lv_obj_t *scan)
-{
-    send_click(scan);
-    EXPECT_AFTER(STEP_WHILE(1000, atomic_load(&result) == SCANNING, usleep(1000)), atomic_load(&result) != SCANNING);
-    screen_update.refresh();
-}
-
 /* The version, the result and the notice share one card, above the buttons.
  * They need no scrolling. */
 static void check_update_text(void)
@@ -137,7 +130,7 @@ static void check_usb(void)
     EXPECT_SCREEN(screen_update.refresh(), !lv_obj_is_disabled(scan_button));
     lv_obj_t *count = label, *scan = scan_button;
     assert(strstr(lv_label_get_text(count), "Insert a USB"));
-    EXPECT_SCREEN(scan_and_wait(scan), strstr(lv_label_get_text(count), "USB install files  1"));
+    EXPECT_SCREEN(scan_and_wait(scan, 1000, ALLOW_INTERRUPTED), strstr(lv_label_get_text(count), "USB install files  1"));
     check_update_text();
     assert(!mkdir("other", 0700));
     write_fixture("other/unrelated", "", 0);
@@ -145,9 +138,9 @@ static void check_usb(void)
      * recreate it. Each stable rescan should find zero candidates. */
     FOR_FIXTURE_ROWS(i, changes, (const enum root_change), REPLACE, REMOVE, APPEAR) {
         atomic_store(&change_usb, changes[i]);
-        EXPECT_SCREEN(scan_and_wait(scan), atomic_load(&change_usb) == UNCHANGED);
+        EXPECT_SCREEN(scan_and_wait(scan, 1000, ALLOW_INTERRUPTED), atomic_load(&change_usb) == UNCHANGED);
         EXPECT_LABEL(count, locale_get("update.incomplete"), !lv_obj_is_disabled(scan));
-        EXPECT_SCREEN(scan_and_wait(scan), strstr(lv_label_get_text(count), "USB install files  0"));
+        EXPECT_SCREEN(scan_and_wait(scan, 1000, ALLOW_INTERRUPTED), strstr(lv_label_get_text(count), "USB install files  0"));
     }
     assert(!unlink("other/unrelated") && !rmdir("other"));
     assert(!rmdir("usb") && !rename("detached", "usb"));
@@ -200,7 +193,7 @@ static void check_usb_kinds(void)
 
     screen_mgr_push(&screen_update);
     lv_obj_t *found = label, *scan = scan_button;
-    scan_and_wait(scan);
+    scan_and_wait(scan, 1000, ALLOW_INTERRUPTED);
     const char *text = lv_label_get_text(found);
     EXPECT_FLAG(strstr(text, "USB install files  5"), true, strstr(text, locale_get("update.refused")));
     const char *keys[] = {"update.bad_signature", "update.wrong_board", "update.openwrt", "update.legacy"};
@@ -230,7 +223,7 @@ static void check_usb_kinds(void)
     /* A read error while the UltiMaker file is hashed makes the whole scan
      * incomplete. It must not drop the warning and report the rest. */
     atomic_store(&fail_stock_reads, true);
-    scan_and_wait(scan);
+    scan_and_wait(scan, 1000, ALLOW_INTERRUPTED);
     atomic_store(&fail_stock_reads, false);
     EXPECT_LABEL(found, locale_get("update.incomplete"), label_reads(notice, locale_get("update.disabled")));
 
@@ -238,7 +231,7 @@ static void check_usb_kinds(void)
      * the file is unknown and the warning returns to the plain notice. */
     int changed = open("usb/firmware.img", O_WRONLY | O_CLOEXEC);
     assert(changed >= 0 && pwrite(changed, "x", 1, 100) == 1 && !close(changed));
-    scan_and_wait(scan);
+    scan_and_wait(scan, 1000, ALLOW_INTERRUPTED);
     EXPECT_AFTER(text = lv_label_get_text(found), strstr(text, "USB install files  4"));
     assert(label_reads(notice, locale_get("update.disabled")));
     assert(lv_color_eq(lv_obj_get_style_text_color(notice, 0), lv_color_hex(UI_COLOR_WARN)));
@@ -296,28 +289,22 @@ static void attempt_refused(void)
     send_click(dialog.cancel);
 }
 
-static void hold_and_release(void)
-{
-    button(1, 6050);
-    button(0, 50);
-}
-
 static void check_button(void)
 {
     int depth = screen_mgr_depth();
-    hold_and_release(); /* already held at startup */
+    hold_and_release(6050); /* already held at startup */
     button(1, 6000); /* observed for only 5950 ms */
     button(0, 100);
     button(1, 5000);
     button(-1, 50);
-    hold_and_release();
+    hold_and_release(6050);
     button(1, 5000);
     lv_tick_inc(250);
-    EXPECT_SCREEN(hold_and_release(), screen_mgr_depth() == depth);
-    EXPECT_SCREEN(INPUT_STEP(printing, true, hold_and_release()), screen_mgr_depth() == depth);
+    EXPECT_SCREEN(hold_and_release(6050), screen_mgr_depth() == depth);
+    EXPECT_SCREEN(INPUT_STEP(printing, true, hold_and_release(6050)), screen_mgr_depth() == depth);
     printing = false;
-    EXPECT_SCREEN(hold_and_release(), screen_mgr_depth() == depth + 1 && dialog.card && !next_step);
-    EXPECT_SCREEN(hold_and_release(), screen_mgr_depth() == depth + 1 && !next_step);
+    EXPECT_SCREEN(hold_and_release(6050), screen_mgr_depth() == depth + 1 && dialog.card && !next_step);
+    EXPECT_SCREEN(hold_and_release(6050), screen_mgr_depth() == depth + 1 && !next_step);
     EXPECT_CLICK(dialog.cancel, screen_mgr_depth() == depth && !dialog.card);
 }
 
@@ -398,7 +385,7 @@ static void check_interrupted_reset(int step)
     /* Neither another button hold nor rebuilding the prompt may rearm it. */
     screen_mgr_pop();
     int depth = screen_mgr_depth();
-    EXPECT_SCREEN(hold_and_release(), screen_mgr_depth() == depth);
+    EXPECT_SCREEN(hold_and_release(6050), screen_mgr_depth() == depth);
     screen_mgr_push(&screen_factory_reset);
     check_reset_locked("reset.incomplete");
     assert((int)next_step == step + 1);
@@ -440,7 +427,7 @@ void test_image_maintenance(void)
         check_interrupted_reset(step);
 
     fail_at = -1;
-    EXPECT_SCREEN(hold_and_release(), dialog.card && !next_step && !access(names[PRINT_FILES], F_OK));
+    EXPECT_SCREEN(hold_and_release(6050), dialog.card && !next_step && !access(names[PRINT_FILES], F_OK));
     send_click(dialog.confirm);
     check_reset_locked("reset.restarting");
     EXPECT_AFTER(simulate_power_cycle(), next_step == RESTART + 1);

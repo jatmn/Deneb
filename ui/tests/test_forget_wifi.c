@@ -81,10 +81,7 @@ static void click(const char *key)
 static void await_result(const char *key)
 {
     const char *done = locale_get(key);
-    for (int i = 0; i < 100 && !visible_label(done); i++) {
-        usleep(10000);
-        advance_ui(210);
-    }
+    STEP_WHILE(100, !visible_label(done), tick_after_worker(10000, 210));
     assert(visible_label(done));
 }
 

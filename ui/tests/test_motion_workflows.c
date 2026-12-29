@@ -101,18 +101,11 @@ STUB_RESPONSE(int, backend_manual_action_allowed, (void),
 static const char *jog_event_data;
 void *lv_event_get_user_data(lv_event_t *e) { (void)e; return (void *)jog_event_data; }
 static int gcodes_rc;
-int backend_send_gcodes(const char *const *lines, size_t count)
-{
-    assert(lines && count == 3 && !strcmp(lines[0], "G91") && !strcmp(lines[2], "G90"));
-    snprintf(sent_gcode, sizeof(sent_gcode), "%s", lines[1]);
-    return gcodes_rc;
-}
-int backend_send_gcode(const char *line)
-{
-    assert(line && strlen(line) < sizeof(sent_gcode));
-    strcpy(sent_gcode, line);
-    return 0;
-}
+CHECKED_RESPONSE(int, backend_send_gcodes, (const char *const *lines, size_t count),
+    lines && count == 3 && !strcmp(lines[0], "G91") && !strcmp(lines[2], "G90"),
+    snprintf(sent_gcode, sizeof(sent_gcode), "%s", lines[1]), gcodes_rc)
+CHECKED_RESPONSE(int, backend_send_gcode, (const char *line), line && strlen(line) < sizeof(sent_gcode),
+    strcpy(sent_gcode, line), 0)
 int backend_send_macro(const char *macro) { assert(macro && *macro); return macro_rc; }
 OUTPUT_RESPONSE(int, backend_cancel_manual, (uint64_t operation), cancel_requested, operation, abort_rc)
 const char *locale_get(const char *key) { return key; }

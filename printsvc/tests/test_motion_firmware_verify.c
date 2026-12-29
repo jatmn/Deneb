@@ -686,15 +686,12 @@ static void simulate_bootloader(int fd, sim_mode_t mode, int reset_read_fd,
         EXPECT_RANGE(size_t, i, 71816, expected_pages * 256, flash[i] == (stock ? 0x00 : 0xff));
         assert(flash[expected_pages * 256] == 0xaa);
     } else if (mode == SIM_WRITE_OK_FULL) {
-        assert(flash[0x00000] == 0xff);
-        assert(flash[0x00001] == 0xaa);
-        assert(flash[0x00004] == 0x00);
-        assert(flash[0x00005] == 0xff);
-        assert(flash[0x00100] == 0x42);
-        assert(flash[0x001ff] == 0xf0);
-        assert(flash[0x01020] == 0x55);
-        assert(flash[0x20001] == 0x56);
-        assert(flash[0x3dfff] == 0x79);
+        FOR_FIXTURE_ROWS(i, samples, (static const struct { size_t address; uint8_t value; }),
+            {0x00000, 0xff}, {0x00001, 0xaa}, {0x00004, 0x00}, {0x00005, 0xff},
+            {0x00100, 0x42}, {0x001ff, 0xf0}, {0x01020, 0x55}, {0x20001, 0x56}, {0x3dfff, 0x79}
+        )
+            FAIL_FIXTURE_IF(flash[samples[i].address] != samples[i].value,
+                            "wrong flash byte at %#zx, expected %#x\n", samples[i].address, (unsigned)samples[i].value);
     } else {
         assert(flash[0] == 0x11 && flash[1] == 0x22 && flash[2] == 0x33 && flash[3] == 0x44);
         assert(flash[4] == 0xff);
@@ -1080,8 +1077,7 @@ static void run_pty_case(const pty_fixture_t *peer, const char *fail_dir_fsync,
             tio.c_ispeed == 250000 && tio.c_ospeed == 250000,
             tio.c_ispeed == 9600 && tio.c_ospeed == 19200 && (tio.c_lflag & ECHOK));
         /* Every session configured the port, so none may leave it echoing. */
-        assert(!expect_session || !(tio.c_lflag & (ECHO | ECHONL)));
-        assert(close(slave_check) == 0);
+        FINISH_HANDLE(slave_check, !expect_session || !(tio.c_lflag & (ECHO | ECHONL)));
     }
 
     if (peer->reset) {
@@ -1193,8 +1189,7 @@ static void check_verifier_lock(const char *binary, const char *image_path, cons
         /* Termios2 must be restored on shared_slave after the verifier exits. */
         struct termios2 tio;
         EXPECT_RESULT(ioctl(shared_slave, TCGETS2, &tio), 0, tio.c_ispeed == 9600 && tio.c_ospeed == 19200);
-        assert((tio.c_lflag & (ECHO | ECHONL | ECHOK)) == ECHOK);
-        assert(close(shared_slave) == 0);
+        FINISH_HANDLE(shared_slave, (tio.c_lflag & (ECHO | ECHONL | ECHOK)) == ECHOK);
     }
     assert(close(master) == 0);
 }
@@ -1247,11 +1242,9 @@ static void installed_receipt_tests(const char *binary, const char *hex, const c
     EXPECT_RESULT(unlinkat(root, stage, 0), 0, fixture_missing(path));
     assert(symlink("missing", path) == 0);
     run_pty_case(&installed, NULL, SIM_INSTALLED_PREFLIGHT, exists, 17);
-    assert(lstat(path, &st) == 0 && S_ISLNK(st.st_mode));
-    assert(unlink(path) == 0);
+    CHECK_AND_UNLINK(path, lstat(path, &st) == 0 && S_ISLNK(st.st_mode));
     run_pty_case(&installed, NULL, SIM_INSTALLED_RACE, exists, 17);
-    assert(lstat(path, &st) == 0 && S_ISLNK(st.st_mode));
-    assert(unlink(path) == 0);
+    CHECK_AND_UNLINK(path, lstat(path, &st) == 0 && S_ISLNK(st.st_mode));
     EXPECT_AFTER(run_pty_case(&installed, "file", SIM_INSTALLED_VERIFY, refused, 14), fixture_missing(path));
     assert(fstatat(root, stage, &st, AT_SYMLINK_NOFOLLOW) < 0 && errno == ENOENT);
 
@@ -1297,8 +1290,7 @@ static void installed_receipt_tests(const char *binary, const char *hex, const c
     expect_receipt(hex, path, hash, DENEB_MOTION_FW_CACHE_MATCH);
     write_image(path, "old", 3);
     run_pty_case(&installed, NULL, SIM_INSTALLED_PREFLIGHT, exists, 17);
-    assert(stat(path, &st) == 0 && st.st_size == 3);
-    assert(unlink(path) == 0);
+    CHECK_AND_UNLINK(path, stat(path, &st) == 0 && st.st_size == 3);
     EXPECT_RESULT(unlinkat(root, "receipt-dir", AT_REMOVEDIR), 0, close(root) == 0);
     assert(rmdir(dir) == 0);
 }

@@ -76,12 +76,8 @@ static void stop_at_fault(void)
         longjmp(ended, 1);
 }
 
-#define UNTIL(condition) do { \
-    for (int turns_ = 0; stop_at_fault(), !(condition); ++turns_) { \
-        CHECK(turns_ < 5000); \
-        turn(); \
-    } \
-} while (0)
+#define UNTIL(condition) \
+    POLL_UNTIL(5000, (stop_at_fault(), (condition)), turn(), fail(__LINE__, "timeout: " #condition))
 
 static void request(const char *frame)
 {
@@ -160,10 +156,8 @@ static void by_hand(const char *frame)
     request(frame);
     uint64_t id = svc.status.manual_id;
     CHECK(svc.status.manual_state == DENEB_MANUAL_RUNNING);
-    for (int i = 0; svc.status.manual_state == DENEB_MANUAL_RUNNING; ++i) {
-        CHECK(i < 5000);
-        turn();
-    }
+    POLL_UNTIL(5000, svc.status.manual_state != DENEB_MANUAL_RUNNING, turn(),
+               fail(__LINE__, "manual work still running after 5000 turns"));
     CHECK(svc.status.manual_id == id);
     CHECK(svc.status.manual_state == (svc.status.state == DENEB_PRINT_STATE_ERROR ?
                                           DENEB_MANUAL_ERROR : DENEB_MANUAL_COMPLETE));

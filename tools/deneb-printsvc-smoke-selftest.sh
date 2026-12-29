@@ -88,7 +88,20 @@ export PATH="$clients:$PATH"
 for client in curl wget; do
     cat > "$clients/$client" <<'EOF_CLIENT'
 #!/bin/sh
-printf '%s %s %s\n' "${0##*/}" "$#" "$*" >> "${0%/*}/requests"
+# Curl defaults to GET. Accept only read options and a single URL.
+request=unexpected
+if [ "${0##*/}" = curl ]; then
+    while [ "$#" -gt 1 ]; do
+        case "$1" in
+            -fsS|-f|-s|-S|-XGET|--request=GET) ;;
+            -X|--request) [ "$2" = GET ] || break; shift ;;
+            *) break ;;
+        esac
+        shift
+    done
+    if [ "$#" = 1 ]; then request="GET $1"; fi
+fi
+printf '%s\n' "$request" >> "${0%/*}/requests"
 exit 22
 EOF_CLIENT
     chmod 700 "$clients/$client"
@@ -516,12 +529,13 @@ G4 P1000
 M400
 EOF
 [ ! -e "$clients/requests" ] || fixture_failure "$clients/requests" "unexpected HTTP before dwell check"
+: > "$clients/requests"
 reject_smoke smoke_rejects_dwell_only_completion_fixture dwell-only \
     'phase=complete-job-fixture-check .*rc=1 .*reason=dwell_only' 1 \
     --physical-ok --complete-job "$TMP_DIR/dwell-only.gcode"
 
 api="${DENEB_API_BASE:-http://127.0.0.1/api/v1}"
-expected=$(printf 'curl 4 -fsS -X GET %s\n' "$api/deneb/print_backend" "$api/printer/status" "$api/printer")
+expected=$(printf 'GET %s\n' "$api/deneb/print_backend" "$api/printer/status" "$api/printer")
 [ "$(cat "$clients/requests")" = "$expected" ] ||
     fixture_failure "$clients/requests" "expected only the three initial dwell reads"
 echo "PASS: dwell-only completion fixture writes actionable summary"

@@ -60,7 +60,6 @@ int main(void)
     EXPECT_NONZERO(wait_for_job_writer(writer, model, prefix_size), waitpid(writer, NULL, WNOHANG) < 0 && errno == ECHILD);
     assert(local_api_upload_file(model, "job.gcode", guid, "cloud", actual,
                                  sizeof(actual)) == -1);
-    assert(fcntl(model, F_GETFD) < 0 && errno == EBADF);
-    assert(close(archive) == 0);
+    FINISH_HANDLE(archive, fcntl(model, F_GETFD) < 0 && errno == EBADF);
     return 0;
 }

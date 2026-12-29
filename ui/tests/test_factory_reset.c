@@ -152,8 +152,7 @@ static void check_disabled(void)
     cancel_disabled_reset();
     int depth = screen_mgr_depth();
     button(0, 100);
-    button(1, 6100);
-    EXPECT_SCREEN(button(0, 50), screen_mgr_depth() == depth + 1 && !dialog.card);
+    EXPECT_SCREEN(hold_and_release(6100), screen_mgr_depth() == depth + 1 && !dialog.card);
     cancel_disabled_reset();
     /* The steps themselves, built without a controller command, offer no
      * token and refuse the controller step even under the lock. */
@@ -203,8 +202,7 @@ static void check_no_erase_before_confirmation(void)
 
     /* The button hold opens the same prompt and confirms nothing. */
     button(0, 100);
-    button(1, 6100);
-    EXPECT_SCREEN(button(0, 50), screen_mgr_depth() == depth + 1 && dialog.card == 7 && dialog.lock < 0);
+    EXPECT_SCREEN(hold_and_release(6100), screen_mgr_depth() == depth + 1 && dialog.card == 7 && dialog.lock < 0);
     assert_untouched();
     EXPECT_CLICK(dialog.cancel, screen_mgr_depth() == depth);
 }
@@ -217,8 +215,7 @@ static void check_exclusions(void)
     send_click(dialog.confirm);
     send_click(dialog.cancel);
     int depth = screen_mgr_depth();
-    button(1, 6100);
-    EXPECT_SCREEN(button(0, 50), screen_mgr_depth() == depth);
+    EXPECT_SCREEN(hold_and_release(6100), screen_mgr_depth() == depth);
     printing = false;
     stopping = true;
     open_reset(0);

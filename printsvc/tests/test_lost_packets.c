@@ -81,13 +81,8 @@ static void stop_at_fault(void)
     }
 }
 
-#define UNTIL(condition) do { \
-    for (int turns_ = 0; !(condition); ++turns_) { \
-        CHECK(turns_ < 100000); \
-        stop_at_fault(); \
-        turn(); \
-    } \
-} while (0)
+#define UNTIL(condition) \
+    POLL_UNTIL(100000, condition, (stop_at_fault(), turn()), fail(__LINE__, "timeout: " #condition))
 
 static void request(const char *frame)
 {

@@ -6,6 +6,21 @@
 #include "binary_fixture.h"
 #include "maintenance_fixture.h"
 
+/* An interrupted scan is a valid result on the maintenance page. The
+ * installer needs a count before it can offer the files on the stick. */
+enum scan_requirement { ALLOW_INTERRUPTED, REQUIRE_COUNT };
+
+static void scan_and_wait(lv_obj_t *scan, int limit, enum scan_requirement expected)
+{
+    send_click(scan);
+    STEP_WHILE(limit, atomic_load(&result) == SCANNING, usleep(1000));
+    int found = atomic_load(&result);
+    FAIL_FIXTURE_IF(expected == REQUIRE_COUNT ? found < 0 : found == SCANNING,
+                    "scan returned %d with a limit of %d polls, expected %s\n",
+                    found, limit, expected == REQUIRE_COUNT ? "a file count" : "scan to end");
+    screen_update.refresh();
+}
+
 static lv_obj_t *visible(void)
 {
     lv_obj_t *screen = lv_obj_get_child(lv_screen_active(), -1);
