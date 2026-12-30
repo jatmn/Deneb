@@ -10,9 +10,9 @@ const {
     pollEvery, unusedPort, multipart, fixtureRoot, writeFixture, inject, primeRequest, afterUnlink,
     countDescriptors, startService, stopService, withFileSync
 } = require('./service_fixture.cjs');
-const { deflateSync } = require('node:zlib');
+const { crc32, deflateRawSync, deflateSync } = require('node:zlib');
 
-const [apiBinary, lighttpd, packagedConfig, cmake, unzip] = process.argv.slice(2);
+const [apiBinary, lighttpd, packagedConfig, unzip] = process.argv.slice(2);
 const DEADLINE_MS = 2000;
 const SSE_CLIENTS = 4;
 const STATUS_PATH = '/api/v1/printer/status';
@@ -24,23 +24,31 @@ const form = multipart(boundary);
 const sockets = new Set();
 const withinDeadline = pollEvery(25, DEADLINE_MS);
 
-// Reuse the model tree across thumbnail variants, including an unnumbered
-// thumbnail for proxy uploads. Metadata order matters to the member limit.
-function archiveBuilder(root, gcode) {
-    for (const dir of ['3D', 'Metadata']) fs.mkdirSync(path.join(root, dir));
-    writeFixture(root, '3D/model.gcode', gcode);
-    return (images, metadata = []) => {
-        const numbered = Array.isArray(images);
-        const thumbnails = (numbered ? images : [images]).map((image, index) => {
-            const suffix = numbered ? '-' + index : '';
-            const name = 'Metadata/thumbnail' + suffix + '.png';
-            writeFixture(root, name, image);
-            return name;
-        });
-        execFileSync(cmake, ['-E', 'tar', 'cf', 'job.ufp', '--format=zip',
-            '3D/model.gcode', ...metadata, ...thumbnails], { cwd: root });
-        return fs.readFileSync(path.join(root, 'job.ufp'));
-    };
+// Build each UFP in memory, so that no upload sends data read from a file.
+// Member order matters to the thumbnail lookup limit.
+function zipArchive(members) {
+    const files = [], directory = [];
+    let offset = 0;
+    for (const [name, data] of members) {
+        const body = deflateRawSync(data);
+        // Both headers hold the version, method, CRC, sizes and name length.
+        const fields = Buffer.alloc(26);
+        fields.writeUInt16LE(20);
+        fields.writeUInt16LE(8, 4);
+        [crc32(data), body.length, Buffer.byteLength(data), name.length].forEach(
+            (value, index) => fields.writeUInt32LE(value, 10 + index * 4));
+        const location = Buffer.alloc(14);
+        location.writeUInt32LE(offset, 10);
+        files.push(Buffer.from('PK\x03\x04'), fields, Buffer.from(name), body);
+        directory.push(Buffer.from('PK\x01\x02\x14\0'), fields, location, Buffer.from(name));
+        offset += 30 + name.length + body.length;
+    }
+    const end = Buffer.alloc(22);
+    end.write('PK\x05\x06');
+    for (const at of [8, 10]) end.writeUInt16LE(members.length, at);
+    end.writeUInt32LE(Buffer.concat(directory).length, 12);
+    end.writeUInt32LE(offset, 16);
+    return Buffer.concat([...files, ...directory, end]);
 }
 
 // Each scenario gets a new API, spool and socket. Keep the proxy scenario's
@@ -213,16 +221,9 @@ function upFilteredRgbaPng(width, height, colors) {
     function chunk(type, data) {
         const body = Buffer.concat([Buffer.from(type), data]);
         const result = Buffer.alloc(body.length + 8);
-        let crc = -1;
-        for (const byte of body) {
-            crc ^= byte;
-            for (let bit = 0; bit < 8; bit++) {
-                crc = (crc >>> 1) ^ (crc & 1 ? 0xedb88320 : 0);
-            }
-        }
         result.writeUInt32BE(data.length);
         body.copy(result, 4);
-        result.writeUInt32BE((~crc) >>> 0, result.length - 4);
+        result.writeUInt32BE(crc32(body), result.length - 4);
         return result;
     }
 
@@ -412,11 +413,10 @@ async function testProxy({root, temp, spool, pendingJob, storedJob, apiSocket, s
         const comments = Array.from({ length: 512 }, (_, index) =>
             ';' + createHash('sha256').update(String(index)).digest('hex') + '\n');
         const gcode = ';TIME:12\nG28\n' + comments.join('');
-        const makeArchive = archiveBuilder(root, gcode);
         // A 1×1 opaque red RGBA PNG. The accepted upload must publish a red preview.
-        const archive = makeArchive(Buffer.from(
+        const archive = zipArchive([['3D/model.gcode', gcode], ['Metadata/thumbnail.png', Buffer.from(
             'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==',
-            'base64'));
+            'base64')]]);
         const uploadedBodyExists = () => receiveBodies(api.pid).length > 0;
 
         const port = await unusedPort();
@@ -739,7 +739,8 @@ async function testThumbnailUploads({root, temp, spool, pendingJob, storedJob, a
         return body;
     }
     const gcode = ';TIME:12\nG28\n';
-    const makeArchive = archiveBuilder(root, gcode);
+    const makeArchive = (images, metadata = []) => zipArchive([['3D/model.gcode', gcode], ...metadata,
+        ...images.map((image, index) => ['Metadata/thumbnail-' + index + '.png', image])]);
     await start('deneb-api preview socket did not start', path.dirname(unzip));
 
     const overBudget = upFilteredRgbaPng(1024, 1025, [0xff000080]);
@@ -775,8 +776,7 @@ async function testThumbnailUploads({root, temp, spool, pendingJob, storedJob, a
     assert.equal(fs.existsSync(thumbnailPath), false);
     fs.rmSync(pendingJob);
 
-    const metadata = Array.from({length: 255}, (_, index) => 'Metadata/note-' + index + '.txt');
-    for (const name of metadata) writeFixture(root, name, 'Fixture metadata\n');
+    const metadata = Array.from({length: 255}, (_, index) => ['Metadata/note-' + index + '.txt', 'Fixture metadata\n']);
 
     // The eligible image occupies the last record within the lookup budget.
     const eligible = upFilteredRgbaPng(2048, 512, [0xff000080, 0x00ff0080, 0x0000ff80, 0xffff0080]);
