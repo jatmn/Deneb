@@ -10,7 +10,7 @@ const {
     pollEvery, unusedPort, multipart, fixtureRoot, writeFixture, inject, primeRequest, afterUnlink,
     countDescriptors, startService, stopService, withFileSync
 } = require('./service_fixture.cjs');
-const { crc32, deflateRawSync, deflateSync } = require('node:zlib');
+const { deflateRawSync, deflateSync, gzipSync } = require('node:zlib');
 
 const [apiBinary, lighttpd, packagedConfig, unzip] = process.argv.slice(2);
 const DEADLINE_MS = 2000;
@@ -24,6 +24,9 @@ const form = multipart(boundary);
 const sockets = new Set();
 const withinDeadline = pollEvery(25, DEADLINE_MS);
 
+// A gzip trailer starts with the CRC-32 that ZIP and PNG use. zlib.crc32 is missing before Node 20.15.
+const crc32 = data => gzipSync(data).subarray(-8).readUInt32LE();
+
 // Build each UFP in memory, so that no upload sends data read from a file.
 // Member order matters to the thumbnail lookup limit.
 function zipArchive(members) {
@@ -33,8 +36,7 @@ function zipArchive(members) {
         const body = deflateRawSync(data);
         // Both headers hold the version, method, CRC, sizes and name length.
         const fields = Buffer.alloc(26);
-        fields.writeUInt16LE(20);
-        fields.writeUInt16LE(8, 4);
+        fields.set([20, 0, 0, 0, 8]);
         [crc32(data), body.length, Buffer.byteLength(data), name.length].forEach(
             (value, index) => fields.writeUInt32LE(value, 10 + index * 4));
         const location = Buffer.alloc(14);
@@ -43,8 +45,7 @@ function zipArchive(members) {
         directory.push(Buffer.from('PK\x01\x02\x14\0'), fields, location, Buffer.from(name));
         offset += 30 + name.length + body.length;
     }
-    const end = Buffer.alloc(22);
-    end.write('PK\x05\x06');
+    const end = Buffer.from('PK\x05\x06'.padEnd(22, '\0'));
     for (const at of [8, 10]) end.writeUInt16LE(members.length, at);
     end.writeUInt32LE(Buffer.concat(directory).length, 12);
     end.writeUInt32LE(offset, 16);
