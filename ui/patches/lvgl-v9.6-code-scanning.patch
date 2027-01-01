@@ -2,7 +2,7 @@ SPDX-License-Identifier: MIT
 SPDX-FileCopyrightText: 2025 LVGL Kft
 SPDX-FileCopyrightText: 2026 Deneb contributors
 
-Defensive fixes for LVGL v9.6 at 776f4c4983aeaffa9cca2895845f7b3f59ad42da.
+Defensive fixes for LVGL v9.6 at 0d86ec44b4ff112f764ca2be6816282d9e2374a2.
 The C-library string wrappers copy a measured length instead of calling strcpy or strcat.
 
 diff --git a/src/core/lv_refr.c b/src/core/lv_refr.c

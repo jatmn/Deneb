@@ -288,7 +288,7 @@ the handoff to both installer menus. Measure and record the choices in
 ## Starting Point
 
 The stock image is an OpenWrt 18.06 snapshot. The selected initial replacement
-baseline is pinned OpenWrt `v25.12.6` (matching Deneb's currently pinned
+baseline is pinned OpenWrt `v25.12.6` (matching Deneb's then-current
 `ramips/mt76x8` cross-toolchain in `tools/native-dependency-pins.sh`), which
 supports the Onion Omega2+ base hardware but is not a printer-specific image.
 Initial baseline research (`v25.12.5`), support findings, and source links are
@@ -518,7 +518,7 @@ exit gate of increment D, in Phase 6.
 
 ## Phase 3 - Reproducible Current OpenWrt Image
 
-1. Pin OpenWrt `v25.12.6` initially (aligned with the current cross-toolchain
+1. Pin OpenWrt `v25.12.6` initially (aligned with the then-current cross-toolchain
    pin in `tools/native-dependency-pins.sh`). Do not develop against moving
    `main`.
 2. Add a Deneb source-build recipe and package feed. The repository carries

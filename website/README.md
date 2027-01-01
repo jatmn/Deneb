@@ -7,8 +7,8 @@ This tree is not a printer runtime.
 
 ## Build
 
-Requires Hugo 0.171.0 (see `vendor-pins/hugo.version`), Go for the
-Hextra v0.13.0 module, and Bun 1.5.0 for FlexSearch and the lightbox tests.
+Requires Hugo 0.174.0 (see `vendor-pins/hugo.version`), Go for the
+Hextra v0.13.1 module, and Bun 1.5.0 for FlexSearch and the lightbox tests.
 
 Run from this directory (`website/`):
 

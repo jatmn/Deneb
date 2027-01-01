@@ -125,10 +125,10 @@ references. Multiline imports, aliases and dynamic imports need manual review.
 ## Verify the environment
 
 ```sh
-test -x build/deneb-cross/openwrt-25.12.6/toolchain-mipsel_24kc_gcc-14.3.0_musl/bin/mipsel-openwrt-linux-musl-gcc
-test -f build/deneb-cross/openwrt-25.12.6/mbedtls-4.3.0-mipsel/lib/libmbedtls.a
-test -f build/deneb-cross/openwrt-25.12.6/zeromq-4.3.5/build-musl/lib/libzmq.a
-test -x build/deneb-cross/openwrt-25.12.6/lighttpd-1.4.85/build-musl-static/build/lighttpd
+test -x build/deneb-cross/openwrt-25.12.7/toolchain-mipsel_24kc_gcc-14.3.0_musl/bin/mipsel-openwrt-linux-musl-gcc
+test -f build/deneb-cross/openwrt-25.12.7/mbedtls-4.3.0-mipsel/lib/libmbedtls.a
+test -f build/deneb-cross/openwrt-25.12.7/zeromq-4.3.5/build-musl/lib/libzmq.a
+test -x build/deneb-cross/openwrt-25.12.7/lighttpd-1.4.85/build-musl-static/build/lighttpd
 git submodule status --recursive
 git status --short
 ```
