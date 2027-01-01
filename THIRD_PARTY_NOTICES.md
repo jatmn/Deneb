@@ -42,14 +42,14 @@ See docs/SOURCE_PROVENANCE.md for the audited source boundary.
   [source and license record](docs/SOURCE_PROVENANCE.md). Deneb does not
   distribute Bun.
 
-- ESLint 10.16.0, with `@eslint/js` 10.0.1 and `globals` 17.15.0, checks the
+- ESLint 10.17.0, with `@eslint/js` 10.0.1 and `globals` 17.15.1, checks the
   existing browser JavaScript and host-side Node.js scripts and tests during
   CI. Versions are locked in `tools/eslint/package-lock.json`.
-- Upstream registry: https://registry.npmjs.org/eslint/-/eslint-10.16.0.tgz
-- Globals archive: https://registry.npmjs.org/globals/-/globals-17.15.0.tgz
+- Upstream registry: https://registry.npmjs.org/eslint/-/eslint-10.17.0.tgz
+- Globals archive: https://registry.npmjs.org/globals/-/globals-17.15.1.tgz
 - License: MIT. The ESLint and `@eslint/js` notice is
-  `notices/ESLINT-10.16.0-LICENSE.txt`. The `globals` notice is
-  `notices/GLOBALS-17.15.0-LICENSE.txt`.
+  `notices/ESLINT-10.17.0-LICENSE.txt`. The `globals` notice is
+  `notices/GLOBALS-17.15.1-LICENSE.txt`.
 - This checker runs on the build host only. It is not part of a `.deneb`
   package, the get-started image, or the printer about/legal screen.
 
@@ -64,7 +64,7 @@ the test tools nor their separately installed browser binaries.
 - Component: LVGL runtime subset
 - Location: `ui/lib/lvgl`
 - Upstream: https://github.com/lvgl/lvgl
-- Revision: `776f4c4983aeaffa9cca2895845f7b3f59ad42da` (v9.6 maintenance)
+- Revision: `0d86ec44b4ff112f764ca2be6816282d9e2374a2` (v9.6 maintenance)
 - License: MIT
 - Repository form: pinned git submodule
 - Notice files kept in the LVGL submodule:
@@ -173,8 +173,8 @@ payload, not copied from stock notices.
 These components are used to generate or render the public docs site. They are
 not installed on the printer.
 
-- Hugo 0.171.0, Apache-2.0, https://github.com/gohugoio/hugo
-- Hextra v0.13.0, MIT, https://github.com/imfing/hextra (Hugo module)
+- Hugo 0.174.0, Apache-2.0, https://github.com/gohugoio/hugo
+- Hextra v0.13.1, MIT, https://github.com/imfing/hextra (Hugo module)
 - FlexSearch 0.8.212, Apache-2.0, https://github.com/nextapps-de/flexsearch
   (fetched at build; pin in `website/vendor-pins/flexsearch.bundle.min.js.sha256`)
 - Space Grotesk, OFL-1.1, loaded from https://fonts.bunny.net

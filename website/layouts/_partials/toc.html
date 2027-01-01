@@ -32,10 +32,8 @@
             {{- $editURL = . -}}
           {{- else -}}
             {{- with .File -}}
-              {{- $sourceDir := replace (strings.TrimPrefix .FileInfo.Meta.BaseDir .FileInfo.Meta.SourceRoot) "\\" "/" -}}
-              {{- $sourceDir = strings.TrimPrefix "/content" $sourceDir -}}
               {{- $path := replace .Path "\\" "/" -}}
-              {{- $editURL = urls.JoinPath $editURL $sourceDir $path -}}
+              {{- $editURL = urls.JoinPath $editURL $path -}}
             {{- end -}}
           {{- end -}}
           <a class="deneb-edit-link" href="{{ $editURL }}" target="_blank" rel="noopener noreferrer">

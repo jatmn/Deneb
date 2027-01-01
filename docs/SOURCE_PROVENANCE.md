@@ -15,7 +15,7 @@ original Deneb work. It is an engineering inventory, not legal advice.
 | Original Deneb files | This repository | Current tree | MPL-2.0 | Default declared by `REUSE.toml` |
 | Cura integration plugin | Deneb adapter for UltiMaker Cura | Tested with Cura 5.13 and 5.14.1 | LGPL-3.0-or-later | Separate override; no Cura source is copied |
 | `common/print/builtin_materials.h` | `Ultimaker/fdm_materials` | `886e7ad927463493cc9c64f427b1ae2cf4ce12c1` | CC0-1.0 | 83 records of brand, type, color, GUID, version and print temperature: the 10 generic and 73 UltiMaker profiles that name the Ultimaker 2+ Connect |
-| LVGL | [`lvgl/lvgl` submodule](https://github.com/lvgl/lvgl/tree/776f4c4983aeaffa9cca2895845f7b3f59ad42da) | v9.6 maintenance / `776f4c4983aeaffa9cca2895845f7b3f59ad42da` | MIT plus bundled helper notices | License files retained and packaged |
+| LVGL | [`lvgl/lvgl` submodule](https://github.com/lvgl/lvgl/tree/0d86ec44b4ff112f764ca2be6816282d9e2374a2) | v9.6 maintenance / `0d86ec44b4ff112f764ca2be6816282d9e2374a2` | MIT plus bundled helper notices | License files retained and packaged |
 | Noto Sans CJK SC Regular | [Simplified Chinese OTF](https://raw.githubusercontent.com/notofonts/noto-cjk/523d033d6cb47f4a80c58a35753646f5c3608a78/Sans/OTF/SimplifiedChinese/NotoSansCJKsc-Regular.otf) | Sans2.004, SHA-256 `2c76254f6fc379fddfce0a7e84fb5385bb135d3e399294f6eeb6680d0365b74b` | [OFL-1.1](https://github.com/notofonts/noto-cjk/blob/523d033d6cb47f4a80c58a35753646f5c3608a78/LICENSE) | Only the Deneb bitmap subsets in `ui/src/fonts/` ship |
 | LVGL font converter | [lv_font_conv 1.5.3 with bundled dependencies](https://registry.npmjs.org/lv_font_conv/-/lv_font_conv-1.5.3.tgz) | SHA-256 `9f64fb8eb553dbab1990402eae74afbafd80b4f39a8314a01484083b6ed1000d` | MIT | Maintainer-only input to `tools/render-touch-fonts.sh` |
 | LodePNG | [lvandeve/lodepng](https://github.com/lvandeve/lodepng/tree/7b2893e35891c0c85bee5595caafaf3c2044b409) | 20261102 / `7b2893e35891c0c85bee5595caafaf3c2044b409` | Zlib | `common/lodepng/`; upstream archive SHA-256 `e0b571062acdbe187fd4e8b0ff46f6e7d1b634457ff1a4b383aaac4c78bfd59b` |
@@ -25,11 +25,11 @@ original Deneb work. It is an engineering inventory, not legal advice.
 | lighttpd | lighttpd upstream | 1.4.85 | BSD-3-Clause | HTTP front end built from pinned, hashed source; not vendored |
 | musl libc | OpenWrt MT76x8 toolchain, see [MIPS cross-toolchain](#mips-cross-toolchain) | 1.2.5 with OpenWrt backports | MIT and bundled notices | Statically linked; upstream copyright and license packaged |
 | GCC runtime libraries | OpenWrt MT76x8 toolchain, see [MIPS cross-toolchain](#mips-cross-toolchain) | 14.3.0 | GPL-3.0-or-later WITH GCC-exception-3.1 | `libgcc` and `libstdc++` code statically linked where used; license and exception packaged |
-| ESLint host checker | registry.npmjs.org `eslint` 10.16.0, `@eslint/js` 10.0.1, and `globals` 17.15.0 | Locked by `tools/eslint/package-lock.json`. `eslint-10.16.0.tgz` SHA-256 is `dd276c6ce30dce8c2a2ab63db48f814baa2f492e85e7b124d9976d7bb023b751` and `globals-17.15.0.tgz` SHA-256 is `83dfd75e6d44180de7fd2db6a3695114bfbaf92d5c9c7f6ea13595f3f35df6e0` | MIT | Host CI checker for existing browser JavaScript. Not installed on the printer and not copied from `web/www` into firmware packages |
+| ESLint host checker | registry.npmjs.org `eslint` 10.17.0, `@eslint/js` 10.0.1, and `globals` 17.15.1 | Locked by `tools/eslint/package-lock.json`. `eslint-10.17.0.tgz` SHA-256 is `a162884e80353f0a7931c38b55885104700a563b90e9d0994c00a9e7c4067248` and `globals-17.15.1.tgz` SHA-256 is `9d176691dd323e551125209b36090192a392022776da63182d6f12a976391aa1` | MIT | Host CI checker for existing browser JavaScript. Not installed on the printer and not copied from `web/www` into firmware packages |
 | API, IPC, and Cura compatibility | Public printer APIs, public repositories/documentation, and interoperability observations | Current Deneb implementation | MPL-2.0 | Clean-room Deneb code; no stock application source copied |
 | Print-service macros and G-code policies | Public G-code/controller documentation and observed printer behavior | Current Deneb implementation | MPL-2.0 | Minimal Deneb-authored sequences; no stock macro file copied |
-| Hugo | `gohugoio/hugo` | 0.171.0 (pinned in `website/vendor-pins/hugo.version`; `hugo_0.171.0_linux-amd64.tar.gz` SHA-256 `1529ee0f88812ade2f8b3dbea82f5947e39af2e95e1d68b2c184deb066180150`) | Apache-2.0 | Public-site generator only; not a printer runtime |
-| Hextra | `github.com/imfing/hextra` | v0.13.0, locked by `website/go.sum` | MIT | Docs theme for `website/` |
+| Hugo | `gohugoio/hugo` | 0.174.0 (pinned in `website/vendor-pins/hugo.version`; `hugo_0.174.0_linux-amd64.tar.gz` SHA-256 `c3367adda12042c316a01adcb5da05ad2bc1780bc8d0edb75ee825123e66146d`) | Apache-2.0 | Public-site generator only; not a printer runtime |
+| Hextra | `github.com/imfing/hextra` | v0.13.1, locked by `website/go.sum`, [Go module ZIP](https://proxy.golang.org/github.com/imfing/hextra/@v/v0.13.1.zip) SHA-256 `5d39af8527675460f76f729c41310df5e4322375604be76c836df8714d86dd6f` | MIT | Docs theme for `website/` |
 | FlexSearch | `nextapps-de/flexsearch` via the npm registry | 0.8.212 in `website/package-lock.json`, bundle SHA-256 `62e33d2d18493ebd341e5692df6e0c7fc74a24bf038f2770f903f6da19525003` | Apache-2.0 | Only the verified browser bundle is copied into the generated static site |
 | Space Grotesk | Bunny Fonts / OFL project | Runtime CSS from `fonts.bunny.net` | OFL-1.1 | Public-site webfont |
 | IBM Plex Sans and IBM Plex Mono | Bunny Fonts / OFL project | Runtime CSS from `fonts.bunny.net` | OFL-1.1 | Public-site webfonts |
@@ -187,10 +187,10 @@ handling only and gives no stopping distance or timing guarantee for a printer.
 
 ## MIPS cross-toolchain
 
-The native package uses the [OpenWrt 25.12.6 ramips/mt76x8 toolchain](https://downloads.openwrt.org/releases/25.12.6/targets/ramips/mt76x8/).
-Its package archive has SHA-256 `628559363d3e41da6cc298ed0a27b81fbc3843a2758228c7697861defd324da3`.
+The native package uses the [OpenWrt 25.12.7 ramips/mt76x8 toolchain](https://downloads.openwrt.org/releases/25.12.7/targets/ramips/mt76x8/).
+Its package archive has SHA-256 `1242ff819925de15163d90f6c41136ab549e389ceeb2dfa854c160c711b2bd8b`.
 The compiler identifies OpenWrt build source revision
-[`981c978eff636fc7d81f0ed17b00e2a6317c949a`](https://github.com/openwrt/openwrt/tree/981c978eff636fc7d81f0ed17b00e2a6317c949a/toolchain),
+[`be3d18fc70e57c6bda02945756935599bf4bb56b`](https://github.com/openwrt/openwrt/tree/be3d18fc70e57c6bda02945756935599bf4bb56b/toolchain),
 which records the build recipes and patches.
 
 | Runtime upstream source | Version | Source archive SHA-256 |
@@ -198,7 +198,7 @@ which records the build recipes and patches.
 | [musl](https://musl.libc.org/releases/musl-1.2.5.tar.gz) | 1.2.5 | `a9a118bbe84d8764da0ea0d28b3ab3fae8477fc7e4085d90102b8596fc7c75e4` |
 | [GCC](https://ftp.gnu.org/gnu/gcc/gcc-14.3.0/gcc-14.3.0.tar.xz) | 14.3.0 | `e0dc77297625631ac8e50fa92fffefe899a4eb702592da5c32ef04e2293aca3a` |
 
-OpenWrt's [musl patch set](https://github.com/openwrt/openwrt/tree/981c978eff636fc7d81f0ed17b00e2a6317c949a/toolchain/musl/patches)
+OpenWrt's [musl patch set](https://github.com/openwrt/openwrt/tree/be3d18fc70e57c6bda02945756935599bf4bb56b/toolchain/musl/patches)
 backports the upstream `iconv` and `qsort` fixes for CVE-2026-6042 and
 CVE-2026-40200. The standard OpenWrt build omits the EUC-KR converter
 affected by CVE-2025-26519 through its `900-iconv_size_hack.patch`.

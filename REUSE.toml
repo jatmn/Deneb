@@ -43,13 +43,13 @@ SPDX-FileCopyrightText = "2004 Jan Kneschke, incremental"
 SPDX-License-Identifier = "BSD-3-Clause"
 
 [[annotations]]
-path = "notices/ESLINT-10.16.0-LICENSE.txt"
+path = "notices/ESLINT-10.17.0-LICENSE.txt"
 precedence = "override"
 SPDX-FileCopyrightText = "OpenJS Foundation and other contributors"
 SPDX-License-Identifier = "MIT"
 
 [[annotations]]
-path = "notices/GLOBALS-17.15.0-LICENSE.txt"
+path = "notices/GLOBALS-17.15.1-LICENSE.txt"
 precedence = "override"
 SPDX-FileCopyrightText = "Sindre Sorhus <sindresorhus@gmail.com> (https://sindresorhus.com)"
 SPDX-License-Identifier = "MIT"
